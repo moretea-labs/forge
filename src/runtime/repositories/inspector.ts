@@ -45,6 +45,8 @@ export interface CachedGitIdentity {
   /** Dirty state comes from the same porcelain-v2 sample as branch/HEAD. */
   dirty: boolean;
   workingTreeFingerprint?: string;
+  /** Short status derived from the same porcelain-v2 sample when paths are unambiguous. */
+  snapshotStatus?: string;
 }
 
 export interface GitIdentityPerformanceSnapshot {
@@ -71,6 +73,101 @@ function pruneGitIdentityCache(): void {
     if (!oldest) break;
     gitIdentityCache.delete(oldest);
   }
+}
+
+interface GitStatusBranchMetadata {
+  branch?: string;
+  branchOid?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+}
+
+function parseGitStatusBranchMetadata(lines: readonly string[]): GitStatusBranchMetadata | undefined {
+  let branch: string | undefined;
+  let branchOid: string | undefined;
+  let upstream: string | undefined;
+  let ahead = 0;
+  let behind = 0;
+
+  for (const line of lines) {
+    if (line.startsWith('# branch.head ')) {
+      const value = line.slice('# branch.head '.length).trim();
+      branch = value && value !== '(detached)' && value !== '(unknown)' ? value : undefined;
+    } else if (line.startsWith('# branch.oid ')) {
+      branchOid = line.slice('# branch.oid '.length).trim();
+    } else if (line.startsWith('# branch.upstream ')) {
+      upstream = line.slice('# branch.upstream '.length).trim();
+    } else if (line.startsWith('# branch.ab ')) {
+      const match = /^# branch\.ab \+(\d+) -(\d+)$/.exec(line);
+      if (!match) return undefined;
+      ahead = Number(match[1]);
+      behind = Number(match[2]);
+    }
+  }
+
+  if (!branch && branchOid !== '(initial)') return undefined;
+  return { branch, branchOid, upstream, ahead, behind };
+}
+
+function isPlainGitStatusPath(path: string): boolean {
+  return /^[A-Za-z0-9._/+@%-]+$/.test(path);
+}
+
+function formatPorcelainV2Change(line: string): string | undefined {
+  if (line.startsWith('1 ')) {
+    const fields = line.split(' ');
+    const code = fields[1];
+    const path = fields.slice(8).join(' ');
+    return code && isPlainGitStatusPath(path) ? code.replaceAll('.', ' ') + ' ' + path : undefined;
+  }
+  if (line.startsWith('2 ')) {
+    const fields = line.split(' ');
+    const code = fields[1];
+    const paths = fields.slice(9).join(' ').split('\t');
+    const newPath = paths[0] ?? '';
+    const originalPath = paths[1] ?? '';
+    return code && paths.length === 2 && isPlainGitStatusPath(newPath) && isPlainGitStatusPath(originalPath)
+      ? code.replaceAll('.', ' ') + ' ' + originalPath + ' -> ' + newPath
+      : undefined;
+  }
+  if (line.startsWith('u ')) {
+    const fields = line.split(' ');
+    const code = fields[1];
+    const path = fields.slice(10).join(' ');
+    return code && isPlainGitStatusPath(path) ? code.replaceAll('.', ' ') + ' ' + path : undefined;
+  }
+  if (line.startsWith('? ') || line.startsWith('! ')) {
+    const path = line.slice(2);
+    if (!isPlainGitStatusPath(path)) return undefined;
+    return (line.startsWith('? ') ? '?? ' : '!! ') + path;
+  }
+  return undefined;
+}
+
+function formatGitStatusBranchHeader(metadata: GitStatusBranchMetadata): string {
+  const branchLabel = metadata.branch ?? 'HEAD (no branch)';
+  let header = metadata.branchOid === '(initial)' ? '## No commits yet on ' + branchLabel : '## ' + branchLabel;
+  if (metadata.upstream) header += '...' + metadata.upstream;
+  const divergence: string[] = [];
+  if (metadata.ahead > 0) divergence.push('ahead ' + metadata.ahead);
+  if (metadata.behind > 0) divergence.push('behind ' + metadata.behind);
+  return divergence.length > 0 ? header + ' [' + divergence.join(', ') + ']' : header;
+}
+
+function snapshotStatusFromPorcelainV2(stdout: string): string | undefined {
+  const lines = stdout.split(/\r?\n/);
+  const metadata = parseGitStatusBranchMetadata(lines);
+  if (!metadata) return undefined;
+  const changes: string[] = [];
+  for (const line of lines) {
+    if (!line || line.startsWith('# ')) continue;
+    const change = formatPorcelainV2Change(line);
+    if (change === undefined) return undefined;
+    changes.push(change);
+  }
+  const status = [formatGitStatusBranchHeader(metadata), ...changes].join('\n');
+  return Buffer.byteLength(status, 'utf8') <= 64 * 1024 ? status : undefined;
 }
 
 function gitIdentityFromStatus(repoRoot: string, stdout: string): Omit<CachedGitIdentity, 'sampledAt'> {
@@ -123,6 +220,7 @@ function gitIdentityFromStatus(repoRoot: string, stdout: string): Omit<CachedGit
     branch,
     dirty: statusLines.length > 0,
     workingTreeFingerprint: head || status ? workingTreeFingerprint : undefined,
+    snapshotStatus: snapshotStatusFromPorcelainV2(stdout),
   };
 }
 
@@ -190,6 +288,7 @@ async function gitIdentityFromStatusAsync(
     branch,
     dirty: statusLines.length > 0,
     workingTreeFingerprint: head || status ? workingTreeFingerprint : undefined,
+    snapshotStatus: snapshotStatusFromPorcelainV2(stdout),
   };
 }
 
@@ -1272,18 +1371,21 @@ export async function gitSnapshotAsync(
   const refresh = (async (): Promise<GitSnapshotResult> => {
     gitSnapshotPerformance.refreshes += 1;
     const identity = await cachedGitIdentityAsync(root);
-    gitSnapshotPerformance.subprocesses += 1;
-    const statusResult = await runBoundedChild('git', ['status', '--short', '--branch'], {
-      cwd: root,
-      timeoutMs: 10_000,
-      maxOutputBytes: 64 * 1024,
-    });
-    const status =
-      statusResult.status === 0 && !statusResult.timedOut && !statusResult.failureCode
-        ? statusResult.stdout.trim()
-        : statusResult.error || statusResult.stderr.trim();
+    let status = identity.snapshotStatus;
+    if (status === undefined) {
+      gitSnapshotPerformance.subprocesses += 1;
+      const statusResult = await runBoundedChild('git', ['status', '--short', '--branch'], {
+        cwd: root,
+        timeoutMs: 10_000,
+        maxOutputBytes: 64 * 1024,
+      });
+      status =
+        statusResult.status === 0 && !statusResult.timedOut && !statusResult.failureCode
+          ? statusResult.stdout.trim()
+          : statusResult.error || statusResult.stderr.trim();
+    }
     const changeLines = status.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('##'));
-    const dirty = changeLines.length > 0;
+    const dirty = identity.snapshotStatus !== undefined ? identity.dirty : changeLines.length > 0;
     const hasWorktreeDiff = changeLines.some((line) => {
       const code = line.slice(0, 2);
       return code !== '??' && code !== '!!' && code.length === 2 && code[1] !== ' ';
@@ -1345,11 +1447,18 @@ export function gitSnapshot(repoRoot: string, session?: RepositoryReadSession): 
   // Reuse the identity sampled by controller_context (or sample it once here)
   // and keep only the two outputs unique to the full snapshot.
   const identity = cachedGitIdentity(repoRoot);
-  gitSnapshotPerformance.subprocesses += 1;
-  const statusResult = runProcess('git', ['status', '--short', '--branch'], { cwd: repoRoot, timeoutMs: 10_000, maxOutputBytes: 64 * 1024 });
-  const status = statusResult.ok ? statusResult.stdout.trim() : statusResult.error || statusResult.stderr.trim();
+  let status = identity.snapshotStatus;
+  if (status === undefined) {
+    gitSnapshotPerformance.subprocesses += 1;
+    const statusResult = runProcess('git', ['status', '--short', '--branch'], {
+      cwd: repoRoot,
+      timeoutMs: 10_000,
+      maxOutputBytes: 64 * 1024,
+    });
+    status = statusResult.ok ? statusResult.stdout.trim() : statusResult.error || statusResult.stderr.trim();
+  }
   const changeLines = status.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('##'));
-  const dirty = changeLines.length > 0;
+  const dirty = identity.snapshotStatus !== undefined ? identity.dirty : changeLines.length > 0;
   // `git diff --stat` reports only worktree (unstaged/unmerged) changes. For a
   // clean, untracked-only, or staged-only status its output is guaranteed empty,
   // so avoid spawning a second Git process just to rediscover that fact.

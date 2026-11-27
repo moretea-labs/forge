@@ -437,8 +437,8 @@ export async function callStatusInboxAdapter(
       detailPhaseTimingsMs[phase] = Number((now - detailTimingMark).toFixed(2));
       detailTimingMark = now;
     };
-    const readiness = await controllerReadinessEvidence(ctx, repository);
     const runtimeObservation = observeRuntimeStatus(ctx.controllerHome);
+    const readiness = await controllerReadinessEvidence(ctx, repository, {}, { runtimeObservation });
     markDetailPhase('readiness');
     const repositoryReadSession =
       ctx.sessionId && ctx.repoId === repository.repoId && ctx.checkoutId === repository.activeCheckoutId

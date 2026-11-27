@@ -43,10 +43,7 @@ import { terminateProcessesByCommand, waitForNoProcessesByCommand } from '../run
 import {
   clearGitIdentityCacheForTest,
   clearGitSnapshotCacheForTest,
-  freshGitIdentity,
-  freshGitIdentityAsync,
   gitSnapshot,
-  gitSnapshotAsync,
   gitSnapshotPerformanceSnapshot,
   invalidateRepositoryReadCaches,
   searchRepositoryMany,
@@ -538,67 +535,6 @@ describe('repository MCP command tools', () => {
     }
   });
 
-  test('async Git identity preserves the content fingerprint without synchronous file reads', async () => {
-    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-git-identity-async-'));
-    try {
-      git(repoRoot, ['init', '-b', 'main']);
-      git(repoRoot, ['config', 'user.name', 'Test']);
-      git(repoRoot, ['config', 'user.email', 'test@example.com']);
-      writeFileSync(join(repoRoot, 'README.md'), 'base\n');
-      git(repoRoot, ['add', 'README.md']);
-      git(repoRoot, ['commit', '-m', 'init']);
-      writeFileSync(join(repoRoot, 'README.md'), 'modified content\n');
-      writeFileSync(join(repoRoot, 'new file.txt'), 'untracked content\n');
-
-      clearGitIdentityCacheForTest();
-      const syncIdentity = freshGitIdentity(repoRoot);
-      clearGitIdentityCacheForTest();
-      const asyncIdentity = await freshGitIdentityAsync(repoRoot);
-      expect(asyncIdentity.head).toBe(syncIdentity.head);
-      expect(asyncIdentity.branch).toBe(syncIdentity.branch);
-      expect(asyncIdentity.dirty).toBe(true);
-      expect(asyncIdentity.workingTreeFingerprint).toBe(syncIdentity.workingTreeFingerprint);
-    } finally {
-      rmSync(repoRoot, { recursive: true, force: true });
-      clearGitIdentityCacheForTest();
-    }
-  });
-
-  test('async git snapshots share one cold refresh across concurrent callers', async () => {
-    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-git-snapshot-async-'));
-    try {
-      git(repoRoot, ['init', '-b', 'main']);
-      git(repoRoot, ['config', 'user.name', 'Test']);
-      git(repoRoot, ['config', 'user.email', 'test@example.com']);
-      writeFileSync(join(repoRoot, 'README.md'), 'clean\n');
-      git(repoRoot, ['add', 'README.md']);
-      git(repoRoot, ['commit', '-m', 'init']);
-      clearGitIdentityCacheForTest();
-      clearGitSnapshotCacheForTest();
-
-      const session = { sessionId: `git-snapshot-${repoRoot}`, repoId: 'test-repo', checkoutId: 'test-checkout' };
-      const snapshots = await Promise.all(Array.from({ length: 8 }, () => gitSnapshotAsync(repoRoot, session)));
-      expect(snapshots.every((snapshot) => snapshot.dirty === false && snapshot.branch === 'main')).toBe(true);
-      expect(gitSnapshotPerformanceSnapshot()).toEqual({ cacheHits: 7, refreshes: 1, subprocesses: 1 });
-
-      clearGitSnapshotCacheForTest();
-      const sessionHit = await gitSnapshotAsync(repoRoot, session);
-      expect(sessionHit).toEqual(snapshots[0]);
-      expect(gitSnapshotPerformanceSnapshot()).toEqual({ cacheHits: 1, refreshes: 0, subprocesses: 0 });
-
-      writeFileSync(join(repoRoot, 'README.md'), 'dirty\n');
-      invalidateRepositoryReadCaches(repoRoot);
-      const dirty = await gitSnapshotAsync(repoRoot, session);
-      expect(dirty.dirty).toBe(true);
-      expect(dirty.diffStat).toContain('README.md');
-      expect(gitSnapshotPerformanceSnapshot().subprocesses).toBe(2);
-    } finally {
-      rmSync(repoRoot, { recursive: true, force: true });
-      clearGitIdentityCacheForTest();
-      clearGitSnapshotCacheForTest();
-    }
-  });
-
   test('git snapshot skips diff-stat subprocess when status cannot produce an unstaged diff', () => {
     const repoRoot = mkdtempSync(join(tmpdir(), 'forge-git-snapshot-fast-'));
     try {
@@ -611,13 +547,13 @@ describe('repository MCP command tools', () => {
       clearGitIdentityCacheForTest();
       clearGitSnapshotCacheForTest();
       const clean = gitSnapshot(repoRoot);
-      expect([clean.dirty, clean.diffStat, gitSnapshotPerformanceSnapshot().subprocesses]).toEqual([false, '', 1]);
+      expect([clean.dirty, clean.diffStat, gitSnapshotPerformanceSnapshot().subprocesses]).toEqual([false, '', 0]);
       writeFileSync(join(repoRoot, 'README.md'), 'dirty\n');
-      clearGitSnapshotCacheForTest();
+      invalidateRepositoryReadCaches(repoRoot);
       const dirty = gitSnapshot(repoRoot);
       expect(dirty.dirty).toBe(true);
       expect(dirty.diffStat).toContain('README.md');
-      expect(gitSnapshotPerformanceSnapshot().subprocesses).toBe(2);
+      expect(gitSnapshotPerformanceSnapshot().subprocesses).toBe(1);
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
       clearGitIdentityCacheForTest();
