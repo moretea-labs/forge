@@ -164,11 +164,96 @@ reconnect_stale_tunnel_if_due() {
   restart_tunnel
 }
 
+proxy_snapshot_has_proxy() {
+  local snapshot="$1" entry key value
+  while IFS= read -r entry; do
+    [[ "$entry" == *=* ]] || continue
+    key="${entry%%=*}"
+    value="${entry#*=}"
+    case "$key" in
+      HTTP_PROXY|http_proxy|HTTPS_PROXY|https_proxy|ALL_PROXY|all_proxy)
+        [[ -n "$value" ]] && return 0
+        ;;
+    esac
+  done < <(printf '%s\n' "$snapshot" | tr ' \t\r' '\n')
+  return 1
+}
+
+apply_tunnel_proxy_snapshot() {
+  local snapshot="$1" entry key value no_proxy host
+
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+  unset http_proxy https_proxy all_proxy no_proxy
+
+  while IFS= read -r entry; do
+    [[ "$entry" == *=* ]] || continue
+    key="${entry%%=*}"
+    value="${entry#*=}"
+    case "$key" in
+      HTTP_PROXY|http_proxy)
+        [[ -n "$value" ]] && export "HTTP_PROXY=$value"
+        ;;
+      HTTPS_PROXY|https_proxy)
+        [[ -n "$value" ]] && export "HTTPS_PROXY=$value"
+        ;;
+      ALL_PROXY|all_proxy)
+        [[ -n "$value" ]] && export "ALL_PROXY=$value"
+        ;;
+      NO_PROXY|no_proxy)
+        [[ -n "$value" ]] && export "NO_PROXY=$value"
+        ;;
+    esac
+  done < <(printf '%s\n' "$snapshot" | tr ' \t\r' '\n')
+
+  no_proxy="${NO_PROXY:-}"
+  if [[ "$no_proxy" != '*' ]]; then
+    for host in localhost 127.0.0.1 ::1; do
+      case ",$no_proxy," in
+        *",$host,"*) ;;
+        *) no_proxy="${no_proxy:+$no_proxy,}$host" ;;
+      esac
+    done
+    export NO_PROXY="$no_proxy"
+  fi
+}
+
+refresh_tunnel_proxy_environment() {
+  local snapshot
+
+  # The Runtime unit is the durable egress policy authority on WSL. It records
+  # explicit proxy mode even when the long-lived rescue watchdog was started
+  # from a systemd manager environment that later changed. A successful unit
+  # lookup is authoritative, including direct mode (no proxy variables).
+  if snapshot="$(systemctl --user show "$RUNTIME_UNIT" -p Environment --value 2>/dev/null)"; then
+    apply_tunnel_proxy_snapshot "$snapshot"
+    return 0
+  fi
+
+  # Older/non-packaged installs may not expose the Runtime unit environment.
+  # In that case a manager snapshot is useful only when it actually publishes
+  # a proxy. An empty manager snapshot must not erase a working inherited proxy
+  # on WSL hosts whose direct OpenAI route is intentionally unavailable.
+  if snapshot="$(systemctl --user show-environment 2>/dev/null)" && proxy_snapshot_has_proxy "$snapshot"; then
+    apply_tunnel_proxy_snapshot "$snapshot"
+    return 0
+  fi
+
+  # Preserve the inherited route as a fail-safe, but still guarantee that local
+  # MCP endpoints bypass whichever proxy is in use.
+  snapshot=""
+  [[ -n "${HTTP_PROXY:-}" ]] && snapshot="$snapshot HTTP_PROXY=$HTTP_PROXY"
+  [[ -n "${HTTPS_PROXY:-}" ]] && snapshot="$snapshot HTTPS_PROXY=$HTTPS_PROXY"
+  [[ -n "${ALL_PROXY:-}" ]] && snapshot="$snapshot ALL_PROXY=$ALL_PROXY"
+  [[ -n "${NO_PROXY:-}" ]] && snapshot="$snapshot NO_PROXY=$NO_PROXY"
+  apply_tunnel_proxy_snapshot "$snapshot"
+}
+
 start_tunnel() {
   # tunnel-client starts a long-lived tmux child. Close the rescue lock FD in
   # that child path so a successful reconnect cannot retain the mutation lock.
   (
     exec 9>&-
+    refresh_tunnel_proxy_environment
     "$TUNNEL_CLIENT" runtimes connect \
       --alias "$TUNNEL_ALIAS" \
       --tunnel-id "$TUNNEL_ID" \
