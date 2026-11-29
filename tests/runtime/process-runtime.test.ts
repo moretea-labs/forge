@@ -2666,6 +2666,8 @@ describe('run_check Process Runtime facade', () => {
       expect(listActiveLeases(fx.controllerHome, fx.repository.repoId)).toHaveLength(0);
 
       const cancelled = await cancelLightweightProcess(fx.controllerHome, fx.repository.repoId, started.handle.processId);
+      expect(cancelled.processId).toBe(started.handle.processId);
+      expect(cancelled.completed).toBe(true);
       if (cancelled.status === 'failed' && cancelled.cancelled === false) {
         expect(cancelled).toMatchObject({
           processId: started.handle.processId,
@@ -2680,11 +2682,11 @@ describe('run_check Process Runtime facade', () => {
           cancelled: true,
           status: 'cancelled',
         });
-        clearLightweightProcessMemoryForTest();
-        expect(
-          getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId),
-        ).toMatchObject({ completed: true, cancelled: cancelled.cancelled });
       }
+      clearLightweightProcessMemoryForTest();
+      expect(
+        getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId),
+      ).toMatchObject({ completed: true, cancelled: cancelled.cancelled });
     } finally {
       if (started.handle.pid && started.handle.pid > 0) {
         try {
