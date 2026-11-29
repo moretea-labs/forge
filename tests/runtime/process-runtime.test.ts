@@ -205,6 +205,25 @@ function bindTestRuntimeClaim(input: Parameters<typeof bindRuntimeWriteClaim>[0]
   });
 }
 
+function resolveNodeExecutableForTest(): string {
+  const candidates = [
+    process.env.NODE_BIN,
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+  ].filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  const pathDirs = (process.env.PATH ?? '').split(':').filter(Boolean);
+  for (const dir of pathDirs) {
+    const bin = join(dir, 'node');
+    if (existsSync(bin)) return bin;
+  }
+  return 'node';
+}
+
+const NODE_EXECUTABLE = resolveNodeExecutableForTest();
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'process-runtime-'));
   roots.push(root);
@@ -2608,7 +2627,7 @@ describe('run_check Process Runtime facade', () => {
     const first = await startLightweightInternalProcess({
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: ['-e', 'setTimeout(() => process.exit(0), 5000)'],
       cwd: fx.repoRoot,
       timeoutMs: 10_000,
@@ -2617,7 +2636,7 @@ describe('run_check Process Runtime facade', () => {
     const second = await startLightweightInternalProcess({
       controllerHome: other.controllerHome,
       repoId: other.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: ['-e', 'setTimeout(() => process.exit(0), 5000)'],
       cwd: other.repoRoot,
       timeoutMs: 10_000,
@@ -2641,7 +2660,7 @@ describe('run_check Process Runtime facade', () => {
     const started = await startLightweightInternalProcess({
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: ['-e', "process.stdout.write('RECOVERED_LIGHTWEIGHT\\n'); setInterval(() => {}, 1000)"],
       cwd: fx.repoRoot,
       timeoutMs: 10_000,
@@ -2704,7 +2723,7 @@ describe('run_check Process Runtime facade', () => {
     const input = {
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: [
         '-e',
         `require('fs').appendFileSync(${JSON.stringify(marker)}, 'run\\n'); setTimeout(() => process.exit(0), 150)`,
@@ -2742,7 +2761,7 @@ describe('run_check Process Runtime facade', () => {
     const started = await startLightweightInternalProcess({
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: [
         '-e',
         [
