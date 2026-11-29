@@ -380,6 +380,97 @@ test('ensureExact retains a freshly created native tab if its first DOM observat
   }
 });
 
+test('ensureExact rebinds a stale Chrome provider binding when the broker proves its saved tab is gone', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-stale-chrome-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const conversationId = 'abbbbbbb-2222-3333-4444-555555555555';
+  const canonicalUrl = 'https://chatgpt.com/c/' + conversationId;
+  const identity = { namespace: 'chatgpt.conversation' as const, conversationId, canonicalUrl };
+  const stableIdentity = {
+    surfaceType: 'browser-tab' as const,
+    ownership: 'provider_owned' as const,
+    resource: { namespace: 'chatgpt.conversation', key: conversationId },
+  };
+  try {
+    authority.upsertSurface(controllerHome, {
+      stableIdentity,
+      visibility: 'controller',
+      reactivate: true,
+      providerBinding: {
+        providerId: 'browser.macos-apple-events',
+        browserProduct: 'chrome',
+        windowId: 'stale-window',
+        tabId: 'stale-tab',
+        observedAt: new Date().toISOString(),
+      },
+    });
+
+    const livePage: TestPage = {
+      evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+        const source = String(expression);
+        if (source.includes('window.name')) return 'forge-workflow-supervisor:stale-rebind-test' as T;
+        return {
+          url: canonicalUrl,
+          title: 'Live replacement',
+          latestUserText: '',
+          latestAssistantResponse: '',
+          providerActivityText: '',
+          composerText: '',
+          isGenerating: false,
+        } as T;
+      },
+      foregroundState: async () => ({ frontmost: true, active: true }),
+      bringToFront: async () => undefined,
+      tabRef: () => ({ browserProduct: 'chrome', windowId: 'live-window', tabId: 'live-tab' }),
+    };
+
+    const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+    const testable = port as unknown as TestablePort;
+    const refs: Array<{ browserProduct: BrowserProduct; windowId: string; tabId: string }> = [];
+    testable.reattach = async (ref) => {
+      refs.push(ref);
+      if (ref.tabId === 'stale-tab') {
+        throw new AssistantPluginError(
+          'BROWSER_AUTOMATION_TAB_NOT_FOUND',
+          'The exact saved Chrome tab no longer exists.',
+          { retryable: false },
+        );
+      }
+      expect(ref).toEqual({ browserProduct: 'chrome', windowId: 'live-window', tabId: 'live-tab' });
+      return livePage;
+    };
+    testable.listTabs = async () => ({
+      entries: [
+        {
+          browserProduct: 'chrome',
+          windowId: 'live-window',
+          tabId: 'live-tab',
+          url: canonicalUrl,
+          title: 'Live replacement',
+          active: true,
+          frontmost: true,
+        },
+      ],
+      unavailableProviders: [],
+    });
+    testable.create = async () => {
+      throw new Error('must adopt the existing exact live tab instead of creating a duplicate');
+    };
+
+    const result = await port.ensureExact(identity);
+    expect(result.state).toBe('ready');
+    expect(refs.map((ref) => ref.tabId)).toEqual(['stale-tab', 'live-tab']);
+    expect(authority.findSurfaceByStableIdentity(controllerHome, stableIdentity)?.providerBinding).toMatchObject({
+      providerId: 'browser.macos-apple-events',
+      browserProduct: 'chrome',
+      windowId: 'live-window',
+      tabId: 'live-tab',
+    });
+  } finally {
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
 test('ensureExact replaces a tab only after a complete native inventory proves the old tab absent', async () => {
   const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-missing-'));
   const authority = runtimeComputerInteractionTargetAuthority();
@@ -481,11 +572,23 @@ test('ensureExact reuses an existing user-owned Surface before native inventory 
     };
     const testable = port as unknown as TestablePort;
     testable.listTabs = async () => ({
-      entries: [{ browserProduct: 'vivaldi', windowId: 'user-window', tabId: 'user-tab', url: canonicalUrl, title: 'Existing user tab', active: true, frontmost: true }],
+      entries: [
+        {
+          browserProduct: 'vivaldi',
+          windowId: 'user-window',
+          tabId: 'user-tab',
+          url: canonicalUrl,
+          title: 'Existing user tab',
+          active: true,
+          frontmost: true,
+        },
+      ],
       unavailableProviders: [],
     });
     testable.reattach = async () => page;
-    testable.create = async () => { throw new Error('existing exact user tab must not be replaced'); };
+    testable.create = async () => {
+      throw new Error('existing exact user tab must not be replaced');
+    };
 
     const result = await port.ensureExact(identity, { createIfMissing: false });
     expect(result.state).toBe('ready');
@@ -544,7 +647,6 @@ test('ensureExact preserves an absent user-owned Surface instead of transferring
     rmSync(controllerHome, { recursive: true, force: true });
   }
 });
-
 
 test('promoteBootstrap reattaches a durable native bootstrap binding after Runtime restart', async () => {
   const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-promote-restart-'));

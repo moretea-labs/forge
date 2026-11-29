@@ -21,6 +21,7 @@ import {
   discoverMacOsBrowserAttachment,
   ensureMacOsBrowserApplicationRunning,
   listMacOsBrowserTabs,
+  macOsBrowserPageHandleStale,
   reattachMacOsBrowserOwnedPage,
   type MacOsAppleEventsPage,
   type MacOsBrowserProduct,
@@ -193,6 +194,7 @@ function projectMetadata(value: string): { projectTitle?: string; projectUrl?: s
 }
 
 function boundTabProvenGone(error: unknown): boolean {
+  if (macOsBrowserPageHandleStale(error)) return true;
   return (
     error instanceof AssistantPluginError &&
     error.code === 'PLUGIN_BROWSER_NATIVE_TAB_IDENTITY_UNPROVEN' &&
