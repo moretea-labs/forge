@@ -97,6 +97,14 @@ export function claimProviderState(providerKey: string, mode: ResourceClaimSpec[
   return { resourceKey: providerStateResourceKey(providerKey), mode };
 }
 
+export function claimRepositoryState(repoId: string, mode: ResourceClaimSpec['mode']): ResourceClaimSpec {
+  return { resourceKey: `repo-state:${repoId}`, mode };
+}
+
+export function claimControllerSystem(resource: string, mode: ResourceClaimSpec['mode']): ResourceClaimSpec {
+  return { resourceKey: `controller-system:${resource}`, mode };
+}
+
 export function claimGitRefsWithMode(repoId: string, mode: ResourceClaimSpec['mode']): ResourceClaimSpec {
   return { resourceKey: `git-refs:${repoId}`, mode };
 }

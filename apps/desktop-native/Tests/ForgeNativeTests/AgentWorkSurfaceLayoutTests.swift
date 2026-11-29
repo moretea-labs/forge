@@ -108,14 +108,14 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-    let sourceURL = packageRoot.appendingPathComponent(
-      "Sources/ForgeNative/AgentWorkbenchViews.swift")
-    let source = try String(contentsOf: sourceURL, encoding: .utf8)
+    let capURL = packageRoot.appendingPathComponent(
+      "Sources/ForgeNative/AgentCapabilitiesInspector.swift")
+    let capSource = try String(contentsOf: capURL, encoding: .utf8)
 
-    XCTAssertTrue(source.contains("ForEach(AgentCapabilityExtension.visibleCases)"))
-    XCTAssertFalse(source.contains("Text(\"扩展能力\")"))
-    XCTAssertTrue(source.contains("actionTitle:mcpRefreshTitle"))
-    XCTAssertTrue(source.contains("await model.loadToolSurface()"))
+    XCTAssertTrue(capSource.contains("ForEach(AgentCapabilityExtension.visibleCases)"))
+    XCTAssertFalse(capSource.contains("Text(\"扩展能力\")"))
+    XCTAssertTrue(capSource.contains("actionTitle:mcpRefreshTitle"))
+    XCTAssertTrue(capSource.contains("await model.loadToolSurface()"))
   }
 
   func testCapabilityExtensionSlotsKeepStableBackendIndependentIdentity() {
@@ -166,7 +166,7 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
       "Sources/ForgeNative/AgentWorkbenchViews.swift")
     let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
-    XCTAssertTrue(source.contains("private var inspectorToggleButton"))
+    XCTAssertTrue(source.contains("var inspectorToggleButton"))
     XCTAssertTrue(source.contains("if workSurfaceVisible {"))
     XCTAssertTrue(source.contains("closeWorkSurface()"))
     XCTAssertFalse(source.contains(#".accessibilityIdentifier("agent.work-surface.close")"#))

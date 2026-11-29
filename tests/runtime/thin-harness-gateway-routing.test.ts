@@ -1979,3 +1979,174 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
 });
 
 describe('automatic execution identity isolation', () => {});
+
+describe('P0 & P1 MCP tool surface consolidation contracts', () => {
+  test('P0 batch_execute via repository_workbench enforces allowed_paths and stop_on_error', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const allowedBatch = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
+      repo_id: fx.repository.repoId,
+      operation: 'batch_execute',
+      payload: {
+        allowed_paths: ['README.md'],
+        stop_on_error: true,
+        steps: [
+          { kind: 'read_file', input: { path: 'README.md' } },
+          { kind: 'read_file', input: { path: 'src/lib.ts' } },
+          { kind: 'git_status', input: {} },
+        ],
+      },
+    });
+    expect(allowedBatch?.isError).toBe(true);
+    const allowedPayload = allowedBatch?.structuredContent as Record<string, unknown>;
+    expect(allowedPayload.ok).toBe(false);
+    const steps = Array.isArray(allowedPayload.steps)
+      ? (allowedPayload.steps as Array<Record<string, unknown>>)
+      : [];
+    expect(steps.length).toBeGreaterThanOrEqual(2);
+    expect(steps[0]?.ok).toBe(true);
+    expect(steps[1]?.ok).toBe(false);
+    expect(steps[2]?.skipped).toBe(true);
+  });
+
+  test('P0 lanes_execute and lanes_integrate enforce allowed_paths and idempotent requestId', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const lanes = await executeLightweightLanes(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      {
+        repoId: fx.repository.repoId,
+        patchProposalValidations: [
+          {
+            readPaths: ['src/lib.ts'],
+            writePaths: ['src/lib.ts'],
+            proposedOperations: [
+              {
+                type: 'replace',
+                path: 'src/lib.ts',
+                replacements: [{ old_text: 'export const n = 1;', new_text: 'export const n = 42;' }],
+              },
+            ],
+          },
+        ],
+      },
+    );
+    expect(lanes.ok).toBe(true);
+    expect(lanes.patchProposals.length).toBe(1);
+
+    const denied = await integratePatchProposals(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      lanes.patchProposals,
+      { allowedPaths: ['README.md'], requestId: 'p0-denied-path-check' },
+    );
+    expect(denied.ok).toBe(false);
+    expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 1;\n');
+
+    const firstApply = await integratePatchProposals(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      lanes.patchProposals,
+      { allowedPaths: ['src/lib.ts'], requestId: 'p0-idempotent-apply-1' },
+    );
+    expect(firstApply.ok).toBe(true);
+    expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 42;\n');
+
+    const replayApply = await integratePatchProposals(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      lanes.patchProposals,
+      { allowedPaths: ['src/lib.ts'], requestId: 'p0-idempotent-apply-1' },
+    );
+    expect(replayApply.ok).toBe(true);
+  });
+
+  test('P0 repository_execution_route returns deterministic routing decision and checkout metadata', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const fastRoute = await callRepositoryTool(fx.controllerHome, 'repository_execution_route', {
+      repo_id: fx.repository.repoId,
+      operation: 'read_file',
+      mode: 'fast',
+      paths: ['README.md'],
+    });
+    expect(fastRoute?.isError).not.toBe(true);
+    const fastPayload = fastRoute?.structuredContent as Record<string, unknown>;
+    expect(fastPayload.repoId).toBe(fx.repository.repoId);
+    expect(fastPayload.checkoutId).toBe(fx.repository.activeCheckoutId);
+    expect(fastPayload.decision).toBeTruthy();
+
+    const durableRoute = await callRepositoryTool(fx.controllerHome, 'repository_execution_route', {
+      repo_id: fx.repository.repoId,
+      operation: 'run_check',
+      mode: 'durable',
+      command: ['node', '-e', 'process.exit(0)'],
+    });
+    expect(durableRoute?.isError).not.toBe(true);
+    const durablePayload = durableRoute?.structuredContent as Record<string, unknown>;
+    expect(durablePayload.repoId).toBe(fx.repository.repoId);
+    expect(durablePayload.decision).toBeTruthy();
+  });
+
+  test('P1 repository_get, validate, refresh, update, disable, and remove preserve lifecycle and audit invariants', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const inspected = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'summary',
+    });
+    expect(inspected?.isError).not.toBe(true);
+    expect(JSON.stringify(inspected?.structuredContent ?? {})).toContain(fx.repository.repoId);
+
+    const validated = await callRepositoryTool(fx.controllerHome, 'repository_validate', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'summary',
+    });
+    expect(validated?.isError).not.toBe(true);
+    const valPayload = validated?.structuredContent as Record<string, unknown>;
+    expect(valPayload.detailLevel).toBe('summary');
+    expect(valPayload.validation).toBeTruthy();
+
+    const refreshed = await callRepositoryTool(fx.controllerHome, 'repository_refresh', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'summary',
+    });
+    expect(refreshed?.isError).not.toBe(true);
+
+    const updated = await callRepositoryTool(fx.controllerHome, 'repository_update', {
+      repo_id: fx.repository.repoId,
+      display_name: 'gw-route-updated',
+      default_branch: 'main',
+    });
+    expect(updated?.isError).not.toBe(true);
+    const updatedRepo = getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true });
+    expect(updatedRepo.displayName).toBe('gw-route-updated');
+
+    const disabled = await callRepositoryTool(fx.controllerHome, 'repository_disable', {
+      repo_id: fx.repository.repoId,
+    });
+    expect(disabled?.isError).not.toBe(true);
+    expect(getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true }).enabled).toBe(false);
+
+    const removed = await callRepositoryTool(fx.controllerHome, 'repository_remove', {
+      repo_id: fx.repository.repoId,
+    });
+    expect(removed?.isError).not.toBe(true);
+    expect(getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true }).removedAt).toBeTruthy();
+
+    const afterRemoveGet = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      include_removed: false,
+    });
+    expect(afterRemoveGet?.isError).toBe(true);
+
+    const afterRemoveIncluded = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      include_removed: true,
+      detail_level: 'summary',
+    });
+    expect(afterRemoveIncluded?.isError).not.toBe(true);
+  });
+});
+

@@ -4,9 +4,11 @@ import { setHostBuildCpuProbeForTest } from '../../src/runtime/resources/leases/
 import {
   claimsForCheck,
   claimsForRepositoryCommand,
+  claimControllerSystem,
   claimGitRefsWithMode,
   claimGitWorktrees,
   claimProviderState,
+  claimRepositoryState,
   claimHostService,
   claimGitWorktreesRead,
   claimRequiredPathWrites,
@@ -1411,6 +1413,17 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claimsForAssistantPluginAction(action('exclusive'), otherRepository, 'external-provider')).toEqual([
       claimGitRefsWithMode('repo2', 'exclusive'),
     ]);
+  });
+
+  test('plugin controller and repository state claims use canonical resource builders', () => {
+    for (const mode of ['read', 'write', 'exclusive'] as const) {
+      expect(claimControllerSystem('repo-state', mode)).toEqual({
+        resourceKey: 'controller-system:repo-state',
+        mode,
+      });
+      expect(claimRepositoryState('repo1', mode)).toEqual({ resourceKey: 'repo-state:repo1', mode });
+    }
+    expect(claimRepositoryState('repo2', 'write')).not.toEqual(claimRepositoryState('repo1', 'write'));
   });
 
   test('iOS plugin exact UDIDs use the same host authority across repositories', () => {

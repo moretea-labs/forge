@@ -182,28 +182,45 @@ struct AgentScrollMetricsPreferenceKey: PreferenceKey {
 
 struct AgentPane: View {
     @ObservedObject var model: NativeWorkspace
+    @ObservedObject private var streamState: AgentStreamState
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onChooseProject: () -> Void
     @Binding var selectedWorkSurfaceRaw: String
     @Binding var workSurfaceVisible: Bool
     @Binding var workSurfaceMaximized: Bool
-    @State private var showActivityDetails = false
-    @State private var expandedMessageActivities: Set<String> = []
-    @State private var expandedUserInstructions: Set<String> = []
-    @State private var pendingAgentCommand: String?
-    @State private var showProviderThinking = false
-    @State private var isComposerDropTarget = false
-    @State private var conversationScrollTracker = AgentScrollMetricsTracker()
-    @State private var conversationViewportHeight: CGFloat = 0
-    @State private var followsLatestConversation = true
+
+    init(
+        model: NativeWorkspace,
+        onChooseProject: @escaping () -> Void = {},
+        selectedWorkSurfaceRaw: Binding<String>,
+        workSurfaceVisible: Binding<Bool>,
+        workSurfaceMaximized: Binding<Bool>
+    ) {
+        self.model = model
+        self._streamState = ObservedObject(wrappedValue: model.streamState)
+        self.onChooseProject = onChooseProject
+        self._selectedWorkSurfaceRaw = selectedWorkSurfaceRaw
+        self._workSurfaceVisible = workSurfaceVisible
+        self._workSurfaceMaximized = workSurfaceMaximized
+    }
+    @State var showActivityDetails = false
+    @State var expandedMessageActivities: Set<String> = []
+    @State var expandedUserInstructions: Set<String> = []
+    @State var pendingAgentCommand: String?
+    @State var showProviderThinking = false
+    @State var isComposerDropTarget = false
+    @State var conversationScrollTracker = AgentScrollMetricsTracker()
+    @State var conversationViewportHeight: CGFloat = 0
+    @State var followsLatestConversation = true
     @StateObject private var voiceDictation = AgentVoiceDictation()
-    @State private var voiceBaseDraft = ""
-    @State private var restoreComposerFocusAfterWorkSurface = false
-    @State private var fileSearchQuery = ""
-    @State private var fileSelectedResourceID: String?
+    @State var voiceBaseDraft = ""
+    @State var restoreComposerFocusAfterWorkSurface = false
+    @State var fileSearchQuery = ""
+    @State var fileSelectedResourceID: String?
     @FocusState private var composerFocused: Bool
 
-    private var selectedWorkSurface: AgentWorkSurface {
+    var selectedWorkSurface: AgentWorkSurface {
         AgentWorkSurface(rawValue:selectedWorkSurfaceRaw) ?? .changes
     }
 
@@ -232,73 +249,8 @@ struct AgentPane: View {
 
     /// One compact header aligned with the left workspace switcher.
     /// Keep the trailing toggle inside the main pane, not the system-centered toolbar.
-    private var conversationHeader: some View {
-        HStack(spacing:8) {
-            Text(model.thread?.title ?? "新会话")
-                .font(.system(size:12,weight:.medium))
-                .foregroundStyle(ForgePalette.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .accessibilityIdentifier("agent.conversation.title")
-            Spacer(minLength:8)
-            agentWorkspaceStatusChip
-                .frame(width:ForgeClientDesign.Shell.workspaceStatusSlotWidth,alignment:.trailing)
-            inspectorToggleButton
-        }
-        .padding(.horizontal,16)
-        .frame(height:ForgeClientDesign.Shell.conversationHeaderHeight)
-        .accessibilityElement(children:.contain)
-        .accessibilityIdentifier("agent.conversation.header")
-    }
 
-    private var agentScopeLabel: String {
-        [model.semanticProject?.displayName, model.project?.label, model.checkoutBranch]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator:" › ")
-    }
-
-    private var agentWorkspaceStatusColor: Color {
-        if model.busy || model.zenRefinementActive { return .orange }
-        if !model.checkoutIsAvailable { return .orange }
-        if model.selectedProviderReady { return .green }
-        return ForgePalette.secondary
-    }
-
-    /// Keep the compact status slot informative without turning refresh into an ambiguous dot action.
-    private var agentWorkspaceStatusChip: some View {
-        Menu {
-            Button(model.agentWorkspaceStatusLabel) {}
-                .disabled(true)
-            if !agentScopeLabel.isEmpty {
-                Button(agentScopeLabel) {}
-                    .disabled(true)
-            }
-            Button(model.agentWorkspaceStatusDetail) {}
-                .disabled(true)
-            Divider()
-            Button {
-                Task { await model.refresh() }
-            } label: {
-                Label("刷新工作区",systemImage:"arrow.clockwise")
-            }
-        } label: {
-            Circle()
-                .fill(agentWorkspaceStatusColor)
-                .frame(width:6,height:6)
-                .frame(width:24,height:24)
-                .contentShape(RoundedRectangle(cornerRadius:8,style:.continuous))
-                .forgeHoverFill(cornerRadius:8)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .help("查看工作区状态")
-        .accessibilityLabel("工作区状态")
-        .accessibilityValue("\(agentScopeLabel.isEmpty ? (model.thread?.title ?? "Forge") : agentScopeLabel) · \(model.agentWorkspaceStatusLabel)")
-        .accessibilityHint("打开状态详情和刷新操作")
-        .accessibilityIdentifier("agent.workspace-scope")
-    }
-
-    private var availableWorkSurfaces: [AgentWorkSurface] {
+    var availableWorkSurfaces: [AgentWorkSurface] {
         AgentWorkSurface.availableTabs(
             hasCheckout:model.checkoutId != nil,
             hasProject:model.thread?.projectId != nil,
@@ -307,7 +259,7 @@ struct AgentPane: View {
     }
 
     /// The same control remains in place while open, so users never have to hunt for close.
-    private var inspectorToggleButton: some View {
+    var inspectorToggleButton: some View {
         Button {
             if workSurfaceVisible {
                 closeWorkSurface()
@@ -326,7 +278,7 @@ struct AgentPane: View {
         .accessibilityIdentifier(AgentConversationHeaderContract.inspectorIdentifier)
     }
 
-    private var inspectorHeader: some View {
+    var inspectorHeader: some View {
         HStack(spacing:3) {
             ForEach(AgentWorkSurface.allCases) { surface in
                 let selected = selectedWorkSurface == surface
@@ -366,7 +318,7 @@ struct AgentPane: View {
         .accessibilityIdentifier("agent.inspector.tabs")
     }
 
-    private func agentContent(availableWidth:CGFloat) -> some View {
+    func agentContent(availableWidth:CGFloat) -> some View {
         let splitWidth = max(0, availableWidth - 16)
         let workSurfacePresentation = AgentWorkSurfaceLayout.presentation(
             isVisible:workSurfaceVisible,
@@ -728,14 +680,14 @@ struct AgentPane: View {
                                         Text(agentActivityTitle)
                                             .font(.system(size:11.5,weight:.semibold))
                                             .foregroundStyle(ForgePalette.ink)
-                                        Text(model.liveActivity?.lastActivity
+                                        Text(streamState.liveActivity?.lastActivity
                                              ?? (model.zenRefinementActive ? "正在只读核对 Requirement / Plan…" : "正在处理请求…"))
                                             .font(.system(size:10.5))
                                             .foregroundStyle(ForgePalette.secondary)
                                             .lineLimit(1)
                                     }
                                     Spacer(minLength:8)
-                                    if let liveActivity = model.liveActivity, liveActivity.toolActivityCount > 0 {
+                                    if let liveActivity = streamState.liveActivity, liveActivity.toolActivityCount > 0 {
                                         let activitySummary = NativeWorkspace.activitySummary(
                                             events:liveActivity.events ?? [],
                                             reportedCount:liveActivity.toolActivityCount
@@ -747,7 +699,7 @@ struct AgentPane: View {
                                             .accessibilityLabel(activitySummary.accessibilityLabel)
                                             .accessibilityIdentifier("agent.activity.live-summary")
                                     }
-                                    if let count = model.liveActivity?.events?.count, count > 4 {
+                                    if let count = streamState.liveActivity?.events?.count, count > 4 {
                                         Button(showActivityDetails ? "收起" : "全部过程") {
                                             withAnimation(reduceMotion ? nil : .easeOut(duration:0.16)) {
                                                 showActivityDetails.toggle()
@@ -760,7 +712,7 @@ struct AgentPane: View {
                                     }
                                 }
 
-                                if !model.streamedReasoning.isEmpty {
+                                if !streamState.streamedReasoning.isEmpty {
                                     VStack(alignment:.leading,spacing:5) {
                                         Button {
                                             showProviderThinking.toggle()
@@ -775,7 +727,7 @@ struct AgentPane: View {
                                         .buttonStyle(.plain)
                                         .font(.system(size:10.5,weight:.medium))
                                         .foregroundStyle(ForgePalette.secondary)
-                                        Text(model.streamedReasoning)
+                                        Text(streamState.streamedReasoning)
                                             .font(.system(size:11))
                                             .foregroundStyle(ForgePalette.secondary)
                                             .lineSpacing(4)
@@ -784,15 +736,15 @@ struct AgentPane: View {
                                     }
                                     .accessibilityIdentifier("agent.streaming-reasoning")
                                 }
-                                if !model.streamedAnswer.isEmpty {
+                                if !streamState.streamedAnswer.isEmpty {
                                     AgentAssistantMessageBody(
-                                        text:model.streamedAnswer,
+                                        text:streamState.streamedAnswer,
                                         accessibilityIdentifierPrefix:"agent.streaming-response"
                                     )
                                         .accessibilityIdentifier("agent.streaming-response")
                                 }
 
-                                let allActivityEvents = model.liveActivity?.events ?? []
+                                let allActivityEvents = streamState.liveActivity?.events ?? []
                                 let retainedToolCount = allActivityEvents.filter { $0.phase == "tool" }.count
                                 let activityEvents = showActivityDetails
                                     ? allActivityEvents
@@ -803,7 +755,7 @@ struct AgentPane: View {
                                             activityTrailRow(event)
                                         }
                                     }
-                                    if let total = model.liveActivity?.toolActivityCount, total > retainedToolCount {
+                                    if let total = streamState.liveActivity?.toolActivityCount, total > retainedToolCount {
                                         Text("仅显示最近 \(retainedToolCount) 条调用记录 · 共 \(total) 次")
                                             .font(.system(size:9.5))
                                             .foregroundStyle(.tertiary)
@@ -1260,23 +1212,23 @@ struct AgentPane: View {
         .onDisappear { voiceDictation.stop() }
     }
 
-    private func cancelVoiceDictation() {
+    func cancelVoiceDictation() {
         voiceDictation.cancel()
         model.draft = voiceBaseDraft
         composerFocused = true
     }
 
-    private var agentActivityTitle: String {
+    var agentActivityTitle: String {
         if model.zenRefinementActive { return "自动精化 · 第 \(model.zenRefinementRound)/\(ZenChangeProposal.refinementMaximumRounds) 轮" }
         return NativeWorkspace.agentActivityTitle(
-            phase:model.liveActivity?.phase,
-            lastActivity:model.liveActivity?.lastActivity,
-            hasStreamedAnswer:!model.streamedAnswer.isEmpty,
-            hasStreamedReasoning:!model.streamedReasoning.isEmpty
+            phase:streamState.liveActivity?.phase,
+            lastActivity:streamState.liveActivity?.lastActivity,
+            hasStreamedAnswer:!streamState.streamedAnswer.isEmpty,
+            hasStreamedReasoning:!streamState.streamedReasoning.isEmpty
         )
     }
 
-    private var agentEmptyStateDescription: String {
+    var agentEmptyStateDescription: String {
         if model.isProjectOnlyConversation {
             if let reason = model.agentSendBlockReason { return reason }
             return "当前项目可用于需求与计划对话；关联本地工作区后即可执行代码操作。"
@@ -1294,7 +1246,7 @@ struct AgentPane: View {
         return "描述你想完成的工作，或选择下方的常用操作。"
     }
 
-    private func openWorkSurface(_ surface: AgentWorkSurface) {
+    func openWorkSurface(_ surface: AgentWorkSurface) {
         guard availableWorkSurfaces.contains(surface) else { return }
         let newlyOpened = !workSurfaceVisible || selectedWorkSurface != surface
         selectedWorkSurfaceRaw = surface.rawValue
@@ -1308,12 +1260,12 @@ struct AgentPane: View {
         }
     }
 
-    private func closeWorkSurface() {
+    func closeWorkSurface() {
         workSurfaceVisible = false
         workSurfaceMaximized = false
     }
 
-    private func workSurfaceContent() -> some View {
+    func workSurfaceContent() -> some View {
         let isActive: (AgentWorkSurface) -> Bool = { surface in
             AgentWorkSurface.isActive(
                 surface,selected:selectedWorkSurface,inspectorVisible:workSurfaceVisible)
@@ -1368,7 +1320,7 @@ struct AgentPane: View {
         .background(ForgePalette.canvas)
     }
 
-    private func starterPromptButton(
+    func starterPromptButton(
         _ title: String,
         systemImage: String,
         prompt: String,
@@ -1397,393 +1349,10 @@ struct AgentPane: View {
             : requiresCheckout && model.checkoutId == nil ? "请先选择包含可用工作区的项目" : title)
     }
 
-    @State private var expandedActivityEventIDs: Set<String> = []
-    @State private var copiedActivityEventID: String?
+    @State var expandedActivityEventIDs: Set<String> = []
+    @State var copiedActivityEventID: String?
 
-    private func activityTrailRow(_ event: AgentLiveActivityEvent) -> some View {
-        HStack(alignment:.top,spacing:8) {
-            ZStack {
-                Circle()
-                    .fill(activityStatusColor(event).opacity(event.status == "running" ? 0.07 : 0.11))
-                    .frame(width:21,height:21)
-                Image(systemName:activityStatusIcon(event))
-                    .font(.system(size:8.5,weight:.semibold))
-                    .foregroundStyle(activityStatusColor(event))
-            }
-            VStack(alignment:.leading,spacing:4) {
-                HStack(spacing:6) {
-                    Text(event.phase == "tool" ? "工具 · \(event.displayTitle)" : event.displayTitle)
-                        .font(.system(size:10.5,weight:.medium))
-                        .foregroundStyle(ForgePalette.secondary)
-                        .lineLimit(1)
-                        .help(event.toolCallId.map { "调用 ID：\($0)" } ?? event.label)
-                    Spacer(minLength:4)
-                    if let duration = event.durationLabel {
-                        Text(duration)
-                            .font(.system(size:9,design:.monospaced))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityIdentifier("agent.activity.duration.\(event.id)")
-                    }
-                    if let status = activityStatusTitle(event) {
-                        Text(status)
-                            .font(.system(size:9.5,weight:.semibold))
-                            .foregroundStyle(activityStatusColor(event))
-                            .accessibilityIdentifier("agent.activity.status.\(event.id)")
-                    }
-                }
-                if event.phase == "tool", event.displayTitle != event.label {
-                    Text(event.label)
-                        .font(.system(size:8.5,design:.monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-                if let detail = event.correlationLabel {
-                    Text(detail)
-                        .font(.system(size:9.5,design:.monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(event.phase == "message" ? 7 : 2)
-                        .textSelection(.enabled)
-                        .help(event.detail ?? detail)
-                }
-                if let runtimeTiming = event.runtimeTimingLabel {
-                    Text(runtimeTiming)
-                        .font(.system(size:9,design:.monospaced))
-                        .foregroundStyle(ForgePalette.secondary.opacity(0.72))
-                        .help("Forge 服务端分解计时；顶部耗时是本次调用的可见墙钟耗时。")
-                        .accessibilityLabel("Forge 服务端计时：\(runtimeTiming)")
-                        .accessibilityIdentifier("agent.activity.runtime-timing.\(event.id)")
-                }
-                if let output=NativeWorkspace.activityOutputPresentation(for:event) {
-                    let isExpanded=expandedActivityEventIDs.contains(event.id)
-                    let isCopied=copiedActivityEventID == event.id
-                    VStack(alignment:.leading,spacing:5) {
-                        HStack(spacing:8) {
-                            Text("工具输出")
-                                .font(.system(size:9,weight:.medium))
-                                .foregroundStyle(ForgePalette.secondary)
-                            Spacer(minLength:4)
-                            Button {
-                                if isExpanded { expandedActivityEventIDs.remove(event.id) }
-                                else { expandedActivityEventIDs.insert(event.id) }
-                                if copiedActivityEventID == event.id { copiedActivityEventID=nil }
-                            } label: {
-                                Text(isExpanded ? "收起" : "展开")
-                                    .font(.system(size:9,weight:.medium))
-                            }
-                            .buttonStyle(.plain)
-                            .help(isExpanded ? "收起此条工具输出" : "展开查看此条保留的完整输出")
-                            .accessibilityLabel(isExpanded ? "收起此条工具输出" : "展开此条工具输出")
-                            .accessibilityHint("展开后可滚动查看当前保留的输出内容。")
-                            .accessibilityIdentifier("agent.activity.output.toggle.\(event.id)")
-                            Button {
-                                copyAgentText(output.text)
-                                copiedActivityEventID=event.id
-                            } label: {
-                                Image(systemName:isCopied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size:9,weight:.medium))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(isCopied ? Color.green : ForgePalette.secondary)
-                            .help(isCopied ? "已复制此条工具输出" : "复制此条工具输出")
-                            .accessibilityLabel(isCopied ? "已复制此条工具输出" : "复制此条工具输出")
-                            .accessibilityIdentifier("agent.activity.output.copy.\(event.id)")
-                        }
-                        if let truncationLabel=output.truncationLabel {
-                            Text(truncationLabel)
-                                .font(.system(size:10.5,weight:.medium))
-                                .foregroundStyle(Color.orange)
-                                .fixedSize(horizontal:false,vertical:true)
-                                .frame(maxWidth:.infinity,alignment:.leading)
-                                .help(truncationLabel)
-                                .accessibilityLabel(truncationLabel)
-                                .accessibilityHint("当前输出可能不完整，不应当作完整日志。")
-                                .accessibilityIdentifier("agent.activity.output.truncation.\(event.id)")
-                        }
-                        if isExpanded {
-                            ScrollView {
-                                Text(output.text)
-                                    .font(.system(size:9,design:.monospaced))
-                                    .foregroundStyle(ForgePalette.ink.opacity(0.82))
-                                    .frame(maxWidth:.infinity,alignment:.leading)
-                                    .fixedSize(horizontal:false,vertical:true)
-                                    .textSelection(.enabled)
-                            }
-                            .frame(maxHeight:220)
-                            .accessibilityIdentifier("agent.activity.output.detail.\(event.id)")
-                        } else {
-                            Text(output.text)
-                                .font(.system(size:9,design:.monospaced))
-                                .foregroundStyle(ForgePalette.ink.opacity(0.82))
-                                .lineLimit(6)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .padding(.top,2)
-                }
-            }
-            .frame(maxWidth:.infinity,alignment:.leading)
-        }
-        .frame(maxWidth:.infinity,alignment:.leading)
-        .accessibilityIdentifier("agent.activity.event.\(event.id)")
-    }
 
-    private func activityStatusTitle(_ event: AgentLiveActivityEvent) -> String? {
-        guard event.phase == "tool" else { return nil }
-        return event.statusLabel
-    }
-
-    private func activityStatusColor(_ event: AgentLiveActivityEvent) -> Color {
-        if event.phase == "message" { return ForgePalette.secondary }
-        switch event.status {
-        case "completed": return Color.green
-        case "failed": return Color.red
-        case "unknown": return Color.orange
-        default: return ForgePalette.secondary
-        }
-    }
-
-    private func activityStatusIcon(_ event: AgentLiveActivityEvent) -> String {
-        if event.phase == "message" { return "text.bubble" }
-        switch event.status {
-        case "completed": return "checkmark"
-        case "failed": return "exclamationmark"
-        case "unknown": return "questionmark.circle"
-        default: return activityIcon(event.phase)
-        }
-    }
-
-    private var composerConfigurationStrip: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing:5) {
-                composerQuickConfigurationControls
-            }
-            .frame(height:ForgeClientDesign.Shell.composerControlHeight)
-        }
-        .scrollIndicators(.hidden)
-        .frame(height:ForgeClientDesign.Shell.composerControlHeight)
-        .disabled(model.busy || model.zenRefinementActive)
-        .accessibilityIdentifier("agent.composer.configuration")
-    }
-
-    @ViewBuilder
-    private var composerQuickConfigurationControls: some View {
-        if model.thread?.readOnly == true {
-            Label("只读",systemImage:"lock.fill")
-                .font(.system(size:10,weight:.medium))
-                .foregroundStyle(ForgePalette.secondary)
-                .accessibilityIdentifier("agent.read-only")
-            Button {
-                model.openWorkbench()
-            } label: {
-                Label("返回 Zen",systemImage:"arrow.uturn.backward")
-                    .font(.system(size:10,weight:.medium))
-            }
-            .buttonStyle(.plain)
-            .disabled(model.busy)
-            .help("返回 Zen 审阅提案")
-            .accessibilityIdentifier("agent.return-to-zen")
-        }
-        if showsQuickProviderPicker {
-            quickProviderMenu
-        }
-        quickModelControl
-        if model.thread?.readOnly != true,
-           model.checkoutId != nil,
-           NativeWorkspace.matchesExternalProvider(model.selectedProvider) {
-            quickRepositoryAccessMenu
-        }
-    }
-
-    private var showsQuickProviderPicker: Bool {
-        !providerSelectionLocked && quickProviderCount > 1
-    }
-
-    private var quickProviderCount: Int {
-        let profiles = model.localApiSettings?.profiles ?? []
-        var count = profiles.filter(\.endpointReady).count
-        if model.joyCodeProfileReady { count += 1 }
-        if model.selectedProvider == "joycode" && !model.joyCodeProfileReady { count += 1 }
-        if let selectedProfile = profiles.first(where: { $0.providerId == model.selectedProvider }),
-           !selectedProfile.endpointReady {
-            count += 1
-        } else if model.selectedProvider == "api" {
-            count += 1
-        }
-        return count
-    }
-
-    private var providerSelectionLocked: Bool {
-        model.busy
-    }
-
-    private var quickProviderMenu: some View {
-        Menu {
-            if let profiles = model.localApiSettings?.profiles {
-                ForEach(profiles) { profile in
-                    Button {
-                        model.selectThreadProvider(profile.providerId)
-                    } label: {
-                        if model.selectedProvider == profile.providerId {
-                            Label(profile.label,systemImage:"checkmark")
-                        } else {
-                            Text(profile.label)
-                        }
-                    }
-                    .disabled(!profile.endpointReady && model.selectedProvider != profile.providerId)
-                }
-            }
-
-            if model.joyCodeProfileReady || model.selectedProvider == "joycode" {
-                Button {
-                    model.selectThreadProvider("joycode")
-                } label: {
-                    if model.selectedProvider == "joycode" {
-                        Label("JoyCode",systemImage:"checkmark")
-                    } else {
-                        Text("JoyCode")
-                    }
-                }
-                .disabled(!model.joyCodeProfileReady)
-            }
-        } label: {
-            quickControlLabel(
-                quickProviderLabel,
-                systemImage:model.selectedProvider == "joycode" ? "sparkles" :
-                    (NativeWorkspace.matchesExternalProvider(model.selectedProvider) ? "server.rack" : "cpu")
-            )
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .tint(ForgePalette.secondary)
-        .fixedSize()
-        .disabled(providerSelectionLocked)
-        .help("切换当前会话的模型服务；已有消息保留，默认服务只影响新会话")
-        .accessibilityLabel("模型服务")
-        .accessibilityValue(quickProviderLabel)
-        .accessibilityIdentifier("agent.provider.quick")
-    }
-
-    private var quickModelControl: some View {
-        Button {
-            model.show(.settings)
-        } label: {
-            quickControlLabel(quickModelLabel, systemImage: "cube")
-        }
-        .buttonStyle(.plain)
-        .tint(ForgePalette.secondary)
-        .fixedSize()
-        .disabled(model.busy)
-        .help("打开设置管理当前模型服务")
-        .accessibilityLabel("模型")
-        .accessibilityValue(quickModelLabel)
-        .accessibilityIdentifier("agent.model.quick")
-    }
-
-    private var quickRepositoryAccessMenu: some View {
-        Menu {
-            Button {
-                Task { _ = await model.setRepositoryAccessMode("request") }
-            } label: {
-                if model.repositoryAccessMode == "request" {
-                    Label("请求权限",systemImage:"checkmark")
-                } else {
-                    Text("请求权限")
-                }
-            }
-
-            Button {
-                Task { _ = await model.setRepositoryAccessMode("full_access") }
-            } label: {
-                if model.repositoryAccessMode == "full_access" {
-                    Label("完全访问",systemImage:"checkmark")
-                } else {
-                    Text("完全访问")
-                }
-            }
-            Divider()
-            Button {
-                Task { await model.loadRepositoryAccess() }
-            } label: {
-                Label("重新读取权限",systemImage:"arrow.clockwise")
-            }
-            .help("从当前项目重新读取已保存的权限模式")
-            .accessibilityLabel("重新读取项目权限")
-            .accessibilityHint("重新读取当前项目的权限状态；读取期间暂停发送")
-            .accessibilityIdentifier("agent.repository-access.retry")
-        } label: {
-            quickControlLabel(
-                model.repositoryAccessMode == "full_access" ? "完全访问" : "请求权限",
-                systemImage:model.repositoryAccessMode == "full_access" ? "checkmark.shield" : "lock"
-            )
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .tint(ForgePalette.secondary)
-        .fixedSize()
-        .disabled(model.busy || model.repositoryAccessLoading)
-        .help("当前模型服务的项目权限")
-        .accessibilityLabel("项目权限")
-        .accessibilityValue(model.repositoryAccessMode == "full_access" ? "完全访问" : "请求权限")
-        .accessibilityIdentifier("agent.repository-access.quick")
-    }
-
-    private func quickControlLabel(_ title:String,systemImage:String) -> some View {
-        HStack(spacing:3) {
-            Image(systemName:systemImage)
-                .font(.system(size:11.5,weight:.medium))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(ForgePalette.secondary.opacity(0.78))
-            Text(title)
-                .font(ForgeClientDesign.Shell.control)
-                .foregroundStyle(ForgePalette.secondary.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth:138,alignment:.leading)
-            Image(systemName:"chevron.down")
-                .font(.system(size:6.5,weight:.semibold))
-                .foregroundStyle(ForgePalette.secondary.opacity(0.45))
-        }
-        .padding(.horizontal,5)
-        .frame(height:ForgeClientDesign.Shell.composerControlHeight)
-        .contentShape(RoundedRectangle(cornerRadius:8,style:.continuous))
-        .forgeHoverFill(cornerRadius:8)
-    }
-
-    private var quickProviderLabel: String {
-        if model.selectedProvider == "joycode" { return "JoyCode" }
-        return model.localApiSettings?.profiles.first(where: { $0.providerId == model.selectedProvider })?.label ?? "选择服务"
-    }
-
-    private var quickModelLabel: String {
-        model.selectedApiModel.isEmpty ? "模型" : model.selectedApiModel
-    }
-
-    private func activityIcon(_ phase: String) -> String {
-        switch phase {
-        case "tool": return "hammer"
-        case "responding": return "text.bubble"
-        case "finishing": return "checkmark.circle"
-        case "thinking": return "brain.head.profile"
-        default: return "bolt"
-        }
-    }
-
-    private func contextChip(_ title: String, systemImage: String, remove: @escaping () -> Void) -> some View {
-        HStack(spacing:6) {
-            Image(systemName:systemImage)
-                .font(.system(size:9.5,weight:.medium))
-            Text(title).lineLimit(1)
-            Button(action:remove) {
-                Image(systemName:"xmark")
-                    .font(.system(size:8,weight:.semibold))
-            }
-            .buttonStyle(.plain)
-        }
-        .font(.system(size:10.5,weight:.medium))
-        .foregroundStyle(ForgePalette.secondary)
-        .padding(.horizontal,8)
-        .frame(height:25)
-        .background(ForgePalette.softFill,
-                    in:RoundedRectangle(cornerRadius:8,style:.continuous))
-    }
 
 
 }
@@ -1821,1309 +1390,3 @@ func copyAgentText(_ text: String) {
     NSPasteboard.general.setString(text,forType:.string)
 }
 
-struct AgentCapabilitiesInspector: View {
-    @ObservedObject var model: NativeWorkspace
-    var isActive: Bool = true
-    let onManagePlugins: () -> Void
-
-    private var installedPlugins: [PluginManagementItem] {
-        model.pluginManagement.filter { $0.installedVersion != nil }
-    }
-
-    private var readyProjectPlugins: [ProjectPluginDetail] {
-        model.plugins.filter { $0.enabled && $0.ready }
-    }
-
-    private var currentToolCount: Int {
-        model.plugins.reduce(0) { $0 + $1.actionCount }
-    }
-
-    private var installedAuthorizationCount: Int {
-        installedPlugins.reduce(0) { $0 + $1.authorizationCount }
-    }
-
-    private var hasActiveInstalledPlugin: Bool {
-        installedPlugins.contains { $0.enabled == true }
-    }
-
-    private func installedPluginStatusColor(_ item: PluginManagementItem) -> Color {
-        if item.enabled == true { return Color.green }
-        if item.enabled == false { return Color.orange }
-        return ForgePalette.secondary
-    }
-
-    var body: some View {
-        Group {
-            if isActive {
-                activeContent
-            } else {
-                Color.clear
-            }
-        }
-        .task(id:isActive) {
-            guard isActive else { return }
-            if (model.pluginManagement.isEmpty && !model.pluginManagementLoading)
-                || (model.toolSurface == nil && !model.toolSurfaceLoading) {
-                await model.loadAgentCapabilities()
-            }
-        }
-    }
-
-    private var activeContent: some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:12) {
-                HStack(spacing:8) {
-                    Text("当前可用")
-                        .font(.system(size:10.5,weight:.semibold))
-                        .foregroundStyle(ForgePalette.secondary)
-                    Spacer(minLength:8)
-                    Button {
-                        onManagePlugins()
-                    } label: {
-                        HStack(spacing:4) {
-                            Text("插件与授权")
-                            Image(systemName:"chevron.right")
-                                .font(.system(size:8.5,weight:.semibold))
-                        }
-                        .font(.system(size:9.75,weight:.medium))
-                        .foregroundStyle(ForgePalette.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("打开完整插件与授权管理")
-                    .accessibilityIdentifier("agent.capabilities.manage-plugins")
-                }
-
-                capabilityRow(
-                    icon:"puzzlepiece.extension",
-                    title:"Plugins",
-                    detail:pluginSummary,
-                    identifier:AgentCapabilitiesContract.pluginIdentifier,
-                    status:pluginStatus,
-                    active:hasActiveInstalledPlugin || !readyProjectPlugins.isEmpty
-                )
-
-                if model.pluginManagementLoading && model.pluginManagement.isEmpty {
-                    HStack(spacing:8) {
-                        ProgressView().controlSize(.small)
-                        Text("正在读取插件…")
-                            .font(.system(size:10.5))
-                            .foregroundStyle(ForgePalette.secondary)
-                    }
-                    .padding(.top,2)
-                } else if let error = model.pluginManagementError {
-                    HStack(spacing:7) {
-                        Image(systemName:"exclamationmark.circle")
-                            .font(.system(size:9.5,weight:.medium))
-                        Text("读取失败")
-                            .font(.system(size:10))
-                            .lineLimit(1)
-                        Spacer(minLength:6)
-                        Button("重试") {
-                            Task { await model.loadPluginManagement() }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size:9.5,weight:.medium))
-                    }
-                    .foregroundStyle(Color.orange.opacity(0.88))
-                    .help(error)
-                } else if !installedPlugins.isEmpty {
-                    VStack(alignment:.leading,spacing:5) {
-                        ForEach(Array(installedPlugins.prefix(3))) { item in
-                            HStack(spacing:7) {
-                                Circle()
-                                    .fill(installedPluginStatusColor(item))
-                                    .frame(width:5,height:5)
-                                Text(item.name)
-                                    .font(.system(size:10.25,weight:.medium))
-                                    .foregroundStyle(ForgePalette.ink.opacity(0.9))
-                                    .lineLimit(1)
-                                Spacer(minLength:6)
-                                if item.enabled == false {
-                                    Text("停用")
-                                        .font(.system(size:9))
-                                        .foregroundStyle(Color.orange.opacity(0.9))
-                                } else if item.enabled == nil {
-                                    Text("未知")
-                                        .font(.system(size:9))
-                                        .foregroundStyle(ForgePalette.secondary)
-                                } else if item.authorizationCount > 0 {
-                                    Text("\(item.authorizationCount) 授权")
-                                        .font(.system(size:9))
-                                        .foregroundStyle(ForgePalette.secondary)
-                                }
-                            }
-                            .padding(.vertical,2)
-                            .help("\(item.name) · \(item.installedVersion ?? item.version)")
-                        }
-                        if installedPlugins.count > 3 {
-                            Text("另有 \(installedPlugins.count - 3) 个已安装插件")
-                                .font(.system(size:9.25))
-                                .foregroundStyle(.tertiary)
-                                .padding(.leading,12)
-                        }
-                    }
-                    .padding(.leading,30)
-                }
-
-                ForEach(AgentCapabilityExtension.visibleCases) { extensionPoint in
-                    capabilityRow(
-                        icon:extensionPoint.symbol,
-                        title:extensionPoint.title,
-                        detail:extensionDetail(extensionPoint),
-                        identifier:extensionPoint.accessibilityIdentifier,
-                        status:extensionStatus(extensionPoint),
-                        active:extensionActive(extensionPoint),
-                        muted:!extensionActive(extensionPoint),
-                        actionTitle:mcpRefreshTitle,
-                        action:{ Task { await model.loadToolSurface() } }
-                    )
-                }
-            }
-            .padding(14)
-            .frame(maxWidth:.infinity,alignment:.leading)
-        }
-        .accessibilityIdentifier(AgentCapabilitiesContract.panelIdentifier)
-    }
-
-    private var mcpRefreshTitle: String? {
-        guard !model.toolSurfaceLoading else { return nil }
-        if model.toolSurfaceError != nil { return "重试" }
-        return model.toolSurface?.staleConnector == true ? "刷新" : nil
-    }
-
-    private func extensionDetail(_ extensionPoint: AgentCapabilityExtension) -> String {
-        guard extensionPoint == .mcp else { return extensionPoint.summary }
-        if let surface = model.toolSurface {
-            let summary = "\(surface.toolSurface) \(surface.version) · \(surface.exposedToolCount) 个工具 · \(surface.capabilityCount) 项能力"
-            if model.toolSurfaceLoading { return "\(summary) · 刷新中" }
-            if model.toolSurfaceError != nil { return "\(summary) · 最近确认" }
-            return summary
-        }
-        if model.toolSurfaceLoading { return "正在读取 Controller 工具面…" }
-        if model.toolSurfaceError != nil { return "Controller 工具面状态暂未确认。" }
-        return "等待读取 Controller 工具面。"
-    }
-
-    private func extensionStatus(_ extensionPoint: AgentCapabilityExtension) -> String {
-        guard extensionPoint == .mcp else { return "待接入" }
-        if model.toolSurfaceLoading { return model.toolSurface == nil ? "读取中" : "刷新中" }
-        if model.toolSurfaceError != nil { return model.toolSurface == nil ? "未知" : "需确认" }
-        if let surface = model.toolSurface { return surface.staleConnector ? "需刷新" : "可用" }
-        return "待读取"
-    }
-
-    private func extensionActive(_ extensionPoint: AgentCapabilityExtension) -> Bool {
-        guard extensionPoint == .mcp,
-              !model.toolSurfaceLoading,
-              model.toolSurfaceError == nil,
-              let surface = model.toolSurface
-        else { return false }
-        return !surface.staleConnector
-    }
-
-    private var pluginStatus: String {
-        if model.pluginManagementLoading && model.pluginManagement.isEmpty { return "读取中" }
-        if model.pluginManagementError != nil && model.pluginManagement.isEmpty { return "未知" }
-        return installedPlugins.isEmpty ? "未安装" : "\(installedPlugins.count) 个"
-    }
-
-    private var pluginSummary: String {
-        if model.pluginManagementError != nil && model.pluginManagement.isEmpty {
-            return "安装、健康与授权状态暂未确认。"
-        }
-        if !model.plugins.isEmpty {
-            return "\(readyProjectPlugins.count)/\(model.plugins.count) 项目插件就绪 · \(currentToolCount) 个工具"
-        }
-        if !installedPlugins.isEmpty {
-            if installedAuthorizationCount > 0 {
-                return "已安装 \(installedPlugins.count) 个 · \(installedAuthorizationCount) 项授权"
-            }
-            return "已安装 \(installedPlugins.count) 个 · 绑定项目后显示可调用工具"
-        }
-        return "当前没有已安装插件；可在插件与授权中添加。"
-    }
-
-    private func capabilityRow(
-        icon: String,
-        title: String,
-        detail: String,
-        identifier: String,
-        status: String? = nil,
-        active: Bool = false,
-        muted: Bool = false,
-        actionTitle: String? = nil,
-        action: (() -> Void)? = nil
-    ) -> some View {
-        HStack(alignment:.top,spacing:10) {
-            Image(systemName:icon)
-                .font(.system(size:12,weight:.medium))
-                .foregroundStyle(active ? ForgePalette.ink : ForgePalette.secondary)
-                .frame(width:20)
-                .padding(.top,1)
-            VStack(alignment:.leading,spacing:2) {
-                Text(title)
-                    .font(.system(size:11.5,weight:.medium))
-                    .foregroundStyle(muted ? ForgePalette.secondary : ForgePalette.ink)
-                Text(detail)
-                    .font(.system(size:9.75))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal:false,vertical:true)
-            }
-            Spacer(minLength:8)
-            if let status {
-                Text(status)
-                    .font(.system(size:9.5,weight:.medium))
-                    .foregroundStyle(active ? Color.green : ForgePalette.secondary)
-                    .lineLimit(1)
-            }
-            if let actionTitle, let action {
-                Button(actionTitle, action:action)
-                    .buttonStyle(.plain)
-                    .font(.system(size:9.5,weight:.medium))
-                    .foregroundStyle(ForgePalette.secondary)
-                    .help(actionTitle == "重试" ? "重新读取 Controller 工具面" : "刷新 Controller 工具面状态")
-                    .accessibilityIdentifier("\(identifier).refresh")
-            }
-        }
-        .padding(.vertical,6)
-        .accessibilityElement(children:.combine)
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-struct AgentChangesPane: View {
-    @ObservedObject var model: NativeWorkspace
-    var isActive: Bool = true
-    @State private var commitMessage = ""
-    @State private var restoreSnapshot: AgentGitDiff?
-    @State private var focusedPath: String?
-    @State private var focusedChanges: AgentGitDiff?
-    @State private var focusedLoading = false
-    @State private var reviewStaged = false
-
-    var body: some View {
-        Group {
-            if isActive {
-                activeContent
-            } else {
-                Color.clear
-            }
-        }
-        .onChange(of:isActive) { active in
-            guard active else { return }
-            if let focusedPath,
-               !(model.agentChanges?.nameOnly.contains(focusedPath) ?? false) {
-                self.focusedPath = nil
-                focusedChanges = nil
-                focusedLoading = false
-            }
-            if let staged = model.agentChanges?.staged { reviewStaged = staged }
-        }
-    }
-
-    private var activeContent: some View {
-        VStack(alignment:.leading,spacing:0) {
-            if model.changesLoading {
-                VStack(spacing:9) {
-                    ProgressView().controlSize(.small)
-                    Text("读取当前工作区…")
-                        .font(.system(size:11))
-                        .foregroundStyle(ForgePalette.secondary)
-                }
-                .frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else if let changes = model.agentChanges {
-                let reviewed = focusedChanges ?? changes
-                GeometryReader { geometry in
-                    if changes.nameOnly.isEmpty {
-                        ScrollView {
-                            VStack(alignment:.leading,spacing:14) {
-                                changeScopeHeader(changes)
-                                if !changes.untrackedFiles.isEmpty {
-                                    untrackedChangesNotice(changes.untrackedFiles)
-                                }
-                                Label(changes.untrackedFiles.isEmpty
-                                      ? (changes.staged ? "暂存区没有改动" : "工作区没有未提交改动")
-                                      : "没有可审查的已跟踪文件改动",
-                                      systemImage:"checkmark.circle")
-                                    .font(.system(size:12))
-                                    .foregroundStyle(ForgePalette.secondary)
-                                    .frame(maxWidth:.infinity,alignment:.leading)
-                                    .padding(.vertical,10)
-                                    .accessibilityIdentifier("changes.empty")
-                            }
-                            .padding(14)
-                        }
-                    } else if geometry.size.width >= 780 {
-                        // A file navigator and an independent patch reader,
-                        // both in the original reviewed checkout scope.
-                        HStack(alignment:.top,spacing:0) {
-                            ScrollView {
-                                VStack(alignment:.leading,spacing:14) {
-                                    changeScopeHeader(changes)
-                                    if !changes.untrackedFiles.isEmpty {
-                                        untrackedChangesNotice(changes.untrackedFiles)
-                                    }
-                                    changeFileNavigator(changes)
-                                }
-                                .padding(12)
-                            }
-                            .frame(width:min(300,max(230,geometry.size.width * 0.27)))
-                            .frame(maxHeight:.infinity)
-                            .accessibilityIdentifier("changes.file-navigator")
-
-                            ScrollView {
-                                changeReviewContent(reviewed)
-                                    .padding(.horizontal,18)
-                                    .padding(.vertical,14)
-                            }
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
-                            .accessibilityIdentifier("changes.patch-reader")
-                        }
-                        .accessibilityIdentifier("changes.review-split")
-                    } else {
-                        // Keep the diff visible at all times on a 400–700pt
-                        // right work surface; a file menu replaces stacked file rows.
-                        VStack(alignment:.leading,spacing:0) {
-                            HStack(spacing:8) {
-                                compactChangeFileMenu(changes)
-                                Spacer(minLength:8)
-                                Text("\(changes.nameOnly.count) 个文件")
-                                    .font(.system(size:10.5))
-                                    .foregroundStyle(ForgePalette.secondary)
-                                    .monospacedDigit()
-                            }
-                            .padding(.horizontal,14)
-                            .frame(height:36)
-                            .accessibilityIdentifier("changes.compact-file-toolbar")
-
-                            ScrollView {
-                                VStack(alignment:.leading,spacing:12) {
-                                    changeReviewContent(reviewed)
-                                    if !changes.untrackedFiles.isEmpty {
-                                        untrackedChangesNotice(changes.untrackedFiles)
-                                    }
-                                }
-                                .padding(.horizontal,12).padding(.vertical,8)
-                            }
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
-                            .accessibilityIdentifier("changes.patch-reader")
-                        }
-                        .accessibilityIdentifier("changes.review-compact")
-                    }
-                }
-            } else {
-                VStack(spacing:10) {
-                    Image(systemName:"doc.text.magnifyingglass")
-                        .font(.system(size:24,weight:.light))
-                        .foregroundStyle(ForgePalette.secondary)
-                    Text("打开改动审查后读取当前工作区。")
-                        .font(.system(size:11))
-                        .foregroundStyle(ForgePalette.secondary)
-                }
-                .frame(maxWidth:.infinity,maxHeight:.infinity)
-            }
-        }
-        .onChange(of:model.agentChanges?.staged) { staged in
-            if let staged { reviewStaged = staged }
-        }
-        .onChange(of:model.changesLoading) { loading in
-            guard loading else { return }
-            focusedPath = nil
-            focusedChanges = nil
-            focusedLoading = false
-            restoreSnapshot = nil
-        }
-        .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .background(ForgePalette.canvas)
-        .alert("放弃已审查改动？",isPresented:Binding(
-            get:{ restoreSnapshot != nil },
-            set:{ if !$0 { restoreSnapshot = nil } }
-        )) {
-            Button("取消",role:.cancel) { restoreSnapshot = nil }
-            Button("放弃改动",role:.destructive) {
-                guard let snapshot = restoreSnapshot else { return }
-                restoreSnapshot = nil
-                Task {
-                    if await model.restoreAgentChanges(snapshot) {
-                        focusedPath = nil
-                        focusedChanges = nil
-                    }
-                }
-            }
-        } message: {
-            Text("仅恢复本次审查中的未暂存文件；已暂存、新文件或内容已变化的文件不会被恢复。")
-        }
-        .accessibilityElement(children:.contain)
-        .accessibilityLabel("改动审查")
-    }
-
-    private func selectReviewPath(_ path: String?) {
-        guard !focusedLoading else { return }
-        if let path {
-            focusedPath = path
-            focusedChanges = nil
-            focusedLoading = true
-            Task {
-                let snapshot = await model.reviewAgentChanges(paths:[path],staged:reviewStaged)
-                focusedLoading = false
-                if let snapshot {
-                    focusedChanges = snapshot
-                } else {
-                    focusedPath = nil
-                }
-            }
-        } else {
-            focusedPath = nil
-            focusedChanges = nil
-        }
-    }
-
-    private func compactChangeFileMenu(_ changes:AgentGitDiff) -> some View {
-        Menu {
-            Button {
-                selectReviewPath(nil)
-            } label: {
-                if focusedPath == nil {
-                    Label("全部改动",systemImage:"checkmark")
-                } else {
-                    Text("全部改动")
-                }
-            }
-            Divider()
-            ForEach(changes.nameOnly,id:\.self) { path in
-                Button {
-                    selectReviewPath(path)
-                } label: {
-                    if focusedPath == path {
-                        Label(fileName(path),systemImage:"checkmark")
-                    } else {
-                        Text(fileName(path))
-                    }
-                }
-                .help(path)
-            }
-        } label: {
-            HStack(spacing:5) {
-                Image(systemName:"doc.text")
-                Text(focusedPath.map(fileName) ?? "全部改动")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName:"chevron.down")
-                    .font(.system(size:9,weight:.medium))
-            }
-            .font(.system(size:11,weight:.medium))
-            .foregroundStyle(ForgePalette.ink)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .fixedSize()
-        .frame(maxWidth:230,alignment:.leading)
-        .disabled(focusedLoading)
-        .accessibilityLabel("选择审查文件")
-        .accessibilityIdentifier("changes.file-selector")
-    }
-
-    private func changeFileNavigator(_ changes:AgentGitDiff) -> some View {
-        VStack(alignment:.leading,spacing:6) {
-            Button {
-                selectReviewPath(nil)
-            } label: {
-                HStack(spacing:7) {
-                    Image(systemName:"rectangle.stack")
-                        .font(.system(size:10))
-                    Text("全部改动")
-                        .font(.system(size:10.5,weight:.medium))
-                    Spacer(minLength:0)
-                    Text("\(changes.nameOnly.count)")
-                        .font(.system(size:9.5))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal,8)
-                .frame(height:26)
-                .background(focusedPath == nil ? ForgePalette.selection : Color.clear)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(focusedLoading)
-
-            ForEach(changes.nameOnly,id:\.self) { path in
-                Button {
-                    selectReviewPath(path)
-                } label: {
-                    HStack(spacing:8) {
-                        Image(systemName:"doc")
-                            .font(.system(size:10))
-                            .foregroundStyle(ForgePalette.secondary)
-                            .frame(width:14)
-                        VStack(alignment:.leading,spacing:1) {
-                            Text(fileName(path))
-                                .font(.system(size:10.5,weight:.medium))
-                                .lineLimit(1)
-                            if !parentPath(path).isEmpty {
-                                Text(parentPath(path))
-                                    .font(.system(size:9,design:.monospaced))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                        }
-                        Spacer(minLength:0)
-                    }
-                    .padding(.horizontal,8)
-                    .frame(height:26)
-                    .background(focusedPath == path ? ForgePalette.selection : Color.clear)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(focusedLoading)
-            }
-        }
-    }
-
-    private func changeReviewContent(_ reviewed:AgentGitDiff) -> some View {
-        VStack(alignment:.leading,spacing:14) {
-            if focusedLoading {
-                HStack(spacing:7) {
-                    ProgressView().controlSize(.small)
-                    Text("读取文件改动…")
-                        .font(.system(size:10.5))
-                        .foregroundStyle(ForgePalette.secondary)
-                }
-            } else {
-                HStack(spacing:8) {
-                    if !reviewed.stat.isEmpty {
-                        Text(reviewed.stat.split(separator:"\n").last.map(String.init)?
-                                .trimmingCharacters(in:.whitespaces) ?? reviewed.stat)
-                            .font(.system(size:9.5,design:.monospaced))
-                            .foregroundStyle(ForgePalette.secondary)
-                            .lineLimit(1)
-                            .textSelection(.enabled)
-                    }
-                    Spacer(minLength:8)
-                    if !reviewed.patch.isEmpty {
-                        Button {
-                            copyAgentText(reviewed.patch)
-                        } label: {
-                            Label("复制改动",systemImage:"doc.on.doc")
-                                .font(.system(size:9.5,weight:.medium))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(ForgePalette.secondary)
-                        .help("复制当前已审查改动")
-                    }
-                }
-            }
-
-            if !focusedLoading && !reviewed.patch.isEmpty {
-                ScrollView(.horizontal) {
-                    AgentDiffPatchView(patch:reviewed.patch)
-                        .fixedSize(horizontal:true,vertical:false)
-                }
-                .scrollIndicators(.automatic)
-                .accessibilityIdentifier("changes.patch-scroll")
-            }
-
-            if reviewed.truncated {
-                Label("改动内容过多，无法提交。请缩小本次审查范围。",systemImage:"exclamationmark.triangle")
-                    .font(.system(size:10.5))
-                    .foregroundStyle(ForgePalette.secondary)
-            }
-
-            VStack(alignment:.leading,spacing:8) {
-                HStack {
-                    Text("提交已审查改动")
-                        .font(.system(size:11,weight:.semibold))
-                    Spacer()
-                    Text(focusedPath ?? "\(reviewed.nameOnly.count) 个文件")
-                        .font(.system(size:10))
-                        .foregroundStyle(.tertiary)
-                }
-                TextField("提交说明",text:$commitMessage)
-                    .textFieldStyle(.plain)
-                    .font(.system(size:11.5))
-                    .padding(.vertical,6)
-                HStack(spacing:10) {
-                    Text("提交前会再次确认这些改动未变化。")
-                        .font(.system(size:9.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(2)
-                    Spacer(minLength:8)
-                    if reviewed.staged {
-                        Text("已暂存改动仅支持提交")
-                            .font(.system(size:9.5,weight:.medium))
-                            .foregroundStyle(.tertiary)
-                            .help("不会跨越暂存区边界放弃改动")
-                    } else {
-                        Button(role:.destructive) {
-                            restoreSnapshot = reviewed
-                        } label: {
-                            Text("放弃")
-                                .font(.system(size:11,weight:.medium))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.red)
-                        .disabled(model.changesLoading || focusedLoading
-                                  || reviewed.truncated || reviewed.patch.isEmpty)
-                        .help("放弃当前已复查的未暂存改动")
-                    }
-                    Button {
-                        let snapshot = reviewed
-                        let message = commitMessage
-                        Task {
-                            if await model.commitAgentChanges(snapshot,message:message) {
-                                commitMessage = ""
-                                focusedPath = nil
-                                focusedChanges = nil
-                            }
-                        }
-                    } label: {
-                        Text("提交")
-                            .font(.system(size:11,weight:.semibold))
-                            .foregroundStyle(ForgePalette.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.changesLoading || focusedLoading || reviewed.truncated
-                              || reviewed.patch.isEmpty
-                              || commitMessage.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .padding(.top,4)
-        }
-        .frame(maxWidth:.infinity,alignment:.leading)
-    }
-
-    private func untrackedChangesNotice(_ paths:[String]) -> some View {
-        VStack(alignment:.leading,spacing:4) {
-            Text("\(paths.count) 个新文件未纳入本次审查")
-                .font(.system(size:10.5,weight:.medium))
-                .foregroundStyle(Color.orange.opacity(0.9))
-            ForEach(Array(paths.prefix(4)),id:\.self) { path in
-                Text(path)
-                    .font(.system(size:9.5,design:.monospaced))
-                    .foregroundStyle(ForgePalette.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            if paths.count > 4 {
-                Text("另有 \(paths.count - 4) 个新文件")
-                    .font(.system(size:9.5))
-                    .foregroundStyle(.tertiary)
-            }
-            Text("这些文件不会自动纳入提交或放弃操作。")
-                .font(.system(size:9.5))
-                .foregroundStyle(.tertiary)
-        }
-        .accessibilityIdentifier("changes.untracked")
-    }
-
-    private func changeScopeHeader(_ changes: AgentGitDiff) -> some View {
-        VStack(alignment:.leading,spacing:8) {
-            HStack(spacing:8) {
-                Label(changes.branch,systemImage:"arrow.triangle.branch")
-                    .font(.system(size:11,weight:.semibold))
-                    .lineLimit(1)
-                Spacer(minLength:8)
-                Text(changes.staged ? "已暂存" : "未暂存")
-                    .font(.system(size:8.5,weight:.semibold))
-                    .foregroundStyle(changes.staged ? ForgePalette.accent : ForgePalette.secondary)
-                    .padding(.horizontal,7)
-                    .frame(height:20)
-
-            }
-            HStack {
-                Text("\(changes.nameOnly.count) 个文件")
-                    .font(.system(size:9.5,weight:.medium))
-                    .foregroundStyle(ForgePalette.secondary)
-                Spacer(minLength:0)
-            }
-        }
-        .padding(.horizontal,2)
-        .padding(.vertical,4)
-    }
-
-    private func fileName(_ path: String) -> String {
-        path.split(separator:"/").last.map(String.init) ?? path
-    }
-
-    private func parentPath(_ path: String) -> String {
-        let parts = path.split(separator:"/")
-        guard parts.count > 1 else { return "" }
-        return parts.dropLast().joined(separator:"/")
-    }
-}
-
-struct AgentDiffPatchView: View {
-    let patch: String
-
-    private var lines: [String] {
-        patch.split(separator:"\n",omittingEmptySubsequences:false).map(String.init)
-    }
-
-    var body: some View {
-        LazyVStack(alignment:.leading,spacing:0) {
-            ForEach(Array(lines.enumerated()),id:\.offset) { _, line in
-                Text(line.isEmpty ? " " : line)
-                    .font(.system(size:10,design:.monospaced))
-                    .foregroundStyle(foreground(line))
-                    .textSelection(.enabled)
-                    .padding(.horizontal,2)
-                    .padding(.vertical,1)
-                    .frame(maxWidth:.infinity,alignment:.leading)
-                    .background(background(line))
-            }
-        }
-        .padding(.vertical,2)
-    }
-
-    private func background(_ line: String) -> Color {
-        if line.hasPrefix("+") && !line.hasPrefix("+++") { return Color.green.opacity(0.07) }
-        if line.hasPrefix("-") && !line.hasPrefix("---") { return Color.red.opacity(0.065) }
-        if line.hasPrefix("@@") { return ForgePalette.selection.opacity(0.72) }
-        return .clear
-    }
-
-    private func foreground(_ line: String) -> Color {
-        if line.hasPrefix("+") && !line.hasPrefix("+++") { return Color.green.opacity(0.82) }
-        if line.hasPrefix("-") && !line.hasPrefix("---") { return Color.red.opacity(0.80) }
-        if line.hasPrefix("@@") || line.hasPrefix("diff --git") { return ForgePalette.secondary }
-        return ForgePalette.ink
-    }
-}
-
-struct PlanningAuthoringContext: Identifiable {
-    enum Kind { case requirement, plan }
-    let id = UUID()
-    let kind: Kind
-    let requirementId: String?
-    let parentPlanId: String?
-}
-
-struct AutopilotApprovalContext: Identifiable {
-    let repoId: String
-    let checkoutId: String
-    let requirement: RequirementRecordDetail
-    let status: AutopilotStatusDetail?
-    var id: String { "\(repoId)|\(checkoutId)|\(requirement.requirementId)|\(requirement.revision)" }
-}
-
-struct AgentPlanningInspector: View {
-    @ObservedObject var model: NativeWorkspace
-    var inline: Bool = false
-    var isActive: Bool = true
-    let dismiss: () -> Void
-    @State private var records: [ForgeRecord] = []
-    @State private var loading = false
-    @State private var error: String?
-    @State private var query = ""
-    @State private var loadToken = UUID()
-    @State private var loadedScopeKey: String?
-
-    var body: some View {
-        Group {
-            if isActive {
-                activeContent
-            } else {
-                Color.clear
-            }
-        }
-        .task(id:isActive ? planningScopeKey : nil) {
-            guard isActive, loadedScopeKey != planningScopeKey else { return }
-            await reload()
-        }
-    }
-
-    private var activeContent: some View {
-        VStack(alignment:.leading,spacing:0) {
-            HStack(alignment:.top,spacing:10) {
-                VStack(alignment:.leading,spacing:3) {
-                    if !inline {
-                        Text("规划上下文").font(.system(size:13,weight:.semibold))
-                    }
-                    Text("关联仅影响当前会话，不会修改需求或计划。")
-                        .font(.system(size:11)).foregroundStyle(ForgePalette.secondary)
-                }
-                Spacer(minLength:0)
-                if !inline {
-                    Button { dismiss() } label: {
-                        ForgeGlyph(.close).forgeChromeSurface(cornerRadius:8)
-                    }
-                    .buttonStyle(.plain)
-                    .help("关闭规划上下文")
-                    .accessibilityLabel("关闭规划上下文")
-                    .accessibilityIdentifier("agent.planning-inspector.close")
-                }
-            }
-            .padding(.horizontal,14).padding(.vertical,8)
-            HStack(alignment:.top,spacing:9) {
-                Image(systemName:currentBoundRecord == nil ? "paperclip" : "paperclip.circle.fill")
-                    .font(.system(size:10,weight:.medium))
-                    .foregroundStyle(ForgePalette.secondary)
-                    .frame(width:18,height:18)
-                VStack(alignment:.leading,spacing:3) {
-                    Text("当前会话")
-                        .font(.system(size:9.5,weight:.medium))
-                        .foregroundStyle(.tertiary)
-                    if let record=currentBoundRecord {
-                        Text(record.title)
-                            .font(.system(size:11.5,weight:.semibold))
-                            .lineLimit(2)
-                        Text(currentContextLabel ?? record.recordId)
-                            .font(.system(size:9.5,design:.monospaced))
-                            .foregroundStyle(ForgePalette.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                    } else if let contextLabel=currentContextLabel {
-                        Text(contextLabel)
-                            .font(.system(size:10.5,weight:.medium,design:.monospaced))
-                            .lineLimit(1).truncationMode(.middle)
-                    } else {
-                        Text("未关联需求或计划")
-                            .font(.system(size:10.5,weight:.medium))
-                            .foregroundStyle(ForgePalette.secondary)
-                    }
-                }
-                Spacer(minLength:6)
-                if currentContextLabel != nil {
-                    Button("移除") {
-                        model.clearCurrentThreadPlanningContext()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size:10.5,weight:.medium))
-                    .disabled(model.busy)
-                    .accessibilityIdentifier("agent.planning-inspector.clear")
-                }
-            }
-            .padding(.horizontal,14).padding(.vertical,11)
-            .accessibilityIdentifier("agent.planning-inspector.current")
-
-            Color.clear.frame(height:6)
-
-            HStack(spacing:7) {
-                Image(systemName:"magnifyingglass")
-                    .font(.system(size:9.5)).foregroundStyle(.tertiary)
-                TextField("筛选需求和计划",text:$query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size:11))
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName:"xmark.circle.fill").font(.system(size:9))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清除规划筛选")
-                }
-            }
-            .forgeInspectorSearchSurface()
-            .padding(.horizontal,14).padding(.vertical,7)
-
-            HStack {
-                Text(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "可关联规划" : "筛选结果")
-                    .font(.system(size:9.5,weight:.semibold))
-                    .foregroundStyle(ForgePalette.secondary)
-                Spacer()
-                if !loading {
-                    Text("\(availableRecords.count)")
-                        .font(.system(size:9.5,weight:.medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal,14).padding(.bottom,5)
-
-            if loading && records.isEmpty {
-                ProgressView("正在读取规划…").controlSize(.small)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else if let error {
-                VStack(alignment:.leading,spacing:7) {
-                    Label("规划暂不可用",systemImage:"exclamationmark.circle")
-                        .font(.system(size:11,weight:.medium))
-                    Text(error).font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
-                    Button("重试") { Task { await reload() } }
-                        .buttonStyle(.plain).font(.system(size:10.5,weight:.medium))
-                }
-                .padding(14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            } else if availableRecords.isEmpty {
-                ForgeInspectorEmptyState(
-                    title:query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
-                        ? "没有其他可关联的规划" : "没有匹配的规划",
-                    symbol:"list.bullet.rectangle")
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment:.leading,spacing:0) {
-                        ForEach(availableRecords) { record in
-                            planningRow(record)
-                        }
-                    }
-                }
-                .scrollIndicators(.automatic)
-            }
-
-            if loading && !records.isEmpty {
-                ProgressView().controlSize(.mini)
-                    .frame(maxWidth:.infinity,alignment:.trailing)
-                    .padding(10)
-            }
-        }
-        .frame(width:inline ? nil : 390,height:inline ? nil : 455)
-    }
-
-    private var planningScopeKey:String {
-        "\(model.thread?.projectId ?? "")|\(model.thread?.repoId ?? "")"
-    }
-
-    private var currentContextLabel: String? {
-        if let planId=model.thread?.planId,!planId.isEmpty { return "计划 · \(String(planId.prefix(18)))" }
-        if let requirementId=model.thread?.requirementId,!requirementId.isEmpty {
-            return "需求 · \(String(requirementId.prefix(18)))"
-        }
-        return nil
-    }
-
-    private var currentBoundRecord: ForgeRecord? {
-        if let planId=model.thread?.planId,!planId.isEmpty {
-            return records.first { $0.kind == .plan && $0.recordId == planId }
-        }
-        if let requirementId=model.thread?.requirementId,!requirementId.isEmpty {
-            return records.first { $0.kind == .requirement && $0.recordId == requirementId }
-        }
-        return nil
-    }
-
-    private var availableRecords: [ForgeRecord] {
-        prioritizedRecords.filter { record in
-            if record.kind == .plan { return record.recordId != model.thread?.planId }
-            return !(model.thread?.planId == nil && record.recordId == model.thread?.requirementId)
-        }
-    }
-
-    private var prioritizedRecords: [ForgeRecord] {
-        let needle=query.trimmingCharacters(in:.whitespacesAndNewlines)
-        let filtered = records.filter { record in
-            needle.isEmpty
-                || record.title.localizedCaseInsensitiveContains(needle)
-                || record.recordId.localizedCaseInsensitiveContains(needle)
-        }
-        return filtered.enumerated().sorted { lhs,rhs in
-            let lp=priority(lhs.element),rp=priority(rhs.element)
-            return lp == rp ? lhs.offset < rhs.offset : lp < rp
-        }.map(\.element)
-    }
-
-    private func priority(_ record:ForgeRecord) -> Int {
-        if record.kind == .plan,record.recordId == model.thread?.planId { return 0 }
-        if record.kind == .requirement,record.recordId == model.thread?.requirementId { return 1 }
-        if let requirementId=model.thread?.requirementId,record.requirementId == requirementId { return 2 }
-        if record.kind == .requirement,record.state == "open" { return 3 }
-        if record.kind == .requirement { return 4 }
-        return 5 + min(record.depth,4)
-    }
-
-    private func planningRow(_ record:ForgeRecord) -> some View {
-        let bound = record.kind == .plan
-            ? model.thread?.planId == record.recordId
-            : (model.thread?.planId == nil && model.thread?.requirementId == record.recordId)
-        return Button {
-            if record.kind == .plan {
-                model.bindCurrentThreadPlanningContext(
-                    requirementId:record.requirementId,planId:record.recordId,
-                    projectId:model.thread?.projectId,repoId:model.thread?.repoId
-                )
-            } else {
-                model.bindCurrentThreadPlanningContext(
-                    requirementId:record.recordId,planId:nil,
-                    projectId:model.thread?.projectId,repoId:model.thread?.repoId
-                )
-            }
-        } label: {
-            HStack(alignment:.top,spacing:9) {
-                Image(systemName:record.kind == .requirement ? "doc.text" : "list.bullet.rectangle")
-                    .font(.system(size:10))
-                    .foregroundStyle(bound ? ForgePalette.ink : ForgePalette.secondary)
-                    .frame(width:18,height:18)
-                VStack(alignment:.leading,spacing:3) {
-                    Text(record.title)
-                        .font(.system(size:11.5,weight:bound ? .semibold : .medium))
-                        .foregroundStyle(ForgePalette.ink)
-                        .lineLimit(2)
-                    HStack(spacing:6) {
-                        Text(record.kind == .requirement ? "需求" : "计划")
-                        if record.kind == .requirement { Text(record.state) }
-                    }
-                    .font(.system(size:9.5)).foregroundStyle(.tertiary)
-                }
-                Spacer(minLength:5)
-                if bound {
-                    Image(systemName:"checkmark")
-                        .font(.system(size:9.5,weight:.semibold))
-                        .foregroundStyle(ForgePalette.secondary)
-                } else {
-                    Text("关联")
-                        .font(.system(size:9.5,weight:.semibold))
-                        .foregroundStyle(ForgePalette.secondary)
-                }
-            }
-            .padding(.horizontal,14).padding(.vertical,9)
-            .contentShape(Rectangle())
-            .background(bound ? ForgePalette.selection.opacity(0.65) : .clear)
-        }
-        .buttonStyle(.plain)
-        .disabled(model.busy || loadedScopeKey != planningScopeKey)
-        .accessibilityLabel(record.title + "，" + (bound ? "已关联当前会话" : "关联到当前会话"))
-        .accessibilityIdentifier("agent.planning-inspector.bind.\(record.recordId)")
-    }
-
-    @MainActor
-    private func reload() async {
-        let token=UUID()
-        loadToken=token
-        let scopeKey=planningScopeKey
-        let projectId=model.thread?.projectId
-        let repoId=model.thread?.repoId
-        records=[]
-        loadedScopeKey=nil
-        error=nil
-        guard let projectId else {
-            loading=false
-            return
-        }
-        loading=true
-        defer { if loadToken == token { loading=false } }
-        do {
-            let fresh=try await model.readPlanningRecords(projectId:projectId,repoId:repoId)
-            guard loadToken == token, planningScopeKey == scopeKey, !Task.isCancelled else { return }
-            records=fresh
-            loadedScopeKey=scopeKey
-        } catch {
-            guard loadToken == token, planningScopeKey == scopeKey, !Task.isCancelled else { return }
-            self.error=error.localizedDescription
-        }
-    }
-}
-
-struct AgentKnowledgeInspector: View {
-    @ObservedObject var model: NativeWorkspace
-    var inline: Bool = false
-    var isActive: Bool = true
-    let dismiss: () -> Void
-    @State private var query = ""
-    @State private var result: KnowledgeAuditDetail?
-    @State private var loading = false
-    @State private var error: String?
-    @State private var loadToken = UUID()
-    @State private var expandedMemoryIds: Set<String> = []
-    @State private var resultOrigin: (repoId: String, checkoutId: String?, threadId: String)?
-    @State private var loadedScopeKey: String?
-
-    var body: some View {
-        Group {
-            if isActive {
-                activeContent
-            } else {
-                Color.clear
-            }
-        }
-        .task(id:isActive ? knowledgeScopeKey : nil) {
-            guard isActive, loadedScopeKey != knowledgeScopeKey else { return }
-            await reload()
-        }
-    }
-
-    private var activeContent: some View {
-        VStack(alignment:.leading,spacing:0) {
-            HStack(alignment:.top,spacing:10) {
-                VStack(alignment:.leading,spacing:3) {
-                    if !inline {
-                        Text("项目记忆").font(.system(size:13,weight:.semibold))
-                    }
-                    Text("选中的记忆可加入草稿，不会自动发送。")
-                        .font(.system(size:11)).foregroundStyle(ForgePalette.secondary)
-                }
-                Spacer(minLength:0)
-                if !inline {
-                    Button { dismiss() } label: {
-                        ForgeGlyph(.close).forgeChromeSurface(cornerRadius:8)
-                    }
-                    .buttonStyle(.plain)
-                    .help("关闭项目记忆")
-                    .accessibilityLabel("关闭项目记忆")
-                    .accessibilityIdentifier("agent.knowledge-inspector.close")
-                }
-            }
-            .padding(.horizontal,14).padding(.vertical,8)
-
-            HStack(spacing:7) {
-                Image(systemName:"magnifyingglass")
-                    .font(.system(size:9.5)).foregroundStyle(.tertiary)
-                TextField("搜索经验、概念、技术决策",text:$query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size:11))
-                    .onSubmit { Task { await reload() } }
-                    .accessibilityIdentifier("agent.knowledge-inspector.search")
-                if !query.isEmpty {
-                    Button {
-                        query=""
-                        Task { await reload() }
-                    } label: {
-                        Image(systemName:"xmark.circle.fill").font(.system(size:9))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清除记忆搜索")
-                }
-            }
-            .forgeInspectorSearchSurface()
-            .padding(.horizontal,14).padding(.vertical,7)
-
-            HStack {
-                Text(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "当前项目记忆" : "搜索结果")
-                    .font(.system(size:9.5,weight:.semibold))
-                    .foregroundStyle(ForgePalette.secondary)
-                Spacer()
-                if let result,!loading {
-                    Text("\(result.items.count)")
-                        .font(.system(size:9.5,weight:.medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal,14).padding(.bottom,5)
-
-            if loading && result == nil {
-                ProgressView("正在读取记忆…").controlSize(.small)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else if let error {
-                VStack(alignment:.leading,spacing:7) {
-                    Label("记忆暂不可用",systemImage:"exclamationmark.circle")
-                        .font(.system(size:11,weight:.medium))
-                    Text(error).font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
-                    Button("重试") { Task { await reload() } }
-                        .buttonStyle(.plain).font(.system(size:10.5,weight:.medium))
-                }
-                .padding(14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            } else if memories.isEmpty {
-                ForgeInspectorEmptyState(
-                    title:query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
-                        ? "暂无项目记忆" : "没有匹配的记忆",
-                    symbol:"books.vertical")
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment:.leading,spacing:0) {
-                        ForEach(memories) { memory in
-                            knowledgeRow(memory)
-                        }
-                    }
-                }
-                .scrollIndicators(.automatic)
-            }
-
-            if result?.truncated == true || (loading && result != nil) {
-                HStack(spacing:6) {
-                    if result?.truncated == true {
-                        Text("仅显示部分结果")
-                    }
-                    Spacer(minLength:0)
-                    if loading { ProgressView().controlSize(.mini) }
-                }
-                .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
-                .padding(.horizontal,14).frame(height:28)
-            }
-        }
-        .frame(width:inline ? nil : 410,height:inline ? nil : 455)
-    }
-
-    private var knowledgeScopeKey: String {
-        "\(model.repoId ?? "")|\(model.checkoutId ?? "")|\(model.selectedThreadId ?? "")|\(model.projectContextGeneration)"
-    }
-
-    private var memories:[KnowledgeMemoryDetail] {
-        result?.items.map(\.memory) ?? []
-    }
-
-    private func knowledgeRow(_ memory:KnowledgeMemoryDetail) -> some View {
-        let expanded = expandedMemoryIds.contains(memory.id)
-        let alreadyInDraft = model.draft.contains(memory.canonicalText)
-        return VStack(alignment:.leading,spacing:6) {
-            HStack(spacing:6) {
-                Text(scopeLabel(memory.scope.kind))
-                    .font(.system(size:9,weight:.semibold))
-                    .foregroundStyle(ForgePalette.secondary)
-                if let concept=memory.concepts.first,!concept.isEmpty {
-                    Text(concept).font(.system(size:9.5,weight:.medium))
-                }
-                Spacer()
-                Button(alreadyInDraft ? "已在草稿" : "加入草稿") {
-                    guard !alreadyInDraft,
-                          let origin=resultOrigin,
-                          origin.repoId == model.repoId,
-                          origin.checkoutId == model.checkoutId,
-                          origin.threadId == model.selectedThreadId else { return }
-                    model.useKnowledgeInCurrentConversation(memory,expectedThreadId:origin.threadId)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size:10,weight:.semibold))
-                .foregroundStyle(alreadyInDraft ? ForgePalette.secondary.opacity(0.55) : ForgePalette.secondary)
-                .disabled(alreadyInDraft || model.busy || resultOrigin?.repoId != model.repoId
-                          || resultOrigin?.checkoutId != model.checkoutId
-                          || resultOrigin?.threadId != model.selectedThreadId)
-                .accessibilityIdentifier("agent.knowledge-inspector.use.\(memory.id)")
-            }
-            Text(memory.canonicalText)
-                .font(.system(size:11)).lineSpacing(3)
-                .foregroundStyle(ForgePalette.ink)
-                .lineLimit(expanded ? nil : 3)
-                .fixedSize(horizontal:false,vertical:expanded)
-                .textSelection(.enabled)
-            if memory.canonicalText.count > 110 {
-                Button(expanded ? "收起全文" : "展开全文") {
-                    if !expandedMemoryIds.insert(memory.id).inserted {
-                        expandedMemoryIds.remove(memory.id)
-                    }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size:10.5,weight:.medium))
-                .foregroundStyle(ForgePalette.secondary)
-                .accessibilityIdentifier("agent.knowledge-inspector.expand.\(memory.id)")
-            }
-        }
-        .padding(.horizontal,14).padding(.vertical,10)
-    }
-
-    private func scopeLabel(_ kind:String) -> String {
-        switch kind { case "project": return "项目"; case "workspace": return "工作空间"; default: return kind }
-    }
-
-    @MainActor
-    private func reload() async {
-        let token=UUID()
-        loadToken=token
-        result=nil
-        resultOrigin=nil
-        let scopeKey=knowledgeScopeKey
-        loadedScopeKey=nil
-        expandedMemoryIds=[]
-        error=nil
-        guard let repoId=model.repoId,
-              let threadId=model.selectedThreadId else { loading=false; return }
-        let checkoutId=model.checkoutId
-        let contextGeneration=model.projectContextGeneration
-        let searchQuery=query.trimmingCharacters(in:.whitespacesAndNewlines)
-        loading=true
-        defer { if loadToken == token { loading=false } }
-        do {
-            let fresh=try await model.readKnowledge(
-                repoId:repoId,checkoutId:checkoutId,query:searchQuery
-            )
-            guard loadToken == token, model.repoId == repoId, model.checkoutId == checkoutId,
-                  model.projectContextGeneration == contextGeneration,
-                  model.selectedThreadId == threadId,
-                  query.trimmingCharacters(in:.whitespacesAndNewlines) == searchQuery,
-                  !Task.isCancelled else { return }
-            result=fresh
-            resultOrigin=(repoId,checkoutId,threadId)
-            loadedScopeKey=scopeKey
-        } catch {
-            guard loadToken == token, model.repoId == repoId, model.checkoutId == checkoutId,
-                  model.projectContextGeneration == contextGeneration,
-                  model.selectedThreadId == threadId,
-                  query.trimmingCharacters(in:.whitespacesAndNewlines) == searchQuery,
-                  !Task.isCancelled else { return }
-            self.error=error.localizedDescription
-        }
-    }
-}

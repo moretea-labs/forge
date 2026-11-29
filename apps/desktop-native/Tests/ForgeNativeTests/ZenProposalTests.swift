@@ -838,10 +838,15 @@ final class ZenProposalTests: XCTestCase {
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-    let zenSource = try String(
-      contentsOf: packageRoot.appendingPathComponent("Sources/ForgeNative/ZenModeView.swift"),
-      encoding: .utf8
-    )
+    let zenFiles = [
+      "Sources/ForgeNative/ZenModeView.swift",
+      "Sources/ForgeNative/ZenWorkspaceSheetsView.swift",
+      "Sources/ForgeNative/ZenWorkspaceBoardAndCanvasView.swift",
+      "Sources/ForgeNative/ZenWorkspaceReviewApprovalView.swift",
+    ]
+    let zenSource = try zenFiles.map { rel in
+      try String(contentsOf: packageRoot.appendingPathComponent(rel), encoding: .utf8)
+    }.joined(separator: "\n")
     let approvalSource = try String(
       contentsOf: packageRoot.appendingPathComponent(
         "Sources/ForgeNative/ZenExecutionApprovalSheet.swift"),

@@ -12,9 +12,11 @@ import { listRepositories } from '../repositories/registry';
 import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'fs';
 import type { ExecutionJob, ResourceClaimSpec } from '../execution/jobs/types';
 import {
+  claimControllerSystem,
   claimGitRefsWithMode,
   claimHostService,
   claimProviderState,
+  claimRepositoryState,
   providerStateResourceKey,
 } from '../execution/process-runtime/resource-claims';
 import { appendRuntimeEvent } from '../evidence/event-ledger';
@@ -744,13 +746,11 @@ function claimsForPluginActionScope(
       return claimProviderState(providerStateIdentity, claim.mode);
     }
     return {
-      resourceKey:
-        claim.resource === 'remote'
-          ? browserRemoteResourceKey(pluginId, args, requestId)
-          : scope.kind === 'controller'
-            ? `controller-system:${claim.resource}`
-            : `repo-state:${scope.scopeKey}`,
-      mode: claim.mode,
+      ...(claim.resource === 'remote'
+        ? { resourceKey: browserRemoteResourceKey(pluginId, args, requestId), mode: claim.mode }
+        : scope.kind === 'controller'
+          ? claimControllerSystem(claim.resource, claim.mode)
+          : claimRepositoryState(scope.scopeKey, claim.mode)),
     };
   });
   if (pluginId === 'ios' && ['build', 'xcode_test', 'smoke_review', 'agent_device_prepare'].includes(action.actionId)) {
