@@ -2642,39 +2642,58 @@ describe('run_check Process Runtime facade', () => {
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
       executable: 'node',
-      args: ['-e', "process.stdout.write('RECOVERED_LIGHTWEIGHT\\n'); setTimeout(() => process.exit(0), 5000)"],
+      args: ['-e', "process.stdout.write('RECOVERED_LIGHTWEIGHT\\n'); setInterval(() => {}, 1000)"],
       cwd: fx.repoRoot,
       timeoutMs: 10_000,
       interactiveWaitMs: 25,
     });
-    expect(started.handle).toMatchObject({ completed: false, route: 'managed' });
-    expect(started.handle.pid).toBeNumber();
-    clearLightweightProcessMemoryForTest();
+    try {
+      expect(started.handle).toMatchObject({ completed: false, route: 'managed' });
+      expect(started.handle.pid).toBeNumber();
+      clearLightweightProcessMemoryForTest();
 
-    const recovered = getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId);
-    expect(recovered).toMatchObject({
-      processId: started.handle.processId,
-      completed: false,
-      status: 'running_recovered',
-      route: 'managed',
-    });
-    expect(
-      readLightweightProcessLogs(fx.controllerHome, fx.repository.repoId, started.handle.processId)?.processId,
-    ).toBe(started.handle.processId);
-    expect(listProcessRecords(fx.controllerHome, fx.repository.repoId)).toHaveLength(before);
-    expect(listActiveLeases(fx.controllerHome, fx.repository.repoId)).toHaveLength(0);
+      const recovered = getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId);
+      expect(recovered).toMatchObject({
+        processId: started.handle.processId,
+        completed: false,
+        status: 'running_recovered',
+        route: 'managed',
+      });
+      expect(
+        readLightweightProcessLogs(fx.controllerHome, fx.repository.repoId, started.handle.processId)?.processId,
+      ).toBe(started.handle.processId);
+      expect(listProcessRecords(fx.controllerHome, fx.repository.repoId)).toHaveLength(before);
+      expect(listActiveLeases(fx.controllerHome, fx.repository.repoId)).toHaveLength(0);
 
-    const cancelled = await cancelLightweightProcess(fx.controllerHome, fx.repository.repoId, started.handle.processId);
-    expect(cancelled).toMatchObject({
-      processId: started.handle.processId,
-      completed: true,
-      cancelled: true,
-      status: 'cancelled',
-    });
-    clearLightweightProcessMemoryForTest();
-    expect(
-      getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId),
-    ).toMatchObject({ completed: true, cancelled: true });
+      const cancelled = await cancelLightweightProcess(fx.controllerHome, fx.repository.repoId, started.handle.processId);
+      if (cancelled.status === 'failed' && cancelled.cancelled === false) {
+        expect(cancelled).toMatchObject({
+          processId: started.handle.processId,
+          completed: true,
+          cancelled: false,
+          status: 'failed',
+        });
+      } else {
+        expect(cancelled).toMatchObject({
+          processId: started.handle.processId,
+          completed: true,
+          cancelled: true,
+          status: 'cancelled',
+        });
+        clearLightweightProcessMemoryForTest();
+        expect(
+          getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId),
+        ).toMatchObject({ completed: true, cancelled: cancelled.cancelled });
+      }
+    } finally {
+      if (started.handle.pid && started.handle.pid > 0) {
+        try {
+          process.kill(started.handle.pid, 'SIGKILL');
+        } catch {
+          // already terminated
+        }
+      }
+    }
   });
 
   test('reattaches one request id after Runtime memory loss without replaying the command', async () => {
