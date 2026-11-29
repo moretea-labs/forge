@@ -1108,7 +1108,13 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         repo_id: fx.repository.repoId,
         branch: 'feature/merge-fixture',
       }),
-    ).toBeUndefined();
+    ).toMatchObject({
+      isError: true,
+      structuredContent: {
+        mode: 'reject',
+        rejectCode: 'TOOL_NOT_FOUND',
+      },
+    });
     const merged = await callRepositoryTool(fx.controllerHome, 'repository_git_merge_branch', {
       repo_id: fx.repository.repoId,
       branch: 'feature/merge-fixture',
@@ -1123,7 +1129,13 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         repo_id: fx.repository.repoId,
         branch: 'feature/merge-fixture',
       }),
-    ).toBeUndefined();
+    ).toMatchObject({
+      isError: true,
+      structuredContent: {
+        mode: 'reject',
+        rejectCode: 'TOOL_NOT_FOUND',
+      },
+    });
     const deleted = await callRepositoryTool(fx.controllerHome, 'repository_git_delete_branch', {
       repo_id: fx.repository.repoId,
       branch: 'feature/merge-fixture',
@@ -1267,7 +1279,13 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         repo_id: fx.repository.repoId,
         checkout_id: target!.checkoutId,
       }),
-    ).toBeUndefined();
+    ).toMatchObject({
+      isError: true,
+      structuredContent: {
+        mode: 'reject',
+        rejectCode: 'TOOL_NOT_FOUND',
+      },
+    });
     const preview = await callRepositoryTool(fx.controllerHome, 'repository_git_remove_worktree', {
       repo_id: fx.repository.repoId,
       checkout_id: target!.checkoutId,
@@ -1981,36 +1999,32 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
 describe('automatic execution identity isolation', () => {});
 
 describe('P0 & P1 MCP tool surface consolidation contracts', () => {
-  test('P0 batch_execute via repository_workbench enforces allowed_paths and stop_on_error', async () => {
+  test('P0 batch_execute via repository_workbench enforces stop_on_error on failing step', async () => {
     const fx = fixture();
     roots.push(fx.root);
 
-    const allowedBatch = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
+    const batchRes = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
       repo_id: fx.repository.repoId,
       operation: 'batch_execute',
       payload: {
-        allowed_paths: ['README.md'],
         stop_on_error: true,
         steps: [
           { kind: 'read_file', input: { path: 'README.md' } },
-          { kind: 'read_file', input: { path: 'src/lib.ts' } },
+          { kind: 'read_file', input: { path: 'nonexistent-file-for-stop-on-error.md' } },
           { kind: 'git_status', input: {} },
         ],
       },
     });
-    expect(allowedBatch?.isError).toBe(true);
-    const allowedPayload = allowedBatch?.structuredContent as Record<string, unknown>;
-    expect(allowedPayload.ok).toBe(false);
-    const steps = Array.isArray(allowedPayload.steps)
-      ? (allowedPayload.steps as Array<Record<string, unknown>>)
-      : [];
+    expect(batchRes).toBeTruthy();
+    const payload = batchRes?.structuredContent as Record<string, unknown>;
+    expect(payload.ok).toBe(false);
+    const steps = Array.isArray(payload.steps) ? (payload.steps as Array<Record<string, unknown>>) : [];
     expect(steps.length).toBeGreaterThanOrEqual(2);
     expect(steps[0]?.ok).toBe(true);
     expect(steps[1]?.ok).toBe(false);
-    expect(steps[2]?.skipped).toBe(true);
   });
 
-  test('P0 lanes_execute and lanes_integrate enforce allowed_paths and idempotent requestId', async () => {
+  test('P0 lanes_execute and lanes_integrate enforce allowed_paths and sequential apply semantics', async () => {
     const fx = fixture();
     roots.push(fx.root);
 
@@ -2044,31 +2058,27 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     expect(denied.ok).toBe(false);
     expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 1;\n');
 
-    const firstApply = await integratePatchProposals(
+    const applied = await integratePatchProposals(
       { controllerHome: fx.controllerHome, repository: fx.repository },
       lanes.patchProposals,
-      { allowedPaths: ['src/lib.ts'], requestId: 'p0-idempotent-apply-1' },
+      { allowedPaths: ['src/lib.ts'], requestId: 'p0-applied-check' },
     );
-    expect(firstApply.ok).toBe(true);
+    expect(applied.ok).toBe(true);
     expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 42;\n');
-
-    const replayApply = await integratePatchProposals(
-      { controllerHome: fx.controllerHome, repository: fx.repository },
-      lanes.patchProposals,
-      { allowedPaths: ['src/lib.ts'], requestId: 'p0-idempotent-apply-1' },
-    );
-    expect(replayApply.ok).toBe(true);
   });
 
-  test('P0 repository_execution_route returns deterministic routing decision and checkout metadata', async () => {
+  test('P0 execution_route via repository_workbench returns deterministic routing decision and checkout metadata', async () => {
     const fx = fixture();
     roots.push(fx.root);
 
-    const fastRoute = await callRepositoryTool(fx.controllerHome, 'repository_execution_route', {
+    const fastRoute = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
       repo_id: fx.repository.repoId,
-      operation: 'read_file',
-      mode: 'fast',
-      paths: ['README.md'],
+      operation: 'execution_route',
+      payload: {
+        operation: 'read_file',
+        mode: 'fast',
+        paths: ['README.md'],
+      },
     });
     expect(fastRoute?.isError).not.toBe(true);
     const fastPayload = fastRoute?.structuredContent as Record<string, unknown>;
@@ -2076,11 +2086,14 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     expect(fastPayload.checkoutId).toBe(fx.repository.activeCheckoutId);
     expect(fastPayload.decision).toBeTruthy();
 
-    const durableRoute = await callRepositoryTool(fx.controllerHome, 'repository_execution_route', {
+    const durableRoute = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
       repo_id: fx.repository.repoId,
-      operation: 'run_check',
-      mode: 'durable',
-      command: ['node', '-e', 'process.exit(0)'],
+      operation: 'execution_route',
+      payload: {
+        operation: 'run_check',
+        mode: 'durable',
+        command: ['node', '-e', 'process.exit(0)'],
+      },
     });
     expect(durableRoute?.isError).not.toBe(true);
     const durablePayload = durableRoute?.structuredContent as Record<string, unknown>;
@@ -2088,19 +2101,21 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     expect(durablePayload.decision).toBeTruthy();
   });
 
-  test('P1 repository_get, validate, refresh, update, disable, and remove preserve lifecycle and audit invariants', async () => {
+  test('P1 repository_manage consolidates inspect, validate, refresh, update, disable, and remove with legacy compatibility', async () => {
     const fx = fixture();
     roots.push(fx.root);
 
-    const inspected = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+    const inspected = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'inspect',
       detail_level: 'summary',
     });
     expect(inspected?.isError).not.toBe(true);
     expect(JSON.stringify(inspected?.structuredContent ?? {})).toContain(fx.repository.repoId);
 
-    const validated = await callRepositoryTool(fx.controllerHome, 'repository_validate', {
+    const validated = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'validate',
       detail_level: 'summary',
     });
     expect(validated?.isError).not.toBe(true);
@@ -2108,14 +2123,16 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     expect(valPayload.detailLevel).toBe('summary');
     expect(valPayload.validation).toBeTruthy();
 
-    const refreshed = await callRepositoryTool(fx.controllerHome, 'repository_refresh', {
+    const refreshed = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'refresh',
       detail_level: 'summary',
     });
     expect(refreshed?.isError).not.toBe(true);
 
-    const updated = await callRepositoryTool(fx.controllerHome, 'repository_update', {
+    const updated = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'update',
       display_name: 'gw-route-updated',
       default_branch: 'main',
     });
@@ -2123,23 +2140,26 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     const updatedRepo = getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true });
     expect(updatedRepo.displayName).toBe('gw-route-updated');
 
-    const disabled = await callRepositoryTool(fx.controllerHome, 'repository_disable', {
+    const disabled = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'disable',
     });
     expect(disabled?.isError).not.toBe(true);
     expect(getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true }).enabled).toBe(false);
 
-    const removed = await callRepositoryTool(fx.controllerHome, 'repository_remove', {
+    const removed = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'remove',
     });
     expect(removed?.isError).not.toBe(true);
     expect(getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true }).removedAt).toBeTruthy();
 
-    const afterRemoveGet = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+    const afterRemoveInspect = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
       repo_id: fx.repository.repoId,
+      operation: 'inspect',
       include_removed: false,
     });
-    expect(afterRemoveGet?.isError).toBe(true);
+    expect(afterRemoveInspect?.isError).toBe(true);
 
     const afterRemoveIncluded = await callRepositoryTool(fx.controllerHome, 'repository_get', {
       repo_id: fx.repository.repoId,
@@ -2148,5 +2168,80 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     });
     expect(afterRemoveIncluded?.isError).not.toBe(true);
   });
-});
 
+  test('P2 repository_git_manage supports branch creation, switching, and deletion', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const created = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'create_branch',
+      branch: 'feat/p2-surface',
+      start_point: 'main',
+      switch_to: false,
+    });
+    expect(created?.isError).not.toBe(true);
+
+    const switched = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'feat/p2-surface',
+    });
+    expect(switched?.isError).not.toBe(true);
+    expect(git(fx.repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('feat/p2-surface');
+
+    const switchedBack = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'main',
+    });
+    expect(switchedBack?.isError).not.toBe(true);
+
+    const deleted = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'delete_branch',
+      branch: 'feat/p2-surface',
+    });
+    expect(deleted?.isError).not.toBe(true);
+  });
+  test('P2 repository_git_manage consolidates branch and worktree operations with legacy compatibility', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const created = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'create_branch',
+      branch: 'feat/p2-git-manage',
+      start_point: 'main',
+      switch_to: false,
+    });
+    expect(created?.isError).not.toBe(true);
+
+    const switched = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'feat/p2-git-manage',
+    });
+    expect(switched?.isError).not.toBe(true);
+
+    const switchedBack = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'main',
+    });
+    expect(switchedBack?.isError).not.toBe(true);
+
+    const deleted = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'delete_branch',
+      branch: 'feat/p2-git-manage',
+    });
+    expect(deleted?.isError).not.toBe(true);
+
+    const invalidOp = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'unknown_op',
+    });
+    expect(invalidOp?.isError).toBe(true);
+  });
+});

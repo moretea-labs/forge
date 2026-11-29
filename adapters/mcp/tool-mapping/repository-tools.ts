@@ -84,83 +84,24 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
     true,
   ),
   definition(
-    'repository_get',
-    'Inspect one registered repository.',
+    'repository_manage',
+    'Inspect, validate, refresh, update metadata, disable, or soft-remove a registered repository.',
     {
       repo_id: repoId,
+      operation: {
+        type: 'string',
+        enum: ['inspect', 'validate', 'refresh', 'update', 'disable', 'remove'],
+        description: 'Defaults to inspect. Reconciles checkout drift on inspect, validates/migrates on validate, refreshes metadata on refresh, updates mutable fields on update, disables execution on disable, or soft-removes on remove.',
+      },
       include_removed: { type: 'boolean' },
       detail_level: {
         type: 'string',
         enum: ['summary', 'detail'],
-        description: 'Defaults to summary; detail returns the complete checkout history.',
+        description: 'Defaults to summary; detail returns full checkout/migration evidence.',
       },
-    },
-    ['repo_id'],
-    true,
-  ),
-  definition(
-    'read_repository_file',
-    'Read a line range from one policy-readable repository file.',
-    {
-      repo_id: repoId,
-      checkout_id: { type: 'string' },
-      path: { type: 'string' },
-      start_line: { type: 'number' },
-      end_line: { type: 'number' },
-    },
-    ['path'],
-    true,
-  ),
-  definition(
-    'repository_validate',
-    'Validate repository identity and migrate legacy ownership.',
-    {
-      repo_id: repoId,
-      detail_level: {
-        type: 'string',
-        enum: ['summary', 'detail'],
-        description: 'Defaults to summary; detail returns full migration evidence.',
-      },
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_refresh',
-    'Refresh repository Git and checkout metadata.',
-    {
-      repo_id: repoId,
-      detail_level: {
-        type: 'string',
-        enum: ['summary', 'detail'],
-        description: 'Defaults to summary; detail returns full checkout and migration evidence.',
-      },
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_update',
-    'Update mutable repository metadata.',
-    {
-      repo_id: repoId,
       display_name: { type: 'string' },
       default_branch: { type: 'string' },
       enabled: { type: 'boolean' },
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_disable',
-    'Disable new execution while retaining audit history.',
-    {
-      repo_id: repoId,
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_remove',
-    'Soft-remove a repository while retaining audit history.',
-    {
-      repo_id: repoId,
     },
     ['repo_id'],
   ),
@@ -190,100 +131,33 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
     },
   ),
   definition(
-    'repository_git_create_branch',
-    'Create a safe local Git branch, optionally switching to it.',
+    'repository_git_manage',
+    'Manage local/remote Git branches and linked worktrees safely (create, switch, merge, delete branch, or preview/remove worktree).',
     {
       repo_id: repoId,
       checkout_id: {
         type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
+        description: 'Optional checkout identity; required for worktree removal.',
+      },
+      operation: {
+        type: 'string',
+        enum: ['create_branch', 'switch_branch', 'merge_branch', 'delete_branch', 'remove_worktree'],
       },
       branch: { type: 'string' },
       start_point: { type: 'string' },
-      switch_to: { type: 'boolean', description: 'Defaults to true. False creates the branch without switching.' },
+      switch_to: { type: 'boolean' },
+      no_ff: { type: 'boolean' },
+      force: { type: 'boolean' },
+      remote: { type: 'boolean' },
+      expected_remote_sha: { type: 'string' },
+      approval_request_id: { type: 'string' },
+      expected_head: { type: 'string' },
+      expected_identity: { type: 'string' },
+      preview_token: { type: 'string' },
+      confirm_cleanup: { type: 'boolean' },
     },
-    ['branch'],
+    ['operation'],
   ),
-  definition(
-    'repository_git_switch_branch',
-    'Switch to a safe local Git branch name.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
-      },
-      branch: { type: 'string' },
-    },
-    ['branch'],
-  ),
-  definition(
-    'repository_git_merge_branch',
-    'Merge a branch into the current branch using --ff-only by default.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
-      },
-      branch: { type: 'string' },
-      no_ff: { type: 'boolean', description: 'Use --no-ff instead of the default --ff-only.' },
-    },
-    ['branch'],
-  ),
-  definition(
-    'repository_git_delete_branch',
-    'Delete one safe Git branch. Defaults to local deletion; remote=true requires an exact expected_remote_sha CAS against origin and reconciles the remote ref after the push.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
-      },
-      branch: { type: 'string' },
-      force: { type: 'boolean', description: 'Local deletion only. Remote deletion never accepts force.' },
-      remote: {
-        type: 'boolean',
-        description: 'When true, delete exactly origin/<branch> with expected_remote_sha CAS and remote readback.',
-      },
-      expected_remote_sha: {
-        type: 'string',
-        description: 'Required with remote=true: exact 40-hex current origin branch SHA.',
-      },
-      approval_request_id: {
-        type: 'string',
-        description: 'Resolved approvalRequestId returned by approval_resolve for this exact remote deletion.',
-      },
-    },
-    ['branch'],
-  ),
-
-  definition(
-    'repository_git_remove_worktree',
-    'Preview then safely remove one exactly registered clean, merged, unowned Git linked checkout; never deletes arbitrary paths, the canonical/active checkout, or branches.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Required exact registered target checkout identity; never a filesystem path.',
-      },
-      expected_head: { type: 'string', description: 'Exact HEAD from the current preview, required for confirmation.' },
-      expected_identity: {
-        type: 'string',
-        description: 'Physical device/inode witness from preview, required for confirmation.',
-      },
-      preview_token: {
-        type: 'string',
-        description: 'Exact approval token returned from a clean preview; bound to the Git snapshot.',
-      },
-      confirm_cleanup: {
-        type: 'boolean',
-        description: 'False/omitted previews. True requires expected_head and preview_token.',
-      },
-    },
-    ['repo_id', 'checkout_id'],
-  ),
-
   definition(
     'repository_git_commit',
     'Stage optional explicit paths and commit through a structured Git action.',

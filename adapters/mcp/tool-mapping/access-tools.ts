@@ -73,54 +73,6 @@ export const accessToolDefinitions: McpToolDefinition[] = [
     [],
     false,
   ),
-  definition('repository_access_get', 'Read the Request or Full Access permission level for the selected repository.', {
-    repo_id: repoId,
-  }),
-  definition(
-    'repository_access_preview',
-    'Preview how Request or Full Access changes execution approval behavior. Tool discovery remains unchanged.',
-    {
-      repo_id: repoId,
-      all_repositories: {
-        type: 'boolean',
-        description: 'Preview the selected mode for every enabled repository policy.',
-      },
-      mode: {
-        type: 'string',
-        enum: ['request', 'full_access'],
-        description: 'Target access mode.',
-      },
-    },
-  ),
-  definition(
-    'repository_access_set',
-    'Set one or all enabled repository compatibility modes. Normal operations follow the host AI permission model; secrets, outside-repository paths, and destructive operations retain hard gates.',
-    {
-      repo_id: repoId,
-      all_repositories: {
-        type: 'boolean',
-        description:
-          'When true, apply the mode to every enabled registered repository. Cannot be combined with repo_id.',
-      },
-      mode: {
-        type: 'string',
-        enum: ['request', 'full_access'],
-        description:
-          'Request asks before elevated local effects. Full Access permits normal local repository work without repeated approval prompts.',
-      },
-      confirm_authorization: {
-        type: 'boolean',
-        description:
-          'Deprecated compatibility field. It is accepted but no longer required as a second authorization layer.',
-      },
-      confirmation_text: {
-        type: 'string',
-        description: 'Optional compatibility confirmation text; explicit confirm_authorization is sufficient.',
-      },
-    },
-    ['mode'],
-    false,
-  ),
 ];
 
 export const accessToolNames = accessToolDefinitions.map((tool) => tool.name);
