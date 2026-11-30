@@ -580,8 +580,7 @@ export async function callRepositoryTool(
           sourceCount: sources.length,
           repositoryCount: repositories.length,
           repositoriesOmitted: true,
-          next:
-            'Repository list is source-first. Select an installation repoId from sources[].installations and call repository_get only when physical checkout detail is needed.',
+          next: 'Repository list is source-first. Select an installation repoId from sources[].installations and call repository_get only when physical checkout detail is needed.',
         });
       }
       case 'repository_manage':
@@ -654,11 +653,39 @@ export async function callRepositoryTool(
               throw new Error('SOURCE_POLICY_MODE_INVALID:' + requestedMode);
             }
             const checkoutId = typeof args.checkout_id === 'string' ? args.checkout_id.trim() : '';
-            if (!checkoutId) throw new Error('SOURCE_POLICY_CHECKOUT_ID_REQUIRED');
+            if (args.canonical_targets !== undefined && !Array.isArray(args.canonical_targets)) {
+              throw new Error('SOURCE_POLICY_CANONICAL_TARGETS_INVALID');
+            }
+            const canonicalTargets = (Array.isArray(args.canonical_targets) ? args.canonical_targets : []).map(
+              (value, index) => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                  throw new Error('SOURCE_POLICY_CANONICAL_TARGET_INVALID:' + index);
+                }
+                const row = value as Record<string, unknown>;
+                const targetRepoId = typeof row.repo_id === 'string' ? row.repo_id.trim() : '';
+                const targetCheckoutId = typeof row.checkout_id === 'string' ? row.checkout_id.trim() : '';
+                const branch = typeof row.branch === 'string' ? row.branch.trim() : '';
+                if (!targetRepoId || !targetCheckoutId) {
+                  throw new Error('SOURCE_POLICY_CANONICAL_TARGET_INVALID:' + index);
+                }
+                return {
+                  repoId: targetRepoId,
+                  checkoutId: targetCheckoutId,
+                  ...(branch ? { branch } : {}),
+                };
+              },
+            );
+            if (checkoutId && canonicalTargets.length > 0) {
+              throw new Error('SOURCE_POLICY_TARGET_INPUT_CONFLICT');
+            }
+            if (!checkoutId && canonicalTargets.length === 0) {
+              throw new Error('SOURCE_POLICY_TARGET_REQUIRED');
+            }
             sourcePolicy = writeRepositorySourcePolicy({
               controllerHome,
               repository,
-              checkoutId,
+              ...(checkoutId ? { checkoutId } : {}),
+              ...(canonicalTargets.length > 0 ? { targets: canonicalTargets } : {}),
               mode: requestedMode as RepositoryCheckoutPolicyMode,
               developmentBranch: typeof args.development_branch === 'string' ? args.development_branch : undefined,
               expectedRevision:

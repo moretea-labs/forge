@@ -133,13 +133,33 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
       enabled: { type: 'boolean' },
       checkout_id: {
         type: 'string',
-        description: 'Exact checkout to persist as the stable development target when checkout_policy is set.',
+        description:
+          'Exact checkout to persist as the single stable development target when checkout_policy is set. Mutually exclusive with canonical_targets.',
+      },
+      canonical_targets: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          properties: {
+            repo_id: repoId,
+            checkout_id: { type: 'string' },
+            branch: {
+              type: 'string',
+              description: 'Optional exact branch; defaults to the registered checkout branch.',
+            },
+          },
+          required: ['repo_id', 'checkout_id'],
+          additionalProperties: false,
+        },
+        description:
+          'Explicit allowed target set for one logical source on this Forge instance. Use instead of checkout_id when multiple physical lanes are intentionally canonical.',
       },
       checkout_policy: {
         type: 'string',
         enum: ['canonical', 'adaptive', 'isolated'],
         description:
-          'Source-level checkout placement policy. Requires checkout_id on update; never persists current/active as a target.',
+          'Source-level checkout placement policy. Requires checkout_id or canonical_targets on update; never persists current/active as authority.',
       },
       development_branch: {
         type: 'string',

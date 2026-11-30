@@ -175,6 +175,97 @@ test('independent clones sharing the same remote remain separate Repositories', 
   }
 });
 
+test('canonical source policy allows an explicit multi-lane target set on one Forge instance', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'forge-source-policy-multi-target-'));
+  const controllerHome = join(sandbox, 'controller');
+  const laneA = join(sandbox, 'lane-a');
+  const laneB = join(sandbox, 'lane-b');
+  const stale = join(sandbox, 'stale');
+  const remote = 'https://github.com/moretea-labs/source-policy-multi-target-fixture.git';
+  try {
+    mkdirSync(controllerHome, { recursive: true });
+    for (const [root, branch] of [
+      [laneA, 'main'],
+      [laneB, 'android-main'],
+      [stale, 'main'],
+    ] as const) {
+      mkdirSync(root);
+      git(root, 'init', '-q', '-b', branch);
+      git(root, 'config', 'user.email', 'forge@example.invalid');
+      git(root, 'config', 'user.name', 'Forge Test');
+      git(root, 'remote', 'add', 'origin', remote);
+      writeFileSync(join(root, 'README.md'), 'fixture ' + branch + '\n');
+      git(root, 'add', 'README.md');
+      git(root, 'commit', '-qm', 'initial');
+    }
+
+    ensureForgeInstanceIdentity({ controllerHome });
+    const repositoryA = registerRepository({ path: laneA, controllerHome });
+    const repositoryB = registerRepository({ path: laneB, controllerHome });
+    const staleRepository = registerRepository({ path: stale, controllerHome });
+    expect(repositoryB.sourceId).toBe(repositoryA.sourceId);
+    expect(staleRepository.sourceId).toBe(repositoryA.sourceId);
+
+    const updated = await callRepositoryTool(controllerHome, 'repository_manage', {
+      repo_id: repositoryA.repoId,
+      operation: 'update',
+      checkout_policy: 'canonical',
+      canonical_targets: [
+        { repo_id: repositoryA.repoId, checkout_id: repositoryA.activeCheckoutId },
+        { repo_id: repositoryB.repoId, checkout_id: repositoryB.activeCheckoutId },
+      ],
+    });
+    expect(updated?.isError).not.toBe(true);
+
+    const grouped = repositorySourceGroups(controllerHome);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]?.policy).toMatchObject({
+      mode: 'canonical',
+      persisted: true,
+      pinnedTargets: [
+        {
+          repoId: repositoryA.repoId,
+          checkoutId: repositoryA.activeCheckoutId,
+          branch: 'main',
+        },
+        {
+          repoId: repositoryB.repoId,
+          checkoutId: repositoryB.activeCheckoutId,
+          branch: 'android-main',
+        },
+      ],
+    });
+
+    expect(() =>
+      previewRepositoryCommandExecution(
+        repositoryA,
+        { command: ['touch', 'ios-lane.txt'], mutationPaths: ['ios-lane.txt'], dryRun: true },
+        controllerHome,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      previewRepositoryCommandExecution(
+        repositoryB,
+        { command: ['touch', 'android-lane.txt'], mutationPaths: ['android-lane.txt'], dryRun: true },
+        controllerHome,
+      ),
+    ).not.toThrow();
+
+    expect(resolveRepositorySourcePinnedTarget(controllerHome, repositoryB)?.repoId).toBe(repositoryB.repoId);
+    expect(() => resolveRepositorySourcePinnedTarget(controllerHome, staleRepository)).toThrow(
+      'SOURCE_POLICY_PIN_AMBIGUOUS',
+    );
+    expect(() =>
+      previewRepositoryCommandExecution(
+        staleRepository,
+        { command: ['touch', 'stale-lane.txt'], mutationPaths: ['stale-lane.txt'], dryRun: true },
+        controllerHome,
+      ),
+    ).toThrow('SOURCE_POLICY_TARGET_DENIED');
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
 
 test('local clone remote inherits the registered source identity regardless of registration order', () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'forge-local-clone-source-'));

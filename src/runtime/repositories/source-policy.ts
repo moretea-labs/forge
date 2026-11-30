@@ -14,7 +14,10 @@ export type RepositoryCheckoutPolicyMode = 'canonical' | 'adaptive' | 'isolated'
 export interface SourcePinnedTarget {
   repoId: string;
   checkoutId: string;
+  branch?: string;
 }
+
+type StoredSourcePinnedTargets = SourcePinnedTarget | SourcePinnedTarget[];
 
 export interface RepositorySourcePolicy {
   schemaVersion: 1;
@@ -22,7 +25,15 @@ export interface RepositorySourcePolicy {
   checkoutPolicy: {
     mode: RepositoryCheckoutPolicyMode;
   };
-  pinnedTargets: Record<string, SourcePinnedTarget>;
+  /**
+   * Per-Forge-instance canonical target authority.
+   *
+   * Legacy schema-v1 records store one SourcePinnedTarget. Multi-lane sources
+   * store an array. Keeping both shapes lets existing records remain readable
+   * without a migration while avoiding any "current checkout" authority.
+   */
+  pinnedTargets: Record<string, StoredSourcePinnedTargets>;
+  /** Legacy/shared branch fallback for single-target records. */
   developmentBranch?: string;
 }
 
@@ -32,7 +43,11 @@ export interface EffectiveRepositorySourcePolicy {
   persisted: boolean;
   revision?: number;
   forgeInstanceId?: string;
+  /** Present only when the current Forge instance has exactly one target. */
   pinnedTarget?: SourcePinnedTarget;
+  /** Exact allowed canonical target set for the current Forge instance. */
+  pinnedTargets?: SourcePinnedTarget[];
+  /** Legacy/shared branch fallback. Target-specific branch wins when present. */
   developmentBranch?: string;
 }
 
@@ -45,6 +60,71 @@ function activeCheckout(record: RepositoryRecord, checkoutId: string) {
     throw new Error('SOURCE_POLICY_CHECKOUT_NOT_ACTIVE:' + record.repoId + '/' + checkoutId);
   }
   return checkout;
+}
+
+function normalizePinnedTarget(value: unknown): SourcePinnedTarget {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('SOURCE_POLICY_PIN_INVALID');
+  }
+  const record = value as Record<string, unknown>;
+  const repoId = typeof record.repoId === 'string' ? record.repoId.trim() : '';
+  const checkoutId = typeof record.checkoutId === 'string' ? record.checkoutId.trim() : '';
+  const branch = typeof record.branch === 'string' ? record.branch.trim() : '';
+  if (!repoId || !checkoutId) throw new Error('SOURCE_POLICY_PIN_INVALID');
+  return { repoId, checkoutId, ...(branch ? { branch } : {}) };
+}
+
+function normalizePinnedTargetSet(value: unknown): SourcePinnedTarget[] {
+  if (value === undefined || value === null) return [];
+  const raw = Array.isArray(value) ? value : [value];
+  const unique = new Map<string, SourcePinnedTarget>();
+  for (const candidate of raw) {
+    const target = normalizePinnedTarget(candidate);
+    unique.set(target.repoId + '/' + target.checkoutId, target);
+  }
+  return [...unique.values()];
+}
+
+function resolvePinnedTargetRecord(
+  controllerHome: string,
+  sourceId: string,
+  target: SourcePinnedTarget,
+): { target: SourcePinnedTarget; repository: RepositoryRecord } {
+  const physical = getRepository(target.repoId, controllerHome, { includeRemoved: true });
+  if (physical.sourceId !== sourceId) {
+    throw new Error('SOURCE_POLICY_PIN_SOURCE_MISMATCH:' + target.repoId);
+  }
+  if (physical.removedAt || physical.enabled === false) {
+    throw new Error('SOURCE_POLICY_PIN_REPOSITORY_UNAVAILABLE:' + target.repoId);
+  }
+  const selected = selectRepositoryCheckout(physical, target.checkoutId);
+  const checkout = activeCheckout(selected, selected.activeCheckoutId);
+  const requestedBranch = target.branch?.trim();
+  if (requestedBranch && checkout.branch?.trim() !== requestedBranch) {
+    throw new Error(
+      'SOURCE_POLICY_PIN_BRANCH_MISMATCH:' +
+        target.repoId +
+        '/' +
+        target.checkoutId +
+        ':expected=' +
+        requestedBranch +
+        ':actual=' +
+        (checkout.branch?.trim() || 'detached'),
+    );
+  }
+  const branch = requestedBranch || checkout.branch?.trim() || undefined;
+  return {
+    target: {
+      repoId: selected.repoId,
+      checkoutId: selected.activeCheckoutId,
+      ...(branch ? { branch } : {}),
+    },
+    repository: selected,
+  };
+}
+
+function targetIdentity(target: SourcePinnedTarget): string {
+  return target.repoId + '/' + target.checkoutId;
 }
 
 export function readRepositorySourcePolicy(
@@ -73,13 +153,15 @@ export function effectiveRepositorySourcePolicy(
   if (!instance) {
     throw new Error('SOURCE_POLICY_FORGE_INSTANCE_IDENTITY_REQUIRED:' + sourceId);
   }
+  const pinnedTargets = normalizePinnedTargetSet(record.value.pinnedTargets[instance.instanceId]);
   return {
     sourceId,
     mode: record.value.checkoutPolicy.mode,
     persisted: true,
     revision: record.revision,
     forgeInstanceId: instance.instanceId,
-    pinnedTarget: record.value.pinnedTargets[instance.instanceId],
+    ...(pinnedTargets.length === 1 ? { pinnedTarget: pinnedTargets[0] } : {}),
+    ...(pinnedTargets.length > 0 ? { pinnedTargets } : {}),
     developmentBranch: record.value.developmentBranch,
   };
 }
@@ -87,7 +169,8 @@ export function effectiveRepositorySourcePolicy(
 export function writeRepositorySourcePolicy(input: {
   controllerHome: string;
   repository: RepositoryRecord;
-  checkoutId: string;
+  checkoutId?: string;
+  targets?: SourcePinnedTarget[];
   mode: RepositoryCheckoutPolicyMode;
   developmentBranch?: string;
   expectedRevision?: number | null;
@@ -96,15 +179,35 @@ export function writeRepositorySourcePolicy(input: {
   if (!sourceId) throw new Error('SOURCE_POLICY_SOURCE_ID_REQUIRED');
   const instance = readForgeInstanceIdentity(input.controllerHome);
   if (!instance) throw new Error('SOURCE_POLICY_FORGE_INSTANCE_IDENTITY_REQUIRED:' + sourceId);
-  const checkout = activeCheckout(input.repository, input.checkoutId.trim());
+
+  const explicitTargets = input.targets?.length ? input.targets : undefined;
+  const checkoutId = input.checkoutId?.trim() ?? '';
+  if (explicitTargets && checkoutId) throw new Error('SOURCE_POLICY_TARGET_INPUT_CONFLICT');
+  if (!explicitTargets && !checkoutId) throw new Error('SOURCE_POLICY_TARGET_REQUIRED');
+
+  const requestedTargets: SourcePinnedTarget[] = explicitTargets
+    ? explicitTargets
+    : [
+        {
+          repoId: input.repository.repoId,
+          checkoutId,
+          ...(input.developmentBranch?.trim() ? { branch: input.developmentBranch.trim() } : {}),
+        },
+      ];
+  const validatedTargets = requestedTargets.map(
+    (target) => resolvePinnedTargetRecord(input.controllerHome, sourceId, target).target,
+  );
+  const uniqueTargets = new Map<string, SourcePinnedTarget>();
+  for (const target of validatedTargets) uniqueTargets.set(targetIdentity(target), target);
+  const targetSet = [...uniqueTargets.values()];
+  if (targetSet.length === 0) throw new Error('SOURCE_POLICY_TARGET_REQUIRED');
+
   const current = readRepositorySourcePolicy(input.controllerHome, sourceId);
   const pinnedTargets = { ...(current?.value.pinnedTargets ?? {}) };
-  pinnedTargets[instance.instanceId] = {
-    repoId: input.repository.repoId,
-    checkoutId: checkout.checkoutId,
-  };
+  pinnedTargets[instance.instanceId] = targetSet.length === 1 ? targetSet[0]! : targetSet;
   const developmentBranch =
-    input.developmentBranch?.trim() || checkout.branch?.trim() || input.repository.defaultBranch?.trim() || undefined;
+    input.developmentBranch?.trim() ||
+    (targetSet.length === 1 ? targetSet[0]?.branch || input.repository.defaultBranch?.trim() || undefined : undefined);
   const value: RepositorySourcePolicy = {
     schemaVersion: 1,
     sourceId,
@@ -123,26 +226,45 @@ export function writeRepositorySourcePolicy(input: {
   });
 }
 
+export function resolveRepositorySourcePinnedTargets(
+  controllerHome: string,
+  repository: RepositoryRecord,
+): RepositoryRecord[] {
+  const effective = effectiveRepositorySourcePolicy(controllerHome, repository);
+  if (!effective.persisted) return [];
+  const targets = effective.pinnedTargets ?? [];
+  if (targets.length === 0) {
+    throw new Error(
+      'SOURCE_POLICY_PIN_REQUIRED:' + repository.sourceId + ':' + (effective.forgeInstanceId ?? 'unknown'),
+    );
+  }
+  return targets.map(
+    (target) => resolvePinnedTargetRecord(controllerHome, repository.sourceId ?? '', target).repository,
+  );
+}
+
 export function resolveRepositorySourcePinnedTarget(
   controllerHome: string,
   repository: RepositoryRecord,
 ): RepositoryRecord | undefined {
   const effective = effectiveRepositorySourcePolicy(controllerHome, repository);
   if (!effective.persisted) return undefined;
-  const target = effective.pinnedTarget;
-  if (!target) {
+  const targets = effective.pinnedTargets ?? [];
+  if (targets.length === 0) {
     throw new Error(
       'SOURCE_POLICY_PIN_REQUIRED:' + repository.sourceId + ':' + (effective.forgeInstanceId ?? 'unknown'),
     );
   }
-  const physical = getRepository(target.repoId, controllerHome, { includeRemoved: true });
-  if (physical.sourceId !== repository.sourceId) {
-    throw new Error('SOURCE_POLICY_PIN_SOURCE_MISMATCH:' + target.repoId);
+  const exactIndex = targets.findIndex(
+    (target) => target.repoId === repository.repoId && target.checkoutId === repository.activeCheckoutId,
+  );
+  if (exactIndex >= 0) {
+    return resolvePinnedTargetRecord(controllerHome, repository.sourceId ?? '', targets[exactIndex]!).repository;
   }
-  if (physical.removedAt || physical.enabled === false) {
-    throw new Error('SOURCE_POLICY_PIN_REPOSITORY_UNAVAILABLE:' + target.repoId);
+  if (targets.length === 1) {
+    return resolvePinnedTargetRecord(controllerHome, repository.sourceId ?? '', targets[0]!).repository;
   }
-  return selectRepositoryCheckout(physical, target.checkoutId);
+  throw new Error('SOURCE_POLICY_PIN_AMBIGUOUS:' + repository.sourceId + ':' + targets.length);
 }
 
 export function isRepositoryManagedIsolation(controllerHome: string, repository: RepositoryRecord): boolean {
@@ -187,10 +309,12 @@ export function assertRepositorySourcePolicyCommandTarget(input: {
   if (physical.sourceId !== sourceId) {
     throw new Error('SOURCE_POLICY_EXECUTION_SOURCE_MISMATCH:' + input.repository.repoId);
   }
-  const pinned = resolveRepositorySourcePinnedTarget(input.controllerHome, physical);
-  if (!pinned) return effective;
   const selectedId = physical.activeCheckoutId;
-  const exactPinned = physical.repoId === pinned.repoId && selectedId === pinned.activeCheckoutId;
+  const targets = effective.pinnedTargets ?? [];
+  if (targets.length === 0) {
+    throw new Error('SOURCE_POLICY_PIN_REQUIRED:' + physical.sourceId + ':' + (effective.forgeInstanceId ?? 'unknown'));
+  }
+  const exactPinned = targets.find((target) => target.repoId === physical.repoId && target.checkoutId === selectedId);
 
   if (effective.mode === 'canonical') {
     if (!exactPinned) {
@@ -200,9 +324,7 @@ export function assertRepositorySourcePolicyCommandTarget(input: {
           '/' +
           selectedId +
           ':expected=' +
-          pinned.repoId +
-          '/' +
-          pinned.activeCheckoutId,
+          targets.map(targetIdentity).join(','),
       );
     }
   } else {
@@ -215,12 +337,10 @@ export function assertRepositorySourcePolicyCommandTarget(input: {
     }
   }
 
-  if (
-    effective.developmentBranch &&
-    physical.checkouts.find((checkout) => checkout.checkoutId === selectedId)?.branch !== effective.developmentBranch &&
-    effective.mode === 'canonical'
-  ) {
-    throw new Error('SOURCE_POLICY_BRANCH_DENIED:' + effective.developmentBranch);
+  const selectedCheckout = physical.checkouts.find((checkout) => checkout.checkoutId === selectedId);
+  const expectedBranch = exactPinned?.branch ?? effective.developmentBranch;
+  if (expectedBranch && selectedCheckout?.branch !== expectedBranch && effective.mode === 'canonical') {
+    throw new Error('SOURCE_POLICY_BRANCH_DENIED:' + expectedBranch);
   }
   return effective;
 }
@@ -230,12 +350,14 @@ export function repositorySourcePolicySummary(
   repository: RepositoryRecord,
 ): Record<string, unknown> {
   const effective = effectiveRepositorySourcePolicy(controllerHome, repository);
+  const targets = effective.pinnedTargets ?? [];
   return {
     sourceId: repository.sourceId,
     mode: effective.mode,
     persisted: effective.persisted,
     ...(effective.revision ? { revision: effective.revision } : {}),
-    ...(effective.pinnedTarget ? { pinnedTarget: effective.pinnedTarget } : {}),
+    ...(targets.length === 1 ? { pinnedTarget: targets[0] } : {}),
+    ...(targets.length > 1 ? { pinnedTargets: targets } : {}),
     ...(effective.developmentBranch ? { developmentBranch: effective.developmentBranch } : {}),
   };
 }
