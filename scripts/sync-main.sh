@@ -415,6 +415,12 @@ cleanup_validation_refs() {
   fi
   while read -r sha ref; do
     [[ -n "$sha" && "$ref" == refs/tags/forge-validation/* ]] || continue
+    # A failed or abandoned validation tag may point at a commit object that
+    # this canonical main checkout never fetched. Do not let merge-base print
+    # a fatal diagnostic or infer that such a candidate is safe to delete.
+    if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+      continue
+    fi
     if git merge-base --is-ancestor "$sha" "$REMOTE/$BRANCH"; then
       delete_validation_ref "$sha"
     fi

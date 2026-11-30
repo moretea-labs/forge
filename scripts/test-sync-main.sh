@@ -481,6 +481,26 @@ grep -Fq 'http.proxy=http://127.0.0.1:17890' "$TMP/http1-fetch-marker" ||
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || fail "remote-only update was not fast-forwarded"
 [[ -f scratch.txt ]] || fail "fast-forward discarded unrelated local dirt"
 
+# A remote validation tag may point at a failed/diverged commit object that
+# canonical main has never fetched. Cleanup must preserve it without emitting
+# a merge-base fatal diagnostic.
+REMOTE_ONLY_TREE="$(git --git-dir="$BARE" rev-parse 'main^{tree}')"
+REMOTE_ONLY_SHA="$(
+  env GIT_AUTHOR_NAME='Forge Sync Test' GIT_AUTHOR_EMAIL='forge-sync-test@example.invalid' GIT_COMMITTER_NAME='Forge Sync Test' GIT_COMMITTER_EMAIL='forge-sync-test@example.invalid' git --git-dir="$BARE" commit-tree "$REMOTE_ONLY_TREE" -m 'test: remote-only failed validation candidate'
+)"
+REMOTE_ONLY_TAG="forge-validation/$REMOTE_ONLY_SHA"
+git --git-dir="$BARE" update-ref "refs/tags/$REMOTE_ONLY_TAG" "$REMOTE_ONLY_SHA"
+if git cat-file -e "$REMOTE_ONLY_SHA^{commit}" 2>/dev/null; then
+  fail "remote-only validation candidate unexpectedly exists in the canonical checkout"
+fi
+bash scripts/sync-main.sh >/dev/null 2>"$TMP/remote-only-validation-cleanup.err"
+if grep -Fq 'Not a valid commit name' "$TMP/remote-only-validation-cleanup.err"; then
+  cat "$TMP/remote-only-validation-cleanup.err" >&2
+  fail "cleanup emitted a fatal merge-base diagnostic for an unfetched validation candidate"
+fi
+[[ "$(git --git-dir="$BARE" rev-parse "refs/tags/$REMOTE_ONLY_TAG")" == "$REMOTE_ONLY_SHA" ]] ||
+  fail "cleanup deleted an unfetched validation candidate that was not proven merged"
+
 # The canonical main checkout may be a linked worktree, provided it is the
 # only worktree attached to main.
 BARE_CLONE="$TMP/canonical.git"
