@@ -15,6 +15,7 @@ export type RuntimeComputerChatgptActionInput =
   | { kind: 'refresh'; identity: ComputerChatgptConversationIdentity }
   | { kind: 'promote'; targetId: string; identity: ComputerChatgptConversationIdentity }
   | { kind: 'find_marker'; marker: string; bootstrapKey: string }
+  | { kind: 'cleanup'; activeResourceKeys: string[] }
   | {
       kind: 'prepare' | 'dispatch';
       identity: ComputerChatgptTargetIdentity;
@@ -55,6 +56,14 @@ async function executeRuntimeAction(
       targetId: promoted.target.targetId,
       identity: action.identity,
       ...(promoted.observation ? { observation: promoted.observation } : {}),
+    };
+  }
+
+  if (action.kind === 'cleanup') {
+    await port.cleanup(action.activeResourceKeys);
+    return {
+      state: 'ready',
+      cleanup: { activeResourceKeys: action.activeResourceKeys },
     };
   }
 

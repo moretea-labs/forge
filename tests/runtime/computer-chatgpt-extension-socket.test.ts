@@ -133,6 +133,37 @@ test('Computer health reports live exact ChatGPT extension separately from unsup
   expect(runtimeComputerChatgptLiveProviderStatus(controllerHome)).toMatchObject({ observed: false, ready: false });
 });
 
+test('Supervisor cleanup action keeps one active resource per lane and delegates physical ownership to Provider', async () => {
+  const controllerHome = home();
+  const runtime = await ensureRuntimeComputerChatgptExtension(controllerHome);
+  const calls: string[][] = [];
+  const original = runtime.port.cleanup.bind(runtime.port);
+  runtime.port.cleanup = async (activeResourceKeys) => {
+    calls.push([...activeResourceKeys]);
+  };
+  try {
+    const activeResourceKeys = [
+      'chatgpt.conversation:active-one',
+      'chatgpt.bootstrap:supervisor:lane:v2:successor:old',
+    ];
+    const result = await jsonlRpc(runtime.socketPath, 'computer_runtime_action', {
+      action: { kind: 'cleanup', activeResourceKeys: [...activeResourceKeys, activeResourceKeys[0]] },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      result: { state: 'ready', cleanup: { activeResourceKeys } },
+    });
+    expect(calls).toEqual([activeResourceKeys]);
+
+    const invalid = await jsonlRpc(runtime.socketPath, 'computer_runtime_action', {
+      action: { kind: 'cleanup', activeResourceKeys: ['https://chatgpt.com/c/not-a-resource-key'] },
+    });
+    expect(invalid).toMatchObject({ ok: false });
+  } finally {
+    runtime.port.cleanup = original;
+  }
+});
+
 test('Computer exact-target socket owns heartbeat, claim, and completion without Supervisor state', async () => {
   const controllerHome = home();
   const runtime = await ensureRuntimeComputerChatgptExtension(controllerHome);

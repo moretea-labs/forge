@@ -41,6 +41,7 @@ export type RuntimeComputerChatgptActionInput =
   | { kind: 'refresh'; identity: ComputerChatgptConversationIdentity }
   | { kind: 'promote'; targetId: string; identity: ComputerChatgptConversationIdentity }
   | { kind: 'find_marker'; marker: string; bootstrapKey: string }
+  | { kind: 'cleanup'; activeResourceKeys: string[] }
   | {
       kind: 'prepare' | 'dispatch';
       identity: ComputerChatgptTargetIdentity;
@@ -153,6 +154,21 @@ function runtimeActionInput(value: unknown): RuntimeComputerChatgptActionInput {
   }
   const record = value as Record<string, unknown>;
   const kind = record.kind;
+  if (kind === 'cleanup') {
+    const rawKeys = record.activeResourceKeys;
+    if (!Array.isArray(rawKeys) || rawKeys.length > 256) {
+      throw new Error('COMPUTER_CHATGPT_RUNTIME_ACTION_INVALID');
+    }
+    const activeResourceKeys: string[] = [];
+    for (const value of rawKeys) {
+      const key = typeof value === 'string' ? value.trim() : '';
+      if (!/^chatgpt\.(?:conversation|bootstrap):[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/.test(key)) {
+        throw new Error('COMPUTER_CHATGPT_RUNTIME_ACTION_INVALID');
+      }
+      if (!activeResourceKeys.includes(key)) activeResourceKeys.push(key);
+    }
+    return { kind, activeResourceKeys };
+  }
   if (kind === 'find_marker') {
     const marker = typeof record.marker === 'string' ? record.marker.trim() : '';
     const bootstrapKey = typeof record.bootstrapKey === 'string' ? record.bootstrapKey.trim() : '';
@@ -195,6 +211,14 @@ async function executeRuntimeAction(
       targetId: promoted.target.targetId,
       identity: action.identity,
       ...(promoted.observation ? { observation: promoted.observation } : {}),
+    };
+  }
+
+  if (action.kind === 'cleanup') {
+    await port.cleanup(action.activeResourceKeys);
+    return {
+      state: 'ready',
+      cleanup: { activeResourceKeys: action.activeResourceKeys },
     };
   }
 
