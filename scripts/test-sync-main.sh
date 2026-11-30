@@ -201,79 +201,74 @@ cat >"$TMP/fake-gh" <<'GH_WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$FORGE_TEST_GH_MARKER"
-case "$1" in
-  workflow)
-    [[ "$2" == run ]] || exit 2
-    ref=""
-    while [[ $# -gt 0 ]]; do
-      if [[ "$1" == "--ref" ]]; then
-        shift
-        ref="$1"
-      fi
-      shift
-    done
-    [[ "$ref" == "$FORGE_TEST_GH_CANDIDATE_TAG" ]] || {
-      echo "workflow dispatched for unexpected ref: $ref" >&2
-      exit 2
-    }
-    sha="$(git --git-dir="$FORGE_TEST_BARE_GIT_DIR" rev-parse "refs/tags/$ref")"
-    [[ "$sha" == "$FORGE_TEST_GH_CANDIDATE_SHA" ]] || exit 2
-    remote_sha="$(git --git-dir="$FORGE_TEST_BARE_GIT_DIR" rev-parse main)"
-    [[ "$remote_sha" == "$FORGE_TEST_REMOTE_MAIN_BEFORE_GATE" ]] || {
-      echo "main moved before GitHub Actions validation completed" >&2
-      exit 2
-    }
+if [[ "$1" == api && "$2" == --method && "$3" == POST ]]; then
+  endpoint="$4"
+  [[ "$endpoint" == repos/moretea-labs/forge/actions/workflows/ci.yml/dispatches ]] || exit 2
+  ref="${6#ref=}"
+  [[ "$ref" == "$FORGE_TEST_GH_CANDIDATE_TAG" ]] || {
+    echo "workflow dispatched for unexpected ref: $ref" >&2
+    exit 2
+  }
+  sha="$(git --git-dir="$FORGE_TEST_BARE_GIT_DIR" rev-parse "refs/tags/$ref")"
+  [[ "$sha" == "$FORGE_TEST_GH_CANDIDATE_SHA" ]] || exit 2
+  remote_sha="$(git --git-dir="$FORGE_TEST_BARE_GIT_DIR" rev-parse main)"
+  [[ "$remote_sha" == "$FORGE_TEST_REMOTE_MAIN_BEFORE_GATE" ]] || {
+    echo "main moved before GitHub Actions validation completed" >&2
+    exit 2
+  }
+  run_count="$(cat "$FORGE_TEST_GH_RUN_COUNT_FILE" 2>/dev/null || printf '0')"
+  run_count=$((run_count + 1))
+  printf '%s\n' "$run_count" >"$FORGE_TEST_GH_RUN_COUNT_FILE"
+  printf '%s\n' "$FORGE_TEST_GH_CONCLUSION" >>"$FORGE_TEST_GH_CONCLUSION_FILE"
+  printf '%s\n' "$FORGE_TEST_GH_APP_ID" >>"$FORGE_TEST_GH_APP_ID_FILE"
+  printf 'dispatched %s %s\n' "$ref" "$sha" >>"$FORGE_TEST_GH_DISPATCH_MARKER"
+  exit 0
+fi
+[[ "$1" == api ]] || {
+  echo "unexpected GitHub CLI command: $*" >&2
+  exit 2
+}
+endpoint="$2"
+case "$endpoint" in
+  *actions/workflows/ci.yml/runs*)
     run_count="$(cat "$FORGE_TEST_GH_RUN_COUNT_FILE" 2>/dev/null || printf '0')"
-    printf '%s\n' "$((run_count + 1))" >"$FORGE_TEST_GH_RUN_COUNT_FILE"
-    printf 'dispatched %s %s\n' "$ref" "$sha" >>"$FORGE_TEST_GH_DISPATCH_MARKER"
-    printf 'Created workflow_dispatch for %s\n' "$ref"
+    if [[ "$run_count" -eq 0 ]]; then
+      printf '{"workflow_runs":[]}\n'
+      exit 0
+    fi
+    poll_count="$(cat "$FORGE_TEST_GH_POLL_COUNT_FILE" 2>/dev/null || printf '0')"
+    poll_count=$((poll_count + 1))
+    printf '%s\n' "$poll_count" >"$FORGE_TEST_GH_POLL_COUNT_FILE"
+    run_status=completed
+    run_conclusion="$(tail -n 1 "$FORGE_TEST_GH_CONCLUSION_FILE")"
+    if [[ "$FORGE_TEST_GH_PENDING_FIRST" == 1 && "$poll_count" -eq 1 ]]; then
+      run_status=in_progress
+      run_conclusion=""
+    fi
+    suite_id=$((1000 + run_count))
+    if [[ -n "$run_conclusion" ]]; then
+      conclusion_json="\"$run_conclusion\""
+    else
+      conclusion_json=null
+    fi
+    printf '{"workflow_runs":[{"id":%s,"run_number":%s,"head_sha":"%s","head_branch":"%s","event":"workflow_dispatch","status":"%s","conclusion":%s,"check_suite_id":%s}]}\n' \
+      "$run_count" "$run_count" "$FORGE_TEST_GH_CANDIDATE_SHA" "$FORGE_TEST_GH_CANDIDATE_TAG" "$run_status" "$conclusion_json" "$suite_id"
     ;;
-  api)
-    endpoint="$2"
-    case "$endpoint" in
-      *actions/workflows/ci.yml/runs*)
-        run_count="$(cat "$FORGE_TEST_GH_RUN_COUNT_FILE" 2>/dev/null || printf '0')"
-        if [[ "$run_count" -eq 0 ]]; then
-          printf '{"workflow_runs":[]}\n'
-          exit 0
-        fi
-        poll_count="$(cat "$FORGE_TEST_GH_POLL_COUNT_FILE" 2>/dev/null || printf '0')"
-        poll_count=$((poll_count + 1))
-        printf '%s\n' "$poll_count" >"$FORGE_TEST_GH_POLL_COUNT_FILE"
-        run_status=completed
-        run_conclusion="$FORGE_TEST_GH_CONCLUSION"
-        if [[ "$FORGE_TEST_GH_PENDING_FIRST" == 1 && "$poll_count" -eq 1 ]]; then
-          run_status=in_progress
-          run_conclusion=""
-        fi
-        suite_id=$((1000 + run_count))
-        if [[ -n "$run_conclusion" ]]; then
-          conclusion_json="\"$run_conclusion\""
-        else
-          conclusion_json=null
-        fi
-        printf '{"workflow_runs":[{"id":%s,"run_number":%s,"head_sha":"%s","head_branch":"%s","event":"workflow_dispatch","status":"%s","conclusion":%s,"check_suite_id":%s}]}\n' \
-          "$run_count" "$run_count" "$FORGE_TEST_GH_CANDIDATE_SHA" "$FORGE_TEST_GH_CANDIDATE_TAG" "$run_status" "$conclusion_json" "$suite_id"
-        ;;
-      *check-suites/*/check-runs*)
-        suite_id="$(printf '%s' "$endpoint" | sed -E 's#.*check-suites/([0-9]+)/check-runs.*#\1#')"
-        run_number=$((suite_id - 1000))
-        [[ "$run_number" -gt 0 ]] || exit 2
-        printf '{"check_runs":[{"name":"Main gate","status":"completed","conclusion":"%s","app":{"id":%s,"slug":"github-actions"}}]}\n' \
-          "$FORGE_TEST_GH_CONCLUSION" "$FORGE_TEST_GH_APP_ID"
-        ;;
-      *statuses*)
-        echo "custom commit statuses are forbidden" >&2
-        exit 2
-        ;;
-      *)
-        echo "unexpected GitHub API path: $endpoint" >&2
-        exit 2
-        ;;
-    esac
+  *check-suites/*/check-runs*)
+    suite_id="$(printf '%s' "$endpoint" | sed -E 's#.*check-suites/([0-9]+)/check-runs.*#\1#')"
+    run_number=$((suite_id - 1000))
+    [[ "$run_number" -gt 0 ]] || exit 2
+    run_conclusion="$(tail -n 1 "$FORGE_TEST_GH_CONCLUSION_FILE")"
+    run_app_id="$(tail -n 1 "$FORGE_TEST_GH_APP_ID_FILE")"
+    printf '{"check_runs":[{"name":"Main gate","status":"completed","conclusion":"%s","app":{"id":%s,"slug":"github-actions"}}]}\n' \
+      "$run_conclusion" "$run_app_id"
+    ;;
+  *statuses*)
+    echo "custom commit statuses are forbidden" >&2
+    exit 2
     ;;
   *)
-    echo "unexpected GitHub CLI command: $*" >&2
+    echo "unexpected GitHub API path: $endpoint" >&2
     exit 2
     ;;
 esac
@@ -301,13 +296,15 @@ env FORGE_GH_BIN="$TMP/fake-gh" \
   FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-dispatches" \
   FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-run-count" \
   FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-poll-count" \
+  FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-conclusions" \
+  FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-app-ids" \
   bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
 [[ "$(git --git-dir="$BARE" rev-parse main)" == "$(git rev-parse HEAD)" ]] ||
   fail "candidate was pushed without first completing GitHub Actions Main gate"
 [[ "$(cat "$TMP/github-actions-poll-count")" -ge 2 ]] ||
   fail "sync-main did not wait for the in-progress GitHub Actions run"
-grep -Fq "workflow run ci.yml --repo moretea-labs/forge --ref $GATE_SUCCESS_TAG" "$TMP/github-actions-marker" ||
-  fail "exact candidate tag was not dispatched to the CI workflow"
+grep -Fq "api --method POST repos/moretea-labs/forge/actions/workflows/ci.yml/dispatches -f ref=$GATE_SUCCESS_TAG" "$TMP/github-actions-marker" ||
+  fail "exact candidate tag was not dispatched through the Actions REST API"
 grep -Fq 'check-suites/' "$TMP/github-actions-marker" ||
   fail "GitHub Actions check suite was not read back"
 if grep -Fq '/statuses/' "$TMP/github-actions-marker"; then
@@ -315,6 +312,48 @@ if grep -Fq '/statuses/' "$TMP/github-actions-marker"; then
 fi
 if git --git-dir="$BARE" show-ref --verify --quiet "refs/tags/$GATE_SUCCESS_TAG"; then
   fail "temporary validation tag remained after successful main publication"
+fi
+
+# A previously successful exact-candidate check is reused without another dispatch.
+printf 'gate reuse candidate\n' >gate-reuse.txt
+git add gate-reuse.txt
+git commit -m 'test: reuse successful main gate' >/dev/null
+GATE_REUSE_SHA="$(git rev-parse HEAD)"
+GATE_REUSE_TAG="forge-validation/$GATE_REUSE_SHA"
+GATE_REUSE_REMOTE_BASE="$(git --git-dir="$BARE" rev-parse main)"
+printf '1\n' >"$TMP/github-actions-reuse-run-count"
+printf '0\n' >"$TMP/github-actions-reuse-poll-count"
+printf 'success\n' >"$TMP/github-actions-reuse-conclusions"
+printf '15368\n' >"$TMP/github-actions-reuse-app-ids"
+rm -f "$TMP/github-actions-reuse-marker" "$TMP/github-actions-reuse-dispatches"
+# shellcheck disable=SC2016
+env FORGE_GH_BIN="$TMP/fake-gh" \
+  FORGE_GITHUB_REPOSITORY=moretea-labs/forge \
+  FORGE_MAIN_GATE_CHECK_NAME='Main gate' \
+  FORGE_MAIN_GATE_APP_ID=15368 \
+  FORGE_MAIN_GATE_TIMEOUT_SECONDS=5 \
+  FORGE_MAIN_GATE_POLL_SECONDS=0 \
+  FORGE_TEST_BARE_GIT_DIR="$BARE" \
+  FORGE_TEST_GH_CANDIDATE_SHA="$GATE_REUSE_SHA" \
+  FORGE_TEST_GH_CANDIDATE_TAG="$GATE_REUSE_TAG" \
+  FORGE_TEST_REMOTE_MAIN_BEFORE_GATE="$GATE_REUSE_REMOTE_BASE" \
+  FORGE_TEST_GH_CONCLUSION=success \
+  FORGE_TEST_GH_APP_ID=15368 \
+  FORGE_TEST_GH_PENDING_FIRST=0 \
+  FORGE_TEST_GH_MARKER="$TMP/github-actions-reuse-marker" \
+  FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-reuse-dispatches" \
+  FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-reuse-run-count" \
+  FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-reuse-poll-count" \
+  FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-reuse-conclusions" \
+  FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-reuse-app-ids" \
+  bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
+[[ "$(git --git-dir="$BARE" rev-parse main)" == "$GATE_REUSE_SHA" ]] ||
+  fail "previous successful exact-candidate check was not reused to publish main"
+if grep -Fq 'api --method POST' "$TMP/github-actions-reuse-marker"; then
+  fail "sync-main dispatched a duplicate workflow despite an existing successful check"
+fi
+if [[ -f "$TMP/github-actions-reuse-dispatches" ]]; then
+  fail "sync-main emitted a duplicate workflow dispatch for an already validated candidate"
 fi
 
 # A failed GitHub Actions run blocks main and preserves its exact validation tag.
@@ -344,6 +383,8 @@ expect_failure 'failed GitHub Actions Main gate' 'conclusion=failure' \
   FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-failure-dispatches" \
   FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-failure-run-count" \
   FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-failure-poll-count" \
+  FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-failure-conclusions" \
+  FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-failure-app-ids" \
   bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed'
 [[ "$(git --git-dir="$BARE" rev-parse main)" == "$REMOTE_BEFORE_GATE_FAILURE" ]] ||
   fail "main moved despite a failed GitHub Actions Main gate"
@@ -374,6 +415,8 @@ expect_failure 'wrong GitHub App identity' 'from GitHub Actions app 15368' \
   FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-wrong-app-dispatches" \
   FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-wrong-app-run-count" \
   FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-wrong-app-poll-count" \
+  FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-wrong-app-conclusions" \
+  FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-wrong-app-app-ids" \
   bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed'
 [[ "$(git --git-dir="$BARE" rev-parse main)" == "$REMOTE_BEFORE_WRONG_APP" ]] ||
   fail "main moved despite a Main gate check from the wrong GitHub App"
@@ -401,6 +444,8 @@ env FORGE_GH_BIN="$TMP/fake-gh" \
   FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-retry-dispatches" \
   FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-failure-run-count" \
   FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-failure-poll-count" \
+  FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-failure-conclusions" \
+  FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-failure-app-ids" \
   bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
 [[ "$(git --git-dir="$BARE" rev-parse main)" == "$FAILED_GATE_SHA" ]] ||
   fail "successful retry did not publish the previously failed candidate"

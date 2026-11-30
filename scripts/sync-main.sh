@@ -172,10 +172,29 @@ github_cli() {
   printf '%s' "$gh_bin"
 }
 
+confirm_main_gate_check() {
+  local sha="$1" run_json="$2" repository="$3" gh_bin="$4" check_name="$5" app_id="$6"
+  local run_conclusion check_suite_id check_runs_response
+
+  run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$run_json")"
+  [[ "$run_conclusion" == success ]] ||
+    fail "GitHub Actions Main gate did not succeed for $sha (conclusion=$run_conclusion)"
+  check_suite_id="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).check_suite_id||""))}catch{process.exit(1)}})' <<<"$run_json")"
+  [[ "$check_suite_id" =~ ^[0-9]+$ ]] || fail "GitHub Actions run for $sha did not expose a valid check_suite_id"
+  if ! check_runs_response="$("$gh_bin" api "repos/$repository/check-suites/$check_suite_id/check-runs?per_page=100" 2>&1)"; then
+    fail "could not read GitHub Actions check suite $check_suite_id for $sha: $check_runs_response"
+  fi
+  if ! node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const c=(x.check_runs||[]).find(v=>v.name===process.argv[1]&&Number(v.app&&v.app.id)===Number(process.argv[2]));process.exit(c&&c.status==="completed"&&c.conclusion==="success"?0:1)}catch{process.exit(1)}})' \
+    "$check_name" "$app_id" <<<"$check_runs_response"; then
+    fail "workflow run succeeded but the required check '$check_name' from GitHub Actions app $app_id was not completed successfully for $sha"
+  fi
+  MAIN_GATE_VALIDATED_SHA="$sha"
+}
+
 run_required_main_gate_workflow() {
   local sha="$1" repository check_name app_id workflow_file gh_bin timeout_seconds poll_seconds
-  local validation_tag existing_runs previous_run_number dispatch_output runs_response run_json
-  local run_status run_conclusion check_suite_id check_runs_response now deadline
+  local validation_tag existing_runs previous_run_number dispatch_output runs_response run_json existing_run_json
+  local existing_run_status existing_run_number attach_existing_run run_status check_suite_id now deadline
 
   repository="$(github_repository)"
   if [[ -z "$repository" ]]; then
@@ -208,12 +227,34 @@ run_required_main_gate_workflow() {
   fi
   previous_run_number="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const runs=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch");process.stdout.write(String(runs.reduce((n,r)=>Math.max(n,Number(r.run_number)||0),0)))}catch{process.exit(1)}})' \
     "$sha" "$validation_tag" <<<"$existing_runs")"
-
-  echo "[sync-main] dispatching GitHub Actions $workflow_file for exact candidate $sha ($validation_tag)"
-  if ! dispatch_output="$("$gh_bin" workflow run "$workflow_file" --repo "$repository" --ref "$validation_tag" 2>&1)"; then
-    fail "could not dispatch GitHub Actions $workflow_file for $validation_tag: $dispatch_output; ensure workflow_dispatch exists on the default branch"
+  existing_run_json="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const run=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch").sort((a,b)=>Number(b.run_number)-Number(a.run_number))[0];if(run)process.stdout.write(JSON.stringify(run))}catch{process.exit(1)}})' \
+    "$sha" "$validation_tag" <<<"$existing_runs")"
+  attach_existing_run=0
+  if [[ -n "$existing_run_json" ]]; then
+    existing_run_status="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
+    if [[ "$existing_run_status" == completed ]]; then
+      existing_run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
+      if [[ "$existing_run_conclusion" == success ]]; then
+        confirm_main_gate_check "$sha" "$existing_run_json" "$repository" "$gh_bin" "$check_name" "$app_id"
+        echo "[sync-main] reusing successful GitHub Actions check '$check_name' for exact candidate $sha"
+        return 0
+      fi
+    elif [[ "$existing_run_status" =~ ^(queued|in_progress|requested|waiting|pending)$ ]]; then
+      existing_run_number="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).run_number||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
+      [[ "$existing_run_number" =~ ^[1-9][0-9]*$ ]] || fail "existing GitHub Actions Main gate run for $sha has no valid run number"
+      previous_run_number=$((existing_run_number - 1))
+      attach_existing_run=1
+      echo "[sync-main] attaching to existing GitHub Actions Main gate run #$existing_run_number for exact candidate $sha"
+    fi
   fi
-  [[ -z "$dispatch_output" ]] || printf '%s\n' "$dispatch_output"
+
+  if [[ "$attach_existing_run" -eq 0 ]]; then
+    echo "[sync-main] dispatching GitHub Actions $workflow_file for exact candidate $sha ($validation_tag)"
+    if ! dispatch_output="$("$gh_bin" api --method POST "repos/$repository/actions/workflows/$workflow_file/dispatches" -f "ref=$validation_tag" 2>&1)"; then
+      fail "could not dispatch GitHub Actions $workflow_file for $validation_tag: $dispatch_output; ensure workflow_dispatch exists on the default branch"
+    fi
+    [[ -z "$dispatch_output" ]] || printf '%s\n' "$dispatch_output"
+  fi
 
   deadline=$(($(date +%s) + timeout_seconds))
   while true; do
@@ -226,19 +267,7 @@ run_required_main_gate_workflow() {
     if [[ -n "$run_json" ]]; then
       run_status="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status||""))}catch{process.exit(1)}})' <<<"$run_json")"
       if [[ "$run_status" == completed ]]; then
-        run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$run_json")"
-        [[ "$run_conclusion" == success ]] ||
-          fail "GitHub Actions Main gate did not succeed for $sha (conclusion=$run_conclusion)"
-        check_suite_id="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).check_suite_id||""))}catch{process.exit(1)}})' <<<"$run_json")"
-        [[ "$check_suite_id" =~ ^[0-9]+$ ]] || fail "GitHub Actions run for $sha did not expose a valid check_suite_id"
-        if ! check_runs_response="$("$gh_bin" api "repos/$repository/check-suites/$check_suite_id/check-runs?per_page=100" 2>&1)"; then
-          fail "could not read GitHub Actions check suite $check_suite_id for $sha: $check_runs_response"
-        fi
-        if ! node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const c=(x.check_runs||[]).find(v=>v.name===process.argv[1]&&Number(v.app&&v.app.id)===Number(process.argv[2]));process.exit(c&&c.status==="completed"&&c.conclusion==="success"?0:1)}catch{process.exit(1)}})' \
-          "$check_name" "$app_id" <<<"$check_runs_response"; then
-          fail "workflow run succeeded but the required check '$check_name' from GitHub Actions app $app_id was not completed successfully for $sha"
-        fi
-        MAIN_GATE_VALIDATED_SHA="$sha"
+        confirm_main_gate_check "$sha" "$run_json" "$repository" "$gh_bin" "$check_name" "$app_id"
         echo "[sync-main] GitHub Actions check '$check_name' (app=$app_id) confirmed for exact candidate $sha"
         return 0
       fi
