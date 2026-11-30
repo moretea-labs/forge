@@ -286,14 +286,6 @@ export async function callStatusInboxAdapter(
       const pendingHandoffSnapshot = pendingHandoffAttention.slice(0, 4);
       const pendingHandoffCount = pendingHandoffAttention.length;
       markSummaryPhase('controller_state');
-      const preferredFacadeTools = [
-        'rh_access',
-        'rh_status',
-        'rh_inbox',
-        'rh_context',
-        'rh_project',
-        'capability_execute',
-      ] as const;
       const facade = buildFacadeResult({
         status: ready ? 'ok' : 'blocked',
         summary: ready
@@ -304,7 +296,6 @@ export async function callStatusInboxAdapter(
           ...(repository ? { repoId: repository.repoId } : {}),
           /** Null means this answer is ForgeInstance-scoped, not repository-scoped. */
           repositoryContext: repository ? { repoId: repository.repoId, checkoutId: repository.activeCheckoutId } : null,
-          requestedDetailLevel,
           readiness: {
             ready,
             readyFor: 'bounded_execution',
@@ -320,17 +311,6 @@ export async function callStatusInboxAdapter(
                     mcpEndToEnd: runtimeReadiness.diagnostics.mcpEndToEnd,
                   }
                 : undefined,
-              toolSurface: {
-                ready: toolSurfaceReady,
-                expectedToolCount: exposure.expectedToolNames.length,
-                actualToolCount: exposure.actualToolNames.length,
-                observation: 'computed',
-                missingTools: exposure.missingToolNames,
-                unexpectedTools: exposure.unexpectedToolNames,
-                duplicateTools: exposure.duplicateToolNames,
-                fingerprint: exposure.fingerprint,
-                schemaStableAcrossAccessModes: exposure.schemaStableAcrossAccessModes,
-              },
               semantics: {
                 executionReady: observation.ready,
                 // Summary is intentionally the cheap Runtime snapshot path. It
@@ -366,11 +346,6 @@ export async function callStatusInboxAdapter(
                 runtimeSourceDirty: runtimeSource.current?.dirty === true,
               }
             : null,
-          toolArchitecture: {
-            facadeTools: [...preferredFacadeTools],
-            domainSchemaLoading: 'status_summary_runtime_snapshot',
-          },
-          toolSurface: preferredFacadeTools.filter((tool) => exposure.actualToolNames.includes(tool)),
           toolSurfaceStatus: {
             ready: toolSurfaceReady,
             expectedToolCount: exposure.expectedToolNames.length,
@@ -391,8 +366,6 @@ export async function callStatusInboxAdapter(
               updatedAt: item.updatedAt,
             })),
             bounded: true,
-            nextDetail:
-              'Use rh_context or rh_project(plan_get/requirement_get) only when the next decision requires more detail.',
           },
         },
         suggestedNextActions: [

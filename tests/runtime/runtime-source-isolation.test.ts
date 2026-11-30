@@ -788,6 +788,12 @@ printf '{"ok":true}\\n'
     expect(JSON.stringify(payload)).not.toContain('runtime source root moved');
     expect(data.controllerSnapshot).toMatchObject({ bounded: true });
     expect(data.controllerSnapshot).not.toHaveProperty('activePlans');
+    expect(data).not.toHaveProperty('requestedDetailLevel');
+    expect(data).not.toHaveProperty('toolArchitecture');
+    expect(data).not.toHaveProperty('toolSurface');
+    expect(data.readiness).not.toHaveProperty('diagnostics.toolSurface');
+    expect(data.controllerSnapshot).not.toHaveProperty('nextDetail');
+    expect(data).toHaveProperty('toolSurfaceStatus');
     // repository state still reflects the business checkout
     if (data.repositoryState?.branch) {
       expect(data.repositoryState.branch).toBe('perf-i18n-global-opt');
