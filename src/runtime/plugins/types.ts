@@ -220,6 +220,16 @@ export interface AssistantPluginAdapter {
     repoRoot?: string,
     context?: AssistantPluginBuildContext,
   ): AssistantPluginManifest;
+  /**
+   * Optional non-probing manifest for intent/schema discovery. It describes
+   * the current action contract but is never provider-readiness evidence.
+   */
+  buildDiscoveryManifest?(
+    previousRevision?: number,
+    previousUpdatedAt?: string,
+    repoRoot?: string,
+    context?: AssistantPluginBuildContext,
+  ): AssistantPluginManifest;
   /** Pure plugin-owned schema conversion/validation; the config store alone commits migrated bytes. */
   normalizeLegacyConfig?(raw: unknown): object;
   /** Resolve an exact stable resource identity for reusable authorization-class actions. */

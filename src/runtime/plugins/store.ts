@@ -108,6 +108,7 @@ interface PluginManifestCacheEntry<T> {
 }
 
 const pluginManifestListCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>();
+const pluginManifestDiscoveryListCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>();
 const pluginManifestItemCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest>>();
 
 function now(): string {
@@ -364,6 +365,29 @@ function listControllerPluginIds(controllerHome: string): string[] {
     .sort();
 }
 
+export function listControllerPluginDiscoveryManifests(controllerHome: string): AssistantPluginManifest[] {
+  const cacheKey = discoveryListCacheKey(controllerHome, CONTROLLER_PLUGIN_CACHE_SCOPE);
+  const cached = readPluginManifestCache(pluginManifestDiscoveryListCache, cacheKey);
+  if (cached) return cached;
+  const root = controllerSystemRoot(controllerHome);
+  const manifests = listControllerPluginIds(controllerHome)
+    .map((pluginId) => {
+      const adapter = resolvePluginAdapter(controllerHome, pluginId);
+      if (!adapter || !adapterMatchesController(adapter)) return undefined;
+      const previous = readControllerStoredPluginManifest(controllerHome, pluginId);
+      const builder = adapter.buildDiscoveryManifest ?? adapter.buildManifest;
+      return builder(previous?.revision ?? 0, previous?.updatedAt, root, {
+        controllerHome,
+        repoId: CONTROLLER_PLUGIN_GRANT_SCOPE,
+        repoRoot: root,
+        controllerScoped: true,
+      });
+    })
+    .filter((manifest): manifest is AssistantPluginManifest => Boolean(manifest))
+    .sort((left, right) => left.pluginId.localeCompare(right.pluginId));
+  return writePluginManifestCache(pluginManifestDiscoveryListCache, cacheKey, manifests);
+}
+
 export function listControllerPluginManifests(
   controllerHome: string,
   options: ListAssistantPluginManifestsOptions = {},
@@ -503,6 +527,10 @@ function itemCacheKey(controllerHome: string, repoId: string, pluginId: string, 
   return `${controllerHome}::${repoId}::item::${pluginId}::${preferStored ? 'stored' : 'live'}`;
 }
 
+function discoveryListCacheKey(controllerHome: string, repoId: string): string {
+  return `${controllerHome}::${repoId}::discovery`;
+}
+
 function readPluginManifestCache<T>(
   cache: Map<string, PluginManifestCacheEntry<T>>,
   key: string,
@@ -556,6 +584,9 @@ function invalidateAssistantPluginManifestCache(controllerHome: string, repoId: 
   for (const key of pluginManifestListCache.keys()) {
     if (key.startsWith(prefix)) pluginManifestListCache.delete(key);
   }
+  for (const key of pluginManifestDiscoveryListCache.keys()) {
+    if (key.startsWith(prefix)) pluginManifestDiscoveryListCache.delete(key);
+  }
   if (pluginId) {
     pluginManifestItemCache.delete(itemCacheKey(controllerHome, repoId, pluginId, false));
     pluginManifestItemCache.delete(itemCacheKey(controllerHome, repoId, pluginId, true));
@@ -568,6 +599,7 @@ function invalidateAssistantPluginManifestCache(controllerHome: string, repoId: 
 
 export function clearAssistantPluginManifestCacheForTest(): void {
   pluginManifestListCache.clear();
+  pluginManifestDiscoveryListCache.clear();
   pluginManifestItemCache.clear();
 }
 
@@ -1227,6 +1259,31 @@ function listAssistantPluginIds(controllerHome: string, repository: RepositoryRe
     .filter((adapter) => adapterMatchesRepository(adapter, repository))
     .map((adapter) => adapter.pluginId)
     .sort((left, right) => left.localeCompare(right));
+}
+
+export function listAssistantPluginDiscoveryManifests(
+  controllerHome: string,
+  repository: RepositoryRecord,
+): AssistantPluginManifest[] {
+  const cacheKey = discoveryListCacheKey(controllerHome, repository.repoId);
+  const cached = readPluginManifestCache(pluginManifestDiscoveryListCache, cacheKey);
+  if (cached) return cached;
+  const manifests = listAssistantPluginIds(controllerHome, repository)
+    .map((pluginId) => {
+      const adapter = resolvePluginAdapter(controllerHome, pluginId);
+      if (!adapter || !adapterMatchesRepository(adapter, repository)) return undefined;
+      const previous = readStoredManifest(controllerHome, repository.repoId, pluginId);
+      const builder = adapter.buildDiscoveryManifest ?? adapter.buildManifest;
+      return builder(previous?.revision ?? 0, previous?.updatedAt, repository.canonicalRoot, {
+        controllerHome,
+        repoId: repository.repoId,
+        repoRoot: repository.canonicalRoot,
+        controllerScoped: false,
+      });
+    })
+    .filter((manifest): manifest is AssistantPluginManifest => Boolean(manifest))
+    .sort((left, right) => left.pluginId.localeCompare(right.pluginId));
+  return writePluginManifestCache(pluginManifestDiscoveryListCache, cacheKey, manifests);
 }
 
 export function listAssistantPluginManifests(

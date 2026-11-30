@@ -1129,7 +1129,13 @@ printf '{"ok":true}\\n'
         query?: string;
         readOnlyDiscovery?: boolean;
         executeWith?: string;
-        matches?: Array<{ capabilityId?: string; descriptor?: { exposedVia?: string } }>;
+        matches?: Array<{
+          capabilityId?: string;
+          descriptor?: { exposedVia?: string };
+          coreCapability?: unknown;
+          pluginAction?: unknown;
+          schemaLoading?: string;
+        }>;
       };
     };
     expect(data.capabilitySearch).toMatchObject({
@@ -1141,6 +1147,16 @@ printf '{"ok":true}\\n'
     );
     expect(computerMatch).toBeTruthy();
     expect(computerMatch?.descriptor?.exposedVia).toBe('plugin_action_execute');
+    const schemaCarriers = (data.capabilitySearch?.matches ?? []).filter(
+      (entry) => entry.coreCapability !== undefined || entry.pluginAction !== undefined,
+    );
+    expect(schemaCarriers).toHaveLength(1);
+    expect(schemaCarriers[0]?.descriptor?.exposedVia).toBeTruthy();
+    expect(
+      (data.capabilitySearch?.matches ?? [])
+        .filter((entry) => entry !== schemaCarriers[0])
+        .every((entry) => entry.schemaLoading === 'exact_lookup'),
+    ).toBe(true);
   });
 
   test('rh_context capability search follows live plugin ownership instead of stale stored manifests', async () => {

@@ -29,10 +29,9 @@ import {
 } from '../../../src/runtime/execution/process-runtime';
 import { listControllerChecks } from '../../../src/runtime/execution/process-runtime/check-runner';
 import {
-  getAssistantPluginManifest,
-  getAssistantPluginManifestForAction,
-  getControllerPluginManifest,
+  listAssistantPluginDiscoveryManifests,
   listAssistantPluginManifests,
+  listControllerPluginDiscoveryManifests,
   listControllerPluginManifests,
 } from '../../../src/runtime/plugins/store';
 import {
@@ -689,24 +688,14 @@ export async function callContextAdapter(
     const manifests = pluginMatch
       ? (() => {
           const pluginId = pluginMatch[1];
-          try {
-            const actionId = pluginMatch[2];
-            // Exact iPhone action schemas do not require the unrelated Controller
-            // legacy migration. All other capability reads keep the usual path.
-            return [
-              pluginId === 'computer' && actionId.startsWith('physical_device_')
-                ? getAssistantPluginManifestForAction(ctx.controllerHome, repository, { pluginId, actionId })
-                : getAssistantPluginManifest(ctx.controllerHome, repository, pluginId),
-            ];
-          } catch (error) {
-            if (!(error instanceof Error) || !error.message.startsWith('PLUGIN_NOT_FOUND:')) throw error;
-          }
-          try {
-            return [getControllerPluginManifest(ctx.controllerHome, pluginId)];
-          } catch (error) {
-            if (!(error instanceof Error) || !error.message.startsWith('PLUGIN_NOT_FOUND:')) throw error;
-          }
-          return [];
+          const repositoryManifest = listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository).find(
+            (manifest) => manifest.pluginId === pluginId,
+          );
+          if (repositoryManifest) return [repositoryManifest];
+          const controllerManifest = listControllerPluginDiscoveryManifests(ctx.controllerHome).find(
+            (manifest) => manifest.pluginId === pluginId,
+          );
+          return controllerManifest ? [controllerManifest] : [];
         })()
       : [];
     const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests);
@@ -755,28 +744,40 @@ export async function callContextAdapter(
   }
   const capabilityIntentQuery = operation === 'list' && typeof args.query === 'string' ? args.query.trim() : '';
   if (capabilityIntentQuery) {
-    // Intent-ranked capability discovery must reflect the executable plugin contract.
-    // Persisted manifests are status projections and may outlive a source release that moved an action.
-    const manifestOptions = { preferStored: false };
-    const repositoryManifests = listAssistantPluginManifests(ctx.controllerHome, repository, manifestOptions);
-    const controllerManifests = listControllerPluginManifests(ctx.controllerHome, manifestOptions);
+    // Intent-ranked discovery needs the current adapter action contract, not a
+    // live provider health probe. Exact lookup/execution still resolves the
+    // live manifest and validates provider identity before any effect.
+    const repositoryManifests = listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository);
+    const controllerManifests = listControllerPluginDiscoveryManifests(ctx.controllerHome);
     const manifests = [
       ...new Map(
         [...controllerManifests, ...repositoryManifests].map((manifest) => [manifest.pluginId, manifest] as const),
       ).values(),
     ];
-    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => ({
-      ...match,
-      coreCapability:
+    let executionSchemaAttached = false;
+    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => {
+      if (executionSchemaAttached) {
+        return { ...match, schemaLoading: 'exact_lookup' as const };
+      }
+      const coreCapability =
         match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
           ? {
               capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
               executeWith: 'capability_execute',
               schemaLoading: 'exact_lookup',
             }
-          : getCoreCapabilityExecutionSchema(match.capabilityId),
-      pluginAction: getPluginActionCapabilitySchema(match.capabilityId, manifests),
-    }));
+          : getCoreCapabilityExecutionSchema(match.capabilityId);
+      const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
+      if (!coreCapability && !pluginAction) {
+        return { ...match, schemaLoading: 'exact_lookup' as const };
+      }
+      executionSchemaAttached = true;
+      return {
+        ...match,
+        ...(coreCapability ? { coreCapability } : {}),
+        ...(pluginAction ? { pluginAction } : {}),
+      };
+    });
     const facade = buildFacadeResult({
       status: 'ok',
       summary:
