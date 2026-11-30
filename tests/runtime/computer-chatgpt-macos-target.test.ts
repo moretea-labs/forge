@@ -23,7 +23,20 @@ type TestablePort = {
 
 function testPage(tabId: string, onEvaluate: () => void): TestPage {
   return {
-    evaluate: async <_T>() => {
+    evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+      const source = String(expression);
+      if (source.includes('pickerCount: pickers.length')) {
+        return {
+          pickerCount: 1,
+          pickerExpanded: false,
+          pickerLabel: 'GPT-5.6 Sol High',
+          menuCount: 0,
+          modelOptionCount: 0,
+          modelSelected: false,
+          highOptionCount: 0,
+          highSelected: false,
+        } as T;
+      }
       onEvaluate();
       throw new Error('owner marker unavailable');
     },

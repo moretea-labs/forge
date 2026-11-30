@@ -51,3 +51,16 @@ test('fresh root bootstrap isolates only inherited foreign Supervisor drafts', (
   expect(target).toContain("'foreign_supervisor_draft_cleared'");
   expect(target).toContain("expectedUrl.pathname === '/' || expectedUrl.pathname === ''");
 });
+
+test('Mac fresh ChatGPT bootstrap enforces and proves GPT-5.6 Sol High without the extension sidecar', () => {
+  const target = read('src/runtime/plugins/browser-chatgpt-target.ts');
+  expect(target).toContain("const CHATGPT_MODEL_LOCK_CAPABILITY = 'gpt-5.6-sol-high-v1'");
+  expect(target).toContain("const CHATGPT_MODEL_LOCK_NAME = 'GPT-5.6 Sol'");
+  expect(target).toContain('export async function ensureMacOsChatgptModelLock');
+  expect(target).toContain('provider_model_lock_picker_ambiguous');
+  expect(target).toContain('provider_model_lock_reasoning_invalid');
+  expect(target).toContain('modelLockCapability:');
+  expect(target).toContain('const modelLock = await ensureMacOsChatgptModelLock');
+  expect(target).toContain('s.sliderMax !== 2');
+  expect(target).toContain('Extra\\\\s+High');
+});

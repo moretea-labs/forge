@@ -43,6 +43,8 @@ const BROWSER_PREFERENCE_KEY = 'default';
 const BROWSER_CREATE_COOLDOWN_MS = 60_000;
 const FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS = 180_000;
 const SUPERVISOR_BOOTSTRAP_KEY = /^supervisor:([A-Za-z0-9._-]+):/;
+const CHATGPT_MODEL_LOCK_CAPABILITY = 'gpt-5.6-sol-high-v1' as const;
+const CHATGPT_MODEL_LOCK_NAME = 'GPT-5.6 Sol' as const;
 
 const BROWSER_PREFERENCE_IDENTITY = {
   surfaceType: 'browser-page' as const,
@@ -295,6 +297,16 @@ export async function observeMacOsChatgptPage(
         return value.length <= 250 && /(?:你已达到此对话的长度上限|此对话已达到长度上限|you(?:'ve| have) reached the (?:maximum length for this conversation|conversation length limit)|this conversation has reached its maximum length)/i.test(value);
       });
     const liveProviderStatus = [...liveStatusNodes, ...retryErrorNodes, ...capacityNodes].map(text).filter(Boolean).slice(-8).join('\\n');
+    const modelPickers = Array.from(document.querySelectorAll('button')).filter((node) =>
+      Boolean(node && node.getClientRects && node.getClientRects().length)
+      && /选择 ChatGPT 模型|Select ChatGPT model/i.test(String(node.getAttribute?.('aria-label') || '')));
+    const modelPicker = modelPickers.length === 1 ? modelPickers[0] : undefined;
+    const modelPickerLabel = text(modelPicker);
+    const modelLockProven = Boolean(modelPicker
+      && modelPicker.getAttribute?.('aria-expanded') !== 'true'
+      && /5\\.6/i.test(modelPickerLabel)
+      && /(?:^|\\s)(?:高|High)$/i.test(modelPickerLabel)
+      && !/(?:Extra\\s+High|极高|超高)/i.test(modelPickerLabel));
     const result = {
       url: String(location.href || ''), title: String(document.title || ''),
       latestUserText: userTexts ? userTexts.join('\\n') : latest(userEntries),
@@ -302,12 +314,121 @@ export async function observeMacOsChatgptPage(
       ...(userTexts ? { userMessages: userTexts } : {}), ...(assistantTexts ? { assistantMessages: assistantTexts } : {}),
       ...(composer ? { composerText: composerValue(composer) } : {}),
       providerActivityText, providerFailureText: liveProviderStatus.slice(-${MAX_PROVIDER_FAILURE_SCAN_CHARS}),
+      ...(modelLockProven ? { modelLockCapability: ${JSON.stringify(CHATGPT_MODEL_LOCK_CAPABILITY)} } : {}),
       latestTurnRole: semanticRole(latestRoleNode),
       isGenerating: Array.from(nodes('[data-testid="stop-button"], [data-testid*="stop-button"], button[aria-label="Stop"], button[aria-label="Stop generating"], button[aria-label="停止"], button[aria-label="停止生成"], [data-is-streaming="true"]')).some(node => Boolean(node.getClientRects().length)),
     };
     if (${JSON.stringify(includePageText)}) result.pageText = String(document.body?.innerText ?? document.body?.textContent ?? '').trim().slice(-${MAX_PROVIDER_FAILURE_SCAN_CHARS});
     return result;
   })()`);
+}
+
+interface MacOsChatgptModelLockState {
+  pickerCount: number; pickerExpanded: boolean; pickerLabel: string; menuCount: number;
+  modelOptionCount: number; modelSelected: boolean; highOptionCount: number; highSelected: boolean;
+  sliderNow?: number; sliderMax?: number;
+}
+
+async function readMacOsChatgptModelLockState(page: ComputerChatgptNativePage): Promise<MacOsChatgptModelLockState> {
+  return await page.evaluate<MacOsChatgptModelLockState>(`(() => {
+    const visible = (n) => Boolean(n && n.getClientRects && n.getClientRects().length);
+    const text = (n) => String(n?.innerText ?? n?.textContent ?? '').trim();
+    const pickers = Array.from(document.querySelectorAll('button')).filter((n) =>
+      visible(n) && /选择 ChatGPT 模型|Select ChatGPT model/i.test(String(n.getAttribute?.('aria-label') || '')));
+    const picker = pickers.length === 1 ? pickers[0] : undefined;
+    const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
+    const radios = menus.flatMap((m) => Array.from(m.querySelectorAll('[role="menuitemradio"]'))).filter(visible);
+    const models = radios.filter((n) => text(n).split(/\\r?\\n/, 1)[0] === ${JSON.stringify(CHATGPT_MODEL_LOCK_NAME)});
+    const highs = radios.filter((n) => /^(?:High|高)$/.test(text(n)));
+    const sliders = menus.flatMap((m) => Array.from(m.querySelectorAll('[data-reasoning-slider="true"] [role="slider"]'))).filter(visible);
+    const slider = sliders.length === 1 ? sliders[0] : undefined;
+    const num = (v) => { const x = Number.parseInt(String(v ?? ''), 10); return Number.isInteger(x) ? x : undefined; };
+    return {
+      pickerCount: pickers.length, pickerExpanded: picker?.getAttribute?.('aria-expanded') === 'true', pickerLabel: text(picker),
+      menuCount: menus.length, modelOptionCount: models.length,
+      modelSelected: models.length === 1 && models[0].getAttribute?.('aria-checked') === 'true',
+      highOptionCount: highs.length, highSelected: highs.length === 1 && highs[0].getAttribute?.('aria-checked') === 'true',
+      ...(slider ? { sliderNow: num(slider.getAttribute?.('aria-valuenow')), sliderMax: num(slider.getAttribute?.('aria-valuemax')) } : {}),
+    };
+  })()`);
+}
+
+function macOsChatgptModelLockProven(s: MacOsChatgptModelLockState): boolean {
+  return s.pickerCount === 1 && !s.pickerExpanded && /5\.6/i.test(s.pickerLabel)
+    && /(?:^|\s)(?:高|High)$/i.test(s.pickerLabel) && !/(?:Extra\s+High|极高|超高)/i.test(s.pickerLabel);
+}
+
+async function mutateMacOsChatgptModelLock(
+  page: ComputerChatgptNativePage, action: 'open' | 'model' | 'high' | 'right' | 'close',
+): Promise<boolean> {
+  return await page.evaluate<boolean>(`(() => {
+    const action = ${JSON.stringify(action)};
+    const visible = (n) => Boolean(n && n.getClientRects && n.getClientRects().length);
+    const text = (n) => String(n?.innerText ?? n?.textContent ?? '').trim();
+    const pickers = Array.from(document.querySelectorAll('button')).filter((n) =>
+      visible(n) && /选择 ChatGPT 模型|Select ChatGPT model/i.test(String(n.getAttribute?.('aria-label') || '')));
+    const picker = pickers.length === 1 ? pickers[0] : undefined;
+    const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
+    const menu = menus.length === 1 ? menus[0] : undefined;
+    if (action === 'open') { if (!picker) return false; if (picker.getAttribute?.('aria-expanded') !== 'true') picker.click?.(); return true; }
+    if (action === 'close') {
+      const target = document.activeElement || document.body;
+      const e = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+      target?.dispatchEvent?.(new KeyboardEvent('keydown', e)); target?.dispatchEvent?.(new KeyboardEvent('keyup', e)); return true;
+    }
+    if (!menu) return false;
+    const radios = Array.from(menu.querySelectorAll('[role="menuitemradio"]')).filter(visible);
+    if (action === 'model') {
+      const xs = radios.filter((n) => text(n).split(/\\r?\\n/, 1)[0] === ${JSON.stringify(CHATGPT_MODEL_LOCK_NAME)});
+      if (xs.length !== 1) return false; xs[0].click?.(); return true;
+    }
+    if (action === 'high') {
+      const xs = radios.filter((n) => /^(?:High|高)$/.test(text(n)));
+      if (xs.length !== 1) return false; xs[0].click?.(); return true;
+    }
+    const rows = Array.from(menu.querySelectorAll('[data-reasoning-slider="true"]')).filter(visible);
+    const row = rows.length === 1 ? rows[0] : undefined; const slider = row?.querySelector?.('[role="slider"]');
+    if (!row || !slider || !visible(slider)) return false; row.focus?.();
+    const e = { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true, cancelable: true };
+    row.dispatchEvent?.(new KeyboardEvent('keydown', e)); row.dispatchEvent?.(new KeyboardEvent('keyup', e)); return true;
+  })()`);
+}
+
+export async function ensureMacOsChatgptModelLock(page: ComputerChatgptNativePage): Promise<
+  | { ready: true; model: 'GPT-5.6 Sol'; reasoning: 'high'; capability: 'gpt-5.6-sol-high-v1' }
+  | { ready: false; reason: string }
+> {
+  let s = await readMacOsChatgptModelLockState(page);
+  const ok = () => ({ ready: true as const, model: CHATGPT_MODEL_LOCK_NAME, reasoning: 'high' as const, capability: CHATGPT_MODEL_LOCK_CAPABILITY });
+  if (macOsChatgptModelLockProven(s)) return ok();
+  if (s.pickerCount !== 1) return { ready: false, reason: 'provider_model_lock_picker_ambiguous' };
+  if (!(await mutateMacOsChatgptModelLock(page, 'open'))) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
+  for (let i = 0; i < 5; i += 1) { await sleep(120); s = await readMacOsChatgptModelLockState(page); if (s.menuCount === 1) break; }
+  if (s.menuCount !== 1) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
+  if (s.modelOptionCount !== 1) { await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_model_ambiguous' }; }
+  if (!s.modelSelected) {
+    if (!(await mutateMacOsChatgptModelLock(page, 'model'))) return { ready: false, reason: 'provider_model_lock_model_unconfirmed' };
+    await sleep(250); if (!(await mutateMacOsChatgptModelLock(page, 'open'))) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
+    await sleep(120); s = await readMacOsChatgptModelLockState(page);
+  }
+  if (s.modelOptionCount !== 1 || !s.modelSelected) { await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_model_unconfirmed' }; }
+  if (s.highOptionCount === 1) {
+    if (!s.highSelected && !(await mutateMacOsChatgptModelLock(page, 'high'))) return { ready: false, reason: 'provider_model_lock_reasoning_unavailable' };
+    if (!s.highSelected) await sleep(150);
+  } else {
+    if (!Number.isInteger(s.sliderNow) || s.sliderNow! < 0 || s.sliderNow! > 2 || s.sliderMax !== 2) {
+      await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_reasoning_invalid' };
+    }
+    for (let i = s.sliderNow!; i < 2; i += 1) {
+      if (!(await mutateMacOsChatgptModelLock(page, 'right'))) return { ready: false, reason: 'provider_model_lock_reasoning_unavailable' };
+      await sleep(120); s = await readMacOsChatgptModelLockState(page);
+      if (s.sliderMax !== 2 || !Number.isInteger(s.sliderNow)) return { ready: false, reason: 'provider_model_lock_reasoning_invalid' };
+    }
+    if (s.sliderNow !== 2) { await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_reasoning_unconfirmed' }; }
+  }
+  await mutateMacOsChatgptModelLock(page, 'close');
+  for (let i = 0; i < 5; i += 1) { await sleep(80); s = await readMacOsChatgptModelLockState(page); if (macOsChatgptModelLockProven(s)) return ok(); }
+  return { ready: false, reason: 'provider_model_lock_picker_confirmation_failed' };
 }
 
 export async function dispatchMacOsChatgptPrompt(
@@ -1147,6 +1268,9 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
     if (cached) {
       try {
         await this.sanitizeFreshRootBootstrap(identity, record, cached);
+        await this.prepareProviderOwnedPage(record, cached);
+        const modelLock = await ensureMacOsChatgptModelLock(cached);
+        if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
       } catch (error) {
         return failure(error, 'COMPUTER_CHATGPT_BOOTSTRAP_DRAFT_ISOLATION_FAILED');
       }
@@ -1164,6 +1288,9 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
         });
         this.pages.set(record.targetId, page);
         await this.sanitizeFreshRootBootstrap(identity, record, page);
+        await this.prepareProviderOwnedPage(record, page);
+        const modelLock = await ensureMacOsChatgptModelLock(page);
+        if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
         return { state: 'ready', target: this.target(identity, record, page) };
       } catch (error) {
         if (!boundTabProvenGone(error)) {
@@ -1188,6 +1315,9 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       );
       record = await this.bind(identity, record, page, 'provider_owned');
       await this.sanitizeFreshRootBootstrap(identity, record, page);
+      await this.prepareProviderOwnedPage(record, page);
+      const modelLock = await ensureMacOsChatgptModelLock(page);
+      if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
       this.rememberBrowser(page.tabRef());
       return { state: 'ready', target: this.target(identity, record, page) };
     } catch (error) {
