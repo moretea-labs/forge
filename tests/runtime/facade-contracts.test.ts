@@ -23,6 +23,14 @@ import {
   isRhProjectAcceptedOperation,
 } from '../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import { runtimeToolDefinitions } from '../../adapters/mcp/runtime-gateway/runtime-tool-definitions';
+import {
+  PROJECT_SEMANTICS_CAPABILITY_ID,
+  PROJECT_SEMANTICS_PLAN_ALIAS,
+  PROJECT_SEMANTICS_SELF_HEALING_ALIAS,
+  projectSemanticsCapabilityExecutionSchema,
+  projectSemanticsInvocationArgs,
+} from '../../adapters/mcp/runtime-gateway/project-capability';
+import { PREFERRED_CONTROLLER_TOOL_NAMES, PREFERRED_FACADE_TOOL_NAMES } from '../../adapters/mcp/toolset-names';
 import { processToolDefinitions } from '../../adapters/mcp/runtime-gateway/process-tools';
 import { executionToolDefinitions } from '../../adapters/mcp/runtime-gateway/execution-tools';
 import { injectDurableCommandFields } from '../../adapters/mcp/runtime-gateway/router';
@@ -105,6 +113,99 @@ describe('handoff and facade contracts', () => {
     expect(hasSettlement(resultRead!)).toBe(true);
   });
 
+  test('loads Project semantics on demand instead of publishing rh_project in every tools/list', () => {
+    expect(PREFERRED_FACADE_TOOL_NAMES).not.toContain('rh_project');
+    expect(PREFERRED_CONTROLLER_TOOL_NAMES).not.toContain('rh_project');
+    expect(runtimeToolDefinitions.some((definition) => definition.name === 'rh_project')).toBe(true);
+
+    const descriptors = listCapabilityDescriptors();
+    const project = descriptors.find((entry) => entry.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID);
+    const selfHealing = descriptors.find((entry) => entry.capabilityId === PROJECT_SEMANTICS_SELF_HEALING_ALIAS);
+    const plan = descriptors.find((entry) => entry.capabilityId === PROJECT_SEMANTICS_PLAN_ALIAS);
+    expect(project?.exposedVia).toBe('capability_execute');
+    expect(selfHealing?.exposedVia).toBe('capability_execute');
+    expect(plan).toMatchObject({
+      exposedVia: 'capability_execute',
+      operationClass: 'execute',
+      risk: 'workspace_write',
+    });
+
+    const schema = projectSemanticsCapabilityExecutionSchema() as {
+      capabilityId: string;
+      executeWith: string;
+      actions: Record<string, { readOnly: boolean; risk: string }>;
+      argumentsSchema: { properties?: Record<string, unknown> };
+    };
+    expect(schema.capabilityId).toBe(PROJECT_SEMANTICS_CAPABILITY_ID);
+    expect(schema.executeWith).toBe('capability_execute');
+    expect(Object.keys(schema.actions)).toEqual([...RH_PROJECT_MODEL_OPERATIONS]);
+    expect(schema.actions.requirement_get).toMatchObject({ readOnly: true, risk: 'readonly' });
+    expect(schema.actions.requirement_revise).toMatchObject({ readOnly: false, risk: 'workspace_write' });
+    expect(schema.argumentsSchema.properties).not.toHaveProperty('operation');
+    expect(schema.argumentsSchema.properties).not.toHaveProperty('repo_id');
+    expect(schema.argumentsSchema.properties).not.toHaveProperty('request_id');
+    expect(schema.argumentsSchema.properties).toHaveProperty('requirement_id');
+    expect(schema.argumentsSchema.properties).toHaveProperty('expected_revision');
+
+    const selfHealingSchema = projectSemanticsCapabilityExecutionSchema(PROJECT_SEMANTICS_SELF_HEALING_ALIAS) as {
+      redirectTo?: string;
+      actions: Record<string, unknown>;
+    };
+    expect(selfHealingSchema.redirectTo).toBe(PROJECT_SEMANTICS_CAPABILITY_ID);
+    expect(Object.keys(selfHealingSchema.actions)).toEqual(['repair']);
+
+    const forwarded = projectSemanticsInvocationArgs(
+      PROJECT_SEMANTICS_CAPABILITY_ID,
+      'requirement_get',
+      { repo_id: 'repo-1', checkout_id: 'checkout-1', request_id: 'request-1' },
+      {
+        requirement_id: 'REQ-1',
+        operation: 'repair',
+        repo_id: 'smuggled-repo',
+        checkout_id: 'smuggled-checkout',
+        request_id: 'smuggled-request',
+      },
+    );
+    expect(forwarded).toEqual({
+      requirement_id: 'REQ-1',
+      operation: 'requirement_get',
+      request_id: 'request-1',
+      repo_id: 'repo-1',
+      checkout_id: 'checkout-1',
+    });
+    expect(() => projectSemanticsInvocationArgs(PROJECT_SEMANTICS_PLAN_ALIAS, 'requirement_get', {}, {})).toThrow(
+      'PROJECT_SEMANTICS_ALIAS_ACTION_UNSUPPORTED',
+    );
+
+    const facade = buildFacadeResult({
+      summary: 'Project lookup',
+      data: {},
+      suggestedNextActions: [
+        {
+          label: 'Read requirement',
+          tool: 'rh_project',
+          operation: 'requirement_get',
+          payload: { repo_id: 'repo-1', requirement_id: 'REQ-1' },
+          risk: 'readonly',
+        },
+      ],
+    });
+    expect(facade.suggestedNextActions).toEqual([
+      {
+        label: 'Read requirement',
+        tool: 'capability_execute',
+        operation: 'execute',
+        payload: {
+          capability_id: PROJECT_SEMANTICS_CAPABILITY_ID,
+          action: 'requirement_get',
+          repo_id: 'repo-1',
+          arguments: { requirement_id: 'REQ-1' },
+        },
+        risk: 'readonly',
+      },
+    ]);
+  });
+
   test('retired Codex CLI conversation backend is not exposed as a Forge capability', () => {
     expect(listCapabilityDescriptors().some((entry) => entry.capabilityId === 'controller.local_conversation')).toBe(
       false,
@@ -127,6 +228,9 @@ describe('handoff and facade contracts', () => {
     expect(guidance).toContain('Do not mandatorily preflight rh_status/plan_list/context lists/Writer inventory');
     expect(guidance).toContain('rh_context is limited to bounded repository/runtime status');
     expect(guidance).toContain('Requirement/Plan are optional semantic snapshots');
+    expect(guidance).toContain('controller.project_semantics');
+    expect(guidance).not.toContain('Use rh_project');
+    expect(guidance).not.toContain('rh_project(plan_list)');
     expect(guidance).toContain('three or more independent repository reads/searches/status/diff operations');
     expect(guidance).toContain('repository_workbench lanes_execute');
     const workbench = repositoryToolDefinitions.find((tool) => tool.name === 'repository_workbench');
@@ -768,7 +872,7 @@ describe('handoff and facade contracts', () => {
     expect(capabilities.map((entry) => entry.capabilityId)).not.toContain('controller.external_controller');
     expect(
       new Set(capabilities.map((entry) => entry.exposedVia).filter((surface) => surface.startsWith('rh_'))),
-    ).toEqual(new Set(['rh_context', 'rh_inbox', 'rh_status', 'rh_project']));
+    ).toEqual(new Set(['rh_context', 'rh_inbox', 'rh_status']));
     expect(capabilities.some((entry) => entry.exposedVia === 'plugin_action_execute')).toBe(true);
     expect([...new Set(capabilities.map((entry) => entry.group))].sort()).toEqual([
       'controller',

@@ -1,7 +1,13 @@
-import { FACADE_TOOLS } from '../../src/runtime/control-plane/facade/types';
+import type { FACADE_TOOLS } from '../../src/runtime/control-plane/facade/types';
 
 /** Preferred ChatGPT-facing facade tools. Must stay small and stable. */
-export const PREFERRED_FACADE_TOOL_NAMES = [...FACADE_TOOLS] as const;
+export const PREFERRED_FACADE_TOOL_NAMES = [
+  'rh_access',
+  'rh_status',
+  'rh_inbox',
+  'rh_context',
+  'capability_execute',
+] as const satisfies readonly (typeof FACADE_TOOLS)[number][];
 
 /**
  * Bounded public tool surface for model routing, discovery, and connector freshness.

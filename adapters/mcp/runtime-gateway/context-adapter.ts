@@ -8,6 +8,11 @@ import { isIncidentalSemanticDependencyProbe } from '../../../src/runtime/contex
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { result, serializeResultPayload } from './result-adapter';
 import { selected } from './shared-adapter';
+import {
+  PROJECT_SEMANTICS_CAPABILITY_ID,
+  isProjectSemanticsCapabilityId,
+  projectSemanticsCapabilityExecutionSchema,
+} from './project-capability';
 import { resolveMcpPath } from '../../../src/runtime/safe-tooling/path-policy';
 import {
   cachedGitIdentityAsync,
@@ -705,7 +710,9 @@ export async function callContextAdapter(
         })()
       : [];
     const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests);
-    const coreCapability = getCoreCapabilityExecutionSchema(requestedCapabilityId);
+    const coreCapability = isProjectSemanticsCapabilityId(requestedCapabilityId)
+      ? projectSemanticsCapabilityExecutionSchema(requestedCapabilityId)
+      : getCoreCapabilityExecutionSchema(requestedCapabilityId);
     const pluginAction = getPluginActionCapabilitySchema(requestedCapabilityId, manifests);
     const facade = buildFacadeResult({
       status: 'ok',
@@ -760,7 +767,14 @@ export async function callContextAdapter(
     ];
     const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => ({
       ...match,
-      coreCapability: getCoreCapabilityExecutionSchema(match.capabilityId),
+      coreCapability:
+        match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
+          ? {
+              capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
+              executeWith: 'capability_execute',
+              schemaLoading: 'exact_lookup',
+            }
+          : getCoreCapabilityExecutionSchema(match.capabilityId),
       pluginAction: getPluginActionCapabilitySchema(match.capabilityId, manifests),
     }));
     const facade = buildFacadeResult({

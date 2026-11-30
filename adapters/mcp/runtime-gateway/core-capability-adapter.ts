@@ -53,6 +53,8 @@ import { executionIdentityForRepository } from '../../../src/runtime/control-pla
 import { currentPermissionSnapshotVersion } from '../../../src/runtime/control-plane/execution/session-repository-binding';
 import { principalFor } from '../../../src/runtime/control-plane/execution/session-execution-support';
 import { startOrResumeSession } from './execution-tools';
+import { callRhProjectAdapter } from './rh-project-adapter';
+import { isProjectSemanticsCapabilityId, projectSemanticsInvocationArgs } from './project-capability';
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -124,6 +126,9 @@ export async function callCoreCapabilityAdapter(
   const input = object(args.arguments);
 
   try {
+    if (isProjectSemanticsCapabilityId(capabilityId)) {
+      return await callRhProjectAdapter(ctx, projectSemanticsInvocationArgs(capabilityId, action, args, input));
+    }
     if (capabilityId === 'controller.connection') {
       if (action === 'get') return result({ ...readControllerConnectionSnapshot(ctx.controllerHome) });
       if (action === 'configure_initial') {

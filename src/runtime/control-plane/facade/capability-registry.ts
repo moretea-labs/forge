@@ -125,12 +125,23 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     summary: 'Run bounded runtime repair and maintenance only after policy gate approval.',
   },
   {
+    capabilityId: 'controller.project_semantics',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Read and mutate Project, Requirement, Plan, Autopilot, Schedule, Workflow and advisory learning semantics through the canonical semantic owner; exact arguments are loaded only on demand.',
+  },
+  {
     capabilityId: 'controller.self_healing',
     domain: 'maintenance',
     group: 'runtime-maintenance',
     operationClass: 'execute',
     risk: 'workspace_write',
-    exposedVia: 'rh_project',
+    exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
       'Diagnose and dry-run repair stuck jobs, stale projections, invalid check pollution, and worker unavailability without treating infrastructure failure as acceptance failure.',
@@ -139,9 +150,9 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     capabilityId: 'controller.plan_contract',
     domain: 'controller',
     group: 'controller',
-    operationClass: 'read',
-    risk: 'readonly',
-    exposedVia: 'rh_project',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
       'Persist model-authored Plan working memory with stable identity and semantic revision/CAS; Plan items do not own execution, checks, or acceptance.',

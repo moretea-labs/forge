@@ -79,14 +79,15 @@ const EXPECTED_PREFERRED_CONTROLLER_TOOL_NAMES = [
   'rh_status',
   'rh_inbox',
   'rh_context',
-  'rh_project',
   'capability_execute',
 ] as const;
 // The stable bounded surface now includes the generic typed capability executor
 // already shipped on main. V3 Work objective relations intentionally extend only
 // the existing rh_project input schema; both changes must invalidate stale Connector
 // schema snapshots without adding a parallel execution or graph authority.
-const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
+// 2026-11-30 #300: rh_project remains an internal ABI owner but leaves the default
+// tools/list; Project semantics load on demand through controller.project_semantics.
+const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // Every public object-schema tool carries shared transport metadata only through
 // the final tools/list materialization path. Tool schema revisions
 // intentionally invalidate stale Connector schema snapshots.
@@ -159,7 +160,7 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
 // domain-owned tool fields override shared defaults so published constraints stay exact.
 // 2026-11-30 #300: routine read tools also omit cognition settlement; terminal process_wait/result_read
 // keep it so a meaningful terminal outcome can settle learning without another MCP round trip.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '2008bcf4a3dbbce8';
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '28ab7b298e204151';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
@@ -247,9 +248,12 @@ if (duplicateDefault.length)
 if (missingDefault.length)
   failures.push(`preferred tools missing from registered definitions: ${missingDefault.join(', ')}`);
 if (sourceCollisions.length) failures.push(`tool schema authority collisions: ${sourceCollisions.join(', ')}`);
-for (const name of ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project']) {
+for (const name of PREFERRED_FACADE_TOOL_NAMES) {
   if (!preferredNames.includes(name)) failures.push(`preferred facade surface missing: ${name}`);
   if (!defaultNames.includes(name)) failures.push(`preferred list missing facade tool: ${name}`);
+}
+if (defaultNames.includes('rh_project')) {
+  failures.push('rh_project must remain internal and load through controller.project_semantics, not public tools/list');
 }
 if (fullNames.length < defaultNames.length) {
   failures.push('complete MCP registry is missing preferred capability names');
