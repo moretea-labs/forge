@@ -878,12 +878,13 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
     identity: ComputerChatgptBootstrapIdentity,
     record: ComputerSurfaceTarget,
     page: ComputerChatgptNativePage,
-  ): Promise<void> {
-    if (identity.projectUrl !== 'https://chatgpt.com/') return;
+  ): Promise<string> {
+    if (identity.projectUrl !== 'https://chatgpt.com/') return 'not_applicable';
     const lane = SUPERVISOR_BOOTSTRAP_KEY.exec(identity.bootstrapKey)?.[1];
-    if (!lane) return;
+    if (!lane) return 'not_applicable';
     const createdAt = Date.parse(record.createdAt);
-    if (!Number.isFinite(createdAt) || Date.now() - createdAt > FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS) return;
+    if (!Number.isFinite(createdAt) || Date.now() - createdAt > FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS)
+      return 'not_applicable';
 
     await this.prepareProviderOwnedPage(record, page);
     const result = await page.evaluate<{ status: string; foreignProject?: string }>(`(() => {
@@ -925,8 +926,11 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       if (!marker) return { status: 'unrecognized_draft' };
       const expectedLane = ${JSON.stringify(lane)};
       const markerProject = marker[1];
-      if (markerProject === expectedLane || markerProject === expectedLane + '-wsl')
-        return { status: 'same_lane_draft' };
+      // A fresh bootstrap intentionally abandons every previous Supervisor
+      // attempt, including the same lane. Recognizable Supervisor text is
+      // automation-owned and may be cleared; unrecognized/user text is never
+      // mutated and instead forces a different fresh tab.
+      const sameLane = markerProject === expectedLane || markerProject === expectedLane + '-wsl';
 
       composer.focus({ preventScroll: true });
       const selection = window.getSelection();
@@ -939,13 +943,23 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
       const after = composerValue(composer).trim();
       return {
-        status: deleted && after === '' ? 'foreign_supervisor_draft_cleared' : 'clear_unconfirmed',
+        status: deleted && after === ''
+          ? (sameLane ? 'same_lane_supervisor_draft_cleared' : 'foreign_supervisor_draft_cleared')
+          : 'clear_unconfirmed',
         foreignProject: marker[1],
       };
     })()`);
 
     if (result.status === 'clear_unconfirmed')
       throw new Error('COMPUTER_CHATGPT_BOOTSTRAP_INHERITED_DRAFT_CLEAR_UNCONFIRMED');
+    return result.status;
+  }
+
+  private freshRootBootstrapReady(status: string): boolean {
+    return status === 'not_applicable'
+      || status === 'empty'
+      || status === 'same_lane_supervisor_draft_cleared'
+      || status === 'foreign_supervisor_draft_cleared';
   }
 
   private target(
@@ -1267,14 +1281,21 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
     const cached = this.pages.get(record.targetId);
     if (cached) {
       try {
-        await this.sanitizeFreshRootBootstrap(identity, record, cached);
-        await this.prepareProviderOwnedPage(record, cached);
-        const modelLock = await ensureMacOsChatgptModelLock(cached);
-        if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
+        const freshStatus = await this.sanitizeFreshRootBootstrap(identity, record, cached);
+        if (this.freshRootBootstrapReady(freshStatus)) {
+          await this.prepareProviderOwnedPage(record, cached);
+          const modelLock = await ensureMacOsChatgptModelLock(cached);
+          if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
+          return { state: 'ready', target: this.target(identity, record, cached) };
+        }
+        // The bound tab is provider-owned but its draft is not automation-owned.
+        // Never erase or close it; abandon only the mechanical binding and mint
+        // one bounded replacement below.
+        await this.clearBinding(record);
+        record = this.upsert(identity, 'provider_owned');
       } catch (error) {
         return failure(error, 'COMPUTER_CHATGPT_BOOTSTRAP_DRAFT_ISOLATION_FAILED');
       }
-      return { state: 'ready', target: this.target(identity, record, cached) };
     }
 
     const binding = record.providerBinding;
@@ -1287,11 +1308,15 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
           tabId: binding.tabId,
         });
         this.pages.set(record.targetId, page);
-        await this.sanitizeFreshRootBootstrap(identity, record, page);
-        await this.prepareProviderOwnedPage(record, page);
-        const modelLock = await ensureMacOsChatgptModelLock(page);
-        if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
-        return { state: 'ready', target: this.target(identity, record, page) };
+        const freshStatus = await this.sanitizeFreshRootBootstrap(identity, record, page);
+        if (this.freshRootBootstrapReady(freshStatus)) {
+          await this.prepareProviderOwnedPage(record, page);
+          const modelLock = await ensureMacOsChatgptModelLock(page);
+          if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
+          return { state: 'ready', target: this.target(identity, record, page) };
+        }
+        await this.clearBinding(record);
+        record = this.upsert(identity, 'provider_owned');
       } catch (error) {
         if (!boundTabProvenGone(error)) {
           return failure(error, 'COMPUTER_CHATGPT_BOOTSTRAP_TARGET_REATTACH_FAILED');
@@ -1307,19 +1332,36 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
 
     try {
       const preferred = this.preferredBrowser();
-      const page = await this.createSingleFlight(
-        projectUrl,
-        preferred.product,
-        preferred.windowId,
-        `bootstrap:${bootstrapKey}:${projectUrl}`,
+      for (let freshAttempt = 0; freshAttempt < 2; freshAttempt += 1) {
+        const page = await this.createSingleFlight(
+          projectUrl,
+          preferred.product,
+          preferred.windowId,
+          `bootstrap:${bootstrapKey}:${projectUrl}:fresh:${freshAttempt}`,
+        );
+        record = await this.bind(identity, record, page, 'provider_owned');
+        const freshStatus = await this.sanitizeFreshRootBootstrap(identity, record, page);
+        if (!this.freshRootBootstrapReady(freshStatus)) {
+          // Do not close or mutate a tab containing unrecognized/user text.
+          // Drop only our binding and make at most one independent replacement.
+          await this.clearBinding(record);
+          record = this.upsert(identity, 'provider_owned');
+          if (freshAttempt === 0) continue;
+          return failure(
+            new Error(`COMPUTER_CHATGPT_BOOTSTRAP_FRESH_COMPOSER_UNAVAILABLE:${freshStatus}`),
+            'COMPUTER_CHATGPT_BOOTSTRAP_FRESH_COMPOSER_UNAVAILABLE',
+          );
+        }
+        await this.prepareProviderOwnedPage(record, page);
+        const modelLock = await ensureMacOsChatgptModelLock(page);
+        if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
+        this.rememberBrowser(page.tabRef());
+        return { state: 'ready', target: this.target(identity, record, page) };
+      }
+      return failure(
+        new Error('COMPUTER_CHATGPT_BOOTSTRAP_FRESH_COMPOSER_UNAVAILABLE'),
+        'COMPUTER_CHATGPT_BOOTSTRAP_FRESH_COMPOSER_UNAVAILABLE',
       );
-      record = await this.bind(identity, record, page, 'provider_owned');
-      await this.sanitizeFreshRootBootstrap(identity, record, page);
-      await this.prepareProviderOwnedPage(record, page);
-      const modelLock = await ensureMacOsChatgptModelLock(page);
-      if (!modelLock.ready) return failure(new Error(modelLock.reason), 'COMPUTER_CHATGPT_MODEL_LOCK_UNAVAILABLE');
-      this.rememberBrowser(page.tabRef());
-      return { state: 'ready', target: this.target(identity, record, page) };
     } catch (error) {
       return failure(error, 'COMPUTER_CHATGPT_BOOTSTRAP_TARGET_UNAVAILABLE');
     }

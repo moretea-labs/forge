@@ -45,7 +45,9 @@ test('fresh root bootstrap isolates only inherited foreign Supervisor drafts', (
   expect(target).toContain('FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS = 180_000');
   expect(target).toContain('SUPERVISOR_BOOTSTRAP_KEY');
   expect(target).toContain("status: 'unrecognized_draft'");
-  expect(target).toContain("status: 'same_lane_draft'");
+  expect(target).toContain("'same_lane_supervisor_draft_cleared'");
+  expect(target).toContain('freshAttempt < 2');
+  expect(target).toContain('COMPUTER_CHATGPT_BOOTSTRAP_FRESH_COMPOSER_UNAVAILABLE');
   expect(target).toContain("status: 'has_transcript'");
   expect(target).toContain("status: 'generating'");
   expect(target).toContain("'foreign_supervisor_draft_cleared'");

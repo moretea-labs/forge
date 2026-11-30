@@ -21,6 +21,34 @@ type TestablePort = {
   listTabs(): Promise<{ entries: unknown[]; unavailableProviders: string[] }>;
 };
 
+function freshRootPage(tabId: string, sanitizeStatus: string): TestPage {
+  return {
+    evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+      const source = String(expression);
+      if (source.includes('window.name =')) return 'owner-marked' as T;
+      if (source.includes('pickerCount: pickers.length')) {
+        return {
+          pickerCount: 1,
+          pickerExpanded: false,
+          pickerLabel: 'GPT-5.6 Sol High',
+          menuCount: 0,
+          modelOptionCount: 0,
+          modelSelected: false,
+          highOptionCount: 0,
+          highSelected: false,
+        } as T;
+      }
+      if (source.includes('foreign_supervisor_draft_cleared')) {
+        return { status: sanitizeStatus } as T;
+      }
+      throw new Error('unexpected fresh-root evaluation: ' + source.slice(0, 80));
+    },
+    foregroundState: async () => ({ frontmost: true, active: true }),
+    bringToFront: async () => undefined,
+    tabRef: () => ({ browserProduct: 'vivaldi', windowId: 'bootstrap-window', tabId }),
+  };
+}
+
 function testPage(tabId: string, onEvaluate: () => void): TestPage {
   return {
     evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
@@ -68,6 +96,66 @@ test('generic ChatGPT root is a valid native bootstrap target', async () => {
         resource: { namespace: 'chatgpt.bootstrap', key: bootstrapKey },
       })?.providerBinding,
     ).toMatchObject({ providerId: 'browser.macos-apple-events', tabId: 'root-bootstrap-tab' });
+  } finally {
+    await port.close();
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
+test('fresh Supervisor bootstrap abandons one unsafe inherited draft and uses one bounded replacement', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-fresh-replacement-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const bootstrapKey = 'supervisor:recovery-e2e:0123456789abcdef';
+  const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+  let createCalls = 0;
+  (port as unknown as TestablePort).create = async () => {
+    createCalls += 1;
+    return createCalls === 1
+      ? freshRootPage('unsafe-inherited-tab', 'unrecognized_draft')
+      : freshRootPage('clean-replacement-tab', 'empty');
+  };
+
+  try {
+    const opened = await port.openBootstrap('https://chatgpt.com/', bootstrapKey);
+    expect(opened.state).toBe('ready');
+    expect(createCalls).toBe(2);
+    expect(
+      authority.findSurfaceByStableIdentity(controllerHome, {
+        surfaceType: 'browser-tab',
+        ownership: 'provider_owned',
+        resource: { namespace: 'chatgpt.bootstrap', key: bootstrapKey },
+      })?.providerBinding?.tabId,
+    ).toBe('clean-replacement-tab');
+  } finally {
+    await port.close();
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
+test('fresh Supervisor bootstrap fails closed after one replacement when user draft persists', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-fresh-bounded-fail-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const bootstrapKey = 'supervisor:recovery-e2e:fedcba9876543210';
+  const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+  let createCalls = 0;
+  (port as unknown as TestablePort).create = async () => {
+    createCalls += 1;
+    return freshRootPage('unsafe-inherited-tab-' + createCalls, 'unrecognized_draft');
+  };
+
+  try {
+    const opened = await port.openBootstrap('https://chatgpt.com/', bootstrapKey);
+    expect(opened.state).toBe('unavailable');
+    if (opened.state === 'unavailable')
+      expect(opened.failure.code).toBe('COMPUTER_CHATGPT_BOOTSTRAP_FRESH_COMPOSER_UNAVAILABLE');
+    expect(createCalls).toBe(2);
+    expect(
+      authority.findSurfaceByStableIdentity(controllerHome, {
+        surfaceType: 'browser-tab',
+        ownership: 'provider_owned',
+        resource: { namespace: 'chatgpt.bootstrap', key: bootstrapKey },
+      })?.providerBinding,
+    ).toBeUndefined();
   } finally {
     await port.close();
     rmSync(controllerHome, { recursive: true, force: true });
