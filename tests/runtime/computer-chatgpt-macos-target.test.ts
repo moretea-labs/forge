@@ -4,7 +4,10 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { runtimeComputerInteractionTargetAuthority } from '../../src/runtime/root/computer-target-composition';
 import { AssistantPluginError } from '../../src/runtime/plugins/errors';
-import { MacOsChatgptConversationTargetPort } from '../../src/runtime/plugins/browser-chatgpt-target';
+import {
+  MacOsChatgptConversationTargetPort,
+  SUPERVISOR_PROMPT_MARKER_SOURCE,
+} from '../../src/runtime/plugins/browser-chatgpt-target';
 
 type BrowserProduct = 'chrome' | 'vivaldi';
 
@@ -73,6 +76,16 @@ function testPage(tabId: string, onEvaluate: () => void): TestPage {
     tabRef: () => ({ browserProduct: 'vivaldi', windowId: 'bootstrap-window', tabId }),
   };
 }
+
+test('Supervisor draft marker recognizes bounded bootstrap run ids', () => {
+  const marker = new RegExp(SUPERVISOR_PROMPT_MARKER_SOURCE);
+  const legacyBootstrap =
+    '[forge-supervisor project=leafspan run=bootstrap-issue45-20261130]\ncontinue issue 45';
+  const match = marker.exec(legacyBootstrap);
+  expect(match?.[1]).toBe('leafspan');
+  expect(match?.[2]).toBe('bootstrap-issue45-20261130');
+  expect(marker.test('[forge-supervisor project=leafspan run=free form user text]')).toBe(false);
+});
 
 test('generic ChatGPT root is a valid native bootstrap target', async () => {
   const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-root-bootstrap-'));

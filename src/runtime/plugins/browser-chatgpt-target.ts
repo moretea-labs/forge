@@ -43,6 +43,8 @@ const BROWSER_PREFERENCE_KEY = 'default';
 const BROWSER_CREATE_COOLDOWN_MS = 60_000;
 const FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS = 180_000;
 const SUPERVISOR_BOOTSTRAP_KEY = /^supervisor:([A-Za-z0-9._-]+):/;
+export const SUPERVISOR_PROMPT_MARKER_SOURCE =
+  String.raw`^\[forge-supervisor project=([A-Za-z0-9._-]+) run=((?:[a-f0-9]{16,64})|(?:bootstrap-[A-Za-z0-9._-]{1,96}))\]`;
 const CHATGPT_MODEL_LOCK_CAPABILITY = 'gpt-5.6-sol-high-v1' as const;
 const CHATGPT_MODEL_LOCK_NAME = 'GPT-5.6 Sol' as const;
 
@@ -922,7 +924,7 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       if (transcript.length) return { status: 'has_transcript' };
       const text = composerValue(composer).trim();
       if (!text) return { status: 'empty' };
-      const marker = /^\\[forge-supervisor project=([A-Za-z0-9._-]+) run=([a-f0-9]{16,64})\\]/.exec(text);
+      const marker = new RegExp(${JSON.stringify(SUPERVISOR_PROMPT_MARKER_SOURCE)}).exec(text);
       if (!marker) return { status: 'unrecognized_draft' };
       const expectedLane = ${JSON.stringify(lane)};
       const markerProject = marker[1];
