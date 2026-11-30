@@ -398,7 +398,14 @@ async function dispatch(
   request: RpcRequest,
 ): Promise<Record<string, unknown>> {
   const params = request.params;
-  if (request.method === 'health') return { status: 'ready', owner: 'computer' };
+  if (request.method === 'health') {
+    const providerCount = port.providerAvailability().freshProviderCount;
+    return {
+      status: providerCount > 0 ? 'ready' : 'unavailable',
+      owner: 'computer',
+      providerCount,
+    };
+  }
   if (request.method === 'computer_runtime_action') {
     return await executeRuntimeAction(port, runtimeActionInput(params.action));
   }

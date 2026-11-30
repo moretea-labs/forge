@@ -101,6 +101,30 @@ test('Computer heartbeat tolerates bounded Windows-to-WSL clock skew without tru
   expect(tooFarFuture).toMatchObject({ ok: true, result: { recorded: false } });
 });
 
+test('broker health requires a fresh ChatGPT extension heartbeat', async () => {
+  const controllerHome = home();
+  const runtime = await ensureRuntimeComputerChatgptExtension(controllerHome);
+
+  const cold = await jsonlRpc(runtime.socketPath, 'health', {});
+  expect(cold).toMatchObject({
+    ok: true,
+    result: { status: 'unavailable', owner: 'computer', providerCount: 0 },
+  });
+
+  await jsonlRpc(runtime.socketPath, 'computer_extension_heartbeat', {
+    providerId: 'browser.chrome-extension',
+    providerInstanceId: 'health-fixture',
+    observedAt: new Date().toISOString(),
+    conversations: [],
+  });
+
+  const hot = await jsonlRpc(runtime.socketPath, 'health', {});
+  expect(hot).toMatchObject({
+    ok: true,
+    result: { status: 'ready', owner: 'computer', providerCount: 1 },
+  });
+});
+
 test('Computer health reports live exact ChatGPT extension separately from unsupported native Browser/Desktop', async () => {
   const controllerHome = home();
   const manifest = () =>
