@@ -129,8 +129,8 @@ describe('MCP text-channel response budget', () => {
   });
 });
 
-describe('MCP ordinary tool cognition settlement', () => {
-  test('exposes and settles model-authored learning after a successful repository tool outcome', async () => {
+describe('MCP tool cognition settlement', () => {
+  test('keeps routine reads lean and settles model-authored learning on a successful execution outcome', async () => {
     const root = mkdtempSync(join(tmpdir(), 'forge-mcp-cognition-settlement-'));
     const controllerHome = join(root, 'controller');
     const repoRoot = join(root, 'repo');
@@ -179,13 +179,15 @@ describe('MCP ordinary tool cognition settlement', () => {
     try {
       const listed = await client.listTools();
       const repositoryRead = listed.tools.find((tool) => tool.name === 'read_repository_file');
-      expect((repositoryRead?.inputSchema as any)?.properties?.cognition_settlement).toBeDefined();
+      const executeCommand = listed.tools.find((tool) => tool.name === 'execute_command');
+      expect((repositoryRead?.inputSchema as any)?.properties?.cognition_settlement).toBeUndefined();
+      expect((executeCommand?.inputSchema as any)?.properties?.cognition_settlement).toBeDefined();
 
       const result = await client.callTool({
-        name: 'read_repository_file',
+        name: 'execute_command',
         arguments: {
           repo_id: repository.repoId,
-          path: 'README.md',
+          command: ['git', 'status', '--short'],
           cognition_settlement: {
             learning_signals: [
               {
@@ -193,8 +195,8 @@ describe('MCP ordinary tool cognition settlement', () => {
                 kind: 'principle',
                 valence: 'positive',
                 summary:
-                  'Ordinary repository outcomes can settle reusable learning without a separate learning lifecycle.',
-                concepts: ['mcp.cognition.settlement', 'ordinary-repository'],
+                  'Meaningful execution outcomes can settle reusable learning without a separate learning lifecycle.',
+                concepts: ['mcp.cognition.settlement', 'execution-outcome'],
                 facets: ['architecture'],
                 admission_source: 'controller_observation',
                 portability: 'local',

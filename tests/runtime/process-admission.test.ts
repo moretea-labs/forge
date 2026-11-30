@@ -3,9 +3,9 @@ import { durationAwareInteractiveWaitMs } from '../../src/runtime/execution/proc
 
 describe('duration-aware Process admission', () => {
   test('gives synchronous remote callers a tiny completion grace for non-trivial commands', () => {
-    expect(durationAwareInteractiveWaitMs(['bun', 'test'], undefined)).toBe(100);
-    expect(durationAwareInteractiveWaitMs(['bash', '-lc', 'bun run check:task'], undefined)).toBe(100);
-    expect(durationAwareInteractiveWaitMs('bun run check:task', undefined)).toBe(100);
+    expect(durationAwareInteractiveWaitMs(['bun', 'test'], undefined)).toBe(250);
+    expect(durationAwareInteractiveWaitMs(['bash', '-lc', 'bun run check:task'], undefined)).toBe(250);
+    expect(durationAwareInteractiveWaitMs('bun run check:task', undefined)).toBe(250);
   });
 
   test('keeps the larger primitive window and preserves explicit caller choices', () => {
