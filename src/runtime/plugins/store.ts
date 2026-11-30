@@ -727,6 +727,92 @@ export function browserRemoteResourceKey(
   return `provider-resource:browser:${digest}`;
 }
 
+const REMOTE_RESOURCE_TARGET_FIELDS = [
+  'issue_id',
+  'issue_url',
+  'message_id',
+  'draft_id',
+  'thread_id',
+  'event_id',
+  'task_id',
+  'domain_id',
+  'email_id',
+  'phased_release_id',
+  'version_id',
+  'build_id',
+  'review_submission_id',
+  'territory_id',
+  'app_id',
+  'resource_id',
+  'file_id',
+  'document_id',
+  'folder_id',
+  'subscription_id',
+  'contact_id',
+  'project_id',
+  'workflow_id',
+] as const;
+
+const REMOTE_RESOURCE_SCOPE_FIELDS = [
+  'account_id',
+  'tenant_id',
+  'profile_id',
+  'user_id',
+  'organization_id',
+  'team_id',
+  'repository',
+  'calendar_id',
+  'task_list_id',
+  'region',
+] as const;
+
+function pluginRemoteResourceKey(
+  pluginId: string,
+  action: AssistantPluginActionDescriptor,
+  args: Record<string, unknown> | undefined,
+  requestId: string | undefined,
+  mode: ResourceClaimSpec['mode'],
+  scopeIdentity: string,
+): string {
+  if (pluginId === 'browser' || pluginId === 'computer') {
+    return browserRemoteResourceKey(pluginId, args, requestId);
+  }
+  const value = (key: string): string | undefined => {
+    const candidate = args?.[key];
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) return String(candidate);
+    return undefined;
+  };
+  const target: Array<readonly [string, string]> = REMOTE_RESOURCE_TARGET_FIELDS.flatMap((key) => {
+    const candidate = value(key);
+    return candidate ? [[key, candidate] as const] : [];
+  });
+  if (action.actionId === 'create_domain' || action.actionId === 'provision_smtp') {
+    const name = value('name');
+    if (name) target.push(['name', name]);
+  }
+  const scope: Array<readonly [string, string]> = [
+    ['scope', scopeIdentity],
+    ...REMOTE_RESOURCE_SCOPE_FIELDS.flatMap((key) => {
+      const candidate = value(key);
+      return candidate ? [[key, candidate] as const] : [];
+    }),
+  ];
+  const identity =
+    target.length > 0
+      ? `target:${JSON.stringify([...scope, ...target])}`
+      : mode === 'read'
+        ? `collection:${JSON.stringify(scope)}`
+        : requestId?.trim()
+          ? `request:${JSON.stringify([...scope, ['request_id', requestId.trim()]])}`
+          : undefined;
+  // A write without a provable target or request identity retains the
+  // provider-wide fail-closed fence; it must never silently become unclaimed.
+  if (!identity) return providerStateResourceKey(pluginId);
+  const digest = createHash('sha256').update(identity).digest('hex').slice(0, 24);
+  return `provider-resource:${pluginId}:${digest}`;
+}
+
 function claimsForPluginActionScope(
   action: AssistantPluginActionDescriptor,
   scope: PluginActionScopeContext,
@@ -747,7 +833,17 @@ function claimsForPluginActionScope(
     }
     return {
       ...(claim.resource === 'remote'
-        ? { resourceKey: browserRemoteResourceKey(pluginId, args, requestId), mode: claim.mode }
+        ? {
+            resourceKey: pluginRemoteResourceKey(
+              pluginId,
+              action,
+              args,
+              requestId,
+              claim.mode,
+              scope.repository?.remoteUrl?.trim() || scope.scopeKey,
+            ),
+            mode: claim.mode,
+          }
         : scope.kind === 'controller'
           ? claimControllerSystem(claim.resource, claim.mode)
           : claimRepositoryState(scope.scopeKey, claim.mode)),

@@ -1426,6 +1426,87 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claimRepositoryState('repo2', 'write')).not.toEqual(claimRepositoryState('repo1', 'write'));
   });
 
+  test('plugin remote claims fence exact provider targets and request replays instead of the whole provider', () => {
+    const repository = {
+      repoId: 'repo1',
+      activeCheckoutId: 'co1',
+      remoteUrl: 'https://github.com/example/repository.git',
+    } as Parameters<typeof claimsForAssistantPluginAction>[1];
+    const action = (actionId: string, mode: 'read' | 'write' | 'exclusive'): AssistantPluginActionDescriptor => ({
+      actionId,
+      title: actionId,
+      description: '',
+      readOnly: mode === 'read',
+      risk: mode === 'read' ? 'readonly' : 'remote_write',
+      confirmation: mode === 'read' ? 'none' : 'authorization',
+      defaultTimeoutMs: 30_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['provider.remote'],
+      resourceClaims: [{ resource: 'remote', mode }],
+      argumentsSchema: { type: 'object', properties: {} },
+    });
+    const claim = (
+      pluginId: string,
+      actionId: string,
+      mode: 'read' | 'write' | 'exclusive',
+      args?: Record<string, unknown>,
+      requestId?: string,
+    ) => claimsForAssistantPluginAction(action(actionId, mode), repository, pluginId, args, requestId)[0];
+
+    const messageRead = claim('gmail', 'get_message', 'read', { message_id: 'message-1' }, 'read-1');
+    const sameMessageWrite = claim('gmail', 'modify_message', 'exclusive', { message_id: 'message-1' }, 'write-1');
+    const otherMessageWrite = claim('gmail', 'modify_message', 'exclusive', { message_id: 'message-2' }, 'write-2');
+    expect(messageRead.resourceKey).toBe(sameMessageWrite.resourceKey);
+    expect(claimsConflict(messageRead, lease(sameMessageWrite.resourceKey, sameMessageWrite.mode))).toBe(true);
+    expect(claimsConflict(messageRead, lease(otherMessageWrite.resourceKey, otherMessageWrite.mode))).toBe(false);
+
+    const issuePublish = claim('github', 'publish_issue', 'exclusive', { issue_id: 'issue-1' }, 'publish-1');
+    const issueClose = claim('github', 'close_issue', 'exclusive', { issue_id: 'issue-1' }, 'close-1');
+    const otherIssue = claim('github', 'close_issue', 'exclusive', { issue_id: 'issue-2' }, 'close-2');
+    expect(issuePublish.resourceKey).toBe(issueClose.resourceKey);
+    expect(issuePublish.resourceKey).not.toBe(otherIssue.resourceKey);
+    const sameRemoteRepository = {
+      repoId: 'repo-mirror',
+      activeCheckoutId: 'co-mirror',
+      remoteUrl: repository.remoteUrl,
+    } as Parameters<typeof claimsForAssistantPluginAction>[1];
+    const mirroredIssue = claimsForAssistantPluginAction(
+      action('publish_issue', 'exclusive'),
+      sameRemoteRepository,
+      'github',
+      { issue_id: 'issue-1' },
+      'publish-mirror',
+    )[0];
+    expect(issuePublish.resourceKey).toBe(mirroredIssue.resourceKey);
+    const otherRemoteRepository = {
+      repoId: 'repo-other',
+      activeCheckoutId: 'co-other',
+      remoteUrl: 'https://github.com/example/other.git',
+    } as Parameters<typeof claimsForAssistantPluginAction>[1];
+    const unrelatedIssue = claimsForAssistantPluginAction(
+      action('publish_issue', 'exclusive'),
+      otherRemoteRepository,
+      'github',
+      { issue_id: 'issue-1' },
+      'publish-other',
+    )[0];
+    expect(issuePublish.resourceKey).not.toBe(unrelatedIssue.resourceKey);
+
+    const collectionReadA = claim('gmail', 'list_messages', 'read', {}, 'list-a');
+    const collectionReadB = claim('gmail', 'get_profile', 'read', {}, 'profile-b');
+    expect(collectionReadA.resourceKey).toBe(collectionReadB.resourceKey);
+    expect(claimsConflict(collectionReadA, lease(collectionReadB.resourceKey, collectionReadB.mode))).toBe(false);
+
+    const sendA = claim('gmail', 'send_email', 'exclusive', { subject: 'A' }, 'send-a');
+    const sendB = claim('gmail', 'send_email', 'exclusive', { subject: 'B' }, 'send-b');
+    const sendReplay = claim('gmail', 'send_email', 'exclusive', { subject: 'A' }, 'send-a');
+    expect(sendA.resourceKey).not.toBe(sendB.resourceKey);
+    expect(sendA.resourceKey).toBe(sendReplay.resourceKey);
+    expect(claimsConflict(sendA, lease(sendReplay.resourceKey, sendReplay.mode))).toBe(true);
+    expect(claim('custom-provider', 'unknown_write', 'exclusive').resourceKey).toBe('provider-state:custom-provider');
+  });
+
   test('iOS plugin exact UDIDs use the same host authority across repositories', () => {
     const duo = '96EDA0C4-D3A9-407C-8692-BE28234C5F43';
     const pro = '633B2CBC-B2A5-4DAD-A9AE-BC3B1E883A9A';
