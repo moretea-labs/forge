@@ -178,10 +178,24 @@ describe('MCP tool cognition settlement', () => {
     await client.connect(clientTransport);
     try {
       const listed = await client.listTools();
-      const repositoryRead = listed.tools.find((tool) => tool.name === 'read_repository_file');
-      const executeCommand = listed.tools.find((tool) => tool.name === 'execute_command');
-      expect((repositoryRead?.inputSchema as any)?.properties?.cognition_settlement).toBeUndefined();
-      expect((executeCommand?.inputSchema as any)?.properties?.cognition_settlement).toBeDefined();
+      const schemaProperties = (name: string): Record<string, unknown> => {
+        const tool = listed.tools.find((entry) => entry.name === name);
+        const schema = tool?.inputSchema as { properties?: Record<string, unknown> } | undefined;
+        return schema?.properties ?? {};
+      };
+      const repositoryReadProperties = schemaProperties('read_repository_file');
+      const executeCommandProperties = schemaProperties('execute_command');
+      const processWaitProperties = schemaProperties('process_wait');
+      const resultReadProperties = schemaProperties('result_read');
+      expect(repositoryReadProperties.cognition_settlement).toBeUndefined();
+      expect(executeCommandProperties.cognition_settlement).toBeUndefined();
+      expect(executeCommandProperties.admission_timeout_ms).toBeUndefined();
+      expect(executeCommandProperties.queue_timeout_ms).toBeUndefined();
+      expect(executeCommandProperties.execution_timeout_ms).toBeUndefined();
+      expect(executeCommandProperties.interactive_wait_ms).toBeDefined();
+      expect(executeCommandProperties.wait_ms).toBeDefined();
+      expect(processWaitProperties.cognition_settlement).toBeDefined();
+      expect(resultReadProperties.cognition_settlement).toBeDefined();
 
       const result = await client.callTool({
         name: 'execute_command',

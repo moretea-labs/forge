@@ -1,10 +1,8 @@
 import { readFileSync } from 'fs';
 import { FORGE_TOOL_SURFACE, FORGE_VERSION, forgeToolSurfaceFingerprint } from '../src/runtime/shared/runtime-config';
-import { injectCognitionSettlementFields } from '../adapters/mcp/runtime-gateway/cognition-settlement';
-import { injectDurableCommandFields } from '../adapters/mcp/runtime-gateway/router';
 import { runtimePolicy } from '../adapters/mcp/multi-repository';
 import { buildMcpToolDefinitions } from '../adapters/mcp/tool-mapping/tools';
-import { controllerExposureSnapshot } from '../adapters/mcp/toolset';
+import { controllerExposureSnapshot, projectControllerToolDefinitionForModel } from '../adapters/mcp/toolset';
 import type { MultiRepositoryMcpToolContext } from '../adapters/mcp/multi-repository';
 import { accessToolDefinitions } from '../adapters/mcp/tool-mapping/access-tools';
 import { repositoryToolDefinitions } from '../adapters/mcp/tool-mapping/repository-tools';
@@ -16,6 +14,7 @@ import { PREFERRED_CONTROLLER_TOOL_NAMES, PREFERRED_FACADE_TOOL_NAMES } from '..
 // The public tools/list is intentionally bounded. The broader implementation
 // registry remains an internal compatibility/capability substrate.
 const MAX_PREFERRED_TOOL_COUNT = 24;
+const MAX_PREFERRED_TOOL_SCHEMA_BYTES = 30_000;
 // Complete-registry migrations are explicit and independent of the stable
 // preferred contract. 2026-10-23: retire the nine specialized legacy Markdown,
 // PRD/Sprint listing, repository-state summary and controller-packet helpers;
@@ -163,7 +162,10 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // 2026-11-30 #729: repository_manage gains stable source checkout-policy configuration and
 // execute_command gains one explicit isolation hint. Existing preferred tool names remain unchanged;
 // refresh the exact schema fence so stale Connector snapshots cannot retain pinned=current semantics.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '766338e593f15a14';
+// 2026-11-30 #730: model-facing tools/list omits advanced admission/queue/execution timeout
+// controls everywhere and keeps cognition settlement only on terminal process/result reads;
+// the internal call contract continues to accept all hidden advanced fields.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '96c97d8135586eb6';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
@@ -191,8 +193,9 @@ const defaultFingerprint = forgeToolSurfaceFingerprint(defaultNames);
 const stableDefinitions = defaultNames
   .map((name) => definitionByName.get(name))
   .filter((tool) => tool !== undefined)
-  .map((tool) => injectCognitionSettlementFields(injectDurableCommandFields(tool)));
+  .map(projectControllerToolDefinitionForModel);
 const stableSchemaFingerprint = forgeToolSurfaceFingerprint(stableDefinitions);
+const stableSchemaBytes = Buffer.byteLength(JSON.stringify(stableDefinitions));
 const fullFingerprint = forgeToolSurfaceFingerprint(fullNames);
 const duplicateDefault = defaultNames.filter((name, index) => defaultNames.indexOf(name) !== index);
 const missingDefault = defaultNames.filter((name) => !fullNames.includes(name));
@@ -244,6 +247,11 @@ if (stableDefinitions.length !== defaultNames.length) {
 if (defaultNames.length > MAX_PREFERRED_TOOL_COUNT) {
   failures.push(
     `preferred controller tool list exceeds its advisory size budget: ${defaultNames.length} > ${MAX_PREFERRED_TOOL_COUNT}`,
+  );
+}
+if (stableSchemaBytes > MAX_PREFERRED_TOOL_SCHEMA_BYTES) {
+  failures.push(
+    'preferred controller schema exceeds byte budget: ' + stableSchemaBytes + ' > ' + MAX_PREFERRED_TOOL_SCHEMA_BYTES,
   );
 }
 if (duplicateDefault.length)
@@ -314,6 +322,8 @@ console.log(
       preferredFingerprint: defaultFingerprint,
       preferredSchemaFingerprint: stableSchemaFingerprint,
       preferredToolBudget: MAX_PREFERRED_TOOL_COUNT,
+      preferredSchemaBytes: stableSchemaBytes,
+      preferredSchemaByteBudget: MAX_PREFERRED_TOOL_SCHEMA_BYTES,
       publicToolCount: defaultNames.length,
       internalRegistryToolCount: fullNames.length,
       internalRegistryNameFingerprint: fullFingerprint,

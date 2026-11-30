@@ -76,6 +76,55 @@ interface StaticControllerExposureSnapshot {
 const STATIC_EXPOSURE_CACHE_MAX_ENTRIES = 64;
 const staticControllerExposureCache = new Map<string, StaticControllerExposureSnapshot>();
 
+const MODEL_HIDDEN_TRANSPORT_PROPERTIES = new Set(['admission_timeout_ms', 'queue_timeout_ms', 'execution_timeout_ms']);
+const MODEL_VISIBLE_COGNITION_SETTLEMENT_TOOLS = new Set(['process_wait', 'result_read']);
+const MODEL_COMPACT_TRANSPORT_DESCRIPTIONS = new Map([
+  ['request_id', 'Idempotency key for safe retry and deduplication.'],
+  ['apply_mode', 'sync (default) or async durable execution.'],
+  ['wait', 'Wait up to wait_ms for a terminal durable result.'],
+  ['wait_ms', 'Terminal wait budget when wait=true (max 120000ms).'],
+  ['interactive_wait_ms', 'Caller wait budget; never shortens or cancels durable work.'],
+]);
+
+export function projectControllerToolDefinitionForModel(definition: McpToolDefinition): McpToolDefinition {
+  const injected = injectCognitionSettlementFields(injectDurableCommandFields(definition));
+  const schema = injected.inputSchema as {
+    type?: unknown;
+    properties?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+  if (schema.type !== 'object' || !schema.properties) return injected;
+  const domainProperties = (definition.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+  const properties = Object.fromEntries(
+    Object.entries(schema.properties)
+      .filter(
+        ([key]) =>
+          !MODEL_HIDDEN_TRANSPORT_PROPERTIES.has(key) &&
+          (key !== 'cognition_settlement' || MODEL_VISIBLE_COGNITION_SETTLEMENT_TOOLS.has(definition.name)),
+      )
+      .map(([key, value]) => {
+        const compactDescription = MODEL_COMPACT_TRANSPORT_DESCRIPTIONS.get(key);
+        if (
+          !compactDescription ||
+          key in domainProperties ||
+          !value ||
+          typeof value !== 'object' ||
+          Array.isArray(value)
+        ) {
+          return [key, value];
+        }
+        return [key, { ...(value as Record<string, unknown>), description: compactDescription }];
+      }),
+  );
+  return {
+    ...injected,
+    inputSchema: {
+      ...schema,
+      properties,
+    },
+  };
+}
+
 function pruneStaticExposureCache(): void {
   while (staticControllerExposureCache.size > STATIC_EXPOSURE_CACHE_MAX_ENTRIES) {
     const oldest = staticControllerExposureCache.keys().next().value as string | undefined;
@@ -156,8 +205,9 @@ function buildStaticControllerExposureSnapshot(ctx: MultiRepositoryMcpToolContex
     .map((name) => registeredDefinitionByName.get(name))
     .filter((definition): definition is McpToolDefinition => Boolean(definition))
     // Fingerprint the exact definitions that ListTools returns. Shared transport
-    // contracts are injected here once rather than re-declared by domain registries.
-    .map((definition) => injectCognitionSettlementFields(injectDurableCommandFields(definition)));
+    // contracts stay accepted internally, while rarely-used advanced transport
+    // controls are omitted from the model-facing schema to reduce tool context.
+    .map(projectControllerToolDefinitionForModel);
   const actualToolNames = definitions.map((tool) => tool.name);
   const expectedSet = new Set(expectedToolNames);
   const unexpectedToolNames = actualToolNames.filter((name) => !expectedSet.has(name));
