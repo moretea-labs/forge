@@ -18,7 +18,7 @@ import {
 import type { listControllerChecks } from '../../../src/runtime/execution/process-runtime/check-runner';
 import { buildCheckExecutionSchedule } from '../../../src/runtime/execution/process-runtime/check-scheduling';
 import { listAssistantPluginManifests } from '../../../src/runtime/plugins/store';
-import { cachedGitIdentityAsync, gitSnapshot, gitSnapshotAsync } from '../../../src/runtime/repositories/inspector';
+import { gitSnapshot, gitSnapshotAsync } from '../../../src/runtime/repositories/inspector';
 import { buildRuntimeMaintenanceStatus } from '../../../src/runtime/recovery';
 import {
   allowedFacadeOperations,
@@ -252,14 +252,9 @@ export async function callStatusInboxAdapter(
       };
       const observation = await observeRuntimeStatusAsync(ctx.controllerHome);
       markSummaryPhase('runtime');
-      // Summary answers only whether this repository can work now. Reuse one
-      // porcelain-v2 sample for branch/HEAD/dirty and avoid the full Git
-      // status/diff-stat, access-policy, and inventory construction paths.
-      const repositoryIdentity = repository ? await cachedGitIdentityAsync(repository.canonicalRoot) : undefined;
-      const repositoryIdentityAgeMs = repositoryIdentity
-        ? Math.max(0, Date.now() - repositoryIdentity.sampledAt)
-        : undefined;
-      markSummaryPhase('git');
+      // Summary is controller/runtime readiness only. Repository branch/HEAD/dirty
+      // belongs to rh_context or detail status; keeping Git off this hot path avoids
+      // a subprocess/sample on ordinary readiness checks.
       const runtimeGeneration = readRuntimeGeneration(ctx.controllerHome);
       const runtimeSource = runtimeSourceSnapshotStatus(runtimeGeneration?.source, ctx.runtimeSourceRoot);
       const sourceSnapshotStale = runtimeSource.restartRequired;
@@ -329,23 +324,6 @@ export async function callStatusInboxAdapter(
             },
             observedAt: observation.observedAt,
           },
-          repositoryState: repositoryIdentity
-            ? {
-                branch: repositoryIdentity.branch,
-                head: repositoryIdentity.head,
-                dirty: repositoryIdentity.dirty,
-                observedAt: new Date(repositoryIdentity.sampledAt).toISOString(),
-                observationAgeMs: repositoryIdentityAgeMs,
-                observationMaxAgeMs: GIT_IDENTITY_SAMPLE_TTL_MS,
-                observationPolicy: 'bounded_sample_with_mutation_invalidation',
-                sourceSnapshotAgeMs: runtimeGeneration?.source.observedAt
-                  ? Math.max(0, Date.now() - Date.parse(runtimeGeneration.source.observedAt))
-                  : undefined,
-                sourceSnapshotStale,
-                sourceSnapshotReasons: runtimeSource.reasons,
-                runtimeSourceDirty: runtimeSource.current?.dirty === true,
-              }
-            : null,
           toolSurfaceStatus: {
             ready: toolSurfaceReady,
             expectedToolCount: exposure.expectedToolNames.length,

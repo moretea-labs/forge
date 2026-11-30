@@ -780,7 +780,6 @@ printf '{"ok":true}\\n'
     );
     const data = payload.data as {
       readiness: { ready: boolean; reasonCodes: string[] };
-      repositoryState?: { branch?: string | null };
       runtime?: { source?: { canonicalRoot?: string; branch?: string | null } };
       controllerSnapshot?: { pendingHandoffs?: unknown[]; bounded?: boolean };
     };
@@ -794,10 +793,10 @@ printf '{"ok":true}\\n'
     expect(data.readiness).not.toHaveProperty('diagnostics.toolSurface');
     expect(data.controllerSnapshot).not.toHaveProperty('nextDetail');
     expect(data).toHaveProperty('toolSurfaceStatus');
-    // repository state still reflects the business checkout
-    if (data.repositoryState?.branch) {
-      expect(data.repositoryState.branch).toBe('perf-i18n-global-opt');
-    }
+    expect(data).not.toHaveProperty('repositoryState');
+    const phaseTimings = (payload.responseMeta as { phaseTimingsMs?: Record<string, number> } | undefined)
+      ?.phaseTimingsMs;
+    expect(phaseTimings).not.toHaveProperty('git');
   });
 
   test('rh_status partitions active processes by exact checkout and excludes terminal processes', async () => {
