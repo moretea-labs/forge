@@ -1123,7 +1123,8 @@ describe('repository command execution lifecycle', () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(result.before.paths.length).toBeGreaterThan(200);
+    expect(result.before.paths).toEqual(['target.txt']);
+    expect(result.after?.paths).toEqual(['target.txt']);
     expect(Object.keys(result.before.pathFingerprints)).toEqual(['target.txt']);
     expect(Object.keys(result.after?.pathFingerprints ?? {})).toEqual(['target.txt']);
     expect(result.repositoryChanged).toBe(true);

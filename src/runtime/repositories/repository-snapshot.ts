@@ -73,6 +73,12 @@ function gitText(root: string, args: string[]): string {
   return output.ok ? output.stdout.trim() : '';
 }
 const SNAPSHOT_PATHS = ['.', ':(exclude).ai/harness/**', ':(exclude)_ops/controller-home/**'];
+
+function snapshotStatusPaths(fingerprintPaths?: readonly string[]): string[] {
+  if (!fingerprintPaths?.length || fingerprintPaths.includes('.')) return SNAPSHOT_PATHS;
+  return [...new Set(fingerprintPaths.map((path) => ':(literal)' + path))].sort();
+}
+
 function statusPath(line: string): string | undefined {
   if (!line.trim() || line.startsWith('##')) return undefined;
   const raw = line.length > 3 ? line.slice(3) : '';
@@ -203,7 +209,14 @@ export function repositorySnapshot(
     root,
     gitText(root, ['rev-parse', '--verify', 'HEAD']) || null,
     gitText(root, ['branch', '--show-current']) || null,
-    gitText(root, ['status', '--porcelain=v1', '--branch', '--untracked-files=all', '--', ...SNAPSHOT_PATHS]),
+    gitText(root, [
+      'status',
+      '--porcelain=v1',
+      '--branch',
+      '--untracked-files=all',
+      '--',
+      ...snapshotStatusPaths(options.fingerprintPaths),
+    ]),
     gitText(root, ['show-ref']),
     options,
   );
@@ -277,7 +290,18 @@ export async function repositorySnapshotAsync(
   const [headResult, branchResult, statusResult, refsResult] = await Promise.all([
     gitAsync(root, ['rev-parse', '--verify', 'HEAD'], signal),
     gitAsync(root, ['branch', '--show-current'], signal),
-    gitAsync(root, ['status', '--porcelain=v1', '--branch', '--untracked-files=all', '--', ...SNAPSHOT_PATHS], signal),
+    gitAsync(
+      root,
+      [
+        'status',
+        '--porcelain=v1',
+        '--branch',
+        '--untracked-files=all',
+        '--',
+        ...snapshotStatusPaths(options.fingerprintPaths),
+      ],
+      signal,
+    ),
     gitAsync(root, ['show-ref'], signal),
   ]);
   if ([headResult, branchResult, statusResult, refsResult].some((result) => result.cancelled))
