@@ -3,8 +3,9 @@ import { runInNewContext } from 'node:vm';
 import { dispatchMacOsChatgptPrompt } from '../../src/runtime/plugins/browser-chatgpt-target';
 import { runtimeComputerChatgptAction } from '../../src/runtime/root/computer-chatgpt-target';
 
-function fixture(initial: string, generating = false) {
+function fixture(initial: string, generating = false, delayedInsertReadback = false) {
   let value = initial;
+  let pendingValue: string | null = null;
   let writes = 0;
   let clicks = 0;
   class Element {
@@ -54,7 +55,8 @@ function fixture(initial: string, generating = false) {
       },
     }),
     execCommand: (_command: string, _ui: boolean, text: string) => {
-      value = text;
+      if (delayedInsertReadback) pendingValue = text;
+      else value = text;
       writes += 1;
       return true;
     },
@@ -62,6 +64,10 @@ function fixture(initial: string, generating = false) {
   const page = {
     evaluate: async <T>(script: string | ((...args: unknown[]) => unknown)) => {
       if (typeof script !== 'string') throw new Error('Expected Provider script');
+      if (pendingValue !== null) {
+        value = pendingValue;
+        pendingValue = null;
+      }
       return runInNewContext(script, {
         HTMLElement: Element,
         document,
@@ -79,6 +85,16 @@ test('prepare replaces only the exact reconciled draft and never clicks Send', a
     await dispatchMacOsChatgptPrompt(f.page, 'next independent task', {
       prepareOnly: true,
       expectedDraft: 'completed effect draft',
+    }),
+  ).toEqual({ mutation: 'prepared' });
+  expect(f.state()).toEqual({ value: 'next independent task', writes: 2, clicks: 0 });
+});
+
+test('prepare confirms delayed ProseMirror text with read-only polling instead of rewriting', async () => {
+  const f = fixture('', false, true);
+  expect(
+    await dispatchMacOsChatgptPrompt(f.page, 'next independent task', {
+      prepareOnly: true,
     }),
   ).toEqual({ mutation: 'prepared' });
   expect(f.state()).toEqual({ value: 'next independent task', writes: 2, clicks: 0 });

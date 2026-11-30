@@ -43,8 +43,7 @@ const BROWSER_PREFERENCE_KEY = 'default';
 const BROWSER_CREATE_COOLDOWN_MS = 60_000;
 const FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS = 180_000;
 const SUPERVISOR_BOOTSTRAP_KEY = /^supervisor:([A-Za-z0-9._-]+):/;
-export const SUPERVISOR_PROMPT_MARKER_SOURCE =
-  String.raw`^\[forge-supervisor project=([A-Za-z0-9._-]+) run=((?:[a-f0-9]{16,64})|(?:bootstrap-[A-Za-z0-9._-]{1,96}))\]`;
+export const SUPERVISOR_PROMPT_MARKER_SOURCE = String.raw`^\[forge-supervisor project=([A-Za-z0-9._-]+) run=((?:[a-f0-9]{16,64})|(?:bootstrap-[A-Za-z0-9._-]{1,96}))\]`;
 const CHATGPT_MODEL_LOCK_CAPABILITY = 'gpt-5.6-sol-high-v1' as const;
 const CHATGPT_MODEL_LOCK_NAME = 'GPT-5.6 Sol' as const;
 
@@ -326,9 +325,16 @@ export async function observeMacOsChatgptPage(
 }
 
 interface MacOsChatgptModelLockState {
-  pickerCount: number; pickerExpanded: boolean; pickerLabel: string; menuCount: number;
-  modelOptionCount: number; modelSelected: boolean; highOptionCount: number; highSelected: boolean;
-  sliderNow?: number; sliderMax?: number;
+  pickerCount: number;
+  pickerExpanded: boolean;
+  pickerLabel: string;
+  menuCount: number;
+  modelOptionCount: number;
+  modelSelected: boolean;
+  highOptionCount: number;
+  highSelected: boolean;
+  sliderNow?: number;
+  sliderMax?: number;
 }
 
 async function readMacOsChatgptModelLockState(page: ComputerChatgptNativePage): Promise<MacOsChatgptModelLockState> {
@@ -356,12 +362,18 @@ async function readMacOsChatgptModelLockState(page: ComputerChatgptNativePage): 
 }
 
 function macOsChatgptModelLockProven(s: MacOsChatgptModelLockState): boolean {
-  return s.pickerCount === 1 && !s.pickerExpanded && /5\.6/i.test(s.pickerLabel)
-    && /(?:^|\s)(?:高|High)$/i.test(s.pickerLabel) && !/(?:Extra\s+High|极高|超高)/i.test(s.pickerLabel);
+  return (
+    s.pickerCount === 1 &&
+    !s.pickerExpanded &&
+    /5\.6/i.test(s.pickerLabel) &&
+    /(?:^|\s)(?:高|High)$/i.test(s.pickerLabel) &&
+    !/(?:Extra\s+High|极高|超高)/i.test(s.pickerLabel)
+  );
 }
 
 async function mutateMacOsChatgptModelLock(
-  page: ComputerChatgptNativePage, action: 'open' | 'model' | 'high' | 'right' | 'close',
+  page: ComputerChatgptNativePage,
+  action: 'open' | 'model' | 'high' | 'right' | 'close',
 ): Promise<boolean> {
   return await page.evaluate<boolean>(`(() => {
     const action = ${JSON.stringify(action)};
@@ -396,40 +408,83 @@ async function mutateMacOsChatgptModelLock(
   })()`);
 }
 
-export async function ensureMacOsChatgptModelLock(page: ComputerChatgptNativePage): Promise<
+export async function ensureMacOsChatgptModelLock(
+  page: ComputerChatgptNativePage,
+): Promise<
   | { ready: true; model: 'GPT-5.6 Sol'; reasoning: 'high'; capability: 'gpt-5.6-sol-high-v1' }
   | { ready: false; reason: string }
 > {
   let s = await readMacOsChatgptModelLockState(page);
-  const ok = () => ({ ready: true as const, model: CHATGPT_MODEL_LOCK_NAME, reasoning: 'high' as const, capability: CHATGPT_MODEL_LOCK_CAPABILITY });
+  const ok = () => ({
+    ready: true as const,
+    model: CHATGPT_MODEL_LOCK_NAME,
+    reasoning: 'high' as const,
+    capability: CHATGPT_MODEL_LOCK_CAPABILITY,
+  });
   if (macOsChatgptModelLockProven(s)) return ok();
-  if (s.pickerCount !== 1) return { ready: false, reason: 'provider_model_lock_picker_ambiguous' };
-  if (!(await mutateMacOsChatgptModelLock(page, 'open'))) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
-  for (let i = 0; i < 5; i += 1) { await sleep(120); s = await readMacOsChatgptModelLockState(page); if (s.menuCount === 1) break; }
-  if (s.menuCount !== 1) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
-  if (s.modelOptionCount !== 1) { await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_model_ambiguous' }; }
-  if (!s.modelSelected) {
-    if (!(await mutateMacOsChatgptModelLock(page, 'model'))) return { ready: false, reason: 'provider_model_lock_model_unconfirmed' };
-    await sleep(250); if (!(await mutateMacOsChatgptModelLock(page, 'open'))) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
-    await sleep(120); s = await readMacOsChatgptModelLockState(page);
+  // A newly created ChatGPT page can report no picker while React is still
+  // hydrating. This is read-only provider readiness, so wait briefly before
+  // declaring the exact model selector unavailable. The final proof remains
+  // unchanged: exactly one picker must exist and the lock must be observable.
+  for (let attempt = 1; s.pickerCount !== 1 && attempt <= MAX_LOCAL_OBSERVATION_ATTEMPTS; attempt += 1) {
+    await sleep(delayMs(attempt, 120, 360));
+    s = await readMacOsChatgptModelLockState(page);
+    if (macOsChatgptModelLockProven(s)) return ok();
   }
-  if (s.modelOptionCount !== 1 || !s.modelSelected) { await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_model_unconfirmed' }; }
+  if (s.pickerCount !== 1) return { ready: false, reason: 'provider_model_lock_picker_ambiguous' };
+  if (!(await mutateMacOsChatgptModelLock(page, 'open')))
+    return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
+  for (let i = 0; i < 5; i += 1) {
+    await sleep(120);
+    s = await readMacOsChatgptModelLockState(page);
+    if (s.menuCount === 1) break;
+  }
+  if (s.menuCount !== 1) return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
+  if (s.modelOptionCount !== 1) {
+    await mutateMacOsChatgptModelLock(page, 'close');
+    return { ready: false, reason: 'provider_model_lock_model_ambiguous' };
+  }
+  if (!s.modelSelected) {
+    if (!(await mutateMacOsChatgptModelLock(page, 'model')))
+      return { ready: false, reason: 'provider_model_lock_model_unconfirmed' };
+    await sleep(250);
+    if (!(await mutateMacOsChatgptModelLock(page, 'open')))
+      return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
+    await sleep(120);
+    s = await readMacOsChatgptModelLockState(page);
+  }
+  if (s.modelOptionCount !== 1 || !s.modelSelected) {
+    await mutateMacOsChatgptModelLock(page, 'close');
+    return { ready: false, reason: 'provider_model_lock_model_unconfirmed' };
+  }
   if (s.highOptionCount === 1) {
-    if (!s.highSelected && !(await mutateMacOsChatgptModelLock(page, 'high'))) return { ready: false, reason: 'provider_model_lock_reasoning_unavailable' };
+    if (!s.highSelected && !(await mutateMacOsChatgptModelLock(page, 'high')))
+      return { ready: false, reason: 'provider_model_lock_reasoning_unavailable' };
     if (!s.highSelected) await sleep(150);
   } else {
     if (!Number.isInteger(s.sliderNow) || s.sliderNow! < 0 || s.sliderNow! > 2 || s.sliderMax !== 2) {
-      await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_reasoning_invalid' };
+      await mutateMacOsChatgptModelLock(page, 'close');
+      return { ready: false, reason: 'provider_model_lock_reasoning_invalid' };
     }
     for (let i = s.sliderNow!; i < 2; i += 1) {
-      if (!(await mutateMacOsChatgptModelLock(page, 'right'))) return { ready: false, reason: 'provider_model_lock_reasoning_unavailable' };
-      await sleep(120); s = await readMacOsChatgptModelLockState(page);
-      if (s.sliderMax !== 2 || !Number.isInteger(s.sliderNow)) return { ready: false, reason: 'provider_model_lock_reasoning_invalid' };
+      if (!(await mutateMacOsChatgptModelLock(page, 'right')))
+        return { ready: false, reason: 'provider_model_lock_reasoning_unavailable' };
+      await sleep(120);
+      s = await readMacOsChatgptModelLockState(page);
+      if (s.sliderMax !== 2 || !Number.isInteger(s.sliderNow))
+        return { ready: false, reason: 'provider_model_lock_reasoning_invalid' };
     }
-    if (s.sliderNow !== 2) { await mutateMacOsChatgptModelLock(page, 'close'); return { ready: false, reason: 'provider_model_lock_reasoning_unconfirmed' }; }
+    if (s.sliderNow !== 2) {
+      await mutateMacOsChatgptModelLock(page, 'close');
+      return { ready: false, reason: 'provider_model_lock_reasoning_unconfirmed' };
+    }
   }
   await mutateMacOsChatgptModelLock(page, 'close');
-  for (let i = 0; i < 5; i += 1) { await sleep(80); s = await readMacOsChatgptModelLockState(page); if (macOsChatgptModelLockProven(s)) return ok(); }
+  for (let i = 0; i < 5; i += 1) {
+    await sleep(80);
+    s = await readMacOsChatgptModelLockState(page);
+    if (macOsChatgptModelLockProven(s)) return ok();
+  }
   return { ready: false, reason: 'provider_model_lock_picker_confirmation_failed' };
 }
 
@@ -589,6 +644,53 @@ export async function dispatchMacOsChatgptPrompt(
       continue;
     }
     if (prepared.prepared) break;
+    if (prepared.reason === 'composer_text_unconfirmed') {
+      // execCommand can return before ProseMirror/React exposes the inserted
+      // text through innerText. Confirm the exact draft with read-only polls;
+      // never issue a second write and never normalize away meaningful text.
+      let confirmationReason = 'composer_text_unconfirmed';
+      for (let confirmAttempt = 1; confirmAttempt <= MAX_LOCAL_OBSERVATION_ATTEMPTS; confirmAttempt += 1) {
+        await sleep(delayMs(confirmAttempt, 80, 320));
+        const confirmation = await page.evaluate<{ confirmed: boolean; pending?: boolean; reason?: string }>(`(() => {
+          const visible = (element) => Boolean(element && element.getClientRects && element.getClientRects().length);
+          const root = Array.from(document.querySelectorAll('main')).filter(visible).pop() || document;
+          if (!(${targetLocationProof})) return { confirmed: false, reason: 'COMPUTER_CHATGPT_EXACT_TARGET_UNPROVEN' };
+          const composerValue = (element) => {
+            if (!element) return '';
+            if ('value' in element && typeof element.value === 'string') return String(element.value);
+            if (element.hasAttribute?.('data-composer-markdown') && element.children?.length) {
+              return Array.from(element.children)
+                .map((child) => String(child.textContent ?? ''))
+                .join(String.fromCharCode(10));
+            }
+            return String((element.innerText ?? element.textContent ?? '') || '');
+          };
+          const exact = (input) => String(input ?? '').replaceAll(String.fromCharCode(13,10), String.fromCharCode(10)).replaceAll(String.fromCharCode(13), String.fromCharCode(10));
+          const composer = ['[data-composer-markdown][role="textbox"][contenteditable="true"]','div#prompt-textarea[contenteditable="true"]','#prompt-textarea[contenteditable="true"]','[data-testid="composer-text-input"][contenteditable="true"]','div[role="textbox"][contenteditable="true"]']
+            .flatMap((selector) => Array.from(root.querySelectorAll(selector))).find(visible);
+          if (!(composer instanceof HTMLElement) || !composer.isContentEditable)
+            return { confirmed: false, pending: true, reason: 'composer_missing' };
+          const current = exact(composerValue(composer));
+          if (current === ${JSON.stringify(submittedPrompt)})
+            return { confirmed: true };
+          const emptyPlaceholder = composer.children.length === 1
+            && composer.children[0].tagName === 'P'
+            && String(composer.children[0].textContent ?? '') === ''
+            && Boolean(composer.children[0].querySelector('br'));
+          if (!current || emptyPlaceholder)
+            return { confirmed: false, pending: true, reason: 'composer_text_unconfirmed' };
+          return { confirmed: false, pending: false, reason: 'composer_text_unconfirmed' };
+        })()`);
+        if (confirmation.confirmed) {
+          prepared = { prepared: true };
+          break;
+        }
+        confirmationReason = confirmation.reason ?? confirmationReason;
+        if (!confirmation.pending) return { mutation: 'not_attempted', reasonCode: confirmationReason };
+      }
+      if (prepared.prepared) break;
+      return { mutation: 'not_attempted', reasonCode: confirmationReason };
+    }
     if (prepared.reason !== 'composer_missing' || attempt >= MAX_LOCAL_OBSERVATION_ATTEMPTS)
       return { mutation: 'not_attempted', reasonCode: prepared.reason ?? 'composer_prepare_failed' };
     await sleep(delayMs(attempt, 2_000, 4_000));
@@ -889,7 +991,9 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       return 'not_applicable';
 
     await this.prepareProviderOwnedPage(record, page);
-    const result = await page.evaluate<{ status: string; foreignProject?: string }>(`(() => {
+    let result: { status: string; foreignProject?: string } = { status: 'composer_missing' };
+    for (let attempt = 1; attempt <= MAX_LOCAL_OBSERVATION_ATTEMPTS; attempt += 1) {
+      result = await page.evaluate<{ status: string; foreignProject?: string }>(`(() => {
       const visible = (element) => Boolean(element && element.getClientRects && element.getClientRects().length);
       const current = new URL(String(location.href || ''));
       if (current.protocol !== 'https:' || current.hostname !== 'chatgpt.com'
@@ -951,6 +1055,12 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
         foreignProject: marker[1],
       };
     })()`);
+      // A freshly opened ChatGPT root can exist before its contenteditable
+      // composer is mounted. Do not burn a replacement tab for this bounded,
+      // read-only hydration state.
+      if (result.status !== 'composer_missing' || attempt >= MAX_LOCAL_OBSERVATION_ATTEMPTS) break;
+      await sleep(delayMs(attempt, 120, 360));
+    }
 
     if (result.status === 'clear_unconfirmed')
       throw new Error('COMPUTER_CHATGPT_BOOTSTRAP_INHERITED_DRAFT_CLEAR_UNCONFIRMED');
@@ -958,10 +1068,12 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
   }
 
   private freshRootBootstrapReady(status: string): boolean {
-    return status === 'not_applicable'
-      || status === 'empty'
-      || status === 'same_lane_supervisor_draft_cleared'
-      || status === 'foreign_supervisor_draft_cleared';
+    return (
+      status === 'not_applicable' ||
+      status === 'empty' ||
+      status === 'same_lane_supervisor_draft_cleared' ||
+      status === 'foreign_supervisor_draft_cleared'
+    );
   }
 
   private target(
@@ -1133,16 +1245,37 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
         /* unreadable exact target keeps absence unproven */
       }
     }
+    const exactOwner = ownerToken(record.targetId);
+    const exactOwned = inspected.filter((candidate) => candidate.owner === exactOwner);
     const owned = inspected.filter(
       (candidate) =>
-        candidate.owner === ownerToken(record.targetId) ||
+        candidate.owner === exactOwner ||
         candidate.owner.startsWith(LEGACY_SUPERVISOR_OWNER_PREFIX) ||
         candidate.owner.startsWith(LEGACY_BROWSER_OWNER_PREFIX),
     );
-    const candidates = owned.length === 1 ? owned : inspected.length === 1 ? inspected : [];
+    const candidates =
+      exactOwned.length === 1 ? exactOwned : owned.length === 1 ? owned : inspected.length === 1 ? inspected : [];
     if (candidates.length === 1) {
       const selected = candidates[0]!;
       const ownership = selected.owner ? 'provider_owned' : 'user_owned';
+      if (record.providerBinding && record.providerBinding.providerId !== PROVIDER_ID) {
+        // Provider migration is safe only when the physical exact-conversation
+        // tab proves the durable target's exact owner marker. A unique URL, a
+        // legacy marker, or an unmarked user tab is not authority to steal a
+        // foreign provider binding. This recovers retired extension bindings
+        // without opening another tab or weakening cross-provider ownership.
+        if (selected.owner !== exactOwner)
+          return failure(
+            new Error('COMPUTER_CHATGPT_FOREIGN_PROVIDER_TRANSFER_UNPROVEN'),
+            'COMPUTER_CHATGPT_FOREIGN_PROVIDER_TRANSFER_UNPROVEN',
+          );
+        try {
+          await this.clearBinding(record);
+          record = this.upsert(identity, 'provider_owned');
+        } catch (error) {
+          return failure(error, 'COMPUTER_CHATGPT_TARGET_BINDING_CLEAR_FAILED');
+        }
+      }
       const updated = await this.bind(identity, record, selected.page, ownership);
       const observation = await observeMacOsChatgptPage(selected.page, {
         includeUserHistory: false,
@@ -1174,14 +1307,29 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       const updated = await this.bind(identity, record, created, 'provider_owned');
       bound = true;
       this.rememberBrowser(created.tabRef());
-      const observation = await this.observeTarget(updated, created, {
+      let observation = await this.observeTarget(updated, created, {
         includeUserHistory: false,
         includePageText: false,
       });
       if (!sameConversation(observation.url, identity)) throw new Error('COMPUTER_CHATGPT_RESTORED_TARGET_UNPROVEN');
-      // A created tab that renders a signed-out shell is not a usable surface.
-      // Close it instead of leaving a foreign logged-out window open, and let the
-      // caller report one durable identity blocker.
+      // A newly opened exact conversation can reach its canonical URL before
+      // React mounts the composer or message turns. Give that read-only
+      // hydration state a bounded grace period before classifying the browser
+      // profile as signed out. Every retry must remain on the same exact URL.
+      for (
+        let attempt = 1;
+        !macOsChatgptSessionUsable(observation) && attempt < MAX_LOCAL_OBSERVATION_ATTEMPTS;
+        attempt += 1
+      ) {
+        await sleep(delayMs(attempt, 120, 360));
+        observation = await this.observeTarget(updated, created, {
+          includeUserHistory: false,
+          includePageText: false,
+        });
+        if (!sameConversation(observation.url, identity)) throw new Error('COMPUTER_CHATGPT_RESTORED_TARGET_UNPROVEN');
+      }
+      // A created tab that still renders a signed-out shell is not a usable
+      // surface. Close it instead of leaving a foreign logged-out window open.
       if (!macOsChatgptSessionUsable(observation)) throw new Error('COMPUTER_CHATGPT_BROWSER_IDENTITY_UNAVAILABLE');
       return { state: 'ready', target: this.target(identity, updated, created), observation };
     } catch (error) {

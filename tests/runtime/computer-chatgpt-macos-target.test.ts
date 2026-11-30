@@ -5,6 +5,7 @@ import { join } from 'path';
 import { runtimeComputerInteractionTargetAuthority } from '../../src/runtime/root/computer-target-composition';
 import { AssistantPluginError } from '../../src/runtime/plugins/errors';
 import {
+  ensureMacOsChatgptModelLock,
   MacOsChatgptConversationTargetPort,
   SUPERVISOR_PROMPT_MARKER_SOURCE,
 } from '../../src/runtime/plugins/browser-chatgpt-target';
@@ -79,12 +80,84 @@ function testPage(tabId: string, onEvaluate: () => void): TestPage {
 
 test('Supervisor draft marker recognizes bounded bootstrap run ids', () => {
   const marker = new RegExp(SUPERVISOR_PROMPT_MARKER_SOURCE);
-  const legacyBootstrap =
-    '[forge-supervisor project=leafspan run=bootstrap-issue45-20261130]\ncontinue issue 45';
+  const legacyBootstrap = '[forge-supervisor project=leafspan run=bootstrap-issue45-20261130]\ncontinue issue 45';
   const match = marker.exec(legacyBootstrap);
   expect(match?.[1]).toBe('leafspan');
   expect(match?.[2]).toBe('bootstrap-issue45-20261130');
   expect(marker.test('[forge-supervisor project=leafspan run=free form user text]')).toBe(false);
+});
+
+test('native model lock waits for a newly mounted picker before failing readiness', async () => {
+  let reads = 0;
+  const page = {
+    evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+      const source = String(expression);
+      if (!source.includes('pickerCount: pickers.length'))
+        throw new Error('unexpected mutation during hydration proof');
+      reads += 1;
+      return (
+        reads === 1
+          ? {
+              pickerCount: 0,
+              pickerExpanded: false,
+              pickerLabel: '',
+              menuCount: 0,
+              modelOptionCount: 0,
+              modelSelected: false,
+              highOptionCount: 0,
+              highSelected: false,
+            }
+          : {
+              pickerCount: 1,
+              pickerExpanded: false,
+              pickerLabel: 'GPT-5.6 Sol High',
+              menuCount: 0,
+              modelOptionCount: 0,
+              modelSelected: false,
+              highOptionCount: 0,
+              highSelected: false,
+            }
+      ) as T;
+    },
+    tabRef: () => undefined,
+  };
+
+  expect(await ensureMacOsChatgptModelLock(page)).toMatchObject({ ready: true });
+  expect(reads).toBe(2);
+});
+
+test('fresh Supervisor bootstrap waits for composer hydration without minting a replacement tab', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-fresh-hydration-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const bootstrapKey = 'supervisor:hydration-e2e:0123456789abcdef';
+  const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+  let createCalls = 0;
+  let sanitizeReads = 0;
+  (port as unknown as TestablePort).create = async () => {
+    createCalls += 1;
+    const page = freshRootPage('hydrating-root-tab', 'empty');
+    return {
+      ...page,
+      evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+        const source = String(expression);
+        if (source.includes('foreign_supervisor_draft_cleared')) {
+          sanitizeReads += 1;
+          return { status: sanitizeReads === 1 ? 'composer_missing' : 'empty' } as T;
+        }
+        return await page.evaluate<T>(expression);
+      },
+    };
+  };
+
+  try {
+    const opened = await port.openBootstrap('https://chatgpt.com/', bootstrapKey);
+    expect(opened.state).toBe('ready');
+    expect(createCalls).toBe(1);
+    expect(sanitizeReads).toBe(2);
+  } finally {
+    await port.close();
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
 });
 
 test('generic ChatGPT root is a valid native bootstrap target', async () => {
@@ -494,6 +567,66 @@ test('ensureExact retains a freshly created native tab if its first DOM observat
   }
 });
 
+test('ensureExact waits for a newly opened exact conversation to hydrate before declaring the profile signed out', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-hydration-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const conversationId = 'baaaaaaa-2222-3333-4444-555555555555';
+  const canonicalUrl = `https://chatgpt.com/c/${conversationId}`;
+  const identity = { namespace: 'chatgpt.conversation' as const, conversationId, canonicalUrl };
+  let observationReads = 0;
+  let createCalls = 0;
+  const page: TestPage = {
+    evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+      const source = String(expression);
+      if (source.includes('window.name =')) return 'owner-marked' as T;
+      observationReads += 1;
+      return {
+        url: canonicalUrl,
+        title: 'Hydrating exact conversation',
+        latestUserText: '',
+        latestAssistantResponse: '',
+        providerActivityText: '',
+        ...(observationReads >= 2 ? { composerText: '' } : {}),
+        isGenerating: false,
+      } as T;
+    },
+    foregroundState: async () => ({ frontmost: true, active: true }),
+    bringToFront: async () => undefined,
+    tabRef: () => ({ browserProduct: 'chrome', windowId: 'signed-in-window', tabId: 'hydrating-tab' }),
+  };
+  const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+  const testable = port as unknown as TestablePort;
+  testable.listTabs = async () => ({
+    entries: [
+      {
+        browserProduct: 'chrome',
+        windowId: 'signed-in-window',
+        tabId: 'existing-chatgpt-tab',
+        url: 'https://chatgpt.com/c/other-conversation',
+        title: 'Existing signed-in ChatGPT',
+        active: true,
+        frontmost: true,
+      },
+    ],
+    unavailableProviders: [],
+  });
+  testable.create = async () => {
+    createCalls += 1;
+    return page;
+  };
+  testable.reattach = async () => {
+    throw new Error('new exact target must keep the created page');
+  };
+  try {
+    const result = await port.ensureExact(identity);
+    expect(result.state).toBe('ready');
+    expect(createCalls).toBe(1);
+    expect(observationReads).toBe(2);
+  } finally {
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
 test('ensureExact rebinds a stale Chrome provider binding when the broker proves its saved tab is gone', async () => {
   const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-stale-chrome-'));
   const authority = runtimeComputerInteractionTargetAuthority();
@@ -580,6 +713,164 @@ test('ensureExact rebinds a stale Chrome provider binding when the broker proves
       windowId: 'live-window',
       tabId: 'live-tab',
     });
+  } finally {
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
+test('ensureExact transfers a retired extension binding only after exact owner-marker proof', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-extension-transfer-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const conversationId = 'accccccc-2222-3333-4444-555555555555';
+  const canonicalUrl = `https://chatgpt.com/c/${conversationId}`;
+  const identity = { namespace: 'chatgpt.conversation' as const, conversationId, canonicalUrl };
+  const stableIdentity = {
+    surfaceType: 'browser-tab' as const,
+    ownership: 'provider_owned' as const,
+    resource: { namespace: 'chatgpt.conversation', key: conversationId },
+  };
+  try {
+    const created = authority.upsertSurface(controllerHome, {
+      stableIdentity,
+      visibility: 'controller',
+      reactivate: true,
+      providerBinding: {
+        providerId: 'browser.chrome-extension',
+        providerSessionId: 'retired-extension-profile',
+        browserProduct: 'chrome',
+        windowId: 'extension-window',
+        tabId: 'extension-tab',
+        observedAt: new Date().toISOString(),
+      },
+    }).target;
+    const exactOwner = `forge-computer-chatgpt:${created.targetId}`;
+    const page: TestPage = {
+      evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+        const source = String(expression);
+        if (source.includes('String(window.name || "")')) return exactOwner as T;
+        if (source.includes('window.name =')) return exactOwner as T;
+        return {
+          url: canonicalUrl,
+          title: 'Extension-owned exact conversation',
+          latestUserText: '',
+          latestAssistantResponse: '',
+          providerActivityText: '',
+          composerText: '',
+          isGenerating: false,
+        } as T;
+      },
+      foregroundState: async () => ({ frontmost: true, active: true }),
+      bringToFront: async () => undefined,
+      tabRef: () => ({ browserProduct: 'chrome', windowId: 'live-window', tabId: 'live-tab' }),
+    };
+    const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+    const testable = port as unknown as TestablePort;
+    testable.listTabs = async () => ({
+      entries: [
+        {
+          browserProduct: 'chrome',
+          windowId: 'live-window',
+          tabId: 'live-tab',
+          url: canonicalUrl,
+          title: 'Extension-owned exact conversation',
+          active: true,
+          frontmost: true,
+        },
+      ],
+      unavailableProviders: [],
+    });
+    testable.reattach = async () => page;
+    testable.create = async () => {
+      throw new Error('exact owner proof must reuse the existing tab');
+    };
+
+    const result = await port.ensureExact(identity, { createIfMissing: false });
+    expect(result.state).toBe('ready');
+    const rebound = authority.findSurfaceByStableIdentity(controllerHome, stableIdentity);
+    expect(rebound?.targetId).toBe(created.targetId);
+    expect(rebound?.providerBinding).toMatchObject({
+      providerId: 'browser.macos-apple-events',
+      browserProduct: 'chrome',
+      windowId: 'live-window',
+      tabId: 'live-tab',
+      ownerToken: exactOwner,
+    });
+  } finally {
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
+test('ensureExact never transfers a foreign binding from URL uniqueness without exact owner proof', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-extension-no-proof-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const conversationId = 'addddddd-2222-3333-4444-555555555555';
+  const canonicalUrl = `https://chatgpt.com/c/${conversationId}`;
+  const identity = { namespace: 'chatgpt.conversation' as const, conversationId, canonicalUrl };
+  const stableIdentity = {
+    surfaceType: 'browser-tab' as const,
+    ownership: 'provider_owned' as const,
+    resource: { namespace: 'chatgpt.conversation', key: conversationId },
+  };
+  try {
+    authority.upsertSurface(controllerHome, {
+      stableIdentity,
+      visibility: 'controller',
+      reactivate: true,
+      providerBinding: {
+        providerId: 'browser.chrome-extension',
+        providerSessionId: 'possibly-live-extension-profile',
+        browserProduct: 'chrome',
+        windowId: 'extension-window',
+        tabId: 'extension-tab',
+        observedAt: new Date().toISOString(),
+      },
+    });
+    const page: TestPage = {
+      evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+        const source = String(expression);
+        if (source.includes('String(window.name || "")')) return '' as T;
+        return {
+          url: canonicalUrl,
+          title: 'Unmarked exact conversation',
+          latestUserText: '',
+          latestAssistantResponse: '',
+          providerActivityText: '',
+          composerText: '',
+          isGenerating: false,
+        } as T;
+      },
+      foregroundState: async () => ({ frontmost: true, active: true }),
+      bringToFront: async () => undefined,
+      tabRef: () => ({ browserProduct: 'chrome', windowId: 'live-window', tabId: 'live-tab' }),
+    };
+    const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+    const testable = port as unknown as TestablePort;
+    testable.listTabs = async () => ({
+      entries: [
+        {
+          browserProduct: 'chrome',
+          windowId: 'live-window',
+          tabId: 'live-tab',
+          url: canonicalUrl,
+          title: 'Unmarked exact conversation',
+          active: true,
+          frontmost: true,
+        },
+      ],
+      unavailableProviders: [],
+    });
+    testable.reattach = async () => page;
+    testable.create = async () => {
+      throw new Error('foreign exact target must never create a duplicate');
+    };
+
+    const result = await port.ensureExact(identity, { createIfMissing: false });
+    expect(result.state).toBe('unavailable');
+    if (result.state === 'unavailable')
+      expect(result.failure.code).toBe('COMPUTER_CHATGPT_FOREIGN_PROVIDER_TRANSFER_UNPROVEN');
+    expect(authority.findSurfaceByStableIdentity(controllerHome, stableIdentity)?.providerBinding?.providerId).toBe(
+      'browser.chrome-extension',
+    );
   } finally {
     rmSync(controllerHome, { recursive: true, force: true });
   }
