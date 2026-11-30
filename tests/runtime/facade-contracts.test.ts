@@ -23,6 +23,8 @@ import {
   isRhProjectAcceptedOperation,
 } from '../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import { runtimeToolDefinitions } from '../../adapters/mcp/runtime-gateway/runtime-tool-definitions';
+import { processToolDefinitions } from '../../adapters/mcp/runtime-gateway/process-tools';
+import { injectDurableCommandFields } from '../../adapters/mcp/runtime-gateway/router';
 import { repositoryToolDefinitions } from '../../adapters/mcp/tool-mapping/repository-tools';
 import { accessToolDefinitions, callAccessTool } from '../../adapters/mcp/tool-mapping/access-tools';
 import { callRuntimeTool } from '../../adapters/mcp/runtime-gateway/runtime-tools';
@@ -41,6 +43,46 @@ import {
 } from '../../src/runtime/control-plane/facade/types';
 
 describe('handoff and facade contracts', () => {
+  test('publishes durable controls only where the tool can use them and preserves domain constraints', () => {
+    const processGet = processToolDefinitions.find((tool) => tool.name === 'process_get');
+    expect(processGet).toBeDefined();
+    const processGetProperties = injectDurableCommandFields(processGet!).inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    for (const field of [
+      'request_id',
+      'apply_mode',
+      'wait',
+      'wait_ms',
+      'admission_timeout_ms',
+      'queue_timeout_ms',
+      'execution_timeout_ms',
+      'interactive_wait_ms',
+    ]) {
+      expect(field in processGetProperties).toBe(false);
+    }
+
+    const runCheck = processToolDefinitions.find((tool) => tool.name === 'run_check');
+    expect(runCheck).toBeDefined();
+    const runCheckSourceProperties = runCheck!.inputSchema.properties as Record<string, unknown>;
+    const runCheckPublishedProperties = injectDurableCommandFields(runCheck!).inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    expect(runCheckPublishedProperties.apply_mode).toEqual(runCheckSourceProperties.apply_mode);
+    expect(runCheckPublishedProperties.request_id).toEqual(runCheckSourceProperties.request_id);
+
+    const executeCommand = repositoryToolDefinitions.find((tool) => tool.name === 'execute_command');
+    expect(executeCommand).toBeDefined();
+    const executeSourceProperties = executeCommand!.inputSchema.properties as Record<string, unknown>;
+    const executePublishedProperties = injectDurableCommandFields(executeCommand!).inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    expect(executePublishedProperties.interactive_wait_ms).toEqual(executeSourceProperties.interactive_wait_ms);
+    expect(executePublishedProperties.request_id).toEqual(executeSourceProperties.request_id);
+  });
   test('retired Codex CLI conversation backend is not exposed as a Forge capability', () => {
     expect(listCapabilityDescriptors().some((entry) => entry.capabilityId === 'controller.local_conversation')).toBe(
       false,

@@ -87,51 +87,67 @@ export function validateMcpToolArguments(
   }
 }
 
+const READ_ONLY_TOOLS_WITHOUT_DURABLE_CONTROLS = new Set([
+  'repository_list',
+  'repository_get',
+  'read_repository_file',
+  'result_read',
+  'result_search',
+  'process_get',
+  'process_wait',
+  'process_logs',
+  'rh_context',
+]);
+
 export function injectDurableCommandFields(tool: McpToolDefinition): McpToolDefinition {
   const schema = tool.inputSchema as { type?: unknown; properties?: Record<string, unknown>; [key: string]: unknown };
-  if (schema.type !== 'object') return tool;
+  if (schema.type !== 'object' || READ_ONLY_TOOLS_WITHOUT_DURABLE_CONTROLS.has(tool.name)) return tool;
+  const properties = schema.properties ?? {};
+  const sharedProperties = {
+    request_id: {
+      type: 'string',
+      description:
+        'Idempotency key. Process Runtime retries return the original Process; durable-operation retries resolve the original durable execution instead of creating a duplicate.',
+    },
+    apply_mode: {
+      type: 'string',
+      enum: ['sync', 'async'],
+      description: 'Interactive development tools default to sync. Set async to queue a durable Job instead.',
+    },
+    wait: {
+      type: 'boolean',
+      description: 'When true for durable operations, wait up to wait_ms for a terminal result digest.',
+    },
+    wait_ms: {
+      type: 'number',
+      description:
+        'Max wait for terminal job result. Only used when wait=true; never enables waiting by itself. Default 15000, max 120000.',
+    },
+    admission_timeout_ms: {
+      type: 'number',
+      description: 'Durable admission budget before the Scheduler first observes the Job.',
+    },
+    queue_timeout_ms: {
+      type: 'number',
+      description: 'Durable queue budget after Scheduler admission and before Worker start.',
+    },
+    execution_timeout_ms: {
+      type: 'number',
+      description:
+        'Operation execution budget. For Agent delegation this is the Child Run budget and is never silently reduced by the Parent Job.',
+    },
+    interactive_wait_ms: {
+      type: 'number',
+      description: 'Caller-side wait budget only. It never cancels or shortens the durable operation.',
+    },
+  };
   return {
     ...tool,
     inputSchema: {
       ...schema,
       properties: {
-        ...(schema.properties ?? {}),
-        request_id: {
-          type: 'string',
-          description:
-            'Idempotency key. Process Runtime retries return the original Process; durable-operation retries resolve the original durable execution instead of creating a duplicate.',
-        },
-        apply_mode: {
-          type: 'string',
-          enum: ['sync', 'async'],
-          description: 'Interactive development tools default to sync. Set async to queue a durable Job instead.',
-        },
-        wait: {
-          type: 'boolean',
-          description: 'When true for durable operations, wait up to wait_ms for a terminal result digest.',
-        },
-        wait_ms: {
-          type: 'number',
-          description:
-            'Max wait for terminal job result. Only used when wait=true; never enables waiting by itself. Default 15000, max 120000.',
-        },
-        admission_timeout_ms: {
-          type: 'number',
-          description: 'Durable admission budget before the Scheduler first observes the Job.',
-        },
-        queue_timeout_ms: {
-          type: 'number',
-          description: 'Durable queue budget after Scheduler admission and before Worker start.',
-        },
-        execution_timeout_ms: {
-          type: 'number',
-          description:
-            'Operation execution budget. For Agent delegation this is the Child Run budget and is never silently reduced by the Parent Job.',
-        },
-        interactive_wait_ms: {
-          type: 'number',
-          description: 'Caller-side wait budget only. It never cancels or shortens the durable operation.',
-        },
+        ...sharedProperties,
+        ...properties,
       },
     },
   };

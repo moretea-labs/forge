@@ -155,7 +155,9 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
 // 2026-11-27 #718 adds the existing Schedule Engine's read-only github_issue_watch
 // mode and bounded repository/issue observation arguments; no second Scheduler
 // or model-continuation authority is introduced.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '08ae372e45f0089d';
+// 2026-11-30 #300: pure read tools no longer advertise unused durable scheduling controls;
+// domain-owned tool fields override shared defaults so published constraints stay exact.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '2772d4aad95bdb99';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
