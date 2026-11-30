@@ -43,7 +43,6 @@ import {
   listHandoffItems,
   normalizeCheckIds,
   summarizeHandoffItem,
-  FACADE_TOOLS,
 } from '../../../src/runtime/control-plane/facade';
 import { readForgeInstanceIdentity, type ScopeRef } from '../../../packages/kernel/identity/api/index';
 import { memoryAddressKey } from '../../../packages/kernel/cognition/api/index';
@@ -730,7 +729,6 @@ export async function callContextAdapter(
           pluginAction,
         },
         toolArchitecture: {
-          facadeTools: [...FACADE_TOOLS],
           domainSchemaLoading: 'exact_capability_fast_path',
         },
         bounded: true,
@@ -781,7 +779,6 @@ export async function callContextAdapter(
           executeWith: 'capability-specific',
         },
         toolArchitecture: {
-          facadeTools: [...FACADE_TOOLS],
           domainSchemaLoading: 'intent_ranked_capability_search',
           exactCapabilityLookupStillAvailable: true,
         },
@@ -854,11 +851,6 @@ export async function callContextAdapter(
       ? selectedChecks
       : checks.map((check) => ({ id: check.id, description: check.description, source: check.source }));
   const checkSummaries = isSummary ? selectedChecks : detailCheckCandidates.slice(0, 24);
-  const detailArguments = {
-    repo_id: repository.repoId,
-    operation,
-    ...(requested.length ? { requested_check_ids: requested } : {}),
-  };
   const summaryData = {
     operation,
     repoId: repository.repoId,
@@ -881,7 +873,6 @@ export async function callContextAdapter(
     },
     capabilityLookup,
     toolArchitecture: {
-      facadeTools: ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project'],
       domainSchemaLoading: 'static_stable_surface',
     },
     activeProcesses: activeProcesses.slice(0, 3).map((process) => ({
@@ -915,10 +906,6 @@ export async function callContextAdapter(
       omittedPendingAttention: Math.max(0, pendingAttention.length - attention.length),
     },
     historicalExecutionJobsIncluded: false,
-    detailPointers: {
-      detail: { tool: 'rh_context', arguments: { ...detailArguments, detail_level: 'detail' } },
-      raw: { tool: 'rh_context', arguments: { ...detailArguments, detail_level: 'raw' } },
-    },
     bounded: true,
   };
   const detailCapabilities = capabilities.slice(0, 24);
@@ -938,7 +925,6 @@ export async function callContextAdapter(
     capabilityGroups,
     capabilityLookup,
     toolArchitecture: {
-      facadeTools: ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project'],
       atomicTypedToolsRetained: true,
       internalHandlersRetained: true,
       domainSchemaLoading: 'static_stable_surface',

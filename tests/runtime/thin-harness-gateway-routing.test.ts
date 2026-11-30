@@ -1416,6 +1416,28 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
       operation: 'get',
     });
     expect(independent?.isError).not.toBe(true);
+    const rhContextPayload = JSON.stringify(independent?.structuredContent ?? {});
+    expect(rhContextPayload).not.toContain('"detailPointers"');
+    expect(rhContextPayload).not.toContain('"facadeTools"');
+
+    const batchedContext = await callRuntimeTool(fx.ctx, 'controller_context', {
+      sections: ['git', 'activeRuns'],
+    });
+    expect(
+      batchedContext?.isError,
+      JSON.stringify(batchedContext?.structuredContent ?? batchedContext?.content ?? {}),
+    ).not.toBe(true);
+    const contextIndex =
+      (batchedContext?.structuredContent as {
+        contextIndex?: { sections?: Array<{ id: string; requested: boolean }>; detailPointers?: unknown };
+        sections?: Record<string, unknown>;
+      }) ?? {};
+    expect(
+      contextIndex.contextIndex?.sections?.filter((section) => section.requested).map((section) => section.id),
+    ).toEqual(['git', 'activeRuns']);
+    expect(contextIndex.sections).toHaveProperty('git');
+    expect(contextIndex.sections).toHaveProperty('activeRuns');
+    expect(contextIndex.contextIndex).not.toHaveProperty('detailPointers');
 
     const joined = await callProcessTool(fx.ctx, 'process_wait', {
       repo_id: fx.repository.repoId,
