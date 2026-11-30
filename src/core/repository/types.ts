@@ -38,6 +38,8 @@ export interface RepositoryCheckout {
 export interface RepositoryRecord {
   schemaVersion: 1;
   repoId: string;
+  /** Stable logical source identity. Legacy records may omit it and are backfilled on registry read. */
+  sourceId?: string;
   displayName: string;
   localRoot: string;
   canonicalRoot: string;
@@ -66,6 +68,7 @@ export interface RepositoryRegistry {
 
 export interface RepositorySummary {
   repoId: string;
+  sourceId: string;
   displayName: string;
   enabled: boolean;
   localRoot: string;

@@ -47,6 +47,8 @@ export interface RepositoryCommandScopeTarget {
   canonicalRoot: string;
   /** Registered repository id (`RepositoryRecord.repoId`); absent for an arbitrary workspace target. */
   repoId?: string;
+  /** Stable logical source identity for repository-backed targets. */
+  sourceId?: string;
   /** Workspace scope key; present only when the target is not a repository. */
   workspaceScopeKey?: string;
   activeCheckoutId?: string;

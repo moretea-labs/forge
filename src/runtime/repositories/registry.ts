@@ -1,14 +1,5 @@
 import { spawnSync } from 'child_process';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import { dirname, join, relative, resolve } from 'path';
 import { tmpdir } from 'os';
 import { resolveGitExecutable } from '../../effects/git-executable';
@@ -25,6 +16,7 @@ import {
   parseGitHubRemote,
   stableCheckoutId,
   stableRemoteRepoId,
+  stableRepositorySourceId,
 } from '../../core/repository/identity';
 import type {
   RepositoryCheckout,
@@ -94,9 +86,7 @@ function now(): string {
 function comparablePath(value: string): string {
   const resolved = resolve(value);
   // macOS /tmp and /var are symlinks into /private; compare both aliases canonically.
-  return process.platform === 'darwin' && (/^\/(?:tmp|var)(?:\/|$)/.test(resolved))
-    ? `/private${resolved}`
-    : resolved;
+  return process.platform === 'darwin' && /^\/(?:tmp|var)(?:\/|$)/.test(resolved) ? `/private${resolved}` : resolved;
 }
 
 function pathInside(parent: string, candidate: string): boolean {
@@ -111,16 +101,16 @@ function registrationPathPolicy(home: string, canonicalRoot: string): void {
     throw new Error(`REPOSITORY_EPHEMERAL_PATH_DENIED: ${canonicalRoot}`);
   }
   const managedWorktrees = join(home, 'repositories');
-  const segments = relative(managedWorktrees, canonicalRoot).split(/[/\\]+/).filter(Boolean);
+  const segments = relative(managedWorktrees, canonicalRoot)
+    .split(/[/\\]+/)
+    .filter(Boolean);
   if (segments.length >= 3 && segments[1] === 'worktrees') {
     throw new Error(`REPOSITORY_MANAGED_WORKTREE_DENIED: ${canonicalRoot}`);
   }
 }
 
 export function repositoryCheckoutLifecycle(checkout: RepositoryCheckout): RepositoryCheckoutLifecycle {
-  return checkout.lifecycle === 'removed' || checkout.lifecycle === 'archived'
-    ? checkout.lifecycle
-    : 'active';
+  return checkout.lifecycle === 'removed' || checkout.lifecycle === 'archived' ? checkout.lifecycle : 'active';
 }
 
 function normalizeCheckout(checkout: RepositoryCheckout): RepositoryCheckout {
@@ -212,7 +202,9 @@ export function repositoryCheckoutRootMatches(record: RepositoryRecord, root: st
   if (!checkoutTopLevel || comparablePath(checkoutTopLevel) !== comparablePath(root)) return false;
   const repositoryCommon = gitCommonDirectory(record.canonicalRoot);
   const checkoutCommon = gitCommonDirectory(root);
-  return Boolean(repositoryCommon && checkoutCommon && comparablePath(repositoryCommon) === comparablePath(checkoutCommon));
+  return Boolean(
+    repositoryCommon && checkoutCommon && comparablePath(repositoryCommon) === comparablePath(checkoutCommon),
+  );
 }
 
 /** Exclude unrelated on-disk Git directories without spawning Git. This is
@@ -290,10 +282,13 @@ export function findRegisteredRepositoryByCheckoutRoot(
 ): RepositoryRecord | undefined {
   const candidateRoot = resolve(root);
   const records = listRepositories(controllerHome).filter((record) => record.enabled !== false && !record.removedAt);
-  const exact = records.find((record) => (
-    comparablePath(record.canonicalRoot) === comparablePath(candidateRoot)
-    || activeCheckouts(record).some((checkout) => comparablePath(checkout.canonicalRoot) === comparablePath(candidateRoot))
-  ));
+  const exact = records.find(
+    (record) =>
+      comparablePath(record.canonicalRoot) === comparablePath(candidateRoot) ||
+      activeCheckouts(record).some(
+        (checkout) => comparablePath(checkout.canonicalRoot) === comparablePath(candidateRoot),
+      ),
+  );
   return exact ?? repositoryByGitCommonDirectory(records, candidateRoot);
 }
 
@@ -333,9 +328,13 @@ function normalizeRegistry(parsed: Partial<RepositoryRegistry>): RepositoryRegis
     schemaVersion: 1,
     repositories: Array.isArray(parsed.repositories)
       ? parsed.repositories.map((record) => ({
-        ...record,
-        checkouts: Array.isArray(record.checkouts) ? record.checkouts.map(normalizeCheckout) : [],
-      }))
+          ...record,
+          sourceId:
+            typeof record.sourceId === 'string' && record.sourceId.trim()
+              ? record.sourceId.trim()
+              : stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId),
+          checkouts: Array.isArray(record.checkouts) ? record.checkouts.map(normalizeCheckout) : [],
+        }))
       : [],
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : now(),
   };
@@ -393,7 +392,8 @@ function loadRepositoryRegistryReadSnapshot(controllerHome?: string): Repository
     registry = readRegistryFile(path, true) ?? defaultRegistry();
     afterIdentity = registryFileIdentity(path);
   }
-  if (afterIdentity && readIdentity === afterIdentity) repositoryRegistryReadSnapshots.set(path, { fileIdentity: afterIdentity, registry });
+  if (afterIdentity && readIdentity === afterIdentity)
+    repositoryRegistryReadSnapshots.set(path, { fileIdentity: afterIdentity, registry });
   else repositoryRegistryReadSnapshots.delete(path);
   return registry;
 }
@@ -413,10 +413,7 @@ function preferredCheckout(left: RepositoryCheckout, right: RepositoryCheckout):
   return left;
 }
 
-function mergeRepositorySources(
-  primary: RepositoryRegistry,
-  supplements: RepositoryRegistry[],
-): RepositoryRegistry {
+function mergeRepositorySources(primary: RepositoryRegistry, supplements: RepositoryRegistry[]): RepositoryRegistry {
   const supplementRecords = new Map<string, RepositoryRecord[]>();
   for (const registry of supplements) {
     for (const record of registry.repositories) {
@@ -430,8 +427,9 @@ function mergeRepositorySources(
   const repositories = [...repoIds].map((repoId) => {
     const primaryRecord = primaryRecords.get(repoId);
     const legacyRecords = supplementRecords.get(repoId) ?? [];
-    const base = primaryRecord ?? [...legacyRecords]
-      .sort((left, right) => timestampValue(right.updatedAt) - timestampValue(left.updatedAt))[0];
+    const base =
+      primaryRecord ??
+      [...legacyRecords].sort((left, right) => timestampValue(right.updatedAt) - timestampValue(left.updatedAt))[0];
     if (!base) throw new Error(`repository registry merge lost record: ${repoId}`);
     const checkouts = new Map(base.checkouts.map((checkout) => [checkout.checkoutId, checkout]));
     for (const record of legacyRecords) {
@@ -447,9 +445,10 @@ function mergeRepositorySources(
     }
     return { ...base, checkouts: [...checkouts.values()] };
   });
-  const updatedAt = [primary, ...supplements]
-    .map((registry) => registry.updatedAt)
-    .sort((left, right) => timestampValue(right) - timestampValue(left))[0] ?? now();
+  const updatedAt =
+    [primary, ...supplements]
+      .map((registry) => registry.updatedAt)
+      .sort((left, right) => timestampValue(right) - timestampValue(left))[0] ?? now();
   return { schemaVersion: 1, repositories, updatedAt };
 }
 
@@ -502,9 +501,7 @@ function readLocalIdentity(canonicalRoot: string): { repoId?: string } {
   if (!existsSync(path)) return {};
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf-8')) as { repoId?: unknown };
-    return typeof parsed.repoId === 'string' && parsed.repoId.trim()
-      ? { repoId: parsed.repoId.trim() }
-      : {};
+    return typeof parsed.repoId === 'string' && parsed.repoId.trim() ? { repoId: parsed.repoId.trim() } : {};
   } catch (_error) {
     return {};
   }
@@ -524,16 +521,22 @@ function readLegacyGitHubPluginConfig(canonicalRoot: string): Partial<Repository
     };
     const repository = typeof raw.repository === 'string' && raw.repository.trim() ? raw.repository.trim() : undefined;
     const [owner, repo] = repository?.includes('/') ? repository.split('/', 2) : [undefined, undefined];
-    return repository && owner && repo ? {
-      owner,
-      repo,
-      repository,
-      pluginEnabled: typeof raw.enabled === 'boolean' ? raw.enabled : undefined,
-      syncMode: raw.syncMode === 'checkpoint' ? 'checkpoint' : 'manual',
-      includeTasks: raw.includeTasks !== false,
-      projectOwner: typeof raw.projectOwner === 'string' && raw.projectOwner.trim() ? raw.projectOwner.trim() : undefined,
-      projectNumber: Number.isInteger(raw.projectNumber) && Number(raw.projectNumber) > 0 ? Number(raw.projectNumber) : undefined,
-    } : undefined;
+    return repository && owner && repo
+      ? {
+          owner,
+          repo,
+          repository,
+          pluginEnabled: typeof raw.enabled === 'boolean' ? raw.enabled : undefined,
+          syncMode: raw.syncMode === 'checkpoint' ? 'checkpoint' : 'manual',
+          includeTasks: raw.includeTasks !== false,
+          projectOwner:
+            typeof raw.projectOwner === 'string' && raw.projectOwner.trim() ? raw.projectOwner.trim() : undefined,
+          projectNumber:
+            Number.isInteger(raw.projectNumber) && Number(raw.projectNumber) > 0
+              ? Number(raw.projectNumber)
+              : undefined,
+        }
+      : undefined;
   } catch (_error) {
     return undefined;
   }
@@ -554,9 +557,9 @@ function defaultBranch(root: string): string | undefined {
 
 function activeCheckout(record: RepositoryRecord): RepositoryCheckout {
   const available = activeCheckouts(record);
-  return available.find((checkout) => checkout.checkoutId === record.activeCheckoutId)
-    ?? available[0]
-    ?? {
+  return (
+    available.find((checkout) => checkout.checkoutId === record.activeCheckoutId) ??
+    available[0] ?? {
       checkoutId: record.activeCheckoutId,
       localRoot: record.localRoot,
       canonicalRoot: record.canonicalRoot,
@@ -566,7 +569,8 @@ function activeCheckout(record: RepositoryRecord): RepositoryCheckout {
       updatedAt: record.updatedAt,
       lastSeenAt: record.lastSeenAt,
       lifecycle: 'active',
-    };
+    }
+  );
 }
 
 function defaultGitHubMapping(
@@ -577,20 +581,23 @@ function defaultGitHubMapping(
 ): RepositoryRecord['github'] {
   const parsed = parseGitHubRemote(canonicalRemote);
   const previousParsed = parseGitHubRemote(previousCanonicalRemote);
-  const legacyMapping = legacy?.owner && legacy?.repo ? {
-    owner: legacy.owner,
-    repo: legacy.repo,
-    repository: legacy.repository ?? `${legacy.owner}/${legacy.repo}`,
-    pluginEnabled: legacy.pluginEnabled ?? true,
-    syncMode: legacy.syncMode ?? 'manual',
-    includeTasks: legacy.includeTasks ?? true,
-    labels: legacy.labels,
-    projectOwner: legacy.projectOwner,
-    projectNumber: legacy.projectNumber,
-    issueSyncEnabled: legacy.issueSyncEnabled,
-    cloudAgentSupported: legacy.cloudAgentSupported,
-    authenticationCapability: legacy.authenticationCapability ?? 'unknown',
-  } : undefined;
+  const legacyMapping =
+    legacy?.owner && legacy?.repo
+      ? {
+          owner: legacy.owner,
+          repo: legacy.repo,
+          repository: legacy.repository ?? `${legacy.owner}/${legacy.repo}`,
+          pluginEnabled: legacy.pluginEnabled ?? true,
+          syncMode: legacy.syncMode ?? 'manual',
+          includeTasks: legacy.includeTasks ?? true,
+          labels: legacy.labels,
+          projectOwner: legacy.projectOwner,
+          projectNumber: legacy.projectNumber,
+          issueSyncEnabled: legacy.issueSyncEnabled,
+          cloudAgentSupported: legacy.cloudAgentSupported,
+          authenticationCapability: legacy.authenticationCapability ?? 'unknown',
+        }
+      : undefined;
   if (!parsed) return existing ?? legacyMapping;
   const inferredRepository = `${parsed.owner}/${parsed.repo}`;
   if (!existing) {
@@ -628,7 +635,12 @@ function uniqueCanonicalRecord(records: RepositoryRecord[], canonicalRoot: strin
   return records.find((record) => record.canonicalRoot.replace(/\\/g, '/') === normalized);
 }
 
-function retireCanonicalDuplicates(records: RepositoryRecord[], canonicalRoot: string, keepRepoId: string, timestamp: string): RepositoryRecord[] {
+function retireCanonicalDuplicates(
+  records: RepositoryRecord[],
+  canonicalRoot: string,
+  keepRepoId: string,
+  timestamp: string,
+): RepositoryRecord[] {
   const normalized = canonicalRoot.replace(/\\/g, '/');
   return records.map((record) => {
     if (record.repoId === keepRepoId || record.canonicalRoot.replace(/\\/g, '/') !== normalized) return record;
@@ -647,6 +659,7 @@ export function repositorySummary(record: RepositoryRecord): RepositorySummary {
   const checkout = activeCheckout(record);
   return {
     repoId: record.repoId,
+    sourceId: record.sourceId ?? stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId),
     displayName: record.displayName,
     enabled: record.enabled,
     localRoot: checkout.localRoot,
@@ -661,15 +674,24 @@ export function repositorySummary(record: RepositoryRecord): RepositorySummary {
   };
 }
 
-export function listRepositories(controllerHome?: string, options: { includeRemoved?: boolean } = {}): RepositoryRecord[] {
-  return loadRepositoryRegistryReadSnapshot(controllerHome).repositories
-    .filter((record) => options.includeRemoved === true || !record.removedAt)
+export function listRepositories(
+  controllerHome?: string,
+  options: { includeRemoved?: boolean } = {},
+): RepositoryRecord[] {
+  return loadRepositoryRegistryReadSnapshot(controllerHome)
+    .repositories.filter((record) => options.includeRemoved === true || !record.removedAt)
     .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.repoId.localeCompare(b.repoId))
     .map(cloneRepositoryRecord);
 }
 
-export function getRepository(repoId: string, controllerHome?: string, options: { includeRemoved?: boolean } = {}): RepositoryRecord {
-  const record = loadRepositoryRegistryReadSnapshot(controllerHome).repositories.find((candidate) => candidate.repoId === repoId);
+export function getRepository(
+  repoId: string,
+  controllerHome?: string,
+  options: { includeRemoved?: boolean } = {},
+): RepositoryRecord {
+  const record = loadRepositoryRegistryReadSnapshot(controllerHome).repositories.find(
+    (candidate) => candidate.repoId === repoId,
+  );
   if (!record || (record.removedAt && options.includeRemoved !== true)) {
     throw new Error(`repository not found: ${repoId}`);
   }
@@ -684,10 +706,16 @@ export class RepositoryCheckoutSelectionError extends Error {
   readonly checkoutId: string;
   readonly lifecycle?: RepositoryCheckoutLifecycle;
 
-  constructor(input: { code: RepositoryCheckoutSelectionErrorCode; repoId: string; checkoutId: string; lifecycle?: RepositoryCheckoutLifecycle }) {
-    const message = input.code === 'CHECKOUT_NOT_FOUND'
-      ? `checkout not found for ${input.repoId}: ${input.checkoutId}`
-      : `CHECKOUT_NOT_ACTIVE: ${input.repoId}/${input.checkoutId} is ${input.lifecycle ?? 'unknown'}`;
+  constructor(input: {
+    code: RepositoryCheckoutSelectionErrorCode;
+    repoId: string;
+    checkoutId: string;
+    lifecycle?: RepositoryCheckoutLifecycle;
+  }) {
+    const message =
+      input.code === 'CHECKOUT_NOT_FOUND'
+        ? `checkout not found for ${input.repoId}: ${input.checkoutId}`
+        : `CHECKOUT_NOT_ACTIVE: ${input.repoId}/${input.checkoutId} is ${input.lifecycle ?? 'unknown'}`;
     super(message);
     this.name = 'RepositoryCheckoutSelectionError';
     this.code = input.code;
@@ -704,10 +732,20 @@ export function selectRepositoryCheckout(
 ): RepositoryRecord {
   if (!checkoutId?.trim()) return record;
   const checkout = record.checkouts.find((candidate) => candidate.checkoutId === checkoutId.trim());
-  if (!checkout) throw new RepositoryCheckoutSelectionError({ code: 'CHECKOUT_NOT_FOUND', repoId: record.repoId, checkoutId: checkoutId.trim() });
+  if (!checkout)
+    throw new RepositoryCheckoutSelectionError({
+      code: 'CHECKOUT_NOT_FOUND',
+      repoId: record.repoId,
+      checkoutId: checkoutId.trim(),
+    });
   const lifecycle = repositoryCheckoutLifecycle(checkout);
   if (lifecycle !== 'active' && !(options.allowArchived === true && lifecycle === 'archived')) {
-    throw new RepositoryCheckoutSelectionError({ code: 'CHECKOUT_NOT_ACTIVE', repoId: record.repoId, checkoutId: checkout.checkoutId, lifecycle });
+    throw new RepositoryCheckoutSelectionError({
+      code: 'CHECKOUT_NOT_ACTIVE',
+      repoId: record.repoId,
+      checkoutId: checkout.checkoutId,
+      lifecycle,
+    });
   }
   return {
     ...record,
@@ -722,7 +760,8 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   if (!input.path?.trim()) throw new Error('REPOSITORY_PATH_REQUIRED');
   const canonicalRoot = resolveGitRoot(input.path);
   registrationPathPolicy(home, canonicalRoot);
-  if (input.defaultBranch && !validBranch(input.defaultBranch.trim())) throw new Error(`BRANCH_INVALID: ${input.defaultBranch}`);
+  if (input.defaultBranch && !validBranch(input.defaultBranch.trim()))
+    throw new Error(`BRANCH_INVALID: ${input.defaultBranch}`);
   const requestedRemote = input.remoteUrl?.trim();
   const rawRemote = requestedRemote || git(canonicalRoot, ['config', '--get', 'remote.origin.url']);
   const canonicalRemote = normalizeRemoteUrl(rawRemote);
@@ -740,14 +779,16 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   // linked -> primary. Comparing remote URLs is insufficient: independent
   // clones have distinct Git common directories and remain separate repos.
   // Explicit primary-repository overrides retain historical migration rules.
-  const existingByCommonDirectory = !existingByRoot && (worktree || !explicitRepoId)
-    ? repositoryByGitCommonDirectory(registry.repositories, canonicalRoot)
-    : undefined;
+  const existingByCommonDirectory =
+    !existingByRoot && (worktree || !explicitRepoId)
+      ? repositoryByGitCommonDirectory(registry.repositories, canonicalRoot)
+      : undefined;
   const existingIdentity = existingByRoot ?? existingByCommonDirectory;
-  const derivedRepoId = explicitRepoId
-    || existingIdentity?.repoId
-    || localIdentity.repoId
-    || (canonicalRemote ? stableRemoteRepoId(canonicalRemote) : newLocalRepoId());
+  const derivedRepoId =
+    explicitRepoId ||
+    existingIdentity?.repoId ||
+    localIdentity.repoId ||
+    (canonicalRemote ? stableRemoteRepoId(canonicalRemote) : newLocalRepoId());
   const existingByDerivedId = registry.repositories.find((record) => record.repoId === derivedRepoId);
   // Repository identity is rooted in one Git checkout family, not merely one
   // remote URL. Two independent clones of the same remote have different Git
@@ -757,14 +798,11 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   // longer exists after a filesystem move.
   const explicitReplacement = Boolean(explicitRepoId && existingByDerivedId);
   const legacyMovedRoot = Boolean(
-    !explicitRepoId
-    && localIdentity.repoId
-    && existingByDerivedId
-    && !existsSync(existingByDerivedId.canonicalRoot),
+    !explicitRepoId && localIdentity.repoId && existingByDerivedId && !existsSync(existingByDerivedId.canonicalRoot),
   );
   const existing = existingIdentity ?? (explicitReplacement || legacyMovedRoot ? existingByDerivedId : undefined);
-  const repoId = existing?.repoId
-    ?? (existingByDerivedId && !existingIdentity ? newLocalRepoId() : derivedRepoId);
+  const repoId = existing?.repoId ?? (existingByDerivedId && !existingIdentity ? newLocalRepoId() : derivedRepoId);
+  const sourceId = stableRepositorySourceId(canonicalRemote, repoId);
   const checkoutId = stableCheckoutId(repoId, canonicalRoot);
   const checkout: RepositoryCheckout = {
     checkoutId,
@@ -778,7 +816,7 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
     lifecycle: 'active',
   };
   const restoringExisting = Boolean(existing && (existing.removedAt || existing.enabled === false));
-  const enabled = input.enabled ?? (restoringExisting ? true : existing?.enabled ?? true);
+  const enabled = input.enabled ?? (restoringExisting ? true : (existing?.enabled ?? true));
 
   // A repository-scoped command may start from a managed checkout (for example
   // immutable release construction). Registering a linked worktree only adds a
@@ -792,10 +830,7 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
     const next: RepositoryRecord = {
       ...existing,
       enabled,
-      checkouts: [
-        ...existing.checkouts.filter((value) => value.checkoutId !== checkoutId),
-        checkout,
-      ],
+      checkouts: [...existing.checkouts.filter((value) => value.checkoutId !== checkoutId), checkout],
       updatedAt: timestamp,
       lastSeenAt: timestamp,
       disabledAt: enabled ? undefined : existing.disabledAt,
@@ -811,14 +846,12 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   const record: RepositoryRecord = {
     schemaVersion: 1,
     repoId,
+    sourceId: existing?.sourceId ?? sourceId,
     displayName: input.displayName?.trim() || existing?.displayName || inferDisplayName(canonicalRoot, canonicalRemote),
     localRoot: canonicalRoot,
     canonicalRoot,
     activeCheckoutId: checkoutId,
-    checkouts: [
-      ...(existing?.checkouts.filter((value) => value.checkoutId !== checkoutId) ?? []),
-      checkout,
-    ],
+    checkouts: [...(existing?.checkouts.filter((value) => value.checkoutId !== checkoutId) ?? []), checkout],
     remoteUrl: rawRemote,
     canonicalRemote,
     github: defaultGitHubMapping(canonicalRemote, existing?.github, existing?.canonicalRemote, legacyGitHub),
@@ -834,10 +867,7 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
     removedAt: enabled ? undefined : existing?.removedAt,
   };
   const retained = registry.repositories.filter((candidate) => candidate.repoId !== repoId);
-  registry.repositories = [
-    ...retireCanonicalDuplicates(retained, canonicalRoot, repoId, timestamp),
-    record,
-  ];
+  registry.repositories = [...retireCanonicalDuplicates(retained, canonicalRoot, repoId, timestamp), record];
   saveRepositoryRegistry(registry, home);
   ensureRepositoryControllerLayout(home, repoId);
   return record;
@@ -909,7 +939,10 @@ export function addRepositoryCheckout(input: AddRepositoryCheckoutInput): Reposi
     checkoutId,
     localRoot: canonicalRoot,
     canonicalRoot,
-    worktree: Boolean(git(canonicalRoot, ['rev-parse', '--git-common-dir']) && git(canonicalRoot, ['rev-parse', '--git-dir']) !== git(canonicalRoot, ['rev-parse', '--git-common-dir'])),
+    worktree: Boolean(
+      git(canonicalRoot, ['rev-parse', '--git-common-dir']) &&
+        git(canonicalRoot, ['rev-parse', '--git-dir']) !== git(canonicalRoot, ['rev-parse', '--git-common-dir']),
+    ),
     branch: git(canonicalRoot, ['branch', '--show-current']) ?? null,
     createdAt: current.checkouts.find((value) => value.checkoutId === checkoutId)?.createdAt ?? timestamp,
     updatedAt: timestamp,
@@ -927,6 +960,39 @@ export function addRepositoryCheckout(input: AddRepositoryCheckoutInput): Reposi
   registry.repositories[index] = next;
   saveRepositoryRegistry(registry, home);
   return activate ? selectRepositoryCheckout(next, checkoutId) : next;
+}
+
+export function activateRepositoryCheckout(
+  repoId: string,
+  checkoutId: string,
+  controllerHome?: string,
+): RepositoryRecord {
+  const home = ensureRegistryHome(controllerHome);
+  const registry = loadRepositoryRegistry(home);
+  const repositoryIndex = registry.repositories.findIndex((record) => record.repoId === repoId);
+  if (repositoryIndex < 0) throw new Error('repository not found: ' + repoId);
+  const repository = registry.repositories[repositoryIndex];
+  const checkout = repository.checkouts.find((candidate) => candidate.checkoutId === checkoutId);
+  if (!checkout) throw new Error('checkout not found for ' + repoId + ': ' + checkoutId);
+  if ((checkout.lifecycle ?? 'active') !== 'active') {
+    throw new RepositoryCheckoutSelectionError({
+      code: 'CHECKOUT_NOT_ACTIVE',
+      repoId,
+      checkoutId,
+      lifecycle: checkout.lifecycle,
+    });
+  }
+  if (repository.activeCheckoutId === checkoutId) return selectRepositoryCheckout(repository, checkoutId);
+  const timestamp = now();
+  const next: RepositoryRecord = {
+    ...repository,
+    activeCheckoutId: checkoutId,
+    updatedAt: timestamp,
+    lastSeenAt: timestamp,
+  };
+  registry.repositories[repositoryIndex] = next;
+  saveRepositoryRegistry(registry, home);
+  return selectRepositoryCheckout(next, checkoutId);
 }
 
 export function setRepositoryCheckoutLifecycle(input: SetRepositoryCheckoutLifecycleInput): RepositoryRecord {
@@ -947,12 +1013,12 @@ export function setRepositoryCheckoutLifecycle(input: SetRepositoryCheckoutLifec
     lifecycle: input.lifecycle,
     updatedAt: timestamp,
     lifecycleReason: input.lifecycle === 'active' ? undefined : input.reason?.trim() || checkout.lifecycleReason,
-    removedAt: input.lifecycle === 'removed' ? checkout.removedAt ?? timestamp : undefined,
-    archivedAt: input.lifecycle === 'archived' ? checkout.archivedAt ?? timestamp : undefined,
+    removedAt: input.lifecycle === 'removed' ? (checkout.removedAt ?? timestamp) : undefined,
+    archivedAt: input.lifecycle === 'archived' ? (checkout.archivedAt ?? timestamp) : undefined,
   };
   const next: RepositoryRecord = {
     ...repository,
-    checkouts: repository.checkouts.map((candidate, index) => index === checkoutIndex ? updated : candidate),
+    checkouts: repository.checkouts.map((candidate, index) => (index === checkoutIndex ? updated : candidate)),
     updatedAt: timestamp,
   };
   registry.repositories[repositoryIndex] = next;
@@ -960,7 +1026,10 @@ export function setRepositoryCheckoutLifecycle(input: SetRepositoryCheckoutLifec
   return next;
 }
 
-export function reconcileRepositoryCheckouts(repoId: string, controllerHome?: string): ReconcileRepositoryCheckoutsResult {
+export function reconcileRepositoryCheckouts(
+  repoId: string,
+  controllerHome?: string,
+): ReconcileRepositoryCheckoutsResult {
   const home = ensureRegistryHome(controllerHome);
   const registry = loadRepositoryRegistry(home);
   const repositoryIndex = registry.repositories.findIndex((record) => record.repoId === repoId);
@@ -970,10 +1039,11 @@ export function reconcileRepositoryCheckouts(repoId: string, controllerHome?: st
   const archivedCheckoutIds: string[] = [];
   const checkouts = repository.checkouts.map((checkout) => {
     if (
-      checkout.checkoutId === repository.activeCheckoutId
-      || !checkout.worktree
-      || repositoryCheckoutLifecycle(checkout) !== 'active'
-    ) return checkout;
+      checkout.checkoutId === repository.activeCheckoutId ||
+      !checkout.worktree ||
+      repositoryCheckoutLifecycle(checkout) !== 'active'
+    )
+      return checkout;
     const rootExists = existsSync(checkout.canonicalRoot);
     if (rootExists && managedCheckoutMatchesRepository(repository, checkout)) return checkout;
     archivedCheckoutIds.push(checkout.checkoutId);
@@ -995,8 +1065,13 @@ export function reconcileRepositoryCheckouts(repoId: string, controllerHome?: st
   return { repository: next, archivedCheckoutIds };
 }
 
-export function updateRepository(repoId: string, patch: UpdateRepositoryInput, controllerHome?: string): RepositoryRecord {
-  if (patch.defaultBranch && !validBranch(patch.defaultBranch.trim())) throw new Error(`BRANCH_INVALID: ${patch.defaultBranch}`);
+export function updateRepository(
+  repoId: string,
+  patch: UpdateRepositoryInput,
+  controllerHome?: string,
+): RepositoryRecord {
+  if (patch.defaultBranch && !validBranch(patch.defaultBranch.trim()))
+    throw new Error(`BRANCH_INVALID: ${patch.defaultBranch}`);
   const registry = loadRepositoryRegistry(controllerHome);
   const index = registry.repositories.findIndex((record) => record.repoId === repoId);
   if (index < 0) throw new Error(`repository not found: ${repoId}`);
@@ -1009,7 +1084,7 @@ export function updateRepository(repoId: string, patch: UpdateRepositoryInput, c
     displayName: patch.displayName?.trim() || previous.displayName,
     defaultBranch: patch.defaultBranch?.trim() || previous.defaultBranch,
     enabled,
-    disabledAt: enabled ? undefined : previous.disabledAt ?? now(),
+    disabledAt: enabled ? undefined : (previous.disabledAt ?? now()),
     removedAt: restoring ? previous.removedAt : enabled ? undefined : previous.removedAt,
     github: patch.github ?? previous.github,
     updatedAt: now(),
@@ -1029,7 +1104,8 @@ export function removeRepository(repoId: string, controllerHome?: string): Repos
   const registry = loadRepositoryRegistry(controllerHome);
   const index = registry.repositories.findIndex((record) => record.repoId === repoId);
   if (index < 0) throw new Error(`repository not found: ${repoId}`);
-  if (currentProcessOwnsRepository(registry.repositories[index])) throw new Error(`REPOSITORY_SELF_PROTECTED: ${repoId}`);
+  if (currentProcessOwnsRepository(registry.repositories[index]))
+    throw new Error(`REPOSITORY_SELF_PROTECTED: ${repoId}`);
   const timestamp = now();
   registry.repositories[index] = {
     ...registry.repositories[index],
@@ -1065,18 +1141,23 @@ export function validateRepository(repoId: string, controllerHome?: string): Rep
     : rootExists && canonicalRoot === checkout.canonicalRoot;
   const githubRemote = parseGitHubRemote(canonicalRemote);
   const githubRemoteRepository = githubRemote ? `${githubRemote.owner}/${githubRemote.repo}` : undefined;
-  const githubMappingMatches = !record.github || !githubRemoteRepository
-    ? undefined
-    : record.github.owner.toLowerCase() === githubRemote!.owner.toLowerCase() &&
-      record.github.repo.toLowerCase() === githubRemote!.repo.toLowerCase();
+  const githubMappingMatches =
+    !record.github || !githubRemoteRepository
+      ? undefined
+      : record.github.owner.toLowerCase() === githubRemote!.owner.toLowerCase() &&
+        record.github.repo.toLowerCase() === githubRemote!.repo.toLowerCase();
   if (!rootExists) errors.push('checkout root does not exist');
   if (rootExists && !gitRepository) errors.push('checkout root is no longer a Git repository');
   if (gitRepository && !identityMatches) errors.push('repository identity does not match the registry record');
   if (record.canonicalRemote && canonicalRemote && record.canonicalRemote !== canonicalRemote) {
-    warnings.push(`Git origin ${canonicalRemote} differs from registry remote ${record.canonicalRemote}; repoId remains stable until explicitly remapped`);
+    warnings.push(
+      `Git origin ${canonicalRemote} differs from registry remote ${record.canonicalRemote}; repoId remains stable until explicitly remapped`,
+    );
   }
   if (githubMappingMatches === false) {
-    warnings.push(`GitHub plugin mapping ${record.github?.owner}/${record.github?.repo} differs from Git origin ${githubRemoteRepository}; mapping was not changed automatically`);
+    warnings.push(
+      `GitHub plugin mapping ${record.github?.owner}/${record.github?.repo} differs from Git origin ${githubRemoteRepository}; mapping was not changed automatically`,
+    );
   }
   if (!record.enabled) warnings.push('repository is disabled');
   if (record.removedAt) warnings.push('repository was removed and is retained for audit only');
@@ -1115,7 +1196,10 @@ export function refreshRepository(repoId: string, controllerHome?: string): Repo
     checkoutId,
     localRoot: canonicalRoot,
     canonicalRoot,
-    worktree: Boolean(git(canonicalRoot, ['rev-parse', '--git-common-dir']) && git(canonicalRoot, ['rev-parse', '--git-dir']) !== git(canonicalRoot, ['rev-parse', '--git-common-dir'])),
+    worktree: Boolean(
+      git(canonicalRoot, ['rev-parse', '--git-common-dir']) &&
+        git(canonicalRoot, ['rev-parse', '--git-dir']) !== git(canonicalRoot, ['rev-parse', '--git-common-dir']),
+    ),
     branch: git(canonicalRoot, ['branch', '--show-current']) ?? null,
     updatedAt: timestamp,
     lastSeenAt: timestamp,
@@ -1130,12 +1214,19 @@ export function refreshRepository(repoId: string, controllerHome?: string): Repo
     canonicalRoot,
     activeCheckoutId: checkoutId,
     checkouts: [
-      ...record.checkouts.filter((candidate) => candidate.checkoutId !== checkout.checkoutId && candidate.checkoutId !== checkoutId),
+      ...record.checkouts.filter(
+        (candidate) => candidate.checkoutId !== checkout.checkoutId && candidate.checkoutId !== checkoutId,
+      ),
       refreshedCheckout,
     ],
     remoteUrl: rawRemote,
     canonicalRemote,
-    github: defaultGitHubMapping(canonicalRemote, record.github, record.canonicalRemote, readLegacyGitHubPluginConfig(canonicalRoot)),
+    github: defaultGitHubMapping(
+      canonicalRemote,
+      record.github,
+      record.canonicalRemote,
+      readLegacyGitHubPluginConfig(canonicalRoot),
+    ),
     defaultBranch: record.defaultBranch ?? defaultBranch(canonicalRoot),
     repositoryType: repositoryType(canonicalRoot, rawRemote),
     updatedAt: timestamp,
@@ -1156,7 +1247,11 @@ export function refreshRepository(repoId: string, controllerHome?: string): Repo
  * A checkout may be switched by a permitted Git operation after registration;
  * Work placement must not then reason from the old branch metadata.
  */
-export function refreshRepositoryCheckoutGitMetadata(repoId: string, controllerHome?: string, checkoutId?: string): RepositoryRecord {
+export function refreshRepositoryCheckoutGitMetadata(
+  repoId: string,
+  controllerHome?: string,
+  checkoutId?: string,
+): RepositoryRecord {
   const home = ensureRegistryHome(controllerHome);
   const registry = loadRepositoryRegistry(home);
   const index = registry.repositories.findIndex((candidate) => candidate.repoId === repoId);
@@ -1164,7 +1259,9 @@ export function refreshRepositoryCheckoutGitMetadata(repoId: string, controllerH
   const record = registry.repositories[index];
   const selectedCheckoutId = checkoutId?.trim();
   const checkout = selectedCheckoutId
-    ? selectRepositoryCheckout(record, selectedCheckoutId).checkouts.find((candidate) => candidate.checkoutId === selectedCheckoutId)!
+    ? selectRepositoryCheckout(record, selectedCheckoutId).checkouts.find(
+        (candidate) => candidate.checkoutId === selectedCheckoutId,
+      )!
     : activeCheckout(record);
   // Empty stdout is a valid detached HEAD only after a successful Git exit.
   // Missing worktrees, timeouts, and Git errors must never erase the last
@@ -1183,9 +1280,11 @@ export function refreshRepositoryCheckoutGitMetadata(repoId: string, controllerH
   const timestamp = now();
   const next: RepositoryRecord = {
     ...record,
-    checkouts: record.checkouts.map((candidate) => candidate.checkoutId === checkout.checkoutId
-      ? { ...candidate, branch, updatedAt: timestamp, lastSeenAt: timestamp }
-      : candidate),
+    checkouts: record.checkouts.map((candidate) =>
+      candidate.checkoutId === checkout.checkoutId
+        ? { ...candidate, branch, updatedAt: timestamp, lastSeenAt: timestamp }
+        : candidate,
+    ),
     updatedAt: timestamp,
     lastSeenAt: timestamp,
   };
@@ -1194,7 +1293,10 @@ export function refreshRepositoryCheckoutGitMetadata(repoId: string, controllerH
   return selectRepositoryCheckout(next, checkout.checkoutId);
 }
 
-export function focusRepository(repoId: string | undefined, controllerHome?: string): { repoId?: string; updatedAt: string } {
+export function focusRepository(
+  repoId: string | undefined,
+  controllerHome?: string,
+): { repoId?: string; updatedAt: string } {
   const home = ensureRegistryHome(controllerHome);
   if (repoId) getRepository(repoId, home);
   const value = { repoId, updatedAt: now() };
@@ -1237,12 +1339,18 @@ export function resolveRepositorySelection(input: {
     return selectRepositoryCheckout(record, input.checkoutId);
   }
   if (input.explicitPath?.trim()) {
-    return selectRepositoryCheckout(registerRepository({ path: input.explicitPath, controllerHome: input.controllerHome }), input.checkoutId);
+    return selectRepositoryCheckout(
+      registerRepository({ path: input.explicitPath, controllerHome: input.controllerHome }),
+      input.checkoutId,
+    );
   }
   const enabled = listRepositories(input.controllerHome).filter((record) => record.enabled);
-  if (input.allowSoleRepository !== false && enabled.length === 1) return selectRepositoryCheckout(enabled[0], input.checkoutId);
+  if (input.allowSoleRepository !== false && enabled.length === 1)
+    return selectRepositoryCheckout(enabled[0], input.checkoutId);
   if (enabled.length === 0) {
     throw new Error('REPOSITORY_REQUIRED: no enabled repository is registered; pass repoId or register a repository');
   }
-  throw new Error(`REPOSITORY_AMBIGUOUS: ${enabled.length} enabled repositories are registered; pass repoId explicitly`);
+  throw new Error(
+    `REPOSITORY_AMBIGUOUS: ${enabled.length} enabled repositories are registered; pass repoId explicitly`,
+  );
 }

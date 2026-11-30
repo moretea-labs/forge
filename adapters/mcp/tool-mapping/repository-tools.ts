@@ -131,6 +131,24 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
       display_name: { type: 'string' },
       default_branch: { type: 'string' },
       enabled: { type: 'boolean' },
+      checkout_id: {
+        type: 'string',
+        description: 'Exact checkout to persist as the stable development target when checkout_policy is set.',
+      },
+      checkout_policy: {
+        type: 'string',
+        enum: ['canonical', 'adaptive', 'isolated'],
+        description:
+          'Source-level checkout placement policy. Requires checkout_id on update; never persists current/active as a target.',
+      },
+      development_branch: {
+        type: 'string',
+        description: 'Optional exact development branch persisted with the source policy.',
+      },
+      expected_policy_revision: {
+        type: 'number',
+        description: 'Optional SourcePolicy CAS revision.',
+      },
     },
     ['repo_id'],
   ),
@@ -243,6 +261,11 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
         description: 'Host shell only; mutually exclusive with command and requires scope=host.',
       },
       request_id: { type: 'string', description: 'Stable invocation id for reconnect without duplicate effects.' },
+      isolate: {
+        type: 'boolean',
+        description:
+          'Request a Forge-managed isolated checkout under adaptive source policy. Isolated policy implies this for source writes; canonical policy rejects it.',
+      },
       cwd: { type: 'string', description: 'Optional root-relative working directory.' },
       mutation_paths: {
         type: 'array',

@@ -34,6 +34,7 @@ import {
 import { addRepositoryCheckout, getRepository, registerRepository } from '../../src/runtime/repositories/registry';
 import {
   assertOwnedResourceCleanupTarget,
+  ensureForgeInstanceIdentity,
   getOwnedResource,
   recordOwnedResource,
 } from '../../packages/kernel/identity/api/index';
@@ -43,6 +44,7 @@ import {
   managedWorkspaceOwnedResourceId,
 } from '../../src/runtime/execution/managed-workspace';
 import { recordIosTestEvidenceOwner } from '../../src/runtime/control-plane/generated-cache-retention';
+import { writeRepositorySourcePolicy } from '../../src/runtime/repositories/source-policy';
 import {
   applyExternalFilesystemGrant,
   listExternalFilesystemTargets,
@@ -424,6 +426,14 @@ describe('runtime maintenance executor', () => {
     execFileSync('git', ['commit', '-qm', 'initial'], { cwd: repoRoot });
 
     const registered = registerRepository({ path: repoRoot, displayName: 'owned-resource-worktree', controllerHome });
+    ensureForgeInstanceIdentity({ controllerHome });
+    writeRepositorySourcePolicy({
+      controllerHome,
+      repository: registered,
+      checkoutId: registered.activeCheckoutId,
+      mode: 'canonical',
+      developmentBranch: 'main',
+    });
     const branch = 'work/owned-resource-orphan';
     const worktree = join(controllerHome, 'managed-worktrees', registered.repoId, 'work-owned-resource-orphan');
     mkdirSync(join(controllerHome, 'managed-worktrees', registered.repoId), { recursive: true });
@@ -453,6 +463,14 @@ describe('runtime maintenance executor', () => {
       retentionIntent: 'retain_on_failure',
     });
 
+    addRepositoryCheckout({
+      repoId: registered.repoId,
+      path: worktree,
+      controllerHome,
+      activate: true,
+    });
+    expect(getRepository(registered.repoId, controllerHome).activeCheckoutId).toBe(checkout.checkoutId);
+
     const repository = { repoId: registered.repoId, canonicalRoot: registered.canonicalRoot, defaultBranch: 'main' };
     const before = buildRuntimeMaintenanceStatus(repository, controllerHome, { minAgeMinutes: 0, maxCandidates: 50 });
     expect(before.candidates).toContainEqual(
@@ -481,11 +499,11 @@ describe('runtime maintenance executor', () => {
     );
     expect(existsSync(worktree)).toBe(false);
     expect(execFileSync('git', ['branch', '--list', branch], { cwd: repoRoot, encoding: 'utf8' }).trim()).toBe('');
+    const reconciledRepository = getRepository(registered.repoId, controllerHome, { includeRemoved: true });
     expect(
-      getRepository(registered.repoId, controllerHome, { includeRemoved: true }).checkouts.find(
-        (candidate) => candidate.checkoutId === checkout.checkoutId,
-      )?.lifecycle,
+      reconciledRepository.checkouts.find((candidate) => candidate.checkoutId === checkout.checkoutId)?.lifecycle,
     ).toBe('removed');
+    expect(reconciledRepository.activeCheckoutId).toBe(registered.activeCheckoutId);
     expect(
       getOwnedResource(controllerHome, managedWorkspaceOwnedResourceId(registered.repoId, checkout.checkoutId))?.status,
     ).toBe('released');

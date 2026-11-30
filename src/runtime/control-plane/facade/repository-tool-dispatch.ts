@@ -28,11 +28,21 @@ import {
   removeRepository,
   repositorySummary,
   resolveRepositorySelection,
+  selectRepositoryCheckout,
   updateRepository,
   validateRepository,
 } from '../../repositories/registry';
 import { repositoryGitRemoveWorktree } from '../../repositories/structured-worktree-cleanup';
 import { buildControllerWorkbench } from '../../repositories/workbench';
+import {
+  effectiveRepositorySourcePolicy,
+  isRepositoryManagedIsolation,
+  repositorySourceGroups,
+  repositorySourcePolicySummary,
+  resolveRepositorySourcePinnedTarget,
+  writeRepositorySourcePolicy,
+  type RepositoryCheckoutPolicyMode,
+} from '../../repositories/source-policy';
 import {
   applySessionlessMutationBatch,
   buildSafePatchPlan,
@@ -61,6 +71,8 @@ import {
   classifyRepositoryCommandRoute,
   executeRepositoryCommandViaProcessRuntime,
 } from '../../execution/process-runtime/command-facade';
+import { ensureManagedWorkspace } from '../../execution/managed-workspace';
+import { classifyRepositoryCommand } from '../../../core/repository-command/classification';
 import { claimPathWrites } from '../../execution/process-runtime/resource-claims';
 import { normalizeRepositoryCommand } from '../../../core/repository-command/normalization';
 import { readRepositoryRange } from '../../repositories/inspector';
@@ -138,6 +150,7 @@ function resolveRepositoryCommandTarget(
   controllerHome: string,
   args: Record<string, unknown>,
   repoIdValue: string,
+  callerSessionId?: string,
 ): {
   /** Present only for a repository target; absent for an arbitrary workspace. */
   repository?: ReturnType<typeof resolveRepositorySelection>;
@@ -167,7 +180,55 @@ function resolveRepositoryCommandTarget(
       workspace: { workspaceId: target.workspaceId, root: target.canonicalRoot, registered: false },
     };
   }
-  const repository = resolveRepositorySelectionForTool(controllerHome, args, repoIdValue);
+
+  let repository = resolveRepositorySelectionForTool(controllerHome, args, repoIdValue);
+  const sourcePolicy = effectiveRepositorySourcePolicy(controllerHome, repository);
+  const command = args.command as string | string[] | undefined;
+  const mutationPaths = Array.isArray(args.mutation_paths)
+    ? args.mutation_paths
+        .map(String)
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : [];
+  const writeIntent =
+    command !== undefined &&
+    (classifyRepositoryCommand(command, sourcePolicy.developmentBranch ?? repository.defaultBranch).risk !==
+      'readonly' ||
+      mutationPaths.length > 0);
+  const isolationRequested = args.isolate === true;
+
+  if (writeIntent && sourcePolicy.persisted) {
+    if (sourcePolicy.mode === 'canonical' && isolationRequested) {
+      throw new Error('SOURCE_POLICY_ISOLATION_FORBIDDEN:' + repository.sourceId);
+    }
+    const selectedIsManaged = isRepositoryManagedIsolation(controllerHome, repository);
+    const shouldIsolate = sourcePolicy.mode === 'isolated' || (sourcePolicy.mode === 'adaptive' && isolationRequested);
+    if (shouldIsolate && !selectedIsManaged) {
+      if (args.dry_run === true) {
+        throw new Error(
+          'SOURCE_POLICY_ISOLATION_PREVIEW_REQUIRES_PREPARED_CHECKOUT: run the isolated command with a stable request_id first or target an existing managed checkout',
+        );
+      }
+      const isolationIdentity =
+        callerSessionId?.trim() || (typeof args.request_id === 'string' ? args.request_id.trim() : '') || '';
+      if (!isolationIdentity) {
+        throw new Error(
+          'SOURCE_POLICY_ISOLATION_IDENTITY_REQUIRED: provide request_id for deterministic managed-workspace reuse',
+        );
+      }
+      const canonical = resolveRepositorySourcePinnedTarget(controllerHome, repository);
+      if (!canonical) throw new Error('SOURCE_POLICY_PIN_REQUIRED:' + repository.sourceId);
+      const managed = ensureManagedWorkspace(controllerHome, canonical, {
+        requestId: 'source-policy:' + isolationIdentity,
+        title: 'source-policy-isolation',
+      });
+      if (!managed.checkoutId) throw new Error('SOURCE_POLICY_MANAGED_CHECKOUT_MISSING');
+      repository = selectRepositoryCheckout(getRepository(canonical.repoId, controllerHome), managed.checkoutId);
+    }
+  } else if (writeIntent && isolationRequested) {
+    throw new Error('SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY');
+  }
+
   return {
     repository,
     commandTarget: repository,
@@ -513,6 +574,7 @@ export async function callRepositoryTool(
         });
       case 'repository_list':
         return result({
+          sources: repositorySourceGroups(controllerHome),
           repositories: listRepositories(controllerHome, { includeRemoved: args.include_removed === true }).map(
             repositorySummary,
           ),
@@ -541,7 +603,10 @@ export async function callRepositoryTool(
           if (repository.removedAt && args.include_removed !== true) {
             throw new Error(`repository not found: ${repoIdValue}`);
           }
-          return result(summarizeRepositoryInspection(repository, args.detail_level === 'detail'));
+          return result({
+            ...summarizeRepositoryInspection(repository, args.detail_level === 'detail'),
+            sourcePolicy: repositorySourcePolicySummary(controllerHome, repository),
+          });
         }
         if (op === 'validate') {
           const startedAt = performance.now();
@@ -568,16 +633,36 @@ export async function callRepositoryTool(
           );
         }
         if (op === 'update') {
-          return result({
-            repository: updateRepository(
-              repoIdValue,
-              {
-                displayName: typeof args.display_name === 'string' ? args.display_name : undefined,
-                defaultBranch: typeof args.default_branch === 'string' ? args.default_branch : undefined,
-                enabled: typeof args.enabled === 'boolean' ? args.enabled : undefined,
-              },
+          const repository = updateRepository(
+            repoIdValue,
+            {
+              displayName: typeof args.display_name === 'string' ? args.display_name : undefined,
+              defaultBranch: typeof args.default_branch === 'string' ? args.default_branch : undefined,
+              enabled: typeof args.enabled === 'boolean' ? args.enabled : undefined,
+            },
+            controllerHome,
+          );
+          const requestedMode = typeof args.checkout_policy === 'string' ? args.checkout_policy.trim() : '';
+          let sourcePolicy;
+          if (requestedMode) {
+            if (!['canonical', 'adaptive', 'isolated'].includes(requestedMode)) {
+              throw new Error('SOURCE_POLICY_MODE_INVALID:' + requestedMode);
+            }
+            const checkoutId = typeof args.checkout_id === 'string' ? args.checkout_id.trim() : '';
+            if (!checkoutId) throw new Error('SOURCE_POLICY_CHECKOUT_ID_REQUIRED');
+            sourcePolicy = writeRepositorySourcePolicy({
               controllerHome,
-            ),
+              repository,
+              checkoutId,
+              mode: requestedMode as RepositoryCheckoutPolicyMode,
+              developmentBranch: typeof args.development_branch === 'string' ? args.development_branch : undefined,
+              expectedRevision:
+                typeof args.expected_policy_revision === 'number' ? args.expected_policy_revision : undefined,
+            });
+          }
+          return result({
+            repository,
+            sourcePolicy: sourcePolicy ?? repositorySourcePolicySummary(controllerHome, repository),
           });
         }
         if (op === 'disable') {
@@ -912,7 +997,7 @@ export async function callRepositoryTool(
           throw new Error('COMMAND_SCOPE_INVALID: shell_command requires scope=host');
         if (args.command === undefined) throw new Error('COMMAND_REQUIRED: repository commands require command');
         if (args.dry_run === true) {
-          const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue);
+          const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue, caller?.sessionId);
           const { commandTarget } = target;
           const { execution } = await previewRepositoryCommandExecutionAsync(
             commandTarget,
@@ -942,7 +1027,7 @@ export async function callRepositoryTool(
             ...(target.workspace ? { workspace: target.workspace } : {}),
           });
         }
-        const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue);
+        const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue, caller?.sessionId);
         const { repository, commandTarget, executionIdentity } = target;
         // Repository targets keep their established identity fields. An arbitrary
         // workspace target reports a workspace scope id and never a repository id.
