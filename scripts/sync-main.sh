@@ -402,6 +402,20 @@ fetch_remote_main() {
   else
     echo "[sync-main] no local Git HTTP proxy detected; using bounded direct transport" >&2
   fi
+
+  # A no-change sync should not wait for a full HTTP/2 fetch that may stall.
+  # The remote SHA readback is enough when it matches the existing tracking ref;
+  # changed refs still take the normal fetch path below.
+  tracking_sha="$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null || true)"
+  if remote_sha="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
+    -c http.version=HTTP/1.1 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=8 \
+    ls-remote "$REMOTE" "refs/heads/$BRANCH" 2>/dev/null | awk 'NR == 1 { print $1 }')"; then
+    if [[ -n "$remote_sha" && "$remote_sha" == "$tracking_sha" ]]; then
+      echo "[sync-main] remote SHA matches origin/main; skipping full fetch" >&2
+      return 0
+    fi
+  fi
+
   echo "[sync-main] fetching $REMOTE/$BRANCH over HTTP/2 (20s bound)" >&2
   if output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 20 "$proxy" \
     -c http.version=HTTP/2 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=15 \
@@ -515,11 +529,27 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-echo "[sync-main] fetching $REMOTE/$BRANCH"
+echo "[sync-main] checking $REMOTE/$BRANCH"
 fetch_remote_main
 reconcile_divergence
 read -r ahead behind < <(sync_refs)
 cleanup_validation_refs
+
+# No local commits need publication, so the initial remote readback and
+# fast-forward are the complete synchronization proof. Avoid repeating remote
+# fetches in the validation/publication loop on this common no-op path.
+if [[ "$COMMIT" -eq 0 && "$ahead" -eq 0 ]]; then
+  LOCAL_SHA="$(git rev-parse "$BRANCH")"
+  REMOTE_SHA="$(git rev-parse "$REMOTE/$BRANCH")"
+  [[ "$LOCAL_SHA" == "$REMOTE_SHA" ]] || fail "main synchronization did not converge: local=$LOCAL_SHA remote=$REMOTE_SHA"
+  rm -f "$LEGACY_STATUS_PENDING_PATH"
+  echo "[sync-main] main synchronized at $LOCAL_SHA"
+  if [[ -n "$(git status --porcelain=v1 --untracked-files=all)" ]]; then
+    echo "[sync-main] unrelated or unselected working-tree changes remain; they were not staged or committed:"
+    git status --short
+  fi
+  exit 0
+fi
 
 # Validate the complete candidate against the remote branch, not only HEAD.
 # If the remote moves during validation, reconcile and validate the new linear

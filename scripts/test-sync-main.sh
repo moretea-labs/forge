@@ -178,6 +178,18 @@ env PATH="$TMP/git-wrapper:$PATH" FORGE_TEST_HTTP2_PUSH_FAILURE=1 \
 [[ "$(git rev-parse HEAD)" == "$(git --git-dir="$BARE" rev-parse main)" ]] ||
   fail "HTTP/1.1 fallback did not publish the exact validated candidate"
 
+# A no-op sync should use the small remote-SHA readback and skip the slow full
+# fetch path when origin/main already matches the local tracking ref.
+rm -f "$TMP/http2-noop-fetch-marker"
+env PATH="$TMP/git-wrapper:$PATH" FORGE_TEST_HTTP2_FETCH_FAILURE=1 \
+  FORGE_TEST_HTTP2_FETCH_MARKER="$TMP/http2-noop-fetch-marker" \
+  FORGE_TEST_REAL_GIT="$(command -v git)" \
+  bash scripts/sync-main.sh >/dev/null
+[[ ! -f "$TMP/http2-noop-fetch-marker" ]] ||
+  fail "no-op sync attempted a full fetch despite matching remote SHA"
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] ||
+  fail "no-op sync did not preserve local/remote main equality"
+
 # The exact candidate must receive a real GitHub Actions workflow_dispatch
 # check on its temporary tag before the protected main ref can move.
 grep -Fq '  workflow_dispatch:' "$ROOT/.github/workflows/ci.yml" ||
