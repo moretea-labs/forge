@@ -251,14 +251,19 @@ export function repositorySourceGroups(controllerHome: string): Array<Record<str
   }
   return [...groups.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([sourceId, repositories]) => ({
-      sourceId,
-      installationCount: repositories.length,
-      policy: repositorySourcePolicySummary(controllerHome, repositories[0]!),
-      installations: repositories.map((repository) => ({
-        repoId: repository.repoId,
-        checkoutId: repository.activeCheckoutId,
-        canonicalRoot: repository.canonicalRoot,
-      })),
-    }));
+    .map(([sourceId, repositories]) => {
+      const representative = repositories[0]!;
+      return {
+        sourceId,
+        displayName: representative.displayName,
+        installationCount: repositories.length,
+        policy: repositorySourcePolicySummary(controllerHome, representative),
+        installations: repositories.map((repository) => ({
+          repoId: repository.repoId,
+          checkoutId: repository.activeCheckoutId,
+          ...(repository.displayName !== representative.displayName ? { displayName: repository.displayName } : {}),
+          canonicalRoot: repository.canonicalRoot,
+        })),
+      };
+    });
 }

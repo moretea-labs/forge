@@ -572,13 +572,18 @@ export async function callRepositoryTool(
             confirmAuthorization: args.confirm_authorization === true,
           }),
         });
-      case 'repository_list':
+      case 'repository_list': {
+        const repositories = listRepositories(controllerHome, { includeRemoved: args.include_removed === true });
+        const sources = repositorySourceGroups(controllerHome);
         return result({
-          sources: repositorySourceGroups(controllerHome),
-          repositories: listRepositories(controllerHome, { includeRemoved: args.include_removed === true }).map(
-            repositorySummary,
-          ),
+          sources,
+          sourceCount: sources.length,
+          repositoryCount: repositories.length,
+          repositoriesOmitted: true,
+          next:
+            'Repository list is source-first. Select an installation repoId from sources[].installations and call repository_get only when physical checkout detail is needed.',
         });
+      }
       case 'repository_manage':
       case 'repository_get':
       case 'repository_validate':

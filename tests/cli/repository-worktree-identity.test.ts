@@ -115,7 +115,13 @@ test('independent clones sharing the same remote remain separate Repositories', 
 
     expect(repositoryB.repoId).not.toBe(repositoryA.repoId);
     expect(repositoryB.sourceId).toBe(repositoryA.sourceId);
-    expect(repositorySourceGroups(controllerHome)).toHaveLength(1);
+    const groupedSources = repositorySourceGroups(controllerHome);
+    expect(groupedSources).toHaveLength(1);
+    expect(groupedSources[0]).toMatchObject({
+      sourceId: repositoryA.sourceId,
+      displayName: repositoryA.displayName,
+      installationCount: 2,
+    });
     ensureForgeInstanceIdentity({ controllerHome });
     writeRepositorySourcePolicy({
       controllerHome,
