@@ -346,9 +346,12 @@ env FORGE_GH_BIN="$TMP/fake-gh" \
   FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-reuse-poll-count" \
   FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-reuse-conclusions" \
   FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-reuse-app-ids" \
-  bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
+  FORGE_TEST_LOCAL_GATE_MARKER="$TMP/github-actions-reuse-local-gate" \
+  bash scripts/sync-main.sh --check-command 'printf "unexpected local gate\n" >"$FORGE_TEST_LOCAL_GATE_MARKER"; exit 97' >/dev/null
 [[ "$(git --git-dir="$BARE" rev-parse main)" == "$GATE_REUSE_SHA" ]] ||
   fail "previous successful exact-candidate check was not reused to publish main"
+[[ ! -f "$TMP/github-actions-reuse-local-gate" ]] ||
+  fail "sync-main reran the local committed Gate despite an exact successful required-app Main gate"
 if grep -Fq 'api --method POST' "$TMP/github-actions-reuse-marker"; then
   fail "sync-main dispatched a duplicate workflow despite an existing successful check"
 fi

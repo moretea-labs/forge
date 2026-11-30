@@ -191,6 +191,34 @@ confirm_main_gate_check() {
   MAIN_GATE_VALIDATED_SHA="$sha"
 }
 
+reuse_successful_main_gate_workflow() {
+  local sha="$1" repository check_name app_id workflow_file gh_bin validation_tag existing_runs existing_run_json
+  local existing_run_status existing_run_conclusion
+
+  repository="$(github_repository)"
+  [[ -n "$repository" ]] || return 1
+  check_name="$(github_main_gate_check_name)"
+  app_id="$(github_main_gate_app_id)"
+  workflow_file="$(github_workflow_file)"
+  gh_bin="$(github_cli)"
+  [[ -n "$gh_bin" && -x "$gh_bin" ]] || return 1
+  validation_tag="forge-validation/$sha"
+
+  if ! existing_runs="$("$gh_bin" api "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>/dev/null)"; then
+    return 1
+  fi
+  existing_run_json="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const run=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch").sort((a,b)=>Number(b.run_number)-Number(a.run_number))[0];if(run)process.stdout.write(JSON.stringify(run))}catch{process.exit(1)}})' "$sha" "$validation_tag" <<<"$existing_runs")"
+  [[ -n "$existing_run_json" ]] || return 1
+  existing_run_status="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
+  [[ "$existing_run_status" == completed ]] || return 1
+  existing_run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
+  [[ "$existing_run_conclusion" == success ]] || return 1
+
+  confirm_main_gate_check "$sha" "$existing_run_json" "$repository" "$gh_bin" "$check_name" "$app_id"
+  echo "[sync-main] reusing successful GitHub Actions check '$check_name' for exact candidate $sha"
+  return 0
+}
+
 run_required_main_gate_workflow() {
   local sha="$1" repository check_name app_id workflow_file gh_bin timeout_seconds poll_seconds
   local validation_tag existing_runs previous_run_number dispatch_output runs_response run_json existing_run_json
@@ -221,6 +249,9 @@ run_required_main_gate_workflow() {
 
   validation_tag="forge-validation/$sha"
   ensure_validation_ref "$sha"
+  if reuse_successful_main_gate_workflow "$sha"; then
+    return 0
+  fi
 
   if ! existing_runs="$("$gh_bin" api "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>&1)"; then
     fail "could not inspect previous GitHub Actions Main gate runs for $sha: $existing_runs"
@@ -599,6 +630,9 @@ MAIN_GATE_VALIDATED_SHA=""
 while true; do
   read -r ahead behind < <(sync_refs)
   VALIDATED_HEAD="$(git rev-parse HEAD)"
+  if [[ "$MAIN_GATE_VALIDATED_SHA" != "$VALIDATED_HEAD" ]]; then
+    MAIN_GATE_VALIDATED_SHA=""
+  fi
 
   if [[ "$COMMIT" -eq 1 && "$COMMITTED" -eq 0 ]]; then
     echo "[sync-main] running validation: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
@@ -613,13 +647,17 @@ while true; do
     COMMITTED=1
     VALIDATED_HEAD="$(git rev-parse HEAD)"
   elif [[ "$ahead" -gt 0 ]]; then
-    echo "[sync-main] validating already-committed changes before publication: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
-    TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=committed FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" bash -lc "$CHECK_COMMAND"
-    [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed during validation; keep successor commits and retry"
+    if reuse_successful_main_gate_workflow "$VALIDATED_HEAD"; then
+      echo "[sync-main] exact required-app Main gate already passed; skipping duplicate local committed Gate for $VALIDATED_HEAD"
+    else
+      echo "[sync-main] validating already-committed changes before publication: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
+      TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=committed FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" bash -lc "$CHECK_COMMAND"
+      [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed during validation; keep successor commits and retry"
+    fi
   fi
 
   read -r ahead behind < <(sync_refs)
-  if [[ "$ahead" -gt 0 ]]; then
+  if [[ "$ahead" -gt 0 && "$MAIN_GATE_VALIDATED_SHA" != "$VALIDATED_HEAD" ]]; then
     run_required_main_gate_workflow "$VALIDATED_HEAD"
     [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed during GitHub Actions Main gate; candidate is preserved for revalidation"
   fi
