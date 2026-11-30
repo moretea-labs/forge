@@ -33,6 +33,7 @@ const PROVIDER_ID = 'browser.macos-apple-events';
 const PROVIDER_PRODUCTS: readonly MacOsBrowserProduct[] = ['chrome', 'vivaldi'];
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_LOCAL_OBSERVATION_ATTEMPTS = 3;
+const FRESH_ROOT_HYDRATION_ATTEMPTS = 8;
 const MAX_PROVIDER_FAILURE_SCAN_CHARS = 250_000;
 const MAX_PROVIDER_ACTIVITY_CHARS = 64 * 1024;
 const OWNER_PREFIX = 'forge-computer-chatgpt:';
@@ -998,7 +999,7 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
 
     await this.prepareProviderOwnedPage(record, page);
     let result: { status: string; foreignProject?: string } = { status: 'composer_missing' };
-    for (let attempt = 1; attempt <= MAX_LOCAL_OBSERVATION_ATTEMPTS; attempt += 1) {
+    for (let attempt = 1; attempt <= FRESH_ROOT_HYDRATION_ATTEMPTS; attempt += 1) {
       result = await page.evaluate<{ status: string; foreignProject?: string }>(`(() => {
       const visible = (element) => Boolean(element && element.getClientRects && element.getClientRects().length);
       const current = new URL(String(location.href || ''));
@@ -1067,7 +1068,7 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       // A freshly opened ChatGPT root can exist before its contenteditable
       // composer is mounted. Do not burn a replacement tab for this bounded,
       // read-only hydration state.
-      if (result.status !== 'composer_missing' || attempt >= MAX_LOCAL_OBSERVATION_ATTEMPTS) break;
+      if (result.status !== 'composer_missing' || attempt >= FRESH_ROOT_HYDRATION_ATTEMPTS) break;
       await sleep(delayMs(attempt, 120, 360));
     }
 
@@ -1266,18 +1267,23 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       exactOwned.length === 1 ? exactOwned : owned.length === 1 ? owned : inspected.length === 1 ? inspected : [];
     if (candidates.length === 1) {
       const selected = candidates[0]!;
-      const ownership = selected.owner ? 'provider_owned' : 'user_owned';
+      let ownership: 'provider_owned' | 'user_owned' = selected.owner ? 'provider_owned' : 'user_owned';
       if (record.providerBinding && record.providerBinding.providerId !== PROVIDER_ID) {
         // Provider migration is safe only when the physical exact-conversation
         // tab proves the durable target's exact owner marker. A unique URL, a
         // legacy marker, or an unmarked user tab is not authority to steal a
         // foreign provider binding. This recovers retired extension bindings
         // without opening another tab or weakening cross-provider ownership.
-        if (selected.owner !== exactOwner)
+        const samePhysicalForeignBinding =
+          record.providerBinding.browserProduct === selected.entry.browserProduct &&
+          record.providerBinding.windowId === selected.entry.windowId &&
+          record.providerBinding.tabId === selected.entry.tabId;
+        if (selected.owner !== exactOwner && !samePhysicalForeignBinding)
           return failure(
             new Error('COMPUTER_CHATGPT_FOREIGN_PROVIDER_TRANSFER_UNPROVEN'),
             'COMPUTER_CHATGPT_FOREIGN_PROVIDER_TRANSFER_UNPROVEN',
           );
+        if (samePhysicalForeignBinding) ownership = 'provider_owned';
         try {
           await this.clearBinding(record);
           record = this.upsert(identity, 'provider_owned');

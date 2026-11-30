@@ -142,7 +142,7 @@ test('fresh Supervisor bootstrap waits for composer hydration without minting a 
         const source = String(expression);
         if (source.includes('foreign_supervisor_draft_cleared')) {
           sanitizeReads += 1;
-          return { status: sanitizeReads === 1 ? 'composer_missing' : 'empty' } as T;
+          return { status: sanitizeReads <= 5 ? 'composer_missing' : 'empty' } as T;
         }
         return await page.evaluate<T>(expression);
       },
@@ -153,7 +153,7 @@ test('fresh Supervisor bootstrap waits for composer hydration without minting a 
     const opened = await port.openBootstrap('https://chatgpt.com/', bootstrapKey);
     expect(opened.state).toBe('ready');
     expect(createCalls).toBe(1);
-    expect(sanitizeReads).toBe(2);
+    expect(sanitizeReads).toBe(6);
   } finally {
     await port.close();
     rmSync(controllerHome, { recursive: true, force: true });
@@ -842,6 +842,79 @@ test('ensureExact transfers a retired extension binding only after exact owner-m
       windowId: 'live-window',
       tabId: 'live-tab',
       ownerToken: exactOwner,
+    });
+  } finally {
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
+test('ensureExact transfers a foreign extension binding only when native reattaches the same physical exact tab', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-native-extension-same-tab-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const conversationId = 'abbbbbbb-2222-3333-4444-555555555555';
+  const canonicalUrl = `https://chatgpt.com/c/${conversationId}`;
+  const identity = { namespace: 'chatgpt.conversation' as const, conversationId, canonicalUrl };
+  const stableIdentity = {
+    surfaceType: 'browser-tab' as const,
+    ownership: 'provider_owned' as const,
+    resource: { namespace: 'chatgpt.conversation', key: conversationId },
+  };
+  try {
+    authority.upsertSurface(controllerHome, {
+      stableIdentity,
+      visibility: 'controller',
+      reactivate: true,
+      providerBinding: {
+        providerId: 'browser.chrome-extension',
+        providerSessionId: 'retired-extension-profile',
+        browserProduct: 'chrome',
+        windowId: 'shared-window',
+        tabId: 'shared-tab',
+        observedAt: new Date().toISOString(),
+      },
+    });
+    const page: TestPage = {
+      evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+        const source = String(expression);
+        if (source.includes('String(window.name || "")')) return '' as T;
+        if (source.includes('window.name =')) return 'owner-marked' as T;
+        return {
+          url: canonicalUrl,
+          title: 'Same physical exact conversation',
+          latestUserText: '',
+          latestAssistantResponse: '',
+          providerActivityText: '',
+          composerText: '',
+          isGenerating: false,
+        } as T;
+      },
+      foregroundState: async () => ({ frontmost: true, active: true }),
+      bringToFront: async () => undefined,
+      tabRef: () => ({ browserProduct: 'chrome', windowId: 'shared-window', tabId: 'shared-tab' }),
+    };
+    const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+    const testable = port as unknown as TestablePort;
+    testable.listTabs = async () => ({
+      entries: [{
+        browserProduct: 'chrome',
+        windowId: 'shared-window',
+        tabId: 'shared-tab',
+        url: canonicalUrl,
+        title: 'Same physical exact conversation',
+        active: true,
+        frontmost: true,
+      }],
+      unavailableProviders: [],
+    });
+    testable.reattach = async () => page;
+
+    const result = await port.ensureExact(identity, { createIfMissing: false });
+    expect(result.state).toBe('ready');
+    expect(authority.findSurfaceByStableIdentity(controllerHome, stableIdentity)?.providerBinding).toMatchObject({
+      providerId: 'browser.macos-apple-events',
+      browserProduct: 'chrome',
+      windowId: 'shared-window',
+      tabId: 'shared-tab',
     });
   } finally {
     rmSync(controllerHome, { recursive: true, force: true });
