@@ -73,6 +73,7 @@ const COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION = 'chatgpt_target_observe';
 const COMPUTER_CHATGPT_TARGET_REFRESH_ACTION = 'chatgpt_target_refresh';
 const COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION = 'chatgpt_target_promote';
 const COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION = 'chatgpt_target_find_marker';
+const COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION = 'chatgpt_target_cleanup';
 const COMPUTER_CHATGPT_TARGET_PREPARE_ACTION = 'chatgpt_target_prepare';
 const COMPUTER_CHATGPT_TARGET_DISPATCH_ACTION = 'chatgpt_target_dispatch';
 const COMPUTER_CHATGPT_TARGET_ACTION_IDS = new Set([
@@ -82,6 +83,7 @@ const COMPUTER_CHATGPT_TARGET_ACTION_IDS = new Set([
   COMPUTER_CHATGPT_TARGET_REFRESH_ACTION,
   COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION,
   COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION,
+  COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION,
   COMPUTER_CHATGPT_TARGET_PREPARE_ACTION,
   COMPUTER_CHATGPT_TARGET_DISPATCH_ACTION,
 ]);
@@ -453,6 +455,38 @@ function computerChatgptTargetActions(): AssistantPluginActionDescriptor[] {
       },
     },
     {
+      actionId: COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION,
+      title: 'Clean up inactive ChatGPT targets',
+      description:
+        'Close only Forge Computer-owned ChatGPT tabs whose stable resource keys are not in the supplied active set. User-owned tabs and active targets are preserved.',
+      readOnly: false,
+      risk: 'workspace_write',
+      confirmation: 'none',
+      defaultTimeoutMs: 30_000,
+      cancellable: true,
+      idempotent: true,
+      foregroundEffect: 'possible',
+      scopes: ['browser.read', 'browser.profile'],
+      resourceClaims: [
+        { resource: 'provider-state', mode: 'write' },
+        { resource: 'remote', mode: 'write' },
+      ],
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          active_resource_keys: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 128,
+            uniqueItems: true,
+            items: { type: 'string', minLength: 1, maxLength: 512 },
+          },
+        },
+        required: ['active_resource_keys'],
+        additionalProperties: false,
+      },
+    },
+    {
       actionId: COMPUTER_CHATGPT_TARGET_PREPARE_ACTION,
       title: 'Prepare exact ChatGPT target',
       description: 'Replace the composer draft for one exact Computer-owned ChatGPT target without clicking Send.',
@@ -609,6 +643,24 @@ function computerChatgptMarker(args: Record<string, unknown>): string {
   return marker;
 }
 
+function computerChatgptActiveResourceKeys(args: Record<string, unknown>): string[] {
+  const raw = args.active_resource_keys;
+  if (!Array.isArray(raw) || raw.length > 128)
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      'active_resource_keys must be an array of at most 128 stable resource keys.',
+      { retryable: false },
+    );
+  const keys = raw.map((value) => (typeof value === 'string' ? value.trim() : ''));
+  if (keys.some((value) => !value || value.length > 512) || new Set(keys).size !== keys.length)
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      'active_resource_keys must contain unique non-empty strings up to 512 characters.',
+      { retryable: false },
+    );
+  return keys;
+}
+
 function computerChatgptMode(args: Record<string, unknown>): 'send' | 'resume' | 'recover' {
   const mode = args.mode;
   return mode === 'resume' || mode === 'recover' ? mode : 'send';
@@ -638,6 +690,13 @@ async function executeComputerChatgptTargetAction(
         : { providerInventoryReady: inventory.providerInventoryReady }),
       unavailableProviders: inventory.unavailableProviders,
     };
+  }
+  if (input.actionId === COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION) {
+    return await runtimeComputerChatgptAction(
+      input.controllerHome,
+      { kind: 'cleanup', activeResourceKeys: computerChatgptActiveResourceKeys(input.args) },
+      input.timeoutMs,
+    );
   }
   if (input.actionId === COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION) {
     return await runtimeComputerChatgptAction(
@@ -713,7 +772,8 @@ function resolveComputerChatgptAuthorizationContext(
   if (
     input.actionId === COMPUTER_CHATGPT_TARGET_INVENTORY_ACTION ||
     input.actionId === COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION ||
-    input.actionId === COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION
+    input.actionId === COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION ||
+    input.actionId === COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION
   )
     return undefined;
   if (input.actionId === COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION) {

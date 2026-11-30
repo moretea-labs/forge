@@ -3405,6 +3405,15 @@ test('Computer reuses exact-target actions for ChatGPT Project bootstrap and kee
   expect(action('chatgpt_target_promote').argumentsSchema).toMatchObject({
     required: ['canonical_url', 'bootstrap_key'],
   });
+  expect(action('chatgpt_target_cleanup')).toMatchObject({
+    readOnly: false,
+    risk: 'workspace_write',
+    confirmation: 'none',
+    idempotent: true,
+  });
+  expect(action('chatgpt_target_cleanup').argumentsSchema).toMatchObject({
+    required: ['active_resource_keys'],
+  });
   for (const id of ['chatgpt_target_prepare', 'chatgpt_target_dispatch']) {
     expect(action(id).argumentsSchema).toMatchObject({ required: ['prompt'] });
     expect(action(id).argumentsSchema.oneOf).toHaveLength(2);
