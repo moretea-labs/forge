@@ -160,7 +160,10 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // domain-owned tool fields override shared defaults so published constraints stay exact.
 // 2026-11-30 #300: routine read tools also omit cognition settlement; terminal process_wait/result_read
 // keep it so a meaningful terminal outcome can settle learning without another MCP round trip.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '28ab7b298e204151';
+// 2026-11-30 #729: repository_manage gains stable source checkout-policy configuration and
+// execute_command gains one explicit isolation hint. Existing preferred tool names remain unchanged;
+// refresh the exact schema fence so stale Connector snapshots cannot retain pinned=current semantics.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '766338e593f15a14';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
