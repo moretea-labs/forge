@@ -29,6 +29,17 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
       'Plan and apply bounded repository edits through the shared mutation planner. Every source edit uses operation-specific atomic CAS without an editing session; validation runs independently through Process run_check.',
   },
   {
+    capabilityId: 'repository.parallel_read',
+    domain: 'repository',
+    group: 'repository-core',
+    operationClass: 'read',
+    risk: 'readonly',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Fan out multiple already-known independent repository reads, searches, Git status/diff observations, or bounded short read commands behind one MCP round trip.',
+  },
+  {
     capabilityId: 'controller.handoff_inbox',
     domain: 'controller',
     group: 'controller',
@@ -665,6 +676,42 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
               ...scopeProperties,
               workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
               expected_revision: { type: 'number', minimum: 1 },
+            },
+          },
+        },
+      },
+    };
+  }
+  if (capabilityId === 'repository.parallel_read') {
+    const laneSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'input'],
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 128 },
+        kind: {
+          type: 'string',
+          enum: ['search', 'read_file', 'git_status', 'git_diff', 'run_short_command'],
+        },
+        input: { type: 'object', additionalProperties: true },
+      },
+    };
+    return {
+      capabilityId,
+      executeWith: 'capability_execute',
+      actions: {
+        lanes_execute: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['read_lanes'],
+            properties: {
+              read_lanes: { type: 'array', minItems: 2, maxItems: 32, items: laneSchema },
+              fail_fast: { type: 'boolean' },
+              max_concurrency: { type: 'number', minimum: 1, maximum: 16 },
+              include_latency_breakdown: { type: 'boolean' },
             },
           },
         },

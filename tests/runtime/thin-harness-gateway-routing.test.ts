@@ -1991,6 +1991,38 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
     expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 11;\n');
   });
 
+  test('repository.parallel_read executes independent lanes through one read-only capability call', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+    const jobsBefore = listExecutionJobs(fx.controllerHome, fx.repository.repoId).length;
+
+    const response = await callCoreCapabilityAdapter(fx.ctx, 'capability_execute', {
+      repo_id: fx.repository.repoId,
+      checkout_id: fx.repository.activeCheckoutId,
+      capability_id: 'repository.parallel_read',
+      action: 'lanes_execute',
+      arguments: {
+        read_lanes: [
+          { id: 'status', kind: 'git_status', input: {} },
+          { id: 'readme', kind: 'read_file', input: { path: 'README.md' } },
+          { id: 'search', kind: 'search', input: { query: 'gateway' } },
+        ],
+        max_concurrency: 3,
+        include_latency_breakdown: true,
+      },
+    });
+
+    expect(response?.isError).not.toBe(true);
+    const payload = response?.structuredContent as Record<string, unknown>;
+    expect(payload.ok).toBe(true);
+    const readLanes = Array.isArray(payload.readLanes) ? (payload.readLanes as Array<Record<string, unknown>>) : [];
+    expect(readLanes).toHaveLength(3);
+    expect(readLanes.every((lane) => lane.ok === true)).toBe(true);
+    expect(readLanes.map((lane) => lane.id)).toEqual(['status', 'readme', 'search']);
+    expect('receipt' in payload).toBe(false);
+    expect(listExecutionJobs(fx.controllerHome, fx.repository.repoId).length).toBe(jobsBefore);
+  });
+
   test('workbench read-only batch returns results without a durable receipt', async () => {
     const fx = fixture();
     roots.push(fx.root);

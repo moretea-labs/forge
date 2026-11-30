@@ -232,7 +232,47 @@ describe('handoff and facade contracts', () => {
     expect(guidance).not.toContain('Use rh_project');
     expect(guidance).not.toContain('rh_project(plan_list)');
     expect(guidance).toContain('three or more independent repository reads/searches/status/diff operations');
-    expect(guidance).toContain('repository_workbench lanes_execute');
+    expect(guidance).toContain('capability_execute(repository.parallel_read, lanes_execute)');
+    const parallelRead = listCapabilityDescriptors().find((entry) => entry.capabilityId === 'repository.parallel_read');
+    expect(parallelRead).toMatchObject({
+      domain: 'repository',
+      group: 'repository-core',
+      operationClass: 'read',
+      risk: 'readonly',
+      exposedVia: 'capability_execute',
+      schemaExposure: 'stable_static',
+    });
+    const parallelReadSchema = getCoreCapabilityExecutionSchema('repository.parallel_read') as
+      | {
+          executeWith?: string;
+          actions?: Record<
+            string,
+            {
+              readOnly?: boolean;
+              risk?: string;
+              argumentsSchema?: {
+                required?: string[];
+                properties?: Record<
+                  string,
+                  { minItems?: number; maxItems?: number; minimum?: number; maximum?: number }
+                >;
+              };
+            }
+          >;
+        }
+      | undefined;
+    expect(parallelReadSchema?.executeWith).toBe('capability_execute');
+    expect(Object.keys(parallelReadSchema?.actions ?? {})).toEqual(['lanes_execute']);
+    expect(parallelReadSchema?.actions?.lanes_execute).toMatchObject({ readOnly: true, risk: 'readonly' });
+    expect(parallelReadSchema?.actions?.lanes_execute?.argumentsSchema?.required).toEqual(['read_lanes']);
+    expect(parallelReadSchema?.actions?.lanes_execute?.argumentsSchema?.properties?.read_lanes).toMatchObject({
+      minItems: 2,
+      maxItems: 32,
+    });
+    expect(parallelReadSchema?.actions?.lanes_execute?.argumentsSchema?.properties?.max_concurrency).toMatchObject({
+      minimum: 1,
+      maximum: 16,
+    });
     const workbench = repositoryToolDefinitions.find((tool) => tool.name === 'repository_workbench');
     expect(workbench?.description).toContain('three or more independent');
     const workbenchProperties = workbench?.inputSchema.properties as

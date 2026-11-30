@@ -340,6 +340,48 @@ export async function callCoreCapabilityAdapter(
         true,
       );
     }
+    if (capabilityId === 'repository.parallel_read') {
+      if (action !== 'lanes_execute') {
+        return result(
+          {
+            error: {
+              code: 'CORE_CAPABILITY_ACTION_UNSUPPORTED',
+              message: 'Unsupported repository.parallel_read action: ' + (action || '<empty>'),
+            },
+          },
+          true,
+        );
+      }
+      const forwarded = await callRepositoryTool(
+        ctx.controllerHome,
+        'repository_workbench',
+        {
+          operation: 'lanes_execute',
+          payload: input,
+          ...(typeof args.repo_id === 'string' && args.repo_id.trim() ? { repo_id: args.repo_id.trim() } : {}),
+          ...(typeof args.checkout_id === 'string' && args.checkout_id.trim()
+            ? { checkout_id: args.checkout_id.trim() }
+            : {}),
+        },
+        {
+          sessionId: ctx.sessionId,
+          principalId: ctx.principalId,
+          controllerInstanceId: ctx.controllerInstanceId,
+        },
+      );
+      return (
+        forwarded ??
+        result(
+          {
+            error: {
+              code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+              message: 'Repository parallel-read capability route is unavailable.',
+            },
+          },
+          true,
+        )
+      );
+    }
     if (capabilityId === 'repository.direct_edit') {
       const toolName =
         action === 'plan'
