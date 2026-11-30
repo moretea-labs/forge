@@ -220,12 +220,15 @@ reuse_successful_main_gate_workflow() {
 }
 
 run_required_main_gate_workflow() {
-  local sha="$1" repository check_name app_id workflow_file gh_bin timeout_seconds poll_seconds
+  local sha="$1" mode="${2:-dispatch_if_needed}" repository check_name app_id workflow_file gh_bin timeout_seconds poll_seconds
   local validation_tag existing_runs previous_run_number dispatch_output runs_response run_json existing_run_json
   local existing_run_status existing_run_number attach_existing_run run_status check_suite_id now deadline
 
   repository="$(github_repository)"
   if [[ -z "$repository" ]]; then
+    if [[ "$mode" == attach_only ]]; then
+      return 1
+    fi
     MAIN_GATE_VALIDATED_SHA="$sha"
     return 0
   fi
@@ -248,7 +251,9 @@ run_required_main_gate_workflow() {
   fi
 
   validation_tag="forge-validation/$sha"
-  ensure_validation_ref "$sha"
+  if [[ "$mode" != attach_only ]]; then
+    ensure_validation_ref "$sha"
+  fi
   if reuse_successful_main_gate_workflow "$sha"; then
     return 0
   fi
@@ -280,6 +285,9 @@ run_required_main_gate_workflow() {
   fi
 
   if [[ "$attach_existing_run" -eq 0 ]]; then
+    if [[ "$mode" == attach_only ]]; then
+      return 1
+    fi
     echo "[sync-main] dispatching GitHub Actions $workflow_file for exact candidate $sha ($validation_tag)"
     if ! dispatch_output="$("$gh_bin" api --method POST "repos/$repository/actions/workflows/$workflow_file/dispatches" -f "ref=$validation_tag" 2>&1)"; then
       fail "could not dispatch GitHub Actions $workflow_file for $validation_tag: $dispatch_output; ensure workflow_dispatch exists on the default branch"
@@ -298,6 +306,11 @@ run_required_main_gate_workflow() {
     if [[ -n "$run_json" ]]; then
       run_status="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status||""))}catch{process.exit(1)}})' <<<"$run_json")"
       if [[ "$run_status" == completed ]]; then
+        run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$run_json")"
+        if [[ "$mode" == attach_only && "$run_conclusion" != success ]]; then
+          echo "[sync-main] existing exact Main gate completed with conclusion=$run_conclusion; local committed Gate will revalidate $sha"
+          return 1
+        fi
         confirm_main_gate_check "$sha" "$run_json" "$repository" "$gh_bin" "$check_name" "$app_id"
         echo "[sync-main] GitHub Actions check '$check_name' (app=$app_id) confirmed for exact candidate $sha"
         return 0
@@ -647,8 +660,8 @@ while true; do
     COMMITTED=1
     VALIDATED_HEAD="$(git rev-parse HEAD)"
   elif [[ "$ahead" -gt 0 ]]; then
-    if reuse_successful_main_gate_workflow "$VALIDATED_HEAD"; then
-      echo "[sync-main] exact required-app Main gate already passed; skipping duplicate local committed Gate for $VALIDATED_HEAD"
+    if run_required_main_gate_workflow "$VALIDATED_HEAD" attach_only; then
+      echo "[sync-main] exact required-app Main gate already exists; skipping duplicate local committed Gate for $VALIDATED_HEAD"
     else
       echo "[sync-main] validating already-committed changes before publication: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
       TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=committed FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" bash -lc "$CHECK_COMMAND"

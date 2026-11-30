@@ -241,7 +241,8 @@ case "$endpoint" in
     printf '%s\n' "$poll_count" >"$FORGE_TEST_GH_POLL_COUNT_FILE"
     run_status=completed
     run_conclusion="$(tail -n 1 "$FORGE_TEST_GH_CONCLUSION_FILE")"
-    if [[ "$FORGE_TEST_GH_PENDING_FIRST" == 1 && "$poll_count" -eq 1 ]]; then
+    pending_polls="${FORGE_TEST_GH_PENDING_POLLS:-${FORGE_TEST_GH_PENDING_FIRST:-0}}"
+    if [[ "$poll_count" -le "$pending_polls" ]]; then
       run_status=in_progress
       run_conclusion=""
     fi
@@ -357,6 +358,38 @@ if grep -Fq 'api --method POST' "$TMP/github-actions-reuse-marker"; then
 fi
 if [[ -f "$TMP/github-actions-reuse-dispatches" ]]; then
   fail "sync-main emitted a duplicate workflow dispatch for an already validated candidate"
+fi
+
+# An already-running exact candidate check is attached and awaited before any
+# duplicate local committed Gate can start.
+printf 'gate pending reuse candidate
+' >gate-pending-reuse.txt
+git add gate-pending-reuse.txt
+git commit -m 'test: attach pending exact main gate' >/dev/null
+GATE_PENDING_SHA="$(git rev-parse HEAD)"
+GATE_PENDING_TAG="forge-validation/$GATE_PENDING_SHA"
+GATE_PENDING_REMOTE_BASE="$(git --git-dir="$BARE" rev-parse main)"
+git push origin "$GATE_PENDING_SHA:refs/tags/$GATE_PENDING_TAG" >/dev/null
+printf '1
+' >"$TMP/github-actions-pending-reuse-run-count"
+printf '0
+' >"$TMP/github-actions-pending-reuse-poll-count"
+printf 'success
+' >"$TMP/github-actions-pending-reuse-conclusions"
+printf '15368
+' >"$TMP/github-actions-pending-reuse-app-ids"
+rm -f "$TMP/github-actions-pending-reuse-marker" "$TMP/github-actions-pending-reuse-dispatches" "$TMP/github-actions-pending-reuse-local-gate"
+# shellcheck disable=SC2016
+env FORGE_GH_BIN="$TMP/fake-gh" FORGE_GITHUB_REPOSITORY=moretea-labs/forge FORGE_MAIN_GATE_CHECK_NAME='Main gate' FORGE_MAIN_GATE_APP_ID=15368 FORGE_MAIN_GATE_TIMEOUT_SECONDS=5 FORGE_MAIN_GATE_POLL_SECONDS=0 FORGE_TEST_BARE_GIT_DIR="$BARE" FORGE_TEST_GH_CANDIDATE_SHA="$GATE_PENDING_SHA" FORGE_TEST_GH_CANDIDATE_TAG="$GATE_PENDING_TAG" FORGE_TEST_REMOTE_MAIN_BEFORE_GATE="$GATE_PENDING_REMOTE_BASE" FORGE_TEST_GH_CONCLUSION=success FORGE_TEST_GH_APP_ID=15368 FORGE_TEST_GH_PENDING_FIRST=0 FORGE_TEST_GH_PENDING_POLLS=2 FORGE_TEST_GH_MARKER="$TMP/github-actions-pending-reuse-marker" FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-pending-reuse-dispatches" FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-pending-reuse-run-count" FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-pending-reuse-poll-count" FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-pending-reuse-conclusions" FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-pending-reuse-app-ids" FORGE_TEST_LOCAL_GATE_MARKER="$TMP/github-actions-pending-reuse-local-gate" bash scripts/sync-main.sh --check-command 'printf "unexpected local gate
+" >"$FORGE_TEST_LOCAL_GATE_MARKER"; exit 97' >/dev/null
+[[ "$(git --git-dir="$BARE" rev-parse main)" == "$GATE_PENDING_SHA" ]] ||
+  fail "in-progress exact-candidate check was not reused to publish main"
+[[ ! -f "$TMP/github-actions-pending-reuse-local-gate" ]] ||
+  fail "sync-main reran the local committed Gate while an exact Main gate was already in progress"
+[[ "$(cat "$TMP/github-actions-pending-reuse-poll-count")" -ge 3 ]] ||
+  fail "sync-main did not attach to and await the in-progress exact Main gate"
+if [[ -f "$TMP/github-actions-pending-reuse-dispatches" ]]; then
+  fail "sync-main dispatched a duplicate workflow while an exact Main gate was already in progress"
 fi
 
 # A failed GitHub Actions run blocks main and preserves its exact validation tag.
