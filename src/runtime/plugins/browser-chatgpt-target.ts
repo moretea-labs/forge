@@ -987,8 +987,14 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
     const lane = SUPERVISOR_BOOTSTRAP_KEY.exec(identity.bootstrapKey)?.[1];
     if (!lane) return 'not_applicable';
     const createdAt = Date.parse(record.createdAt);
-    if (!Number.isFinite(createdAt) || Date.now() - createdAt > FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS)
-      return 'not_applicable';
+    const bootstrapAgeMs = Date.now() - createdAt;
+    // A long-lived Supervisor bootstrap must keep enforcing lane isolation.
+    // Only a newly created bootstrap may erase a recognizable automation draft:
+    // after the bounded inheritance window the draft can be outcome-unknown
+    // evidence, so preserve the physical tab and let the caller abandon only
+    // this mechanical binding in favor of a fresh target.
+    const allowAutomationDraftClear =
+      Number.isFinite(createdAt) && bootstrapAgeMs >= 0 && bootstrapAgeMs <= FRESH_ROOT_INHERITED_DRAFT_WINDOW_MS;
 
     await this.prepareProviderOwnedPage(record, page);
     let result: { status: string; foreignProject?: string } = { status: 'composer_missing' };
@@ -1037,6 +1043,9 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       // automation-owned and may be cleared; unrecognized/user text is never
       // mutated and instead forces a different fresh tab.
       const sameLane = markerProject === expectedLane || markerProject === expectedLane + '-wsl';
+      const allowAutomationDraftClear = ${JSON.stringify(allowAutomationDraftClear)};
+      if (!allowAutomationDraftClear)
+        return { status: 'stale_supervisor_draft_preserved', foreignProject: marker[1] };
 
       composer.focus({ preventScroll: true });
       const selection = window.getSelection();

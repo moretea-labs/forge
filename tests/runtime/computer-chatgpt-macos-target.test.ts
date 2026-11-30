@@ -188,6 +188,54 @@ test('generic ChatGPT root is a valid native bootstrap target', async () => {
   }
 });
 
+test('stale Supervisor bootstrap preserves old automation draft and moves to a fresh tab', async () => {
+  const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-stale-bootstrap-'));
+  const authority = runtimeComputerInteractionTargetAuthority();
+  const bootstrapKey = 'supervisor:avela-android:v2:fresh:1:0123456789abcdef';
+  const port = new MacOsChatgptConversationTargetPort(controllerHome, authority, 1_000);
+  const realDateNow = Date.now;
+  const realNowMs = realDateNow();
+  let createCalls = 0;
+  let staleDraftClearAttempted = false;
+  (port as unknown as TestablePort).create = async () => {
+    createCalls += 1;
+    if (createCalls > 1) return freshRootPage('clean-replacement-tab', 'empty');
+    const page = freshRootPage('stale-foreign-draft-tab', 'stale_supervisor_draft_preserved');
+    return {
+      ...page,
+      evaluate: async <T>(expression: string | ((...args: unknown[]) => unknown)) => {
+        const source = String(expression);
+        if (source.includes('foreign_supervisor_draft_cleared')) {
+          expect(source).toContain('const allowAutomationDraftClear = false');
+          expect(source).toContain('stale_supervisor_draft_preserved');
+          return { status: 'stale_supervisor_draft_preserved', foreignProject: 'shenbaobao' } as T;
+        }
+        if (source.includes("execCommand('delete'")) staleDraftClearAttempted = true;
+        return await page.evaluate<T>(expression);
+      },
+    };
+  };
+
+  try {
+    Date.now = () => realNowMs + 300_000;
+    const opened = await port.openBootstrap('https://chatgpt.com/', bootstrapKey);
+    expect(opened.state).toBe('ready');
+    expect(createCalls).toBe(2);
+    expect(staleDraftClearAttempted).toBe(false);
+    expect(
+      authority.findSurfaceByStableIdentity(controllerHome, {
+        surfaceType: 'browser-tab',
+        ownership: 'provider_owned',
+        resource: { namespace: 'chatgpt.bootstrap', key: bootstrapKey },
+      })?.providerBinding,
+    ).toMatchObject({ tabId: 'clean-replacement-tab' });
+  } finally {
+    Date.now = realDateNow;
+    await port.close();
+    rmSync(controllerHome, { recursive: true, force: true });
+  }
+});
+
 test('fresh Supervisor bootstrap abandons one unsafe inherited draft and uses one bounded replacement', async () => {
   const controllerHome = mkdtempSync(join(tmpdir(), 'forge-chatgpt-fresh-replacement-'));
   const authority = runtimeComputerInteractionTargetAuthority();
