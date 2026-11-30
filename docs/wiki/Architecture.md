@@ -39,7 +39,7 @@ One Canonical Forge Runtime
 
 ### Client and tool surface
 
-The preferred model-routing order is bounded, but it is not the MCP exposure boundary. The current transport cannot load domain schemas per conversation, so distinct typed repository, Git, Issue/Task, plugin, browser, iOS, artifact, and recovery operations remain statically registered. The five preferred facades are `rh_status`, `rh_access`, `rh_inbox`, `rh_context`, and `rh_project`, alongside `capability_execute`; the 19-tool preferred list controls routing order only. Retire duplicate aliases at their source definitions rather than hiding them through ordering or a compatibility profile.
+The public controller `tools/list` is a bounded 19-tool surface. Atomic repository, Git, plugin, browser, iOS, artifact, recovery, credential, Autopilot, and maintenance handlers may remain registered internally, but model-facing access goes through the stable direct tools, `capability_execute`, `plugin_action_execute`, or the `rh_*` facades instead of adding top-level choices. Managed credential authorization is routed through `rh_access.credential_*`; Requirement Autopilot is routed through `rh_project.autopilot_*`. Truly obsolete aliases are still retired at their source definitions rather than merely hidden.
 
 ### Repository identity
 

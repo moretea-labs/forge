@@ -46,8 +46,9 @@ export const accessToolDefinitions: McpToolDefinition[] = [
     {
       operation: {
         type: 'string',
-        enum: ['get', 'preview', 'set'],
-        description: 'Defaults to get.',
+        enum: ['get', 'preview', 'set', 'credential_status', 'credential_authorize', 'credential_revoke'],
+        description:
+          'Defaults to get. credential_* operations route managed credential authorization through this same access facade.',
       },
       repo_id: repoId,
       all_repositories: {
@@ -62,8 +63,28 @@ export const accessToolDefinitions: McpToolDefinition[] = [
       confirm_authorization: {
         type: 'boolean',
         description:
-          'Deprecated compatibility field. Normal mode changes use the host AI permission decision and do not require a second Forge confirmation.',
+          'Must be true for credential_authorize. Normal access-mode changes use the host AI permission decision and do not require a second Forge confirmation.',
       },
+      credential_ref: {
+        type: 'string',
+        description: 'Opaque stable credential binding reference for credential_* operations. Never secret material.',
+      },
+      endpoint: {
+        type: 'string',
+        description: 'Exact non-secret endpoint/origin bound to credential_status or credential_authorize.',
+      },
+      provider: {
+        type: 'string',
+        enum: ['api', 'browser_password_manager'],
+        description: 'Managed credential provider binding; defaults to api.',
+      },
+      account: {
+        type: 'string',
+        maxLength: 512,
+        description: 'Exact non-secret account identifier for browser_password_manager credential operations.',
+      },
+      expires_in_minutes: { type: 'number', minimum: 1, description: 'Credential authorization TTL.' },
+      reason: { type: 'string', description: 'Optional credential revoke reason.' },
       confirmation_text: {
         type: 'string',
         description:
@@ -199,7 +220,12 @@ export function callAccessTool(
   if (!accessToolNames.includes(name)) return null;
   try {
     if (name === 'rh_access') {
-      const operation = args.operation === 'preview' || args.operation === 'set' ? args.operation : 'get';
+      const requestedOperation = typeof args.operation === 'string' ? args.operation : 'get';
+      // credential_* is implemented by the managed-credential adapter through
+      // callRuntimeTool; returning null here lets the stable rh_access facade
+      // share that owner without duplicating secret-authorization logic.
+      if (requestedOperation.startsWith('credential_')) return null;
+      const operation = requestedOperation === 'preview' || requestedOperation === 'set' ? requestedOperation : 'get';
       const repository = selected(ctx, args);
       if (operation === 'get') return result(accessStatePayload(ctx, repository));
 

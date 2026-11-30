@@ -4,9 +4,9 @@ import { FACADE_TOOLS } from '../../src/runtime/control-plane/facade/types';
 export const PREFERRED_FACADE_TOOL_NAMES = [...FACADE_TOOLS] as const;
 
 /**
- * Preferred public tool names for model routing and connector freshness.
- * Not an exposure profile: every registered MCP tool is always discoverable.
- * Removal of an obsolete public handler is a source migration, not a toolset switch.
+ * Bounded public tool surface for model routing, discovery, and connector freshness.
+ * Atomic/internal handlers may remain registered behind these stable facades, but
+ * tools/list must not publish them as additional top-level model choices.
  */
 export const PREFERRED_CONTROLLER_TOOL_NAMES = [
   // Agent-direct path. Search uses execute_command. rh_* stays registered below
@@ -22,8 +22,8 @@ export const PREFERRED_CONTROLLER_TOOL_NAMES = [
   // Focused checks through Process Runtime.
   'run_check',
 
-  // Protected Computer preparation/input use typed direct-non-persistent actions
-  // behind the stable plugin dispatcher. Distinct OS actions remain public.
+  // Protected Computer preparation/input and other plugin atomics stay behind
+  // the stable plugin dispatcher instead of widening top-level discovery.
 
   // One typed plugin dispatcher. Plugin discovery/action schemas stay routed
   // through rh_context(capability_id=plugin.<plugin>.<action>) to avoid widening
@@ -37,7 +37,7 @@ export const PREFERRED_CONTROLLER_TOOL_NAMES = [
   'process_logs',
   'process_cancel',
 
-  // Evidence. The complete registry also exposes exact typed approval actions.
+  // Evidence reads remain explicit; approval/mutation atomics stay behind facades.
   'result_read',
   'result_search',
 

@@ -24,6 +24,8 @@ import {
 } from '../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import { runtimeToolDefinitions } from '../../adapters/mcp/runtime-gateway/runtime-tool-definitions';
 import { repositoryToolDefinitions } from '../../adapters/mcp/tool-mapping/repository-tools';
+import { accessToolDefinitions, callAccessTool } from '../../adapters/mcp/tool-mapping/access-tools';
+import { callRuntimeTool } from '../../adapters/mcp/runtime-gateway/runtime-tools';
 import { callRhProjectAdapter } from '../../adapters/mcp/runtime-gateway/rh-project-adapter';
 import { mcpServerInstructions } from '../../adapters/mcp/instructions';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
@@ -450,6 +452,57 @@ describe('handoff and facade contracts', () => {
     expect(properties).toHaveProperty('requirement_acceptance_criteria');
     expect(allowedFacadeOperations('rh_project')).toContain('requirement_create');
     expect(FACADE_TOOLS).toHaveLength(6);
+  });
+
+  test('folds credential and Autopilot control into existing facades without adding top-level tools', () => {
+    const rhAccess = accessToolDefinitions.find((definition) => definition.name === 'rh_access');
+    const accessProperties = rhAccess?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined;
+    expect(accessProperties?.operation?.enum).toEqual(
+      expect.arrayContaining(['credential_status', 'credential_authorize', 'credential_revoke']),
+    );
+    expect(accessProperties).toHaveProperty('credential_ref');
+    expect(accessProperties).toHaveProperty('endpoint');
+
+    const rhProject = runtimeToolDefinitions.find((definition) => definition.name === 'rh_project');
+    const projectProperties = rhProject?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined;
+    expect(projectProperties?.operation?.enum).toEqual(
+      expect.arrayContaining([
+        'autopilot_status',
+        'autopilot_authorize',
+        'autopilot_start',
+        'autopilot_pause',
+        'autopilot_resume',
+        'autopilot_revoke',
+      ]),
+    );
+    expect(projectProperties).toHaveProperty('max_total_tokens');
+    expect(projectProperties).toHaveProperty('checkpoint_plan_ids');
+    expect(allowedFacadeOperations('rh_project')).toContain('autopilot_status');
+    expect(FACADE_TOOLS).toHaveLength(6);
+  });
+
+  test('routes credential and Autopilot operations through existing facade names', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-bounded-facade-routing-'));
+    const ctx = {
+      controllerHome,
+      principalId: 'test-principal',
+      sessionId: 'test-session',
+      controllerInstanceId: 'test-controller',
+      repositoryAccess: {
+        resolve: () => ({ repoId: 'repo-test', activeCheckoutId: 'checkout-test' }),
+        list: () => [],
+      },
+    } as any;
+    try {
+      expect(callAccessTool(ctx, 'rh_access', { operation: 'credential_status' })).toBeNull();
+      const credential = await callRuntimeTool(ctx, 'rh_access', { operation: 'credential_status' });
+      expect((credential?.structuredContent as any)?.error?.code).toBe('CREDENTIAL_REF_REQUIRED');
+
+      const autopilot = await callRuntimeTool(ctx, 'rh_project', { operation: 'autopilot_status' });
+      expect((autopilot?.structuredContent as any)?.error?.code).toBe('AUTOPILOT_REQUIREMENT_ID_REQUIRED');
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
   });
 
   test('keeps Work continuation scheduling inside rh_project instead of expanding the tool surface', () => {

@@ -26,26 +26,34 @@ export async function callAutopilotAdapter(
   name: string,
   args: Record<string, unknown>,
 ): Promise<CallToolResult | undefined> {
-  if (name !== 'rh_autopilot') return undefined;
+  const requestedOperation = typeof args.operation === 'string' ? args.operation : '';
+  const routedThroughProject = name === 'rh_project' && requestedOperation.startsWith('autopilot_');
+  if (name !== 'rh_autopilot' && !routedThroughProject) return undefined;
   try {
-    const operation = typeof args.operation === 'string' ? args.operation : 'status';
+    const operation = routedThroughProject
+      ? requestedOperation.slice('autopilot_'.length)
+      : requestedOperation || 'status';
     const repository = selected(ctx, args);
     const reqId = requirementId(args);
     const provider = autopilotProviderReadiness();
     switch (operation) {
       case 'status': {
         const current = autopilotStatus(ctx.controllerHome, repository.repoId, reqId);
-        const policy = current.grant?.constraints ?? current.run?.policy ?? defaultAutopilotPolicy({
-          provider: provider.profile.provider,
-          endpoint: provider.profile.endpoint,
-          protocol: provider.profile.protocol,
-          model: provider.profile.model,
-        });
-        const requiresReapproval = current.requiresReapproval
-          || Boolean(current.run && current.run.requirementRevision !== current.requirementRevision)
-          || Boolean(current.run && current.run.checkoutId !== repository.activeCheckoutId)
-          || Boolean(current.run && (!current.grant || current.run.grantId !== current.grant.grantId))
-          || Boolean(current.grant && String(current.grant.constraints?.checkoutId ?? '') !== repository.activeCheckoutId);
+        const policy =
+          current.grant?.constraints ??
+          current.run?.policy ??
+          defaultAutopilotPolicy({
+            provider: provider.profile.provider,
+            endpoint: provider.profile.endpoint,
+            protocol: provider.profile.protocol,
+            model: provider.profile.model,
+          });
+        const requiresReapproval =
+          current.requiresReapproval ||
+          Boolean(current.run && current.run.requirementRevision !== current.requirementRevision) ||
+          Boolean(current.run && current.run.checkoutId !== repository.activeCheckoutId) ||
+          Boolean(current.run && (!current.grant || current.run.grantId !== current.grant.grantId)) ||
+          Boolean(current.grant && String(current.grant.constraints?.checkoutId ?? '') !== repository.activeCheckoutId);
         return result({
           ...current,
           policy,
@@ -66,9 +74,11 @@ export async function callAutopilotAdapter(
       }
       case 'authorize': {
         const expectedRequirementRevision = args.expected_requirement_revision;
-        if (typeof expectedRequirementRevision !== 'number'
-            || !Number.isSafeInteger(expectedRequirementRevision)
-            || expectedRequirementRevision < 1) {
+        if (
+          typeof expectedRequirementRevision !== 'number' ||
+          !Number.isSafeInteger(expectedRequirementRevision) ||
+          expectedRequirementRevision < 1
+        ) {
           throw new Error('AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED');
         }
         const enrolled = authorizeAutopilot({
@@ -103,13 +113,18 @@ export async function callAutopilotAdapter(
       }
       case 'start':
         return result({
-          run:startAutopilot({
-            controllerHome:ctx.controllerHome,repoId:repository.repoId,requirementId:reqId,
-            dependencies:{
-              toolDefinitions:repositoryToolDefinitions,
-              executeTool:(tool,args) => callRepositoryTool(ctx.controllerHome,tool,args,{
-                sessionId:ctx.sessionId,principalId:ctx.principalId,controllerInstanceId:ctx.controllerInstanceId,
-              }),
+          run: startAutopilot({
+            controllerHome: ctx.controllerHome,
+            repoId: repository.repoId,
+            requirementId: reqId,
+            dependencies: {
+              toolDefinitions: repositoryToolDefinitions,
+              executeTool: (tool, args) =>
+                callRepositoryTool(ctx.controllerHome, tool, args, {
+                  sessionId: ctx.sessionId,
+                  principalId: ctx.principalId,
+                  controllerInstanceId: ctx.controllerInstanceId,
+                }),
             },
           }).value,
         });
@@ -117,17 +132,22 @@ export async function callAutopilotAdapter(
         return result({ run: pauseAutopilot(ctx.controllerHome, repository.repoId, reqId).value });
       case 'resume':
         return result({
-          run:resumeAutopilot({
-            controllerHome:ctx.controllerHome,repoId:repository.repoId,requirementId:reqId,
-            approvedCheckpointRunId:typeof args.approved_checkpoint_run_id === 'string'
-              ? args.approved_checkpoint_run_id : undefined,
-            approvedCheckpointPlanId:typeof args.approved_checkpoint_plan_id === 'string'
-              ? args.approved_checkpoint_plan_id : undefined,
-            dependencies:{
-              toolDefinitions:repositoryToolDefinitions,
-              executeTool:(tool,args) => callRepositoryTool(ctx.controllerHome,tool,args,{
-                sessionId:ctx.sessionId,principalId:ctx.principalId,controllerInstanceId:ctx.controllerInstanceId,
-              }),
+          run: resumeAutopilot({
+            controllerHome: ctx.controllerHome,
+            repoId: repository.repoId,
+            requirementId: reqId,
+            approvedCheckpointRunId:
+              typeof args.approved_checkpoint_run_id === 'string' ? args.approved_checkpoint_run_id : undefined,
+            approvedCheckpointPlanId:
+              typeof args.approved_checkpoint_plan_id === 'string' ? args.approved_checkpoint_plan_id : undefined,
+            dependencies: {
+              toolDefinitions: repositoryToolDefinitions,
+              executeTool: (tool, args) =>
+                callRepositoryTool(ctx.controllerHome, tool, args, {
+                  sessionId: ctx.sessionId,
+                  principalId: ctx.principalId,
+                  controllerInstanceId: ctx.controllerInstanceId,
+                }),
             },
           }).value,
         });

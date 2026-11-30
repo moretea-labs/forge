@@ -896,13 +896,16 @@ describe('runtime observability', () => {
       }
 
       const defaultNames = await listNames();
-      expect(defaultNames).toEqual(expect.arrayContaining([...PREFERRED_CONTROLLER_TOOL_NAMES]));
-      expect(defaultNames.length).toBeGreaterThan(PREFERRED_CONTROLLER_TOOL_NAMES.length);
+      expect(defaultNames).toEqual([...PREFERRED_CONTROLLER_TOOL_NAMES]);
+      expect(defaultNames).toHaveLength(PREFERRED_CONTROLLER_TOOL_NAMES.length);
       expect(defaultNames).toEqual(
         expect.arrayContaining(['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project']),
       );
       expect(defaultNames).toContain('execute_command');
       expect(defaultNames).not.toContain('repository_command_execute');
+      expect(defaultNames).not.toContain('repository_manage');
+      expect(defaultNames).not.toContain('runtime_performance_diagnostics');
+      expect(defaultNames).not.toContain('controller_capabilities');
       expect(defaultNames).not.toContain('process_exec');
       expect(defaultNames).not.toContain('work_execute');
       expect(defaultNames).not.toEqual(

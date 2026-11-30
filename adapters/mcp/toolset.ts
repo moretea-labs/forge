@@ -146,18 +146,20 @@ function buildStaticControllerExposureSnapshot(ctx: MultiRepositoryMcpToolContex
     ),
   );
   const unique = uniqueDefinitions(rawDefinitions);
-  const expectedToolNames = unique.definitions.map((tool) => tool.name);
-  const definitionByName = new Map(unique.definitions.map((definition) => [definition.name, definition]));
+  const registeredDefinitionByName = new Map(unique.definitions.map((definition) => [definition.name, definition]));
+  // Keep the implementation registry broad, but publish only the stable bounded
+  // controller surface. This removes duplicate/atomic model choices without
+  // deleting their canonical implementation owners.
+  const expectedToolNames = [...PREFERRED_CONTROLLER_TOOL_NAMES] as string[];
+  const missingToolNames = expectedToolNames.filter((name) => !registeredDefinitionByName.has(name));
   const definitions = expectedToolNames
-    .map((name) => definitionByName.get(name))
+    .map((name) => registeredDefinitionByName.get(name))
     .filter((definition): definition is McpToolDefinition => Boolean(definition))
     // Fingerprint the exact definitions that ListTools returns. Shared transport
     // contracts are injected here once rather than re-declared by domain registries.
     .map((definition) => injectCognitionSettlementFields(injectDurableCommandFields(definition)));
   const actualToolNames = definitions.map((tool) => tool.name);
-  const actualSet = new Set(actualToolNames);
   const expectedSet = new Set(expectedToolNames);
-  const missingToolNames = expectedToolNames.filter((name) => !actualSet.has(name));
   const unexpectedToolNames = actualToolNames.filter((name) => !expectedSet.has(name));
   const fingerprint = forgeToolSurfaceFingerprint(definitions);
   return {

@@ -18,28 +18,36 @@ export async function callCredentialAdapter(
   name: string,
   args: Record<string, unknown>,
 ): Promise<CallToolResult | undefined> {
-  if (name !== 'rh_credential') return undefined;
+  const requestedOperation = typeof args.operation === 'string' ? args.operation : '';
+  const routedThroughAccess = name === 'rh_access' && requestedOperation.startsWith('credential_');
+  if (name !== 'rh_credential' && !routedThroughAccess) return undefined;
   try {
-    const operation = typeof args.operation === 'string' ? args.operation : 'status';
+    const operation = routedThroughAccess
+      ? requestedOperation.slice('credential_'.length)
+      : requestedOperation || 'status';
     const credentialRef = required(args, 'credential_ref', 'CREDENTIAL_REF_REQUIRED');
     if (operation === 'revoke') {
-      return result(revokeCredentialUse({
-        controllerHome: ctx.controllerHome,
-        credentialRef,
-        reason: typeof args.reason === 'string' ? args.reason : undefined,
-      }));
+      return result(
+        revokeCredentialUse({
+          controllerHome: ctx.controllerHome,
+          credentialRef,
+          reason: typeof args.reason === 'string' ? args.reason : undefined,
+        }),
+      );
     }
     const endpoint = required(args, 'endpoint', 'CREDENTIAL_ENDPOINT_REQUIRED');
     const provider = typeof args.provider === 'string' ? args.provider : undefined;
     const account = typeof args.account === 'string' ? args.account : undefined;
     if (operation === 'status') {
-      return result(credentialUseStatus({
-        controllerHome: ctx.controllerHome,
-        credentialRef,
-        endpoint,
-        provider,
-        account,
-      }));
+      return result(
+        credentialUseStatus({
+          controllerHome: ctx.controllerHome,
+          credentialRef,
+          endpoint,
+          provider,
+          account,
+        }),
+      );
     }
     if (operation === 'authorize') {
       const enrolled = authorizeCredentialUse({

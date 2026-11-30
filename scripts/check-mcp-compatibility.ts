@@ -13,8 +13,8 @@ import { executionToolDefinitions } from '../adapters/mcp/runtime-gateway/execut
 import { processToolDefinitions } from '../adapters/mcp/runtime-gateway/process-tools';
 import { PREFERRED_CONTROLLER_TOOL_NAMES, PREFERRED_FACADE_TOOL_NAMES } from '../adapters/mcp/toolset';
 
-// The preferred model-routing list remains small; actual tools/list always
-// exposes the complete authoritative registry, without exposure modes.
+// The public tools/list is intentionally bounded. The broader implementation
+// registry remains an internal compatibility/capability substrate.
 const MAX_PREFERRED_TOOL_COUNT = 24;
 // Complete-registry migrations are explicit and independent of the stable
 // preferred contract. 2026-10-23: retire the nine specialized legacy Markdown,
@@ -52,7 +52,10 @@ const MAX_PREFERRED_TOOL_COUNT = 24;
 // after their routing remained live but the registry definitions were accidentally
 // dropped. This restores the existing preferred contract and refreshes only the
 // complete-registry name fence for the two re-exposed canonical reads.
-const EXPECTED_EXPOSED_NAME_FINGERPRINT = '6086e0b474adb297';
+// 2026-11-30 #300: tools/list is now the bounded preferred surface. Managed credential
+// authorization is folded into rh_access credential_* and Requirement Autopilot into
+// rh_project autopilot_* so the model-facing name set stays small without dropping capability.
+const EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT = '6086e0b474adb297';
 
 // #197 decomposition authority: the public/frozen Tool Contract is an explicit
 // baseline, independent from whichever internal adapter currently defines a
@@ -152,7 +155,7 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
 // 2026-11-27 #718 adds the existing Schedule Engine's read-only github_issue_watch
 // mode and bounded repository/issue observation arguments; no second Scheduler
 // or model-continuation authority is introduced.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '07d713057df8f268';
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '08ae372e45f0089d';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
@@ -247,9 +250,9 @@ for (const name of ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_proj
 if (fullNames.length < defaultNames.length) {
   failures.push('complete MCP registry is missing preferred capability names');
 }
-if (fullFingerprint !== EXPECTED_EXPOSED_NAME_FINGERPRINT) {
+if (fullFingerprint !== EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT) {
   failures.push(
-    `complete MCP tool-name fingerprint changed: ${fullFingerprint} != ${EXPECTED_EXPOSED_NAME_FINGERPRINT}`,
+    `internal MCP registry tool-name fingerprint changed: ${fullFingerprint} != ${EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT}`,
   );
 }
 const projectedNames = controllerExposureSnapshot({
@@ -258,8 +261,8 @@ const projectedNames = controllerExposureSnapshot({
   controllerHome: process.cwd(),
   repoRoot: process.cwd(),
 } as MultiRepositoryMcpToolContext).actualToolNames.sort();
-if (projectedNames.join('\n') !== [...fullNames].sort().join('\n')) {
-  failures.push('controller_capabilities expectation differs from the complete MCP registry');
+if (projectedNames.join('\n') !== [...defaultNames].sort().join('\n')) {
+  failures.push('public MCP projection differs from the bounded preferred controller surface');
 }
 
 const rhProjectDefinition = runtimeToolDefinitions.find((tool) => tool.name === 'rh_project');
@@ -300,8 +303,9 @@ console.log(
       preferredFingerprint: defaultFingerprint,
       preferredSchemaFingerprint: stableSchemaFingerprint,
       preferredToolBudget: MAX_PREFERRED_TOOL_COUNT,
-      exposedToolCount: fullNames.length,
-      exposedNameFingerprint: fullFingerprint,
+      publicToolCount: defaultNames.length,
+      internalRegistryToolCount: fullNames.length,
+      internalRegistryNameFingerprint: fullFingerprint,
       sourceToolCounts: Object.fromEntries(Object.entries(sourceGroups).map(([name, tools]) => [name, tools.length])),
       sourceCollisions: [...new Set(sourceCollisions)].sort(),
       accessModeChangesSchema: false,

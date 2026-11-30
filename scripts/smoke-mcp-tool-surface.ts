@@ -21,7 +21,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 const policy = getToolPolicy('controller');
-const fullCtx = {
+const controllerCtx = {
   policy,
   toolset: 'full' as const,
   controllerHome: process.cwd(),
@@ -29,8 +29,8 @@ const fullCtx = {
   enableChatgptBrowser: false,
   audit: () => undefined,
 } as unknown as MultiRepositoryMcpToolContext;
-const fullExposed = exposedControllerToolDefinitions(fullCtx).map((tool) => tool.name);
-const expected = fullExposed;
+const exposed = exposedControllerToolDefinitions(controllerCtx).map((tool) => tool.name);
+const expected = exposed;
 
 assert(
   JSON.stringify([...PREFERRED_FACADE_TOOL_NAMES]) === JSON.stringify([...EXPECTED_FACADE_TOOLS]),
@@ -53,10 +53,19 @@ for (const name of OPTIONAL_INTERACTIVE_DEVELOPMENT_TOOLS) {
   );
 }
 
-for (const name of PREFERRED_CONTROLLER_TOOL_NAMES) {
-  assert(fullExposed.includes(name), `complete registry missing preferred capability ${name}`);
+assert(
+  JSON.stringify(exposed) === JSON.stringify([...PREFERRED_CONTROLLER_TOOL_NAMES]),
+  'tools/list projection must equal the bounded preferred controller surface',
+);
+for (const hiddenAtomic of [
+  'repository_bootstrap_local_project',
+  'repository_manage',
+  'repository_git_manage',
+  'runtime_performance_diagnostics',
+  'controller_capabilities',
+]) {
+  assert(!exposed.includes(hiddenAtomic), `internal/atomic MCP tool leaked into public discovery: ${hiddenAtomic}`);
 }
-assert(fullExposed.includes('repository_bootstrap_local_project'), 'complete registry missing repository bootstrap');
 for (const retired of [
   'apply_patch',
   'git_diff_paths',
@@ -64,12 +73,8 @@ for (const retired of [
   'git_commit_paths',
   'repository_change_verify',
 ]) {
-  assert(!fullExposed.includes(retired), `retired duplicate MCP tool is still exposed: ${retired}`);
+  assert(!exposed.includes(retired), `retired duplicate MCP tool is still exposed: ${retired}`);
 }
-assert(
-  fullExposed.length > PREFERRED_CONTROLLER_TOOL_NAMES.length,
-  'complete registry must include every remaining registered operation',
-);
 
 const unable = evaluateConnectorFreshness({ localToolNames: expected });
 assert(unable.status === 'unable_to_verify_chatgpt_snapshot', `expected unable_to_verify, got ${unable.status}`);
@@ -103,10 +108,10 @@ console.log(
       ok: true,
       expectedFacadeTools: EXPECTED_FACADE_TOOLS,
       preferredTools: PREFERRED_FACADE_TOOL_NAMES,
-      exposedToolCount: fullExposed.length,
+      exposedToolCount: exposed.length,
       preferredToolCount: PREFERRED_CONTROLLER_TOOL_NAMES.length,
       expectedToolsHasFacade: EXPECTED_FACADE_TOOLS.every((name) => expected.includes(name)),
-      fullHasInteractive: OPTIONAL_INTERACTIVE_DEVELOPMENT_TOOLS.every((name) => fullExposed.includes(name)),
+      exposedHasInteractive: OPTIONAL_INTERACTIVE_DEVELOPMENT_TOOLS.every((name) => exposed.includes(name)),
       states: {
         unable: unable.status,
         missingSnap: missingSnap.status,
