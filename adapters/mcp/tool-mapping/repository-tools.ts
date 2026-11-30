@@ -84,6 +84,34 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
     true,
   ),
   definition(
+    'repository_get',
+    'Inspect one registered repository.',
+    {
+      repo_id: repoId,
+      include_removed: { type: 'boolean' },
+      detail_level: {
+        type: 'string',
+        enum: ['summary', 'detail'],
+        description: 'Defaults to summary; detail returns the complete checkout history.',
+      },
+    },
+    ['repo_id'],
+    true,
+  ),
+  definition(
+    'read_repository_file',
+    'Read a line range from one policy-readable repository file.',
+    {
+      repo_id: repoId,
+      checkout_id: { type: 'string' },
+      path: { type: 'string' },
+      start_line: { type: 'number' },
+      end_line: { type: 'number' },
+    },
+    ['path'],
+    true,
+  ),
+  definition(
     'repository_manage',
     'Inspect, validate, refresh, update metadata, disable, or soft-remove a registered repository.',
     {
@@ -91,7 +119,8 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
       operation: {
         type: 'string',
         enum: ['inspect', 'validate', 'refresh', 'update', 'disable', 'remove'],
-        description: 'Defaults to inspect. Reconciles checkout drift on inspect, validates/migrates on validate, refreshes metadata on refresh, updates mutable fields on update, disables execution on disable, or soft-removes on remove.',
+        description:
+          'Defaults to inspect. Reconciles checkout drift on inspect, validates/migrates on validate, refreshes metadata on refresh, updates mutable fields on update, disables execution on disable, or soft-removes on remove.',
       },
       include_removed: { type: 'boolean' },
       detail_level: {

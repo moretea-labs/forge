@@ -48,7 +48,11 @@ const MAX_PREFERRED_TOOL_COUNT = 24;
 // git_diff_paths/git_stage_paths/git_commit_paths, and the raw git-apply
 // repository_change_verify composite. Direct Edit and repository.git capability
 // actions remain canonical; validation stays separate through run_check.
-const EXPECTED_EXPOSED_NAME_FINGERPRINT = 'b1d970d76e60be3c';
+// 2026-11-30 #313: restore read_repository_file and repository_get schemas
+// after their routing remained live but the registry definitions were accidentally
+// dropped. This restores the existing preferred contract and refreshes only the
+// complete-registry name fence for the two re-exposed canonical reads.
+const EXPECTED_EXPOSED_NAME_FINGERPRINT = '6086e0b474adb297';
 
 // #197 decomposition authority: the public/frozen Tool Contract is an explicit
 // baseline, independent from whichever internal adapter currently defines a
