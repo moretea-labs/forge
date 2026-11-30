@@ -323,19 +323,113 @@ function defaultRegistry(): RepositoryRegistry {
   return { schemaVersion: 1, repositories: [], updatedAt: now() };
 }
 
+function comparableExistingPath(value: string): string {
+  try {
+    return comparablePath(realpathSync(value));
+  } catch {
+    return comparablePath(value);
+  }
+}
+
+function localRemoteRoot(repositoryRoot: string, remoteUrl: string | undefined): string | undefined {
+  const raw = remoteUrl?.trim();
+  if (!raw) return undefined;
+
+  let candidate: string | undefined;
+  if (/^file:\/\//i.test(raw)) {
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== 'file:') return undefined;
+      candidate = decodeURIComponent(url.pathname);
+    } catch {
+      return undefined;
+    }
+  } else if (
+    raw.startsWith('/') ||
+    raw.startsWith('./') ||
+    raw.startsWith('../') ||
+    /^[A-Za-z]:[\/]/.test(raw)
+  ) {
+    candidate = resolve(repositoryRoot, raw);
+  }
+
+  if (!candidate || !existsSync(candidate)) return undefined;
+  return comparableExistingPath(candidate);
+}
+
+function repositoryPhysicalRoots(record: RepositoryRecord): string[] {
+  return [
+    record.canonicalRoot,
+    ...record.checkouts.map((checkout) => checkout.canonicalRoot),
+  ].map(comparableExistingPath);
+}
+
+function inheritLocalRemoteSourceIds(records: RepositoryRecord[]): RepositoryRecord[] {
+  const byRoot = new Map<string, RepositoryRecord>();
+  for (const record of records) {
+    for (const root of repositoryPhysicalRoots(record)) {
+      if (!byRoot.has(root)) byRoot.set(root, record);
+    }
+  }
+
+  const memo = new Map<string, string>();
+  const resolveSourceId = (record: RepositoryRecord, visiting: Set<string>): string => {
+    const cached = memo.get(record.repoId);
+    if (cached) return cached;
+    const fallback =
+      record.sourceId?.trim() ||
+      stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId);
+    if (visiting.has(record.repoId)) return fallback;
+
+    const targetRoot = localRemoteRoot(record.canonicalRoot, record.remoteUrl);
+    const target = targetRoot ? byRoot.get(targetRoot) : undefined;
+    if (!target || target.repoId === record.repoId) {
+      memo.set(record.repoId, fallback);
+      return fallback;
+    }
+
+    const nextVisiting = new Set(visiting);
+    nextVisiting.add(record.repoId);
+    const inherited = resolveSourceId(target, nextVisiting);
+    memo.set(record.repoId, inherited);
+    return inherited;
+  };
+
+  return records.map((record) => ({
+    ...record,
+    sourceId: resolveSourceId(record, new Set()),
+  }));
+}
+
+function sourceIdForRegistration(
+  records: RepositoryRecord[],
+  canonicalRoot: string,
+  remoteUrl: string | undefined,
+  canonicalRemote: string | undefined,
+  repoId: string,
+): string {
+  const targetRoot = localRemoteRoot(canonicalRoot, remoteUrl);
+  if (targetRoot) {
+    const target = records.find((record) => repositoryPhysicalRoots(record).includes(targetRoot));
+    if (target?.sourceId?.trim()) return target.sourceId.trim();
+  }
+  return stableRepositorySourceId(canonicalRemote, repoId);
+}
+
 function normalizeRegistry(parsed: Partial<RepositoryRegistry>): RepositoryRegistry {
+  const repositories = Array.isArray(parsed.repositories)
+    ? parsed.repositories.map((record) => ({
+        ...record,
+        sourceId:
+          typeof record.sourceId === 'string' && record.sourceId.trim()
+            ? record.sourceId.trim()
+            : stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId),
+        checkouts: Array.isArray(record.checkouts) ? record.checkouts.map(normalizeCheckout) : [],
+      }))
+    : [];
   return {
     schemaVersion: 1,
-    repositories: Array.isArray(parsed.repositories)
-      ? parsed.repositories.map((record) => ({
-          ...record,
-          sourceId:
-            typeof record.sourceId === 'string' && record.sourceId.trim()
-              ? record.sourceId.trim()
-              : stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId),
-          checkouts: Array.isArray(record.checkouts) ? record.checkouts.map(normalizeCheckout) : [],
-        }))
-      : [],
+    repositories: inheritLocalRemoteSourceIds(repositories),
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : now(),
   };
 }
@@ -802,7 +896,9 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   );
   const existing = existingIdentity ?? (explicitReplacement || legacyMovedRoot ? existingByDerivedId : undefined);
   const repoId = existing?.repoId ?? (existingByDerivedId && !existingIdentity ? newLocalRepoId() : derivedRepoId);
-  const sourceId = stableRepositorySourceId(canonicalRemote, repoId);
+  const sourceId =
+    existing?.sourceId ??
+    sourceIdForRegistration(registry.repositories, canonicalRoot, rawRemote, canonicalRemote, repoId);
   const checkoutId = stableCheckoutId(repoId, canonicalRoot);
   const checkout: RepositoryCheckout = {
     checkoutId,
@@ -846,7 +942,7 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   const record: RepositoryRecord = {
     schemaVersion: 1,
     repoId,
-    sourceId: existing?.sourceId ?? sourceId,
+    sourceId,
     displayName: input.displayName?.trim() || existing?.displayName || inferDisplayName(canonicalRoot, canonicalRemote),
     localRoot: canonicalRoot,
     canonicalRoot,

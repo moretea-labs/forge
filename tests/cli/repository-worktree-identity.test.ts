@@ -175,6 +175,42 @@ test('independent clones sharing the same remote remain separate Repositories', 
   }
 });
 
+
+test('local clone remote inherits the registered source identity regardless of registration order', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'forge-local-clone-source-'));
+  const controllerHome = join(sandbox, 'controller');
+  const primary = join(sandbox, 'primary');
+  const localClone = join(sandbox, 'local-clone');
+  try {
+    mkdirSync(controllerHome, { recursive: true });
+    mkdirSync(primary);
+    git(primary, 'init', '-q', '-b', 'main');
+    git(primary, 'config', 'user.email', 'forge@example.invalid');
+    git(primary, 'config', 'user.name', 'Forge Test');
+    git(primary, 'remote', 'add', 'origin', 'https://github.com/moretea-labs/forge-local-lineage-fixture.git');
+    writeFileSync(join(primary, 'README.md'), 'fixture\n');
+    git(primary, 'add', 'README.md');
+    git(primary, 'commit', '-qm', 'initial');
+
+    const cloned = spawnSync('git', ['clone', '-q', primary, localClone], { encoding: 'utf8' });
+    if (cloned.status !== 0) throw new Error(cloned.stderr);
+
+    const cloneFirst = registerRepository({ path: localClone, controllerHome });
+    const primarySecond = registerRepository({ path: primary, controllerHome });
+    const refreshedClone = getRepository(cloneFirst.repoId, controllerHome);
+
+    expect(refreshedClone.repoId).not.toBe(primarySecond.repoId);
+    expect(refreshedClone.sourceId).toBe(primarySecond.sourceId);
+    expect(repositorySourceGroups(controllerHome)).toHaveLength(1);
+    expect(repositorySourceGroups(controllerHome)[0]).toMatchObject({
+      sourceId: primarySecond.sourceId,
+      installationCount: 2,
+    });
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
 test('source policy pins an exact checkout and does not drift with active checkout', () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'forge-source-policy-pin-'));
   const controllerHome = join(sandbox, 'controller');
