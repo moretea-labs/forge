@@ -1,6 +1,5 @@
 import { resolve } from 'path';
-import { readForgeInstanceIdentity } from '../../../packages/kernel/identity/infrastructure/identity-store';
-import { listOwnedResources } from '../../../packages/kernel/identity/api/index';
+import { listOwnedResources, readForgeInstanceIdentity } from '../../../packages/kernel/identity/api/index';
 import type { RepositoryCommandClassification } from '../../core/repository-command/classification';
 import type { RepositoryRecord } from '../../core/repository/types';
 import {
