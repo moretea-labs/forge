@@ -27,6 +27,13 @@ test('Mac ChatGPT exact-target path stays native while Linux selects its existin
   expect(target).toContain('linuxExtension.closeRuntimeComputerChatgptExtension');
 });
 
+test('Supervisor model-lock sidecar can preserve an explicitly staged source extension without changing Runtime defaults', () => {
+  const extension = read('src/runtime/root/computer-chatgpt-extension.ts');
+  expect(extension).toContain("process.env.FORGE_CHATGPT_EXTENSION_EXTERNAL_PROJECTION === '1'");
+  expect(extension).toContain('!externallyManagedProjection && existingProjection.state');
+  expect(extension).toContain('projectComputerChatgptExtension(controllerHome)');
+});
+
 test('optional native browser absence does not poison exact-target inventory completeness', () => {
   const target = read('src/runtime/plugins/browser-chatgpt-target.ts');
   expect(target).toContain("error.code === 'PLUGIN_BROWSER_NATIVE_APP_NOT_RUNNING'");

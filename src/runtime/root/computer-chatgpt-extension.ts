@@ -444,8 +444,10 @@ async function createRuntimeComputerChatgptExtension(controllerHome: string): Pr
   // broker listens when an active Runtime release is present. Fixture/tests
   // without a release keep the socket-only path; production Runtime always has
   // a release and must not leave a stale unpacked extension loaded.
+  const externallyManagedProjection =
+    process.env.FORGE_CHATGPT_EXTENSION_EXTERNAL_PROJECTION === '1';
   const existingProjection = inspectComputerChatgptExtensionProjection(controllerHome);
-  if (existingProjection.state !== 'runtime_release_incomplete') {
+  if (!externallyManagedProjection && existingProjection.state !== 'runtime_release_incomplete') {
     const projection = projectComputerChatgptExtension(controllerHome);
     if (!projection.projectionCurrent) {
       throw new Error(`COMPUTER_CHATGPT_EXTENSION_PROJECTION_FAILED:${projection.state}:${projection.detail}`);
