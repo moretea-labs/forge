@@ -157,7 +157,9 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
 // or model-continuation authority is introduced.
 // 2026-11-30 #300: pure read tools no longer advertise unused durable scheduling controls;
 // domain-owned tool fields override shared defaults so published constraints stay exact.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '2772d4aad95bdb99';
+// 2026-11-30 #300: routine read tools also omit cognition settlement; terminal process_wait/result_read
+// keep it so a meaningful terminal outcome can settle learning without another MCP round trip.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '2008bcf4a3dbbce8';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',

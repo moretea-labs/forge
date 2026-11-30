@@ -24,7 +24,9 @@ import {
 } from '../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import { runtimeToolDefinitions } from '../../adapters/mcp/runtime-gateway/runtime-tool-definitions';
 import { processToolDefinitions } from '../../adapters/mcp/runtime-gateway/process-tools';
+import { executionToolDefinitions } from '../../adapters/mcp/runtime-gateway/execution-tools';
 import { injectDurableCommandFields } from '../../adapters/mcp/runtime-gateway/router';
+import { injectCognitionSettlementFields } from '../../adapters/mcp/runtime-gateway/cognition-settlement';
 import { repositoryToolDefinitions } from '../../adapters/mcp/tool-mapping/repository-tools';
 import { accessToolDefinitions, callAccessTool } from '../../adapters/mcp/tool-mapping/access-tools';
 import { callRuntimeTool } from '../../adapters/mcp/runtime-gateway/runtime-tools';
@@ -83,6 +85,26 @@ describe('handoff and facade contracts', () => {
     expect(executePublishedProperties.interactive_wait_ms).toEqual(executeSourceProperties.interactive_wait_ms);
     expect(executePublishedProperties.request_id).toEqual(executeSourceProperties.request_id);
   });
+  test('keeps cognition settlement off routine reads while preserving terminal outcome boundaries', () => {
+    const processGet = processToolDefinitions.find((tool) => tool.name === 'process_get');
+    const processWait = processToolDefinitions.find((tool) => tool.name === 'process_wait');
+    const resultRead = executionToolDefinitions.find((tool) => tool.name === 'result_read');
+    const readFile = repositoryToolDefinitions.find((tool) => tool.name === 'read_repository_file');
+    expect(processGet).toBeDefined();
+    expect(processWait).toBeDefined();
+    expect(resultRead).toBeDefined();
+    expect(readFile).toBeDefined();
+
+    const hasSettlement = (tool: NonNullable<typeof processGet>) =>
+      'cognition_settlement' in
+      (injectCognitionSettlementFields(tool).inputSchema.properties as Record<string, unknown>);
+
+    expect(hasSettlement(processGet!)).toBe(false);
+    expect(hasSettlement(readFile!)).toBe(false);
+    expect(hasSettlement(processWait!)).toBe(true);
+    expect(hasSettlement(resultRead!)).toBe(true);
+  });
+
   test('retired Codex CLI conversation backend is not exposed as a Forge capability', () => {
     expect(listCapabilityDescriptors().some((entry) => entry.capabilityId === 'controller.local_conversation')).toBe(
       false,

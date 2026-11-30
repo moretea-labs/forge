@@ -12,6 +12,16 @@ import {
 import { selected } from './shared-adapter';
 import { refreshMcpTextMirror } from '../response-text';
 
+const ROUTINE_READ_TOOLS_WITHOUT_COGNITION_SETTLEMENT = new Set([
+  'repository_list',
+  'repository_get',
+  'read_repository_file',
+  'result_search',
+  'process_get',
+  'process_logs',
+  'rh_context',
+]);
+
 export const COGNITION_SETTLEMENT_PROPERTY = {
   type: 'object',
   additionalProperties: false,
@@ -36,7 +46,7 @@ export const COGNITION_SETTLEMENT_PROPERTY = {
 } as const;
 
 /**
- * Cognition settlement is transport metadata shared by every Controller tool.
+ * Cognition settlement is transport metadata for meaningful successful Controller outcomes.
  * The detailed semantic contract remains owned by the canonical learning parser/writer;
  * keeping this envelope compact avoids duplicating that schema across every tools/list entry.
  */
@@ -46,7 +56,9 @@ export function injectCognitionSettlementFields(definition: McpToolDefinition): 
     properties?: Record<string, unknown>;
     [key: string]: unknown;
   };
-  if (!schema || schema.type !== 'object') return definition;
+  if (schema?.type !== 'object' || ROUTINE_READ_TOOLS_WITHOUT_COGNITION_SETTLEMENT.has(definition.name)) {
+    return definition;
+  }
   return {
     ...definition,
     inputSchema: {
