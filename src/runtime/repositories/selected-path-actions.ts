@@ -712,99 +712,93 @@ export function commitSelectedPaths(
   const message = String(input.message ?? '').trim();
   if (!message) throw new Error('COMMIT_MESSAGE_REQUIRED: message is required');
 
-  return withControllerLock(
+  return withRepositoryMutationExclusion(
     controllerHome,
-    { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
+    repository.repoId,
     `selected-path-commit:${repository.activeCheckoutId}`,
-    () =>
-      withRepositoryMutationExclusion(
-        controllerHome,
-        repository.repoId,
-        `selected-path-commit:${repository.activeCheckoutId}`,
-        () => {
-          // Pin the transaction to the selected checkout independently of Work
-          // identity. Existing repository locks and Process leases serialize Forge
-          // writers; branch/HEAD checks reject stale placement at both boundaries.
-          const initial = repositoryGitStatus(repository);
-          const assertCheckoutUnchanged = (phase: string) => {
-            const current = repositoryGitStatus(repository);
-            if (current.branch !== initial.branch) {
-              throw new Error(
-                `SELECTED_PATH_COMMIT_BRANCH_CHANGED: phase=${phase}; expected ${initial.branch ?? 'detached'}, found ${current.branch ?? 'detached'}`,
-              );
-            }
-            if (current.head !== initial.head) {
-              throw new Error(
-                `SELECTED_PATH_COMMIT_HEAD_CHANGED: phase=${phase}; expected ${initial.head ?? 'missing'}, found ${current.head ?? 'missing'}`,
-              );
-            }
-            return current;
-          };
-          input.beforeStageGuard?.();
-          assertCheckoutUnchanged('before_stage');
-          const stage = executeRepositoryGitCommand(controllerHome, repository, {
-            args: ['add', '--all', '--', ...paths],
-            authorization: 'explicit_user_request',
-          });
-          if (stage.status !== 'executed' || stage.ok !== true) {
-            return {
-              paths,
-              stage,
-              stagedPaths: [],
+    () => {
+      // Pin the transaction to the selected checkout independently of Work
+      // identity. Exact path/index/ref leases fence only the resources this
+      // transaction mutates; branch/HEAD checks reject stale placement at both boundaries.
+      const initial = repositoryGitStatus(repository);
+      const assertCheckoutUnchanged = (phase: string) => {
+        const current = repositoryGitStatus(repository);
+        if (current.branch !== initial.branch) {
+          throw new Error(
+            `SELECTED_PATH_COMMIT_BRANCH_CHANGED: phase=${phase}; expected ${initial.branch ?? 'detached'}, found ${current.branch ?? 'detached'}`,
+          );
+        }
+        if (current.head !== initial.head) {
+          throw new Error(
+            `SELECTED_PATH_COMMIT_HEAD_CHANGED: phase=${phase}; expected ${initial.head ?? 'missing'}, found ${current.head ?? 'missing'}`,
+          );
+        }
+        return current;
+      };
+      input.beforeStageGuard?.();
+      assertCheckoutUnchanged('before_stage');
+      const stage = executeRepositoryGitCommand(controllerHome, repository, {
+        args: ['add', '--all', '--', ...paths],
+        authorization: 'explicit_user_request',
+      });
+      if (stage.status !== 'executed' || stage.ok !== true) {
+        return {
+          paths,
+          stage,
+          stagedPaths: [],
+          error: {
+            code: 'SELECTED_PATH_STAGE_FAILED',
+            message: stage.stderr || 'git add failed for selected paths',
+          },
+        };
+      }
+
+      const staged = stagedPaths(repository, paths);
+      if (staged.length === 0) {
+        return {
+          paths,
+          stage,
+          stagedPaths: staged,
+          error: { code: 'NO_SELECTED_CHANGES', message: 'No staged changes remain for the selected paths.' },
+        };
+      }
+
+      // The repository layer owns staging and exact staged-path discovery, but it
+      // does not own Work lifecycle/review policy. Callers may inject one typed
+      // fail-closed guard at the last safe boundary before the physical commit.
+      const current = assertCheckoutUnchanged('before_commit');
+      input.beforeCommitGuard?.({
+        repository,
+        requestedPaths: paths,
+        stagedPaths: staged,
+        currentHead: current.head,
+      });
+      assertCheckoutUnchanged('before_commit_guard');
+
+      const commit = executeRepositoryGitCommand(controllerHome, repository, {
+        args: ['commit', '--only', '-m', message, '--', ...paths],
+        authorization: 'explicit_user_request',
+      });
+      // Settle the explicit owning Work while the exact mutation leases are
+      // still held. A failed physical commit must never advance Work HEAD.
+      if (commit.status === 'executed' && commit.ok === true) input.afterCommit?.();
+      return {
+        paths,
+        stage,
+        stagedPaths: staged,
+        commit,
+        ...(commit.status !== 'executed' || commit.ok !== true
+          ? {
               error: {
-                code: 'SELECTED_PATH_STAGE_FAILED',
-                message: stage.stderr || 'git add failed for selected paths',
+                code: 'SELECTED_PATH_COMMIT_FAILED',
+                message: commit.stderr || 'git commit failed for selected paths',
               },
-            };
-          }
-
-          const staged = stagedPaths(repository, paths);
-          if (staged.length === 0) {
-            return {
-              paths,
-              stage,
-              stagedPaths: staged,
-              error: { code: 'NO_SELECTED_CHANGES', message: 'No staged changes remain for the selected paths.' },
-            };
-          }
-
-          // The repository layer owns staging and exact staged-path discovery, but it
-          // does not own Work lifecycle/review policy. Callers may inject one typed
-          // fail-closed guard at the last safe boundary before the physical commit.
-          const current = assertCheckoutUnchanged('before_commit');
-          input.beforeCommitGuard?.({
-            repository,
-            requestedPaths: paths,
-            stagedPaths: staged,
-            currentHead: current.head,
-          });
-          assertCheckoutUnchanged('before_commit_guard');
-
-          const commit = executeRepositoryGitCommand(controllerHome, repository, {
-            args: ['commit', '--only', '-m', message, '--', ...paths],
-            authorization: 'explicit_user_request',
-          });
-          // Settle the explicit owning Work while the selected checkout is still
-          // locked. A failed physical commit must never advance Work HEAD.
-          if (commit.status === 'executed' && commit.ok === true) input.afterCommit?.();
-          return {
-            paths,
-            stage,
-            stagedPaths: staged,
-            commit,
-            ...(commit.status !== 'executed' || commit.ok !== true
-              ? {
-                  error: {
-                    code: 'SELECTED_PATH_COMMIT_FAILED',
-                    message: commit.stderr || 'git commit failed for selected paths',
-                  },
-                }
-              : {}),
-          };
-        },
-        undefined,
-        selectedPathMutationClaims(repository, paths, 'commit'),
-      ),
+            }
+          : {}),
+      };
+    },
+    undefined,
+    selectedPathMutationClaims(repository, paths, 'commit'),
   );
 }
 

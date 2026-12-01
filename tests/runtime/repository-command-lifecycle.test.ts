@@ -545,15 +545,21 @@ describe('repository command execution lifecycle', () => {
     writeFileSync(join(repoRoot, 'other.txt'), 'other staged change\n');
     git(repoRoot, ['add', 'other.txt']);
 
+    writeFileSync(join(repoRoot, 'lock-independent.txt'), 'independent exact commit\n');
     const held = acquireControllerLock(
       controllerHome,
       { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
-      'concurrent-controller',
+      'legacy-worktree-lock',
     );
     try {
-      expect(() =>
-        commitSelectedPaths(controllerHome, repository, { paths: ['README.md'], message: 'selected only' }),
-      ).toThrow(/LOCK_HELD/);
+      const independent = commitSelectedPaths(controllerHome, repository, {
+        paths: ['lock-independent.txt'],
+        message: 'commit beside legacy worktree lock',
+      });
+      expect(independent.error).toBeUndefined();
+      expect(independent.commit?.ok).toBe(true);
+      expect(gitOutput(repoRoot, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe('lock-independent.txt');
+      expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
     } finally {
       releaseControllerLock(
         controllerHome,
