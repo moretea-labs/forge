@@ -317,6 +317,7 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
     "forge_project": "读取 Forge 项目上下文",
     "forge_context": "发现 Forge 能力",
     "forge_status": "读取 Forge 运行状态",
+    "forge_capability_execute": "执行 Forge 能力",
     "mcp_doctor": "检查 MCP 连接",
     "process_get": "查询执行状态",
     "process_wait": "等待执行结果",
