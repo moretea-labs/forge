@@ -124,7 +124,7 @@ function scopeMatches(context: AuthorizationContext): boolean {
   return true;
 }
 
-function delegationMatches(context: AuthorizationContext): boolean {
+function delegationScopeMatches(context: AuthorizationContext): boolean {
   const delegation = context.delegation;
   if (!delegation || delegation.sessionId !== context.sessionId || delegation.repositoryId !== context.repositoryId)
     return false;
@@ -132,9 +132,18 @@ function delegationMatches(context: AuthorizationContext): boolean {
     return false;
   if (delegation.permissionSnapshotVersion !== context.permissionSnapshotVersion) return false;
   if (delegation.expiresAt && Date.parse(delegation.expiresAt) <= Date.now()) return false;
-  if (delegation.deniedRiskClasses.includes(context.risk) || !delegation.allowedRiskClasses.includes(context.risk))
-    return false;
   return scopeMatches(context);
+}
+
+function delegationRiskAllowed(context: AuthorizationContext): boolean {
+  const delegation = context.delegation;
+  if (!delegation || !delegationScopeMatches(context)) return false;
+  return !delegation.deniedRiskClasses.includes(context.risk)
+    && delegation.allowedRiskClasses.includes(context.risk);
+}
+
+function delegationMatches(context: AuthorizationContext): boolean {
+  return delegationScopeMatches(context) && delegationRiskAllowed(context);
 }
 
 function requestDecision(context: AuthorizationContext, reason: string): AuthorizationDecision {
@@ -242,6 +251,12 @@ export function decideAuthorization(context: AuthorizationContext): Authorizatio
       context,
       'The operation is outside the active repository, checkout/worktree, or Goal scope.',
     );
+  if (delegationScopeMatches(context) && !delegationRiskAllowed(context)) {
+    return {
+      decision: 'deny',
+      reason: 'The active Goal delegation does not authorize risk class ' + context.risk + '.',
+    };
+  }
   if (['outside_repository', 'destructive'].includes(context.risk)) {
     return context.approvedByUser
       ? {

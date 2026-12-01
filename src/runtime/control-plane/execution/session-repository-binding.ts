@@ -26,8 +26,7 @@ export function bindSessionRepository(
     && (session.activeRepositoryId !== repository.repoId || session.activeCheckoutId !== repository.checkoutId);
   const alreadyBound = session.activeRepositoryId === repository.repoId
     && session.activeCheckoutId === repository.checkoutId
-    && session.permissionSnapshotVersion === permissionSnapshotVersion
-    && !session.goalDelegation;
+    && session.permissionSnapshotVersion === permissionSnapshotVersion;
   if (alreadyBound) return { session, repository, switched: false };
 
   const next = updateExecutionSession(ctx.controllerHome, sessionIdentityFor(ctx, args), {
