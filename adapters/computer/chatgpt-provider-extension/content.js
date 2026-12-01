@@ -18,6 +18,10 @@
   const PROVIDER_FAILURE_CHARS = 250_000;
   const CHATGPT_MODEL_LOCK_CAPABILITY = 'gpt-5.6-sol-high-v1';
   const CHATGPT_MODEL_LOCK_NAME = 'GPT-5.6 Sol';
+  // Post-click proof may lag the click under provider/network load. Keep it
+  // below the background worker's 7s tab-message deadline and require the
+  // exact committed user-turn bytes; weaker UI signals never confirm Send.
+  const SEND_CONFIRM_TIMEOUT_MS = 5_000;
   const absoluteChatgptUrl = (href) => {
     try { const url = new URL(String(href ?? ''), location.href); return url.protocol === 'https:' && url.hostname === 'chatgpt.com' ? url.toString() : undefined; }
     catch { return undefined; }
@@ -599,7 +603,7 @@
         };
         const observer = new MutationObserver(check);
         observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-        timer = setTimeout(() => finish(false), 2_000);
+        timer = setTimeout(() => finish(false), SEND_CONFIRM_TIMEOUT_MS);
         check();
       });
       return {

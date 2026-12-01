@@ -645,7 +645,7 @@ test('Chrome content script awaits delayed exact editor readback without duplica
         observe() { observers.push(this.callback); }
         disconnect() { const index = observers.indexOf(this.callback); if (index >= 0) observers.splice(index, 1); }
       },
-      setTimeout: (callback: () => void, ms: number) => { if (ms === 2_000 || ms === 75) queueMicrotask(callback); return 1; },
+      setTimeout: (callback: () => void, ms: number) => { if (ms === 2_000 || ms === 5_000 || ms === 75) queueMicrotask(callback); return 1; },
       clearTimeout() {},
     };
     runChromeContentScript(source, context);
@@ -657,6 +657,115 @@ test('Chrome content script awaits delayed exact editor readback without duplica
     if (!expectedSend) expect(result.reason).toBe('composer_write_unconfirmed');
     expect(sends).toBe(expectedSend ? 1 : 0);
   }
+});
+
+test('post-click confirmation waits up to five seconds but still requires the exact new user turn', async () => {
+  const source = readFileSync(new URL('../../adapters/computer/chatgpt-provider-extension/content.js', import.meta.url), 'utf8');
+  expect(source).toContain('const SEND_CONFIRM_TIMEOUT_MS = 5_000;');
+
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const url = 'https://chatgpt.com/c/' + id;
+  const prompt = 'exact delayed prompt';
+
+  const run = async (committedText: string) => {
+    let listener: ((message: Record<string, unknown>, sender: unknown, respond: (value: unknown) => void) => boolean) | undefined;
+    const observers: Array<() => void> = [];
+    const timers = new Map<number, Array<() => void>>();
+    const userNodes: Array<Record<string, unknown>> = [];
+
+    const composer = {
+      value: prompt,
+      querySelector: () => null,
+      getClientRects: () => [{}],
+    };
+    const sendButton = {
+      isConnected: true,
+      disabled: false,
+      getClientRects: () => [{}],
+      getAttribute: () => null,
+      click: () => {
+        const callbacks = timers.get(3_000) ?? [];
+        callbacks.push(() => {
+          userNodes.push({
+            innerText: committedText,
+            querySelector: () => null,
+            getAttribute: (name: string) => name === 'data-message-author-role' ? 'user' : '',
+          });
+          for (const notify of [...observers]) notify();
+        });
+        timers.set(3_000, callbacks);
+      },
+    };
+    const collection = <T>(items: T[]) => Object.assign(items, { item: (index: number) => items[index] });
+    const main = {
+      getClientRects: () => [1],
+      querySelectorAll: (selector: string) => selector.includes('data-message-author-role="user"')
+        ? collection([...userNodes])
+        : collection([] as unknown[]),
+    };
+    const document = {
+      documentElement: {},
+      addEventListener() {},
+      removeEventListener() {},
+      querySelectorAll: (selector: string) => selector === 'main' ? collection([main])
+        : selector.includes('#prompt-textarea') ? collection([composer])
+          : selector.includes('send-button') ? collection([sendButton])
+            : collection([] as unknown[]),
+    };
+    const context = {
+      document,
+      location: { href: url },
+      URL,
+      Date,
+      Map,
+      Promise,
+      ForgeComputerChatgptCore: {
+        parseConversation: (value: string) => value === url ? { conversationId: id } : undefined,
+        normalizeText: (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim(),
+      },
+      chrome: { runtime: { onMessage: { addListener: (fn: typeof listener) => { listener = fn; } }, sendMessage() {} } },
+      MutationObserver: class {
+        constructor(private callback: () => void) {}
+        observe() { observers.push(this.callback); }
+        disconnect() {
+          const index = observers.indexOf(this.callback);
+          if (index >= 0) observers.splice(index, 1);
+        }
+      },
+      setTimeout: (callback: () => void, ms: number) => {
+        if (ms === 2_000) queueMicrotask(callback);
+        else {
+          const callbacks = timers.get(ms) ?? [];
+          callbacks.push(callback);
+          timers.set(ms, callbacks);
+        }
+        return 1;
+      },
+      clearTimeout() {},
+    };
+    runChromeContentScript(source, context);
+    if (!listener) throw new Error('content script listener was not installed');
+
+    const responsePromise = new Promise<Record<string, unknown>>((resolve) => {
+      listener!({ type: 'forge-computer-chatgpt-dispatch', prompt, expectedConversationId: id }, null, (value) => resolve(value as Record<string, unknown>));
+    });
+
+    await Promise.resolve();
+    for (const callback of timers.get(3_000) ?? []) callback();
+    if (committedText !== prompt) {
+      for (const callback of timers.get(5_000) ?? []) callback();
+    }
+    const response = await responsePromise;
+    return { response, timerKeys: [...timers.keys()] };
+  };
+
+  const exact = await run(prompt);
+  expect(exact.response).toMatchObject({ dispatched: true, confirmed: true });
+  expect(exact.timerKeys).toContain(5_000);
+
+  const wrong = await run('different user turn');
+  expect(wrong.response).toMatchObject({ dispatched: true, confirmed: false });
+  expect(wrong.timerKeys).toContain(5_000);
 });
 
 test('real Chrome content script preserves all prompt spaces and newlines during send readback', async () => {
@@ -698,7 +807,7 @@ test('real Chrome content script preserves all prompt spaces and newlines during
         sendMessage: () => undefined,
       } },
       MutationObserver: class { observe() {} disconnect() {} },
-      setTimeout: (callback: () => void, ms: number) => { if (ms === 75 || ms === 2_000) queueMicrotask(callback); return 1; },
+      setTimeout: (callback: () => void, ms: number) => { if (ms === 75 || ms === 2_000 || ms === 5_000) queueMicrotask(callback); return 1; },
       clearTimeout: () => undefined,
     };
     runChromeContentScript(content, context);
