@@ -15,6 +15,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 import { MAX_AGENT_TIMEOUT_MS, MIN_AGENT_TIMEOUT_MS } from '../../src/runtime/shared/runtime-config';
 import { getLocalBridgeJob, reconcileLocalBridgeJobs } from '../../src/cli/local-bridge/job-store';
 import {
@@ -839,6 +840,107 @@ describe('repository command execution lifecycle', () => {
     ]);
     expect(gitOutput(repoRoot, ['show', 'HEAD:README.md'])).toBe('race-owned');
     expect(gitOutput(repoRoot, ['status', '--short', '--', 'README.md'])).toBe('');
+  });
+
+  test('two Writers concurrently commit disjoint exact patches without losing either commit (#725)', async () => {
+    const controllerHome = tempRoot('forge-725-dual-commit-home-');
+    const repoRoot = tempRoot('forge-725-dual-commit-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    writeFileSync(join(repoRoot, 'a.txt'), 'a-base\n');
+    writeFileSync(join(repoRoot, 'b.txt'), 'b-base\n');
+    writeFileSync(join(repoRoot, 'other.txt'), 'other-base\n');
+    git(repoRoot, ['add', 'a.txt', 'b.txt', 'other.txt']);
+    git(repoRoot, ['commit', '-m', 'seed dual exact commits']);
+
+    writeFileSync(join(repoRoot, 'a.txt'), 'a-owned\n');
+    const patchA = gitRawOutput(repoRoot, ['diff', '--binary', '--', 'a.txt']);
+    writeFileSync(join(repoRoot, 'b.txt'), 'b-owned\n');
+    const patchB = gitRawOutput(repoRoot, ['diff', '--binary', '--', 'b.txt']);
+    writeFileSync(join(repoRoot, 'other.txt'), 'other-staged\n');
+    git(repoRoot, ['add', 'other.txt']);
+
+    const workerModule = pathToFileURL(join(process.cwd(), 'src/runtime/repositories/selected-path-actions.ts')).href;
+    const repositoryJson = JSON.stringify(repository);
+    const workerSource = `
+      import { existsSync, readFileSync, writeFileSync } from 'fs';
+      const { commitSelectedPatch } = await import(${JSON.stringify(workerModule)});
+      const controllerHome = process.env.DUAL_CONTROLLER_HOME;
+      const repository = JSON.parse(process.env.DUAL_REPOSITORY);
+      const path = process.env.DUAL_PATH;
+      const patchPath = process.env.DUAL_PATCH_PATH;
+      const message = process.env.DUAL_MESSAGE;
+      const ready = process.env.DUAL_READY;
+      const peerReady = process.env.DUAL_PEER_READY;
+      if (!controllerHome || !path || !patchPath || !message || !ready || !peerReady) {
+        throw new Error('missing dual commit worker env');
+      }
+      const waiter = new Int32Array(new SharedArrayBuffer(4));
+      const deadline = Date.now() + 5_000;
+      const result = commitSelectedPatch(controllerHome, repository, {
+        paths: [path],
+        patch: readFileSync(patchPath, 'utf8'),
+        message,
+        beforeRefUpdateGuard: ({ attempt }) => {
+          if (attempt !== 1) return;
+          writeFileSync(ready, 'ready');
+          while (!existsSync(peerReady)) {
+            if (Date.now() >= deadline) throw new Error('dual commit rendezvous timeout');
+            Atomics.wait(waiter, 0, 0, 5);
+          }
+        },
+      });
+      process.stdout.write(JSON.stringify(result));
+    `;
+    const patchAPath = join(repoRoot, '.dual-a.patch');
+    const patchBPath = join(repoRoot, '.dual-b.patch');
+    const readyA = join(repoRoot, '.dual-a-ready');
+    const readyB = join(repoRoot, '.dual-b-ready');
+    writeFileSync(patchAPath, patchA);
+    writeFileSync(patchBPath, patchB);
+
+    const spawnWriter = (path: string, patchPath: string, message: string, ready: string, peerReady: string) =>
+      Bun.spawn([process.execPath, '-e', workerSource], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          DUAL_CONTROLLER_HOME: controllerHome,
+          DUAL_REPOSITORY: repositoryJson,
+          DUAL_PATH: path,
+          DUAL_PATCH_PATH: patchPath,
+          DUAL_MESSAGE: message,
+          DUAL_READY: ready,
+          DUAL_PEER_READY: peerReady,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+    const writerA = spawnWriter('a.txt', patchAPath, 'writer A exact commit', readyA, readyB);
+    const writerB = spawnWriter('b.txt', patchBPath, 'writer B exact commit', readyB, readyA);
+    const [exitA, exitB] = await Promise.all([writerA.exited, writerB.exited]);
+    const [stdoutA, stdoutB, stderrA, stderrB] = await Promise.all([
+      new Response(writerA.stdout).text(),
+      new Response(writerB.stdout).text(),
+      new Response(writerA.stderr).text(),
+      new Response(writerB.stderr).text(),
+    ]);
+    if (exitA !== 0 || exitB !== 0) {
+      throw new Error(`dual commit worker failed: A(${exitA}) ${stderrA}; B(${exitB}) ${stderrB}`);
+    }
+    const resultA = JSON.parse(stdoutA) as { attempts: number; error?: unknown };
+    const resultB = JSON.parse(stdoutB) as { attempts: number; error?: unknown };
+    expect(resultA.error).toBeUndefined();
+    expect(resultB.error).toBeUndefined();
+    expect(Math.max(resultA.attempts, resultB.attempts)).toBeGreaterThanOrEqual(2);
+
+    const subjects = gitOutput(repoRoot, ['log', '-2', '--pretty=%s']).split(/\r?\n/);
+    expect(new Set(subjects)).toEqual(new Set(['writer A exact commit', 'writer B exact commit']));
+    expect(gitOutput(repoRoot, ['show', 'HEAD:a.txt'])).toBe('a-owned');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:b.txt'])).toBe('b-owned');
+    expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:other.txt'])).toBe('other-base');
   });
 
   test('exact patch rejects out-of-scope files before ref mutation (#716)', () => {

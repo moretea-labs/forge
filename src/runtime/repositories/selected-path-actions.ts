@@ -27,6 +27,9 @@ const MAX_SELECTED_PATHS = 128;
 const MAX_PATH_LENGTH = 4096;
 const MAX_EXACT_PATCH_BYTES = 4 * 1024 * 1024;
 const EXACT_PATCH_REF_RETRIES = 3;
+const SHORT_GIT_RESOURCE_WAIT_MS = 2_000;
+const SHORT_GIT_RESOURCE_RETRY_MS = 10;
+const SHORT_GIT_RESOURCE_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 
 export interface SelectedPathDiffResult {
   repoId: string;
@@ -154,6 +157,44 @@ function selectedPathMutationClaims(
       ? [claimGitIndex(repository.activeCheckoutId, repository.repoId), claimGitRefs(repository.repoId)]
       : [claimGitIndexRead(repository.activeCheckoutId, repository.repoId), claimGitRefsRead(repository.repoId)]),
   ]);
+}
+
+function selectedPatchSourceClaims(repository: RepositoryRecord, paths: string[]): ResourceClaimSpec[] {
+  return normalizeClaims(claimPathWrites(paths, repository.activeCheckoutId, repository.repoId));
+}
+
+function withShortGitResourceLease<T>(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  owner: string,
+  claims: ResourceClaimSpec[],
+  mutate: () => T,
+): T {
+  const deadline = Date.now() + SHORT_GIT_RESOURCE_WAIT_MS;
+  for (;;) {
+    try {
+      return withRepositoryMutationExclusion(
+        controllerHome,
+        repository.repoId,
+        owner,
+        mutate,
+        undefined,
+        normalizeClaims(claims),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.startsWith('REPOSITORY_PROCESS_LEASE_HELD:')) throw error;
+      if (Date.now() >= deadline) {
+        throw new Error(`GIT_RESOURCE_WAIT_TIMEOUT: ${message}`);
+      }
+      Atomics.wait(
+        SHORT_GIT_RESOURCE_WAIT_BUFFER,
+        0,
+        0,
+        Math.min(SHORT_GIT_RESOURCE_RETRY_MS, Math.max(1, deadline - Date.now())),
+      );
+    }
+  }
 }
 
 function runGit(
@@ -459,6 +500,7 @@ type SelectedPatchAttemptResult =
     };
 
 function selectedPatchCommitAttempt(
+  controllerHome: string,
   repository: RepositoryRecord,
   input: {
     paths: string[];
@@ -486,7 +528,13 @@ function selectedPatchCommitAttempt(
     headRef: input.headRef,
   });
 
-  const refUpdate = runGit(repository, ['update-ref', input.headRef, candidate.candidateHead, baseHead], 64 * 1024);
+  const refUpdate = withShortGitResourceLease(
+    controllerHome,
+    repository,
+    `selected-patch-ref-update:${repository.activeCheckoutId}`,
+    [claimGitRefs(repository.repoId)],
+    () => runGit(repository, ['update-ref', input.headRef, candidate.candidateHead, baseHead], 64 * 1024),
+  );
   if (!refUpdate.ok) {
     const latestHead = gitText(repository, ['rev-parse', '--verify', 'HEAD']);
     if (latestHead && latestHead !== baseHead && input.attempt < EXACT_PATCH_REF_RETRIES) {
@@ -495,7 +543,13 @@ function selectedPatchCommitAttempt(
     throw new Error(`SELECTED_PATCH_REF_UPDATE_FAILED: ${refUpdate.stderr || `exit ${refUpdate.exitCode}`}`);
   }
 
-  const indexReset = runGit(repository, ['reset', candidate.candidateHead, '--', ...input.paths], 64 * 1024);
+  const indexReset = withShortGitResourceLease(
+    controllerHome,
+    repository,
+    `selected-patch-index-reconcile:${repository.activeCheckoutId}`,
+    [claimGitIndex(repository.activeCheckoutId, repository.repoId)],
+    () => runGit(repository, ['reset', candidate.candidateHead, '--', ...input.paths], 64 * 1024),
+  );
   return {
     status: 'committed',
     baseHead,
@@ -514,6 +568,7 @@ function selectedPatchCommitAttempt(
 }
 
 function commitSelectedPatchUnderLease(
+  controllerHome: string,
   repository: RepositoryRecord,
   paths: string[],
   patch: string,
@@ -530,7 +585,7 @@ function commitSelectedPatchUnderLease(
   let firstBaseHead = '';
 
   for (let attempt = 1; attempt <= EXACT_PATCH_REF_RETRIES; attempt++) {
-    const result = selectedPatchCommitAttempt(repository, {
+    const result = selectedPatchCommitAttempt(controllerHome, repository, {
       paths,
       patch,
       message,
@@ -556,8 +611,10 @@ function commitSelectedPatchUnderLease(
 
 /**
  * Commit only the reviewed patch hunks. A private temporary index builds the
- * candidate tree, while update-ref performs short ref CAS. Unrelated dirty
- * hunks — including hunks in the same file — stay in the working tree.
+ * candidate tree. Source-path leases cover only the reviewed working-tree
+ * evidence; git refs and the shared index are leased only for their physical
+ * update windows. update-ref(oldHead) remains the ref CAS and rebuilds on a
+ * concurrent advance. Unrelated dirty hunks stay in the working tree.
  */
 export function commitSelectedPatch(
   controllerHome: string,
@@ -582,9 +639,9 @@ export function commitSelectedPatch(
     controllerHome,
     repository.repoId,
     `selected-patch-commit:${repository.activeCheckoutId}`,
-    () => commitSelectedPatchUnderLease(repository, paths, patch, message, input.beforeRefUpdateGuard),
+    () => commitSelectedPatchUnderLease(controllerHome, repository, paths, patch, message, input.beforeRefUpdateGuard),
     undefined,
-    selectedPathMutationClaims(repository, paths, 'commit'),
+    selectedPatchSourceClaims(repository, paths),
   );
 }
 
