@@ -11,6 +11,7 @@ import type { gcTerminalProcesses } from '../../execution/process-runtime/gc';
 import { assertRuntimeMayWrite } from '../../root/write-fence';
 import { cleanupPersistedCheckResults } from '../../execution/process-runtime/check-result-retention';
 import { cleanupRetiredExecutionJobs } from '../../execution/jobs/store';
+import { cleanupExpiredResourceTasks } from '../../resources/leases/task-scheduler';
 import {
   deriveForgeActionableFailureCode,
   maybeRegisterFailedReleaseSessionRepairs,
@@ -141,6 +142,12 @@ export async function runSchedulerPeriodicCleanup(input: {
     maybeRegisterFailedReleaseSessionRepairs({ controllerHome: input.controllerHome, now: () => input.nowMs });
   } catch (error) {
     console.error('[forge cleanup] release failure repair reconciliation failed:', error);
+  }
+
+  try {
+    cleanupExpiredResourceTasks(input.controllerHome, input.nowMs);
+  } catch (error) {
+    console.error('[forge cleanup] resource task queue cleanup failed:', error);
   }
 
   // Computer interaction-target tombstones are retention state. Their lifecycle truth is

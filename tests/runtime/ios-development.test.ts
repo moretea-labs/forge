@@ -14,6 +14,7 @@ import {
   iosAppBuild,
   iosAppInstall,
   iosAppLaunch,
+  iosAppPreflightCheck,
   iosProjectDiscover,
   iosSchemesList,
   iosSimulatorBoot,
@@ -24,6 +25,7 @@ import {
   iosXcodeStatus,
   iosXcodeTest,
   resetIosDevelopmentHooksForTest,
+  sanitizedIosToolEnvironment,
   setIosDevelopmentHooksForTest,
   type IosCommandResult,
 } from '../../src/runtime/safe-tooling';
@@ -1106,5 +1108,151 @@ describe('iOS development simulator reliability', () => {
     expect('source' in logs ? logs.source : undefined).toBe('host_unified_log_diagnostic_fallback');
     expect('content' in logs ? logs.content : '').toContain('host diagnostic log');
     expect('path' in logs && typeof logs.path === 'string' ? existsSync(join(repo.root, logs.path)) : false).toBe(true);
+  });
+
+  test('sanitizedIosToolEnvironment strips Forge runtime authority and Xcode/DYLD pollution while keeping DEVELOPER_DIR', () => {
+    const clean = sanitizedIosToolEnvironment({
+      PATH: '/usr/bin:/bin',
+      HOME: '/Users/dev',
+      DEVELOPER_DIR: '/Applications/Xcode.app/Contents/Developer',
+      FORGE_RUNTIME_INSTANCE_ID: 'rt-1',
+      FORGE_WRITER_CLAIM: 'writer-1',
+      FORGE_CONTROLLER_HOME: '/tmp/controller',
+      DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib',
+      DYLD_LIBRARY_PATH: '/tmp/lib',
+      OBJROOT: '/tmp/obj',
+      SYMROOT: '/tmp/sym',
+      XCODE_XCCONFIG_FILE: '/tmp/override.xcconfig',
+    });
+
+    expect(clean.PATH).toBe('/usr/bin:/bin');
+    expect(clean.HOME).toBe('/Users/dev');
+    expect(clean.DEVELOPER_DIR).toBe('/Applications/Xcode.app/Contents/Developer');
+    expect(clean.FORGE_RUNTIME_INSTANCE_ID).toBeUndefined();
+    expect(clean.FORGE_WRITER_CLAIM).toBeUndefined();
+    expect(clean.FORGE_CONTROLLER_HOME).toBeUndefined();
+    expect(clean.DYLD_INSERT_LIBRARIES).toBeUndefined();
+    expect(clean.DYLD_LIBRARY_PATH).toBeUndefined();
+    expect(clean.OBJROOT).toBeUndefined();
+    expect(clean.SYMROOT).toBeUndefined();
+    expect(clean.XCODE_XCCONFIG_FILE).toBeUndefined();
+  });
+
+  test('iosAppPreflightCheck verifies signature, Bundle ID, Team ID, and Entitlements consistency', async () => {
+    const repo = repository();
+    const plistXml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>aps-environment</key>
+  <string>production</string>
+  <key>com.apple.developer.applesignin</key>
+  <array>
+    <string>Default</string>
+  </array>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+</dict>
+</plist>`;
+
+    setIosDevelopmentHooksForTest({
+      platform: () => 'darwin',
+      runCommand: (command, args) => {
+        if (command === 'plutil') return result(command, args, { stdout: 'com.example.app\n' });
+        if (command === 'codesign' && args.includes('--verify')) return result(command, args);
+        if (command === 'codesign' && args.includes('--entitlements')) {
+          return result(command, args, { stdout: plistXml });
+        }
+        if (command === 'codesign' && args.includes('--verbose=4')) {
+          return result(command, args, {
+            stderr: [
+              'Identifier=com.example.app',
+              'TeamIdentifier=TEAM12345',
+              'CDHash=0123456789abcdef0123456789abcdef',
+              'Authority=Apple Development: Forge Tester (TEAM12345)',
+            ].join('\n'),
+          });
+        }
+        return result(command, args);
+      },
+    });
+
+    const okCheck = iosAppPreflightCheck(repo.record, {
+      appPath: repo.appPath,
+      expectedBundleId: 'com.example.app',
+      expectedTeamId: 'TEAM12345',
+      requiredEntitlements: {
+        'aps-environment': 'production',
+        'com.apple.developer.applesignin': ['Default'],
+        'com.apple.security.app-sandbox': true,
+      },
+    });
+    expect(okCheck.ready).toBe(true);
+    expect(okCheck.ok).toBe(true);
+    expect(okCheck.bundleId).toBe('com.example.app');
+    expect(okCheck.teamId).toBe('TEAM12345');
+    expect(okCheck.checks).toEqual({
+      signature: 'passed',
+      bundleId: 'passed',
+      teamId: 'passed',
+      entitlements: 'passed',
+    });
+
+    const mismatchCheck = iosAppPreflightCheck(repo.record, {
+      appPath: repo.appPath,
+      expectedBundleId: 'com.other.app',
+      expectedTeamId: 'OTHERTEAM',
+      requiredEntitlements: {
+        'aps-environment': 'development',
+      },
+    });
+    expect(mismatchCheck.ready).toBe(false);
+    expect(mismatchCheck.checks.bundleId).toBe('failed');
+    expect(mismatchCheck.checks.teamId).toBe('failed');
+    expect(mismatchCheck.checks.entitlements).toBe('failed');
+    expect(mismatchCheck.mismatches.length).toBe(3);
+
+    mkdirSync(join(repo.root, '.forge'), { recursive: true });
+    writeFileSync(
+      join(repo.root, '.forge', 'ios-workflow.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        project: { bundleId: 'com.example.app' },
+        signing: {
+          expectedTeamId: 'TEAM12345',
+          expectedBundleId: 'com.example.app',
+          requiredEntitlements: { 'aps-environment': 'production' },
+        },
+      }),
+      'utf8',
+    );
+    const pluginPreflight = await executeIosPluginAction({
+      controllerHome: repo.root,
+      repoId: repo.record.repoId,
+      repoRoot: repo.root,
+      pluginId: 'ios',
+      actionId: 'preflight_app',
+      requestId: 'req-preflight-1',
+      args: { app_path: repo.appPath },
+      origin: { surface: 'mcp', actor: 'test' },
+    });
+    expect(pluginPreflight.ready).toBe(true);
+    expect(pluginPreflight.teamId).toBe('TEAM12345');
+
+    const workflowInspection = await executeIosPluginAction({
+      controllerHome: repo.root,
+      repoId: repo.record.repoId,
+      repoRoot: repo.root,
+      pluginId: 'ios',
+      actionId: 'workflow_config',
+      requestId: 'req-workflow-1',
+      args: {},
+      origin: { surface: 'mcp', actor: 'test' },
+    });
+    expect((workflowInspection.workflowConfig as { configured?: boolean }).configured).toBe(true);
+    expect(
+      (workflowInspection.gitPolicy as { gitCommitReminder?: string[] }).gitCommitReminder?.some((line) =>
+        line.includes('.forge/ios-workflow.json'),
+      ),
+    ).toBe(true);
   });
 });

@@ -863,6 +863,10 @@
       "module": "controller",
       "resource": "pure"
     },
+    "tests/runtime/plugin-management-unified.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/process-admission.test.ts": {
       "module": "process-runtime",
       "resource": "pure"
@@ -937,6 +941,10 @@
     },
     "tests/runtime/requirement-store.test.ts": {
       "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/resource-task-scheduler.test.ts": {
+      "module": "process-runtime",
       "resource": "controller-home-isolated"
     },
     "tests/runtime/response-budget-error-code.test.ts": {

@@ -3,8 +3,35 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, utimesS
 import { basename, dirname, join, relative, resolve, sep } from 'path';
 import { spawnSync } from 'child_process';
 import { runBoundedChild } from '../shared/bounded-child-supervisor';
+import { runtimeAuthorityFreeEnvironment } from '../shared/process-environment';
 import { hostBuildParallelism } from '../resources/leases/host-build-admission';
 import type { RepositoryRecord } from '../../core/repository/types';
+
+const IOS_BUILD_POLLUTION_ENV_KEYS = [
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'DYLD_FALLBACK_LIBRARY_PATH',
+  'XCODE_XCCONFIG_FILE',
+  'OBJROOT',
+  'SYMROOT',
+  'CONFIGURATION_BUILD_DIR',
+  'BUILT_PRODUCTS_DIR',
+  'SHARED_PRECOMPS_DIR',
+  'MODULE_CACHE_DIR',
+] as const;
+
+/**
+ * Strip Forge Runtime private authority and Xcode/DYLD environment overrides
+ * so builds and inspections remain deterministic across hosts and sessions.
+ */
+export function sanitizedIosToolEnvironment(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const sanitized = runtimeAuthorityFreeEnvironment(baseEnv);
+  for (const key of IOS_BUILD_POLLUTION_ENV_KEYS) {
+    delete sanitized[key];
+  }
+  return sanitized;
+}
 
 export interface IosCommandResult {
   ok: boolean;
@@ -100,6 +127,7 @@ function runCommand(
   const executable = command === 'xcodebuild' ? (hooks.xcodebuildExecutable ?? command) : command;
   const result = spawnSync(executable, args, {
     cwd: options.cwd,
+    env: sanitizedIosToolEnvironment(),
     encoding: 'utf-8',
     timeout: options.timeoutMs ?? 30_000,
     maxBuffer: 4 * 1024 * 1024,
@@ -214,6 +242,7 @@ async function runCachedXcodeCommand(
     // descendants alive and blocking the caller's event loop during the build.
     const result = await runBoundedChild(hooks.xcodebuildExecutable ?? 'xcodebuild', args, {
       cwd: repository.canonicalRoot,
+      env: sanitizedIosToolEnvironment(),
       timeoutMs: boundedTimeoutMs,
       maxOutputBytes: 4 * 1024 * 1024,
       forwardSignals: true,
@@ -1895,5 +1924,237 @@ export async function iosUiSmokeTest(
     overallStatus: review.overallStatus,
     blockedStage: review.blockedStage,
     artifacts: review.artifacts,
+  };
+}
+
+export type IosEntitlementValue = string | boolean | number | string[];
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function parseXmlPlistDict(xml: string): Record<string, IosEntitlementValue> {
+  const dictStart = xml.indexOf('<dict>');
+  const dictEnd = xml.lastIndexOf('</dict>');
+  if (dictStart < 0 || dictEnd <= dictStart) return {};
+  const body = xml.slice(dictStart + '<dict>'.length, dictEnd);
+  const result: Record<string, IosEntitlementValue> = {};
+  const tokenPattern = /<key>([\s\S]*?)<\/key>\s*(<true\s*\/>|<false\s*\/>|<string>([\s\S]*?)<\/string>|<integer>([\s\S]*?)<\/integer>|<array>([\s\S]*?)<\/array>|<array\s*\/>)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenPattern.exec(body)) !== null) {
+    const key = decodeXmlEntities(match[1] ?? '').trim();
+    const rawValue = match[2] ?? '';
+    if (!key) continue;
+    if (/^<true\s*\/>$/.test(rawValue)) {
+      result[key] = true;
+    } else if (/^<false\s*\/>$/.test(rawValue)) {
+      result[key] = false;
+    } else if (match[3] !== undefined) {
+      result[key] = decodeXmlEntities(match[3]).trim();
+    } else if (match[4] !== undefined) {
+      const parsed = Number(match[4].trim());
+      if (Number.isFinite(parsed)) result[key] = parsed;
+    } else if (match[5] !== undefined) {
+      const items: string[] = [];
+      const itemPattern = /<string>([\s\S]*?)<\/string>/g;
+      let itemMatch: RegExpExecArray | null;
+      while ((itemMatch = itemPattern.exec(match[5])) !== null) {
+        items.push(decodeXmlEntities(itemMatch[1] ?? '').trim());
+      }
+      result[key] = items;
+    } else if (/^<array\s*\/>$/.test(rawValue)) {
+      result[key] = [];
+    }
+  }
+  return result;
+}
+
+function entitlementValuesEqual(actual: IosEntitlementValue | undefined, expected: string | boolean | string[]): boolean {
+  if (actual === undefined) return false;
+  if (typeof expected === 'boolean' || typeof expected === 'string') return actual === expected;
+  if (!Array.isArray(actual)) return false;
+  return expected.every((item) => actual.includes(item));
+}
+
+export interface IosAppPreflightInput {
+  appPath: string;
+  expectedBundleId?: string;
+  expectedTeamId?: string;
+  requiredEntitlements?: Record<string, string | boolean | string[]>;
+  requireSigned?: boolean;
+  artifactRoot?: string;
+}
+
+export interface IosAppPreflightCheckResult {
+  ready: boolean;
+  ok: boolean;
+  appPath: string;
+  bundleId?: string;
+  signedIdentifier?: string;
+  teamId?: string;
+  cdHash?: string;
+  authorities: string[];
+  signatureValid: boolean;
+  entitlements: Record<string, IosEntitlementValue>;
+  checks: {
+    signature: 'passed' | 'failed' | 'skipped_unsigned_allowed';
+    bundleId: 'passed' | 'failed' | 'not_configured';
+    teamId: 'passed' | 'failed' | 'not_configured';
+    entitlements: 'passed' | 'failed' | 'not_configured';
+  };
+  mismatches: Array<{ field: string; expected?: unknown; actual?: unknown; message: string }>;
+  warnings: string[];
+}
+
+export function iosAppPreflightCheck(
+  repository: RepositoryRecord,
+  input: IosAppPreflightInput,
+): IosAppPreflightCheckResult {
+  const unsupported = assertDarwin();
+  if (unsupported) {
+    throw new Error(unsupported.error.message);
+  }
+  const boundedAppPath = assertBoundedAppPath(repository, input.appPath, input.artifactRoot);
+  const relAppPath = artifactRelativePath(repository, boundedAppPath, input.artifactRoot);
+  const bundleId = readBuiltAppBundleId(repository, input.appPath, input.artifactRoot);
+  const requireSigned = input.requireSigned !== false;
+  const mismatches: IosAppPreflightCheckResult['mismatches'] = [];
+  const warnings: string[] = [];
+
+  const verified = runCommand('codesign', ['--verify', '--deep', '--strict', boundedAppPath], {
+    cwd: repository.canonicalRoot,
+    timeoutMs: 30_000,
+  });
+  const described = runCommand('codesign', ['-d', '--verbose=4', boundedAppPath], {
+    cwd: repository.canonicalRoot,
+    timeoutMs: 30_000,
+  });
+  const details = `${described.stdout}\n${described.stderr}`;
+  const signedIdentifier = details.match(/^Identifier=(.+)$/m)?.[1]?.trim();
+  const rawTeamId = details.match(/^TeamIdentifier=(.+)$/m)?.[1]?.trim();
+  const teamId = rawTeamId && rawTeamId !== 'not set' ? rawTeamId : undefined;
+  const cdHash = details.match(/^CDHash=([0-9A-Fa-f]+)$/m)?.[1]?.toLowerCase();
+  const authorities = [...details.matchAll(/^Authority=(.+)$/gm)]
+    .map((m) => m[1]?.trim())
+    .filter((entry): entry is string => Boolean(entry));
+
+  const entitlementsResult = runCommand('codesign', ['-d', '--entitlements', ':-', '--xml', boundedAppPath], {
+    cwd: repository.canonicalRoot,
+    timeoutMs: 30_000,
+  });
+  const entitlementsXml = `${entitlementsResult.stdout}\n${entitlementsResult.stderr}`;
+  const entitlements = entitlementsResult.ok ? parseXmlPlistDict(entitlementsXml) : {};
+
+  let signatureCheck: IosAppPreflightCheckResult['checks']['signature'] = 'passed';
+  if (!verified.ok) {
+    if (requireSigned) {
+      signatureCheck = 'failed';
+      mismatches.push({
+        field: 'signature',
+        expected: 'valid Apple code signature',
+        actual: (verified.stderr || verified.stdout || 'codesign --verify failed').trim(),
+        message: 'App bundle failed strict code signature verification.',
+      });
+    } else {
+      signatureCheck = 'skipped_unsigned_allowed';
+      warnings.push('App bundle is unsigned or ad-hoc verification failed, allowed because requireSigned=false.');
+    }
+  }
+
+  let bundleIdCheck: IosAppPreflightCheckResult['checks']['bundleId'] = 'not_configured';
+  if (!bundleId) {
+    bundleIdCheck = 'failed';
+    mismatches.push({
+      field: 'bundleId',
+      expected: input.expectedBundleId ?? 'non-empty CFBundleIdentifier in Info.plist',
+      actual: undefined,
+      message: 'Built app Info.plist is missing CFBundleIdentifier.',
+    });
+  } else {
+    if (signedIdentifier && signedIdentifier !== bundleId) {
+      bundleIdCheck = 'failed';
+      mismatches.push({
+        field: 'signedIdentifier',
+        expected: bundleId,
+        actual: signedIdentifier,
+        message: `Signed identifier (${signedIdentifier}) does not match Info.plist CFBundleIdentifier (${bundleId}).`,
+      });
+    }
+    if (input.expectedBundleId) {
+      if (bundleId !== input.expectedBundleId) {
+        bundleIdCheck = 'failed';
+        mismatches.push({
+          field: 'bundleId',
+          expected: input.expectedBundleId,
+          actual: bundleId,
+          message: `Built app CFBundleIdentifier (${bundleId}) does not match expected Bundle ID (${input.expectedBundleId}).`,
+        });
+      } else if (bundleIdCheck !== 'failed') {
+        bundleIdCheck = 'passed';
+      }
+    } else if (bundleIdCheck !== 'failed') {
+      bundleIdCheck = 'passed';
+    }
+  }
+
+  let teamIdCheck: IosAppPreflightCheckResult['checks']['teamId'] = 'not_configured';
+  if (input.expectedTeamId) {
+    if (teamId !== input.expectedTeamId) {
+      teamIdCheck = 'failed';
+      mismatches.push({
+        field: 'teamId',
+        expected: input.expectedTeamId,
+        actual: teamId,
+        message: `Signed TeamIdentifier (${teamId ?? 'none'}) does not match expected team (${input.expectedTeamId}).`,
+      });
+    } else {
+      teamIdCheck = 'passed';
+    }
+  }
+
+  let entitlementsCheck: IosAppPreflightCheckResult['checks']['entitlements'] = 'not_configured';
+  const requiredEntitlements = input.requiredEntitlements ?? {};
+  const entitlementEntries = Object.entries(requiredEntitlements);
+  if (entitlementEntries.length > 0) {
+    entitlementsCheck = 'passed';
+    for (const [key, expectedValue] of entitlementEntries) {
+      const actualValue = entitlements[key];
+      if (!entitlementValuesEqual(actualValue, expectedValue)) {
+        entitlementsCheck = 'failed';
+        mismatches.push({
+          field: `entitlements.${key}`,
+          expected: expectedValue,
+          actual: actualValue,
+          message: `Entitlement "${key}" does not match expected value.`,
+        });
+      }
+    }
+  }
+
+  const ok = mismatches.length === 0;
+  return {
+    ready: ok,
+    ok,
+    appPath: relAppPath,
+    bundleId,
+    signedIdentifier,
+    teamId,
+    cdHash,
+    authorities,
+    signatureValid: verified.ok,
+    entitlements,
+    checks: {
+      signature: signatureCheck,
+      bundleId: bundleIdCheck,
+      teamId: teamIdCheck,
+      entitlements: entitlementsCheck,
+    },
+    mismatches,
+    warnings,
   };
 }

@@ -27,8 +27,28 @@ const FIRST_PARTY_PLUGIN_ADAPTERS: readonly AssistantPluginAdapter[] = [
   pluginManagementAdapter,
 ];
 
+export interface FirstPartyPluginDescriptor {
+  pluginId: string;
+  scope: 'repository' | 'controller';
+  repositorySurface: boolean;
+  exposure: 'product' | 'internal';
+}
+
 export function listFirstPartyPluginAdapters(): readonly AssistantPluginAdapter[] {
   return FIRST_PARTY_PLUGIN_ADAPTERS;
+}
+
+export function getFirstPartyPluginAdapter(pluginId: string): AssistantPluginAdapter | undefined {
+  return FIRST_PARTY_PLUGIN_ADAPTERS.find((adapter) => adapter.pluginId === pluginId);
+}
+
+export function listFirstPartyPluginDescriptors(): FirstPartyPluginDescriptor[] {
+  return FIRST_PARTY_PLUGIN_ADAPTERS.map((adapter) => ({
+    pluginId: adapter.pluginId,
+    scope: adapter.scope ?? 'repository',
+    repositorySurface: adapter.repositorySurface === true,
+    exposure: adapter.exposure ?? 'product',
+  }));
 }
 
 export function createFirstPartyPluginAdapterMap(): Map<string, AssistantPluginAdapter> {

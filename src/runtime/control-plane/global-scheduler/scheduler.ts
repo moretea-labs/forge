@@ -22,6 +22,11 @@ import { cleanupSchedulerWorkerProcesses } from './worker-process';
 import { spawnSchedulerPeriodicCleanup, type SchedulerPeriodicCleanupSpawnResult } from './periodic-cleanup-process';
 import { normalizeSchedulerConfig, type SchedulerConfig } from './config';
 import { readSchedulerHealthSnapshot, writeSchedulerHealthSnapshot } from './state';
+import {
+  cleanupExpiredResourceTasks,
+  getResourceSchedulerTelemetry,
+  type ResourceSchedulerTelemetry,
+} from '../../resources/leases/task-scheduler';
 export { normalizeSchedulerConfig } from './config';
 export type { SchedulerConfig } from './config';
 export {
@@ -32,6 +37,8 @@ export type {
   SchedulerHealthSnapshot,
   SchedulerStateSnapshotInput,
 } from './state';
+export { cleanupExpiredResourceTasks, getResourceSchedulerTelemetry };
+export type { ResourceSchedulerTelemetry };
 
 const SCHEDULE_TICK_INTERVAL_MS = 30_000;
 export const SCHEDULER_RECONCILIATION_INTERVAL_MS = 5_000;
@@ -172,6 +179,10 @@ export class GlobalScheduler {
       }
     });
     return true;
+  }
+
+  getResourceTelemetry(nowMs?: number): ResourceSchedulerTelemetry {
+    return getResourceSchedulerTelemetry(this.controllerHome, nowMs);
   }
 
   async tick(): Promise<{ activeJobs: number }> {

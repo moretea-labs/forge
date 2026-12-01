@@ -7,6 +7,7 @@ import {
   iosAppBuild,
   iosAppInstall,
   iosAppLaunch,
+  iosAppPreflightCheck,
   iosXcodeTest,
   iosDevelopmentPlatform,
   iosProjectDiscover,
@@ -28,7 +29,10 @@ import type {
 } from './types';
 import { AssistantPluginError } from './errors';
 import { resolveAppStoreConnectXcodeAuthenticationReference } from './app-store-connect-adapter';
-import { readIosWorkflowConfig } from '../safe-tooling/ios-workflow-config';
+import {
+  inspectRepositoryForgeConfigGitPolicy,
+  readIosWorkflowConfig,
+} from '../safe-tooling/ios-workflow-config';
 import { recordIosTestEvidenceOwner } from '../control-plane/generated-cache-retention';
 import {
   executeIosAgentDeviceAction,
@@ -219,9 +223,9 @@ function capabilities(): AssistantPluginCapability[] {
     {
       capabilityId: 'ios-discovery',
       title: 'iOS Project Discovery',
-      description: 'Discover workspaces, projects, schemes, and simulator readiness.',
+      description: 'Discover workspaces, projects, schemes, workflow config, preflight checks, and simulator readiness.',
       scopes: ['ios.discover'],
-      actions: ['discover_project', 'list_schemes', 'xcode_status', 'list_simulators'],
+      actions: ['discover_project', 'list_schemes', 'xcode_status', 'list_simulators', 'workflow_config', 'preflight_app'],
     },
     {
       capabilityId: 'ios-smoke-review',
@@ -295,6 +299,47 @@ function actions(): AssistantPluginActionDescriptor[] {
       scopes: ['ios.discover'],
       resourceClaims: readClaims,
       argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      actionId: 'workflow_config',
+      title: 'Inspect iOS workflow & Git config policy',
+      description:
+        'Read declarative .forge/ios-workflow.json defaults, project discovery, and Git tracking vs. ignore policy for .forge/ configuration files.',
+      readOnly: true,
+      risk: 'readonly',
+      confirmation: 'none',
+      defaultTimeoutMs: 15_000,
+      cancellable: false,
+      idempotent: true,
+      scopes: ['ios.discover'],
+      resourceClaims: readClaims,
+      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      actionId: 'preflight_app',
+      title: 'Preflight signed iOS app bundle',
+      description:
+        'Verify code signature, CFBundleIdentifier, TeamIdentifier, and required Entitlements consistency for a built .app bundle.',
+      readOnly: true,
+      risk: 'readonly',
+      confirmation: 'none',
+      defaultTimeoutMs: 30_000,
+      cancellable: false,
+      idempotent: true,
+      scopes: ['ios.discover'],
+      resourceClaims: readClaims,
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          app_path: { type: 'string' },
+          expected_bundle_id: { type: 'string' },
+          expected_team_id: { type: 'string' },
+          required_entitlements: { type: 'object' },
+          require_signed: { type: 'boolean' },
+        },
+        required: ['app_path'],
+        additionalProperties: false,
+      },
     },
     {
       actionId: 'list_schemes',
@@ -531,7 +576,12 @@ export async function executeIosPluginAction(
     );
   }
   const currentPlatform = iosDevelopmentPlatform();
-  if (currentPlatform !== 'darwin' && input.actionId !== 'discover_project' && input.actionId !== 'xcode_status') {
+  if (
+    currentPlatform !== 'darwin' &&
+    input.actionId !== 'discover_project' &&
+    input.actionId !== 'xcode_status' &&
+    input.actionId !== 'workflow_config'
+  ) {
     throw new AssistantPluginError(
       'PLUGIN_DEPENDENCY_MISSING',
       'iOS plugin actions require macOS with Xcode/Simulator.',
@@ -580,6 +630,47 @@ export async function executeIosPluginAction(
     }
     case 'discover_project':
       return { ...iosProjectDiscover(repository) };
+    case 'workflow_config': {
+      const workflow = readIosWorkflowConfig(input.repoRoot);
+      return {
+        workflowConfig: workflow,
+        discovery: iosProjectDiscover(repository),
+        gitPolicy: inspectRepositoryForgeConfigGitPolicy(input.repoRoot),
+      };
+    }
+    case 'preflight_app': {
+      const appPath = stringValue(input.args.app_path);
+      if (!appPath) {
+        throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'app_path is required.', { retryable: false });
+      }
+      const workflow = readIosWorkflowConfig(input.repoRoot);
+      if (!workflow.ready) {
+        throw new AssistantPluginError(
+          workflow.error.code,
+          'Invalid Forge iOS workflow config at ' + workflow.path + ': ' + workflow.error.message,
+          { retryable: false, details: { path: workflow.path } },
+        );
+      }
+      const requiredEntitlements =
+        input.args.required_entitlements &&
+        typeof input.args.required_entitlements === 'object' &&
+        !Array.isArray(input.args.required_entitlements)
+          ? (input.args.required_entitlements as Record<string, string | boolean | string[]>)
+          : workflow.config.signing?.requiredEntitlements;
+      return {
+        ...iosAppPreflightCheck(repository, {
+          appPath,
+          expectedBundleId:
+            stringValue(input.args.expected_bundle_id) ??
+            workflow.config.signing?.expectedBundleId ??
+            workflow.config.project?.bundleId,
+          expectedTeamId: stringValue(input.args.expected_team_id) ?? workflow.config.signing?.expectedTeamId,
+          requiredEntitlements,
+          requireSigned: typeof input.args.require_signed === 'boolean' ? input.args.require_signed : true,
+          artifactRoot,
+        }),
+      };
+    }
     case 'list_schemes':
       return {
         ...iosSchemesList(repository, {

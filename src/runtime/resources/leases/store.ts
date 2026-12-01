@@ -215,7 +215,7 @@ function leaseLifecycleData(lease: ExecutionLease): Record<string, unknown> {
 function appendLeaseLifecycleEvent(
   controllerHome: string,
   lease: ExecutionLease,
-  eventType: 'lease_acquired' | 'lease_released' | 'lease_expired' | 'lease_fenced',
+  eventType: 'lease_acquired' | 'lease_released' | 'lease_expired' | 'lease_fenced' | 'lease_preempted',
   additionalData: Record<string, unknown> = {},
 ): void {
   appendRuntimeEvent(controllerHome, {
@@ -291,6 +291,17 @@ export function listActiveLeases(controllerHome: string, repoId: string): Execut
     { scope: 'global', resource: 'execution-leases' },
     `lease-list:${repoId}`,
     () => listActiveLeasesUnlocked(controllerHome, repoId),
+    10_000,
+  );
+}
+
+/** Instance-wide active leases across all repositories from the sole ExecutionLease store. */
+export function listAllActiveExecutionLeases(controllerHome: string): ExecutionLease[] {
+  return withControllerLock(
+    controllerHome,
+    { scope: 'global', resource: 'execution-leases' },
+    'lease-list:all',
+    () => listAllActiveLeases(controllerHome),
     10_000,
   );
 }
@@ -771,6 +782,66 @@ export function releaseExecutionLeases(
       }
     }
     return releasedCount;
+  });
+}
+
+export interface LeasePreemptionResult {
+  releasedCount: number;
+  releasedLeases: ExecutionLease[];
+}
+
+/**
+ * Preempt active execution leases held by a lower-priority task owner,
+ * recording a durable lease_preempted receipt before deleting the lease files.
+ */
+export function preemptExecutionLeases(
+  controllerHome: string,
+  repoId: string,
+  targetOwnerJobId: string,
+  input: {
+    preemptedByJobId: string;
+    reason: string;
+    expected?: ExpectedLeaseRef[];
+    options?: Pick<
+      LeaseAcquisitionOptions,
+      'visibility' | 'notifyScheduler' | 'invalidateProjection' | 'emitRuntimeEvent'
+    >;
+  },
+): LeasePreemptionResult {
+  assertExecutionLeaseReleaseWritable(controllerHome);
+  return withSynchronousLeaseIndexLock(controllerHome, `lease-preempt:${targetOwnerJobId}`, () => {
+    const expectedRefs = expectedLeaseMap(input.expected);
+    const releasedLeases: ExecutionLease[] = [];
+    let visibility: LeaseVisibility = input.options?.visibility ?? 'durable';
+    for (const lease of listActiveLeasesUnlocked(controllerHome, repoId)) {
+      if (lease.ownerJobId !== targetOwnerJobId) continue;
+      if (expectedRefs && !leaseMatchesExpected(lease, expectedRefs.get(lease.leaseId))) continue;
+      visibility = lease.visibility ?? visibility;
+      appendLeaseLifecycleEvent(controllerHome, lease, 'lease_preempted', {
+        releaseReason: 'preempted',
+        preemptedByJobId: input.preemptedByJobId,
+        preemptionReason: input.reason,
+      });
+      leaseSideEffectMetrics.durableReleaseEvents += 1;
+      removeFile(leasePath(controllerHome, repoId, lease.leaseId));
+      if (lease.visibility === 'ephemeral') leaseSideEffectMetrics.ephemeralReleases += 1;
+      releasedLeases.push(lease);
+    }
+    if (releasedLeases.length > 0) {
+      const effects = resolveSideEffects(input.options, visibility);
+      if (effects.invalidateProjection) {
+        markRepositoryProjectionDirty(controllerHome, repoId, `leases-preempted:${targetOwnerJobId}`);
+        leaseSideEffectMetrics.projectionDirtyMarks += 1;
+      }
+      if (effects.notifyScheduler) {
+        touchSchedulerWakeSignal(controllerHome, `leases-preempted:${targetOwnerJobId}`);
+        leaseSideEffectMetrics.schedulerWakes += 1;
+      }
+    }
+    return {
+      releasedCount: releasedLeases.length,
+      releasedLeases,
+    };
   });
 }
 

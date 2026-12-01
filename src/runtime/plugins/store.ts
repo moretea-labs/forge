@@ -23,6 +23,7 @@ import { appendRuntimeEvent } from '../evidence/event-ledger';
 import { redactSensitiveText, redactSensitiveValue } from '../evidence/sensitive-output';
 import { readJsonFile, sanitizeFileComponent, writeJsonAtomic } from '../shared/json-files';
 import { createFirstPartyPluginAdapterMap } from './first-party-registry';
+import { applyFirstPartyPluginStateOverride } from './first-party-state';
 import {
   reconcileFirstPartyExternalPluginRegistration,
   reconcileFirstPartyExternalPluginRegistrations,
@@ -332,12 +333,15 @@ function computeControllerManifest(
   if (!adapter || !adapterMatchesController(adapter)) throw new Error(`PLUGIN_NOT_FOUND: ${pluginId}`);
   const previous = readControllerStoredPluginManifest(controllerHome, pluginId);
   const root = controllerSystemRoot(controllerHome);
-  const built = adapter.buildManifest(previous?.revision ?? 0, previous?.updatedAt, root, {
+  const builtRaw = adapter.buildManifest(previous?.revision ?? 0, previous?.updatedAt, root, {
     controllerHome,
     repoId: CONTROLLER_PLUGIN_GRANT_SCOPE,
     repoRoot: root,
     controllerScoped: true,
   });
+  const built = PLUGIN_ADAPTERS.has(pluginId)
+    ? applyFirstPartyPluginStateOverride(controllerHome, builtRaw)
+    : builtRaw;
   const changed = !previous || fingerprintManifest(previous) !== fingerprintManifest(built);
   return {
     ...built,
@@ -597,6 +601,23 @@ function invalidateAssistantPluginManifestCache(controllerHome: string, repoId: 
   }
 }
 
+function invalidatePluginManifestCacheAcrossAllScopes(controllerHome: string, pluginId: string): void {
+  const controllerPrefix = `${controllerHome}::`;
+  for (const key of pluginManifestListCache.keys()) {
+    if (key.startsWith(controllerPrefix)) pluginManifestListCache.delete(key);
+  }
+  for (const key of pluginManifestDiscoveryListCache.keys()) {
+    if (key.startsWith(controllerPrefix)) pluginManifestDiscoveryListCache.delete(key);
+  }
+  const suffixFalse = `::${pluginId}::false`;
+  const suffixTrue = `::${pluginId}::true`;
+  for (const key of pluginManifestItemCache.keys()) {
+    if (key.startsWith(controllerPrefix) && (key.endsWith(suffixFalse) || key.endsWith(suffixTrue))) {
+      pluginManifestItemCache.delete(key);
+    }
+  }
+}
+
 export function clearAssistantPluginManifestCacheForTest(): void {
   pluginManifestListCache.clear();
   pluginManifestDiscoveryListCache.clear();
@@ -699,12 +720,15 @@ function computeManifest(
   const adapter = resolvedAdapter ?? resolvePluginAdapter(controllerHome, pluginId);
   if (!adapter || !adapterMatchesRepository(adapter, repository)) throw new Error(`PLUGIN_NOT_FOUND: ${pluginId}`);
   const previous = readStoredManifest(controllerHome, repository.repoId, pluginId);
-  const built = adapter.buildManifest(previous?.revision ?? 0, previous?.updatedAt, repository.canonicalRoot, {
+  const builtRaw = adapter.buildManifest(previous?.revision ?? 0, previous?.updatedAt, repository.canonicalRoot, {
     controllerHome,
     repoId: repository.repoId,
     repoRoot: repository.canonicalRoot,
     controllerScoped: false,
   });
+  const built = PLUGIN_ADAPTERS.has(pluginId)
+    ? applyFirstPartyPluginStateOverride(controllerHome, builtRaw)
+    : builtRaw;
   const changed = !previous || fingerprintManifest(previous) !== fingerprintManifest(built);
   return {
     ...built,
@@ -2659,6 +2683,9 @@ async function executePluginActionInScope(
       : getAssistantPluginManifestForExecution(input.controllerHome, scope.repository!, input.pluginId, adapter);
   const manifest = manifestLookup.manifest;
   const action = actionForManifest(manifest, input.actionId);
+  if (PLUGIN_ADAPTERS.has(input.pluginId) && !manifest.enabled && action.actionId !== 'configure') {
+    throw new AssistantPluginError('PLUGIN_DISABLED', `${input.pluginId} is disabled.`, { retryable: false });
+  }
   if (action.executionMode === 'direct_non_persistent') {
     throw new Error(`PLUGIN_DIRECT_NON_PERSISTENT_APPLICATION_PATH_REQUIRED: ${input.pluginId}/${input.actionId}`);
   }
@@ -2687,16 +2714,20 @@ async function executePluginActionInScope(
     for (const affectedPluginId of adapter.affectedPluginIdsAfterAction?.(input.actionId, result) ?? []) {
       if (!affectedPluginId || affectedPluginId === input.pluginId) continue;
       const affectedAdapter = resolvePluginAdapter(input.controllerHome, affectedPluginId);
+      invalidatePluginManifestCacheAcrossAllScopes(input.controllerHome, affectedPluginId);
       if (scope.kind === 'controller') {
-        invalidateAssistantPluginManifestCache(input.controllerHome, CONTROLLER_PLUGIN_CACHE_SCOPE, affectedPluginId);
         if (affectedAdapter && adapterMatchesController(affectedAdapter)) {
           syncControllerPluginManifest(input.controllerHome, affectedPluginId);
         } else {
           removeControllerPluginManifestProjection(input.controllerHome, affectedPluginId);
         }
+        for (const repo of listRepositories(input.controllerHome, { includeRemoved: false })) {
+          if (affectedAdapter && adapterMatchesRepository(affectedAdapter, repo)) {
+            syncAssistantPluginManifest(input.controllerHome, repo, affectedPluginId);
+          }
+        }
       } else {
         const repository = scope.repository!;
-        invalidateAssistantPluginManifestCache(input.controllerHome, repository.repoId, affectedPluginId);
         if (affectedAdapter && adapterMatchesRepository(affectedAdapter, repository)) {
           syncAssistantPluginManifest(input.controllerHome, repository, affectedPluginId);
         } else {

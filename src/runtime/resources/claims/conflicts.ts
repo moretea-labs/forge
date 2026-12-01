@@ -16,6 +16,7 @@ import type { ExecutionLease } from '../leases/types';
  * Unknown/name-selected devices retain the legacy host-wide fence.
  */
 export const IOS_SIMULATOR_TEST_RESOURCE = 'host-service:ios-simulator-test';
+export const IOS_PHYSICAL_DEVICE_RESOURCE = 'host-service:ios-physical-device';
 
 export function iosSimulatorResourceKey(udid?: unknown): string {
   if (typeof udid !== 'string') return IOS_SIMULATOR_TEST_RESOURCE;
@@ -23,6 +24,12 @@ export function iosSimulatorResourceKey(udid?: unknown): string {
   return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(exact)
     ? `${IOS_SIMULATOR_TEST_RESOURCE}:udid:${exact.toUpperCase()}`
     : IOS_SIMULATOR_TEST_RESOURCE;
+}
+
+export function iosPhysicalDeviceResourceKey(udid?: unknown): string {
+  if (typeof udid !== 'string') return IOS_PHYSICAL_DEVICE_RESOURCE;
+  const exact = udid.trim().toUpperCase();
+  return exact ? `${IOS_PHYSICAL_DEVICE_RESOURCE}:udid:${exact}` : IOS_PHYSICAL_DEVICE_RESOURCE;
 }
 
 function normalizeResourceKey(key: string): string {
@@ -114,6 +121,12 @@ export function resourceKeysOverlap(leftRaw: string, rightRaw: string): boolean 
   if (
     (left === IOS_SIMULATOR_TEST_RESOURCE && right.startsWith(scopedPrefix)) ||
     (right === IOS_SIMULATOR_TEST_RESOURCE && left.startsWith(scopedPrefix))
+  )
+    return true;
+  const physicalPrefix = `${IOS_PHYSICAL_DEVICE_RESOURCE}:udid:`;
+  if (
+    (left === IOS_PHYSICAL_DEVICE_RESOURCE && right.startsWith(physicalPrefix)) ||
+    (right === IOS_PHYSICAL_DEVICE_RESOURCE && left.startsWith(physicalPrefix))
   )
     return true;
 

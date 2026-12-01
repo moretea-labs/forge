@@ -1,14 +1,23 @@
+import { randomUUID } from 'crypto';
+import { join } from 'path';
+import { controllerSystemRoot } from '../../effects/controller-home';
+import type { ControllerLockRecord } from '../../effects/controller-locks';
+import { iosPhysicalDeviceResourceKey } from '../resources/claims/conflicts';
 import {
-  acquireControllerLock,
-  ControllerLockContentionError,
-  readControllerLock,
-  releaseControllerLock,
-  renewControllerLock,
-  type ControllerLockRecord,
-} from '../../effects/controller-locks';
+  acquireExecutionLeases,
+  listConflictingResourceLeases,
+  releaseExecutionLeases,
+  renewExecutionLeases,
+} from '../resources/leases/store';
+import type { ExecutionLease } from '../resources/leases/types';
 
-const IOS_DEVICE_LOCK_PREFIX = 'ios-device:';
 const IOS_DEVICE_LOCK_TTL_MS = 2 * 60 * 60_000;
+const EPHEMERAL_LEASE_OPTIONS = {
+  visibility: 'ephemeral' as const,
+  notifyScheduler: false,
+  invalidateProjection: false,
+  emitRuntimeEvent: false,
+};
 
 export interface IosDeviceOwnershipResult {
   acquired: boolean;
@@ -19,7 +28,7 @@ export interface IosDeviceOwnershipResult {
 function deviceResourceKey(deviceIdentifier: string): string {
   const normalized = deviceIdentifier.trim().toUpperCase();
   if (!normalized) throw new Error('IOS_DEVICE_IDENTIFIER_REQUIRED');
-  return `${IOS_DEVICE_LOCK_PREFIX}${normalized}`;
+  return iosPhysicalDeviceResourceKey(normalized);
 }
 
 function sessionOwner(repoId: string, interactionId: string): string {
@@ -29,15 +38,29 @@ function sessionOwner(repoId: string, interactionId: string): string {
   return `ios-device-session:${repo}:${interaction}`;
 }
 
-function blocker(lock: ControllerLockRecord) {
+function leaseToLockRecord(controllerHome: string, lease: ExecutionLease): ControllerLockRecord {
   return {
-    lockId: lock.lockId,
-    owner: lock.owner,
-    pid: lock.pid,
-    acquiredAt: lock.acquiredAt,
-    heartbeatAt: lock.heartbeatAt,
-    ...(lock.expiresAt ? { expiresAt: lock.expiresAt } : {}),
-  } satisfies IosDeviceOwnershipResult['blocker'];
+    lockId: lease.leaseId,
+    scope: 'global',
+    resource: lease.resourceKey,
+    owner: lease.ownerJobId,
+    pid: process.pid,
+    acquiredAt: lease.acquiredAt,
+    heartbeatAt: lease.heartbeatAt,
+    expiresAt: lease.expiresAt,
+    path: join(controllerSystemRoot(controllerHome), 'execution-leases', 'active', `${lease.leaseId}.json`),
+  };
+}
+
+function blockerFromLease(lease: ExecutionLease): NonNullable<IosDeviceOwnershipResult['blocker']> {
+  return {
+    lockId: lease.leaseId,
+    owner: lease.ownerJobId,
+    pid: process.pid,
+    acquiredAt: lease.acquiredAt,
+    heartbeatAt: lease.heartbeatAt,
+    expiresAt: lease.expiresAt,
+  };
 }
 
 // Use the hardware UDID as the single physical iPhone identity shared with XCTest.
@@ -54,22 +77,51 @@ export function ensureIosDeviceOwnership(
   interactionId: string,
   deviceIdentifier: string,
 ): IosDeviceOwnershipResult {
-  const key = { scope: 'global' as const, resource: deviceResourceKey(deviceIdentifier) };
+  const resourceKey = deviceResourceKey(deviceIdentifier);
   const owner = sessionOwner(repoId, interactionId);
-  const current = readControllerLock(controllerHome, key);
-  if (current) {
-    if (current.owner !== owner) return { acquired: false, blocker: blocker(current) };
-    return { acquired: true, lock: renewControllerLock(controllerHome, key, current.lockId, IOS_DEVICE_LOCK_TTL_MS) };
+  const conflicting = listConflictingResourceLeases(controllerHome, resourceKey);
+  const owned = conflicting.find((lease) => lease.ownerJobId === owner && lease.repoId === repoId);
+  if (owned) {
+    const otherBlocker = conflicting.find((lease) => lease.leaseId !== owned.leaseId);
+    if (otherBlocker) return { acquired: false, blocker: blockerFromLease(otherBlocker) };
+    const renewed = renewExecutionLeases(controllerHome, repoId, owner, IOS_DEVICE_LOCK_TTL_MS, [
+      {
+        leaseId: owned.leaseId,
+        fencingToken: owned.fencingToken,
+        repoId: owned.repoId,
+        resourceKey: owned.resourceKey,
+        ownerIdentityDigest: owned.ownerIdentityDigest,
+      },
+    ]);
+    return renewed[0] ? { acquired: true, lock: leaseToLockRecord(controllerHome, renewed[0]) } : { acquired: false };
   }
-  try {
-    return { acquired: true, lock: acquireControllerLock(controllerHome, key, owner, IOS_DEVICE_LOCK_TTL_MS) };
-  } catch (error) {
-    if (!(error instanceof ControllerLockContentionError)) throw error;
-    const raced = readControllerLock(controllerHome, key);
-    if (!raced) return { acquired: false };
-    if (raced.owner !== owner) return { acquired: false, blocker: blocker(raced) };
-    return { acquired: true, lock: renewControllerLock(controllerHome, key, raced.lockId, IOS_DEVICE_LOCK_TTL_MS) };
+  if (conflicting.length > 0) {
+    return { acquired: false, blocker: blockerFromLease(conflicting[0]!) };
   }
+
+  const acquisition = acquireExecutionLeases(
+    controllerHome,
+    repoId,
+    owner,
+    [{ resourceKey, mode: 'exclusive' }],
+    { ...EPHEMERAL_LEASE_OPTIONS, ttlMs: IOS_DEVICE_LOCK_TTL_MS },
+  );
+  if (acquisition.acquired && acquisition.leases[0]) {
+    return { acquired: true, lock: leaseToLockRecord(controllerHome, acquisition.leases[0]) };
+  }
+  const firstBlocker = acquisition.blockers[0];
+  if (!firstBlocker) return { acquired: false };
+  const nowIso = new Date().toISOString();
+  return {
+    acquired: false,
+    blocker: {
+      lockId: firstBlocker.leaseId,
+      owner: firstBlocker.ownerJobId,
+      pid: process.pid,
+      acquiredAt: nowIso,
+      heartbeatAt: nowIso,
+    },
+  };
 }
 
 export function releaseIosDeviceOwnership(
@@ -78,11 +130,26 @@ export function releaseIosDeviceOwnership(
   interactionId: string,
   deviceIdentifier: string,
 ): boolean {
-  const key = { scope: 'global' as const, resource: deviceResourceKey(deviceIdentifier) };
-  const current = readControllerLock(controllerHome, key);
-  if (!current || current.owner !== sessionOwner(repoId, interactionId)) return false;
-  releaseControllerLock(controllerHome, key, current.lockId);
-  return true;
+  const resourceKey = deviceResourceKey(deviceIdentifier);
+  const owner = sessionOwner(repoId, interactionId);
+  const conflicting = listConflictingResourceLeases(controllerHome, resourceKey).filter(
+    (lease) => lease.ownerJobId === owner && lease.repoId === repoId,
+  );
+  if (conflicting.length === 0) return false;
+  const released = releaseExecutionLeases(
+    controllerHome,
+    repoId,
+    owner,
+    conflicting.map((lease) => ({
+      leaseId: lease.leaseId,
+      fencingToken: lease.fencingToken,
+      repoId: lease.repoId,
+      resourceKey: lease.resourceKey,
+      ownerIdentityDigest: lease.ownerIdentityDigest,
+    })),
+    EPHEMERAL_LEASE_OPTIONS,
+  );
+  return released > 0;
 }
 
 export async function withIosDeviceTransientOwnership<T>(
@@ -92,12 +159,36 @@ export async function withIosDeviceTransientOwnership<T>(
   deviceIdentifier: string,
   operation: () => T | Promise<T>,
 ): Promise<T> {
-  const key = { scope: 'global' as const, resource: deviceResourceKey(deviceIdentifier) };
-  const owner = `ios-device-transient:${repoId}:${requestId}`;
-  const lock = acquireControllerLock(controllerHome, key, owner, undefined);
+  const resourceKey = deviceResourceKey(deviceIdentifier);
+  const owner = `ios-device-transient:${repoId}:${requestId}:${randomUUID().slice(0, 8)}`;
+  const acquisition = acquireExecutionLeases(
+    controllerHome,
+    repoId,
+    owner,
+    [{ resourceKey, mode: 'exclusive' }],
+    { ...EPHEMERAL_LEASE_OPTIONS, ttlMs: IOS_DEVICE_LOCK_TTL_MS },
+  );
+  if (!acquisition.acquired) {
+    const blocker = acquisition.blockers[0];
+    throw new Error(
+      `IOS_DEVICE_LEASE_BUSY: ${resourceKey} is owned by ${blocker?.ownerJobId ?? 'another active session'}`,
+    );
+  }
   try {
     return await operation();
   } finally {
-    releaseControllerLock(controllerHome, key, lock.lockId);
+    releaseExecutionLeases(
+      controllerHome,
+      repoId,
+      owner,
+      acquisition.leases.map((lease) => ({
+        leaseId: lease.leaseId,
+        fencingToken: lease.fencingToken,
+        repoId: lease.repoId,
+        resourceKey: lease.resourceKey,
+        ownerIdentityDigest: lease.ownerIdentityDigest,
+      })),
+      EPHEMERAL_LEASE_OPTIONS,
+    );
   }
 }
