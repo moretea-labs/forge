@@ -158,6 +158,46 @@ struct AgentCapabilitiesInspector: View {
                         actionTitle:extensionActionTitle(extensionPoint),
                         action:{ extensionAction(extensionPoint) }
                     )
+                    if extensionPoint == .skills,
+                       let skills = model.agentExtensions?.skills, !skills.isEmpty
+                    {
+                        VStack(alignment:.leading,spacing:5) {
+                            Text("只作用于当前会话 · 最多启用 4 个 · 发送时读取，不自动执行")
+                                .font(.system(size:9.25))
+                                .foregroundStyle(.tertiary)
+                            ForEach(Array(skills.prefix(12))) { skill in
+                                HStack(alignment:.top,spacing:7) {
+                                    VStack(alignment:.leading,spacing:1) {
+                                        Text(skill.name)
+                                            .font(.system(size:10.25,weight:.medium))
+                                            .foregroundStyle(ForgePalette.ink.opacity(0.9))
+                                            .lineLimit(1)
+                                        Text(skill.description ?? skill.source)
+                                            .font(.system(size:9.1))
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(2)
+                                    }
+                                    Spacer(minLength:6)
+                                    let selected = model.selectedSkillIds.contains(skill.id)
+                                    Button(selected ? "移除" : "启用") {
+                                        model.toggleSelectedSkill(skill.id)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size:9.5,weight:.medium))
+                                    .foregroundStyle(selected ? ForgePalette.ink : ForgePalette.secondary)
+                                    .disabled(model.busy || model.zenRefinementActive)
+                                    .accessibilityIdentifier("forge.agent.extension.skills.\(skill.id).toggle")
+                                }
+                                .padding(.vertical,2)
+                            }
+                            if skills.count > 12 {
+                                Text("另有 \(skills.count - 12) 个 Skill；后续可通过搜索筛选。")
+                                    .font(.system(size:9.1))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .padding(.leading,30)
+                    }
                 }
             }
             .padding(14)

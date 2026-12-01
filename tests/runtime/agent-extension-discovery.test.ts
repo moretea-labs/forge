@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { discoverAgentSkills } from '../../src/runtime/control-plane/facade/agent-extension-discovery';
+import {
+  discoverAgentSkills,
+  readSelectedAgentSkillContextsFromInventory,
+} from '../../src/runtime/control-plane/facade/agent-extension-discovery';
 
 const roots: string[] = [];
 function fixtureRoot(): string {
@@ -43,5 +46,29 @@ describe('agent extension skill discovery', () => {
     ]);
     expect(result.items[0]?.description).toBe('Validate release state.');
     expect(result.items.every((item) => item.available)).toBe(true);
+  });
+
+  test('reads selected Skill instructions only by discovered opaque ID', () => {
+    const root = fixtureRoot();
+    const home = join(root, 'home');
+    const repo = join(root, 'repo');
+    const skillRoot = join(home, '.agents', 'skills', 'review');
+    mkdirSync(skillRoot, { recursive: true });
+    writeFileSync(join(skillRoot, 'SKILL.md'), '---\nname: Review\n---\nUse focused review steps.\n');
+
+    const discovered = discoverAgentSkills({ home, repositoryRoot: repo });
+    const skill = discovered.items[0]!;
+    expect(skill.id).toMatch(/^skill:[a-f0-9]{24}$/);
+    expect(skill.id.includes(home)).toBe(false);
+
+    const selected = readSelectedAgentSkillContextsFromInventory(discovered.items, [skill.id]);
+    expect(selected.missingIds).toEqual([]);
+    expect(selected.items[0]?.instructions).toContain('Use focused review steps.');
+
+    const absent = readSelectedAgentSkillContextsFromInventory(discovered.items, [
+      'skill:000000000000000000000000',
+    ]);
+    expect(absent.items).toEqual([]);
+    expect(absent.missingIds).toEqual(['skill:000000000000000000000000']);
   });
 });

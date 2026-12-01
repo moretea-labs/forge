@@ -523,6 +523,7 @@ struct ChatThread: Codable, Identifiable {
   var pendingDraft: String? = nil
   var pendingImagePaths: [String]? = nil
   var pendingContextPaths: [String]? = nil
+  var selectedSkillIds: [String]? = nil
   var hasUnsentContent: Bool {
     !(pendingDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !(pendingImagePaths ?? []).isEmpty
@@ -816,6 +817,15 @@ struct AgentSkillExtensionItem: Identifiable, Equatable {
   let source: String
   let filePath: String
   let description: String?
+}
+
+struct AgentSelectedSkillContext: Equatable {
+  let id: String
+  let name: String
+  let scope: String
+  let source: String
+  let instructions: String
+  let contentSha256: String
 }
 
 struct AgentExecutorExtensionItem: Identifiable, Equatable {

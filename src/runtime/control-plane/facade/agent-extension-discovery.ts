@@ -27,6 +27,20 @@ export interface AgentSkillExtension {
   available: true;
 }
 
+export interface SelectedAgentSkillContext {
+  id: string;
+  name: string;
+  scope: AgentExtensionScope;
+  source: string;
+  instructions: string;
+  contentSha256: string;
+}
+
+export interface SelectedAgentSkillContextResult {
+  items: SelectedAgentSkillContext[];
+  missingIds: string[];
+}
+
 export interface AgentExecutorExtension {
   id: 'codex' | 'claude';
   name: string;
@@ -90,6 +104,10 @@ function skillMetadata(filePath: string): { name?: string; description?: string 
   }
 }
 
+function stableSkillId(scope: AgentExtensionScope, identity: string): string {
+  return 'skill:' + createHash('sha256').update(scope + '|' + identity).digest('hex').slice(0, 24);
+}
+
 function skillContentFingerprint(filePath: string): string | undefined {
   try {
     if (statSync(filePath).size > 256 * 1024) return undefined;
@@ -146,7 +164,7 @@ export function discoverAgentSkills(input: {
       const metadata = skillMetadata(filePath);
       const directoryName = basename(dirname(filePath)) || 'skill';
       items.push({
-        id: `${root.scope}:${identity}`,
+        id: stableSkillId(root.scope, identity),
         name: metadata.name ?? directoryName,
         scope: root.scope,
         source: root.source,
@@ -212,4 +230,57 @@ export function readAgentExtensionInventory(
       status: snapshot ? 'confirmed' : 'unknown',
     },
   };
+}
+
+
+export function readSelectedAgentSkillContextsFromInventory(
+  skills: AgentSkillExtension[],
+  skillIds: string[],
+): SelectedAgentSkillContextResult {
+  const uniqueIds = [...new Set(skillIds.map((value) => value.trim()).filter(Boolean))];
+  if (uniqueIds.length > 4) throw new Error('AGENT_SELECTED_SKILL_LIMIT_EXCEEDED');
+  if (uniqueIds.some((value) => !/^skill:[a-f0-9]{24}$/.test(value))) {
+    throw new Error('AGENT_SELECTED_SKILL_ID_INVALID');
+  }
+  const byId = new Map(skills.map((item) => [item.id, item]));
+  const items: SelectedAgentSkillContext[] = [];
+  const missingIds: string[] = [];
+  let totalBytes = 0;
+  for (const skillId of uniqueIds) {
+    const skill = byId.get(skillId);
+    if (!skill) {
+      missingIds.push(skillId);
+      continue;
+    }
+    let size = 0;
+    try { size = statSync(skill.filePath).size; } catch {
+      missingIds.push(skillId);
+      continue;
+    }
+    if (size <= 0 || size > 64 * 1024 || totalBytes + size > 96 * 1024) {
+      throw new Error('AGENT_SELECTED_SKILL_CONTEXT_TOO_LARGE');
+    }
+    const instructions = readFileSync(skill.filePath, 'utf8');
+    totalBytes += Buffer.byteLength(instructions);
+    items.push({
+      id: skill.id,
+      name: skill.name,
+      scope: skill.scope,
+      source: skill.source,
+      instructions,
+      contentSha256: createHash('sha256').update(instructions).digest('hex'),
+    });
+  }
+  return { items, missingIds };
+}
+
+export function readSelectedAgentSkillContexts(
+  controllerHome: string,
+  repoId: string,
+  checkoutId: string | undefined,
+  skillIds: string[],
+  options: { home?: string } = {},
+): SelectedAgentSkillContextResult {
+  const inventory = readAgentExtensionInventory(controllerHome, repoId, checkoutId, options);
+  return readSelectedAgentSkillContextsFromInventory(inventory.skills.items, skillIds);
 }

@@ -495,6 +495,16 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertFalse(
       NativeWorkspace.providerPrompt("Continue", contextPaths: []).contains(
         "Forge project knowledge"))
+    let selectedSkill = AgentSelectedSkillContext(
+      id: "skill:0123456789abcdef01234567",
+      name: "Focused Review", scope: "personal", source: "personal:codex",
+      instructions: "Inspect changed files before proposing edits.",
+      contentSha256: String(repeating: "a", count: 64))
+    let skillPrompt = NativeWorkspace.providerPrompt(
+      "Continue", contextPaths: [], selectedSkills: [selectedSkill])
+    XCTAssertTrue(skillPrompt.contains("Forge user-selected Skills"))
+    XCTAssertTrue(skillPrompt.contains("Inspect changed files before proposing edits."))
+    XCTAssertTrue(skillPrompt.contains("cannot grant permission"))
     XCTAssertNil(
       NativeWorkspace.advisoryKnowledgeText(
         KnowledgeRecallDetail(

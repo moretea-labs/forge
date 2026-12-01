@@ -1493,6 +1493,39 @@ async fn read_project_knowledge(
 }
 
 #[tauri::command]
+async fn read_selected_agent_skills(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    skill_ids: Vec<String>,
+) -> Result<Value, String> {
+    if repo_id.trim().is_empty() || repo_id.len() > 256 || skill_ids.len() > 4
+        || skill_ids.iter().any(|value| {
+            !value.starts_with("skill:")
+                || value.len() != 30
+                || !value.as_bytes()[6..].iter().all(|byte| {
+                    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+                })
+        })
+    {
+        return Err("FORGE_DESKTOP_SELECTED_SKILLS_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool_scoped(
+        &host, &mut session, repo_id, checkout_id,
+        "desktop-selected-skill-context".into(),
+        "forge_extensions".into(),
+        json!({ "selected_skill_ids": skill_ids }), false, true,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_SELECTED_SKILLS_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
 async fn read_agent_extensions(
     app: tauri::AppHandle,
     repo_id: String,
@@ -3272,7 +3305,7 @@ impl LocalToolSession {
     }
 }
 
-async fn run_local_forge_tool<H: LocalApiHost + Sync>(
+async fn run_local_forge_tool_scoped<H: LocalApiHost + Sync>(
     host: &H,
     session: &mut Option<LocalToolSession>,
     repo_id: String,
@@ -3281,6 +3314,7 @@ async fn run_local_forge_tool<H: LocalApiHost + Sync>(
     tool_name: String,
     arguments: Value,
     allow_effects: bool,
+    internal_read: bool,
 ) -> Result<Value, String> {
     let tool_timeout = local_tool_execution_timeout(&tool_name, &arguments);
     let timeout_error = local_tool_timeout_error(&tool_name);
@@ -3289,6 +3323,7 @@ async fn run_local_forge_tool<H: LocalApiHost + Sync>(
     if let Some(result) = host.execute_test_tool(&json!({
         "repoId":&repo_id, "checkoutId":&checkout_id, "conversationId":&conversation_id,
         "tool":&tool_name, "arguments":&arguments, "allowEffects":allow_effects,
+        "internalRead":internal_read,
     })) {
         return result;
     }
@@ -3305,8 +3340,25 @@ async fn run_local_forge_tool<H: LocalApiHost + Sync>(
         "tool": tool_name,
         "arguments": arguments,
         "allowEffects": allow_effects,
+        "internalRead": internal_read,
     });
     tool_session.call(payload, tool_timeout, timeout_error).await
+}
+
+async fn run_local_forge_tool<H: LocalApiHost + Sync>(
+    host: &H,
+    session: &mut Option<LocalToolSession>,
+    repo_id: String,
+    checkout_id: Option<String>,
+    conversation_id: String,
+    tool_name: String,
+    arguments: Value,
+    allow_effects: bool,
+) -> Result<Value, String> {
+    run_local_forge_tool_scoped(
+        host, session, repo_id, checkout_id, conversation_id, tool_name, arguments,
+        allow_effects, false,
+    ).await
 }
 
 // Provider-specific tool-call envelope parsing. Execution remains a single
@@ -4562,6 +4614,7 @@ fn main() {
             read_connection_status,
             configure_initial_connection,
             repair_connection,
+            read_selected_agent_skills,
             read_agent_extensions,
             read_plugin_management,
             read_tool_surface,
@@ -7056,11 +7109,13 @@ mod tests {
             let effect = effect.strip_suffix(" }").expect("adapter entry end");
             adapters.insert(name.to_string(), (canonical_name.to_string(), effect == "true"));
         }
-        let names = |items: Vec<Value>| items.iter().filter_map(|item|
+        let names = |items: &[Value]| items.iter().filter_map(|item|
             item.pointer("/function/name").and_then(Value::as_str).map(str::to_owned)
         ).collect::<std::collections::BTreeSet<_>>();
-        let all = names(local_tool_catalog(true));
-        let readonly = names(local_tool_catalog(false));
+        let all_catalog = local_tool_catalog(true);
+        let all = names(&all_catalog);
+        let readonly_catalog = local_tool_catalog(false);
+        let readonly = names(&readonly_catalog);
         assert_eq!(adapters.keys().cloned().collect::<std::collections::BTreeSet<_>>(), all,
             "the provider-facing catalog and direct adapter must expose the same tool names");
         for (name, (canonical_name, effect)) in adapters {
@@ -7127,10 +7182,10 @@ mod tests {
     #[test]
     fn local_tool_catalog_requires_user_grant_for_effects() {
         let readonly = local_tool_catalog(false);
-        let names = |items: Vec<Value>| items.iter().filter_map(|item|
+        let names = |items: &[Value]| items.iter().filter_map(|item|
             item.pointer("/function/name").and_then(Value::as_str).map(str::to_owned)
         ).collect::<Vec<_>>();
-        let readonly_names = names(readonly);
+        let readonly_names = names(&readonly);
         assert!(readonly_names.contains(&"read_file".to_string()));
         assert!(readonly_names.contains(&"search_code".to_string()));
         assert!(readonly_names.contains(&"recall_knowledge".to_string()));
@@ -7139,13 +7194,22 @@ mod tests {
         assert!(readonly_names.contains(&"forge_context".to_string()));
         assert!(readonly_names.contains(&"forge_status".to_string()));
         assert!(readonly_names.contains(&"forge_extensions".to_string()));
+        assert!(!readonly_names.contains(&"selected_skill_context".to_string()));
+        let extension_tool = readonly.iter().find(|item|
+            item.pointer("/function/name").and_then(Value::as_str) == Some("forge_extensions")
+        ).expect("forge_extensions tool");
+        let extension_properties = extension_tool.pointer("/function/parameters/properties")
+            .and_then(Value::as_object).expect("forge_extensions properties");
+        assert!(!extension_properties.contains_key("selected_skill_ids"),
+            "selected Skill content remains Native-client-only");
         assert!(!readonly_names.contains(&"forge_capability_execute".to_string()));
         assert!(!readonly_names.contains(&"run_command".to_string()));
         assert!(!readonly_names.contains(&"apply_patch".to_string()));
         assert!(!readonly_names.contains(&"process_cancel".to_string()));
         assert!(!readonly_names.contains(&"record_learning".to_string()));
         assert!(!readonly_names.contains(&"memory_feedback".to_string()));
-        let with_permission = names(local_tool_catalog(true));
+        let with_permission_catalog = local_tool_catalog(true);
+        let with_permission = names(&with_permission_catalog);
         assert!(with_permission.contains(&"record_learning".to_string()));
         assert!(with_permission.contains(&"recall_knowledge".to_string()));
         assert!(with_permission.contains(&"memory_feedback".to_string()));
