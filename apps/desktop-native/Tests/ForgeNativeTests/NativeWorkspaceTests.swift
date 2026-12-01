@@ -544,12 +544,55 @@ final class NativeWorkspaceTests: XCTestCase {
       instructions: "Think through the task and report risks.",
       model: nil,
       contentSha256: String(repeating: "c", count: 64))
+    let frozenRequirement = RequirementRecordDetail(
+      requirementId: "REQ-1",
+      revision: 7,
+      title: "Settings hierarchy",
+      outcomeStatement: "Users can find settings quickly.",
+      state: "active",
+      acceptanceCriteria: ["Critical controls are one tap away."],
+      progressSummary: "Navigation exists.",
+      remainingWork: ["Reduce hierarchy depth."],
+      acceptedEvidenceRefs: ["commit:abc"],
+      taskStatus: "in_progress",
+      priority: "high",
+      assignee: nil,
+      dependencyRequirementIds: [],
+      dependencyRequirements: [],
+      blockingDependencyIds: [],
+      dependentRequirements: nil,
+      dependentRequirementsTruncated: nil,
+      dependentRequirementCount: nil)
+    let frozenPlan = PlanRecordDetail(
+      planId: "PLAN-1",
+      revision: 3,
+      requirementId: "REQ-1",
+      parentPlanId: nil,
+      requirementBasisRevision: 7,
+      sourceBasisRevision: "abc",
+      goal: "Simplify settings",
+      items: [PlanRecordItem(id: "P1", objective: "Flatten secondary pages")],
+      resolvedDecisions: ["Keep native navigation"],
+      nonGoals: ["Redesign Home"])
+    let planningSnapshot = NativeWorkspace.agentProfilePlanningSnapshot(
+      requirement: frozenRequirement,
+      plan: frozenPlan)
+    XCTAssertTrue(planningSnapshot?.contains("Requirement REQ-1 @ r7") == true)
+    XCTAssertTrue(planningSnapshot?.contains("Plan PLAN-1 @ r3") == true)
+    XCTAssertTrue(planningSnapshot?.contains("Critical controls are one tap away.") == true)
+    XCTAssertTrue(planningSnapshot?.contains("Flatten secondary pages") == true)
+    let frozenPacket = """
+    [Forge frozen delegation context — read-only evidence snapshot]
+    \(planningSnapshot ?? "")
+    [End frozen delegation context]
+    """
     let advisoryArguments = NativeWorkspace.agentProfileConsultationApiArguments(
       profile: advisoryProfile,
       task: "Improve the settings screen",
       conversationId: "profile-test",
       provider: "api:test",
-      model: "test-model")
+      model: "test-model",
+      frozenContext: frozenPacket)
     XCTAssertEqual(advisoryArguments["allowEffects"] as? Bool, false)
     XCTAssertNil(advisoryArguments["repoId"])
     XCTAssertNil(advisoryArguments["checkoutId"])
@@ -557,6 +600,8 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(advisoryMessages?.count, 1)
     XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("no repository binding and no tools") == true)
     XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Think through the task") == true)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Forge frozen delegation context") == true)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Requirement REQ-1 @ r7") == true)
     let advisoryDraft = NativeWorkspace.draftWithAgentProfileReport(
       profileName: "planner",
       report: "Prefer a smaller hierarchy.",

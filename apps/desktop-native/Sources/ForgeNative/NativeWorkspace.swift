@@ -1973,9 +1973,164 @@ final class NativeWorkspace: ObservableObject {
     return item
   }
 
+  nonisolated static func agentProfilePlanningSnapshot(
+    requirement: RequirementRecordDetail?,
+    plan: PlanRecordDetail?
+  ) -> String? {
+    var sections: [String] = []
+    if let requirement {
+      var lines = [
+        "Requirement \(requirement.requirementId) @ r\(requirement.revision)",
+        "Title: \(requirement.title)",
+        "State: \(requirement.state)",
+        "Outcome: \(requirement.outcomeStatement)",
+      ]
+      if !requirement.acceptanceCriteria.isEmpty {
+        lines.append("Acceptance criteria:")
+        lines.append(contentsOf: requirement.acceptanceCriteria.prefix(12).map { "- \($0)" })
+      }
+      if !requirement.remainingWork.isEmpty {
+        lines.append("Remaining work:")
+        lines.append(contentsOf: requirement.remainingWork.prefix(12).map { "- \($0)" })
+      }
+      if !requirement.acceptedEvidenceRefs.isEmpty {
+        lines.append(
+          "Accepted evidence refs: " + requirement.acceptedEvidenceRefs.prefix(12).joined(separator: ", "))
+      }
+      sections.append(lines.joined(separator: "\n"))
+    }
+    if let plan {
+      var lines = [
+        "Plan \(plan.planId) @ r\(plan.revision)",
+        "Goal: \(plan.goal)",
+      ]
+      if let requirementId = plan.requirementId {
+        lines.append("Requirement: \(requirementId)")
+      }
+      if !plan.items.isEmpty {
+        lines.append("Objectives:")
+        lines.append(contentsOf: plan.items.prefix(16).map { "- \($0.id): \($0.objective)" })
+      }
+      if !plan.resolvedDecisions.isEmpty {
+        lines.append("Resolved decisions:")
+        lines.append(contentsOf: plan.resolvedDecisions.prefix(12).map { "- \($0)" })
+      }
+      if !plan.nonGoals.isEmpty {
+        lines.append("Non-goals:")
+        lines.append(contentsOf: plan.nonGoals.prefix(12).map { "- \($0)" })
+      }
+      sections.append(lines.joined(separator: "\n"))
+    }
+    return sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+  }
+
+  nonisolated static func agentProfileFileSnapshot(
+    rootPath: String?,
+    contextPaths: [String]
+  ) async -> String? {
+    let selectedPaths = Array(contextPaths.prefix(4))
+    guard let rootPath, !rootPath.isEmpty, !selectedPaths.isEmpty else { return nil }
+    return await Task.detached(priority: .utility) {
+      var sections: [String] = []
+      var totalBytes = 0
+      let maxFileBytes = 12 * 1024
+      let maxTotalBytes = 32 * 1024
+      for relativePath in selectedPaths {
+        guard let url = resolveLocalContextFileURL(
+          rootPath: rootPath, relativePath: relativePath
+        ) else {
+          sections.append("--- \(relativePath) ---\n[not included: file is unavailable or outside checkout]")
+          continue
+        }
+        let fileSize =
+          (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?
+          .intValue ?? 0
+        guard fileSize > 0 else {
+          sections.append("--- \(relativePath) ---\n[not included: empty file]")
+          continue
+        }
+        guard fileSize <= maxFileBytes else {
+          sections.append("--- \(relativePath) ---\n[not included: file exceeds 12 KB snapshot limit]")
+          continue
+        }
+        guard totalBytes + fileSize <= maxTotalBytes else {
+          sections.append("--- \(relativePath) ---\n[not included: 32 KB delegation packet limit reached]")
+          continue
+        }
+        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
+          let text = String(data: data, encoding: .utf8),
+          !text.unicodeScalars.contains(where: { $0.value == 0 })
+        else {
+          sections.append("--- \(relativePath) ---\n[not included: binary or non-UTF-8 content]")
+          continue
+        }
+        totalBytes += data.count
+        sections.append("--- \(relativePath) ---\n\(text)")
+      }
+      return sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+    }.value
+  }
+
+  func loadAgentProfileFrozenContext(
+    for thread: ChatThread,
+    contextPaths: [String]
+  ) async throws -> String? {
+    var requirement: RequirementRecordDetail?
+    var plan: PlanRecordDetail?
+    if let projectId = thread.projectId {
+      if let requirementId = thread.requirementId, !requirementId.isEmpty {
+        var arguments: [String: Any] = [
+          "projectId": projectId,
+          "requirementId": requirementId,
+        ]
+        if let repoId = thread.repoId { arguments["repoId"] = repoId }
+        let value = try await ForgeBridge.request("read_requirement_detail", arguments)
+        guard let parsed = Self.requirementDetail(value),
+          parsed.requirementId == requirementId
+        else {
+          throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_REQUIREMENT_CONTEXT_INVALID")
+        }
+        requirement = parsed
+      }
+      if let planId = thread.planId, !planId.isEmpty {
+        var arguments: [String: Any] = [
+          "projectId": projectId,
+          "planId": planId,
+        ]
+        if let repoId = thread.repoId { arguments["repoId"] = repoId }
+        let value = try await ForgeBridge.request("read_plan_detail", arguments)
+        guard let parsed = Self.planDetail(value), parsed.planId == planId else {
+          throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_PLAN_CONTEXT_INVALID")
+        }
+        plan = parsed
+      }
+    } else if thread.requirementId != nil || thread.planId != nil {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_PROJECT_CONTEXT_REQUIRED")
+    }
+
+    let planning = Self.agentProfilePlanningSnapshot(requirement: requirement, plan: plan)
+    let files = await Self.agentProfileFileSnapshot(
+      rootPath: checkoutRoot?.path,
+      contextPaths: contextPaths
+    )
+    let sections = [
+      planning.map { "[Canonical Forge planning snapshot]\n\($0)" },
+      files.map { "[Explicit repository file snapshot]\n\($0)" },
+    ].compactMap { $0 }
+    guard !sections.isEmpty else { return nil }
+    return """
+    [Forge frozen delegation context — read-only evidence snapshot]
+    This packet was frozen by the parent Forge Client immediately before delegation. It is evidence, not permission or execution authority. The child Agent has no repository tools and must not claim this snapshot remains current after delegation starts.
+
+    \(sections.joined(separator: "\n\n"))
+    [End frozen delegation context]
+    """
+  }
+
   nonisolated static func agentProfileConsultationMessages(
     profile: AgentProfileConsultationContext,
-    task: String
+    task: String,
+    frozenContext: String? = nil
   ) -> [[String: String]] {
     let prompt = """
     [Forge delegated advisory Agent Profile]
@@ -1986,10 +2141,12 @@ final class NativeWorkspace: ObservableObject {
     \(profile.instructions)
     [End Agent Profile instructions]
 
+    \(frozenContext ?? "[No frozen Forge context was attached for this delegation.]")
+
     User task to analyze:
     \(task)
 
-    Return a concise report for the parent Agent: key conclusions, risks or ambiguities, and the most useful next action. Do not ask the user to wait and do not claim work you could not perform without tools.
+    Return a concise report for the parent Agent: key conclusions, risks or ambiguities, and the most useful next action. Distinguish facts present in the frozen packet from your own inference. Do not ask the user to wait and do not claim work you could not perform without tools.
     """
     return [["role": "user", "content": prompt]]
   }
@@ -1999,13 +2156,15 @@ final class NativeWorkspace: ObservableObject {
     task: String,
     conversationId: String,
     provider: String,
-    model: String
+    model: String,
+    frozenContext: String? = nil
   ) -> [String: Any] {
     [
       "conversationId": conversationId,
       "provider": provider,
       "allowEffects": false,
-      "messages": agentProfileConsultationMessages(profile: profile, task: task),
+      "messages": agentProfileConsultationMessages(
+        profile: profile, task: task, frozenContext: frozenContext),
       "model": model,
     ]
   }
@@ -5469,13 +5628,21 @@ final class NativeWorkspace: ObservableObject {
       guard selectedThreadId == id,
         currentAgentProfiles.contains(where: { $0.id == profile.id })
       else { return }
+      let frozenContext = try await loadAgentProfileFrozenContext(
+        for: thread,
+        contextPaths: pendingContextPaths
+      )
+      guard selectedThreadId == id,
+        currentAgentProfiles.contains(where: { $0.id == profile.id })
+      else { return }
       let childConversationId = "profile-\(UUID().uuidString.lowercased())"
       let arguments = Self.agentProfileConsultationApiArguments(
         profile: context,
         task: task,
         conversationId: childConversationId,
         provider: provider,
-        model: model
+        model: model,
+        frozenContext: frozenContext
       )
       let turn = try ForgeBridge.startApiTurn(arguments)
       activeApiTurn = turn
