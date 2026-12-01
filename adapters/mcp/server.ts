@@ -31,6 +31,7 @@ import { callProcessTool } from '../../src/runtime/execution/process-runtime/too
 import { executeAuthorizedHostCommand } from './runtime-gateway/process-tools';
 import { injectDurableCommandFields, isGatewayIsolatedTool, routeDurableMcpCall } from './runtime-gateway/router';
 import { controllerExposureSnapshot, controllerToolSurfaceStatus, isControllerToolExposed } from './toolset';
+import { applyMcpToolNaming, stripMcpToolNamePrefix } from './tool-naming';
 import { settleCognitionAfterTool } from './runtime-gateway/cognition-settlement';
 import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
@@ -657,7 +658,7 @@ export function sameCanonicalRuntimeProxyIdentity(
 }
 
 export function canonicalRuntimeToolCallIsReplaySafe(name: string, args: Record<string, unknown>): boolean {
-  if (name !== 'execute_command') return false;
+  if (stripMcpToolNamePrefix(name) !== 'execute_command') return false;
   const requestId = typeof args.request_id === 'string' ? args.request_id.trim() : '';
   return Boolean(requestId);
 }
@@ -1128,7 +1129,7 @@ export function createCanonicalRuntimeProxy(
               // A disconnected caller may stop observing, but never cancel or
               // replay an external mutation. Only read-only Process observations
               // propagate cancellation to the inner Runtime wait.
-              ...(canonicalRuntimeProcessObservationToolNames.has(name) && callerContext.signal
+              ...(canonicalRuntimeProcessObservationToolNames.has(stripMcpToolNamePrefix(name)) && callerContext.signal
                 ? { signal: callerContext.signal }
                 : {}),
             }),
@@ -1271,11 +1272,12 @@ export function createForgeMcpServerFromContext(
         ? controllerExposureSnapshot(baseContext).definitions
         : buildMcpToolDefinitions(baseContext.policy, {
             enableChatgptBrowser: baseContext.enableChatgptBrowser === true,
-          }));
+          }).map((definition) => applyMcpToolNaming(definition)));
     return { tools: definitions.map(mcpToolDefinitionToSdk) };
   });
   server.setRequestHandler('tools/call', async (request, handlerContext) => {
     const name = request.params.name;
+    const canonicalName = stripMcpToolNamePrefix(name);
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
     const forwardedBaseContext = canonicalRuntimeRequestContext(
       baseContext,
@@ -1309,7 +1311,7 @@ export function createForgeMcpServerFromContext(
             const forwardedArgs = args;
             if (
               runtimeProxy &&
-              canonicalRuntimeProcessObservationToolNames.has(name) &&
+              canonicalRuntimeProcessObservationToolNames.has(canonicalName) &&
               (runtimeSchema || observeRuntimeStatus(ctx.controllerHome).ready)
             ) {
               // A read-only process observation (get/wait/logs) that cannot be
@@ -1327,7 +1329,7 @@ export function createForgeMcpServerFromContext(
               return runtimeProxy.callTool(ctx, name, forwardedArgs, phaseTimings);
           }
           const executeLocalTool = async (): Promise<CallToolResult> => {
-            if (name === 'execute_command' && args.scope === 'host') {
+            if (canonicalName === 'execute_command' && args.scope === 'host') {
               if (args.dry_run === true) {
                 return {
                   content: [
@@ -1361,26 +1363,26 @@ export function createForgeMcpServerFromContext(
               // ordinary host-command permission authority.
               return executeAuthorizedHostCommand(ctx, args);
             }
-            const accessResult = callAccessTool(ctx, name, args);
+            const accessResult = callAccessTool(ctx, canonicalName, args);
             if (accessResult) return accessResult;
-            const executionResult = await callExecutionTool(ctx, name, args);
+            const executionResult = await callExecutionTool(ctx, canonicalName, args);
             if (executionResult) return executionResult;
-            const processResult = await callProcessTool(ctx, name, args);
+            const processResult = await callProcessTool(ctx, canonicalName, args);
             if (processResult) return processResult;
-            if (isGatewayIsolatedTool(name)) {
-              const isolatedResult = await routeDurableMcpCall(ctx, name, args, {
+            if (isGatewayIsolatedTool(canonicalName)) {
+              const isolatedResult = await routeDurableMcpCall(ctx, canonicalName, args, {
                 allowReadOnly: true,
                 forceDurable: true,
               });
               if (isolatedResult) return isolatedResult;
             }
-            const runtimeResult = await callRuntimeTool(ctx, name, args);
+            const runtimeResult = await callRuntimeTool(ctx, canonicalName, args);
             if (runtimeResult) return runtimeResult;
-            const durableResult = await routeDurableMcpCall(ctx, name, args);
+            const durableResult = await routeDurableMcpCall(ctx, canonicalName, args);
             if (durableResult) return durableResult;
-            const repositoryResult = await callRepositoryTool(ctx.controllerHome, name, args, ctx);
+            const repositoryResult = await callRepositoryTool(ctx.controllerHome, canonicalName, args, ctx);
             if (repositoryResult) return repositoryResult;
-            if (name === 'controller_capabilities') {
+            if (canonicalName === 'controller_capabilities') {
               // Legacy read-only diagnostics consume the authoritative tools/list
               // snapshot; legacy handlers must not import Runtime registries.
               return await callMultiRepositoryTool(
@@ -1388,20 +1390,20 @@ export function createForgeMcpServerFromContext(
                   ...ctx,
                   publishedToolNames: controllerExposureSnapshot(ctx).actualToolNames,
                 },
-                name,
+                canonicalName,
                 args,
               );
             }
-            return await callMultiRepositoryTool(ctx, name, args);
+            return await callMultiRepositoryTool(ctx, canonicalName, args);
           };
           const localResult = await executeLocalTool();
           // MCP calls are intermediate. Only the provider-observed final assistant
           // response can close a Supervisor turn.
-          return settleCognitionAfterTool(ctx, name, args, localResult) ?? localResult;
+          return settleCognitionAfterTool(ctx, canonicalName, args, localResult) ?? localResult;
         },
       );
     }
-    return callMcpTool(ctx, name, args);
+    return callMcpTool(ctx, canonicalName, args);
   });
   return server;
 }

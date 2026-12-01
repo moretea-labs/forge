@@ -12,6 +12,12 @@ import { injectCognitionSettlementFields } from './runtime-gateway/cognition-set
 import { PREFERRED_CONTROLLER_TOOL_NAMES } from './toolset-names';
 export { PREFERRED_CONTROLLER_TOOL_NAMES, PREFERRED_FACADE_TOOL_NAMES } from './toolset-names';
 import { forgeToolSurfaceFingerprint } from '../../src/runtime/shared/runtime-config';
+import {
+  applyMcpToolNamePrefix,
+  applyMcpToolNaming,
+  resolveMcpToolNamingConfig,
+  stripMcpToolNamePrefix,
+} from './tool-naming';
 
 export type ControllerToolProfile = 'full';
 
@@ -169,6 +175,7 @@ function uniqueDefinitions(definitions: McpToolDefinition[]): {
 }
 
 function staticExposureCacheKey(ctx: MultiRepositoryMcpToolContext): string {
+  const naming = resolveMcpToolNamingConfig();
   return JSON.stringify({
     controllerHome: ctx.controllerHome,
     repoRoot: ctx.repoRoot,
@@ -179,6 +186,9 @@ function staticExposureCacheKey(ctx: MultiRepositoryMcpToolContext): string {
     allowedAgents: [...ctx.policy.execution.allowedAgents].sort(),
     runnerTimeoutMs: ctx.policy.execution.runnerTimeoutMs,
     runnerMaxTimeoutMs: ctx.policy.execution.runnerMaxTimeoutMs,
+    mcpToolPrefix: naming.prefix,
+    mcpEnv: naming.environment,
+    mcpDescriptionPrefix: naming.descriptionPrefix,
   });
 }
 
@@ -199,15 +209,20 @@ function buildStaticControllerExposureSnapshot(ctx: MultiRepositoryMcpToolContex
   // Keep the implementation registry broad, but publish only the stable bounded
   // controller surface. This removes duplicate/atomic model choices without
   // deleting their canonical implementation owners.
-  const expectedToolNames = [...PREFERRED_CONTROLLER_TOOL_NAMES] as string[];
-  const missingToolNames = expectedToolNames.filter((name) => !registeredDefinitionByName.has(name));
-  const definitions = expectedToolNames
+  const naming = resolveMcpToolNamingConfig();
+  const rawExpectedToolNames = [...PREFERRED_CONTROLLER_TOOL_NAMES] as string[];
+  const missingToolNames = rawExpectedToolNames
+    .filter((name) => !registeredDefinitionByName.has(name))
+    .map((name) => applyMcpToolNamePrefix(name, naming));
+  const definitions = rawExpectedToolNames
     .map((name) => registeredDefinitionByName.get(name))
     .filter((definition): definition is McpToolDefinition => Boolean(definition))
     // Fingerprint the exact definitions that ListTools returns. Shared transport
     // contracts stay accepted internally, while rarely-used advanced transport
     // controls are omitted from the model-facing schema to reduce tool context.
-    .map(projectControllerToolDefinitionForModel);
+    .map(projectControllerToolDefinitionForModel)
+    .map((definition) => applyMcpToolNaming(definition, naming));
+  const expectedToolNames = rawExpectedToolNames.map((name) => applyMcpToolNamePrefix(name, naming));
   const actualToolNames = definitions.map((tool) => tool.name);
   const expectedSet = new Set(expectedToolNames);
   const unexpectedToolNames = actualToolNames.filter((name) => !expectedSet.has(name));
@@ -236,7 +251,8 @@ function staticControllerExposureSnapshot(ctx: MultiRepositoryMcpToolContext): S
   return built;
 }
 
-function capabilityForToolName(name: string): string {
+function capabilityForToolName(rawName: string): string {
+  const name = stripMcpToolNamePrefix(rawName);
   if (name.startsWith('rh_')) return 'facade';
   if (name.startsWith('git_') || name.startsWith('repository_git_')) return 'git';
   if (/(^|_)(issue|task|project)(_|$)/.test(name)) return 'issue-task';
@@ -263,7 +279,7 @@ export function controllerToolInventory(toolNames: readonly string[]): Controlle
     name,
     profile,
     capability: capabilityForToolName(name),
-    exposedVia: name.startsWith('rh_') ? 'facade' : profile,
+    exposedVia: stripMcpToolNamePrefix(name).startsWith('rh_') ? 'facade' : profile,
   }));
 }
 
