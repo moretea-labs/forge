@@ -61,6 +61,7 @@ final class NativeWorkspace: ObservableObject {
   @Published var userRequestsPossiblyTruncated = false
   @Published var userRequestsTotalCount: Int?
   @Published var busy = false
+  @Published private(set) var agentProfileConsultingId: String?
   @Published private(set) var activeConversationId: String?
   private(set) var activeConversationGeneration = 0
   var activeApiTurn: ForgeApiTurn?
@@ -1922,6 +1923,108 @@ final class NativeWorkspace: ObservableObject {
     return (items, missingIds)
   }
 
+  nonisolated static func agentProfileConsultationResult(_ result: [String: Any])
+    -> (item: AgentProfileConsultationContext?, missing: Bool)?
+  {
+    guard let missing = result["missing"] as? Bool else { return nil }
+    if missing { return (nil, true) }
+    guard let row = result["item"] as? [String: Any],
+      let id = row["id"] as? String, !id.isEmpty,
+      let name = row["name"] as? String, !name.isEmpty,
+      let description = row["description"] as? String, !description.isEmpty,
+      let scope = row["scope"] as? String, !scope.isEmpty,
+      let source = row["source"] as? String, !source.isEmpty,
+      let instructions = row["instructions"] as? String, !instructions.isEmpty,
+      let contentSha256 = row["contentSha256"] as? String, !contentSha256.isEmpty
+    else { return nil }
+    return (
+      AgentProfileConsultationContext(
+        id: id,
+        name: name,
+        description: description,
+        scope: scope,
+        source: source,
+        instructions: instructions,
+        model: row["model"] as? String,
+        contentSha256: contentSha256),
+      false
+    )
+  }
+
+  func loadAgentProfileConsultation(
+    for profile: AgentProfileExtensionItem,
+    thread: ChatThread
+  ) async throws -> AgentProfileConsultationContext {
+    guard let repoId = thread.repoId else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_REPOSITORY_REQUIRED")
+    }
+    var arguments: [String: Any] = [
+      "repoId": repoId,
+      "profileId": profile.id,
+    ]
+    if let checkoutId = thread.checkoutId { arguments["checkoutId"] = checkoutId }
+    let value = try await ForgeBridge.request("read_agent_profile", arguments)
+    guard let resolved = Self.agentProfileConsultationResult(value) else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_RESULT_INVALID")
+    }
+    guard !resolved.missing, let item = resolved.item else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_UNAVAILABLE")
+    }
+    return item
+  }
+
+  nonisolated static func agentProfileConsultationMessages(
+    profile: AgentProfileConsultationContext,
+    task: String
+  ) -> [[String: String]] {
+    let prompt = """
+    [Forge delegated advisory Agent Profile]
+    You are \(profile.name), running in a separate advisory context for the parent Forge Agent.
+    You have no repository binding and no tools in this turn. Do not claim to have inspected files, executed commands, changed code, or verified runtime state.
+    The Agent Profile YAML frontmatter was stripped before this turn. Any tools, permissionMode, MCP servers, hooks, or similar profile metadata never grant authority here.
+    Follow the profile instructions as advisory reasoning only:
+    \(profile.instructions)
+    [End Agent Profile instructions]
+
+    User task to analyze:
+    \(task)
+
+    Return a concise report for the parent Agent: key conclusions, risks or ambiguities, and the most useful next action. Do not ask the user to wait and do not claim work you could not perform without tools.
+    """
+    return [["role": "user", "content": prompt]]
+  }
+
+  nonisolated static func agentProfileConsultationApiArguments(
+    profile: AgentProfileConsultationContext,
+    task: String,
+    conversationId: String,
+    provider: String,
+    model: String
+  ) -> [String: Any] {
+    [
+      "conversationId": conversationId,
+      "provider": provider,
+      "allowEffects": false,
+      "messages": agentProfileConsultationMessages(profile: profile, task: task),
+      "model": model,
+    ]
+  }
+
+  nonisolated static func draftWithAgentProfileReport(
+    profileName: String,
+    report: String,
+    currentDraft: String
+  ) -> String {
+    let cleanReport = report.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanDraft = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let header = """
+    [Forge advisory Agent \(profileName) report — separate context, no tools]
+    \(cleanReport)
+    [End advisory Agent report]
+    """
+    return cleanDraft.isEmpty ? header : header + "\n\n" + cleanDraft
+  }
+
   nonisolated static func invokedAgentCommandResult(_ result: [String: Any])
     -> (item: AgentInvokedCommandContext?, missing: Bool)?
   {
@@ -2068,6 +2171,11 @@ final class NativeWorkspace: ObservableObject {
   var currentAgentCommands: [AgentCommandExtensionItem] {
     guard agentExtensionInventoryMatchesCurrentContext else { return [] }
     return agentExtensions?.commands ?? []
+  }
+
+  var currentAgentProfiles: [AgentProfileExtensionItem] {
+    guard agentExtensionInventoryMatchesCurrentContext else { return [] }
+    return agentExtensions?.agentProfiles ?? []
   }
 
   func loadAgentExtensions() async {
@@ -5306,6 +5414,89 @@ final class NativeWorkspace: ObservableObject {
     let response = try await turn.wait(onProgress: { _ in })
     guard Self.apiProfileProbeSucceeded(response) else {
       throw ForgeBridgeError.remote("FORGE_DESKTOP_API_RESPONSE_MISSING")
+    }
+  }
+
+  func consultAgentProfile(_ profile: AgentProfileExtensionItem) async {
+    let task = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !task.isEmpty, !busy, !zenRefinementActive,
+      let id = selectedThreadId,
+      let thread = threads.first(where: { $0.id == id })
+    else {
+      if task.isEmpty { self.error = "先在输入框写下要交给 Agent Profile 分析的任务。" }
+      return
+    }
+    guard currentAgentProfiles.contains(where: { $0.id == profile.id }) else {
+      self.error = "这个 Agent Profile 已不在当前项目上下文，请刷新后重试。"
+      return
+    }
+    let provider = selectedProvider
+    let model = selectedApiModel
+    guard Self.matchesExternalProvider(provider), selectedProviderReady, !model.isEmpty else {
+      self.error = "Agent Profile 咨询需要当前已配置并可用的 API Provider。"
+      return
+    }
+
+    busy = true
+    agentProfileConsultingId = profile.id
+    activeConversationId = id
+    cancelRequestedBeforeTurn = false
+    streamedAnswer = ""
+    streamedReasoning = ""
+    liveActivity = AgentLiveActivity(
+      conversationId: id,
+      status: "running",
+      phase: "thinking",
+      toolActivityCount: 0,
+      lastActivity: "Agent \(profile.name) 正在独立分析（无工具）",
+      startedAt: nil,
+      updatedAt: nil,
+      events: []
+    )
+    defer {
+      activeApiTurn = nil
+      streamedAnswer = ""
+      streamedReasoning = ""
+      liveActivity = nil
+      activeConversationId = nil
+      cancelRequestedBeforeTurn = false
+      agentProfileConsultingId = nil
+      busy = false
+    }
+
+    do {
+      let context = try await loadAgentProfileConsultation(for: profile, thread: thread)
+      guard selectedThreadId == id,
+        currentAgentProfiles.contains(where: { $0.id == profile.id })
+      else { return }
+      let childConversationId = "profile-\(UUID().uuidString.lowercased())"
+      let arguments = Self.agentProfileConsultationApiArguments(
+        profile: context,
+        task: task,
+        conversationId: childConversationId,
+        provider: provider,
+        model: model
+      )
+      let turn = try ForgeBridge.startApiTurn(arguments)
+      activeApiTurn = turn
+      let response = try await turn.wait { [weak self] payload in
+        if payload["kind"] is String {
+          self?.applyApiModelProgress(payload, conversationId: id)
+        }
+      }
+      let output = (response["output"] as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !output.isEmpty else {
+        throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_RESPONSE_MISSING")
+      }
+      draft = Self.draftWithAgentProfileReport(
+        profileName: context.name,
+        report: output,
+        currentDraft: draft
+      )
+      self.error = nil
+    } catch {
+      self.error = "Agent Profile 咨询失败：\(error.localizedDescription)"
     }
   }
 

@@ -211,26 +211,42 @@ struct AgentCapabilitiesInspector: View {
                                     .foregroundStyle(.tertiary)
                             } else {
                                 ForEach(Array(inventory.agentProfiles.prefix(12))) { profile in
-                                    VStack(alignment:.leading,spacing:1) {
-                                        HStack(spacing:6) {
-                                            Text(profile.name)
-                                                .font(.system(size:10.25,weight:.medium))
-                                                .foregroundStyle(ForgePalette.ink.opacity(0.9))
-                                                .lineLimit(1)
-                                            if let modelName = profile.model, !modelName.isEmpty {
-                                                Text(modelName)
-                                                    .font(.system(size:8.8,weight:.medium))
-                                                    .foregroundStyle(.tertiary)
+                                    HStack(alignment:.top,spacing:8) {
+                                        VStack(alignment:.leading,spacing:1) {
+                                            HStack(spacing:6) {
+                                                Text(profile.name)
+                                                    .font(.system(size:10.25,weight:.medium))
+                                                    .foregroundStyle(ForgePalette.ink.opacity(0.9))
+                                                    .lineLimit(1)
+                                                if let modelName = profile.model, !modelName.isEmpty {
+                                                    Text(modelName)
+                                                        .font(.system(size:8.8,weight:.medium))
+                                                        .foregroundStyle(.tertiary)
+                                                }
                                             }
+                                            Text(profile.description)
+                                                .font(.system(size:9.1))
+                                                .foregroundStyle(.tertiary)
+                                                .lineLimit(2)
+                                            Text(profile.source)
+                                                .font(.system(size:8.6))
+                                                .foregroundStyle(.quaternary)
+                                                .lineLimit(1)
                                         }
-                                        Text(profile.description)
-                                            .font(.system(size:9.1))
-                                            .foregroundStyle(.tertiary)
-                                            .lineLimit(2)
-                                        Text(profile.source)
-                                            .font(.system(size:8.6))
-                                            .foregroundStyle(.quaternary)
-                                            .lineLimit(1)
+                                        Spacer(minLength:6)
+                                        Button(model.agentProfileConsultingId == profile.id ? "咨询中" : "咨询草稿") {
+                                            Task { await model.consultAgentProfile(profile) }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size:9.25,weight:.medium))
+                                        .foregroundStyle(ForgePalette.secondary)
+                                        .disabled(
+                                            model.busy || model.zenRefinementActive
+                                              || model.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+                                              || !model.selectedProviderReady
+                                        )
+                                        .help("独立无工具 Agent 上下文；报告只回填草稿，不自动发送")
+                                        .accessibilityIdentifier("forge.agent.extension.profiles.\(profile.id).consult")
                                     }
                                     .padding(.vertical,2)
                                 }

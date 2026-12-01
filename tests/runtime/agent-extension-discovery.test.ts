@@ -7,6 +7,7 @@ import {
   discoverAgentHooks,
   discoverAgentProfiles,
   discoverAgentSkills,
+  readAgentProfileConsultationFromInventory,
   readInvokedAgentCommandFromInventory,
   readSelectedAgentSkillContextsFromInventory,
 } from '../../src/runtime/control-plane/facade/agent-extension-discovery';
@@ -116,7 +117,15 @@ test('discovers valid Claude Agent profiles and keeps permission metadata out of
   expect(result.items.every((item) => /^agent-profile:[a-f0-9]{24}$/.test(item.id))).toBe(true);
   expect(Object.keys(result.items[0] ?? {})).not.toContain('tools');
   expect(Object.keys(result.items[0] ?? {})).not.toContain('permissionMode');
-  expect(Object.keys(result.items[0] ?? {})).not.toContain('mcpServers');
+  const consultation = readAgentProfileConsultationFromInventory(result.items, result.items[0]!.id);
+  expect(consultation.missing).toBe(false);
+  expect(consultation.item?.name).toBe('code-reviewer');
+  expect(consultation.item?.instructions).toBe('Review carefully.');
+  expect(consultation.item?.instructions).not.toContain('permissionMode');
+  expect(consultation.item?.instructions).not.toContain('tools:');
+  expect(consultation.item?.contentSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(readAgentProfileConsultationFromInventory(result.items, 'agent-profile:000000000000000000000000'))
+    .toEqual({ item: null, missing: true });
 });
 
 

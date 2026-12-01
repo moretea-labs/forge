@@ -58,7 +58,7 @@ async function execute(raw) {
     forge_project: ['operation','project_id','requirement_id','plan_id','workspace_id','limit','offset','search_query','detail_level'],
     forge_context: ['operation','query','capability_id','requested_check_ids','detail_level'],
     forge_status: ['detail_level'],
-    forge_extensions: ['selected_skill_ids','invoked_command'],
+    forge_extensions: ['selected_skill_ids','invoked_command','selected_agent_profile_id'],
     forge_capability_execute: ['capability_id','action','arguments','request_id'],
     process_status: ['process_id','wait_ms'],
     process_cancel: ['process_id'],
@@ -110,6 +110,20 @@ async function execute(raw) {
   if (input.tool === 'forge_extensions') {
     const extensionEntry =
       join(sourceRoot, 'src/runtime/control-plane/facade/agent-extension-discovery.ts');
+    if (args.selected_agent_profile_id !== undefined) {
+      if (input.internalRead !== true) {
+        throw Error('LOCAL_FORGE_AGENT_PROFILE_CLIENT_ONLY');
+      }
+      if (typeof args.selected_agent_profile_id !== 'string'
+          || !/^agent-profile:[a-f0-9]{24}$/.test(args.selected_agent_profile_id)) {
+        throw Error('LOCAL_FORGE_AGENT_PROFILE_ARGUMENT_INVALID');
+      }
+      const { readAgentProfileConsultation } =
+        await import(pathToFileURL(extensionEntry).href);
+      return { ok: true, result: readAgentProfileConsultation(
+        controllerHome, repoId, checkoutId, args.selected_agent_profile_id,
+      ) };
+    }
     if (args.invoked_command !== undefined) {
       if (input.internalRead !== true) {
         throw Error('LOCAL_FORGE_COMMAND_CLIENT_ONLY');

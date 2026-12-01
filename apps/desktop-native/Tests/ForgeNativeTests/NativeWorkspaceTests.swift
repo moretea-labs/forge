@@ -535,6 +535,34 @@ final class NativeWorkspaceTests: XCTestCase {
       "/zcf/feat dark mode")
     XCTAssertNil(
       NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "/other"))
+    let advisoryProfile = AgentProfileConsultationContext(
+      id: "agent-profile:111111111111111111111111",
+      name: "planner",
+      description: "Plan work",
+      scope: "personal",
+      source: "personal:.claude/agents",
+      instructions: "Think through the task and report risks.",
+      model: nil,
+      contentSha256: String(repeating: "c", count: 64))
+    let advisoryArguments = NativeWorkspace.agentProfileConsultationApiArguments(
+      profile: advisoryProfile,
+      task: "Improve the settings screen",
+      conversationId: "profile-test",
+      provider: "api:test",
+      model: "test-model")
+    XCTAssertEqual(advisoryArguments["allowEffects"] as? Bool, false)
+    XCTAssertNil(advisoryArguments["repoId"])
+    XCTAssertNil(advisoryArguments["checkoutId"])
+    let advisoryMessages = advisoryArguments["messages"] as? [[String: String]]
+    XCTAssertEqual(advisoryMessages?.count, 1)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("no repository binding and no tools") == true)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Think through the task") == true)
+    let advisoryDraft = NativeWorkspace.draftWithAgentProfileReport(
+      profileName: "planner",
+      report: "Prefer a smaller hierarchy.",
+      currentDraft: "Improve the settings screen")
+    XCTAssertTrue(advisoryDraft.contains("separate context, no tools"))
+    XCTAssertTrue(advisoryDraft.hasSuffix("Improve the settings screen"))
     XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/"), "/")
     XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/zcf/f"), "/zcf/f")
     XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/zcf/"), "/zcf/")

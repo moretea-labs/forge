@@ -839,6 +839,17 @@ struct AgentProfileExtensionItem: Identifiable, Equatable {
   let model: String?
 }
 
+struct AgentProfileConsultationContext: Equatable {
+  let id: String
+  let name: String
+  let description: String
+  let scope: String
+  let source: String
+  let instructions: String
+  let model: String?
+  let contentSha256: String
+}
+
 struct AgentInvokedCommandContext: Equatable {
   let id: String
   let name: String

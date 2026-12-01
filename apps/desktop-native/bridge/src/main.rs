@@ -1493,6 +1493,37 @@ async fn read_project_knowledge(
 }
 
 #[tauri::command]
+async fn read_agent_profile(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    profile_id: String,
+) -> Result<Value, String> {
+    let valid_profile_id = profile_id.starts_with("agent-profile:")
+        && profile_id.len() == 38
+        && profile_id.as_bytes()[14..].iter().all(|byte| {
+            matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+        });
+    if repo_id.trim().is_empty() || repo_id.len() > 256 || !valid_profile_id {
+        return Err("FORGE_DESKTOP_AGENT_PROFILE_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool_scoped(
+        &host, &mut session, repo_id, checkout_id,
+        "desktop-agent-profile-context".into(),
+        "forge_extensions".into(),
+        json!({ "selected_agent_profile_id": profile_id }),
+        false, true,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_AGENT_PROFILE_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
 async fn read_invoked_agent_command(
     app: tauri::AppHandle,
     repo_id: String,
@@ -4658,6 +4689,7 @@ fn main() {
             read_connection_status,
             configure_initial_connection,
             repair_connection,
+            read_agent_profile,
             read_invoked_agent_command,
             read_selected_agent_skills,
             read_agent_extensions,
@@ -7249,6 +7281,8 @@ mod tests {
             "selected Skill content remains Native-client-only");
         assert!(!extension_properties.contains_key("invoked_command"),
             "Command template expansion remains Native-client-only");
+        assert!(!extension_properties.contains_key("selected_agent_profile_id"),
+            "Agent Profile instructions remain Native-client-only");
         assert!(!readonly_names.contains(&"forge_capability_execute".to_string()));
         assert!(!readonly_names.contains(&"run_command".to_string()));
         assert!(!readonly_names.contains(&"apply_patch".to_string()));

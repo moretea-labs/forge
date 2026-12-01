@@ -50,6 +50,22 @@ export interface AgentProfileExtension {
   available: true;
 }
 
+export interface AgentProfileConsultationContext {
+  id: string;
+  name: string;
+  description: string;
+  scope: AgentExtensionScope;
+  source: AgentProfileExtension['source'];
+  instructions: string;
+  model?: string;
+  contentSha256: string;
+}
+
+export interface AgentProfileConsultationResult {
+  item: AgentProfileConsultationContext | null;
+  missing: boolean;
+}
+
 export interface InvokedAgentCommandContext {
   id: string;
   name: string;
@@ -430,6 +446,44 @@ export function discoverAgentCommands(input: {
   return { items, rootsChecked: roots.map((entry) => entry.root) };
 }
 
+export function readAgentProfileConsultationFromInventory(
+  profiles: AgentProfileExtension[],
+  profileId: string,
+): AgentProfileConsultationResult {
+  const id = profileId.trim();
+  if (!/^agent-profile:[a-f0-9]{24}$/.test(id)) {
+    throw new Error('AGENT_PROFILE_ID_INVALID');
+  }
+  const profile = profiles.find((item) => item.id === id);
+  if (!profile) return { item: null, missing: true };
+  let size = 0;
+  try { size = statSync(profile.filePath).size; } catch {
+    return { item: null, missing: true };
+  }
+  if (size <= 0 || size > 24 * 1024) {
+    throw new Error('AGENT_PROFILE_CONTEXT_TOO_LARGE');
+  }
+  const source = readFileSync(profile.filePath, 'utf8');
+  const instructions = commandBody(source);
+  if (!instructions) throw new Error('AGENT_PROFILE_INSTRUCTIONS_EMPTY');
+  if (Buffer.byteLength(instructions, 'utf8') > 12 * 1024) {
+    throw new Error('AGENT_PROFILE_INSTRUCTIONS_TOO_LARGE');
+  }
+  return {
+    item: {
+      id: profile.id,
+      name: profile.name,
+      description: profile.description,
+      scope: profile.scope,
+      source: profile.source,
+      instructions,
+      ...(profile.model ? { model: profile.model } : {}),
+      contentSha256: createHash('sha256').update(source).digest('hex'),
+    },
+    missing: false,
+  };
+}
+
 export function readInvokedAgentCommandFromInventory(
   commands: AgentCommandExtension[],
   commandName: string,
@@ -653,4 +707,16 @@ export function readInvokedAgentCommand(
     commandName,
     invocationArguments,
   );
+}
+
+
+export function readAgentProfileConsultation(
+  controllerHome: string,
+  repoId: string,
+  checkoutId: string | undefined,
+  profileId: string,
+  options: { home?: string } = {},
+): AgentProfileConsultationResult {
+  const inventory = readAgentExtensionInventory(controllerHome, repoId, checkoutId, options);
+  return readAgentProfileConsultationFromInventory(inventory.agentProfiles.items, profileId);
 }
