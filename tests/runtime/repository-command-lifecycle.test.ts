@@ -1210,6 +1210,37 @@ describe('repository command execution lifecycle', () => {
     expect(result.changedPaths).toContain('marker.txt');
   });
 
+  test('exact mutation-path evidence ignores unrelated concurrent Git metadata changes (#725)', async () => {
+    const controllerHome = tempRoot('forge-cmd-concurrent-metadata-home-');
+    const repoRoot = tempRoot('forge-cmd-concurrent-metadata-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    const result = await executeRepositoryCommandAsync(
+      controllerHome,
+      repository,
+      {
+        command: ['bash', '-lc', "sleep 0.2; printf 'owned\n' > owned.txt"],
+        mutationPaths: ['owned.txt'],
+        timeoutMs: 10_000,
+      },
+      {
+        onSpawn: () => {
+          writeFileSync(join(repoRoot, 'unrelated.txt'), 'unrelated\n');
+          git(repoRoot, ['add', 'unrelated.txt']);
+          git(repoRoot, ['commit', '-m', 'concurrent unrelated change']);
+        },
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.evidenceError).toBeUndefined();
+    expect(result.repositoryChanged).toBe(true);
+    expect(result.changedPaths).toEqual(['owned.txt']);
+    expect(readFileSync(join(repoRoot, 'owned.txt'), 'utf8')).toBe('owned\n');
+    expect(gitOutput(repoRoot, ['show', '--name-only', '--format=', 'HEAD'])).toBe('unrelated.txt');
+  });
+
   test('ordinary readonly command stays on the direct path without semantic attribution', async () => {
     const controllerHome = tempRoot('forge-cmd-work-read-home-');
     const repoRoot = tempRoot('forge-cmd-work-read-repo-');

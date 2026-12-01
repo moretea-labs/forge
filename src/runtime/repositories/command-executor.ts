@@ -280,12 +280,11 @@ function snapshotEvidenceError(
         message: 'The before/after snapshots did not retain the declared mutation-path fingerprint scope.',
       };
     }
-    if (metadataChanged && !commandMutatesGitMetadata(command)) {
-      return {
-        code: 'SNAPSHOT_CONCURRENT_GIT_METADATA_CHANGE',
-        message: 'Git HEAD, branch, or refs changed outside this source-path command; mutation attribution is unknown.',
-      };
-    }
+    // Exact mutation-path fingerprints own attribution for ordinary source writes.
+    // Another Writer may legitimately advance HEAD/refs while this command runs;
+    // that metadata change is unrelated evidence unless this command itself owns
+    // Git metadata. Same-path interference remains visible in the selected path
+    // fingerprints and is independently fenced by exact source resource claims.
     return undefined;
   }
 
