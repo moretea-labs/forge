@@ -115,6 +115,38 @@ describe('controller check provenance and failure classification', () => {
     expect(existsSync(join(repoRoot, '.ai/harness/design-system-audit.json'))).toBe(true);
   });
 
+  test('distinct heavy checks overlap when host/resource claims permit it (#725)', async () => {
+    const markerRoot = mkdtempSync(join(tmpdir(), 'forge-heavy-overlap-'));
+    roots.push(markerRoot);
+    const leftMarker = join(markerRoot, 'left');
+    const rightMarker = join(markerRoot, 'right');
+    const rendezvous = (self: string, peer: string) => [
+      process.execPath,
+      '-e',
+      `const fs=require('fs');fs.writeFileSync(${JSON.stringify(self)},'1');const deadline=Date.now()+2500;const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(peer)})){clearInterval(timer);process.exit(0)}if(Date.now()>=deadline){clearInterval(timer);process.exit(23)}},20)`,
+    ];
+    const repoRoot = fixture({
+      'package:check:ci': {
+        command: rendezvous(leftMarker, rightMarker),
+        effects: { reads: ['package.json'], temp: 'isolated' },
+        timeoutMs: 5_000,
+      },
+      'package:check:release': {
+        command: rendezvous(rightMarker, leftMarker),
+        effects: { reads: ['package.json'], temp: 'isolated' },
+        timeoutMs: 5_000,
+      },
+    });
+
+    const [ci, release] = await Promise.all([
+      runControllerCheckAsync(repoRoot, 'package:check:ci'),
+      runControllerCheckAsync(repoRoot, 'package:check:release'),
+    ]);
+
+    expect(ci.ok).toBe(true);
+    expect(release.ok).toBe(true);
+  });
+
   test('scoped check evidence ignores unrelated edits but stales on declared input changes (#725)', async () => {
     const delayCommand = [process.execPath, '-e', 'setTimeout(() => process.exit(0), 700)'];
     const repoRoot = fixture({

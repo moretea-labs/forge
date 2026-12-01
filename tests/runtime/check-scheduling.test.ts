@@ -77,7 +77,7 @@ describe('check execution scheduling', () => {
     ).toBe(true);
   });
 
-  test('serializes compiler-intensive TypeScript latency gates even when both are source-read-only', () => {
+  test('admits distinct compiler-heavy checks together when exact resources are compatible (#725)', () => {
     const root = mkdtempSync(join(tmpdir(), 'forge-check-effects-'));
     try {
       writeFileSync(
@@ -98,14 +98,14 @@ describe('check execution scheduling', () => {
       });
 
       expect(schedule.waves).toEqual([
-        { wave: 1, checkIds: ['package:check:type'], parallelSafe: false },
-        { wave: 2, checkIds: ['package:check:typescript-navigation'], parallelSafe: false },
+        {
+          wave: 1,
+          checkIds: ['package:check:type', 'package:check:typescript-navigation'],
+          parallelSafe: true,
+        },
       ]);
-      expect(schedule.conflicts).toHaveLength(1);
-      expect(schedule.conflicts[0]!.resources).toContainEqual({
-        left: { resourceKey: 'heavy-check:repo-test', mode: 'exclusive' },
-        right: { resourceKey: 'heavy-check:repo-test', mode: 'exclusive' },
-      });
+      expect(schedule.conflicts).toEqual([]);
+      expect(schedule.maxParallel).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -230,6 +230,28 @@ describe('check execution scheduling', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test('places distinct heavy checks in one wave when their real resources are disjoint (#725)', () => {
+    const schedule = buildCheckExecutionSchedule({
+      checks: [
+        check({ id: 'package:check:ci', effects: { reads: ['src/a'], temp: 'isolated' }, command: ['tool-a'] }),
+        check({
+          id: 'package:check:release',
+          effects: { reads: ['src/b'], temp: 'isolated' },
+          command: ['tool-b'],
+        }),
+      ],
+      requestedCheckIds: ['package:check:ci', 'package:check:release'],
+      repoId: 'repo-test',
+      checkoutId: 'checkout-test',
+    });
+
+    expect(schedule.waves).toEqual([
+      { wave: 1, checkIds: ['package:check:ci', 'package:check:release'], parallelSafe: true },
+    ]);
+    expect(schedule.conflicts).toEqual([]);
+    expect(schedule.maxParallel).toBe(2);
   });
 
   test('places disjoint explicitly read-only path checks in one parallel-safe wave', () => {

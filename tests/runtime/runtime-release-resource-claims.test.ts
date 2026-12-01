@@ -20,15 +20,12 @@ describe('Runtime release build resource claims', () => {
     const claims = claimsForRepositoryCommand(command, 'repo1', 'co1');
     expect(claims).toContainEqual({ resourceKey: 'validation-input:co1', mode: 'read' });
     expect(claims).toContainEqual({ resourceKey: 'build-cache:repo1', mode: 'write' });
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:runtime:stage-only', mode: 'exclusive' });
     expect(claims.some((claim) => claim.resourceKey === 'workspace:co1')).toBe(false);
     const validationLease = { resourceKey: 'validation-input:co1', mode: 'read' } as ExecutionLease;
-    expect(
-      claimsConflict(
-        { resourceKey: 'path:co1:src/runtime/example.ts', mode: 'write' },
-        validationLease,
-      ),
-    ).toBe(false);
+    expect(claimsConflict({ resourceKey: 'path:co1:src/runtime/example.ts', mode: 'write' }, validationLease)).toBe(
+      false,
+    );
 
     const activation = claimsForRepositoryCommand(
       command.filter((part) => part !== '--stage-only'),

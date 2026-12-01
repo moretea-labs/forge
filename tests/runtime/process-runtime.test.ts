@@ -206,11 +206,9 @@ function bindTestRuntimeClaim(input: Parameters<typeof bindRuntimeWriteClaim>[0]
 }
 
 function resolveNodeExecutableForTest(): string {
-  const candidates = [
-    process.env.NODE_BIN,
-    '/opt/homebrew/bin/node',
-    '/usr/local/bin/node',
-  ].filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  const candidates = [process.env.NODE_BIN, '/opt/homebrew/bin/node', '/usr/local/bin/node'].filter(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0,
+  );
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
@@ -2684,7 +2682,11 @@ describe('run_check Process Runtime facade', () => {
       expect(listProcessRecords(fx.controllerHome, fx.repository.repoId)).toHaveLength(before);
       expect(listActiveLeases(fx.controllerHome, fx.repository.repoId)).toHaveLength(0);
 
-      const cancelled = await cancelLightweightProcess(fx.controllerHome, fx.repository.repoId, started.handle.processId);
+      const cancelled = await cancelLightweightProcess(
+        fx.controllerHome,
+        fx.repository.repoId,
+        started.handle.processId,
+      );
       expect(cancelled.processId).toBe(started.handle.processId);
       expect(cancelled.completed).toBe(true);
       if (cancelled.status === 'failed' && cancelled.cancelled === false) {
@@ -3733,14 +3735,16 @@ APPLESCRIPT`;
     );
   });
 
-  test('typecheck check takes heavy-check exclusive to isolate compiler-intensive latency gates', () => {
+  test('typecheck check fences its exact heavy identity while host admission controls pressure', () => {
     const claims = claimsForCheck('package:check:type', ['bun', 'run', 'check:type'], 'repo1', 'co1');
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:package:check:type', mode: 'exclusive' });
   });
 
-  test('release check takes heavy-check exclusive', () => {
+  test('release check takes exact heavy-check identity exclusivity', () => {
     const claims = claimsForCheck('check:release', undefined, 'repo1', 'co1');
-    expect(claims.some((c) => c.resourceKey === 'heavy-check:repo1' && c.mode === 'exclusive')).toBe(true);
+    expect(claims.some((c) => c.resourceKey === 'heavy-check:repo1:check:release' && c.mode === 'exclusive')).toBe(
+      true,
+    );
   });
 });
 

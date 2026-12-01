@@ -155,8 +155,9 @@ export function claimRequiredPathWrites(
   return [...claims.values()];
 }
 
-export function claimHeavyCheck(repoId: string): ResourceClaimSpec {
-  return { resourceKey: `heavy-check:${repoId}`, mode: 'exclusive' };
+export function claimHeavyCheck(repoId: string, checkId = 'default'): ResourceClaimSpec {
+  const exactCheckId = checkId.trim() || 'default';
+  return { resourceKey: `heavy-check:${repoId}:${exactCheckId}`, mode: 'exclusive' };
 }
 
 export function claimHostService(serviceKey: string, mode: 'read' | 'write' = 'write'): ResourceClaimSpec {
@@ -1092,7 +1093,10 @@ function repositoryCommandClaims(
     commandArgs[0] === 'run' &&
     commandArgs[1] === 'check:portable-package';
   if (portablePackageCheck) {
-    return normalizeClaims([claimValidationObservation(checkoutId, repoId), claimHeavyCheck(repoId)]);
+    return normalizeClaims([
+      claimValidationObservation(checkoutId, repoId),
+      claimHeavyCheck(repoId, 'package:check:portable-package'),
+    ]);
   }
   const stageOnlyRuntimeRelease =
     commandProgram === 'bun' &&
@@ -1105,7 +1109,7 @@ function repositoryCommandClaims(
     return normalizeClaims([
       claimValidationObservation(checkoutId, repoId),
       claimBuildCacheWrite(repoId),
-      claimHeavyCheck(repoId),
+      claimHeavyCheck(repoId, 'runtime:stage-only'),
     ]);
   }
   const focused = isFocusedCheckCommand(command);
@@ -1292,9 +1296,9 @@ export function claimsForRepositoryCommand(
 /**
  * Claims for run_check by check id / command.
  * Full CI/release/multi-phase checks and compiler-intensive latency gates take
- * heavy-check exclusive. The latter fence protects performance assertions from
- * same-repository CPU/JSC contention; it does not replace their real read/cache
- * claims.
+ * an exact heavy-check identity fence. Different heavy checks may overlap when
+ * their real resources are compatible and host capacity admission is healthy;
+ * repeated execution of the same heavy check remains serialized/deduplicated.
  */
 export function claimsForCheck(
   checkId: string,
@@ -1315,8 +1319,8 @@ export function claimsForCheck(
       : command && command.length > 0
         ? claimsForRepositoryCommand(command, repoId, checkoutId)
         : [];
-  // Heavy-check is an additional cross-check serialization fence, not a
-  // substitute for the resources the check actually reads or writes.
+  // Heavy-check fences only this exact heavy check identity. Real source,
+  // cache, device and release conflicts remain authoritative resource claims.
   const liveAuthorityClaims = executionAuthority === 'live_controller_home' ? [claimRelease(repoId)] : [];
   const deviceClaims = command ? validationDeviceClaims(command) : [];
   const buildClaims = command
@@ -1325,7 +1329,13 @@ export function claimsForCheck(
       )
     : [];
   return heavy
-    ? normalizeClaims([claimHeavyCheck(repoId), ...liveAuthorityClaims, ...baseClaims, ...deviceClaims, ...buildClaims])
+    ? normalizeClaims([
+        claimHeavyCheck(repoId, checkId),
+        ...liveAuthorityClaims,
+        ...baseClaims,
+        ...deviceClaims,
+        ...buildClaims,
+      ])
     : normalizeClaims([...liveAuthorityClaims, ...baseClaims, ...deviceClaims, ...buildClaims]);
 }
 

@@ -10,6 +10,7 @@ import {
   claimProviderState,
   claimRepositoryState,
   claimHostService,
+  claimHeavyCheck,
   claimGitWorktreesRead,
   claimRequiredPathWrites,
   claimsRequireHostCapacity,
@@ -86,6 +87,16 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claimsRequireHostCapacity([], ['bun', 'test', 'tests/unit.test.ts'])).toBe(false);
     expect(claimsRequireHostCapacity([], ['echo', 'bun test'])).toBe(false);
     expect(claimsRequireHostCapacity([{ resourceKey: 'heavy-check:repo' }])).toBe(true);
+  });
+  test('heavy checks fence exact check identity rather than the whole repository (#725)', () => {
+    const ci = claimHeavyCheck('repo1', 'package:check:ci');
+    const release = claimHeavyCheck('repo1', 'package:check:release');
+    expect(ci.resourceKey).toBe('heavy-check:repo1:package:check:ci');
+    expect(release.resourceKey).toBe('heavy-check:repo1:package:check:release');
+    expect(claimsConflict(ci, lease(ci.resourceKey, 'exclusive'))).toBe(true);
+    expect(claimsConflict(ci, lease(release.resourceKey, 'exclusive'))).toBe(false);
+    expect(claimsRequireHostCapacity([ci])).toBe(true);
+    expect(claimsRequireHostCapacity([release])).toBe(true);
   });
   test('raw simulator cold boots share native host admission without matching quoted payloads', () => {
     const claim = { resourceKey: 'host-service:ios-build', mode: 'write' as const };
@@ -768,7 +779,7 @@ describe('Process Runtime fine-grained resource claims', () => {
       expect(wrapped).toEqual(ordinary);
       expect(wrapped).toContainEqual({ resourceKey: 'validation-input:co1', mode: 'read' });
       expect(wrapped).toContainEqual({ resourceKey: 'build-cache:repo1', mode: 'write' });
-      expect(wrapped.some((claim) => claim.resourceKey === 'heavy-check:repo1')).toBe(false);
+      expect(wrapped.some((claim) => claim.resourceKey.startsWith('heavy-check:repo1:'))).toBe(false);
     }
     // Resource declarations remain generic and explicit for any project.
     const declared = claimsForCheck('package:check:main', ['bun', 'run', 'check:main'], 'repo1', 'co1', {
@@ -1283,12 +1294,12 @@ describe('Process Runtime fine-grained resource claims', () => {
     ]);
   });
 
-  test('typecheck observes source plus cache and keeps the compiler-heavy serialization fence', () => {
+  test('typecheck observes source plus cache and fences only its exact heavy identity', () => {
     const claims = claimsForCheck('package:check:type', ['bun', 'run', 'check:type'], 'repo1', 'co1');
     expect(claims).toContainEqual({ resourceKey: 'validation-input:co1', mode: 'read' });
     expect(claims.some((claim) => claimsConflict(claim, lease('workspace:co1', 'write')))).toBe(false);
     expect(claims).toContainEqual({ resourceKey: 'build-cache:repo1', mode: 'write' });
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:package:check:type', mode: 'exclusive' });
     expect(claims.some((claim) => claim.resourceKey === 'workspace:co1' && claim.mode !== 'read')).toBe(false);
   });
 
@@ -1703,9 +1714,9 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claims).toEqual([]);
   });
 
-  test('release checks retain heavy-check exclusivity', () => {
+  test('release checks retain exact heavy-check identity exclusivity', () => {
     const claims = claimsForCheck('check:release', undefined, 'repo1', 'co1');
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:check:release', mode: 'exclusive' });
   });
 
   test('Computer and Desktop Operator actions declare only their required provider-state claims (#638)', () => {
