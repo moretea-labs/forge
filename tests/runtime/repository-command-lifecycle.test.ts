@@ -889,7 +889,7 @@ describe('repository command execution lifecycle', () => {
     expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('different-writer-version\n');
   });
 
-  test('reviewed selected-path restore shares checkout with unrelated Process but observes index/ref (#713)', () => {
+  test('reviewed selected-path restore ignores legacy worktree lock and unrelated Process but observes exact fences (#713 #725)', () => {
     const controllerHome = tempRoot('forge-713-selected-restore-home-');
     const repoRoot = tempRoot('forge-713-selected-restore-repo-');
     const repository = seedRepo(controllerHome, repoRoot);
@@ -917,10 +917,23 @@ describe('repository command execution lifecycle', () => {
     const unrelated = acquire('foreign-restore-unrelated', `path:${repository.activeCheckoutId}:other.txt`);
     expect(unrelated.acquired).toBe(true);
     try {
-      const result = restore(reviewed);
-      expect(result.error).toBeUndefined();
-      expect(result.execution?.ok).toBe(true);
-      expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('hello\n');
+      const legacyHeld = acquireControllerLock(
+        controllerHome,
+        { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
+        'legacy-restore-worktree-lock',
+      );
+      try {
+        const result = restore(reviewed);
+        expect(result.error).toBeUndefined();
+        expect(result.execution?.ok).toBe(true);
+        expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('hello\n');
+      } finally {
+        releaseControllerLock(
+          controllerHome,
+          { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
+          legacyHeld.lockId,
+        );
+      }
     } finally {
       if (unrelated.acquired)
         releaseExecutionLeases(controllerHome, repository.repoId, 'foreign-restore-unrelated', unrelated.leases, opts);

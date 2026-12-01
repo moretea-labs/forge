@@ -9,7 +9,6 @@ import {
   type RepositoryGitExecution,
 } from '../../runtime/repositories/git-command-executor';
 import { repositoryGitStatus, resolveRepositoryGitCommitScope } from '../../runtime/repositories/structured-git';
-import { withControllerLock } from '../../effects/controller-locks';
 import { withRepositoryMutationExclusion } from '../../runtime/resources/leases/store';
 import { normalizeClaims } from '../../runtime/resources/claims/conflicts';
 import {
@@ -613,83 +612,77 @@ export function restoreSelectedPaths(
     throw new Error('SELECTED_PATH_RESTORE_CONFIRMATION_REQUIRED: confirm_authorization=true is required');
   }
 
-  return withControllerLock(
+  return withRepositoryMutationExclusion(
     controllerHome,
-    { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
+    repository.repoId,
     `selected-path-restore:${repository.activeCheckoutId}`,
-    () =>
-      withRepositoryMutationExclusion(
-        controllerHome,
-        repository.repoId,
-        `selected-path-restore:${repository.activeCheckoutId}`,
-        () => {
-          const current = repositoryGitStatus(repository);
-          if (current.head !== expectedHead) {
-            throw new Error(
-              `SELECTED_PATH_RESTORE_HEAD_CHANGED: expected ${expectedHead}, found ${current.head ?? 'missing'}`,
-            );
-          }
-          if (current.branch !== expectedBranch) {
-            throw new Error(
-              `SELECTED_PATH_RESTORE_BRANCH_CHANGED: expected ${expectedBranch}, found ${current.branch ?? 'detached'}`,
-            );
-          }
-          const staged = stagedPaths(repository, paths);
-          if (staged.length > 0) {
-            throw new Error(
-              `SELECTED_PATH_RESTORE_STAGED_CHANGES: selected paths contain staged changes: ${staged.join(', ')}`,
-            );
-          }
-          const changed = unstagedPaths(repository, paths);
-          if (changed.length !== paths.length || changed.some((path, index) => path !== paths[index])) {
-            throw new Error(
-              'SELECTED_PATH_RESTORE_SCOPE_CHANGED: selected paths are no longer the exact tracked unstaged change set',
-            );
-          }
-          const patch = runGit(repository, ['diff', '--', ...paths], 64 * 1024);
-          if (!patch.ok) {
-            throw new Error('SELECTED_PATH_RESTORE_DIFF_FAILED: unable to re-read selected working-tree patch');
-          }
-          if (patch.stdout !== expectedPatch) {
-            throw new Error(
-              'SELECTED_PATH_RESTORE_PATCH_CHANGED: selected working-tree patch no longer matches the reviewed patch',
-            );
-          }
+    () => {
+      const current = repositoryGitStatus(repository);
+      if (current.head !== expectedHead) {
+        throw new Error(
+          `SELECTED_PATH_RESTORE_HEAD_CHANGED: expected ${expectedHead}, found ${current.head ?? 'missing'}`,
+        );
+      }
+      if (current.branch !== expectedBranch) {
+        throw new Error(
+          `SELECTED_PATH_RESTORE_BRANCH_CHANGED: expected ${expectedBranch}, found ${current.branch ?? 'detached'}`,
+        );
+      }
+      const staged = stagedPaths(repository, paths);
+      if (staged.length > 0) {
+        throw new Error(
+          `SELECTED_PATH_RESTORE_STAGED_CHANGES: selected paths contain staged changes: ${staged.join(', ')}`,
+        );
+      }
+      const changed = unstagedPaths(repository, paths);
+      if (changed.length !== paths.length || changed.some((path, index) => path !== paths[index])) {
+        throw new Error(
+          'SELECTED_PATH_RESTORE_SCOPE_CHANGED: selected paths are no longer the exact tracked unstaged change set',
+        );
+      }
+      const patch = runGit(repository, ['diff', '--', ...paths], 64 * 1024);
+      if (!patch.ok) {
+        throw new Error('SELECTED_PATH_RESTORE_DIFF_FAILED: unable to re-read selected working-tree patch');
+      }
+      if (patch.stdout !== expectedPatch) {
+        throw new Error(
+          'SELECTED_PATH_RESTORE_PATCH_CHANGED: selected working-tree patch no longer matches the reviewed patch',
+        );
+      }
 
-          const execution = executeRepositoryGitCommand(controllerHome, repository, {
-            args: ['restore', '--worktree', '--', ...paths],
-            authorization: 'user_confirmation',
-            authorizationDecision: {
-              decision: 'allow',
-              source: 'user_confirmation',
-              reason: 'The user explicitly confirmed discarding this exact reviewed unstaged patch.',
-            },
-          });
-          if (execution.status !== 'executed' || execution.ok !== true) {
-            return {
-              paths,
-              execution,
-              error: {
-                code: 'SELECTED_PATH_RESTORE_FAILED',
-                message: execution.stderr || 'git restore failed for selected paths',
-              },
-            };
-          }
-          if (unstagedPaths(repository, paths).length > 0 || stagedPaths(repository, paths).length > 0) {
-            return {
-              paths,
-              execution,
-              error: {
-                code: 'SELECTED_PATH_RESTORE_UNCONFIRMED',
-                message: 'Selected paths still contain Git changes after restore.',
-              },
-            };
-          }
-          return { paths, execution };
+      const execution = executeRepositoryGitCommand(controllerHome, repository, {
+        args: ['restore', '--worktree', '--', ...paths],
+        authorization: 'user_confirmation',
+        authorizationDecision: {
+          decision: 'allow',
+          source: 'user_confirmation',
+          reason: 'The user explicitly confirmed discarding this exact reviewed unstaged patch.',
         },
-        undefined,
-        selectedPathMutationClaims(repository, paths, 'restore'),
-      ),
+      });
+      if (execution.status !== 'executed' || execution.ok !== true) {
+        return {
+          paths,
+          execution,
+          error: {
+            code: 'SELECTED_PATH_RESTORE_FAILED',
+            message: execution.stderr || 'git restore failed for selected paths',
+          },
+        };
+      }
+      if (unstagedPaths(repository, paths).length > 0 || stagedPaths(repository, paths).length > 0) {
+        return {
+          paths,
+          execution,
+          error: {
+            code: 'SELECTED_PATH_RESTORE_UNCONFIRMED',
+            message: 'Selected paths still contain Git changes after restore.',
+          },
+        };
+      }
+      return { paths, execution };
+    },
+    undefined,
+    selectedPathMutationClaims(repository, paths, 'restore'),
   );
 }
 
