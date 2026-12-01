@@ -39,6 +39,17 @@ export interface AgentCommandExtension {
   available: true;
 }
 
+export interface AgentProfileExtension {
+  id: string;
+  name: string;
+  description: string;
+  scope: AgentExtensionScope;
+  source: 'project:.claude/agents' | 'personal:.claude/agents';
+  filePath: string;
+  model?: string;
+  available: true;
+}
+
 export interface InvokedAgentCommandContext {
   id: string;
   name: string;
@@ -108,6 +119,12 @@ export interface AgentExtensionInventory {
     readyCount: number;
     snapshotUpdatedAt?: string;
     status: 'confirmed' | 'unknown';
+  };
+  agentProfiles: {
+    items: AgentProfileExtension[];
+    projectCount: number;
+    personalCount: number;
+    rootsChecked: string[];
   };
   commands: {
     items: AgentCommandExtension[];
@@ -258,6 +275,37 @@ function commandBody(source: string): string {
   return (frontmatter ? source.slice(frontmatter[0].length) : source).trim();
 }
 
+function agentProfileMetadata(filePath: string): {
+  name?: string;
+  description?: string;
+  model?: string;
+} {
+  try {
+    if (statSync(filePath).size > 64 * 1024) return {};
+    const source = readFileSync(filePath, 'utf8').slice(0, 32 * 1024);
+    const frontmatter = source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (!frontmatter) return {};
+    let name: string | undefined;
+    let description: string | undefined;
+    let model: string | undefined;
+    for (const line of frontmatter[1].split(/\r?\n/)) {
+      const nameMatch = line.match(/^\s*name\s*:\s*(.+?)\s*$/i);
+      if (nameMatch && !name) name = cleanFrontmatterValue(nameMatch[1]);
+      const descriptionMatch = line.match(/^\s*description\s*:\s*(.+?)\s*$/i);
+      if (descriptionMatch && !description) description = cleanFrontmatterValue(descriptionMatch[1]);
+      const modelMatch = line.match(/^\s*model\s*:\s*(.+?)\s*$/i);
+      if (modelMatch && !model) model = cleanFrontmatterValue(modelMatch[1]);
+    }
+    return { name, description, model };
+  } catch {
+    return {};
+  }
+}
+
+function stableAgentProfileId(scope: AgentExtensionScope, identity: string): string {
+  return 'agent-profile:' + createHash('sha256').update(scope + '|' + identity).digest('hex').slice(0, 24);
+}
+
 function stableCommandId(scope: AgentExtensionScope, identity: string): string {
   return 'command:' + createHash('sha256').update(scope + '|' + identity).digest('hex').slice(0, 24);
 }
@@ -281,6 +329,56 @@ function commandFiles(root: string, depth = 0): string[] {
     return files;
   }
   return files;
+}
+
+export function discoverAgentProfiles(input: {
+  home?: string;
+  repositoryRoot: string;
+}): { items: AgentProfileExtension[]; rootsChecked: string[] } {
+  const home = input.home ?? homedir();
+  const roots = [
+    {
+      root: join(input.repositoryRoot, '.claude', 'agents'),
+      scope: 'project' as const,
+      source: 'project:.claude/agents' as const,
+    },
+    {
+      root: join(home, '.claude', 'agents'),
+      scope: 'personal' as const,
+      source: 'personal:.claude/agents' as const,
+    },
+  ];
+  const seenIdentity = new Set<string>();
+  const seenNames = new Set<string>();
+  const items: AgentProfileExtension[] = [];
+  for (const root of roots) {
+    for (const filePath of commandFiles(root.root)) {
+      let identity = filePath;
+      try { identity = realpathSync(filePath); } catch {}
+      if (seenIdentity.has(identity)) continue;
+      seenIdentity.add(identity);
+      const metadata = agentProfileMetadata(filePath);
+      const name = metadata.name?.trim();
+      const description = metadata.description?.trim();
+      if (!name || !description || name.startsWith('-') || name.length > 120) continue;
+      const normalizedName = name.toLowerCase();
+      if (seenNames.has(normalizedName)) continue;
+      seenNames.add(normalizedName);
+      items.push({
+        id: stableAgentProfileId(root.scope, identity),
+        name,
+        description,
+        scope: root.scope,
+        source: root.source,
+        filePath,
+        ...(metadata.model ? { model: metadata.model } : {}),
+        available: true,
+      });
+      if (items.length >= 128) break;
+    }
+    if (items.length >= 128) break;
+  }
+  return { items, rootsChecked: roots.map((entry) => entry.root) };
 }
 
 export function discoverAgentCommands(input: {
@@ -429,6 +527,10 @@ export function readAgentExtensionInventory(
     home: options.home,
     repositoryRoot: repository.canonicalRoot,
   });
+  const agentProfileInventory = discoverAgentProfiles({
+    home: options.home,
+    repositoryRoot: repository.canonicalRoot,
+  });
   const hookInventory = discoverAgentHooks(repository.canonicalRoot);
   const snapshot = readAgentExecutableReadinessSnapshot(controllerHome);
   const agents: AgentExecutorExtension[] = (['codex', 'claude'] as const).map((id) => {
@@ -461,6 +563,12 @@ export function readAgentExtensionInventory(
       readyCount: agents.filter((item) => item.ready).length,
       ...(snapshot?.updatedAt ? { snapshotUpdatedAt: snapshot.updatedAt } : {}),
       status: snapshot ? 'confirmed' : 'unknown',
+    },
+    agentProfiles: {
+      items: agentProfileInventory.items,
+      projectCount: agentProfileInventory.items.filter((item) => item.scope === 'project').length,
+      personalCount: agentProfileInventory.items.filter((item) => item.scope === 'personal').length,
+      rootsChecked: agentProfileInventory.rootsChecked,
     },
     commands: {
       items: commandInventory.items,

@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import {
   discoverAgentCommands,
   discoverAgentHooks,
+  discoverAgentProfiles,
   discoverAgentSkills,
   readInvokedAgentCommandFromInventory,
   readSelectedAgentSkillContextsFromInventory,
@@ -76,6 +77,46 @@ describe('agent extension skill discovery', () => {
     expect(absent.items).toEqual([]);
     expect(absent.missingIds).toEqual(['skill:000000000000000000000000']);
   });
+});
+
+
+
+test('discovers valid Claude Agent profiles and keeps permission metadata out of inventory', () => {
+  const root = fixtureRoot();
+  const home = join(root, 'home');
+  const repo = join(root, 'repo');
+  const project = join(repo, '.claude', 'agents');
+  const personal = join(home, '.claude', 'agents');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(personal, { recursive: true });
+
+  writeFileSync(
+    join(project, 'reviewer.md'),
+    '---\nname: code-reviewer\ndescription: Reviews changed code\nmodel: sonnet\ntools: Read, Grep\npermissionMode: bypassPermissions\nmcpServers: local\n---\nReview carefully.\n',
+  );
+  writeFileSync(
+    join(personal, 'reviewer.md'),
+    '---\nname: code-reviewer\ndescription: Personal reviewer\nmodel: opus\n---\nPersonal review.\n',
+  );
+  writeFileSync(
+    join(personal, 'docs.md'),
+    '---\nname: docs-helper\ndescription: Keeps docs accurate\n---\nUpdate docs.\n',
+  );
+  writeFileSync(
+    join(personal, 'invalid.md'),
+    '---\nname: missing-description\n---\nInvalid profile.\n',
+  );
+
+  const result = discoverAgentProfiles({ home, repositoryRoot: repo });
+
+  expect(result.items.map((item) => [item.name, item.scope, item.source, item.model])).toEqual([
+    ['code-reviewer', 'project', 'project:.claude/agents', 'sonnet'],
+    ['docs-helper', 'personal', 'personal:.claude/agents', undefined],
+  ]);
+  expect(result.items.every((item) => /^agent-profile:[a-f0-9]{24}$/.test(item.id))).toBe(true);
+  expect(Object.keys(result.items[0] ?? {})).not.toContain('tools');
+  expect(Object.keys(result.items[0] ?? {})).not.toContain('permissionMode');
+  expect(Object.keys(result.items[0] ?? {})).not.toContain('mcpServers');
 });
 
 

@@ -1788,10 +1788,12 @@ final class NativeWorkspace: ObservableObject {
     guard let inventoryRepoId = result["repoId"] as? String, !inventoryRepoId.isEmpty,
       let skills = result["skills"] as? [String: Any],
       let agents = result["agents"] as? [String: Any],
+      let agentProfiles = result["agentProfiles"] as? [String: Any],
       let commands = result["commands"] as? [String: Any],
       let hooks = result["hooks"] as? [String: Any],
       let skillRows = skills["items"] as? [[String: Any]],
       let agentRows = agents["items"] as? [[String: Any]],
+      let agentProfileRows = agentProfiles["items"] as? [[String: Any]],
       let commandRows = commands["items"] as? [[String: Any]],
       let hookRows = hooks["items"] as? [[String: Any]]
     else { return nil }
@@ -1825,6 +1827,24 @@ final class NativeWorkspace: ObservableObject {
         authenticationReadiness: readiness,
         version: row["version"] as? String,
         lastProbeAt: row["lastProbeAt"] as? String)
+    }
+
+    let parsedAgentProfiles = agentProfileRows.compactMap { row -> AgentProfileExtensionItem? in
+      guard let id = row["id"] as? String, !id.isEmpty,
+        let name = row["name"] as? String, !name.isEmpty,
+        let description = row["description"] as? String, !description.isEmpty,
+        let scope = row["scope"] as? String, !scope.isEmpty,
+        let source = row["source"] as? String, !source.isEmpty,
+        let filePath = row["filePath"] as? String, !filePath.isEmpty
+      else { return nil }
+      return AgentProfileExtensionItem(
+        id: id,
+        name: name,
+        description: description,
+        scope: scope,
+        source: source,
+        filePath: filePath,
+        model: row["model"] as? String)
     }
 
     let parsedCommands = commandRows.compactMap { row -> AgentCommandExtensionItem? in
@@ -1869,6 +1889,9 @@ final class NativeWorkspace: ObservableObject {
       readyAgentCount: (agents["readyCount"] as? NSNumber)?.intValue ?? 0,
       agentStatus: agents["status"] as? String ?? "unknown",
       snapshotUpdatedAt: agents["snapshotUpdatedAt"] as? String,
+      agentProfiles: parsedAgentProfiles,
+      projectAgentProfileCount: (agentProfiles["projectCount"] as? NSNumber)?.intValue ?? 0,
+      personalAgentProfileCount: (agentProfiles["personalCount"] as? NSNumber)?.intValue ?? 0,
       commands: parsedCommands,
       projectCommandCount: (commands["projectCount"] as? NSNumber)?.intValue ?? 0,
       personalCommandCount: (commands["personalCount"] as? NSNumber)?.intValue ?? 0,

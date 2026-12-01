@@ -198,6 +198,69 @@ struct AgentCapabilitiesInspector: View {
                         }
                         .padding(.leading,30)
                     }
+                    if extensionPoint == .agents,
+                       let inventory = model.agentExtensions
+                    {
+                        VStack(alignment:.leading,spacing:7) {
+                            Text("Agent Profiles · 仅发现；真正执行将走 Forge Agent Run owner")
+                                .font(.system(size:9.25))
+                                .foregroundStyle(.tertiary)
+                            if inventory.agentProfiles.isEmpty {
+                                Text("已检查项目与个人 .claude/agents，当前未发现有效 Profile。")
+                                    .font(.system(size:9.1))
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                ForEach(Array(inventory.agentProfiles.prefix(12))) { profile in
+                                    VStack(alignment:.leading,spacing:1) {
+                                        HStack(spacing:6) {
+                                            Text(profile.name)
+                                                .font(.system(size:10.25,weight:.medium))
+                                                .foregroundStyle(ForgePalette.ink.opacity(0.9))
+                                                .lineLimit(1)
+                                            if let modelName = profile.model, !modelName.isEmpty {
+                                                Text(modelName)
+                                                    .font(.system(size:8.8,weight:.medium))
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                        }
+                                        Text(profile.description)
+                                            .font(.system(size:9.1))
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(2)
+                                        Text(profile.source)
+                                            .font(.system(size:8.6))
+                                            .foregroundStyle(.quaternary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.vertical,2)
+                                }
+                            }
+                            Text("Executors")
+                                .font(.system(size:9.25,weight:.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top,2)
+                            ForEach(inventory.agents) { executor in
+                                HStack(spacing:7) {
+                                    Circle()
+                                        .fill(executor.ready ? ForgePalette.secondary : ForgePalette.ink.opacity(0.18))
+                                        .frame(width:5,height:5)
+                                    Text(executor.name)
+                                        .font(.system(size:9.5,weight:.medium))
+                                        .foregroundStyle(ForgePalette.ink.opacity(0.82))
+                                    if let version = executor.version, !version.isEmpty {
+                                        Text(version)
+                                            .font(.system(size:8.6))
+                                            .foregroundStyle(.quaternary)
+                                    }
+                                    Spacer(minLength:6)
+                                    Text(executor.ready ? "Ready" : executor.authenticationReadiness)
+                                        .font(.system(size:8.8,weight:.medium))
+                                        .foregroundStyle(executor.ready ? ForgePalette.secondary : Color.secondary.opacity(0.7))
+                                }
+                            }
+                        }
+                        .padding(.leading,30)
+                    }
                     if extensionPoint == .commands,
                        let commands = model.agentExtensions?.commands, !commands.isEmpty
                     {
@@ -281,15 +344,16 @@ struct AgentCapabilitiesInspector: View {
             return "等待读取 Controller 工具面。"
         case .agents:
             if let inventory = model.agentExtensions {
+                let profiles = "\(inventory.agentProfiles.count) 个 Agent Profile · 项目 \(inventory.projectAgentProfileCount) · 个人 \(inventory.personalAgentProfileCount)"
                 if inventory.agentStatus == "unknown" {
-                    return "Controller 尚无 Agent readiness 快照；未主动探测或登录。"
+                    return "\(profiles) · Executor readiness 未确认"
                 }
-                let found = inventory.agents.filter { $0.found }.count
-                return "\(found)/\(inventory.agents.count) 个本地 Agent 已发现 · \(inventory.readyAgentCount) 个已确认可用"
+                let foundExecutors = inventory.agents.filter { $0.found }.count
+                return "\(profiles) · Executors \(foundExecutors)/\(inventory.agents.count) 已发现 · \(inventory.readyAgentCount) Ready"
             }
-            if model.agentExtensionsLoading { return "正在读取 Controller Agent readiness 快照…" }
-            if model.agentExtensionsError != nil { return "Agent readiness 暂未确认。" }
-            return "等待读取 Controller Agent readiness 快照。"
+            if model.agentExtensionsLoading { return "正在读取 Agent Profiles 与 Executor readiness…" }
+            if model.agentExtensionsError != nil { return "Agent Profile / Executor 状态暂未确认。" }
+            return "等待读取 Agent Profiles 与 Executor readiness。"
         case .commands:
             if let inventory = model.agentExtensions {
                 guard !inventory.commands.isEmpty else {
@@ -328,8 +392,7 @@ struct AgentCapabilitiesInspector: View {
             if model.agentExtensionsLoading { return model.agentExtensions == nil ? "读取中" : "刷新中" }
             if model.agentExtensionsError != nil { return model.agentExtensions == nil ? "未知" : "需确认" }
             guard let inventory = model.agentExtensions else { return "待读取" }
-            if inventory.agentStatus == "unknown" { return "未确认" }
-            return inventory.readyAgentCount > 0 ? "\(inventory.readyAgentCount) 可用" : "未就绪"
+            return "\(inventory.agentProfiles.count) Profile · \(inventory.readyAgentCount) Executor"
         case .commands:
             if model.agentExtensionsLoading { return model.agentExtensions == nil ? "读取中" : "刷新中" }
             if model.agentExtensionsError != nil { return model.agentExtensions == nil ? "未知" : "需确认" }
@@ -354,7 +417,8 @@ struct AgentCapabilitiesInspector: View {
             else { return false }
             return !surface.staleConnector
         case .agents:
-            return model.agentExtensionsError == nil && (model.agentExtensions?.readyAgentCount ?? 0) > 0
+            guard model.agentExtensionsError == nil, let inventory = model.agentExtensions else { return false }
+            return !inventory.agentProfiles.isEmpty || inventory.readyAgentCount > 0
         case .commands:
             return model.agentExtensionsError == nil && (model.agentExtensions?.commands.isEmpty == false)
         case .hooks:

@@ -829,6 +829,16 @@ struct AgentCommandExtensionItem: Identifiable, Equatable {
   let argumentHint: String?
 }
 
+struct AgentProfileExtensionItem: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let description: String
+  let scope: String
+  let source: String
+  let filePath: String
+  let model: String?
+}
+
 struct AgentInvokedCommandContext: Equatable {
   let id: String
   let name: String
@@ -880,6 +890,9 @@ struct AgentExtensionInventory: Equatable {
   let readyAgentCount: Int
   let agentStatus: String
   let snapshotUpdatedAt: String?
+  let agentProfiles: [AgentProfileExtensionItem]
+  let projectAgentProfileCount: Int
+  let personalAgentProfileCount: Int
   let commands: [AgentCommandExtensionItem]
   let projectCommandCount: Int
   let personalCommandCount: Int
