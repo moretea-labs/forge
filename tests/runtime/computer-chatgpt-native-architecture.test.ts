@@ -34,6 +34,16 @@ test('Supervisor model-lock sidecar can preserve an explicitly staged source ext
   expect(extension).toContain('projectComputerChatgptExtension(controllerHome)');
 });
 
+test('Mac ChatGPT generation detection ignores generic media or voice stop controls', () => {
+  const target = read('src/runtime/plugins/browser-chatgpt-target.ts');
+  expect(target).toContain('CHATGPT_GENERATION_CONTROL_SELECTOR');
+  expect(target).toContain('button[aria-label=\"Stop generating\"]');
+  expect(target).toContain('button[aria-label=\"停止生成\"]');
+  expect(target).toContain('[data-is-streaming=\"true\"]');
+  expect(target).not.toContain('button[aria-label=\"Stop\"]');
+  expect(target).not.toContain('button[aria-label=\"停止\"]');
+});
+
 test('optional native browser absence does not poison exact-target inventory completeness', () => {
   const target = read('src/runtime/plugins/browser-chatgpt-target.ts');
   expect(target).toContain("error.code === 'PLUGIN_BROWSER_NATIVE_APP_NOT_RUNNING'");

@@ -47,6 +47,9 @@ const SUPERVISOR_BOOTSTRAP_KEY = /^supervisor:([A-Za-z0-9._-]+):/;
 export const SUPERVISOR_PROMPT_MARKER_SOURCE = String.raw`^\[forge-supervisor project=([A-Za-z0-9._-]+) run=((?:[a-f0-9]{16,64})|(?:bootstrap-[A-Za-z0-9._-]{1,96}))\]`;
 const CHATGPT_MODEL_LOCK_CAPABILITY = 'gpt-5.6-sol-high-v1' as const;
 const CHATGPT_MODEL_LOCK_NAME = 'GPT-5.6 Sol' as const;
+const CHATGPT_GENERATION_CONTROL_SELECTOR =
+  '[data-testid="stop-button"], [data-testid*="stop-button"], button[aria-label="Stop generating"], button[aria-label="停止生成"]';
+const CHATGPT_GENERATION_OBSERVATION_SELECTOR = `${CHATGPT_GENERATION_CONTROL_SELECTOR}, [data-is-streaming="true"]`;
 
 const BROWSER_PREFERENCE_IDENTITY = {
   surfaceType: 'browser-page' as const,
@@ -318,7 +321,7 @@ export async function observeMacOsChatgptPage(
       providerActivityText, providerFailureText: liveProviderStatus.slice(-${MAX_PROVIDER_FAILURE_SCAN_CHARS}),
       ...(modelLockProven ? { modelLockCapability: ${JSON.stringify(CHATGPT_MODEL_LOCK_CAPABILITY)} } : {}),
       latestTurnRole: semanticRole(latestRoleNode),
-      isGenerating: Array.from(nodes('[data-testid="stop-button"], [data-testid*="stop-button"], button[aria-label="Stop"], button[aria-label="Stop generating"], button[aria-label="停止"], button[aria-label="停止生成"], [data-is-streaming="true"]')).some(node => Boolean(node.getClientRects().length)),
+      isGenerating: Array.from(nodes(${JSON.stringify(CHATGPT_GENERATION_OBSERVATION_SELECTOR)})).some(node => Boolean(node.getClientRects().length)),
     };
     if (${JSON.stringify(includePageText)}) result.pageText = String(document.body?.innerText ?? document.body?.textContent ?? '').trim().slice(-${MAX_PROVIDER_FAILURE_SCAN_CHARS});
     return result;
@@ -550,7 +553,7 @@ export async function dispatchMacOsChatgptPrompt(
     try {
       const interrupted = await page.evaluate<boolean>(`(() => {
         const visible = (element) => Boolean(element && element.getClientRects && element.getClientRects().length);
-        const stop = Array.from(document.querySelectorAll('[data-testid="stop-button"], [data-testid*="stop-button"], button[aria-label="Stop"], button[aria-label="Stop generating"], button[aria-label="停止"], button[aria-label="停止生成"]')).find(visible);
+        const stop = Array.from(document.querySelectorAll(${JSON.stringify(CHATGPT_GENERATION_CONTROL_SELECTOR)})).find(visible);
         if (!(stop instanceof HTMLElement)) return false;
         stop.click(); return true;
       })()`);
@@ -558,7 +561,7 @@ export async function dispatchMacOsChatgptPrompt(
         for (let attempt = 1; attempt <= MAX_LOCAL_OBSERVATION_ATTEMPTS; attempt += 1) {
           await sleep(delayMs(attempt, 250, 1_000));
           const generating = await page.evaluate<boolean>(
-            `(() => Array.from(document.querySelectorAll('[data-testid="stop-button"], [data-testid*="stop-button"], button[aria-label="Stop"], button[aria-label="Stop generating"], button[aria-label="停止"], button[aria-label="停止生成"]')).some(element => Boolean(element && element.getClientRects && element.getClientRects().length)))()`,
+            `(() => Array.from(document.querySelectorAll(${JSON.stringify(CHATGPT_GENERATION_CONTROL_SELECTOR)})).some(element => Boolean(element && element.getClientRects && element.getClientRects().length)))()`,
           );
           if (!generating) break;
           if (attempt >= MAX_LOCAL_OBSERVATION_ATTEMPTS)
@@ -1026,7 +1029,7 @@ export class MacOsChatgptConversationTargetPort implements ComputerChatgptConver
       ].flatMap((selector) => Array.from(root.querySelectorAll(selector))).find(visible);
       if (!(composer instanceof HTMLElement) || !composer.isContentEditable) return { status: 'composer_missing' };
       const stop = Array.from(root.querySelectorAll(
-        '[data-testid="stop-button"], [data-testid*="stop-button"], button[aria-label="Stop"], button[aria-label="Stop generating"], button[aria-label="停止"], button[aria-label="停止生成"]'
+        ${JSON.stringify(CHATGPT_GENERATION_CONTROL_SELECTOR)}
       )).some(visible);
       if (stop) return { status: 'generating' };
       const transcript = root.querySelectorAll(
