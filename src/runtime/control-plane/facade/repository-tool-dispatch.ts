@@ -296,8 +296,29 @@ export function summarizeRepositoryRegistration(
 export function summarizeRepositoryInspection(
   repository: ReturnType<typeof getRepository>,
   detail = false,
+  includeRemovedCheckouts = true,
 ): Record<string, unknown> {
-  if (detail) return { detailLevel: 'detail', repository };
+  if (detail) {
+    const checkouts = includeRemovedCheckouts
+      ? repository.checkouts
+      : repository.checkouts.filter((checkout) => checkout.lifecycle !== 'removed');
+    const omittedRemovedCheckoutCount = repository.checkouts.length - checkouts.length;
+    return {
+      detailLevel: 'detail',
+      repository: {
+        ...repository,
+        checkouts,
+      },
+      checkoutCount: repository.checkouts.length,
+      returnedCheckoutCount: checkouts.length,
+      omittedRemovedCheckoutCount,
+      ...(omittedRemovedCheckoutCount > 0
+        ? {
+            next: 'Set include_removed=true only when removed checkout tombstones are required for repository history audit.',
+          }
+        : {}),
+    };
+  }
   const checkoutCounts = repository.checkouts.reduce<Record<string, number>>((counts, checkout) => {
     const lifecycle = checkout.lifecycle ?? 'active';
     counts[lifecycle] = (counts[lifecycle] ?? 0) + 1;
@@ -314,7 +335,7 @@ export function summarizeRepositoryInspection(
       checkoutCounts,
     },
     omittedCheckoutCount: Math.max(0, repository.checkouts.length - (activeCheckout ? 1 : 0)),
-    next: 'Re-call with detail_level=detail only when complete checkout history is required.',
+    next: 'Re-call with detail_level=detail for current checkout history; add include_removed=true only when removed checkout tombstones are required.',
   };
 }
 
@@ -608,7 +629,11 @@ export async function callRepositoryTool(
             throw new Error(`repository not found: ${repoIdValue}`);
           }
           return result({
-            ...summarizeRepositoryInspection(repository, args.detail_level === 'detail'),
+            ...summarizeRepositoryInspection(
+              repository,
+              args.detail_level === 'detail',
+              name === 'repository_get' ? args.include_removed === true : true,
+            ),
             sourcePolicy: repositorySourcePolicySummary(controllerHome, repository),
           });
         }

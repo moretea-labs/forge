@@ -1320,6 +1320,38 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         (item) => item.checkoutId === target!.checkoutId,
       )?.lifecycle,
     ).toBe('removed');
+
+    const boundedDetail = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'detail',
+    });
+    expect(boundedDetail?.isError).not.toBe(true);
+    const boundedPayload = (boundedDetail?.structuredContent ?? {}) as {
+      repository?: { checkouts?: Array<{ checkoutId?: string; lifecycle?: string }> };
+      checkoutCount?: number;
+      returnedCheckoutCount?: number;
+      omittedRemovedCheckoutCount?: number;
+      next?: string;
+    };
+    expect(boundedPayload.repository?.checkouts?.some((item) => item.checkoutId === target!.checkoutId)).toBe(false);
+    expect(boundedPayload.omittedRemovedCheckoutCount).toBeGreaterThanOrEqual(1);
+    expect(boundedPayload.checkoutCount).toBeGreaterThan(boundedPayload.returnedCheckoutCount ?? 0);
+    expect(boundedPayload.next).toContain('include_removed=true');
+
+    const fullDetail = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'detail',
+      include_removed: true,
+    });
+    expect(fullDetail?.isError).not.toBe(true);
+    const fullPayload = (fullDetail?.structuredContent ?? {}) as {
+      repository?: { checkouts?: Array<{ checkoutId?: string; lifecycle?: string }> };
+      omittedRemovedCheckoutCount?: number;
+    };
+    expect(fullPayload.repository?.checkouts?.find((item) => item.checkoutId === target!.checkoutId)?.lifecycle).toBe(
+      'removed',
+    );
+    expect(fullPayload.omittedRemovedCheckoutCount).toBe(0);
     expect(listExecutionJobs(fx.controllerHome, fx.repository.repoId).length).toBe(jobsBefore);
   });
 
