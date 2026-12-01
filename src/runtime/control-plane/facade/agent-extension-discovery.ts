@@ -1,0 +1,215 @@
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'fs';
+import { createHash } from 'crypto';
+import { homedir } from 'os';
+import { basename, dirname, join } from 'path';
+import {
+  getRepository,
+  selectRepositoryCheckout,
+} from '../../repositories/registry';
+import { readAgentExecutableReadinessSnapshot } from '../../agents/executable-resolver';
+import type { AgentAuthenticationReadiness } from '../../agents/types';
+
+export type AgentExtensionScope = 'personal' | 'project';
+
+export interface AgentSkillExtension {
+  id: string;
+  name: string;
+  scope: AgentExtensionScope;
+  source: string;
+  filePath: string;
+  description?: string;
+  available: true;
+}
+
+export interface AgentExecutorExtension {
+  id: 'codex' | 'claude';
+  name: string;
+  source: 'controller_readiness_snapshot';
+  found: boolean;
+  ready: boolean;
+  authenticationReadiness: AgentAuthenticationReadiness;
+  version?: string;
+  executablePath?: string;
+  lastProbeAt?: string;
+  errorCode?: string;
+}
+
+export interface AgentExtensionInventory {
+  schemaVersion: 1;
+  repoId: string;
+  checkoutId?: string;
+  skills: {
+    items: AgentSkillExtension[];
+    projectCount: number;
+    personalCount: number;
+    rootsChecked: string[];
+  };
+  agents: {
+    items: AgentExecutorExtension[];
+    readyCount: number;
+    snapshotUpdatedAt?: string;
+    status: 'confirmed' | 'unknown';
+  };
+}
+
+interface SkillRoot {
+  root: string;
+  scope: AgentExtensionScope;
+  source: string;
+  directOnly?: boolean;
+}
+
+function cleanFrontmatterValue(value: string): string | undefined {
+  const normalized = value.trim().replace(/^['"]|['"]$/g, '').trim();
+  return normalized || undefined;
+}
+
+function skillMetadata(filePath: string): { name?: string; description?: string } {
+  try {
+    if (statSync(filePath).size > 256 * 1024) return {};
+    const source = readFileSync(filePath, 'utf8').slice(0, 32 * 1024);
+    const frontmatter = source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
+    if (!frontmatter) return {};
+    let name: string | undefined;
+    let description: string | undefined;
+    for (const line of frontmatter[1].split(/\r?\n/)) {
+      const nameMatch = line.match(/^\s*name\s*:\s*(.+?)\s*$/i);
+      if (nameMatch && !name) name = cleanFrontmatterValue(nameMatch[1]);
+      const descriptionMatch = line.match(/^\s*description\s*:\s*(.+?)\s*$/i);
+      if (descriptionMatch && !description) description = cleanFrontmatterValue(descriptionMatch[1]);
+    }
+    return { name, description };
+  } catch {
+    return {};
+  }
+}
+
+function skillContentFingerprint(filePath: string): string | undefined {
+  try {
+    if (statSync(filePath).size > 256 * 1024) return undefined;
+    return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+  } catch {
+    return undefined;
+  }
+}
+
+function skillFiles(root: string, directOnly = false): string[] {
+  if (!existsSync(root)) return [];
+  const direct = join(root, 'SKILL.md');
+  const files = existsSync(direct) ? [direct] : [];
+  if (directOnly) return files;
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const candidate = join(root, entry.name, 'SKILL.md');
+      if (existsSync(candidate)) files.push(candidate);
+    }
+  } catch {
+    return files;
+  }
+  return files;
+}
+
+export function discoverAgentSkills(input: {
+  home?: string;
+  repositoryRoot: string;
+}): { items: AgentSkillExtension[]; rootsChecked: string[] } {
+  const home = input.home ?? homedir();
+  const roots: SkillRoot[] = [
+    { root: join(input.repositoryRoot, '.agents', 'skills'), scope: 'project', source: 'project:.agents/skills' },
+    { root: join(input.repositoryRoot, '.codex', 'skills'), scope: 'project', source: 'project:.codex/skills' },
+    { root: join(input.repositoryRoot, '.claude', 'skills'), scope: 'project', source: 'project:.claude/skills' },
+    { root: join(input.repositoryRoot, 'skills'), scope: 'project', source: 'project:skills' },
+    { root: input.repositoryRoot, scope: 'project', source: 'project:root', directOnly: true },
+    { root: join(home, '.codex', 'skills'), scope: 'personal', source: 'personal:codex' },
+    { root: join(home, '.claude', 'skills'), scope: 'personal', source: 'personal:claude' },
+    { root: join(home, '.agents', 'skills'), scope: 'personal', source: 'personal:agents' },
+  ];
+  const seen = new Set<string>();
+  const items: AgentSkillExtension[] = [];
+  for (const root of roots) {
+    for (const filePath of skillFiles(root.root, root.directOnly)) {
+      let identity = filePath;
+      try { identity = realpathSync(filePath); } catch {}
+      const pathKey = 'path:' + identity;
+      const contentFingerprint = skillContentFingerprint(filePath);
+      const contentKey = contentFingerprint ? 'content:' + contentFingerprint : undefined;
+      if (seen.has(pathKey) || (contentKey && seen.has(contentKey))) continue;
+      seen.add(pathKey);
+      if (contentKey) seen.add(contentKey);
+      const metadata = skillMetadata(filePath);
+      const directoryName = basename(dirname(filePath)) || 'skill';
+      items.push({
+        id: `${root.scope}:${identity}`,
+        name: metadata.name ?? directoryName,
+        scope: root.scope,
+        source: root.source,
+        filePath,
+        ...(metadata.description ? { description: metadata.description } : {}),
+        available: true,
+      });
+      if (items.length >= 128) break;
+    }
+    if (items.length >= 128) break;
+  }
+  return { items, rootsChecked: roots.map((entry) => entry.root) };
+}
+
+function executorName(id: 'codex' | 'claude'): string {
+  return id === 'codex' ? 'Codex' : 'Claude Code';
+}
+
+export function readAgentExtensionInventory(
+  controllerHome: string,
+  repoId: string,
+  checkoutId?: string,
+  options: { home?: string } = {},
+): AgentExtensionInventory {
+  const repository = selectRepositoryCheckout(
+    getRepository(repoId, controllerHome),
+    checkoutId,
+  );
+  const skillInventory = discoverAgentSkills({
+    home: options.home,
+    repositoryRoot: repository.canonicalRoot,
+  });
+  const snapshot = readAgentExecutableReadinessSnapshot(controllerHome);
+  const agents: AgentExecutorExtension[] = (['codex', 'claude'] as const).map((id) => {
+    const readiness = snapshot?.executors[id];
+    return {
+      id,
+      name: executorName(id),
+      source: 'controller_readiness_snapshot',
+      found: readiness?.found === true,
+      ready: readiness?.found === true && readiness.authenticationReadiness === 'ready',
+      authenticationReadiness: readiness?.authenticationReadiness ?? 'unknown',
+      ...(readiness?.version ? { version: readiness.version } : {}),
+      ...(readiness?.executablePath ? { executablePath: readiness.executablePath } : {}),
+      ...(readiness?.lastProbeAt ? { lastProbeAt: readiness.lastProbeAt } : {}),
+      ...(readiness?.errorCode ? { errorCode: readiness.errorCode } : {}),
+    };
+  });
+  return {
+    schemaVersion: 1,
+    repoId,
+    ...(repository.activeCheckoutId ? { checkoutId: repository.activeCheckoutId } : {}),
+    skills: {
+      items: skillInventory.items,
+      projectCount: skillInventory.items.filter((item) => item.scope === 'project').length,
+      personalCount: skillInventory.items.filter((item) => item.scope === 'personal').length,
+      rootsChecked: skillInventory.rootsChecked,
+    },
+    agents: {
+      items: agents,
+      readyCount: agents.filter((item) => item.ready).length,
+      ...(snapshot?.updatedAt ? { snapshotUpdatedAt: snapshot.updatedAt } : {}),
+      status: snapshot ? 'confirmed' : 'unknown',
+    },
+  };
+}

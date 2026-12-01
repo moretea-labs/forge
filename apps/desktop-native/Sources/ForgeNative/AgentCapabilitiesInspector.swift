@@ -155,8 +155,8 @@ struct AgentCapabilitiesInspector: View {
                         status:extensionStatus(extensionPoint),
                         active:extensionActive(extensionPoint),
                         muted:!extensionActive(extensionPoint),
-                        actionTitle:mcpRefreshTitle,
-                        action:{ Task { await model.loadToolSurface() } }
+                        actionTitle:extensionActionTitle(extensionPoint),
+                        action:{ extensionAction(extensionPoint) }
                     )
                 }
             }
@@ -173,33 +173,104 @@ struct AgentCapabilitiesInspector: View {
     }
 
     private func extensionDetail(_ extensionPoint: AgentCapabilityExtension) -> String {
-        guard extensionPoint == .mcp else { return extensionPoint.summary }
-        if let surface = model.toolSurface {
-            let summary = "\(surface.toolSurface) \(surface.version) · \(surface.exposedToolCount) 个工具 · \(surface.capabilityCount) 项能力"
-            if model.toolSurfaceLoading { return "\(summary) · 刷新中" }
-            if model.toolSurfaceError != nil { return "\(summary) · 最近确认" }
-            return summary
+        switch extensionPoint {
+        case .skills:
+            if let inventory = model.agentExtensions {
+                let total = inventory.skills.count
+                return total == 0
+                    ? "已检查个人与项目 Skill 目录，当前未发现 SKILL.md。"
+                    : "\(total) 个真实 Skill · 项目 \(inventory.projectSkillCount) · 个人 \(inventory.personalSkillCount)"
+            }
+            if model.agentExtensionsLoading { return "正在读取个人与项目 SKILL.md…" }
+            if model.agentExtensionsError != nil { return "Skill 状态暂未确认。" }
+            return "等待读取真实 Skill 目录。"
+        case .mcp:
+            if let surface = model.toolSurface {
+                let summary = "\(surface.toolSurface) \(surface.version) · \(surface.exposedToolCount) 个工具 · \(surface.capabilityCount) 项能力"
+                if model.toolSurfaceLoading { return "\(summary) · 刷新中" }
+                if model.toolSurfaceError != nil { return "\(summary) · 最近确认" }
+                return summary
+            }
+            if model.toolSurfaceLoading { return "正在读取 Controller 工具面…" }
+            if model.toolSurfaceError != nil { return "Controller 工具面状态暂未确认。" }
+            return "等待读取 Controller 工具面。"
+        case .agents:
+            if let inventory = model.agentExtensions {
+                if inventory.agentStatus == "unknown" {
+                    return "Controller 尚无 Agent readiness 快照；未主动探测或登录。"
+                }
+                let found = inventory.agents.filter { $0.found }.count
+                return "\(found)/\(inventory.agents.count) 个本地 Agent 已发现 · \(inventory.readyAgentCount) 个已确认可用"
+            }
+            if model.agentExtensionsLoading { return "正在读取 Controller Agent readiness 快照…" }
+            if model.agentExtensionsError != nil { return "Agent readiness 暂未确认。" }
+            return "等待读取 Controller Agent readiness 快照。"
+        case .commands, .hooks:
+            return extensionPoint.summary
         }
-        if model.toolSurfaceLoading { return "正在读取 Controller 工具面…" }
-        if model.toolSurfaceError != nil { return "Controller 工具面状态暂未确认。" }
-        return "等待读取 Controller 工具面。"
     }
 
     private func extensionStatus(_ extensionPoint: AgentCapabilityExtension) -> String {
-        guard extensionPoint == .mcp else { return "待接入" }
-        if model.toolSurfaceLoading { return model.toolSurface == nil ? "读取中" : "刷新中" }
-        if model.toolSurfaceError != nil { return model.toolSurface == nil ? "未知" : "需确认" }
-        if let surface = model.toolSurface { return surface.staleConnector ? "需刷新" : "可用" }
-        return "待读取"
+        switch extensionPoint {
+        case .skills:
+            if model.agentExtensionsLoading { return model.agentExtensions == nil ? "读取中" : "刷新中" }
+            if model.agentExtensionsError != nil { return model.agentExtensions == nil ? "未知" : "需确认" }
+            if let inventory = model.agentExtensions { return "\(inventory.skills.count) 个" }
+            return "待读取"
+        case .mcp:
+            if model.toolSurfaceLoading { return model.toolSurface == nil ? "读取中" : "刷新中" }
+            if model.toolSurfaceError != nil { return model.toolSurface == nil ? "未知" : "需确认" }
+            if let surface = model.toolSurface { return surface.staleConnector ? "需刷新" : "可用" }
+            return "待读取"
+        case .agents:
+            if model.agentExtensionsLoading { return model.agentExtensions == nil ? "读取中" : "刷新中" }
+            if model.agentExtensionsError != nil { return model.agentExtensions == nil ? "未知" : "需确认" }
+            guard let inventory = model.agentExtensions else { return "待读取" }
+            if inventory.agentStatus == "unknown" { return "未确认" }
+            return inventory.readyAgentCount > 0 ? "\(inventory.readyAgentCount) 可用" : "未就绪"
+        case .commands, .hooks:
+            return "待接入"
+        }
     }
 
     private func extensionActive(_ extensionPoint: AgentCapabilityExtension) -> Bool {
-        guard extensionPoint == .mcp,
-              !model.toolSurfaceLoading,
-              model.toolSurfaceError == nil,
-              let surface = model.toolSurface
-        else { return false }
-        return !surface.staleConnector
+        switch extensionPoint {
+        case .skills:
+            return model.agentExtensionsError == nil && (model.agentExtensions?.skills.isEmpty == false)
+        case .mcp:
+            guard !model.toolSurfaceLoading,
+                  model.toolSurfaceError == nil,
+                  let surface = model.toolSurface
+            else { return false }
+            return !surface.staleConnector
+        case .agents:
+            return model.agentExtensionsError == nil && (model.agentExtensions?.readyAgentCount ?? 0) > 0
+        case .commands, .hooks:
+            return false
+        }
+    }
+
+    private func extensionActionTitle(_ extensionPoint: AgentCapabilityExtension) -> String? {
+        switch extensionPoint {
+        case .mcp:
+            return mcpRefreshTitle
+        case .skills, .agents:
+            guard !model.agentExtensionsLoading else { return nil }
+            return model.agentExtensionsError == nil ? nil : "重试"
+        case .commands, .hooks:
+            return nil
+        }
+    }
+
+    private func extensionAction(_ extensionPoint: AgentCapabilityExtension) {
+        switch extensionPoint {
+        case .mcp:
+            Task { await model.loadToolSurface() }
+        case .skills, .agents:
+            Task { await model.loadAgentExtensions() }
+        case .commands, .hooks:
+            break
+        }
     }
 
     private var pluginStatus: String {

@@ -809,6 +809,35 @@ struct PluginManagementItem: Identifiable {
   var id: String { pluginId }
 }
 
+struct AgentSkillExtensionItem: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let scope: String
+  let source: String
+  let filePath: String
+  let description: String?
+}
+
+struct AgentExecutorExtensionItem: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let found: Bool
+  let ready: Bool
+  let authenticationReadiness: String
+  let version: String?
+  let lastProbeAt: String?
+}
+
+struct AgentExtensionInventory: Equatable {
+  let skills: [AgentSkillExtensionItem]
+  let projectSkillCount: Int
+  let personalSkillCount: Int
+  let agents: [AgentExecutorExtensionItem]
+  let readyAgentCount: Int
+  let agentStatus: String
+  let snapshotUpdatedAt: String?
+}
+
 struct ToolSurfaceDetail: Equatable {
   let toolSurface: String
   let version: String

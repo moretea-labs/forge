@@ -130,7 +130,7 @@ enum ForgeBridge {
     "read_project_knowledge", "record_user_knowledge", "record_knowledge_feedback", "read_recovery_status",
     "verify_recovery_runtime",
     "read_connection_status", "configure_initial_connection", "repair_connection",
-    "read_plugin_management", "read_tool_surface", "install_official_plugin",
+    "read_plugin_management", "read_tool_surface", "read_agent_extensions", "install_official_plugin",
     "read_plugin_authorizations", "revoke_plugin_authorization",
     "read_agent_git_diff", "commit_agent_git_files", "restore_agent_git_files",
     "read_local_api_settings", "save_local_api_settings", "managed_api_credential_control",

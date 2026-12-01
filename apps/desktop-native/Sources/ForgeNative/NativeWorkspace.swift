@@ -167,6 +167,9 @@ final class NativeWorkspace: ObservableObject {
   @Published var toolSurface: ToolSurfaceDetail?
   @Published var toolSurfaceLoading = false
   @Published var toolSurfaceError: String?
+  @Published var agentExtensions: AgentExtensionInventory?
+  @Published var agentExtensionsLoading = false
+  @Published var agentExtensionsError: String?
   @Published var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot?
   @Published var pluginAuthorizationRequestedPluginId: String?
   @Published var pluginAuthorizationLoading = false
@@ -1770,6 +1773,73 @@ final class NativeWorkspace: ObservableObject {
     )
   }
 
+  nonisolated static func agentExtensionInventory(_ result: [String: Any]) -> AgentExtensionInventory? {
+    guard let skills = result["skills"] as? [String: Any],
+      let agents = result["agents"] as? [String: Any],
+      let skillRows = skills["items"] as? [[String: Any]],
+      let agentRows = agents["items"] as? [[String: Any]]
+    else { return nil }
+
+    let parsedSkills = skillRows.compactMap { row -> AgentSkillExtensionItem? in
+      guard let id = row["id"] as? String, !id.isEmpty,
+        let name = row["name"] as? String, !name.isEmpty,
+        let scope = row["scope"] as? String, !scope.isEmpty,
+        let source = row["source"] as? String, !source.isEmpty,
+        let filePath = row["filePath"] as? String, !filePath.isEmpty
+      else { return nil }
+      return AgentSkillExtensionItem(
+        id: id,
+        name: name,
+        scope: scope,
+        source: source,
+        filePath: filePath,
+        description: row["description"] as? String)
+    }
+
+    let parsedAgents = agentRows.compactMap { row -> AgentExecutorExtensionItem? in
+      guard let id = row["id"] as? String, !id.isEmpty,
+        let name = row["name"] as? String, !name.isEmpty,
+        let readiness = row["authenticationReadiness"] as? String
+      else { return nil }
+      return AgentExecutorExtensionItem(
+        id: id,
+        name: name,
+        found: row["found"] as? Bool == true,
+        ready: row["ready"] as? Bool == true,
+        authenticationReadiness: readiness,
+        version: row["version"] as? String,
+        lastProbeAt: row["lastProbeAt"] as? String)
+    }
+
+    return AgentExtensionInventory(
+      skills: parsedSkills,
+      projectSkillCount: (skills["projectCount"] as? NSNumber)?.intValue ?? 0,
+      personalSkillCount: (skills["personalCount"] as? NSNumber)?.intValue ?? 0,
+      agents: parsedAgents,
+      readyAgentCount: (agents["readyCount"] as? NSNumber)?.intValue ?? 0,
+      agentStatus: agents["status"] as? String ?? "unknown",
+      snapshotUpdatedAt: agents["snapshotUpdatedAt"] as? String)
+  }
+
+  func loadAgentExtensions() async {
+    guard !agentExtensionsLoading, let repoId else { return }
+    agentExtensionsLoading = true
+    defer { agentExtensionsLoading = false }
+    do {
+      var arguments: [String: Any] = ["repoId": repoId]
+      if let checkoutId { arguments["checkoutId"] = checkoutId }
+      let value = try await ForgeBridge.request("read_agent_extensions", arguments)
+      guard let inventory = Self.agentExtensionInventory(value) else {
+        agentExtensionsError = "扩展目录回执无效。"
+        return
+      }
+      agentExtensions = inventory
+      agentExtensionsError = nil
+    } catch {
+      agentExtensionsError = error.localizedDescription
+    }
+  }
+
   func loadToolSurface() async {
     guard !toolSurfaceLoading else { return }
     toolSurfaceLoading = true
@@ -1794,7 +1864,8 @@ final class NativeWorkspace: ObservableObject {
   func loadAgentCapabilities() async {
     async let pluginRefresh: Void = loadPluginManagement()
     async let toolRefresh: Void = loadToolSurface()
-    _ = await (pluginRefresh, toolRefresh)
+    async let extensionRefresh: Void = loadAgentExtensions()
+    _ = await (pluginRefresh, toolRefresh, extensionRefresh)
   }
 
   func loadPluginManagement() async {

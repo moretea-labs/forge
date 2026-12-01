@@ -1493,6 +1493,34 @@ async fn read_project_knowledge(
 }
 
 #[tauri::command]
+async fn read_agent_extensions(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+) -> Result<Value, String> {
+    if repo_id.trim().is_empty() || repo_id.len() > 256 {
+        return Err("FORGE_DESKTOP_AGENT_EXTENSIONS_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool(
+        &host,
+        &mut session,
+        repo_id,
+        checkout_id,
+        "desktop-agent-extension-inventory".into(),
+        "forge_extensions".into(),
+        json!({}),
+        false,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_AGENT_EXTENSIONS_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
 async fn read_plugin_management() -> Result<Value, String> {
     call_runtime_tool("capability_execute", json!({
         "capability_id": "controller.plugins",
@@ -3005,6 +3033,7 @@ fn local_tool_catalog(allow_effects: bool) -> Vec<Value> {
         json!({"type":"function","function":{"name":"forge_project","description":"Read Forge's canonical Project, Requirement, Plan, or Requirement Autopilot semantic state for the attached repository. Use this only when exact Forge semantic context can change the answer; ordinary source work should use repository tools.","parameters":{"type":"object","properties":{"operation":{"type":"string","enum":["project_list","project_get","requirement_list","requirement_manifest","requirement_get","autopilot_status","plan_get","plan_list"]},"project_id":{"type":"string","maxLength":512},"requirement_id":{"type":"string","maxLength":512},"plan_id":{"type":"string","maxLength":512},"workspace_id":{"type":"string","maxLength":512},"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0,"maximum":100000},"search_query":{"type":"string","maxLength":256},"detail_level":{"type":"string","enum":["summary","detail"]}},"required":["operation"],"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"forge_context","description":"Discover Forge capabilities or read bounded canonical repository context when Forge feature availability, plugin schemas, or registered checks can change the next action.","parameters":{"type":"object","properties":{"operation":{"type":"string","enum":["list","get"]},"query":{"type":"string","maxLength":256},"capability_id":{"type":"string","maxLength":512},"requested_check_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":160}},"detail_level":{"type":"string","enum":["summary","detail"]}},"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"forge_status","description":"Read bounded canonical Forge Controller/runtime readiness for the attached repository. This is observational only and never repairs or switches Runtime.","parameters":{"type":"object","properties":{"detail_level":{"type":"string","enum":["summary","detail"]}},"additionalProperties":false}}}),
+        json!({"type":"function","function":{"name":"forge_extensions","description":"Discover the attached repository's real local Skills and Controller-confirmed Agent executor readiness. This is read-only: it never loads Skill instructions into the conversation, logs in, launches an Agent, or executes an extension.","parameters":{"type":"object","properties":{},"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"process_status","description":"Read the canonical Forge Process Runtime status for a previously returned managed process ID. Never re-run a pending command.","parameters":{"type":"object","properties":{"process_id":{"type":"string","minLength":5,"maxLength":128}},"required":["process_id"],"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"patch_plan","description":"Review the preconditions and affected paths of proposed canonical Forge edit operations before applying anything.","parameters":{"type":"object","properties":{"operations":{"type":"array","items":{"type":"object"}}},"required":["operations"],"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"recall_knowledge","description":"Retrieve a small relevance-ranked advisory Cognitive working set by current task intent, with memory IDs and actual rejection/usage evidence. Use on meaningful strategy changes, not on every tool step. Never treat memory as current code or authorization truth.","parameters":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":160}},"required":["query"],"additionalProperties":false}}}),
@@ -4102,7 +4131,7 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         } else {
             "Recalled Project/Workspace memories are advisory; use recall_knowledge when new task context warrants it, not per tool call. Read-only access does not authorize learning writes. Current user instructions and repository source facts always take priority."
         };
-        format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through existing Forge authority in the local process, never through a remote MCP hop. Use forge_project only when exact Project, Requirement, Plan, or Autopilot semantic state can change the answer. Use forge_context to discover Forge capabilities or schemas only when availability can change the next action, and forge_status only for runtime readiness or blocked-state diagnostics. Before forge_capability_execute, read controller.plugins with forge_context and follow its current action schema/policy; this slice only executes controller.plugins get/install_official, while other capabilities remain discovery-only until their protocol-neutral owner is exposed. Ordinary source execution should stay on the direct repository tools. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
+        format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through existing Forge authority in the local process, never through a remote MCP hop. Use forge_extensions when installed Skill or Agent availability can change the answer; discovery is read-only and does not activate the extension. Use forge_project only when exact Project, Requirement, Plan, or Autopilot semantic state can change the answer. Use forge_context to discover Forge capabilities or schemas only when availability can change the next action, and forge_status only for runtime readiness or blocked-state diagnostics. Before forge_capability_execute, read controller.plugins with forge_context and follow its current action schema/policy; this slice only executes controller.plugins get/install_official, while other capabilities remain discovery-only until their protocol-neutral owner is exposed. Ordinary source execution should stay on the direct repository tools. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
     } else {
         "You are the Forge Desktop assistant. No Forge project is attached: tools are disabled. Do not invent repository changes or imply that you ran a command. Ask the user to attach a project to work on files.".to_string()
     };
@@ -4533,6 +4562,7 @@ fn main() {
             read_connection_status,
             configure_initial_connection,
             repair_connection,
+            read_agent_extensions,
             read_plugin_management,
             read_tool_surface,
             install_official_plugin
@@ -7044,6 +7074,7 @@ mod tests {
         assert!(source.contains("capability-registry.ts"), "Forge capability discovery uses the protocol-neutral registry");
         assert!(source.contains("runtime-status-client.ts"), "Forge status uses the protocol-neutral runtime observer");
         assert!(source.contains("requirement-store.ts"), "Forge project context reads canonical semantic stores");
+        assert!(source.contains("agent-extension-discovery.ts"), "extension discovery uses the protocol-neutral inventory owner");
     }
 
     #[test]
@@ -7107,6 +7138,7 @@ mod tests {
         assert!(readonly_names.contains(&"forge_project".to_string()));
         assert!(readonly_names.contains(&"forge_context".to_string()));
         assert!(readonly_names.contains(&"forge_status".to_string()));
+        assert!(readonly_names.contains(&"forge_extensions".to_string()));
         assert!(!readonly_names.contains(&"forge_capability_execute".to_string()));
         assert!(!readonly_names.contains(&"run_command".to_string()));
         assert!(!readonly_names.contains(&"apply_patch".to_string()));

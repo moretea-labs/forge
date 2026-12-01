@@ -127,8 +127,8 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
     XCTAssertEqual(
       AgentCapabilityExtension.allCases.map(\.title),
       ["Skills", "MCP / 外部工具", "Agents", "Commands", "Hooks"])
-    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.rawValue), ["mcp"])
-    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.title), ["MCP / 外部工具"])
+    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.rawValue), ["skills", "mcp", "agents"])
+    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.title), ["Skills", "MCP / 外部工具", "Agents"])
     XCTAssertEqual(
       AgentCapabilityExtension.allCases.map(\.accessibilityIdentifier),
       [

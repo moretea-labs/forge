@@ -13,6 +13,7 @@ const tools = Object.freeze({
   forge_project: { name: 'rh_project', effect: false },
   forge_context: { name: 'rh_context', effect: false },
   forge_status: { name: 'rh_status', effect: false },
+  forge_extensions: { name: 'agent_extensions', effect: false },
   forge_capability_execute: { name: 'capability_execute', effect: true },
   process_status: { name: 'process_get', effect: false },
   process_cancel: { name: 'process_cancel', effect: true },
@@ -57,6 +58,7 @@ async function execute(raw) {
     forge_project: ['operation','project_id','requirement_id','plan_id','workspace_id','limit','offset','search_query','detail_level'],
     forge_context: ['operation','query','capability_id','requested_check_ids','detail_level'],
     forge_status: ['detail_level'],
+    forge_extensions: [],
     forge_capability_execute: ['capability_id','action','arguments','request_id'],
     process_status: ['process_id','wait_ms'],
     process_cancel: ['process_id'],
@@ -103,6 +105,15 @@ async function execute(raw) {
     if (args.detail_level !== undefined && !['summary','detail'].includes(args.detail_level)) {
       throw Error('LOCAL_FORGE_PROJECT_ARGUMENT_INVALID');
     }
+  }
+
+  if (input.tool === 'forge_extensions') {
+    const extensionEntry =
+      join(sourceRoot, 'src/runtime/control-plane/facade/agent-extension-discovery.ts');
+    const { readAgentExtensionInventory } = await import(pathToFileURL(extensionEntry).href);
+    return { ok: true, result: readAgentExtensionInventory(
+      controllerHome, repoId, checkoutId,
+    ) };
   }
 
   if (input.tool === 'forge_context') {
