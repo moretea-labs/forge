@@ -141,6 +141,13 @@ is_main_ref_update() {
   done
   return 1
 }
+is_validation_ref_query() {
+  local arg
+  for arg in "$@"; do
+    [[ "$arg" == refs/tags/forge-validation/* || "$arg" == 'refs/tags/forge-validation/*' ]] && return 0
+  done
+  return 1
+}
 if contains_arg fetch "$@" && contains_arg http.version=HTTP/2 "$@" && \
   [[ "${FORGE_TEST_HTTP2_FETCH_FAILURE:-}" == 1 ]] && \
   [[ ! -e "${FORGE_TEST_HTTP2_FETCH_MARKER:-/dev/null}" ]]; then
@@ -153,6 +160,11 @@ if contains_arg fetch "$@" && contains_arg http.version=HTTP/1.1 "$@"; then
 fi
 if contains_arg ls-remote "$@" && [[ -n "${FORGE_TEST_LS_REMOTE_MARKER:-}" ]]; then
   printf '%s\n' "$*" >"$FORGE_TEST_LS_REMOTE_MARKER"
+fi
+if contains_arg ls-remote "$@" && is_validation_ref_query "$@" && \
+  [[ "${FORGE_TEST_VALIDATION_LS_REMOTE_FAILURE:-}" == 1 ]]; then
+  echo 'fatal: simulated validation-ref ls-remote timeout' >&2
+  exit 1
 fi
 if contains_arg push "$@" && is_main_ref_update "$@" && [[ "${FORGE_TEST_PUSH_RACE:-}" == 1 ]] && \
   [[ ! -e "${FORGE_TEST_PUSH_RACE_MARKER:-/dev/null}" ]]; then
@@ -255,6 +267,18 @@ fi
 }
 endpoint="$2"
 case "$endpoint" in
+  repos/moretea-labs/forge/git/matching-refs/tags/forge-validation/)
+    git --git-dir="$FORGE_TEST_BARE_GIT_DIR" for-each-ref --format='%(objectname)%09%(refname)' refs/tags/forge-validation/
+    ;;
+  repos/moretea-labs/forge/git/ref/tags/forge-validation/*)
+    tag="${endpoint#repos/moretea-labs/forge/git/ref/tags/}"
+    if sha="$(git --git-dir="$FORGE_TEST_BARE_GIT_DIR" rev-parse "refs/tags/$tag" 2>/dev/null)"; then
+      printf '%s\n' "$sha"
+    else
+      echo 'gh: Not Found (HTTP 404)' >&2
+      exit 1
+    fi
+    ;;
   *actions/workflows/ci.yml/runs*)
     run_count="$(cat "$FORGE_TEST_GH_RUN_COUNT_FILE" 2>/dev/null || printf '0')"
     if [[ "$run_count" -eq 0 ]]; then
@@ -305,7 +329,10 @@ GATE_SUCCESS_TAG="forge-validation/$GATE_SUCCESS_SHA"
 GATE_SUCCESS_REMOTE_BASE="$(git --git-dir="$BARE" rev-parse main)"
 rm -f "$TMP/github-actions-marker" "$TMP/github-actions-dispatches" "$TMP/github-actions-run-count" "$TMP/github-actions-poll-count"
 # shellcheck disable=SC2016
-env FORGE_GH_BIN="$TMP/fake-gh" \
+env PATH="$TMP/git-wrapper:$PATH" \
+  FORGE_TEST_VALIDATION_LS_REMOTE_FAILURE=1 \
+  FORGE_TEST_REAL_GIT="$(command -v git)" \
+  FORGE_GH_BIN="$TMP/fake-gh" \
   FORGE_GITHUB_REPOSITORY=moretea-labs/forge \
   FORGE_MAIN_GATE_CHECK_NAME='Fake gate' \
   FORGE_MAIN_GATE_APP_ID=99999 \
@@ -333,6 +360,10 @@ grep -Fq "api --method POST repos/moretea-labs/forge/actions/workflows/ci.yml/di
   fail "exact candidate tag was not dispatched through the Actions REST API"
 grep -Fq 'check-suites/' "$TMP/github-actions-marker" ||
   fail "GitHub Actions check suite was not read back"
+grep -Fq 'api repos/moretea-labs/forge/git/matching-refs/tags/forge-validation/' "$TMP/github-actions-marker" ||
+  fail "validation-ref listing did not fall back to GitHub API"
+grep -Fq "api repos/moretea-labs/forge/git/ref/tags/forge-validation/$GATE_SUCCESS_SHA --jq .object.sha" "$TMP/github-actions-marker" ||
+  fail "exact validation-ref readback did not fall back to GitHub API"
 if grep -Fq '/statuses/' "$TMP/github-actions-marker"; then
   fail "sync-main attempted to publish a synthetic commit status"
 fi

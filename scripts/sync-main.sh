@@ -376,28 +376,70 @@ validation_ref_for_sha() {
 }
 
 read_remote_validation_ref() {
-  local ref="$1" proxy output
+  local ref="$1" proxy output git_error repository gh_bin tag_name api_output
   proxy="$(git_http_proxy)"
-  if ! output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
+  if output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
     -c http.version=HTTP/1.1 ls-remote "$REMOTE" "$ref" 2>&1)"; then
-    fail "could not read temporary validation ref $ref: $output"
+    awk 'NR == 1 { print $1 }' <<<"$output"
+    return 0
   fi
-  awk 'NR == 1 { print $1 }' <<<"$output"
+
+  git_error="$output"
+  repository="$(github_repository)"
+  gh_bin="$(github_cli)"
+  if [[ -n "$repository" && -n "$gh_bin" && -x "$gh_bin" && "$ref" == refs/tags/forge-validation/* ]]; then
+    tag_name="${ref#refs/tags/}"
+    if api_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api \
+      "repos/$repository/git/ref/tags/$tag_name" --jq '.object.sha' 2>&1)"; then
+      echo "[sync-main] Git validation-ref readback failed; confirmed exact ref through GitHub API" >&2
+      awk 'NR == 1 { print $1 }' <<<"$api_output"
+      return 0
+    fi
+    if grep -Eqi 'HTTP 404|Not Found' <<<"$api_output"; then
+      echo "[sync-main] Git validation-ref readback failed; GitHub API confirms ref is absent" >&2
+      printf ''
+      return 0
+    fi
+  fi
+
+  fail "could not read temporary validation ref $ref (git: $git_error; github-api: ${api_output:-unavailable})"
+}
+
+list_remote_validation_refs() {
+  local proxy output git_error repository gh_bin api_output
+  proxy="$(git_http_proxy)"
+  if output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 15 "$proxy" \
+    -c http.version=HTTP/1.1 ls-remote "$REMOTE" 'refs/tags/forge-validation/*' 2>&1)"; then
+    printf '%s\n' "$output"
+    return 0
+  fi
+
+  git_error="$output"
+  repository="$(github_repository)"
+  gh_bin="$(github_cli)"
+  if [[ -n "$repository" && -n "$gh_bin" && -x "$gh_bin" ]]; then
+    if api_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api \
+      "repos/$repository/git/matching-refs/tags/forge-validation/" \
+      --jq '.[] | [.object.sha,.ref] | @tsv' 2>&1)"; then
+      echo "[sync-main] Git validation-ref listing failed; using GitHub API readback" >&2
+      printf '%s\n' "$api_output"
+      return 0
+    fi
+  fi
+
+  fail "could not inspect temporary validation refs (git: $git_error; github-api: ${api_output:-unavailable})"
 }
 
 push_validation_refspec() {
   local refspec="$1" ref="$2" expected_sha="$3" expected_present="$4"
-  local proxy output remote_output actual
+  local proxy output actual
   proxy="$(git_http_proxy)"
 
   if ! output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 30 "$proxy" \
     -c http.version=HTTP/2 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=20 \
     push "$REMOTE" "$refspec" 2>&1)"; then
     if grep -Eqi 'HTTP/2|framing|stream|curl 92|timed out|operation too slow|alarm clock|signal 14' <<<"$output"; then
-      remote_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
-        -c http.version=HTTP/1.1 ls-remote "$REMOTE" "$ref" 2>&1)" ||
-        fail "temporary validation ref readback failed after HTTP/2 push error: $remote_output"
-      actual="$(awk 'NR == 1 { print $1 }' <<<"$remote_output")"
+      actual="$(read_remote_validation_ref "$ref")"
       if [[ "$expected_present" == "1" && "$actual" == "$expected_sha" ]] ||
         [[ "$expected_present" == "0" && -z "$actual" ]]; then
         return 0
@@ -405,10 +447,7 @@ push_validation_refspec() {
       if ! output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 30 "$proxy" \
         -c http.version=HTTP/1.1 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=20 \
         push "$REMOTE" "$refspec" 2>&1)"; then
-        remote_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
-          -c http.version=HTTP/1.1 ls-remote "$REMOTE" "$ref" 2>&1)" ||
-          fail "temporary validation ref readback failed after HTTP/1.1 retry: $remote_output"
-        actual="$(awk 'NR == 1 { print $1 }' <<<"$remote_output")"
+        actual="$(read_remote_validation_ref "$ref")"
         if [[ "$expected_present" == "1" && "$actual" == "$expected_sha" ]] ||
           [[ "$expected_present" == "0" && -z "$actual" ]]; then
           return 0
@@ -420,10 +459,7 @@ push_validation_refspec() {
     fi
   fi
 
-  remote_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
-    -c http.version=HTTP/1.1 ls-remote "$REMOTE" "$ref" 2>&1)" ||
-    fail "temporary validation ref readback failed: $remote_output"
-  actual="$(awk 'NR == 1 { print $1 }' <<<"$remote_output")"
+  actual="$(read_remote_validation_ref "$ref")"
   if [[ "$expected_present" == "1" ]]; then
     [[ "$actual" == "$expected_sha" ]] || fail "temporary validation ref $ref did not resolve to $expected_sha"
   else
@@ -458,12 +494,8 @@ delete_validation_ref() {
 }
 
 cleanup_validation_refs() {
-  local proxy remote_output sha ref
-  proxy="$(git_http_proxy)"
-  if ! remote_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 15 "$proxy" \
-    -c http.version=HTTP/1.1 ls-remote "$REMOTE" 'refs/tags/forge-validation/*' 2>&1)"; then
-    fail "could not inspect temporary validation refs: $remote_output"
-  fi
+  local remote_output sha ref
+  remote_output="$(list_remote_validation_refs)"
   while read -r sha ref; do
     [[ -n "$sha" && "$ref" == refs/tags/forge-validation/* ]] || continue
     # A failed or abandoned validation tag may point at a commit object that
