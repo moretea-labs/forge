@@ -12,16 +12,16 @@ final class NativeWorkspace: ObservableObject {
   @Published var zenFocusedRequirementId: String?
   @Published var navigationBackStack: [NativeNavigationEntry] = []
   @Published private(set) var projectDetailReturnContext: NativeProjectDetailReturnContext?
-  @Published private(set) var projects: [ForgeProject] = []
-  @Published private(set) var projectsLoading = true
-  @Published private(set) var projectsError: String?
-  @Published private(set) var semanticProjects: [ForgeSemanticProject] = []
-  @Published private(set) var semanticProjectsLoading = false
-  @Published private(set) var semanticProjectsError: String?
+  @Published var projects: [ForgeProject] = []
+  @Published var projectsLoading = true
+  @Published var projectsError: String?
+  @Published var semanticProjects: [ForgeSemanticProject] = []
+  @Published var semanticProjectsLoading = false
+  @Published var semanticProjectsError: String?
   @Published var selectedProjectId: String?
-  private(set) var semanticProjectListRequestGeneration = 0
-  private(set) var projectListRequestGeneration = 0
-  private(set) var workspaceRefreshRequestGeneration = 0
+  var semanticProjectListRequestGeneration = 0
+  var projectListRequestGeneration = 0
+  var workspaceRefreshRequestGeneration = 0
   private(set) var projectRepositoryRequestGeneration = 0
   @Published private(set) var projectRepositoryRefreshRevision = 0
   private(set) var planningPageRequestGeneration = 0
@@ -133,7 +133,7 @@ final class NativeWorkspace: ObservableObject {
   @Published var zenGitHubBoardTruncated = false
   @Published var zenGitHubBoardError: String?
   @Published var zenGitHubBoardLoading = false
-  private(set) var zenGitHubBoardRequestGeneration = 0
+  var zenGitHubBoardRequestGeneration = 0
   @Published var records: [ForgeRecord] = []
   @Published var selectedRecord: String?
   @Published var recordDetail: SemanticRecordDetail?
