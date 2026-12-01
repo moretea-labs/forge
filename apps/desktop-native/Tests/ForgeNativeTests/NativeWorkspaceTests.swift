@@ -535,6 +535,35 @@ final class NativeWorkspaceTests: XCTestCase {
       "/zcf/feat dark mode")
     XCTAssertNil(
       NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "/other"))
+    XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/"), "/")
+    XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/zcf/f"), "/zcf/f")
+    XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/zcf/"), "/zcf/")
+    XCTAssertNil(NativeWorkspace.commandSuggestionQuery("/zcf/f dark"))
+    XCTAssertNil(NativeWorkspace.commandSuggestionQuery("/zcf//f"))
+    let suggestionCommands = [
+      AgentCommandExtensionItem(
+        id: "command:111111111111111111111111",
+        name: "/zcf/feat",
+        scope: "personal",
+        source: "personal:.claude/commands",
+        filePath: "/tmp/feat.md",
+        description: "Feature",
+        argumentHint: "<request>"),
+      AgentCommandExtensionItem(
+        id: "command:222222222222222222222222",
+        name: "/zcf/workflow",
+        scope: "personal",
+        source: "personal:.claude/commands",
+        filePath: "/tmp/workflow.md",
+        description: "Workflow",
+        argumentHint: nil),
+    ]
+    XCTAssertEqual(
+      NativeWorkspace.commandSuggestions(draft: "/zcf/f", commands: suggestionCommands).map(\.name),
+      ["/zcf/feat"])
+    XCTAssertEqual(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "/zcf/f"),
+      "/zcf/feat ")
     XCTAssertNil(
       NativeWorkspace.advisoryKnowledgeText(
         KnowledgeRecallDetail(

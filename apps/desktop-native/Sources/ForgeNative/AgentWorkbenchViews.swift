@@ -224,6 +224,13 @@ struct AgentPane: View {
         AgentWorkSurface(rawValue:selectedWorkSurfaceRaw) ?? .changes
     }
 
+    var composerCommandSuggestions: [AgentCommandExtensionItem] {
+        NativeWorkspace.commandSuggestions(
+            draft:model.draft,
+            commands:model.currentAgentCommands
+        )
+    }
+
     var body: some View {
         VStack(spacing:0) {
             conversationHeader
@@ -906,6 +913,59 @@ struct AgentPane: View {
                         .accessibilityLabel("Agent 消息")
                         .accessibilityHint("输入任务描述，按 Command Return 发送")
                         .accessibilityIdentifier("agent.composer")
+                        .onChange(of:model.draft) { draft in
+                            guard NativeWorkspace.commandSuggestionQuery(draft) != nil,
+                                  model.repoId != nil,
+                                  !model.agentExtensionsLoading,
+                                  !model.agentExtensionInventoryMatchesCurrentContext
+                            else { return }
+                            Task { await model.loadAgentExtensions() }
+                        }
+                }
+                if !composerCommandSuggestions.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing:6) {
+                            ForEach(composerCommandSuggestions) { command in
+                                Button {
+                                    model.prepareCommand(command)
+                                    composerFocused = true
+                                } label: {
+                                    HStack(spacing:5) {
+                                        Image(systemName:"terminal")
+                                            .font(.system(size:9.5,weight:.medium))
+                                            .foregroundStyle(ForgePalette.secondary.opacity(0.65))
+                                        Text(command.name)
+                                            .font(.system(size:10.25,weight:.medium))
+                                            .foregroundStyle(ForgePalette.ink.opacity(0.88))
+                                            .lineLimit(1)
+                                        if let hint = command.argumentHint, !hint.isEmpty {
+                                            Text(hint)
+                                                .font(.system(size:9))
+                                                .foregroundStyle(.tertiary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .padding(.horizontal,8)
+                                    .frame(height:24)
+                                    .contentShape(Capsule())
+                                    .background(
+                                        ForgePalette.ink.opacity(0.035),
+                                        in:Capsule()
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(model.busy || model.zenRefinementActive)
+                                .help(command.description ?? command.source)
+                                .accessibilityLabel("补全 Command \(command.name)")
+                                .accessibilityHint("只填入当前输入框，不会自动发送")
+                                .accessibilityIdentifier("agent.command-suggestion.\(command.id)")
+                            }
+                        }
+                        .padding(.horizontal,13)
+                        .padding(.bottom,6)
+                    }
+                    .scrollIndicators(.hidden)
+                    .accessibilityIdentifier("agent.command-suggestions")
                 }
                 if !model.pendingContextPaths.isEmpty || !model.pendingImageURLs.isEmpty {
                     ScrollView(.horizontal) {

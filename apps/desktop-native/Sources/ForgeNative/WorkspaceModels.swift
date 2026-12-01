@@ -871,6 +871,8 @@ struct AgentExecutorExtensionItem: Identifiable, Equatable {
 }
 
 struct AgentExtensionInventory: Equatable {
+  let repoId: String
+  let checkoutId: String?
   let skills: [AgentSkillExtensionItem]
   let projectSkillCount: Int
   let personalSkillCount: Int

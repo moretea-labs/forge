@@ -1785,7 +1785,8 @@ final class NativeWorkspace: ObservableObject {
   }
 
   nonisolated static func agentExtensionInventory(_ result: [String: Any]) -> AgentExtensionInventory? {
-    guard let skills = result["skills"] as? [String: Any],
+    guard let inventoryRepoId = result["repoId"] as? String, !inventoryRepoId.isEmpty,
+      let skills = result["skills"] as? [String: Any],
       let agents = result["agents"] as? [String: Any],
       let commands = result["commands"] as? [String: Any],
       let hooks = result["hooks"] as? [String: Any],
@@ -1859,6 +1860,8 @@ final class NativeWorkspace: ObservableObject {
 
 
     return AgentExtensionInventory(
+      repoId: inventoryRepoId,
+      checkoutId: result["checkoutId"] as? String,
       skills: parsedSkills,
       projectSkillCount: (skills["projectCount"] as? NSNumber)?.intValue ?? 0,
       personalSkillCount: (skills["personalCount"] as? NSNumber)?.intValue ?? 0,
@@ -1947,12 +1950,51 @@ final class NativeWorkspace: ObservableObject {
     return (name, arguments)
   }
 
+  nonisolated static func commandSuggestionQuery(_ draft: String) -> String? {
+    guard !draft.isEmpty, draft.hasPrefix("/"), draft.count <= 160,
+      !draft.contains(where: { $0.isWhitespace })
+    else { return nil }
+    if draft == "/" { return draft }
+    let bytes = Array(draft.utf8.dropFirst())
+    guard bytes.allSatisfy({ byte in
+      (byte >= 48 && byte <= 57)
+        || (byte >= 65 && byte <= 90)
+        || (byte >= 97 && byte <= 122)
+        || byte == 46 || byte == 95 || byte == 47 || byte == 45
+    }) else { return nil }
+    let parts = draft.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+    for (index, part) in parts.enumerated() {
+      if index == parts.count - 1 && part.isEmpty { continue }
+      guard !part.isEmpty, part != ".." else { return nil }
+    }
+    return draft
+  }
+
+  nonisolated static func commandSuggestions(
+    draft: String,
+    commands: [AgentCommandExtensionItem],
+    limit: Int = 6
+  ) -> [AgentCommandExtensionItem] {
+    guard let query = commandSuggestionQuery(draft), limit > 0 else { return [] }
+    let normalized = query.lowercased()
+    return commands
+      .filter { $0.name.lowercased().hasPrefix(normalized) }
+      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+      .prefix(limit)
+      .map { $0 }
+  }
+
   nonisolated static func preparedCommandDraft(
     commandName: String,
     currentDraft: String
   ) -> String? {
     let current = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     if current.isEmpty { return commandName + " " }
+    if let query = commandSuggestionQuery(current),
+      commandName.lowercased().hasPrefix(query.lowercased())
+    {
+      return commandName + " "
+    }
     if current.hasPrefix("/") { return nil }
     return commandName + " " + current
   }
@@ -1993,6 +2035,16 @@ final class NativeWorkspace: ObservableObject {
       throw ForgeBridgeError.remote("FORGE_DESKTOP_SELECTED_SKILL_UNAVAILABLE")
     }
     return resolved.items
+  }
+
+  var agentExtensionInventoryMatchesCurrentContext: Bool {
+    guard let inventory = agentExtensions, inventory.repoId == repoId else { return false }
+    return inventory.checkoutId == checkoutId
+  }
+
+  var currentAgentCommands: [AgentCommandExtensionItem] {
+    guard agentExtensionInventoryMatchesCurrentContext else { return [] }
+    return agentExtensions?.commands ?? []
   }
 
   func loadAgentExtensions() async {
@@ -4352,7 +4404,7 @@ final class NativeWorkspace: ObservableObject {
       self.error = "请先停止正在运行的会话。"
       return
     }
-    guard agentExtensions?.commands.contains(where: { $0.id == command.id }) == true else {
+    guard currentAgentCommands.contains(where: { $0.id == command.id }) else {
       self.error = "这个 Command 已不在当前扩展目录，请刷新后重试。"
       return
     }
