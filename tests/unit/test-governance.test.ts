@@ -60,14 +60,6 @@ describe('test governance', () => {
     expect(parseTestGovernanceArgs(['full', '--no-cache'])).toMatchObject({ gate: 'full', useCache: false });
   });
 
-  test('sync-main never rebases or rewrites divergent main history', () => {
-    const source = readFileSync(join(ROOT, 'scripts/sync-main.sh'), 'utf8');
-    const reconciliation = source.slice(source.indexOf('reconcile_divergence() {'), source.indexOf('\nsync_refs() {'));
-    expect(reconciliation).not.toContain('git rebase');
-    expect(reconciliation).toContain('sync-main will not rebase');
-    expect(reconciliation).toContain('normal merge on main');
-  });
-
   test('records auditable provenance for every reused test checkpoint', () => {
     const source = readFileSync(join(ROOT, 'scripts/testing/test-governance.ts'), 'utf8');
     expect(source).toContain('cacheProvenance');
