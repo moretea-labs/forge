@@ -34,7 +34,25 @@ export interface AgentCommandExtension {
   scope: AgentExtensionScope;
   source: 'project:.claude/commands' | 'personal:.claude/commands';
   filePath: string;
+  description?: string;
+  argumentHint?: string;
   available: true;
+}
+
+export interface InvokedAgentCommandContext {
+  id: string;
+  name: string;
+  scope: AgentExtensionScope;
+  source: AgentCommandExtension['source'];
+  prompt: string;
+  description?: string;
+  argumentHint?: string;
+  contentSha256: string;
+}
+
+export interface InvokedAgentCommandResult {
+  item: InvokedAgentCommandContext | null;
+  missing: boolean;
 }
 
 export interface AgentHookExtension {
@@ -212,6 +230,34 @@ export function discoverAgentSkills(input: {
   return { items, rootsChecked: roots.map((entry) => entry.root) };
 }
 
+function commandMetadata(filePath: string): {
+  description?: string;
+  argumentHint?: string;
+} {
+  try {
+    if (statSync(filePath).size > 64 * 1024) return {};
+    const source = readFileSync(filePath, 'utf8').slice(0, 32 * 1024);
+    const frontmatter = source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (!frontmatter) return {};
+    let description: string | undefined;
+    let argumentHint: string | undefined;
+    for (const line of frontmatter[1].split(/\r?\n/)) {
+      const descriptionMatch = line.match(/^\s*description\s*:\s*(.+?)\s*$/i);
+      if (descriptionMatch && !description) description = cleanFrontmatterValue(descriptionMatch[1]);
+      const hintMatch = line.match(/^\s*argument-hint\s*:\s*(.+?)\s*$/i);
+      if (hintMatch && !argumentHint) argumentHint = cleanFrontmatterValue(hintMatch[1]);
+    }
+    return { description, argumentHint };
+  } catch {
+    return {};
+  }
+}
+
+function commandBody(source: string): string {
+  const frontmatter = source.match(/^---\s*\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
+  return (frontmatter ? source.slice(frontmatter[0].length) : source).trim();
+}
+
 function stableCommandId(scope: AgentExtensionScope, identity: string): string {
   return 'command:' + createHash('sha256').update(scope + '|' + identity).digest('hex').slice(0, 24);
 }
@@ -255,6 +301,7 @@ export function discoverAgentCommands(input: {
     },
   ];
   const seen = new Set<string>();
+  const seenNames = new Set<string>();
   const items: AgentCommandExtension[] = [];
   for (const root of roots) {
     for (const filePath of commandFiles(root.root)) {
@@ -264,12 +311,18 @@ export function discoverAgentCommands(input: {
       seen.add(identity);
       const relativeName = relative(root.root, filePath).replace(/\\/g, '/').replace(/\.md$/i, '');
       if (!relativeName || relativeName.startsWith('../')) continue;
+      const name = '/' + relativeName;
+      if (seenNames.has(name)) continue;
+      seenNames.add(name);
+      const metadata = commandMetadata(filePath);
       items.push({
         id: stableCommandId(root.scope, identity),
-        name: '/' + relativeName,
+        name,
         scope: root.scope,
         source: root.source,
         filePath,
+        ...(metadata.description ? { description: metadata.description } : {}),
+        ...(metadata.argumentHint ? { argumentHint: metadata.argumentHint } : {}),
         available: true,
       });
       if (items.length >= 128) break;
@@ -278,6 +331,54 @@ export function discoverAgentCommands(input: {
   }
   return { items, rootsChecked: roots.map((entry) => entry.root) };
 }
+
+export function readInvokedAgentCommandFromInventory(
+  commands: AgentCommandExtension[],
+  commandName: string,
+  invocationArguments: string,
+): InvokedAgentCommandResult {
+  const name = commandName.trim();
+  if (name.length < 2 || name.length > 160
+      || !/^\/[A-Za-z0-9._/-]+$/.test(name)
+      || name.slice(1).split('/').some((segment) => !segment || segment === '..')) {
+    throw new Error('AGENT_COMMAND_NAME_INVALID');
+  }
+  if (invocationArguments.length > 16 * 1024) {
+    throw new Error('AGENT_COMMAND_ARGUMENTS_TOO_LARGE');
+  }
+  const command = commands.find((item) => item.name === name);
+  if (!command) return { item: null, missing: true };
+  let size = 0;
+  try { size = statSync(command.filePath).size; } catch {
+    return { item: null, missing: true };
+  }
+  if (size <= 0 || size > 64 * 1024) {
+    throw new Error('AGENT_COMMAND_TEMPLATE_TOO_LARGE');
+  }
+  const source = readFileSync(command.filePath, 'utf8');
+  let prompt = commandBody(source);
+  if (!prompt) throw new Error('AGENT_COMMAND_TEMPLATE_EMPTY');
+  const args = invocationArguments.trim();
+  if (prompt.includes('$ARGUMENTS')) {
+    prompt = prompt.replaceAll('$ARGUMENTS', args);
+  } else if (args) {
+    prompt += '\n\n[Invocation arguments]\n' + args;
+  }
+  return {
+    item: {
+      id: command.id,
+      name: command.name,
+      scope: command.scope,
+      source: command.source,
+      prompt,
+      ...(command.description ? { description: command.description } : {}),
+      ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}),
+      contentSha256: createHash('sha256').update(source).digest('hex'),
+    },
+    missing: false,
+  };
+}
+
 
 export function discoverAgentHooks(repositoryRoot: string): {
   items: AgentHookExtension[];
@@ -427,4 +528,21 @@ export function readSelectedAgentSkillContexts(
 ): SelectedAgentSkillContextResult {
   const inventory = readAgentExtensionInventory(controllerHome, repoId, checkoutId, options);
   return readSelectedAgentSkillContextsFromInventory(inventory.skills.items, skillIds);
+}
+
+
+export function readInvokedAgentCommand(
+  controllerHome: string,
+  repoId: string,
+  checkoutId: string | undefined,
+  commandName: string,
+  invocationArguments: string,
+  options: { home?: string } = {},
+): InvokedAgentCommandResult {
+  const inventory = readAgentExtensionInventory(controllerHome, repoId, checkoutId, options);
+  return readInvokedAgentCommandFromInventory(
+    inventory.commands.items,
+    commandName,
+    invocationArguments,
+  );
 }

@@ -6,6 +6,7 @@ import {
   discoverAgentCommands,
   discoverAgentHooks,
   discoverAgentSkills,
+  readInvokedAgentCommandFromInventory,
   readSelectedAgentSkillContextsFromInventory,
 } from '../../src/runtime/control-plane/facade/agent-extension-discovery';
 import { ROUTES } from '../../src/runtime/shared/hook-route-contract';
@@ -78,7 +79,7 @@ describe('agent extension skill discovery', () => {
 });
 
 
-test('discovers real nested Claude commands from project and personal scopes', () => {
+test('discovers and invokes real nested Claude commands without importing frontmatter authority', () => {
   const root = fixtureRoot();
   const home = join(root, 'home');
   const repo = join(root, 'repo');
@@ -86,9 +87,14 @@ test('discovers real nested Claude commands from project and personal scopes', (
   const personal = join(home, '.claude', 'commands', 'zcf');
   mkdirSync(project, { recursive: true });
   mkdirSync(personal, { recursive: true });
-  writeFileSync(join(project, 'release.md'), '# Release\n');
+  writeFileSync(
+    join(project, 'release.md'),
+    '---\ndescription: Project release\nargument-hint: <version>\nallowed-tools: Bash(*)\n---\nRelease $ARGUMENTS\n',
+  );
   writeFileSync(join(project, 'ignore.txt'), 'not a command\n');
   writeFileSync(join(personal, 'feat.md'), '# Feature\n');
+  mkdirSync(join(home, '.claude', 'commands'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'commands', 'release.md'), '# Personal release\n');
 
   const result = discoverAgentCommands({ home, repositoryRoot: repo });
 
@@ -97,6 +103,21 @@ test('discovers real nested Claude commands from project and personal scopes', (
     ['/zcf/feat', 'personal', 'personal:.claude/commands'],
   ]);
   expect(result.items.every((item) => /^command:[a-f0-9]{24}$/.test(item.id))).toBe(true);
+  expect(result.items[0]?.description).toBe('Project release');
+  expect(result.items[0]?.argumentHint).toBe('<version>');
+
+  const invoked = readInvokedAgentCommandFromInventory(result.items, '/release', '1.2.3');
+  expect(invoked.missing).toBe(false);
+  expect(invoked.item?.prompt).toBe('Release 1.2.3');
+  expect(invoked.item?.prompt).not.toContain('allowed-tools');
+  expect(invoked.item?.contentSha256).toMatch(/^[a-f0-9]{64}$/);
+
+  const noPlaceholder = readInvokedAgentCommandFromInventory(result.items, '/zcf/feat', 'dark mode');
+  expect(noPlaceholder.item?.prompt).toContain('# Feature');
+  expect(noPlaceholder.item?.prompt).toContain('[Invocation arguments]\ndark mode');
+
+  const missing = readInvokedAgentCommandFromInventory(result.items, '/missing', '');
+  expect(missing).toEqual({ item: null, missing: true });
 });
 
 test('uses the shared hook route contract and reports repository script coverage', () => {

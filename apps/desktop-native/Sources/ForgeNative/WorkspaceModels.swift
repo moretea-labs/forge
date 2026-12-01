@@ -825,6 +825,19 @@ struct AgentCommandExtensionItem: Identifiable, Equatable {
   let scope: String
   let source: String
   let filePath: String
+  let description: String?
+  let argumentHint: String?
+}
+
+struct AgentInvokedCommandContext: Equatable {
+  let id: String
+  let name: String
+  let scope: String
+  let source: String
+  let prompt: String
+  let description: String?
+  let argumentHint: String?
+  let contentSha256: String
 }
 
 struct AgentHookExtensionItem: Identifiable, Equatable {

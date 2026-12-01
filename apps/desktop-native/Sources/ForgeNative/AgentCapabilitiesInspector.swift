@@ -198,6 +198,51 @@ struct AgentCapabilitiesInspector: View {
                         }
                         .padding(.leading,30)
                     }
+                    if extensionPoint == .commands,
+                       let commands = model.agentExtensions?.commands, !commands.isEmpty
+                    {
+                        VStack(alignment:.leading,spacing:5) {
+                            Text("显式 one-shot · 只填入当前草稿 · 发送时展开；frontmatter 不授予工具权限")
+                                .font(.system(size:9.25))
+                                .foregroundStyle(.tertiary)
+                            ForEach(Array(commands.prefix(12))) { command in
+                                HStack(alignment:.top,spacing:7) {
+                                    VStack(alignment:.leading,spacing:1) {
+                                        Text(command.name)
+                                            .font(.system(size:10.25,weight:.medium))
+                                            .foregroundStyle(ForgePalette.ink.opacity(0.9))
+                                            .lineLimit(1)
+                                        Text(command.description ?? command.source)
+                                            .font(.system(size:9.1))
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(2)
+                                        if let hint = command.argumentHint, !hint.isEmpty {
+                                            Text(hint)
+                                                .font(.system(size:8.8))
+                                                .foregroundStyle(.quaternary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength:6)
+                                    Button("填入") {
+                                        model.prepareCommand(command)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size:9.5,weight:.medium))
+                                    .foregroundStyle(ForgePalette.secondary)
+                                    .disabled(model.busy || model.zenRefinementActive)
+                                    .accessibilityIdentifier("forge.agent.extension.commands.\(command.id).prepare")
+                                }
+                                .padding(.vertical,2)
+                            }
+                            if commands.count > 12 {
+                                Text("另有 \(commands.count - 12) 个 Command。")
+                                    .font(.system(size:9.1))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .padding(.leading,30)
+                    }
                 }
             }
             .padding(14)

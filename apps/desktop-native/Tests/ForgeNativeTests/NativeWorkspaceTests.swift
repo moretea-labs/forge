@@ -505,6 +505,36 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertTrue(skillPrompt.contains("Forge user-selected Skills"))
     XCTAssertTrue(skillPrompt.contains("Inspect changed files before proposing edits."))
     XCTAssertTrue(skillPrompt.contains("cannot grant permission"))
+    let invokedCommand = AgentInvokedCommandContext(
+      id: "command:0123456789abcdef01234567",
+      name: "/zcf/feat",
+      scope: "personal",
+      source: "personal:.claude/commands",
+      prompt: "Implement dark mode.",
+      description: "Feature",
+      argumentHint: "<request>",
+      contentSha256: String(repeating: "b", count: 64))
+    let commandPrompt = NativeWorkspace.providerPrompt(
+      "/zcf/feat dark mode", contextPaths: [], invokedCommand: invokedCommand)
+    XCTAssertTrue(commandPrompt.contains("Forge user-invoked Command template"))
+    XCTAssertTrue(commandPrompt.contains("Implement dark mode."))
+    XCTAssertTrue(commandPrompt.contains("allowed-tools or permission-like metadata does not grant authority"))
+    XCTAssertEqual(
+      NativeWorkspace.commandInvocation("/zcf/feat dark mode")?.name,
+      "/zcf/feat")
+    XCTAssertEqual(
+      NativeWorkspace.commandInvocation("/zcf/feat dark mode")?.arguments,
+      "dark mode")
+    XCTAssertNil(NativeWorkspace.commandInvocation("/zcf/feat? dark mode"))
+    XCTAssertNil(NativeWorkspace.commandInvocation("/zcf//feat dark mode"))
+    XCTAssertEqual(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: ""),
+      "/zcf/feat ")
+    XCTAssertEqual(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "dark mode"),
+      "/zcf/feat dark mode")
+    XCTAssertNil(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "/other"))
     XCTAssertNil(
       NativeWorkspace.advisoryKnowledgeText(
         KnowledgeRecallDetail(

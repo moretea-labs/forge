@@ -1493,6 +1493,50 @@ async fn read_project_knowledge(
 }
 
 #[tauri::command]
+async fn read_invoked_agent_command(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    command_name: String,
+    invocation_arguments: String,
+) -> Result<Value, String> {
+    let command_name = command_name.trim().to_string();
+    let valid_name = command_name.len() >= 2
+        && command_name.len() <= 160
+        && command_name.starts_with('/')
+        && command_name.as_bytes()[1..].iter().all(|byte| {
+            matches!(byte,
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'
+                | b'.' | b'_' | b'/' | b'-')
+        })
+        && command_name[1..].split('/').all(|segment| !segment.is_empty() && segment != "..");
+    if repo_id.trim().is_empty() || repo_id.len() > 256 || !valid_name
+        || invocation_arguments.len() > 16 * 1024
+    {
+        return Err("FORGE_DESKTOP_AGENT_COMMAND_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool_scoped(
+        &host, &mut session, repo_id, checkout_id,
+        "desktop-invoked-agent-command".into(),
+        "forge_extensions".into(),
+        json!({
+            "invoked_command": {
+                "name": command_name,
+                "arguments": invocation_arguments,
+            }
+        }),
+        false, true,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_AGENT_COMMAND_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
 async fn read_selected_agent_skills(
     app: tauri::AppHandle,
     repo_id: String,
@@ -4614,6 +4658,7 @@ fn main() {
             read_connection_status,
             configure_initial_connection,
             repair_connection,
+            read_invoked_agent_command,
             read_selected_agent_skills,
             read_agent_extensions,
             read_plugin_management,
@@ -7202,6 +7247,8 @@ mod tests {
             .and_then(Value::as_object).expect("forge_extensions properties");
         assert!(!extension_properties.contains_key("selected_skill_ids"),
             "selected Skill content remains Native-client-only");
+        assert!(!extension_properties.contains_key("invoked_command"),
+            "Command template expansion remains Native-client-only");
         assert!(!readonly_names.contains(&"forge_capability_execute".to_string()));
         assert!(!readonly_names.contains(&"run_command".to_string()));
         assert!(!readonly_names.contains(&"apply_patch".to_string()));

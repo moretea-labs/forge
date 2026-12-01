@@ -58,7 +58,7 @@ async function execute(raw) {
     forge_project: ['operation','project_id','requirement_id','plan_id','workspace_id','limit','offset','search_query','detail_level'],
     forge_context: ['operation','query','capability_id','requested_check_ids','detail_level'],
     forge_status: ['detail_level'],
-    forge_extensions: ['selected_skill_ids'],
+    forge_extensions: ['selected_skill_ids','invoked_command'],
     forge_capability_execute: ['capability_id','action','arguments','request_id'],
     process_status: ['process_id','wait_ms'],
     process_cancel: ['process_id'],
@@ -110,6 +110,24 @@ async function execute(raw) {
   if (input.tool === 'forge_extensions') {
     const extensionEntry =
       join(sourceRoot, 'src/runtime/control-plane/facade/agent-extension-discovery.ts');
+    if (args.invoked_command !== undefined) {
+      if (input.internalRead !== true) {
+        throw Error('LOCAL_FORGE_COMMAND_CLIENT_ONLY');
+      }
+      const invoked = args.invoked_command;
+      if (!invoked || typeof invoked !== 'object' || Array.isArray(invoked)
+          || Object.keys(invoked).some((key) => !['name','arguments'].includes(key))
+          || typeof invoked.name !== 'string' || invoked.name.length < 2 || invoked.name.length > 160
+          || !/^\/[A-Za-z0-9._/-]+$/.test(invoked.name)
+          || invoked.name.slice(1).split('/').some((segment) => !segment || segment === '..')
+          || typeof invoked.arguments !== 'string' || invoked.arguments.length > 16 * 1024) {
+        throw Error('LOCAL_FORGE_COMMAND_ARGUMENT_INVALID');
+      }
+      const { readInvokedAgentCommand } = await import(pathToFileURL(extensionEntry).href);
+      return { ok: true, result: readInvokedAgentCommand(
+        controllerHome, repoId, checkoutId, invoked.name, invoked.arguments,
+      ) };
+    }
     if (args.selected_skill_ids !== undefined) {
       if (input.internalRead !== true) {
         throw Error('LOCAL_FORGE_SELECTED_SKILL_CLIENT_ONLY');
