@@ -164,6 +164,51 @@ describe('check execution scheduling', () => {
     }
   });
 
+  test('keeps git-sync isolated from unrelated repository build-cache writers', () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-git-sync-check-effects-'));
+    try {
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify({
+          scripts: {
+            'check:git-sync': 'bash scripts/test-sync-main.sh',
+            'check:mcp-compatibility': 'bun run check:mcp-compatibility',
+          },
+        }),
+      );
+      const checks = listControllerChecks(root);
+      const byId = new Map(checks.map((entry) => [entry.id, entry]));
+      expect(byId.get('package:check:git-sync')?.effects).toEqual({ reads: ['.'], temp: 'isolated' });
+
+      const schedule = buildCheckExecutionSchedule({
+        checks,
+        requestedCheckIds: ['package:check:git-sync', 'package:check:mcp-compatibility'],
+        repoId: 'repo-test',
+        checkoutId: 'checkout-test',
+      });
+
+      expect(schedule.waves).toEqual([
+        {
+          wave: 1,
+          checkIds: ['package:check:git-sync', 'package:check:mcp-compatibility'],
+          parallelSafe: true,
+        },
+      ]);
+      expect(schedule.conflicts).toEqual([]);
+      expect(schedule.claimsByCheck.find((entry) => entry.checkId === 'package:check:git-sync')?.claims).toEqual([
+        { resourceKey: 'validation-input:checkout-test', mode: 'read' },
+        { resourceKey: 'temp:checkout-test:package-check-git-sync', mode: 'write' },
+      ]);
+      expect(
+        schedule.claimsByCheck
+          .find((entry) => entry.checkId === 'package:check:git-sync')
+          ?.claims.some((claim) => claim.resourceKey === 'build-cache:repo-test'),
+      ).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('does not infer Forge repository gate effects in generic package scripts', () => {
     const root = mkdtempSync(join(tmpdir(), 'forge-governed-gate-effects-'));
     try {

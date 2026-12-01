@@ -313,6 +313,7 @@ function inferredPackageCheckEffects(name: string): ControllerCheckEffects | und
     return { reads: ['.'], hostServices: ['canonical-runtime', 'forge-recovery'] };
   }
   if (normalized === 'check:type') return { reads: ['.'] };
+  if (normalized === 'check:git-sync') return { reads: ['.'], temp: 'isolated' };
   const cachedStaticAnalysis = /(?:^|:)(?:typecheck|lint|format:check)$/.test(normalized);
   if (cachedStaticAnalysis) return { reads: ['.'], cache: 'write' };
   const browserLive = /(?:^|:)browser-live$/.test(normalized);
