@@ -4,7 +4,13 @@ import { setHostBuildCpuProbeForTest } from '../../src/runtime/resources/leases/
 import {
   claimsForCheck,
   claimsForRepositoryCommand,
+  claimControllerSystem,
+  claimGitRefsWithMode,
   claimGitWorktrees,
+  claimProviderState,
+  claimRepositoryState,
+  claimHostService,
+  claimHeavyCheck,
   claimGitWorktreesRead,
   claimRequiredPathWrites,
   claimsRequireHostCapacity,
@@ -82,6 +88,16 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claimsRequireHostCapacity([], ['echo', 'bun test'])).toBe(false);
     expect(claimsRequireHostCapacity([{ resourceKey: 'heavy-check:repo' }])).toBe(true);
   });
+  test('heavy checks fence exact check identity rather than the whole repository (#725)', () => {
+    const ci = claimHeavyCheck('repo1', 'package:check:ci');
+    const release = claimHeavyCheck('repo1', 'package:check:release');
+    expect(ci.resourceKey).toBe('heavy-check:repo1:package:check:ci');
+    expect(release.resourceKey).toBe('heavy-check:repo1:package:check:release');
+    expect(claimsConflict(ci, lease(ci.resourceKey, 'exclusive'))).toBe(true);
+    expect(claimsConflict(ci, lease(release.resourceKey, 'exclusive'))).toBe(false);
+    expect(claimsRequireHostCapacity([ci])).toBe(true);
+    expect(claimsRequireHostCapacity([release])).toBe(true);
+  });
   test('raw simulator cold boots share native host admission without matching quoted payloads', () => {
     const claim = { resourceKey: 'host-service:ios-build', mode: 'write' as const };
     for (const command of [
@@ -155,11 +171,7 @@ describe('Process Runtime fine-grained resource claims', () => {
   });
 
   test('MutationGate unknown or invalid source scopes do not create checkout-wide or implicit Git claims (#725)', () => {
-    for (const options of [
-      {},
-      { mutatesGitIndex: false },
-      { writePaths: [] as string[], mutatesGitIndex: false },
-    ]) {
+    for (const options of [{}, { mutatesGitIndex: false }, { writePaths: [] as string[], mutatesGitIndex: false }]) {
       const claims = buildMutationClaims('repo1', 'co1', options);
       expect(claims.some((claim) => claim.resourceKey.startsWith('workspace:'))).toBe(false);
       expect(claims.some((claim) => claim.resourceKey.startsWith('git-index:'))).toBe(false);
@@ -767,7 +779,7 @@ describe('Process Runtime fine-grained resource claims', () => {
       expect(wrapped).toEqual(ordinary);
       expect(wrapped).toContainEqual({ resourceKey: 'validation-input:co1', mode: 'read' });
       expect(wrapped).toContainEqual({ resourceKey: 'build-cache:repo1', mode: 'write' });
-      expect(wrapped.some((claim) => claim.resourceKey === 'heavy-check:repo1')).toBe(false);
+      expect(wrapped.some((claim) => claim.resourceKey.startsWith('heavy-check:repo1:'))).toBe(false);
     }
     // Resource declarations remain generic and explicit for any project.
     const declared = claimsForCheck('package:check:main', ['bun', 'run', 'check:main'], 'repo1', 'co1', {
@@ -1282,12 +1294,12 @@ describe('Process Runtime fine-grained resource claims', () => {
     ]);
   });
 
-  test('typecheck observes source plus cache and keeps the compiler-heavy serialization fence', () => {
+  test('typecheck observes source plus cache and fences only its exact heavy identity', () => {
     const claims = claimsForCheck('package:check:type', ['bun', 'run', 'check:type'], 'repo1', 'co1');
     expect(claims).toContainEqual({ resourceKey: 'validation-input:co1', mode: 'read' });
     expect(claims.some((claim) => claimsConflict(claim, lease('workspace:co1', 'write')))).toBe(false);
     expect(claims).toContainEqual({ resourceKey: 'build-cache:repo1', mode: 'write' });
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:package:check:type', mode: 'exclusive' });
     expect(claims.some((claim) => claim.resourceKey === 'workspace:co1' && claim.mode !== 'read')).toBe(false);
   });
 
@@ -1380,6 +1392,49 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(
       claimsForRepositoryCommand(['xcodebuild', 'test', '-destination', `platform=iOS,id=${duo}`], 'r', 'c'),
     ).toContainEqual({ resourceKey: 'host-service:ios-simulator-test', mode: 'write' });
+  });
+
+  test('plugin Git ref claims reuse the canonical repository ref resource vocabulary', () => {
+    const repository = { repoId: 'repo1', activeCheckoutId: 'co1' } as Parameters<
+      typeof claimsForAssistantPluginAction
+    >[1];
+    const action = (mode: 'read' | 'write' | 'exclusive'): AssistantPluginActionDescriptor => ({
+      actionId: `refs-${mode}`,
+      title: `refs-${mode}`,
+      description: '',
+      readOnly: mode === 'read',
+      risk: mode === 'read' ? 'readonly' : 'workspace_write',
+      confirmation: mode === 'read' ? 'none' : 'authorization',
+      defaultTimeoutMs: 30_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['git.refs'],
+      resourceClaims: [{ resource: 'git-refs', mode }],
+      argumentsSchema: {},
+    });
+
+    for (const mode of ['read', 'write', 'exclusive'] as const) {
+      expect(claimsForAssistantPluginAction(action(mode), repository, 'external-provider')).toEqual([
+        claimGitRefsWithMode('repo1', mode),
+      ]);
+    }
+    const otherRepository = { repoId: 'repo2', activeCheckoutId: 'co2' } as Parameters<
+      typeof claimsForAssistantPluginAction
+    >[1];
+    expect(claimsForAssistantPluginAction(action('exclusive'), otherRepository, 'external-provider')).toEqual([
+      claimGitRefsWithMode('repo2', 'exclusive'),
+    ]);
+  });
+
+  test('plugin controller and repository state claims use canonical resource builders', () => {
+    for (const mode of ['read', 'write', 'exclusive'] as const) {
+      expect(claimControllerSystem('repo-state', mode)).toEqual({
+        resourceKey: 'controller-system:repo-state',
+        mode,
+      });
+      expect(claimRepositoryState('repo1', mode)).toEqual({ resourceKey: 'repo-state:repo1', mode });
+    }
+    expect(claimRepositoryState('repo2', 'write')).not.toEqual(claimRepositoryState('repo1', 'write'));
   });
 
   test('iOS plugin exact UDIDs use the same host authority across repositories', () => {
@@ -1579,7 +1634,7 @@ describe('Process Runtime fine-grained resource claims', () => {
     }
     for (const id of ['build', 'xcode_test', 'smoke_review']) {
       const native = claimsForAssistantPluginAction(action(id), repository, 'ios');
-      expect(native).toContainEqual({ resourceKey: 'host-service:ios-build', mode: 'write' });
+      expect(native).toContainEqual(claimHostService('ios-build'));
     }
     expect(
       claimsForAssistantPluginAction(action('agent_device_status'), repository, 'ios').some(
@@ -1659,9 +1714,9 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claims).toEqual([]);
   });
 
-  test('release checks retain heavy-check exclusivity', () => {
+  test('release checks retain exact heavy-check identity exclusivity', () => {
     const claims = claimsForCheck('check:release', undefined, 'repo1', 'co1');
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:check:release', mode: 'exclusive' });
   });
 
   test('Computer and Desktop Operator actions declare only their required provider-state claims (#638)', () => {
@@ -1672,7 +1727,7 @@ describe('Process Runtime fine-grained resource claims', () => {
     const repository = { repoId: 'repo1', activeCheckoutId: 'co1' } as Parameters<
       typeof claimsForAssistantPluginAction
     >[1];
-    const canonicalClaim = [{ resourceKey: 'provider-state:desktop_operator', mode: 'write' as const }];
+    const canonicalClaim = [claimProviderState('desktop_operator', 'write')];
 
     for (const actionId of [
       'desktop_press',
@@ -1741,7 +1796,7 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(observe!.defaultTimeoutMs).toBe(15_000);
     expect(claimsForAssistantPluginAction(observe!, repository, 'computer')).toEqual([
       ...canonicalClaim,
-      { resourceKey: 'provider-state:browser', mode: 'read' },
+      claimProviderState('browser', 'read'),
     ]);
     for (const actionId of ['chatgpt_target_prepare', 'chatgpt_target_dispatch']) {
       const action = computer.find((candidate) => candidate.actionId === actionId);
@@ -1821,7 +1876,7 @@ describe('Process Runtime fine-grained resource claims', () => {
     expect(claimsConflict(sessionA[0]!, lease(sessionB[0]!.resourceKey, 'exclusive'))).toBe(false);
     expect(
       claimsForAssistantPluginAction(providerAction, repository, 'browser', { session_id: 'session-a' }, 'provider-a'),
-    ).toEqual([{ resourceKey: 'provider-state:browser', mode: 'write' }]);
+    ).toEqual([claimProviderState('browser', 'write')]);
   });
 
   test('ephemeral explicit releases retain durable owner and fencing receipts on both release routes', () => {
@@ -2277,11 +2332,11 @@ describe('Process Runtime fine-grained resource claims', () => {
     >[1];
     const providerA = claimsForAssistantPluginAction(action, repository, 'provider_a');
     const providerB = claimsForAssistantPluginAction(action, repository, 'provider_b');
-    expect(providerA).toEqual([{ resourceKey: 'provider-state:provider_a', mode: 'write' }]);
+    expect(providerA).toEqual([claimProviderState('provider_a', 'write')]);
     expect(providerA.some((claim) => claim.resourceKey.startsWith('workspace:'))).toBe(false);
     expect(claimsConflict(providerA[0]!, lease('provider-state:provider_a', 'write'))).toBe(true);
     expect(claimsConflict(providerA[0]!, lease('provider-state:provider_b', 'write'))).toBe(false);
     expect(claimsConflict(providerA[0]!, lease('workspace:co1', 'write'))).toBe(false);
-    expect(providerB).toEqual([{ resourceKey: 'provider-state:provider_b', mode: 'write' }]);
+    expect(providerB).toEqual([claimProviderState('provider_b', 'write')]);
   });
 });

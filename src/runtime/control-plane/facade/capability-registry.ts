@@ -29,6 +29,17 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
       'Plan and apply bounded repository edits through the shared mutation planner. Every source edit uses operation-specific atomic CAS without an editing session; validation runs independently through Process run_check.',
   },
   {
+    capabilityId: 'repository.parallel_read',
+    domain: 'repository',
+    group: 'repository-core',
+    operationClass: 'read',
+    risk: 'readonly',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Fan out multiple already-known independent repository reads, searches, Git status/diff observations, or bounded short read commands behind one MCP round trip.',
+  },
+  {
     capabilityId: 'controller.handoff_inbox',
     domain: 'controller',
     group: 'controller',
@@ -125,12 +136,23 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     summary: 'Run bounded runtime repair and maintenance only after policy gate approval.',
   },
   {
+    capabilityId: 'controller.project_semantics',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Read and mutate Project, Requirement, Plan, Autopilot, Schedule, Workflow and advisory learning semantics through the canonical semantic owner; exact arguments are loaded only on demand.',
+  },
+  {
     capabilityId: 'controller.self_healing',
     domain: 'maintenance',
     group: 'runtime-maintenance',
     operationClass: 'execute',
     risk: 'workspace_write',
-    exposedVia: 'rh_project',
+    exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
       'Diagnose and dry-run repair stuck jobs, stale projections, invalid check pollution, and worker unavailability without treating infrastructure failure as acceptance failure.',
@@ -139,9 +161,9 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     capabilityId: 'controller.plan_contract',
     domain: 'controller',
     group: 'controller',
-    operationClass: 'read',
-    risk: 'readonly',
-    exposedVia: 'rh_project',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
       'Persist model-authored Plan working memory with stable identity and semantic revision/CAS; Plan items do not own execution, checks, or acceptance.',
@@ -654,6 +676,42 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
               ...scopeProperties,
               workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
               expected_revision: { type: 'number', minimum: 1 },
+            },
+          },
+        },
+      },
+    };
+  }
+  if (capabilityId === 'repository.parallel_read') {
+    const laneSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'input'],
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 128 },
+        kind: {
+          type: 'string',
+          enum: ['search', 'read_file', 'git_status', 'git_diff', 'run_short_command'],
+        },
+        input: { type: 'object', additionalProperties: true },
+      },
+    };
+    return {
+      capabilityId,
+      executeWith: 'capability_execute',
+      actions: {
+        lanes_execute: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['read_lanes'],
+            properties: {
+              read_lanes: { type: 'array', minItems: 2, maxItems: 32, items: laneSchema },
+              fail_fast: { type: 'boolean' },
+              max_concurrency: { type: 'number', minimum: 1, maximum: 16 },
+              include_latency_breakdown: { type: 'boolean' },
             },
           },
         },

@@ -285,12 +285,6 @@ function compactControllerContextSummaryPayload(payload: Record<string, unknown>
       controllerInstanceId: runtime.controllerInstanceId ?? runtimeIdentity.controllerInstanceId,
       toolset: runtime.toolset ?? runtimeIdentity.toolset,
     },
-    detailPointers: {
-      git: { tool: 'repository_git_status', arguments: { repo_id: repoId } },
-      plugin: { tool: 'list_plugins', arguments: { repo_id: repoId } },
-      check: { tool: 'controller_context', arguments: { repo_id: repoId, detail_level: 'detail' } },
-      history: { tool: 'controller_context', arguments: { repo_id: repoId, detail_level: 'detail' } },
-    },
     git: {
       branch: git.branch,
       head: git.head,
@@ -699,9 +693,10 @@ export async function callRuntimeObservationAdapter(
           );
         }
 
-        // Default summary is a true Context Index: repository identity and bounded
-        // section pointers only. It deliberately performs no Git sampling, issue
-        // hydration, readiness, plugin, check, or job reads.
+        // Default summary is a true Context Index: repository identity and the
+        // available section names only. It performs no Git sampling, issue hydration,
+        // readiness, plugin, check, or job reads. Request all needed sections together
+        // through sections[] so one call reads them without per-section discovery calls.
         const usesSectionRead = (): boolean => variant === 'summary' || requestedSections.length > 0;
         if (usesSectionRead()) {
           const selectedSections = requestedSections;
@@ -830,15 +825,6 @@ export async function callRuntimeObservationAdapter(
                 availability: 'available',
                 requested: selectedSections.includes(section),
               })),
-              detailPointers: Object.fromEntries(
-                supportedSections.map((section) => [
-                  section,
-                  {
-                    tool: 'controller_context',
-                    arguments: { repo_id: repository.repoId, sections: [section] },
-                  },
-                ]),
-              ),
             },
             health: {
               status: selectedSections.includes('readiness') ? 'observed' : 'not_requested',

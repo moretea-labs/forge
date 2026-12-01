@@ -2,6 +2,8 @@ import {
   getGitHubPluginStatus,
   loadGitHubPluginConfig,
   saveGitHubPluginConfig,
+  type GitHubPluginConfig,
+  type GitHubPluginStatus,
 } from './github-config';
 import {
   dispatchGitHubWorkflow,
@@ -105,7 +107,7 @@ function githubCapabilities(): AssistantPluginCapability[] {
   ];
 }
 
-function githubActions(projectConfigured: boolean): AssistantPluginActionDescriptor[] {
+function githubActions(_projectConfigured: boolean): AssistantPluginActionDescriptor[] {
   return [
     {
       actionId: 'configure',
@@ -199,7 +201,11 @@ function githubActions(projectConfigured: boolean): AssistantPluginActionDescrip
         type: 'object',
         properties: {
           limit: { type: 'number', minimum: 1, maximum: 100 },
-          repository: { type: 'string', maxLength: 160, description: 'Optional repository filter; omitted returns items from every repository in the Project.' },
+          repository: {
+            type: 'string',
+            maxLength: 160,
+            description: 'Optional repository filter; omitted returns items from every repository in the Project.',
+          },
         },
         additionalProperties: false,
       },
@@ -207,7 +213,8 @@ function githubActions(projectConfigured: boolean): AssistantPluginActionDescrip
     {
       actionId: 'read_project_issue',
       title: 'Read GitHub Project Issue detail',
-      description: 'Read the exact linked Issue body, metadata and returned comments without changing the GitHub or Forge progress authorities.',
+      description:
+        'Read the exact linked Issue body, metadata and returned comments without changing the GitHub or Forge progress authorities.',
       readOnly: true,
       risk: 'readonly',
       confirmation: 'none',
@@ -319,9 +326,12 @@ function githubActions(projectConfigured: boolean): AssistantPluginActionDescrip
   ];
 }
 
-export function buildGitHubPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string): AssistantPluginManifest {
-  const config = loadGitHubPluginConfig(repoRoot ?? process.cwd());
-  const status = getGitHubPluginStatus(repoRoot ?? process.cwd());
+function buildGitHubManifestProjection(
+  config: GitHubPluginConfig,
+  status: GitHubPluginStatus,
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+): AssistantPluginManifest {
   const projectConfigured = Boolean(config.projectOwner && config.projectNumber);
   const lifecycleState = !config.enabled
     ? 'disabled'
@@ -357,7 +367,7 @@ export function buildGitHubPluginManifest(previousRevision = 0, previousUpdatedA
         ? 'GitHub plugin is disabled.'
         : status.ready
           ? 'GitHub CLI authentication and repository mapping are ready.'
-          : status.errors[0] ?? status.warnings[0],
+          : (status.errors[0] ?? status.warnings[0]),
     },
     health: {
       state: healthState,
@@ -380,6 +390,43 @@ export function buildGitHubPluginManifest(previousRevision = 0, previousUpdatedA
   };
 }
 
+export function buildGitHubPluginManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+): AssistantPluginManifest {
+  const root = repoRoot ?? process.cwd();
+  return buildGitHubManifestProjection(
+    loadGitHubPluginConfig(root),
+    getGitHubPluginStatus(root),
+    previousRevision,
+    previousUpdatedAt,
+  );
+}
+
+export function buildGitHubPluginDiscoveryManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+): AssistantPluginManifest {
+  const root = repoRoot ?? process.cwd();
+  const config = loadGitHubPluginConfig(root);
+  const status: GitHubPluginStatus = {
+    config,
+    probed: false,
+    available: false,
+    authenticated: false,
+    ready: false,
+    repository: config.repository,
+    errors: [],
+    warnings: config.enabled
+      ? ['Discovery-only GitHub manifest; live provider readiness is verified before execution.']
+      : ['GitHub plugin is disabled.'],
+    capabilities: { issues: false, projects: false, copilotAgentSessions: false },
+  };
+  return buildGitHubManifestProjection(config, status, previousRevision, previousUpdatedAt);
+}
+
 function requiredIssueId(value: unknown): string {
   const issueId = typeof value === 'string' ? value.trim() : '';
   if (!issueId) throw new Error('GITHUB_PLUGIN_ISSUE_ID_REQUIRED');
@@ -392,17 +439,26 @@ function requireGitHubIssueSyncPort(input: AssistantPluginActionExecutionInput) 
   return port;
 }
 
-export async function executeGitHubPluginAction(input: AssistantPluginActionExecutionInput): Promise<Record<string, unknown>> {
+export async function executeGitHubPluginAction(
+  input: AssistantPluginActionExecutionInput,
+): Promise<Record<string, unknown>> {
   switch (input.actionId) {
     case 'configure': {
       const args = input.args;
       const config = saveGitHubPluginConfig(input.repoRoot, {
         enabled: typeof args.enabled === 'boolean' ? args.enabled : undefined,
-        repository: args.clear_repository === true ? '' : typeof args.repository === 'string' ? args.repository : undefined,
+        repository:
+          args.clear_repository === true ? '' : typeof args.repository === 'string' ? args.repository : undefined,
         syncMode: args.sync_mode === 'checkpoint' ? 'checkpoint' : args.sync_mode === 'manual' ? 'manual' : undefined,
         includeTasks: typeof args.include_tasks === 'boolean' ? args.include_tasks : undefined,
-        projectOwner: args.clear_project === true ? '' : typeof args.project_owner === 'string' ? args.project_owner : undefined,
-        projectNumber: args.clear_project === true ? null : typeof args.project_number === 'number' ? args.project_number : undefined,
+        projectOwner:
+          args.clear_project === true ? '' : typeof args.project_owner === 'string' ? args.project_owner : undefined,
+        projectNumber:
+          args.clear_project === true
+            ? null
+            : typeof args.project_number === 'number'
+              ? args.project_number
+              : undefined,
         statusField: typeof args.status_field === 'string' ? args.status_field : undefined,
       });
       return { config, status: getGitHubPluginStatus(input.repoRoot) };
@@ -413,7 +469,7 @@ export async function executeGitHubPluginAction(input: AssistantPluginActionExec
     }
     case 'refresh_issue': {
       const issueId = requiredIssueId(input.args.issue_id);
-      return await requireGitHubIssueSyncPort(input).refreshIssue(input.repoRoot, issueId) as Record<string, unknown>;
+      return (await requireGitHubIssueSyncPort(input).refreshIssue(input.repoRoot, issueId)) as Record<string, unknown>;
     }
     case 'list_project_items': {
       const config = loadGitHubPluginConfig(input.repoRoot);
@@ -432,8 +488,12 @@ export async function executeGitHubPluginAction(input: AssistantPluginActionExec
     case 'read_project_issue': {
       const issueUrl = typeof input.args.issue_url === 'string' ? input.args.issue_url : '';
       const issue = readGitHubProjectIssue(input.repoRoot, issueUrl);
-      return { issue, ...(input.args.include_timeline === true
-        ? { timeline: readGitHubProjectIssueTimeline(input.repoRoot, issueUrl) } : {}) };
+      return {
+        issue,
+        ...(input.args.include_timeline === true
+          ? { timeline: readGitHubProjectIssueTimeline(input.repoRoot, issueUrl) }
+          : {}),
+      };
     }
     case 'list_workflows': {
       const config = loadGitHubPluginConfig(input.repoRoot);
@@ -461,9 +521,10 @@ export async function executeGitHubPluginAction(input: AssistantPluginActionExec
       return dispatchGitHubWorkflow(input.repoRoot, config.repository, {
         workflow: String(input.args.workflow ?? ''),
         ref: typeof input.args.ref === 'string' ? input.args.ref : undefined,
-        inputs: input.args.inputs && typeof input.args.inputs === 'object' && !Array.isArray(input.args.inputs)
-          ? input.args.inputs as Record<string, string | number | boolean>
-          : undefined,
+        inputs:
+          input.args.inputs && typeof input.args.inputs === 'object' && !Array.isArray(input.args.inputs)
+            ? (input.args.inputs as Record<string, string | number | boolean>)
+            : undefined,
       });
     }
     case 'close_issue': {
@@ -478,5 +539,6 @@ export async function executeGitHubPluginAction(input: AssistantPluginActionExec
 export const githubPluginAdapter = {
   pluginId: GITHUB_PLUGIN_ID,
   buildManifest: buildGitHubPluginManifest,
+  buildDiscoveryManifest: buildGitHubPluginDiscoveryManifest,
   executeAction: executeGitHubPluginAction,
 };

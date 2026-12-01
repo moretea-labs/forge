@@ -53,6 +53,8 @@ import { executionIdentityForRepository } from '../../../src/runtime/control-pla
 import { currentPermissionSnapshotVersion } from '../../../src/runtime/control-plane/execution/session-repository-binding';
 import { principalFor } from '../../../src/runtime/control-plane/execution/session-execution-support';
 import { startOrResumeSession } from './execution-tools';
+import { callRhProjectAdapter } from './rh-project-adapter';
+import { isProjectSemanticsCapabilityId, projectSemanticsInvocationArgs } from './project-capability';
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -124,6 +126,9 @@ export async function callCoreCapabilityAdapter(
   const input = object(args.arguments);
 
   try {
+    if (isProjectSemanticsCapabilityId(capabilityId)) {
+      return await callRhProjectAdapter(ctx, projectSemanticsInvocationArgs(capabilityId, action, args, input));
+    }
     if (capabilityId === 'controller.connection') {
       if (action === 'get') return result({ ...readControllerConnectionSnapshot(ctx.controllerHome) });
       if (action === 'configure_initial') {
@@ -333,6 +338,48 @@ export async function callCoreCapabilityAdapter(
           },
         },
         true,
+      );
+    }
+    if (capabilityId === 'repository.parallel_read') {
+      if (action !== 'lanes_execute') {
+        return result(
+          {
+            error: {
+              code: 'CORE_CAPABILITY_ACTION_UNSUPPORTED',
+              message: 'Unsupported repository.parallel_read action: ' + (action || '<empty>'),
+            },
+          },
+          true,
+        );
+      }
+      const forwarded = await callRepositoryTool(
+        ctx.controllerHome,
+        'repository_workbench',
+        {
+          operation: 'lanes_execute',
+          payload: input,
+          ...(typeof args.repo_id === 'string' && args.repo_id.trim() ? { repo_id: args.repo_id.trim() } : {}),
+          ...(typeof args.checkout_id === 'string' && args.checkout_id.trim()
+            ? { checkout_id: args.checkout_id.trim() }
+            : {}),
+        },
+        {
+          sessionId: ctx.sessionId,
+          principalId: ctx.principalId,
+          controllerInstanceId: ctx.controllerInstanceId,
+        },
+      );
+      return (
+        forwarded ??
+        result(
+          {
+            error: {
+              code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+              message: 'Repository parallel-read capability route is unavailable.',
+            },
+          },
+          true,
+        )
       );
     }
     if (capabilityId === 'repository.direct_edit') {

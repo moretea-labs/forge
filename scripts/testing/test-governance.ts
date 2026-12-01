@@ -1,7 +1,17 @@
 import { createHash } from 'crypto';
 import { spawnSync } from 'child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'fs';
-import { dirname, join, relative, resolve } from 'path';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'path';
 import {
   classifyTestSignal,
   mapTestSupervisorFailure,
@@ -195,7 +205,31 @@ function gitContentChanges(repoRoot: string): { modified: Set<string>; untracked
   return { modified, untracked };
 }
 
-export function testContentDigest(repoRoot: string): string {
+function scopedWorkspaceContentDigest(repoRoot: string, paths: string[]): string {
+  const headTree = requiredGit(repoRoot, ['rev-parse', '--verify', 'HEAD^{tree}']).trim();
+  const digest = createHash('sha256').update(`forge-test-scoped-content-v1\n${headTree}\n`);
+  for (const path of [...new Set(paths)].sort()) {
+    const absolute = resolve(repoRoot, path);
+    const rel = relative(repoRoot, absolute);
+    if (!path || isAbsolute(path) || rel === '..' || rel.startsWith('../')) {
+      throw new Error(`Scoped validation path escapes repository: ${path}`);
+    }
+    digest.update(`${path}\0`);
+    try {
+      const stat = lstatSync(absolute);
+      digest.update(`${stat.mode & 0o7777}\0`);
+      if (stat.isSymbolicLink()) digest.update(`symlink\0${readlinkSync(absolute)}\0`);
+      else if (stat.isFile()) digest.update('file\0').update(readFileSync(absolute));
+      else digest.update('other\0');
+    } catch (_error) {
+      digest.update('missing\0');
+    }
+  }
+  return digest.digest('hex');
+}
+
+export function testContentDigest(repoRoot: string, workspacePaths?: string[]): string {
+  if (workspacePaths) return scopedWorkspaceContentDigest(repoRoot, workspacePaths);
   const index = indexedGitContent(repoRoot);
   const { modified, untracked } = gitContentChanges(repoRoot);
   const paths = [...new Set([...index.keys(), ...untracked])]
@@ -386,9 +420,30 @@ export function validateTestManifest(repoRoot: string, manifest = loadTestManife
   return errors;
 }
 
+export const WORKSPACE_VALIDATION_PATHS_FILE_ENV = 'FORGE_CHECK_WORKSPACE_PATHS_FILE';
+
+export function workspaceValidationPaths(repoRoot: string, env: NodeJS.ProcessEnv = process.env): string[] | undefined {
+  const manifestPath = env[WORKSPACE_VALIDATION_PATHS_FILE_ENV]?.trim();
+  if (!manifestPath) return undefined;
+  const paths = readFileSync(manifestPath)
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean)
+    .map((path) => path.replace(/^\.\//, ''));
+  for (const path of paths) {
+    const absolute = resolve(repoRoot, path);
+    const rel = relative(repoRoot, absolute);
+    if (!path || isAbsolute(path) || path.includes('\\') || rel === '..' || rel.startsWith('../')) {
+      throw new Error(`Workspace validation path escapes repository: ${path}`);
+    }
+  }
+  return [...new Set(paths)].sort();
+}
+
 export interface ChangedPathOptions {
   explicit?: string[];
   baseRef?: string;
+  includeWorkspaceChanges?: boolean;
 }
 
 export function collectChangedPaths(repoRoot: string, options: ChangedPathOptions = {}): string[] {
@@ -409,12 +464,14 @@ export function collectChangedPaths(repoRoot: string, options: ChangedPathOption
         paths.add(path);
     }
   }
-  for (const args of [
-    ['diff', '--no-renames', '--name-only', '-z'],
-    ['diff', '--cached', '--no-renames', '--name-only', '-z'],
-    ['ls-files', '--others', '--exclude-standard', '-z'],
-  ]) {
-    for (const path of git(repoRoot, args).split('\0').filter(Boolean)) paths.add(path);
+  if (options.includeWorkspaceChanges !== false) {
+    for (const args of [
+      ['diff', '--no-renames', '--name-only', '-z'],
+      ['diff', '--cached', '--no-renames', '--name-only', '-z'],
+      ['ls-files', '--others', '--exclude-standard', '-z'],
+    ]) {
+      for (const path of git(repoRoot, args).split('\0').filter(Boolean)) paths.add(path);
+    }
   }
   return [...paths].filter(isTestRelevantChangedPath).sort();
 }

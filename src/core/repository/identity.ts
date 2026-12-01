@@ -10,9 +10,8 @@ export function normalizeRemoteUrl(input: string | undefined): string | undefine
   if (!raw) return undefined;
 
   const scpLike = /^(?:([^@\s]+)@)?([^:/\s]+):(.+)$/.exec(raw);
-  const expanded = scpLike && !raw.includes('://')
-    ? `ssh://${scpLike[1] ? `${scpLike[1]}@` : ''}${scpLike[2]}/${scpLike[3]}`
-    : raw;
+  const expanded =
+    scpLike && !raw.includes('://') ? `ssh://${scpLike[1] ? `${scpLike[1]}@` : ''}${scpLike[2]}/${scpLike[3]}` : raw;
 
   try {
     const url = new URL(expanded);
@@ -37,6 +36,19 @@ export function normalizeRemoteUrl(input: string | undefined): string | undefine
 
 export function stableRemoteRepoId(canonicalRemote: string): string {
   return `repo_${digest(`remote\0${canonicalRemote}`).slice(0, 24)}`;
+}
+
+/**
+ * Stable logical source identity. Unlike repoId, this intentionally ignores the
+ * physical Git common directory so independent Mac/WSL/local clones of one
+ * canonical network source can be grouped without sharing physical authority.
+ */
+export function stableRepositorySourceId(canonicalRemote: string | undefined, fallbackRepoId: string): string {
+  const normalized = normalizeRemoteUrl(canonicalRemote);
+  const portable = normalized && /^[A-Za-z0-9.-]+(?::\d+)?\/.+/.test(normalized) ? normalized : undefined;
+  return portable
+    ? 'source_' + digest('source\0' + portable).slice(0, 24)
+    : 'source_local_' + digest('local-source\0' + fallbackRepoId).slice(0, 24);
 }
 
 /** Portable Project identity: stable across ForgeInstance/repository registrations for the same canonical remote. */

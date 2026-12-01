@@ -310,6 +310,51 @@ describe('External controller invocation utilities without Work lifecycle', () =
     ).toThrow('LAUNCHER_CLAUDE_FORGE_MCP_REQUIRED');
   });
 
+  test('builds Forge-MCP-only Claude child invocation without provider-local tools', () => {
+    const bootstrap = claudeBootstrap();
+    const invocation = buildSuperControllerInvocation(
+      { controllerType: 'claude', cwd: '/tmp/repo', toolAuthority: 'forge-mcp-only' },
+      'claude',
+      'analyze and act only through Forge',
+      bootstrap,
+    );
+    expect(invocation.args).toContain('--restricted');
+    expect(invocation.args).toContain('--tools');
+    expect(invocation.args[invocation.args.indexOf('--tools') + 1]).toBe('');
+    expect(invocation.args).toContain('--permission-prompts');
+    expect(invocation.args[invocation.args.indexOf('--permission-prompts') + 1]).toBe('none');
+    expect(invocation.args).toContain('--disable-slash-commands');
+    expect(invocation.args).toContain('--strict-mcp-config');
+    expect(invocation.args).toContain('--mcp-config');
+    expect(invocation.args).not.toContain('--dangerously-skip-permissions');
+    expect(invocation.args).not.toContain('--allow-dangerously-skip-permissions');
+
+    expect(() =>
+      buildSuperControllerInvocation(
+        {
+          controllerType: 'claude',
+          cwd: '/tmp/repo',
+          toolAuthority: 'forge-mcp-only',
+          args: ['--max-budget-usd', '5'],
+        },
+        'claude',
+        'task',
+        bootstrap,
+      ),
+    ).toThrow('LAUNCHER_CLAUDE_FORGE_ONLY_ARGS_FORBIDDEN');
+  });
+
+  test('rejects Forge-MCP-only Codex until local tool isolation is proven', () => {
+    expect(() =>
+      buildSuperControllerInvocation(
+        { controllerType: 'codex', cwd: '/tmp/repo', toolAuthority: 'forge-mcp-only' },
+        'codex',
+        'task',
+        codexBootstrap(),
+      ),
+    ).toThrow('LAUNCHER_CODEX_FORGE_ONLY_UNSUPPORTED');
+  });
+
   test('builds isolated Claude invocation and rejects caller-owned MCP config', () => {
     const bootstrap = claudeBootstrap();
     const invocation = buildSuperControllerInvocation(

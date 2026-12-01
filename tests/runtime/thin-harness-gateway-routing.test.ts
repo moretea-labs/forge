@@ -1108,7 +1108,13 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         repo_id: fx.repository.repoId,
         branch: 'feature/merge-fixture',
       }),
-    ).toBeUndefined();
+    ).toMatchObject({
+      isError: true,
+      structuredContent: {
+        mode: 'reject',
+        rejectCode: 'TOOL_NOT_FOUND',
+      },
+    });
     const merged = await callRepositoryTool(fx.controllerHome, 'repository_git_merge_branch', {
       repo_id: fx.repository.repoId,
       branch: 'feature/merge-fixture',
@@ -1123,7 +1129,13 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         repo_id: fx.repository.repoId,
         branch: 'feature/merge-fixture',
       }),
-    ).toBeUndefined();
+    ).toMatchObject({
+      isError: true,
+      structuredContent: {
+        mode: 'reject',
+        rejectCode: 'TOOL_NOT_FOUND',
+      },
+    });
     const deleted = await callRepositoryTool(fx.controllerHome, 'repository_git_delete_branch', {
       repo_id: fx.repository.repoId,
       branch: 'feature/merge-fixture',
@@ -1267,7 +1279,13 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         repo_id: fx.repository.repoId,
         checkout_id: target!.checkoutId,
       }),
-    ).toBeUndefined();
+    ).toMatchObject({
+      isError: true,
+      structuredContent: {
+        mode: 'reject',
+        rejectCode: 'TOOL_NOT_FOUND',
+      },
+    });
     const preview = await callRepositoryTool(fx.controllerHome, 'repository_git_remove_worktree', {
       repo_id: fx.repository.repoId,
       checkout_id: target!.checkoutId,
@@ -1302,6 +1320,38 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
         (item) => item.checkoutId === target!.checkoutId,
       )?.lifecycle,
     ).toBe('removed');
+
+    const boundedDetail = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'detail',
+    });
+    expect(boundedDetail?.isError).not.toBe(true);
+    const boundedPayload = (boundedDetail?.structuredContent ?? {}) as {
+      repository?: { checkouts?: Array<{ checkoutId?: string; lifecycle?: string }> };
+      checkoutCount?: number;
+      returnedCheckoutCount?: number;
+      omittedRemovedCheckoutCount?: number;
+      next?: string;
+    };
+    expect(boundedPayload.repository?.checkouts?.some((item) => item.checkoutId === target!.checkoutId)).toBe(false);
+    expect(boundedPayload.omittedRemovedCheckoutCount).toBeGreaterThanOrEqual(1);
+    expect(boundedPayload.checkoutCount).toBeGreaterThan(boundedPayload.returnedCheckoutCount ?? 0);
+    expect(boundedPayload.next).toContain('include_removed=true');
+
+    const fullDetail = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      detail_level: 'detail',
+      include_removed: true,
+    });
+    expect(fullDetail?.isError).not.toBe(true);
+    const fullPayload = (fullDetail?.structuredContent ?? {}) as {
+      repository?: { checkouts?: Array<{ checkoutId?: string; lifecycle?: string }> };
+      omittedRemovedCheckoutCount?: number;
+    };
+    expect(fullPayload.repository?.checkouts?.find((item) => item.checkoutId === target!.checkoutId)?.lifecycle).toBe(
+      'removed',
+    );
+    expect(fullPayload.omittedRemovedCheckoutCount).toBe(0);
     expect(listExecutionJobs(fx.controllerHome, fx.repository.repoId).length).toBe(jobsBefore);
   });
 
@@ -1398,6 +1448,28 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
       operation: 'get',
     });
     expect(independent?.isError).not.toBe(true);
+    const rhContextPayload = JSON.stringify(independent?.structuredContent ?? {});
+    expect(rhContextPayload).not.toContain('"detailPointers"');
+    expect(rhContextPayload).not.toContain('"facadeTools"');
+
+    const batchedContext = await callRuntimeTool(fx.ctx, 'controller_context', {
+      sections: ['git', 'activeRuns'],
+    });
+    expect(
+      batchedContext?.isError,
+      JSON.stringify(batchedContext?.structuredContent ?? batchedContext?.content ?? {}),
+    ).not.toBe(true);
+    const contextIndex =
+      (batchedContext?.structuredContent as {
+        contextIndex?: { sections?: Array<{ id: string; requested: boolean }>; detailPointers?: unknown };
+        sections?: Record<string, unknown>;
+      }) ?? {};
+    expect(
+      contextIndex.contextIndex?.sections?.filter((section) => section.requested).map((section) => section.id),
+    ).toEqual(['git', 'activeRuns']);
+    expect(contextIndex.sections).toHaveProperty('git');
+    expect(contextIndex.sections).toHaveProperty('activeRuns');
+    expect(contextIndex.contextIndex).not.toHaveProperty('detailPointers');
 
     const joined = await callProcessTool(fx.ctx, 'process_wait', {
       repo_id: fx.repository.repoId,
@@ -1951,6 +2023,38 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
     expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 11;\n');
   });
 
+  test('repository.parallel_read executes independent lanes through one read-only capability call', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+    const jobsBefore = listExecutionJobs(fx.controllerHome, fx.repository.repoId).length;
+
+    const response = await callCoreCapabilityAdapter(fx.ctx, 'capability_execute', {
+      repo_id: fx.repository.repoId,
+      checkout_id: fx.repository.activeCheckoutId,
+      capability_id: 'repository.parallel_read',
+      action: 'lanes_execute',
+      arguments: {
+        read_lanes: [
+          { id: 'status', kind: 'git_status', input: {} },
+          { id: 'readme', kind: 'read_file', input: { path: 'README.md' } },
+          { id: 'search', kind: 'search', input: { query: 'gateway' } },
+        ],
+        max_concurrency: 3,
+        include_latency_breakdown: true,
+      },
+    });
+
+    expect(response?.isError).not.toBe(true);
+    const payload = response?.structuredContent as Record<string, unknown>;
+    expect(payload.ok).toBe(true);
+    const readLanes = Array.isArray(payload.readLanes) ? (payload.readLanes as Array<Record<string, unknown>>) : [];
+    expect(readLanes).toHaveLength(3);
+    expect(readLanes.every((lane) => lane.ok === true)).toBe(true);
+    expect(readLanes.map((lane) => lane.id)).toEqual(['status', 'readme', 'search']);
+    expect('receipt' in payload).toBe(false);
+    expect(listExecutionJobs(fx.controllerHome, fx.repository.repoId).length).toBe(jobsBefore);
+  });
+
   test('workbench read-only batch returns results without a durable receipt', async () => {
     const fx = fixture();
     roots.push(fx.root);
@@ -1979,3 +2083,251 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
 });
 
 describe('automatic execution identity isolation', () => {});
+
+describe('P0 & P1 MCP tool surface consolidation contracts', () => {
+  test('P0 batch_execute via repository_workbench enforces stop_on_error on failing step', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const batchRes = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
+      repo_id: fx.repository.repoId,
+      operation: 'batch_execute',
+      payload: {
+        stop_on_error: true,
+        steps: [
+          { kind: 'read_file', input: { path: 'README.md' } },
+          { kind: 'read_file', input: { path: 'nonexistent-file-for-stop-on-error.md' } },
+          { kind: 'git_status', input: {} },
+        ],
+      },
+    });
+    expect(batchRes).toBeTruthy();
+    const payload = batchRes?.structuredContent as Record<string, unknown>;
+    expect(payload.ok).toBe(false);
+    const steps = Array.isArray(payload.steps) ? (payload.steps as Array<Record<string, unknown>>) : [];
+    expect(steps.length).toBeGreaterThanOrEqual(2);
+    expect(steps[0]?.ok).toBe(true);
+    expect(steps[1]?.ok).toBe(false);
+  });
+
+  test('P0 lanes_execute and lanes_integrate enforce allowed_paths and sequential apply semantics', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const lanes = await executeLightweightLanes(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      {
+        repoId: fx.repository.repoId,
+        patchProposalValidations: [
+          {
+            readPaths: ['src/lib.ts'],
+            writePaths: ['src/lib.ts'],
+            proposedOperations: [
+              {
+                type: 'replace',
+                path: 'src/lib.ts',
+                replacements: [{ old_text: 'export const n = 1;', new_text: 'export const n = 42;' }],
+              },
+            ],
+          },
+        ],
+      },
+    );
+    expect(lanes.ok).toBe(true);
+    expect(lanes.patchProposals.length).toBe(1);
+
+    const denied = await integratePatchProposals(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      lanes.patchProposals,
+      { allowedPaths: ['README.md'], requestId: 'p0-denied-path-check' },
+    );
+    expect(denied.ok).toBe(false);
+    expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 1;\n');
+
+    const applied = await integratePatchProposals(
+      { controllerHome: fx.controllerHome, repository: fx.repository },
+      lanes.patchProposals,
+      { allowedPaths: ['src/lib.ts'], requestId: 'p0-applied-check' },
+    );
+    expect(applied.ok).toBe(true);
+    expect(readFileSync(join(fx.repoRoot, 'src/lib.ts'), 'utf8')).toBe('export const n = 42;\n');
+  });
+
+  test('P0 execution_route via repository_workbench returns deterministic routing decision and checkout metadata', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const fastRoute = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
+      repo_id: fx.repository.repoId,
+      operation: 'execution_route',
+      payload: {
+        operation: 'read_file',
+        mode: 'fast',
+        paths: ['README.md'],
+      },
+    });
+    expect(fastRoute?.isError).not.toBe(true);
+    const fastPayload = fastRoute?.structuredContent as Record<string, unknown>;
+    expect(fastPayload.repoId).toBe(fx.repository.repoId);
+    expect(fastPayload.checkoutId).toBe(fx.repository.activeCheckoutId);
+    expect(fastPayload.decision).toBeTruthy();
+
+    const durableRoute = await callRepositoryTool(fx.controllerHome, 'repository_workbench', {
+      repo_id: fx.repository.repoId,
+      operation: 'execution_route',
+      payload: {
+        operation: 'run_check',
+        mode: 'durable',
+        command: ['node', '-e', 'process.exit(0)'],
+      },
+    });
+    expect(durableRoute?.isError).not.toBe(true);
+    const durablePayload = durableRoute?.structuredContent as Record<string, unknown>;
+    expect(durablePayload.repoId).toBe(fx.repository.repoId);
+    expect(durablePayload.decision).toBeTruthy();
+  });
+
+  test('P1 repository_manage consolidates inspect, validate, refresh, update, disable, and remove with legacy compatibility', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const inspected = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'inspect',
+      detail_level: 'summary',
+    });
+    expect(inspected?.isError).not.toBe(true);
+    expect(JSON.stringify(inspected?.structuredContent ?? {})).toContain(fx.repository.repoId);
+
+    const validated = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'validate',
+      detail_level: 'summary',
+    });
+    expect(validated?.isError).not.toBe(true);
+    const valPayload = validated?.structuredContent as Record<string, unknown>;
+    expect(valPayload.detailLevel).toBe('summary');
+    expect(valPayload.validation).toBeTruthy();
+
+    const refreshed = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'refresh',
+      detail_level: 'summary',
+    });
+    expect(refreshed?.isError).not.toBe(true);
+
+    const updated = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'update',
+      display_name: 'gw-route-updated',
+      default_branch: 'main',
+    });
+    expect(updated?.isError).not.toBe(true);
+    const updatedRepo = getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true });
+    expect(updatedRepo.displayName).toBe('gw-route-updated');
+
+    const disabled = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'disable',
+    });
+    expect(disabled?.isError).not.toBe(true);
+    expect(getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true }).enabled).toBe(false);
+
+    const removed = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'remove',
+    });
+    expect(removed?.isError).not.toBe(true);
+    expect(getRepository(fx.repository.repoId, fx.controllerHome, { includeRemoved: true }).removedAt).toBeTruthy();
+
+    const afterRemoveInspect = await callRepositoryTool(fx.controllerHome, 'repository_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'inspect',
+      include_removed: false,
+    });
+    expect(afterRemoveInspect?.isError).toBe(true);
+
+    const afterRemoveIncluded = await callRepositoryTool(fx.controllerHome, 'repository_get', {
+      repo_id: fx.repository.repoId,
+      include_removed: true,
+      detail_level: 'summary',
+    });
+    expect(afterRemoveIncluded?.isError).not.toBe(true);
+  });
+
+  test('P2 repository_git_manage supports branch creation, switching, and deletion', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const created = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'create_branch',
+      branch: 'feat/p2-surface',
+      start_point: 'main',
+      switch_to: false,
+    });
+    expect(created?.isError).not.toBe(true);
+
+    const switched = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'feat/p2-surface',
+    });
+    expect(switched?.isError).not.toBe(true);
+    expect(git(fx.repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('feat/p2-surface');
+
+    const switchedBack = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'main',
+    });
+    expect(switchedBack?.isError).not.toBe(true);
+
+    const deleted = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'delete_branch',
+      branch: 'feat/p2-surface',
+    });
+    expect(deleted?.isError).not.toBe(true);
+  });
+  test('P2 repository_git_manage consolidates branch and worktree operations with legacy compatibility', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+
+    const created = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'create_branch',
+      branch: 'feat/p2-git-manage',
+      start_point: 'main',
+      switch_to: false,
+    });
+    expect(created?.isError).not.toBe(true);
+
+    const switched = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'feat/p2-git-manage',
+    });
+    expect(switched?.isError).not.toBe(true);
+
+    const switchedBack = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'switch_branch',
+      branch: 'main',
+    });
+    expect(switchedBack?.isError).not.toBe(true);
+
+    const deleted = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'delete_branch',
+      branch: 'feat/p2-git-manage',
+    });
+    expect(deleted?.isError).not.toBe(true);
+
+    const invalidOp = await callRepositoryTool(fx.controllerHome, 'repository_git_manage', {
+      repo_id: fx.repository.repoId,
+      operation: 'unknown_op',
+    });
+    expect(invalidOp?.isError).toBe(true);
+  });
+});

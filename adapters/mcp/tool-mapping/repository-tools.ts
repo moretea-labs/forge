@@ -112,61 +112,69 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
     true,
   ),
   definition(
-    'repository_validate',
-    'Validate repository identity and migrate legacy ownership.',
+    'repository_manage',
+    'Inspect, validate, refresh, update metadata, disable, or soft-remove a registered repository.',
     {
       repo_id: repoId,
+      operation: {
+        type: 'string',
+        enum: ['inspect', 'validate', 'refresh', 'update', 'disable', 'remove'],
+        description:
+          'Defaults to inspect. Reconciles checkout drift on inspect, validates/migrates on validate, refreshes metadata on refresh, updates mutable fields on update, disables execution on disable, or soft-removes on remove.',
+      },
+      include_removed: { type: 'boolean' },
       detail_level: {
         type: 'string',
         enum: ['summary', 'detail'],
-        description: 'Defaults to summary; detail returns full migration evidence.',
+        description: 'Defaults to summary; detail returns full checkout/migration evidence.',
       },
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_refresh',
-    'Refresh repository Git and checkout metadata.',
-    {
-      repo_id: repoId,
-      detail_level: {
-        type: 'string',
-        enum: ['summary', 'detail'],
-        description: 'Defaults to summary; detail returns full checkout and migration evidence.',
-      },
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_update',
-    'Update mutable repository metadata.',
-    {
-      repo_id: repoId,
       display_name: { type: 'string' },
       default_branch: { type: 'string' },
       enabled: { type: 'boolean' },
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_disable',
-    'Disable new execution while retaining audit history.',
-    {
-      repo_id: repoId,
-    },
-    ['repo_id'],
-  ),
-  definition(
-    'repository_remove',
-    'Soft-remove a repository while retaining audit history.',
-    {
-      repo_id: repoId,
+      checkout_id: {
+        type: 'string',
+        description:
+          'Exact checkout to persist as the single stable development target when checkout_policy is set. Mutually exclusive with canonical_targets.',
+      },
+      canonical_targets: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          properties: {
+            repo_id: repoId,
+            checkout_id: { type: 'string' },
+            branch: {
+              type: 'string',
+              description: 'Optional exact branch; defaults to the registered checkout branch.',
+            },
+          },
+          required: ['repo_id', 'checkout_id'],
+          additionalProperties: false,
+        },
+        description:
+          'Explicit allowed target set for one logical source on this Forge instance. Use instead of checkout_id when multiple physical lanes are intentionally canonical.',
+      },
+      checkout_policy: {
+        type: 'string',
+        enum: ['canonical', 'adaptive', 'isolated'],
+        description:
+          'Source-level checkout placement policy. Requires checkout_id or canonical_targets on update; never persists current/active as authority.',
+      },
+      development_branch: {
+        type: 'string',
+        description: 'Optional exact development branch persisted with the source policy.',
+      },
+      expected_policy_revision: {
+        type: 'number',
+        description: 'Optional SourcePolicy CAS revision.',
+      },
     },
     ['repo_id'],
   ),
   definition(
     'repository_workbench',
-    'Return Workbench state or invoke one bounded Thin Harness operation without adding top-level MCP tools. Prefer execute_command plus exact read_repository_file calls for model-directed source discovery; use batch_execute only when the model explicitly selects a coherent multi-step operation with known scope, not as a source-search router.',
+    'Return Workbench state or invoke one bounded Thin Harness operation without adding top-level MCP tools. Prefer direct execute_command/read_repository_file for one or two model-directed reads. When three or more independent read/search/status/diff operations are already known on the same checkout, prefer lanes_execute so one MCP round trip fans them out concurrently inside Forge. Use batch_execute only for a coherent multi-step operation with known scope; neither lanes nor batch is a broad source-search router.',
     {
       repo_id: repoId,
       checkout_id: {
@@ -179,111 +187,44 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
         type: 'string',
         enum: ['summary', 'batch_execute', 'lanes_execute', 'lanes_integrate', 'execution_route'],
         description:
-          'Defaults to summary. Use batch_execute for multi-step repository capability execution and lanes_execute for limited parallel reads. Workflow/mode selection belongs to the model/user, not Workbench.',
+          'Defaults to summary. Use batch_execute for coherent multi-step repository capability execution. Prefer lanes_execute for three or more already-known independent reads/searches/status/diff operations on one checkout so Forge can run them concurrently behind one MCP round trip. Workflow/mode selection belongs to the model/user, not Workbench.',
       },
       payload: {
         type: 'object',
         description:
-          'Operation-specific bounded arguments. Batch write operations should include request_id. For batch_execute: { steps:[{id?, kind, input}], stop_on_error?, allowed_paths?, timeout_ms?, request_id?, purpose? }.',
+          'Operation-specific bounded arguments. Batch write operations should include request_id. For batch_execute: { steps:[{id?, kind, input}], stop_on_error?, allowed_paths?, timeout_ms?, request_id?, purpose? }. For lanes_execute: { read_lanes:[{id?, kind: search|read_file|git_status|git_diff|run_short_command, input}], fail_fast?, max_concurrency?, include_latency_breakdown? }.',
         additionalProperties: true,
       },
     },
   ),
   definition(
-    'repository_git_create_branch',
-    'Create a safe local Git branch, optionally switching to it.',
+    'repository_git_manage',
+    'Manage local/remote Git branches and linked worktrees safely (create, switch, merge, delete branch, or preview/remove worktree).',
     {
       repo_id: repoId,
       checkout_id: {
         type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
+        description: 'Optional checkout identity; required for worktree removal.',
+      },
+      operation: {
+        type: 'string',
+        enum: ['create_branch', 'switch_branch', 'merge_branch', 'delete_branch', 'remove_worktree'],
       },
       branch: { type: 'string' },
       start_point: { type: 'string' },
-      switch_to: { type: 'boolean', description: 'Defaults to true. False creates the branch without switching.' },
+      switch_to: { type: 'boolean' },
+      no_ff: { type: 'boolean' },
+      force: { type: 'boolean' },
+      remote: { type: 'boolean' },
+      expected_remote_sha: { type: 'string' },
+      approval_request_id: { type: 'string' },
+      expected_head: { type: 'string' },
+      expected_identity: { type: 'string' },
+      preview_token: { type: 'string' },
+      confirm_cleanup: { type: 'boolean' },
     },
-    ['branch'],
+    ['operation'],
   ),
-  definition(
-    'repository_git_switch_branch',
-    'Switch to a safe local Git branch name.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
-      },
-      branch: { type: 'string' },
-    },
-    ['branch'],
-  ),
-  definition(
-    'repository_git_merge_branch',
-    'Merge a branch into the current branch using --ff-only by default.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
-      },
-      branch: { type: 'string' },
-      no_ff: { type: 'boolean', description: 'Use --no-ff instead of the default --ff-only.' },
-    },
-    ['branch'],
-  ),
-  definition(
-    'repository_git_delete_branch',
-    'Delete one safe Git branch. Defaults to local deletion; remote=true requires an exact expected_remote_sha CAS against origin and reconciles the remote ref after the push.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Optional checkout identity for repositories with multiple local clones.',
-      },
-      branch: { type: 'string' },
-      force: { type: 'boolean', description: 'Local deletion only. Remote deletion never accepts force.' },
-      remote: {
-        type: 'boolean',
-        description: 'When true, delete exactly origin/<branch> with expected_remote_sha CAS and remote readback.',
-      },
-      expected_remote_sha: {
-        type: 'string',
-        description: 'Required with remote=true: exact 40-hex current origin branch SHA.',
-      },
-      approval_request_id: {
-        type: 'string',
-        description: 'Resolved approvalRequestId returned by approval_resolve for this exact remote deletion.',
-      },
-    },
-    ['branch'],
-  ),
-
-  definition(
-    'repository_git_remove_worktree',
-    'Preview then safely remove one exactly registered clean, merged, unowned Git linked checkout; never deletes arbitrary paths, the canonical/active checkout, or branches.',
-    {
-      repo_id: repoId,
-      checkout_id: {
-        type: 'string',
-        description: 'Required exact registered target checkout identity; never a filesystem path.',
-      },
-      expected_head: { type: 'string', description: 'Exact HEAD from the current preview, required for confirmation.' },
-      expected_identity: {
-        type: 'string',
-        description: 'Physical device/inode witness from preview, required for confirmation.',
-      },
-      preview_token: {
-        type: 'string',
-        description: 'Exact approval token returned from a clean preview; bound to the Git snapshot.',
-      },
-      confirm_cleanup: {
-        type: 'boolean',
-        description: 'False/omitted previews. True requires expected_head and preview_token.',
-      },
-    },
-    ['repo_id', 'checkout_id'],
-  ),
-
   definition(
     'repository_git_commit',
     'Stage optional explicit paths and commit through a structured Git action.',
@@ -340,6 +281,11 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
         description: 'Host shell only; mutually exclusive with command and requires scope=host.',
       },
       request_id: { type: 'string', description: 'Stable invocation id for reconnect without duplicate effects.' },
+      isolate: {
+        type: 'boolean',
+        description:
+          'Request a Forge-managed isolated checkout under adaptive source policy. Isolated policy implies this for source writes; canonical policy rejects it.',
+      },
       cwd: { type: 'string', description: 'Optional root-relative working directory.' },
       mutation_paths: {
         type: 'array',

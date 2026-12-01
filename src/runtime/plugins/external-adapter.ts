@@ -1,11 +1,36 @@
 import { AssistantPluginError } from './errors';
-import { externalPluginRegistrationSetIdentity, listExternalPluginRegistrations, type ExternalPluginRegistration } from './external-registration';
-import { callExternalUnixSocket, probeExternalUnixSocketSync, type ExternalUnixSocketCallOptions } from './external-unix-socket';
-import { executeManagedPluginProcess, executeManagedPluginProcessSync, type ManagedPluginProcessSpec } from './managed-process-adapter';
-import { activateAndVerifyFrontmostApplication, restartVerifiedUserLaunchAgent, startVerifiedUserLaunchAgent, stopVerifiedUserLaunchAgent } from './local-system-adapter';
+import {
+  externalPluginRegistrationSetIdentity,
+  listExternalPluginRegistrations,
+  type ExternalPluginRegistration,
+} from './external-registration';
+import {
+  callExternalUnixSocket,
+  probeExternalUnixSocketSync,
+  type ExternalUnixSocketCallOptions,
+} from './external-unix-socket';
+import {
+  executeManagedPluginProcess,
+  executeManagedPluginProcessSync,
+  type ManagedPluginProcessSpec,
+} from './managed-process-adapter';
+import {
+  activateAndVerifyFrontmostApplication,
+  restartVerifiedUserLaunchAgent,
+  startVerifiedUserLaunchAgent,
+  stopVerifiedUserLaunchAgent,
+} from './local-system-adapter';
 import { resolveExternalProviderPolicy } from './external-provider-policy';
 import type { ExternalProviderPolicyContext } from './external-provider-policy-context';
-import type { AssistantPluginActionDescriptor, AssistantPluginAdapter, AssistantPluginAuthorizationContext, AssistantPluginCapability, AssistantPluginHealth, AssistantPluginManifest, AssistantPluginPermissionScope } from './types';
+import type {
+  AssistantPluginActionDescriptor,
+  AssistantPluginAdapter,
+  AssistantPluginAuthorizationContext,
+  AssistantPluginCapability,
+  AssistantPluginHealth,
+  AssistantPluginManifest,
+  AssistantPluginPermissionScope,
+} from './types';
 
 interface ProviderManifest {
   id: string;
@@ -45,7 +70,10 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 }
 
-function parseProviderManifest(value: Record<string, unknown>, registration: ExternalPluginRegistration): ProviderManifest {
+function parseProviderManifest(
+  value: Record<string, unknown>,
+  registration: ExternalPluginRegistration,
+): ProviderManifest {
   const manifest: ProviderManifest = {
     id: typeof value.id === 'string' ? value.id : '',
     name: typeof value.name === 'string' ? value.name : '',
@@ -57,17 +85,41 @@ function parseProviderManifest(value: Record<string, unknown>, registration: Ext
     capabilities: stringArray(value.capabilities),
     actions: stringArray(value.actions),
   };
-  if (manifest.id !== registration.providerPluginId) throw providerError('EXTERNAL_PLUGIN_IDENTITY_MISMATCH', `Expected provider plugin ${registration.providerPluginId}, received ${manifest.id || 'unknown'}.`);
-  if (manifest.version !== registration.pluginVersion) throw providerError('EXTERNAL_PLUGIN_VERSION_MISMATCH', `Expected provider version ${registration.pluginVersion}, received ${manifest.version || 'unknown'}.`);
-  if (manifest.protocolVersion !== registration.protocolVersion) throw providerError('EXTERNAL_PLUGIN_PROTOCOL_MISMATCH', `Expected provider protocol ${registration.protocolVersion}, received ${manifest.protocolVersion || 'unknown'}.`);
-  if (manifest.scope !== registration.scope) throw providerError('EXTERNAL_PLUGIN_SCOPE_MISMATCH', `Expected provider scope ${registration.scope}, received ${manifest.scope || 'unknown'}.`);
-  if (manifest.provider !== registration.provider) throw providerError('EXTERNAL_PLUGIN_PROVIDER_MISMATCH', `Expected provider ${registration.provider}, received ${manifest.provider || 'unknown'}.`);
+  if (manifest.id !== registration.providerPluginId)
+    throw providerError(
+      'EXTERNAL_PLUGIN_IDENTITY_MISMATCH',
+      `Expected provider plugin ${registration.providerPluginId}, received ${manifest.id || 'unknown'}.`,
+    );
+  if (manifest.version !== registration.pluginVersion)
+    throw providerError(
+      'EXTERNAL_PLUGIN_VERSION_MISMATCH',
+      `Expected provider version ${registration.pluginVersion}, received ${manifest.version || 'unknown'}.`,
+    );
+  if (manifest.protocolVersion !== registration.protocolVersion)
+    throw providerError(
+      'EXTERNAL_PLUGIN_PROTOCOL_MISMATCH',
+      `Expected provider protocol ${registration.protocolVersion}, received ${manifest.protocolVersion || 'unknown'}.`,
+    );
+  if (manifest.scope !== registration.scope)
+    throw providerError(
+      'EXTERNAL_PLUGIN_SCOPE_MISMATCH',
+      `Expected provider scope ${registration.scope}, received ${manifest.scope || 'unknown'}.`,
+    );
+  if (manifest.provider !== registration.provider)
+    throw providerError(
+      'EXTERNAL_PLUGIN_PROVIDER_MISMATCH',
+      `Expected provider ${registration.provider}, received ${manifest.provider || 'unknown'}.`,
+    );
   const providerPolicy = resolveExternalProviderPolicy(registration);
   const missingActions = registration.actions
     .map((action) => action.actionId)
     .filter((actionId) => !(providerPolicy?.allowsMissingProviderAction?.(actionId) ?? false))
     .filter((actionId) => !manifest.actions.includes(actionId));
-  if (missingActions.length > 0) throw providerError('EXTERNAL_PLUGIN_ACTION_MISMATCH', `Provider is missing registered actions: ${missingActions.join(', ')}.`);
+  if (missingActions.length > 0)
+    throw providerError(
+      'EXTERNAL_PLUGIN_ACTION_MISMATCH',
+      `Provider is missing registered actions: ${missingActions.join(', ')}.`,
+    );
   return manifest;
 }
 
@@ -75,9 +127,11 @@ function healthFromProvider(value: Record<string, unknown>, checkedAt: string): 
   const health = value as ProviderHealth;
   const providerState = typeof health.state === 'string' ? health.state : 'degraded';
   const state = providerState === 'ready' ? 'ready' : providerState === 'error' ? 'error' : 'degraded';
-  const details = Object.fromEntries(Object.entries(value)
-    .filter(([key]) => !['warnings'].includes(key))
-    .slice(0, 30));
+  const details = Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !['warnings'].includes(key))
+      .slice(0, 30),
+  );
   return {
     state,
     checkedAt,
@@ -111,19 +165,79 @@ function lifecyclePolicy(registration: ExternalPluginRegistration): {
   if (!registration.lifecycle) return { permissions: [], capabilities: [], actions: [] };
   const scope = 'external-provider.lifecycle';
   const actions: AssistantPluginActionDescriptor[] = [
-    { actionId: 'provider_start', title: 'Start external provider', description: 'Start the registration-bound verified macOS user LaunchAgent for this external provider.', readOnly: false, risk: 'workspace_write', confirmation: 'authorization', defaultTimeoutMs: 30_000, cancellable: true, idempotent: true, scopes: [scope], resourceClaims: [{ resource: 'repo-state', mode: 'write' }], argumentsSchema: { type: 'object', properties: {}, additionalProperties: false } },
-    { actionId: 'provider_stop', title: 'Stop external provider', description: 'Stop the registration-bound verified macOS user LaunchAgent for this external provider.', readOnly: false, risk: 'workspace_write', confirmation: 'authorization', defaultTimeoutMs: 30_000, cancellable: true, idempotent: true, scopes: [scope], resourceClaims: [{ resource: 'repo-state', mode: 'write' }], argumentsSchema: { type: 'object', properties: {}, additionalProperties: false } },
-    { actionId: 'provider_restart', title: 'Restart external provider', description: 'Restart the registration-bound verified macOS user LaunchAgent for this external provider.', readOnly: false, risk: 'workspace_write', confirmation: 'authorization', defaultTimeoutMs: 30_000, cancellable: true, idempotent: false, scopes: [scope], resourceClaims: [{ resource: 'repo-state', mode: 'write' }], argumentsSchema: { type: 'object', properties: {}, additionalProperties: false } },
+    {
+      actionId: 'provider_start',
+      title: 'Start external provider',
+      description: 'Start the registration-bound verified macOS user LaunchAgent for this external provider.',
+      readOnly: false,
+      risk: 'workspace_write',
+      confirmation: 'authorization',
+      defaultTimeoutMs: 30_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: [scope],
+      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      actionId: 'provider_stop',
+      title: 'Stop external provider',
+      description: 'Stop the registration-bound verified macOS user LaunchAgent for this external provider.',
+      readOnly: false,
+      risk: 'workspace_write',
+      confirmation: 'authorization',
+      defaultTimeoutMs: 30_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: [scope],
+      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      actionId: 'provider_restart',
+      title: 'Restart external provider',
+      description: 'Restart the registration-bound verified macOS user LaunchAgent for this external provider.',
+      readOnly: false,
+      risk: 'workspace_write',
+      confirmation: 'authorization',
+      defaultTimeoutMs: 30_000,
+      cancellable: true,
+      idempotent: false,
+      scopes: [scope],
+      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
   ];
   return {
-    permissions: [{ scope, mode: 'write', description: 'Control only the verified user LaunchAgent bound to this external provider registration.', granted: true, required: false }],
-    capabilities: [{ capabilityId: 'external-provider-lifecycle', title: 'External provider lifecycle', description: 'Start, stop, or restart only the verified macOS user LaunchAgent identity stored in this registration.', scopes: [scope], actions: actions.map((action) => action.actionId) }],
+    permissions: [
+      {
+        scope,
+        mode: 'write',
+        description: 'Control only the verified user LaunchAgent bound to this external provider registration.',
+        granted: true,
+        required: false,
+      },
+    ],
+    capabilities: [
+      {
+        capabilityId: 'external-provider-lifecycle',
+        title: 'External provider lifecycle',
+        description:
+          'Start, stop, or restart only the verified macOS user LaunchAgent identity stored in this registration.',
+        scopes: [scope],
+        actions: actions.map((action) => action.actionId),
+      },
+    ],
     actions,
   };
 }
 
-function socketCallOptions(registration: ExternalPluginRegistration, input: Omit<ExternalUnixSocketCallOptions, 'socketPath' | 'maxRequestBytes' | 'maxResponseBytes'>): ExternalUnixSocketCallOptions {
-  if (registration.transport.kind !== 'unix_socket_jsonl') throw providerError('EXTERNAL_PLUGIN_TRANSPORT_MISMATCH', 'Expected Unix socket transport.', false);
+function socketCallOptions(
+  registration: ExternalPluginRegistration,
+  input: Omit<ExternalUnixSocketCallOptions, 'socketPath' | 'maxRequestBytes' | 'maxResponseBytes'>,
+): ExternalUnixSocketCallOptions {
+  if (registration.transport.kind !== 'unix_socket_jsonl')
+    throw providerError('EXTERNAL_PLUGIN_TRANSPORT_MISMATCH', 'Expected Unix socket transport.', false);
   return {
     ...input,
     socketPath: registration.transport.socketPath,
@@ -133,7 +247,8 @@ function socketCallOptions(registration: ExternalPluginRegistration, input: Omit
 }
 
 function managedSpec(registration: ExternalPluginRegistration): ManagedPluginProcessSpec {
-  if (registration.transport.kind !== 'managed_cli_json') throw providerError('EXTERNAL_PLUGIN_TRANSPORT_MISMATCH', 'Expected managed CLI transport.', false);
+  if (registration.transport.kind !== 'managed_cli_json')
+    throw providerError('EXTERNAL_PLUGIN_TRANSPORT_MISMATCH', 'Expected managed CLI transport.', false);
   return {
     pluginId: registration.providerPluginId,
     runtimeExecutable: registration.transport.runtimeExecutable,
@@ -154,8 +269,10 @@ function providerActionTimeoutMs(
 ): number | undefined {
   if (explicitTimeoutMs !== undefined) return explicitTimeoutMs;
   if (actionId === 'manifest' || actionId === 'health') return registration.transport.healthTimeoutMs;
-  return registration.actions.find((action) => action.actionId === actionId)?.defaultTimeoutMs
-    ?? registration.transport.actionTimeoutMs;
+  return (
+    registration.actions.find((action) => action.actionId === actionId)?.defaultTimeoutMs ??
+    registration.transport.actionTimeoutMs
+  );
 }
 
 function probeProvider(
@@ -165,11 +282,13 @@ function probeProvider(
   dependencies: ExternalPluginAdapterDependencies,
 ): Record<string, unknown> {
   if (registration.transport.kind === 'unix_socket_jsonl') {
-    return (dependencies.probe ?? probeExternalUnixSocketSync)(socketCallOptions(registration, {
-      requestId,
-      method,
-      timeoutMs: registration.transport.healthTimeoutMs,
-    }));
+    return (dependencies.probe ?? probeExternalUnixSocketSync)(
+      socketCallOptions(registration, {
+        requestId,
+        method,
+        timeoutMs: registration.transport.healthTimeoutMs,
+      }),
+    );
   }
   return (dependencies.managedProbe ?? executeManagedPluginProcessSync)(managedSpec(registration), {
     requestId,
@@ -190,13 +309,15 @@ async function callProvider(
 ): Promise<Record<string, unknown>> {
   if (registration.transport.kind === 'unix_socket_jsonl') {
     const isProviderMethod = actionId === 'manifest' || actionId === 'health';
-    return await (dependencies.call ?? callExternalUnixSocket)(socketCallOptions(registration, {
-      requestId,
-      method: isProviderMethod ? actionId : 'execute',
-      params: isProviderMethod ? undefined : { action: actionId, arguments: args },
-      timeoutMs: providerActionTimeoutMs(registration, actionId, timeoutMs),
-      signal,
-    }));
+    return await (dependencies.call ?? callExternalUnixSocket)(
+      socketCallOptions(registration, {
+        requestId,
+        method: isProviderMethod ? actionId : 'execute',
+        params: isProviderMethod ? undefined : { action: actionId, arguments: args },
+        timeoutMs: providerActionTimeoutMs(registration, actionId, timeoutMs),
+        signal,
+      }),
+    );
   }
   const descriptor = registration.actions.find((action) => action.actionId === actionId);
   return await (dependencies.managedCall ?? executeManagedPluginProcess)(managedSpec(registration), {
@@ -209,7 +330,9 @@ async function callProvider(
   });
 }
 
-function externalProviderAuthorizationContext(registration: ExternalPluginRegistration): AssistantPluginAuthorizationContext {
+function externalProviderAuthorizationContext(
+  registration: ExternalPluginRegistration,
+): AssistantPluginAuthorizationContext {
   return {
     target: {
       kind: 'external-provider',
@@ -242,15 +365,8 @@ function externalProviderPolicyContext(
   dependencies: ExternalPluginAdapterDependencies,
 ): ExternalProviderPolicyContext {
   return {
-    callProvider: (requestId, actionId, args, timeoutMs, signal) => callProvider(
-      registration,
-      requestId,
-      actionId,
-      args,
-      timeoutMs,
-      signal,
-      dependencies,
-    ),
+    callProvider: (requestId, actionId, args, timeoutMs, signal) =>
+      callProvider(registration, requestId, actionId, args, timeoutMs, signal, dependencies),
     verifyProviderIdentity: async (requestId, signal) => {
       const providerManifest = await callProvider(
         registration,
@@ -263,7 +379,8 @@ function externalProviderPolicyContext(
       );
       parseProviderManifest(providerManifest, registration);
     },
-    activateAndVerifyFrontmostApplication: dependencies.activateAndVerifyFrontmostApplication ?? activateAndVerifyFrontmostApplication,
+    activateAndVerifyFrontmostApplication:
+      dependencies.activateAndVerifyFrontmostApplication ?? activateAndVerifyFrontmostApplication,
   };
 }
 
@@ -280,8 +397,9 @@ function externalPluginAdapterSnapshot(controllerHome: string): ExternalPluginAd
   const cached = externalPluginAdapterSnapshots.get(controllerHome);
   if (cached?.registrationSetIdentity === registrationSetIdentity) return cached;
 
-  const adapters = listExternalPluginRegistrations(controllerHome)
-    .map((registration) => createExternalPluginAdapter(registration));
+  const adapters = listExternalPluginRegistrations(controllerHome).map((registration) =>
+    createExternalPluginAdapter(registration),
+  );
   const snapshot: ExternalPluginAdapterSnapshot = {
     registrationSetIdentity,
     adapters,
@@ -314,6 +432,43 @@ export function createExternalPluginAdapter(
     scope: registration.scope,
     exposure: registration.exposure === 'provider' ? 'internal' : 'product',
     resolveAuthorizationContext: (input) => resolveExternalAuthorizationContext(registration, input, dependencies),
+    buildDiscoveryManifest(previousRevision = 0, previousUpdatedAt?: string): AssistantPluginManifest {
+      const checkedAt = now().toISOString();
+      const enabled = registration.enabled;
+      return {
+        schemaVersion: 1,
+        manifestVersion: 1,
+        revision: Math.max(previousRevision, 1),
+        pluginId: registration.pluginId,
+        provider: registration.provider,
+        displayName: registration.displayName,
+        pluginVersion: registration.pluginVersion,
+        authority: {
+          strategy: 'derived',
+          duplicateStateAllowed: false,
+          sourceOfTruth: [`controllerHome:system/plugins/external/registrations/${registration.pluginId}.json`],
+        },
+        enabled,
+        lifecycle: {
+          state: enabled ? 'degraded' : 'disabled',
+          reason: enabled
+            ? 'Discovery-only external provider manifest; live provider identity and health are verified before execution.'
+            : 'External provider registration is disabled.',
+        },
+        health: {
+          state: enabled ? 'degraded' : 'disabled',
+          checkedAt,
+          ready: false,
+          probed: false,
+          errors: [],
+          warnings: enabled ? ['Live provider readiness is deferred until exact use.'] : [],
+        },
+        permissions: structuredClone([...registration.permissions, ...lifecycle.permissions]),
+        capabilities: structuredClone([...registration.capabilities, ...lifecycle.capabilities]),
+        actions: structuredClone([...registration.actions, ...lifecycle.actions]),
+        updatedAt: previousUpdatedAt ?? checkedAt,
+      };
+    },
     buildManifest(previousRevision = 0, previousUpdatedAt?: string): AssistantPluginManifest {
       const checkedAt = now().toISOString();
       if (!registration.enabled) {
@@ -325,7 +480,11 @@ export function createExternalPluginAdapter(
           provider: registration.provider,
           displayName: registration.displayName,
           pluginVersion: registration.pluginVersion,
-          authority: { strategy: 'derived', duplicateStateAllowed: false, sourceOfTruth: [`controllerHome:system/plugins/external/registrations/${registration.pluginId}.json`] },
+          authority: {
+            strategy: 'derived',
+            duplicateStateAllowed: false,
+            sourceOfTruth: [`controllerHome:system/plugins/external/registrations/${registration.pluginId}.json`],
+          },
           enabled: false,
           lifecycle: { state: 'disabled', reason: 'External provider registration is disabled.' },
           health: { state: 'disabled', checkedAt, ready: false, probed: false, errors: [], warnings: [] },
@@ -339,18 +498,24 @@ export function createExternalPluginAdapter(
       let providerManifest: ProviderManifest | undefined;
       let health: AssistantPluginHealth;
       try {
-        providerManifest = parseProviderManifest(probeProvider(
+        providerManifest = parseProviderManifest(
+          probeProvider(
+            registration,
+            `forge-manifest-${registration.pluginId}-${registration.revision}`,
+            'manifest',
+            dependencies,
+          ),
           registration,
-          `forge-manifest-${registration.pluginId}-${registration.revision}`,
-          'manifest',
-          dependencies,
-        ), registration);
-        health = healthFromProvider(probeProvider(
-          registration,
-          `forge-health-${registration.pluginId}-${registration.revision}`,
-          'health',
-          dependencies,
-        ), checkedAt);
+        );
+        health = healthFromProvider(
+          probeProvider(
+            registration,
+            `forge-health-${registration.pluginId}-${registration.revision}`,
+            'health',
+            dependencies,
+          ),
+          checkedAt,
+        );
       } catch (error) {
         health = failedHealth(error, checkedAt);
       }
@@ -388,10 +553,15 @@ export function createExternalPluginAdapter(
       };
     },
     async executeAction(input) {
-      if (!registration.enabled) throw providerError('EXTERNAL_PLUGIN_DISABLED', `External provider ${registration.pluginId} is disabled.`);
+      if (!registration.enabled)
+        throw providerError('EXTERNAL_PLUGIN_DISABLED', `External provider ${registration.pluginId} is disabled.`);
       if (EXTERNAL_PROVIDER_LIFECYCLE_ACTIONS.has(input.actionId)) {
         const bound = registration.lifecycle;
-        if (!bound) throw providerError('EXTERNAL_PLUGIN_LIFECYCLE_NOT_CONFIGURED', `External provider ${registration.pluginId} has no verified lifecycle binding.`);
+        if (!bound)
+          throw providerError(
+            'EXTERNAL_PLUGIN_LIFECYCLE_NOT_CONFIGURED',
+            `External provider ${registration.pluginId} has no verified lifecycle binding.`,
+          );
         if (input.actionId === 'provider_start') return startProvider(bound.label, bound.expectedProgramContains);
         if (input.actionId === 'provider_stop') return stopProvider(bound.label, bound.expectedProgramContains);
         return restartProvider(bound.label, bound.expectedProgramContains);

@@ -11,6 +11,14 @@ import {
 import { listRepositories } from '../repositories/registry';
 import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'fs';
 import type { ExecutionJob, ResourceClaimSpec } from '../execution/jobs/types';
+import {
+  claimControllerSystem,
+  claimGitRefsWithMode,
+  claimHostService,
+  claimProviderState,
+  claimRepositoryState,
+  providerStateResourceKey,
+} from '../execution/process-runtime/resource-claims';
 import { appendRuntimeEvent } from '../evidence/event-ledger';
 import { redactSensitiveText, redactSensitiveValue } from '../evidence/sensitive-output';
 import { readJsonFile, sanitizeFileComponent, writeJsonAtomic } from '../shared/json-files';
@@ -100,6 +108,7 @@ interface PluginManifestCacheEntry<T> {
 }
 
 const pluginManifestListCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>();
+const pluginManifestDiscoveryListCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>();
 const pluginManifestItemCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest>>();
 
 function now(): string {
@@ -356,6 +365,29 @@ function listControllerPluginIds(controllerHome: string): string[] {
     .sort();
 }
 
+export function listControllerPluginDiscoveryManifests(controllerHome: string): AssistantPluginManifest[] {
+  const cacheKey = discoveryListCacheKey(controllerHome, CONTROLLER_PLUGIN_CACHE_SCOPE);
+  const cached = readPluginManifestCache(pluginManifestDiscoveryListCache, cacheKey);
+  if (cached) return cached;
+  const root = controllerSystemRoot(controllerHome);
+  const manifests = listControllerPluginIds(controllerHome)
+    .map((pluginId) => {
+      const adapter = resolvePluginAdapter(controllerHome, pluginId);
+      if (!adapter || !adapterMatchesController(adapter)) return undefined;
+      const previous = readControllerStoredPluginManifest(controllerHome, pluginId);
+      const builder = adapter.buildDiscoveryManifest ?? adapter.buildManifest;
+      return builder(previous?.revision ?? 0, previous?.updatedAt, root, {
+        controllerHome,
+        repoId: CONTROLLER_PLUGIN_GRANT_SCOPE,
+        repoRoot: root,
+        controllerScoped: true,
+      });
+    })
+    .filter((manifest): manifest is AssistantPluginManifest => Boolean(manifest))
+    .sort((left, right) => left.pluginId.localeCompare(right.pluginId));
+  return writePluginManifestCache(pluginManifestDiscoveryListCache, cacheKey, manifests);
+}
+
 export function listControllerPluginManifests(
   controllerHome: string,
   options: ListAssistantPluginManifestsOptions = {},
@@ -495,6 +527,10 @@ function itemCacheKey(controllerHome: string, repoId: string, pluginId: string, 
   return `${controllerHome}::${repoId}::item::${pluginId}::${preferStored ? 'stored' : 'live'}`;
 }
 
+function discoveryListCacheKey(controllerHome: string, repoId: string): string {
+  return `${controllerHome}::${repoId}::discovery`;
+}
+
 function readPluginManifestCache<T>(
   cache: Map<string, PluginManifestCacheEntry<T>>,
   key: string,
@@ -548,6 +584,9 @@ function invalidateAssistantPluginManifestCache(controllerHome: string, repoId: 
   for (const key of pluginManifestListCache.keys()) {
     if (key.startsWith(prefix)) pluginManifestListCache.delete(key);
   }
+  for (const key of pluginManifestDiscoveryListCache.keys()) {
+    if (key.startsWith(prefix)) pluginManifestDiscoveryListCache.delete(key);
+  }
   if (pluginId) {
     pluginManifestItemCache.delete(itemCacheKey(controllerHome, repoId, pluginId, false));
     pluginManifestItemCache.delete(itemCacheKey(controllerHome, repoId, pluginId, true));
@@ -560,6 +599,7 @@ function invalidateAssistantPluginManifestCache(controllerHome: string, repoId: 
 
 export function clearAssistantPluginManifestCacheForTest(): void {
   pluginManifestListCache.clear();
+  pluginManifestDiscoveryListCache.clear();
   pluginManifestItemCache.clear();
 }
 
@@ -697,7 +737,7 @@ export function browserRemoteResourceKey(
   // Browser and Computer browser actions share one native BrowserSession
   // authority. Scope their remote claims identically so distinct sessions do
   // not contend globally, while the same session/tab remains mutually fenced.
-  if (pluginId !== 'browser' && pluginId !== 'computer') return `provider-state:${pluginId}`;
+  if (pluginId !== 'browser' && pluginId !== 'computer') return providerStateResourceKey(pluginId);
   const text = (value: unknown): string | undefined =>
     typeof value === 'string' && value.trim() ? value.trim() : undefined;
   const browserProduct = text(args?.native_browser_product);
@@ -714,7 +754,7 @@ export function browserRemoteResourceKey(
         : requestId
           ? `request:${requestId}`
           : undefined;
-  if (!identity) return 'provider-state:browser';
+  if (!identity) return providerStateResourceKey('browser');
   const digest = createHash('sha256').update(identity).digest('hex').slice(0, 24);
   return `provider-resource:browser:${digest}`;
 }
@@ -728,25 +768,25 @@ function claimsForPluginActionScope(
 ): ResourceClaimSpec[] {
   const pluginId = trustedPluginId.trim().replace(/[^a-zA-Z0-9._-]+/g, '-');
   if (!pluginId) throw new Error('PLUGIN_ID_REQUIRED_FOR_RESOURCE_CLAIMS');
-  const providerStateResourceKey =
-    pluginId === 'computer' || pluginId === 'desktop_operator'
-      ? 'provider-state:desktop_operator'
-      : `provider-state:${pluginId}`;
-  const claims = action.resourceClaims.map((claim) => ({
-    resourceKey:
-      claim.resource === 'provider-state'
-        ? providerStateResourceKey
-        : claim.resource === 'remote'
-          ? browserRemoteResourceKey(pluginId, args, requestId)
-          : scope.kind === 'controller'
-            ? `controller-system:${claim.resource}`
-            : claim.resource === 'git-refs'
-              ? `git-refs:${scope.scopeKey}`
-              : `repo-state:${scope.scopeKey}`,
-    mode: claim.mode,
-  }));
+  const providerStateIdentity =
+    pluginId === 'computer' || pluginId === 'desktop_operator' ? 'desktop_operator' : pluginId;
+  const claims = action.resourceClaims.map((claim) => {
+    if (claim.resource === 'git-refs' && scope.kind !== 'controller') {
+      return claimGitRefsWithMode(scope.scopeKey, claim.mode);
+    }
+    if (claim.resource === 'provider-state') {
+      return claimProviderState(providerStateIdentity, claim.mode);
+    }
+    return {
+      ...(claim.resource === 'remote'
+        ? { resourceKey: browserRemoteResourceKey(pluginId, args, requestId), mode: claim.mode }
+        : scope.kind === 'controller'
+          ? claimControllerSystem(claim.resource, claim.mode)
+          : claimRepositoryState(scope.scopeKey, claim.mode)),
+    };
+  });
   if (pluginId === 'ios' && ['build', 'xcode_test', 'smoke_review', 'agent_device_prepare'].includes(action.actionId)) {
-    claims.push({ resourceKey: 'host-service:ios-build', mode: 'write' });
+    claims.push(claimHostService('ios-build'));
   }
   // The Process Runtime and iOS plugin must arbitrate the same physical
   // Simulator rather than independent provider-local / repository locks.
@@ -1219,6 +1259,31 @@ function listAssistantPluginIds(controllerHome: string, repository: RepositoryRe
     .filter((adapter) => adapterMatchesRepository(adapter, repository))
     .map((adapter) => adapter.pluginId)
     .sort((left, right) => left.localeCompare(right));
+}
+
+export function listAssistantPluginDiscoveryManifests(
+  controllerHome: string,
+  repository: RepositoryRecord,
+): AssistantPluginManifest[] {
+  const cacheKey = discoveryListCacheKey(controllerHome, repository.repoId);
+  const cached = readPluginManifestCache(pluginManifestDiscoveryListCache, cacheKey);
+  if (cached) return cached;
+  const manifests = listAssistantPluginIds(controllerHome, repository)
+    .map((pluginId) => {
+      const adapter = resolvePluginAdapter(controllerHome, pluginId);
+      if (!adapter || !adapterMatchesRepository(adapter, repository)) return undefined;
+      const previous = readStoredManifest(controllerHome, repository.repoId, pluginId);
+      const builder = adapter.buildDiscoveryManifest ?? adapter.buildManifest;
+      return builder(previous?.revision ?? 0, previous?.updatedAt, repository.canonicalRoot, {
+        controllerHome,
+        repoId: repository.repoId,
+        repoRoot: repository.canonicalRoot,
+        controllerScoped: false,
+      });
+    })
+    .filter((manifest): manifest is AssistantPluginManifest => Boolean(manifest))
+    .sort((left, right) => left.pluginId.localeCompare(right.pluginId));
+  return writePluginManifestCache(pluginManifestDiscoveryListCache, cacheKey, manifests);
 }
 
 export function listAssistantPluginManifests(
@@ -2396,6 +2461,7 @@ async function submitPluginAction(
         timeoutMs: request.timeoutMs,
         signal: request.signal,
         authorizationGrantRefs: request.authorizationGrantRefs,
+        authorizedTarget: activeAuthorizationGrant?.target ?? authorizationContext?.target,
         executionPorts,
         deadlineAtMs:
           typeof request.timeoutMs === 'number' ? Date.now() + Math.max(1, Math.trunc(request.timeoutMs)) : undefined,

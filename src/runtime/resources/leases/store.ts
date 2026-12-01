@@ -29,6 +29,10 @@ import type {
   ExecutionLeaseOwnerIdentity,
 } from './types';
 
+const SYNC_LEASE_INDEX_WAIT_MS = 2_000;
+const SYNC_LEASE_INDEX_RETRY_MS = 10;
+const SYNC_LEASE_INDEX_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+
 function leaseRoot(controllerHome: string, _repoId: string): string {
   // Concrete resource leases coordinate across the whole ForgeInstance. repoId
   // is provenance/filter metadata, never the storage partition.
@@ -302,10 +306,24 @@ export function withRepositoryMutationExclusion<T>(
       ...(claim.checkoutId || checkoutFromKey ? { checkoutId: claim.checkoutId ?? checkoutFromKey } : {}),
     };
   });
-  const acquired = acquireExecutionLeases(controllerHome, repoId, leaseOwner, scopedClaims, {
-    ...effects,
-    ttlMs: ttlMs ?? 60_000,
-  });
+  const deadline = Date.now() + SYNC_LEASE_INDEX_WAIT_MS;
+  let acquired: LeaseAcquisitionResult;
+  for (;;) {
+    acquired = acquireExecutionLeases(controllerHome, repoId, leaseOwner, scopedClaims, {
+      ...effects,
+      ttlMs: ttlMs ?? 60_000,
+    });
+    if (
+      acquired.acquired ||
+      acquired.blockers.length === 0 ||
+      acquired.blockers.some((blocker) => blocker.resourceKey !== 'controller-lock')
+    ) {
+      break;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    Atomics.wait(SYNC_LEASE_INDEX_WAIT_BUFFER, 0, 0, Math.min(SYNC_LEASE_INDEX_RETRY_MS, Math.max(1, remaining)));
+  }
   if (!acquired.acquired) {
     const blocker = acquired.blockers[0];
     throw new Error(

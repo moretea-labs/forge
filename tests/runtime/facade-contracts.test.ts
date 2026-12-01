@@ -23,6 +23,21 @@ import {
   isRhProjectAcceptedOperation,
 } from '../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import { runtimeToolDefinitions } from '../../adapters/mcp/runtime-gateway/runtime-tool-definitions';
+import {
+  PROJECT_SEMANTICS_CAPABILITY_ID,
+  PROJECT_SEMANTICS_PLAN_ALIAS,
+  PROJECT_SEMANTICS_SELF_HEALING_ALIAS,
+  projectSemanticsCapabilityExecutionSchema,
+  projectSemanticsInvocationArgs,
+} from '../../adapters/mcp/runtime-gateway/project-capability';
+import { PREFERRED_CONTROLLER_TOOL_NAMES, PREFERRED_FACADE_TOOL_NAMES } from '../../adapters/mcp/toolset-names';
+import { processToolDefinitions } from '../../adapters/mcp/runtime-gateway/process-tools';
+import { executionToolDefinitions } from '../../adapters/mcp/runtime-gateway/execution-tools';
+import { injectDurableCommandFields } from '../../adapters/mcp/runtime-gateway/router';
+import { injectCognitionSettlementFields } from '../../adapters/mcp/runtime-gateway/cognition-settlement';
+import { repositoryToolDefinitions } from '../../adapters/mcp/tool-mapping/repository-tools';
+import { accessToolDefinitions, callAccessTool } from '../../adapters/mcp/tool-mapping/access-tools';
+import { callRuntimeTool } from '../../adapters/mcp/runtime-gateway/runtime-tools';
 import { callRhProjectAdapter } from '../../adapters/mcp/runtime-gateway/rh-project-adapter';
 import { mcpServerInstructions } from '../../adapters/mcp/instructions';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
@@ -38,6 +53,159 @@ import {
 } from '../../src/runtime/control-plane/facade/types';
 
 describe('handoff and facade contracts', () => {
+  test('publishes durable controls only where the tool can use them and preserves domain constraints', () => {
+    const processGet = processToolDefinitions.find((tool) => tool.name === 'process_get');
+    expect(processGet).toBeDefined();
+    const processGetProperties = injectDurableCommandFields(processGet!).inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    for (const field of [
+      'request_id',
+      'apply_mode',
+      'wait',
+      'wait_ms',
+      'admission_timeout_ms',
+      'queue_timeout_ms',
+      'execution_timeout_ms',
+      'interactive_wait_ms',
+    ]) {
+      expect(field in processGetProperties).toBe(false);
+    }
+
+    const runCheck = processToolDefinitions.find((tool) => tool.name === 'run_check');
+    expect(runCheck).toBeDefined();
+    const runCheckSourceProperties = runCheck!.inputSchema.properties as Record<string, unknown>;
+    const runCheckPublishedProperties = injectDurableCommandFields(runCheck!).inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    expect(runCheckPublishedProperties.apply_mode).toEqual(runCheckSourceProperties.apply_mode);
+    expect(runCheckPublishedProperties.request_id).toEqual(runCheckSourceProperties.request_id);
+
+    const executeCommand = repositoryToolDefinitions.find((tool) => tool.name === 'execute_command');
+    expect(executeCommand).toBeDefined();
+    const executeSourceProperties = executeCommand!.inputSchema.properties as Record<string, unknown>;
+    const executePublishedProperties = injectDurableCommandFields(executeCommand!).inputSchema.properties as Record<
+      string,
+      unknown
+    >;
+    expect(executePublishedProperties.interactive_wait_ms).toEqual(executeSourceProperties.interactive_wait_ms);
+    expect(executePublishedProperties.request_id).toEqual(executeSourceProperties.request_id);
+  });
+  test('keeps cognition settlement off routine reads while preserving terminal outcome boundaries', () => {
+    const processGet = processToolDefinitions.find((tool) => tool.name === 'process_get');
+    const processWait = processToolDefinitions.find((tool) => tool.name === 'process_wait');
+    const resultRead = executionToolDefinitions.find((tool) => tool.name === 'result_read');
+    const readFile = repositoryToolDefinitions.find((tool) => tool.name === 'read_repository_file');
+    expect(processGet).toBeDefined();
+    expect(processWait).toBeDefined();
+    expect(resultRead).toBeDefined();
+    expect(readFile).toBeDefined();
+
+    const hasSettlement = (tool: NonNullable<typeof processGet>) =>
+      'cognition_settlement' in
+      (injectCognitionSettlementFields(tool).inputSchema.properties as Record<string, unknown>);
+
+    expect(hasSettlement(processGet!)).toBe(false);
+    expect(hasSettlement(readFile!)).toBe(false);
+    expect(hasSettlement(processWait!)).toBe(true);
+    expect(hasSettlement(resultRead!)).toBe(true);
+  });
+
+  test('loads Project semantics on demand instead of publishing rh_project in every tools/list', () => {
+    expect(PREFERRED_FACADE_TOOL_NAMES).not.toContain('rh_project');
+    expect(PREFERRED_CONTROLLER_TOOL_NAMES).not.toContain('rh_project');
+    expect(runtimeToolDefinitions.some((definition) => definition.name === 'rh_project')).toBe(true);
+
+    const descriptors = listCapabilityDescriptors();
+    const project = descriptors.find((entry) => entry.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID);
+    const selfHealing = descriptors.find((entry) => entry.capabilityId === PROJECT_SEMANTICS_SELF_HEALING_ALIAS);
+    const plan = descriptors.find((entry) => entry.capabilityId === PROJECT_SEMANTICS_PLAN_ALIAS);
+    expect(project?.exposedVia).toBe('capability_execute');
+    expect(selfHealing?.exposedVia).toBe('capability_execute');
+    expect(plan).toMatchObject({
+      exposedVia: 'capability_execute',
+      operationClass: 'execute',
+      risk: 'workspace_write',
+    });
+
+    const schema = projectSemanticsCapabilityExecutionSchema() as {
+      capabilityId: string;
+      executeWith: string;
+      actions: Record<string, { readOnly: boolean; risk: string }>;
+      argumentsSchema: { properties?: Record<string, unknown> };
+    };
+    expect(schema.capabilityId).toBe(PROJECT_SEMANTICS_CAPABILITY_ID);
+    expect(schema.executeWith).toBe('capability_execute');
+    expect(Object.keys(schema.actions)).toEqual([...RH_PROJECT_MODEL_OPERATIONS]);
+    expect(schema.actions.requirement_get).toMatchObject({ readOnly: true, risk: 'readonly' });
+    expect(schema.actions.requirement_revise).toMatchObject({ readOnly: false, risk: 'workspace_write' });
+    expect(schema.argumentsSchema.properties).not.toHaveProperty('operation');
+    expect(schema.argumentsSchema.properties).not.toHaveProperty('repo_id');
+    expect(schema.argumentsSchema.properties).not.toHaveProperty('request_id');
+    expect(schema.argumentsSchema.properties).toHaveProperty('requirement_id');
+    expect(schema.argumentsSchema.properties).toHaveProperty('expected_revision');
+
+    const selfHealingSchema = projectSemanticsCapabilityExecutionSchema(PROJECT_SEMANTICS_SELF_HEALING_ALIAS) as {
+      redirectTo?: string;
+      actions: Record<string, unknown>;
+    };
+    expect(selfHealingSchema.redirectTo).toBe(PROJECT_SEMANTICS_CAPABILITY_ID);
+    expect(Object.keys(selfHealingSchema.actions)).toEqual(['repair']);
+
+    const forwarded = projectSemanticsInvocationArgs(
+      PROJECT_SEMANTICS_CAPABILITY_ID,
+      'requirement_get',
+      { repo_id: 'repo-1', checkout_id: 'checkout-1', request_id: 'request-1' },
+      {
+        requirement_id: 'REQ-1',
+        operation: 'repair',
+        repo_id: 'smuggled-repo',
+        checkout_id: 'smuggled-checkout',
+        request_id: 'smuggled-request',
+      },
+    );
+    expect(forwarded).toEqual({
+      requirement_id: 'REQ-1',
+      operation: 'requirement_get',
+      request_id: 'request-1',
+      repo_id: 'repo-1',
+      checkout_id: 'checkout-1',
+    });
+    expect(() => projectSemanticsInvocationArgs(PROJECT_SEMANTICS_PLAN_ALIAS, 'requirement_get', {}, {})).toThrow(
+      'PROJECT_SEMANTICS_ALIAS_ACTION_UNSUPPORTED',
+    );
+
+    const facade = buildFacadeResult({
+      summary: 'Project lookup',
+      data: {},
+      suggestedNextActions: [
+        {
+          label: 'Read requirement',
+          tool: 'rh_project',
+          operation: 'requirement_get',
+          payload: { repo_id: 'repo-1', requirement_id: 'REQ-1' },
+          risk: 'readonly',
+        },
+      ],
+    });
+    expect(facade.suggestedNextActions).toEqual([
+      {
+        label: 'Read requirement',
+        tool: 'capability_execute',
+        operation: 'execute',
+        payload: {
+          capability_id: PROJECT_SEMANTICS_CAPABILITY_ID,
+          action: 'requirement_get',
+          repo_id: 'repo-1',
+          arguments: { requirement_id: 'REQ-1' },
+        },
+        risk: 'readonly',
+      },
+    ]);
+  });
+
   test('retired Codex CLI conversation backend is not exposed as a Forge capability', () => {
     expect(listCapabilityDescriptors().some((entry) => entry.capabilityId === 'controller.local_conversation')).toBe(
       false,
@@ -60,6 +228,61 @@ describe('handoff and facade contracts', () => {
     expect(guidance).toContain('Do not mandatorily preflight rh_status/plan_list/context lists/Writer inventory');
     expect(guidance).toContain('rh_context is limited to bounded repository/runtime status');
     expect(guidance).toContain('Requirement/Plan are optional semantic snapshots');
+    expect(guidance).toContain('controller.project_semantics');
+    expect(guidance).not.toContain('Use rh_project');
+    expect(guidance).not.toContain('rh_project(plan_list)');
+    expect(guidance).toContain('client or host can issue independent MCP calls concurrently in the same model turn');
+    expect(guidance).toContain('When an exact registered check_id exists, prefer run_check');
+    expect(guidance).toContain('three or more independent repository reads/searches/status/diff operations');
+    expect(guidance).toContain('capability_execute(repository.parallel_read, lanes_execute)');
+    const parallelRead = listCapabilityDescriptors().find((entry) => entry.capabilityId === 'repository.parallel_read');
+    expect(parallelRead).toMatchObject({
+      domain: 'repository',
+      group: 'repository-core',
+      operationClass: 'read',
+      risk: 'readonly',
+      exposedVia: 'capability_execute',
+      schemaExposure: 'stable_static',
+    });
+    const parallelReadSchema = getCoreCapabilityExecutionSchema('repository.parallel_read') as
+      | {
+          executeWith?: string;
+          actions?: Record<
+            string,
+            {
+              readOnly?: boolean;
+              risk?: string;
+              argumentsSchema?: {
+                required?: string[];
+                properties?: Record<
+                  string,
+                  { minItems?: number; maxItems?: number; minimum?: number; maximum?: number }
+                >;
+              };
+            }
+          >;
+        }
+      | undefined;
+    expect(parallelReadSchema?.executeWith).toBe('capability_execute');
+    expect(Object.keys(parallelReadSchema?.actions ?? {})).toEqual(['lanes_execute']);
+    expect(parallelReadSchema?.actions?.lanes_execute).toMatchObject({ readOnly: true, risk: 'readonly' });
+    expect(parallelReadSchema?.actions?.lanes_execute?.argumentsSchema?.required).toEqual(['read_lanes']);
+    expect(parallelReadSchema?.actions?.lanes_execute?.argumentsSchema?.properties?.read_lanes).toMatchObject({
+      minItems: 2,
+      maxItems: 32,
+    });
+    expect(parallelReadSchema?.actions?.lanes_execute?.argumentsSchema?.properties?.max_concurrency).toMatchObject({
+      minimum: 1,
+      maximum: 16,
+    });
+    const workbench = repositoryToolDefinitions.find((tool) => tool.name === 'repository_workbench');
+    expect(workbench?.description).toContain('three or more independent');
+    const workbenchProperties = workbench?.inputSchema.properties as
+      | Record<string, { description?: string }>
+      | undefined;
+    expect(workbenchProperties?.operation?.description).toContain('one MCP round trip');
+    expect(workbenchProperties?.payload?.description).toContain('read_lanes');
+    expect(workbenchProperties?.payload?.description).toContain('max_concurrency');
     const repositoryGuidance = readFileSync(join(import.meta.dir, '../../AGENTS.md'), 'utf8');
     expect(repositoryGuidance).toContain('then end the ChatGPT response rather than holding the turn in');
     expect(repositoryGuidance).toContain('Small-fix light path is the default');
@@ -441,6 +664,57 @@ describe('handoff and facade contracts', () => {
     expect(FACADE_TOOLS).toHaveLength(6);
   });
 
+  test('folds credential and Autopilot control into existing facades without adding top-level tools', () => {
+    const rhAccess = accessToolDefinitions.find((definition) => definition.name === 'rh_access');
+    const accessProperties = rhAccess?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined;
+    expect(accessProperties?.operation?.enum).toEqual(
+      expect.arrayContaining(['credential_status', 'credential_authorize', 'credential_revoke']),
+    );
+    expect(accessProperties).toHaveProperty('credential_ref');
+    expect(accessProperties).toHaveProperty('endpoint');
+
+    const rhProject = runtimeToolDefinitions.find((definition) => definition.name === 'rh_project');
+    const projectProperties = rhProject?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined;
+    expect(projectProperties?.operation?.enum).toEqual(
+      expect.arrayContaining([
+        'autopilot_status',
+        'autopilot_authorize',
+        'autopilot_start',
+        'autopilot_pause',
+        'autopilot_resume',
+        'autopilot_revoke',
+      ]),
+    );
+    expect(projectProperties).toHaveProperty('max_total_tokens');
+    expect(projectProperties).toHaveProperty('checkpoint_plan_ids');
+    expect(allowedFacadeOperations('rh_project')).toContain('autopilot_status');
+    expect(FACADE_TOOLS).toHaveLength(6);
+  });
+
+  test('routes credential and Autopilot operations through existing facade names', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-bounded-facade-routing-'));
+    const ctx = {
+      controllerHome,
+      principalId: 'test-principal',
+      sessionId: 'test-session',
+      controllerInstanceId: 'test-controller',
+      repositoryAccess: {
+        resolve: () => ({ repoId: 'repo-test', activeCheckoutId: 'checkout-test' }),
+        list: () => [],
+      },
+    } as any;
+    try {
+      expect(callAccessTool(ctx, 'rh_access', { operation: 'credential_status' })).toBeNull();
+      const credential = await callRuntimeTool(ctx, 'rh_access', { operation: 'credential_status' });
+      expect((credential?.structuredContent as any)?.error?.code).toBe('CREDENTIAL_REF_REQUIRED');
+
+      const autopilot = await callRuntimeTool(ctx, 'rh_project', { operation: 'autopilot_status' });
+      expect((autopilot?.structuredContent as any)?.error?.code).toBe('AUTOPILOT_REQUIREMENT_ID_REQUIRED');
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
+  });
+
   test('keeps Work continuation scheduling inside rh_project instead of expanding the tool surface', () => {
     expect(allowedFacadeOperations('rh_project')).toEqual(
       expect.arrayContaining([
@@ -640,7 +914,7 @@ describe('handoff and facade contracts', () => {
     expect(capabilities.map((entry) => entry.capabilityId)).not.toContain('controller.external_controller');
     expect(
       new Set(capabilities.map((entry) => entry.exposedVia).filter((surface) => surface.startsWith('rh_'))),
-    ).toEqual(new Set(['rh_context', 'rh_inbox', 'rh_status', 'rh_project']));
+    ).toEqual(new Set(['rh_context', 'rh_inbox', 'rh_status']));
     expect(capabilities.some((entry) => entry.exposedVia === 'plugin_action_execute')).toBe(true);
     expect([...new Set(capabilities.map((entry) => entry.group))].sort()).toEqual([
       'controller',

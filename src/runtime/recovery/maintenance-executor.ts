@@ -4,7 +4,13 @@ import { tmpdir } from 'os';
 import { assertStorageHeadroom } from '../shared/storage-capacity';
 import { runProcess } from '../../effects/process-runner';
 import { ensureRepositoryRuntimeStorage, type RepositoryRuntimeStorageReport } from '../repositories/runtime-storage';
-import { getRepository, selectRepositoryCheckout, setRepositoryCheckoutLifecycle } from '../repositories/registry';
+import {
+  activateRepositoryCheckout,
+  getRepository,
+  selectRepositoryCheckout,
+  setRepositoryCheckoutLifecycle,
+} from '../repositories/registry';
+import { resolveRepositorySourcePinnedTarget } from '../repositories/source-policy';
 import type { RepositoryRecord } from '../../core/repository/types';
 import { rebuildRepositoryProjection } from '../projections/materialized-view';
 import {
@@ -510,6 +516,7 @@ interface OwnedManagedWorktreeInspection {
   checkoutId?: string;
   branch?: string;
   canonicalBranch?: string;
+  integrationCheckoutId?: string;
 }
 
 function activeOwnedWorktreeResource(controllerHome: string, repoId: string, path: string): OwnedResource | undefined {
@@ -589,12 +596,26 @@ function inspectOwnedManagedWorktree(
       detail: 'Owned managed worktree has no active matching Repository Registry checkout.',
     };
   }
-  if (registered.activeCheckoutId === checkout.checkoutId) {
+  let stableCanonical;
+  try {
+    stableCanonical = resolveRepositorySourcePinnedTarget(controllerHome, registered);
+  } catch (error) {
     return {
       safe: false,
       path,
       sourceState: 'source_state_unknown',
-      detail: 'Owned managed worktree is unexpectedly the canonical active checkout; automatic cleanup is forbidden.',
+      detail:
+        'Stable source-policy integration target could not be resolved: ' +
+        (error instanceof Error ? error.message : String(error)),
+    };
+  }
+  const integrationCheckoutId = stableCanonical?.activeCheckoutId ?? registered.activeCheckoutId;
+  if (integrationCheckoutId === checkout.checkoutId) {
+    return {
+      safe: false,
+      path,
+      sourceState: 'source_state_unknown',
+      detail: 'Owned managed worktree is the recorded integration checkout; automatic cleanup is forbidden.',
     };
   }
   const status = runProcess('git', ['status', '--porcelain', '--untracked-files=all'], {
@@ -643,7 +664,7 @@ function inspectOwnedManagedWorktree(
   }
   let canonical;
   try {
-    canonical = selectRepositoryCheckout(registered, registered.activeCheckoutId);
+    canonical = stableCanonical ?? selectRepositoryCheckout(registered, registered.activeCheckoutId);
   } catch (error) {
     return {
       safe: false,
@@ -691,6 +712,7 @@ function inspectOwnedManagedWorktree(
     checkoutId: checkout.checkoutId,
     branch: branchName,
     canonicalBranch: canonicalBranchName,
+    integrationCheckoutId: canonical.activeCheckoutId,
     detail: `Canonical OwnedResource proves cleanup authority for a clean managed worktree whose HEAD ${head.stdout.trim()} is already contained in canonical branch ${canonicalBranchName}.`,
   };
 }
@@ -899,6 +921,13 @@ function detachOwnedManagedWorktree(
     };
   }
   try {
+    const currentRegistry = getRepository(repository.repoId, controllerHome, { includeRemoved: true });
+    if (currentRegistry.activeCheckoutId === inspection.checkoutId) {
+      if (!inspection.integrationCheckoutId || inspection.integrationCheckoutId === inspection.checkoutId) {
+        throw new Error('OWNED_MANAGED_WORKTREE_INTEGRATION_TARGET_INVALID');
+      }
+      activateRepositoryCheckout(repository.repoId, inspection.integrationCheckoutId, controllerHome);
+    }
     setRepositoryCheckoutLifecycle({
       controllerHome,
       repoId: repository.repoId,

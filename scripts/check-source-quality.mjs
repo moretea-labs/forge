@@ -4,7 +4,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { committedSourceCandidate, materializeCommittedSourceCandidate } from './testing/source-quality-candidate.ts';
 import { fileURLToPath } from 'node:url';
-import { collectChangedPaths, existingChangedFiles } from './testing/test-governance.ts';
+import { collectChangedPaths, existingChangedFiles, workspaceValidationPaths } from './testing/test-governance.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,7 +16,15 @@ const committedMode = Boolean(baseRef && process.env.FORGE_CHECK_SOURCE_QUALITY_
 const candidate = committedMode
   ? committedSourceCandidate(ROOT, baseRef, process.env.FORGE_CHECK_CANDIDATE_SHA || 'HEAD')
   : undefined;
-const changed = new Set(candidate?.paths ?? collectChangedPaths(ROOT, baseRef ? { baseRef } : {}));
+const workspacePaths = candidate ? undefined : workspaceValidationPaths(ROOT);
+const changed = new Set(
+  candidate?.paths ??
+    collectChangedPaths(ROOT, {
+      ...(baseRef ? { baseRef } : {}),
+      explicit: workspacePaths,
+      includeWorkspaceChanges: workspacePaths === undefined,
+    }),
+);
 if (changed.size === 0 && !baseRef) {
   const lastCommitPaths = execFileSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD', '-z'], {
     cwd: ROOT,

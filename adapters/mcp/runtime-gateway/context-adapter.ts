@@ -8,6 +8,11 @@ import { isIncidentalSemanticDependencyProbe } from '../../../src/runtime/contex
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { result, serializeResultPayload } from './result-adapter';
 import { selected } from './shared-adapter';
+import {
+  PROJECT_SEMANTICS_CAPABILITY_ID,
+  isProjectSemanticsCapabilityId,
+  projectSemanticsCapabilityExecutionSchema,
+} from './project-capability';
 import { resolveMcpPath } from '../../../src/runtime/safe-tooling/path-policy';
 import {
   cachedGitIdentityAsync,
@@ -24,10 +29,9 @@ import {
 } from '../../../src/runtime/execution/process-runtime';
 import { listControllerChecks } from '../../../src/runtime/execution/process-runtime/check-runner';
 import {
-  getAssistantPluginManifest,
-  getAssistantPluginManifestForAction,
-  getControllerPluginManifest,
+  listAssistantPluginDiscoveryManifests,
   listAssistantPluginManifests,
+  listControllerPluginDiscoveryManifests,
   listControllerPluginManifests,
 } from '../../../src/runtime/plugins/store';
 import {
@@ -43,7 +47,6 @@ import {
   listHandoffItems,
   normalizeCheckIds,
   summarizeHandoffItem,
-  FACADE_TOOLS,
 } from '../../../src/runtime/control-plane/facade';
 import { readForgeInstanceIdentity, type ScopeRef } from '../../../packages/kernel/identity/api/index';
 import { memoryAddressKey } from '../../../packages/kernel/cognition/api/index';
@@ -685,28 +688,20 @@ export async function callContextAdapter(
     const manifests = pluginMatch
       ? (() => {
           const pluginId = pluginMatch[1];
-          try {
-            const actionId = pluginMatch[2];
-            // Exact iPhone action schemas do not require the unrelated Controller
-            // legacy migration. All other capability reads keep the usual path.
-            return [
-              pluginId === 'computer' && actionId.startsWith('physical_device_')
-                ? getAssistantPluginManifestForAction(ctx.controllerHome, repository, { pluginId, actionId })
-                : getAssistantPluginManifest(ctx.controllerHome, repository, pluginId),
-            ];
-          } catch (error) {
-            if (!(error instanceof Error) || !error.message.startsWith('PLUGIN_NOT_FOUND:')) throw error;
-          }
-          try {
-            return [getControllerPluginManifest(ctx.controllerHome, pluginId)];
-          } catch (error) {
-            if (!(error instanceof Error) || !error.message.startsWith('PLUGIN_NOT_FOUND:')) throw error;
-          }
-          return [];
+          const repositoryManifest = listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository).find(
+            (manifest) => manifest.pluginId === pluginId,
+          );
+          if (repositoryManifest) return [repositoryManifest];
+          const controllerManifest = listControllerPluginDiscoveryManifests(ctx.controllerHome).find(
+            (manifest) => manifest.pluginId === pluginId,
+          );
+          return controllerManifest ? [controllerManifest] : [];
         })()
       : [];
     const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests);
-    const coreCapability = getCoreCapabilityExecutionSchema(requestedCapabilityId);
+    const coreCapability = isProjectSemanticsCapabilityId(requestedCapabilityId)
+      ? projectSemanticsCapabilityExecutionSchema(requestedCapabilityId)
+      : getCoreCapabilityExecutionSchema(requestedCapabilityId);
     const pluginAction = getPluginActionCapabilitySchema(requestedCapabilityId, manifests);
     const facade = buildFacadeResult({
       status: 'ok',
@@ -730,7 +725,6 @@ export async function callContextAdapter(
           pluginAction,
         },
         toolArchitecture: {
-          facadeTools: [...FACADE_TOOLS],
           domainSchemaLoading: 'exact_capability_fast_path',
         },
         bounded: true,
@@ -750,21 +744,40 @@ export async function callContextAdapter(
   }
   const capabilityIntentQuery = operation === 'list' && typeof args.query === 'string' ? args.query.trim() : '';
   if (capabilityIntentQuery) {
-    // Intent-ranked capability discovery must reflect the executable plugin contract.
-    // Persisted manifests are status projections and may outlive a source release that moved an action.
-    const manifestOptions = { preferStored: false };
-    const repositoryManifests = listAssistantPluginManifests(ctx.controllerHome, repository, manifestOptions);
-    const controllerManifests = listControllerPluginManifests(ctx.controllerHome, manifestOptions);
+    // Intent-ranked discovery needs the current adapter action contract, not a
+    // live provider health probe. Exact lookup/execution still resolves the
+    // live manifest and validates provider identity before any effect.
+    const repositoryManifests = listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository);
+    const controllerManifests = listControllerPluginDiscoveryManifests(ctx.controllerHome);
     const manifests = [
       ...new Map(
         [...controllerManifests, ...repositoryManifests].map((manifest) => [manifest.pluginId, manifest] as const),
       ).values(),
     ];
-    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => ({
-      ...match,
-      coreCapability: getCoreCapabilityExecutionSchema(match.capabilityId),
-      pluginAction: getPluginActionCapabilitySchema(match.capabilityId, manifests),
-    }));
+    let executionSchemaAttached = false;
+    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => {
+      if (executionSchemaAttached) {
+        return { ...match, schemaLoading: 'exact_lookup' as const };
+      }
+      const coreCapability =
+        match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
+          ? {
+              capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
+              executeWith: 'capability_execute',
+              schemaLoading: 'exact_lookup',
+            }
+          : getCoreCapabilityExecutionSchema(match.capabilityId);
+      const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
+      if (!coreCapability && !pluginAction) {
+        return { ...match, schemaLoading: 'exact_lookup' as const };
+      }
+      executionSchemaAttached = true;
+      return {
+        ...match,
+        ...(coreCapability ? { coreCapability } : {}),
+        ...(pluginAction ? { pluginAction } : {}),
+      };
+    });
     const facade = buildFacadeResult({
       status: 'ok',
       summary:
@@ -781,7 +794,6 @@ export async function callContextAdapter(
           executeWith: 'capability-specific',
         },
         toolArchitecture: {
-          facadeTools: [...FACADE_TOOLS],
           domainSchemaLoading: 'intent_ranked_capability_search',
           exactCapabilityLookupStillAvailable: true,
         },
@@ -817,9 +829,9 @@ export async function callContextAdapter(
     (process) => liveProcessIds.has(process.processId) && isManagedProcessActive(process),
   );
   const manifestOptions = { preferStored: true };
-  const manifests = isSummary
-    ? []
-    : (() => {
+  const includeCapabilityInventory = !isSummary && requested.length === 0;
+  const manifests = includeCapabilityInventory
+    ? (() => {
         const repositoryManifests = listAssistantPluginManifests(ctx.controllerHome, repository, manifestOptions);
         const controllerManifests = listControllerPluginManifests(ctx.controllerHome, manifestOptions);
         return [
@@ -827,9 +839,10 @@ export async function callContextAdapter(
             [...repositoryManifests, ...controllerManifests].map((manifest) => [manifest.pluginId, manifest] as const),
           ).values(),
         ];
-      })();
-  const capabilities = isSummary ? [] : listCapabilityDescriptors(manifests);
-  const capabilityGroups = isSummary ? [] : summarizeCapabilityGroups(manifests);
+      })()
+    : [];
+  const capabilities = includeCapabilityInventory ? listCapabilityDescriptors(manifests) : [];
+  const capabilityGroups = includeCapabilityInventory ? summarizeCapabilityGroups(manifests) : [];
   const capabilityLookup = undefined;
   const selectedChecks = normalizedChecks.validCheckIds
     .map((id) => checks.find((check) => check.id === id))
@@ -854,11 +867,6 @@ export async function callContextAdapter(
       ? selectedChecks
       : checks.map((check) => ({ id: check.id, description: check.description, source: check.source }));
   const checkSummaries = isSummary ? selectedChecks : detailCheckCandidates.slice(0, 24);
-  const detailArguments = {
-    repo_id: repository.repoId,
-    operation,
-    ...(requested.length ? { requested_check_ids: requested } : {}),
-  };
   const summaryData = {
     operation,
     repoId: repository.repoId,
@@ -881,7 +889,6 @@ export async function callContextAdapter(
     },
     capabilityLookup,
     toolArchitecture: {
-      facadeTools: ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project'],
       domainSchemaLoading: 'static_stable_surface',
     },
     activeProcesses: activeProcesses.slice(0, 3).map((process) => ({
@@ -915,10 +922,6 @@ export async function callContextAdapter(
       omittedPendingAttention: Math.max(0, pendingAttention.length - attention.length),
     },
     historicalExecutionJobsIncluded: false,
-    detailPointers: {
-      detail: { tool: 'rh_context', arguments: { ...detailArguments, detail_level: 'detail' } },
-      raw: { tool: 'rh_context', arguments: { ...detailArguments, detail_level: 'raw' } },
-    },
     bounded: true,
   };
   const detailCapabilities = capabilities.slice(0, 24);
@@ -932,13 +935,22 @@ export async function callContextAdapter(
     requestedCheckIds: requested,
     normalizedChecks,
     invalidCheckIdsAreNotFailures: true,
+    ...(includeCapabilityInventory
+      ? {}
+      : {
+          capabilityInventory: {
+            deferred: true,
+            mode: 'deferred_for_requested_checks',
+            reason:
+              'Explicit requested_check_ids bounds this detail read to check context; use capability_id or operation=list with query for capability discovery.',
+          },
+        }),
     capabilityCount: capabilities.length,
     capabilities: detailCapabilities,
     omittedCapabilityCount: Math.max(0, capabilities.length - detailCapabilities.length),
     capabilityGroups,
     capabilityLookup,
     toolArchitecture: {
-      facadeTools: ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project'],
       atomicTypedToolsRetained: true,
       internalHandlersRetained: true,
       domainSchemaLoading: 'static_stable_surface',

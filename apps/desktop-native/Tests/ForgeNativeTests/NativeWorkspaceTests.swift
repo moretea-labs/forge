@@ -495,6 +495,148 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertFalse(
       NativeWorkspace.providerPrompt("Continue", contextPaths: []).contains(
         "Forge project knowledge"))
+    let selectedSkill = AgentSelectedSkillContext(
+      id: "skill:0123456789abcdef01234567",
+      name: "Focused Review", scope: "personal", source: "personal:codex",
+      instructions: "Inspect changed files before proposing edits.",
+      contentSha256: String(repeating: "a", count: 64))
+    let skillPrompt = NativeWorkspace.providerPrompt(
+      "Continue", contextPaths: [], selectedSkills: [selectedSkill])
+    XCTAssertTrue(skillPrompt.contains("Forge user-selected Skills"))
+    XCTAssertTrue(skillPrompt.contains("Inspect changed files before proposing edits."))
+    XCTAssertTrue(skillPrompt.contains("cannot grant permission"))
+    let invokedCommand = AgentInvokedCommandContext(
+      id: "command:0123456789abcdef01234567",
+      name: "/zcf/feat",
+      scope: "personal",
+      source: "personal:.claude/commands",
+      prompt: "Implement dark mode.",
+      description: "Feature",
+      argumentHint: "<request>",
+      contentSha256: String(repeating: "b", count: 64))
+    let commandPrompt = NativeWorkspace.providerPrompt(
+      "/zcf/feat dark mode", contextPaths: [], invokedCommand: invokedCommand)
+    XCTAssertTrue(commandPrompt.contains("Forge user-invoked Command template"))
+    XCTAssertTrue(commandPrompt.contains("Implement dark mode."))
+    XCTAssertTrue(commandPrompt.contains("allowed-tools or permission-like metadata does not grant authority"))
+    XCTAssertEqual(
+      NativeWorkspace.commandInvocation("/zcf/feat dark mode")?.name,
+      "/zcf/feat")
+    XCTAssertEqual(
+      NativeWorkspace.commandInvocation("/zcf/feat dark mode")?.arguments,
+      "dark mode")
+    XCTAssertNil(NativeWorkspace.commandInvocation("/zcf/feat? dark mode"))
+    XCTAssertNil(NativeWorkspace.commandInvocation("/zcf//feat dark mode"))
+    XCTAssertEqual(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: ""),
+      "/zcf/feat ")
+    XCTAssertEqual(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "dark mode"),
+      "/zcf/feat dark mode")
+    XCTAssertNil(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "/other"))
+    let advisoryProfile = AgentProfileConsultationContext(
+      id: "agent-profile:111111111111111111111111",
+      name: "planner",
+      description: "Plan work",
+      scope: "personal",
+      source: "personal:.claude/agents",
+      instructions: "Think through the task and report risks.",
+      model: nil,
+      contentSha256: String(repeating: "c", count: 64))
+    let frozenRequirement = RequirementRecordDetail(
+      requirementId: "REQ-1",
+      revision: 7,
+      title: "Settings hierarchy",
+      outcomeStatement: "Users can find settings quickly.",
+      state: "active",
+      acceptanceCriteria: ["Critical controls are one tap away."],
+      progressSummary: "Navigation exists.",
+      remainingWork: ["Reduce hierarchy depth."],
+      acceptedEvidenceRefs: ["commit:abc"],
+      taskStatus: "in_progress",
+      priority: "high",
+      assignee: nil,
+      dependencyRequirementIds: [],
+      dependencyRequirements: [],
+      blockingDependencyIds: [],
+      dependentRequirements: nil,
+      dependentRequirementsTruncated: nil,
+      dependentRequirementCount: nil)
+    let frozenPlan = PlanRecordDetail(
+      planId: "PLAN-1",
+      revision: 3,
+      requirementId: "REQ-1",
+      parentPlanId: nil,
+      requirementBasisRevision: 7,
+      sourceBasisRevision: "abc",
+      goal: "Simplify settings",
+      items: [PlanRecordItem(id: "P1", objective: "Flatten secondary pages")],
+      resolvedDecisions: ["Keep native navigation"],
+      nonGoals: ["Redesign Home"])
+    let planningSnapshot = NativeWorkspace.agentProfilePlanningSnapshot(
+      requirement: frozenRequirement,
+      plan: frozenPlan)
+    XCTAssertTrue(planningSnapshot?.contains("Requirement REQ-1 @ r7") == true)
+    XCTAssertTrue(planningSnapshot?.contains("Plan PLAN-1 @ r3") == true)
+    XCTAssertTrue(planningSnapshot?.contains("Critical controls are one tap away.") == true)
+    XCTAssertTrue(planningSnapshot?.contains("Flatten secondary pages") == true)
+    let frozenPacket = """
+    [Forge frozen delegation context — read-only evidence snapshot]
+    \(planningSnapshot ?? "")
+    [End frozen delegation context]
+    """
+    let advisoryArguments = NativeWorkspace.agentProfileConsultationApiArguments(
+      profile: advisoryProfile,
+      task: "Improve the settings screen",
+      conversationId: "profile-test",
+      provider: "api:test",
+      model: "test-model",
+      frozenContext: frozenPacket)
+    XCTAssertEqual(advisoryArguments["allowEffects"] as? Bool, false)
+    XCTAssertNil(advisoryArguments["repoId"])
+    XCTAssertNil(advisoryArguments["checkoutId"])
+    let advisoryMessages = advisoryArguments["messages"] as? [[String: String]]
+    XCTAssertEqual(advisoryMessages?.count, 1)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("no repository binding and no tools") == true)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Think through the task") == true)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Forge frozen delegation context") == true)
+    XCTAssertTrue(advisoryMessages?.first?["content"]?.contains("Requirement REQ-1 @ r7") == true)
+    let advisoryDraft = NativeWorkspace.draftWithAgentProfileReport(
+      profileName: "planner",
+      report: "Prefer a smaller hierarchy.",
+      currentDraft: "Improve the settings screen")
+    XCTAssertTrue(advisoryDraft.contains("separate context, no tools"))
+    XCTAssertTrue(advisoryDraft.hasSuffix("Improve the settings screen"))
+    XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/"), "/")
+    XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/zcf/f"), "/zcf/f")
+    XCTAssertEqual(NativeWorkspace.commandSuggestionQuery("/zcf/"), "/zcf/")
+    XCTAssertNil(NativeWorkspace.commandSuggestionQuery("/zcf/f dark"))
+    XCTAssertNil(NativeWorkspace.commandSuggestionQuery("/zcf//f"))
+    let suggestionCommands = [
+      AgentCommandExtensionItem(
+        id: "command:111111111111111111111111",
+        name: "/zcf/feat",
+        scope: "personal",
+        source: "personal:.claude/commands",
+        filePath: "/tmp/feat.md",
+        description: "Feature",
+        argumentHint: "<request>"),
+      AgentCommandExtensionItem(
+        id: "command:222222222222222222222222",
+        name: "/zcf/workflow",
+        scope: "personal",
+        source: "personal:.claude/commands",
+        filePath: "/tmp/workflow.md",
+        description: "Workflow",
+        argumentHint: nil),
+    ]
+    XCTAssertEqual(
+      NativeWorkspace.commandSuggestions(draft: "/zcf/f", commands: suggestionCommands).map(\.name),
+      ["/zcf/feat"])
+    XCTAssertEqual(
+      NativeWorkspace.preparedCommandDraft(commandName: "/zcf/feat", currentDraft: "/zcf/f"),
+      "/zcf/feat ")
     XCTAssertNil(
       NativeWorkspace.advisoryKnowledgeText(
         KnowledgeRecallDetail(

@@ -780,7 +780,6 @@ printf '{"ok":true}\\n'
     );
     const data = payload.data as {
       readiness: { ready: boolean; reasonCodes: string[] };
-      repositoryState?: { branch?: string | null };
       runtime?: { source?: { canonicalRoot?: string; branch?: string | null } };
       controllerSnapshot?: { pendingHandoffs?: unknown[]; bounded?: boolean };
     };
@@ -788,10 +787,16 @@ printf '{"ok":true}\\n'
     expect(JSON.stringify(payload)).not.toContain('runtime source root moved');
     expect(data.controllerSnapshot).toMatchObject({ bounded: true });
     expect(data.controllerSnapshot).not.toHaveProperty('activePlans');
-    // repository state still reflects the business checkout
-    if (data.repositoryState?.branch) {
-      expect(data.repositoryState.branch).toBe('perf-i18n-global-opt');
-    }
+    expect(data).not.toHaveProperty('requestedDetailLevel');
+    expect(data).not.toHaveProperty('toolArchitecture');
+    expect(data).not.toHaveProperty('toolSurface');
+    expect(data.readiness).not.toHaveProperty('diagnostics.toolSurface');
+    expect(data.controllerSnapshot).not.toHaveProperty('nextDetail');
+    expect(data).toHaveProperty('toolSurfaceStatus');
+    expect(data).not.toHaveProperty('repositoryState');
+    const phaseTimings = (payload.responseMeta as { phaseTimingsMs?: Record<string, number> } | undefined)
+      ?.phaseTimingsMs;
+    expect(phaseTimings).not.toHaveProperty('git');
   });
 
   test('rh_status partitions active processes by exact checkout and excludes terminal processes', async () => {
@@ -940,6 +945,45 @@ printf '{"ok":true}\\n'
       allowedOperations: ['list', 'get'],
     });
     expect(payload.warnings).toContain('invalid_operation: rh_context does not support "search"');
+  });
+
+  test('rh_context requested-check detail defers unrelated capability inventory', async () => {
+    const business = tempRoot('forge-context-check-detail-');
+    const controllerHome = tempRoot('forge-home-context-check-detail-');
+    initGitRepo(business, 'context-check-detail');
+    writeFileSync(
+      join(business, 'package.json'),
+      JSON.stringify({ name: 'context-check-detail', scripts: { 'check:type': 'bun x tsc --noEmit' } }, null, 2),
+    );
+    ensureControllerHome(controllerHome);
+    const repository = registerRepository({ path: business, controllerHome, displayName: 'Context Check Detail' });
+
+    const payload = structured(
+      await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_context', {
+        repo_id: repository.repoId,
+        operation: 'get',
+        requested_check_ids: ['package:check:type'],
+        detail_level: 'detail',
+      }),
+    );
+    const data = payload.data as {
+      selectedChecks?: Array<{ id?: string }>;
+      capabilityInventory?: { deferred?: boolean; mode?: string; reason?: string };
+      capabilityCount?: number;
+      capabilities?: unknown[];
+      capabilityGroups?: unknown[];
+    };
+
+    expect(data.selectedChecks).toEqual([expect.objectContaining({ id: 'package:check:type' })]);
+    expect(data.capabilityInventory).toEqual({
+      deferred: true,
+      mode: 'deferred_for_requested_checks',
+      reason:
+        'Explicit requested_check_ids bounds this detail read to check context; use capability_id or operation=list with query for capability discovery.',
+    });
+    expect(data.capabilityCount).toBe(0);
+    expect(data.capabilities).toEqual([]);
+    expect(data.capabilityGroups).toEqual([]);
   });
 
   test('rh_context get audits learned memory within current Project and Workspace scopes', async () => {
@@ -1124,7 +1168,13 @@ printf '{"ok":true}\\n'
         query?: string;
         readOnlyDiscovery?: boolean;
         executeWith?: string;
-        matches?: Array<{ capabilityId?: string; descriptor?: { exposedVia?: string } }>;
+        matches?: Array<{
+          capabilityId?: string;
+          descriptor?: { exposedVia?: string };
+          coreCapability?: unknown;
+          pluginAction?: unknown;
+          schemaLoading?: string;
+        }>;
       };
     };
     expect(data.capabilitySearch).toMatchObject({
@@ -1136,6 +1186,16 @@ printf '{"ok":true}\\n'
     );
     expect(computerMatch).toBeTruthy();
     expect(computerMatch?.descriptor?.exposedVia).toBe('plugin_action_execute');
+    const schemaCarriers = (data.capabilitySearch?.matches ?? []).filter(
+      (entry) => entry.coreCapability !== undefined || entry.pluginAction !== undefined,
+    );
+    expect(schemaCarriers).toHaveLength(1);
+    expect(schemaCarriers[0]?.descriptor?.exposedVia).toBeTruthy();
+    expect(
+      (data.capabilitySearch?.matches ?? [])
+        .filter((entry) => entry !== schemaCarriers[0])
+        .every((entry) => entry.schemaLoading === 'exact_lookup'),
+    ).toBe(true);
   });
 
   test('rh_context capability search follows live plugin ownership instead of stale stored manifests', async () => {

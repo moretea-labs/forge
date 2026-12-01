@@ -39,7 +39,9 @@ export type RuntimeComputerChatgptActionInput =
   | { kind: 'ensure'; identity: ComputerChatgptTargetIdentity }
   | { kind: 'observe'; identity: ComputerChatgptConversationIdentity }
   | { kind: 'refresh'; identity: ComputerChatgptConversationIdentity }
+  | { kind: 'promote'; targetId: string; identity: ComputerChatgptConversationIdentity }
   | { kind: 'find_marker'; marker: string; bootstrapKey: string }
+  | { kind: 'cleanup'; activeResourceKeys: string[] }
   | {
       kind: 'prepare' | 'dispatch';
       identity: ComputerChatgptTargetIdentity;
@@ -48,6 +50,20 @@ export type RuntimeComputerChatgptActionInput =
     };
 
 const runtimes = new Map<string, Promise<RuntimeComputerChatgptExtension>>();
+// Only the actual socket owner can attest a fresh provider heartbeat. Child
+// processes have no owner entry and must not infer readiness from socket files.
+const liveOwnerPorts = new Map<string, ChromeExtensionChatgptConversationTargetPort>();
+
+export function runtimeComputerChatgptLiveProviderStatus(controllerHome: string): {
+  observed: boolean;
+  ready: boolean;
+  providerCount: number;
+} {
+  const port = liveOwnerPorts.get(controllerHome);
+  if (!port) return { observed: false, ready: false, providerCount: 0 };
+  const providerCount = port.providerAvailability().freshProviderCount;
+  return { observed: true, ready: providerCount > 0, providerCount };
+}
 
 export function runtimeComputerChatgptExtensionSocketPath(controllerHome: string): string {
   return join(controllerHome, 'computer', 'chatgpt-extension.sock');
@@ -138,6 +154,21 @@ function runtimeActionInput(value: unknown): RuntimeComputerChatgptActionInput {
   }
   const record = value as Record<string, unknown>;
   const kind = record.kind;
+  if (kind === 'cleanup') {
+    const rawKeys = record.activeResourceKeys;
+    if (!Array.isArray(rawKeys) || rawKeys.length > 256) {
+      throw new Error('COMPUTER_CHATGPT_RUNTIME_ACTION_INVALID');
+    }
+    const activeResourceKeys: string[] = [];
+    for (const value of rawKeys) {
+      const key = typeof value === 'string' ? value.trim() : '';
+      if (!/^chatgpt\.(?:conversation|bootstrap):[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/.test(key)) {
+        throw new Error('COMPUTER_CHATGPT_RUNTIME_ACTION_INVALID');
+      }
+      if (!activeResourceKeys.includes(key)) activeResourceKeys.push(key);
+    }
+    return { kind, activeResourceKeys };
+  }
   if (kind === 'find_marker') {
     const marker = typeof record.marker === 'string' ? record.marker.trim() : '';
     const bootstrapKey = typeof record.bootstrapKey === 'string' ? record.bootstrapKey.trim() : '';
@@ -147,6 +178,13 @@ function runtimeActionInput(value: unknown): RuntimeComputerChatgptActionInput {
     return { kind, marker, bootstrapKey };
   }
   if (kind === 'ensure') return { kind, identity: runtimeTargetIdentity(record.identity) };
+  if (kind === 'promote') {
+    const targetId = typeof record.targetId === 'string' ? record.targetId.trim() : '';
+    if (!/^computer_target_[a-f0-9]{32}$/.test(targetId)) {
+      throw new Error('COMPUTER_CHATGPT_RUNTIME_ACTION_TARGET_ID_INVALID');
+    }
+    return { kind, targetId, identity: runtimeConversationIdentity(record.identity) };
+  }
   if (kind === 'observe' || kind === 'refresh') return { kind, identity: runtimeConversationIdentity(record.identity) };
   if (kind !== 'prepare' && kind !== 'dispatch') throw new Error('COMPUTER_CHATGPT_RUNTIME_ACTION_INVALID');
   const prompt = typeof record.prompt === 'string' ? record.prompt : '';
@@ -159,6 +197,31 @@ async function executeRuntimeAction(
   port: ComputerChatgptConversationTargetPort,
   action: RuntimeComputerChatgptActionInput,
 ): Promise<Record<string, unknown>> {
+  if (action.kind === 'promote') {
+    const promoted = await port.promoteBootstrap(action.targetId, action.identity);
+    if (promoted.state !== 'ready') {
+      return {
+        state: promoted.state,
+        failure: promoted.failure,
+        ...(promoted.observation ? { observation: promoted.observation } : {}),
+      };
+    }
+    return {
+      state: 'ready',
+      targetId: promoted.target.targetId,
+      identity: action.identity,
+      ...(promoted.observation ? { observation: promoted.observation } : {}),
+    };
+  }
+
+  if (action.kind === 'cleanup') {
+    await port.cleanup(action.activeResourceKeys);
+    return {
+      state: 'ready',
+      cleanup: { activeResourceKeys: action.activeResourceKeys },
+    };
+  }
+
   if (action.kind === 'find_marker') {
     const results = await port.findBySubmittedMarker(action.marker, action.bootstrapKey);
     const matches: Array<Record<string, unknown>> = [];
@@ -335,7 +398,14 @@ async function dispatch(
   request: RpcRequest,
 ): Promise<Record<string, unknown>> {
   const params = request.params;
-  if (request.method === 'health') return { status: 'ready', owner: 'computer' };
+  if (request.method === 'health') {
+    const providerCount = port.providerAvailability().freshProviderCount;
+    return {
+      status: providerCount > 0 ? 'ready' : 'unavailable',
+      owner: 'computer',
+      providerCount,
+    };
+  }
   if (request.method === 'computer_runtime_action') {
     return await executeRuntimeAction(port, runtimeActionInput(params.action));
   }
@@ -405,8 +475,9 @@ async function createRuntimeComputerChatgptExtension(controllerHome: string): Pr
   // broker listens when an active Runtime release is present. Fixture/tests
   // without a release keep the socket-only path; production Runtime always has
   // a release and must not leave a stale unpacked extension loaded.
+  const externallyManagedProjection = process.env.FORGE_CHATGPT_EXTENSION_EXTERNAL_PROJECTION === '1';
   const existingProjection = inspectComputerChatgptExtensionProjection(controllerHome);
-  if (existingProjection.state !== 'runtime_release_incomplete') {
+  if (!externallyManagedProjection && existingProjection.state !== 'runtime_release_incomplete') {
     const projection = projectComputerChatgptExtension(controllerHome);
     if (!projection.projectionCurrent) {
       throw new Error(`COMPUTER_CHATGPT_EXTENSION_PROJECTION_FAILED:${projection.state}:${projection.detail}`);
@@ -424,6 +495,7 @@ async function createRuntimeComputerChatgptExtension(controllerHome: string): Pr
     server.listen(socketPath, () => resolve());
   });
   server.unref();
+  liveOwnerPorts.set(controllerHome, port);
   return { controllerHome, socketPath, port, server };
 }
 
@@ -485,6 +557,7 @@ export async function closeRuntimeComputerChatgptExtension(controllerHome: strin
   const pending = runtimes.get(controllerHome);
   if (!pending) return;
   runtimes.delete(controllerHome);
+  liveOwnerPorts.delete(controllerHome);
   const runtime = await pending;
   await runtime.port.close();
   await new Promise<void>((resolve) => runtime.server.close(() => resolve()));

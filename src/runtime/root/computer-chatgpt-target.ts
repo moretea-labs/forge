@@ -13,12 +13,15 @@ export type RuntimeComputerChatgptActionInput =
   | { kind: 'ensure'; identity: ComputerChatgptTargetIdentity }
   | { kind: 'observe'; identity: ComputerChatgptConversationIdentity }
   | { kind: 'refresh'; identity: ComputerChatgptConversationIdentity }
+  | { kind: 'promote'; targetId: string; identity: ComputerChatgptConversationIdentity }
   | { kind: 'find_marker'; marker: string; bootstrapKey: string }
+  | { kind: 'cleanup'; activeResourceKeys: string[] }
   | {
       kind: 'prepare' | 'dispatch';
       identity: ComputerChatgptTargetIdentity;
       prompt: string;
       mode?: 'send' | 'resume' | 'recover';
+      expectedDraft?: string;
     };
 
 const ports = new Map<string, ComputerChatgptConversationTargetPort>();
@@ -39,6 +42,31 @@ async function executeRuntimeAction(
   port: ComputerChatgptConversationTargetPort,
   action: RuntimeComputerChatgptActionInput,
 ): Promise<Record<string, unknown>> {
+  if (action.kind === 'promote') {
+    const promoted = await port.promoteBootstrap(action.targetId, action.identity);
+    if (promoted.state !== 'ready') {
+      return {
+        state: promoted.state,
+        failure: promoted.failure,
+        ...(promoted.observation ? { observation: promoted.observation } : {}),
+      };
+    }
+    return {
+      state: 'ready',
+      targetId: promoted.target.targetId,
+      identity: action.identity,
+      ...(promoted.observation ? { observation: promoted.observation } : {}),
+    };
+  }
+
+  if (action.kind === 'cleanup') {
+    await port.cleanup(action.activeResourceKeys);
+    return {
+      state: 'ready',
+      cleanup: { activeResourceKeys: action.activeResourceKeys },
+    };
+  }
+
   if (action.kind === 'find_marker') {
     const results = await port.findBySubmittedMarker(action.marker, action.bootstrapKey);
     const matches: Array<Record<string, unknown>> = [];
@@ -99,7 +127,7 @@ async function executeRuntimeAction(
       state: 'ready',
       targetId: exact.target.targetId,
       identity: action.identity,
-      prepare: await exact.target.prepare(action.prompt, { mode: action.mode }),
+      prepare: await exact.target.prepare(action.prompt, { mode: action.mode, expectedDraft: action.expectedDraft }),
     };
   }
 
@@ -125,6 +153,11 @@ export async function runtimeComputerChatgptAction(
   input: RuntimeComputerChatgptActionInput,
   timeoutMs?: number,
 ): Promise<Record<string, unknown>> {
+  if (process.platform === 'linux' && input.kind === 'prepare' && input.expectedDraft !== undefined)
+    return {
+      state: 'unavailable',
+      failure: { code: 'COMPUTER_CHATGPT_DRAFT_CAS_UNSUPPORTED', retryable: false, phase: 'pre_mutation' },
+    };
   if (process.platform === 'linux')
     return await linuxExtension.runtimeComputerChatgptAction(controllerHome, input, timeoutMs);
   return await executeRuntimeAction(portFor(controllerHome, timeoutMs), input);
@@ -137,6 +170,15 @@ export async function runtimeComputerChatgptInventory(
   if (process.platform === 'linux')
     return await linuxExtension.runtimeComputerChatgptInventory(controllerHome, timeoutMs);
   return await portFor(controllerHome, timeoutMs).inventory();
+}
+
+export function runtimeComputerChatgptLiveProviderStatus(controllerHome: string): {
+  observed: boolean;
+  ready: boolean;
+  providerCount: number;
+} {
+  if (process.platform === 'linux') return linuxExtension.runtimeComputerChatgptLiveProviderStatus(controllerHome);
+  return { observed: false, ready: false, providerCount: 0 };
 }
 
 export async function closeRuntimeComputerChatgptTarget(controllerHome: string): Promise<void> {

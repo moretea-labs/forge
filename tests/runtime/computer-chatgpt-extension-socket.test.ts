@@ -4,16 +4,19 @@ import { createServer, createConnection } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
 import {
   closeRuntimeComputerChatgptExtensionForTest,
   ensureRuntimeComputerChatgptExtension,
   runtimeComputerChatgptAction,
   runtimeComputerChatgptInventory,
+  runtimeComputerChatgptLiveProviderStatus,
 } from '../../src/runtime/root/computer-chatgpt-extension';
 import {
   closeRuntimeComputerChatgptTarget,
   runtimeComputerChatgptInventory as productionInventory,
 } from '../../src/runtime/root/computer-chatgpt-target';
+import { runtimeComputerInteractionTargetAuthority } from '../../src/runtime/root/computer-target-composition';
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -96,6 +99,93 @@ test('Computer heartbeat tolerates bounded Windows-to-WSL clock skew without tru
     conversations: [],
   });
   expect(tooFarFuture).toMatchObject({ ok: true, result: { recorded: false } });
+});
+
+test('broker health requires a fresh ChatGPT extension heartbeat', async () => {
+  const controllerHome = home();
+  const runtime = await ensureRuntimeComputerChatgptExtension(controllerHome);
+
+  const cold = await jsonlRpc(runtime.socketPath, 'health', {});
+  expect(cold).toMatchObject({
+    ok: true,
+    result: { status: 'unavailable', owner: 'computer', providerCount: 0 },
+  });
+
+  await jsonlRpc(runtime.socketPath, 'computer_extension_heartbeat', {
+    providerId: 'browser.chrome-extension',
+    providerInstanceId: 'health-fixture',
+    observedAt: new Date().toISOString(),
+    conversations: [],
+  });
+
+  const hot = await jsonlRpc(runtime.socketPath, 'health', {});
+  expect(hot).toMatchObject({
+    ok: true,
+    result: { status: 'ready', owner: 'computer', providerCount: 1 },
+  });
+});
+
+test('Computer health reports live exact ChatGPT extension separately from unsupported native Browser/Desktop', async () => {
+  const controllerHome = home();
+  const manifest = () =>
+    computerPluginAdapter.buildManifest(1, undefined, controllerHome, {
+      controllerHome,
+      repoId: 'fixture',
+      repoRoot: controllerHome,
+      controllerScoped: true,
+    });
+  expect(runtimeComputerChatgptLiveProviderStatus(controllerHome)).toMatchObject({ observed: false, ready: false });
+  const runtime = await ensureRuntimeComputerChatgptExtension(controllerHome);
+  expect(manifest().health.details?.chatgpt).toMatchObject({ state: 'unavailable', ready: false, providerCount: 0 });
+  await jsonlRpc(runtime.socketPath, 'computer_extension_heartbeat', {
+    providerId: 'browser.chrome-extension',
+    providerInstanceId: 'windows-chrome',
+    observedAt: new Date().toISOString(),
+    conversations: [],
+  });
+  expect(manifest().health).toMatchObject({
+    state: 'degraded',
+    ready: false,
+    details: {
+      partial: true,
+      browser: { ready: false },
+      desktop: { supported: false, ready: false },
+      chatgpt: { state: 'ready', ready: true, providerCount: 1, siteScope: 'https://chatgpt.com/*' },
+    },
+  });
+  await closeRuntimeComputerChatgptExtensionForTest(controllerHome);
+  expect(runtimeComputerChatgptLiveProviderStatus(controllerHome)).toMatchObject({ observed: false, ready: false });
+});
+
+test('Supervisor cleanup action keeps one active resource per lane and delegates physical ownership to Provider', async () => {
+  const controllerHome = home();
+  const runtime = await ensureRuntimeComputerChatgptExtension(controllerHome);
+  const calls: string[][] = [];
+  const original = runtime.port.cleanup.bind(runtime.port);
+  runtime.port.cleanup = async (activeResourceKeys) => {
+    calls.push([...activeResourceKeys]);
+  };
+  try {
+    const activeResourceKeys = [
+      'chatgpt.conversation:active-one',
+      'chatgpt.bootstrap:supervisor:lane:v2:successor:old',
+    ];
+    const result = await jsonlRpc(runtime.socketPath, 'computer_runtime_action', {
+      action: { kind: 'cleanup', activeResourceKeys: [...activeResourceKeys, activeResourceKeys[0]] },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      result: { state: 'ready', cleanup: { activeResourceKeys } },
+    });
+    expect(calls).toEqual([activeResourceKeys]);
+
+    const invalid = await jsonlRpc(runtime.socketPath, 'computer_runtime_action', {
+      action: { kind: 'cleanup', activeResourceKeys: ['https://chatgpt.com/c/not-a-resource-key'] },
+    });
+    expect(invalid).toMatchObject({ ok: false });
+  } finally {
+    runtime.port.cleanup = original;
+  }
 });
 
 test('Computer exact-target socket owns heartbeat, claim, and completion without Supervisor state', async () => {
@@ -750,10 +840,13 @@ test('canonical Computer socket opens one Project bootstrap and reconciles its s
       },
     },
   });
-  expect(await ensurePromise).toMatchObject({
+  const ensured = await ensurePromise;
+  expect(ensured).toMatchObject({
     state: 'ready',
     identity: { namespace: 'chatgpt.bootstrap', bootstrapKey, projectUrl },
   });
+  const bootstrapTargetId = String(ensured.targetId ?? '');
+  expect(bootstrapTargetId).toMatch(/^computer_target_[a-f0-9]{32}$/);
 
   const marker = '[forge-supervisor project=forge-source-wsl run=test]';
   const findPromise = runtimeComputerChatgptAction(
@@ -797,9 +890,46 @@ test('canonical Computer socket opens one Project bootstrap and reconciles its s
     matches: [
       {
         state: 'ready',
+        targetId: bootstrapTargetId,
         identity: { namespace: 'chatgpt.conversation', conversationId: 'successor-123', canonicalUrl },
       },
     ],
+  });
+
+  const promoted = await runtimeComputerChatgptAction(
+    controllerHome,
+    {
+      kind: 'promote',
+      targetId: bootstrapTargetId,
+      identity: { namespace: 'chatgpt.conversation', conversationId: 'successor-123', canonicalUrl },
+    },
+    3_000,
+  );
+  expect(promoted).toMatchObject({
+    state: 'ready',
+    identity: { namespace: 'chatgpt.conversation', conversationId: 'successor-123', canonicalUrl },
+  });
+  expect(promoted.targetId).not.toBe(bootstrapTargetId);
+  const authority = runtimeComputerInteractionTargetAuthority();
+  expect(
+    authority.findSurfaceByStableIdentity(controllerHome, {
+      surfaceType: 'browser-tab',
+      ownership: 'provider_owned',
+      resource: { namespace: 'chatgpt.bootstrap', key: bootstrapKey },
+    }),
+  ).toBeUndefined();
+  expect(
+    authority.findSurfaceByStableIdentity(controllerHome, {
+      surfaceType: 'browser-tab',
+      ownership: 'provider_owned',
+      resource: { namespace: 'chatgpt.conversation', key: 'successor-123' },
+    })?.providerBinding,
+  ).toMatchObject({
+    providerId: 'browser.chrome-extension',
+    providerSessionId: provider,
+    browserProduct: 'chrome',
+    windowId: '31',
+    tabId: '41',
   });
 });
 

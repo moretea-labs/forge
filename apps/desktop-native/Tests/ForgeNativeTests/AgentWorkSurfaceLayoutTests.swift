@@ -101,21 +101,22 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
       AgentConversationHeaderContract.requiredActionIdentifiers.contains("agent.changes"))
   }
 
-  func testCapabilityInspectorHidesPlaceholdersAndOffersMCPRecovery() throws {
+  func testCapabilityInspectorShowsOnlyBackendBackedExtensionsAndOffersRecovery() throws {
     let testFile = URL(fileURLWithPath: #filePath)
     let packageRoot =
       testFile
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-    let sourceURL = packageRoot.appendingPathComponent(
-      "Sources/ForgeNative/AgentWorkbenchViews.swift")
-    let source = try String(contentsOf: sourceURL, encoding: .utf8)
+    let capURL = packageRoot.appendingPathComponent(
+      "Sources/ForgeNative/AgentCapabilitiesInspector.swift")
+    let capSource = try String(contentsOf: capURL, encoding: .utf8)
 
-    XCTAssertTrue(source.contains("ForEach(AgentCapabilityExtension.visibleCases)"))
-    XCTAssertFalse(source.contains("Text(\"扩展能力\")"))
-    XCTAssertTrue(source.contains("actionTitle:mcpRefreshTitle"))
-    XCTAssertTrue(source.contains("await model.loadToolSurface()"))
+    XCTAssertTrue(capSource.contains("ForEach(AgentCapabilityExtension.visibleCases)"))
+    XCTAssertFalse(capSource.contains("Text(\"扩展能力\")"))
+    XCTAssertTrue(capSource.contains("actionTitle:extensionActionTitle(extensionPoint)"))
+    XCTAssertTrue(capSource.contains("return mcpRefreshTitle"))
+    XCTAssertTrue(capSource.contains("await model.loadToolSurface()"))
   }
 
   func testCapabilityExtensionSlotsKeepStableBackendIndependentIdentity() {
@@ -127,8 +128,8 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
     XCTAssertEqual(
       AgentCapabilityExtension.allCases.map(\.title),
       ["Skills", "MCP / 外部工具", "Agents", "Commands", "Hooks"])
-    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.rawValue), ["mcp"])
-    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.title), ["MCP / 外部工具"])
+    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.rawValue), ["skills", "mcp", "agents", "commands", "hooks"])
+    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.title), ["Skills", "MCP / 外部工具", "Agents", "Commands", "Hooks"])
     XCTAssertEqual(
       AgentCapabilityExtension.allCases.map(\.accessibilityIdentifier),
       [
@@ -166,7 +167,7 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
       "Sources/ForgeNative/AgentWorkbenchViews.swift")
     let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
-    XCTAssertTrue(source.contains("private var inspectorToggleButton"))
+    XCTAssertTrue(source.contains("var inspectorToggleButton"))
     XCTAssertTrue(source.contains("if workSurfaceVisible {"))
     XCTAssertTrue(source.contains("closeWorkSurface()"))
     XCTAssertFalse(source.contains(#".accessibilityIdentifier("agent.work-surface.close")"#))

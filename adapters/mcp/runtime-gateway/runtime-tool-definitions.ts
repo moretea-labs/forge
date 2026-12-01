@@ -277,19 +277,47 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
   ),
   definition(
     'rh_project',
-    'Preferred ChatGPT facade for optional durable Requirement/Plan semantic context, Workflow execution, browser schedules, and ChatGPT Launch Session. Ordinary execution and validation use direct domain capabilities.',
+    'Preferred ChatGPT facade for optional durable Requirement/Plan semantic context, Requirement Autopilot, Workflow execution, browser schedules, and ChatGPT Launch Session. Ordinary execution and validation use direct domain capabilities.',
     {
       repo_id: repoId,
       checkout_id: {
         type: 'string',
-        description: 'Optional exact checkout identity for repository-bound Plan, Workflow, or Schedule operations.',
+        description:
+          'Optional exact checkout identity for repository-bound Plan, Workflow, Schedule, or Autopilot operations.',
       },
       operation: {
         type: 'string',
         enum: [...RH_PROJECT_MODEL_OPERATIONS],
         description:
-          'Project and Requirement operations manage canonical semantic records; project_attach_requirement links an existing Requirement through a selected Project repository placement without duplicating or changing its semantic state. Set repo_id when a Project has multiple repository placements. Plan operations manage delivery structure. Workflow execution and browser schedules are Work-free; launcher_start opens a ChatGPT session or sends one explicit Prompt through its task-bound active conversation.',
+          'Project and Requirement operations manage canonical semantic records; autopilot_* operations own explicit Requirement Autopilot authorization/run controls without adding another top-level tool. Plan operations manage delivery structure. Workflow execution and browser schedules are Work-free; launcher_start opens a ChatGPT session or sends one explicit Prompt through its task-bound active conversation.',
       },
+      confirm_authorization: {
+        type: 'boolean',
+        description:
+          'Must be true for autopilot_authorize; other rh_project operations retain their existing authorization semantics.',
+      },
+      model: {
+        type: 'string',
+        description: 'Optional Autopilot provider model override for autopilot_authorize.',
+      },
+      max_total_tokens: { type: 'number', minimum: 1000, maximum: 500000 },
+      max_turns: { type: 'number', minimum: 1, maximum: 48 },
+      max_tool_calls: { type: 'number', minimum: 1, maximum: 128 },
+      checkpoint_plan_ids: {
+        type: 'array',
+        maxItems: 64,
+        items: { type: 'string' },
+        description: 'Optional Plan nodes that pause an Autopilot run for human acceptance.',
+      },
+      approved_checkpoint_run_id: {
+        type: 'string',
+        description: 'Exact paused Autopilot Run ID explicitly accepted before autopilot_resume.',
+      },
+      approved_checkpoint_plan_id: {
+        type: 'string',
+        description: 'Exact paused Plan ID explicitly accepted before autopilot_resume.',
+      },
+      expires_in_minutes: { type: 'number', minimum: 1, description: 'Autopilot authorization TTL.' },
       limit: {
         type: 'number',
         minimum: 1,
@@ -385,7 +413,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       requirement_id: {
         type: 'string',
         description:
-          'Stable Requirement identity for Requirement operations, project_attach_requirement, Plan provenance, or optional Workflow semantic guard.',
+          'Stable Requirement identity for Requirement operations, project_attach_requirement, Autopilot operations, Plan provenance, or optional Workflow semantic guard.',
       },
       requirement_parent_id: {
         type: 'string',
@@ -413,7 +441,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
         type: 'number',
         minimum: 1,
         description:
-          'For semantic plan_create, atomically compare the current parent Requirement semantic revision before writing the Plan. Pass the exact revision accepted by the user; stale proposals are rejected.',
+          'For semantic plan_create, compare the current parent Requirement revision before writing the Plan; for autopilot_authorize, bind authorization to the exact reviewed Requirement revision. Stale revisions are rejected.',
       },
       requirement_title: {
         type: 'string',
@@ -767,7 +795,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       repair_operation: { type: 'string', enum: ['diagnose', 'repair', 'verify', 'handoff'] },
       authorize_destructive_cleanup: { type: 'boolean' },
       detail_level: { type: 'string', enum: ['summary', 'detail'] },
-      reason: { type: 'string', description: 'Bounded reason for a work stop or repair record.' },
+      reason: { type: 'string', description: 'Bounded reason for Autopilot revoke, a work stop, or repair record.' },
     },
     [],
     false,

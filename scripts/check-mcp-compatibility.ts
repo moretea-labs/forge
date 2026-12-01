@@ -1,10 +1,8 @@
 import { readFileSync } from 'fs';
 import { FORGE_TOOL_SURFACE, FORGE_VERSION, forgeToolSurfaceFingerprint } from '../src/runtime/shared/runtime-config';
-import { injectCognitionSettlementFields } from '../adapters/mcp/runtime-gateway/cognition-settlement';
-import { injectDurableCommandFields } from '../adapters/mcp/runtime-gateway/router';
 import { runtimePolicy } from '../adapters/mcp/multi-repository';
 import { buildMcpToolDefinitions } from '../adapters/mcp/tool-mapping/tools';
-import { controllerExposureSnapshot } from '../adapters/mcp/toolset';
+import { controllerExposureSnapshot, projectControllerToolDefinitionForModel } from '../adapters/mcp/toolset';
 import type { MultiRepositoryMcpToolContext } from '../adapters/mcp/multi-repository';
 import { accessToolDefinitions } from '../adapters/mcp/tool-mapping/access-tools';
 import { repositoryToolDefinitions } from '../adapters/mcp/tool-mapping/repository-tools';
@@ -13,9 +11,10 @@ import { executionToolDefinitions } from '../adapters/mcp/runtime-gateway/execut
 import { processToolDefinitions } from '../adapters/mcp/runtime-gateway/process-tools';
 import { PREFERRED_CONTROLLER_TOOL_NAMES, PREFERRED_FACADE_TOOL_NAMES } from '../adapters/mcp/toolset';
 
-// The preferred model-routing list remains small; actual tools/list always
-// exposes the complete authoritative registry, without exposure modes.
+// The public tools/list is intentionally bounded. The broader implementation
+// registry remains an internal compatibility/capability substrate.
 const MAX_PREFERRED_TOOL_COUNT = 24;
+const MAX_PREFERRED_TOOL_SCHEMA_BYTES = 30_000;
 // Complete-registry migrations are explicit and independent of the stable
 // preferred contract. 2026-10-23: retire the nine specialized legacy Markdown,
 // PRD/Sprint listing, repository-state summary and controller-packet helpers;
@@ -48,7 +47,14 @@ const MAX_PREFERRED_TOOL_COUNT = 24;
 // git_diff_paths/git_stage_paths/git_commit_paths, and the raw git-apply
 // repository_change_verify composite. Direct Edit and repository.git capability
 // actions remain canonical; validation stays separate through run_check.
-const EXPECTED_EXPOSED_NAME_FINGERPRINT = 'b1d970d76e60be3c';
+// 2026-11-30 #313: restore read_repository_file and repository_get schemas
+// after their routing remained live but the registry definitions were accidentally
+// dropped. This restores the existing preferred contract and refreshes only the
+// complete-registry name fence for the two re-exposed canonical reads.
+// 2026-11-30 #300: tools/list is now the bounded preferred surface. Managed credential
+// authorization is folded into rh_access credential_* and Requirement Autopilot into
+// rh_project autopilot_* so the model-facing name set stays small without dropping capability.
+const EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT = '6086e0b474adb297';
 
 // #197 decomposition authority: the public/frozen Tool Contract is an explicit
 // baseline, independent from whichever internal adapter currently defines a
@@ -72,14 +78,15 @@ const EXPECTED_PREFERRED_CONTROLLER_TOOL_NAMES = [
   'rh_status',
   'rh_inbox',
   'rh_context',
-  'rh_project',
   'capability_execute',
 ] as const;
 // The stable bounded surface now includes the generic typed capability executor
 // already shipped on main. V3 Work objective relations intentionally extend only
 // the existing rh_project input schema; both changes must invalidate stale Connector
 // schema snapshots without adding a parallel execution or graph authority.
-const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
+// 2026-11-30 #300: rh_project remains an internal ABI owner but leaves the default
+// tools/list; Project semantics load on demand through controller.project_semantics.
+const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // Every public object-schema tool carries shared transport metadata only through
 // the final tools/list materialization path. Tool schema revisions
 // intentionally invalidate stale Connector schema snapshots.
@@ -148,7 +155,17 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '531c8020345c2029';
 // 2026-11-27 #718 adds the existing Schedule Engine's read-only github_issue_watch
 // mode and bounded repository/issue observation arguments; no second Scheduler
 // or model-continuation authority is introduced.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '07d713057df8f268';
+// 2026-11-30 #300: pure read tools no longer advertise unused durable scheduling controls;
+// domain-owned tool fields override shared defaults so published constraints stay exact.
+// 2026-11-30 #300: routine read tools also omit cognition settlement; terminal process_wait/result_read
+// keep it so a meaningful terminal outcome can settle learning without another MCP round trip.
+// 2026-11-30 #729: repository_manage gains stable source checkout-policy configuration and
+// execute_command gains one explicit isolation hint. Existing preferred tool names remain unchanged;
+// refresh the exact schema fence so stale Connector snapshots cannot retain pinned=current semantics.
+// 2026-11-30 #730: model-facing tools/list omits advanced admission/queue/execution timeout
+// controls everywhere and keeps cognition settlement only on terminal process/result reads;
+// the internal call contract continues to accept all hidden advanced fields.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '96c97d8135586eb6';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
@@ -176,8 +193,9 @@ const defaultFingerprint = forgeToolSurfaceFingerprint(defaultNames);
 const stableDefinitions = defaultNames
   .map((name) => definitionByName.get(name))
   .filter((tool) => tool !== undefined)
-  .map((tool) => injectCognitionSettlementFields(injectDurableCommandFields(tool)));
+  .map(projectControllerToolDefinitionForModel);
 const stableSchemaFingerprint = forgeToolSurfaceFingerprint(stableDefinitions);
+const stableSchemaBytes = Buffer.byteLength(JSON.stringify(stableDefinitions));
 const fullFingerprint = forgeToolSurfaceFingerprint(fullNames);
 const duplicateDefault = defaultNames.filter((name, index) => defaultNames.indexOf(name) !== index);
 const missingDefault = defaultNames.filter((name) => !fullNames.includes(name));
@@ -231,21 +249,29 @@ if (defaultNames.length > MAX_PREFERRED_TOOL_COUNT) {
     `preferred controller tool list exceeds its advisory size budget: ${defaultNames.length} > ${MAX_PREFERRED_TOOL_COUNT}`,
   );
 }
+if (stableSchemaBytes > MAX_PREFERRED_TOOL_SCHEMA_BYTES) {
+  failures.push(
+    'preferred controller schema exceeds byte budget: ' + stableSchemaBytes + ' > ' + MAX_PREFERRED_TOOL_SCHEMA_BYTES,
+  );
+}
 if (duplicateDefault.length)
   failures.push(`preferred-name duplicate names: ${[...new Set(duplicateDefault)].join(', ')}`);
 if (missingDefault.length)
   failures.push(`preferred tools missing from registered definitions: ${missingDefault.join(', ')}`);
 if (sourceCollisions.length) failures.push(`tool schema authority collisions: ${sourceCollisions.join(', ')}`);
-for (const name of ['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project']) {
+for (const name of PREFERRED_FACADE_TOOL_NAMES) {
   if (!preferredNames.includes(name)) failures.push(`preferred facade surface missing: ${name}`);
   if (!defaultNames.includes(name)) failures.push(`preferred list missing facade tool: ${name}`);
+}
+if (defaultNames.includes('rh_project')) {
+  failures.push('rh_project must remain internal and load through controller.project_semantics, not public tools/list');
 }
 if (fullNames.length < defaultNames.length) {
   failures.push('complete MCP registry is missing preferred capability names');
 }
-if (fullFingerprint !== EXPECTED_EXPOSED_NAME_FINGERPRINT) {
+if (fullFingerprint !== EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT) {
   failures.push(
-    `complete MCP tool-name fingerprint changed: ${fullFingerprint} != ${EXPECTED_EXPOSED_NAME_FINGERPRINT}`,
+    `internal MCP registry tool-name fingerprint changed: ${fullFingerprint} != ${EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT}`,
   );
 }
 const projectedNames = controllerExposureSnapshot({
@@ -254,8 +280,8 @@ const projectedNames = controllerExposureSnapshot({
   controllerHome: process.cwd(),
   repoRoot: process.cwd(),
 } as MultiRepositoryMcpToolContext).actualToolNames.sort();
-if (projectedNames.join('\n') !== [...fullNames].sort().join('\n')) {
-  failures.push('controller_capabilities expectation differs from the complete MCP registry');
+if (projectedNames.join('\n') !== [...defaultNames].sort().join('\n')) {
+  failures.push('public MCP projection differs from the bounded preferred controller surface');
 }
 
 const rhProjectDefinition = runtimeToolDefinitions.find((tool) => tool.name === 'rh_project');
@@ -296,8 +322,11 @@ console.log(
       preferredFingerprint: defaultFingerprint,
       preferredSchemaFingerprint: stableSchemaFingerprint,
       preferredToolBudget: MAX_PREFERRED_TOOL_COUNT,
-      exposedToolCount: fullNames.length,
-      exposedNameFingerprint: fullFingerprint,
+      preferredSchemaBytes: stableSchemaBytes,
+      preferredSchemaByteBudget: MAX_PREFERRED_TOOL_SCHEMA_BYTES,
+      publicToolCount: defaultNames.length,
+      internalRegistryToolCount: fullNames.length,
+      internalRegistryNameFingerprint: fullFingerprint,
       sourceToolCounts: Object.fromEntries(Object.entries(sourceGroups).map(([name, tools]) => [name, tools.length])),
       sourceCollisions: [...new Set(sourceCollisions)].sort(),
       accessModeChangesSchema: false,

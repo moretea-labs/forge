@@ -1,0 +1,190 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import {
+  discoverAgentCommands,
+  discoverAgentHooks,
+  discoverAgentProfiles,
+  discoverAgentSkills,
+  readAgentProfileConsultationFromInventory,
+  readInvokedAgentCommandFromInventory,
+  readSelectedAgentSkillContextsFromInventory,
+} from '../../src/runtime/control-plane/facade/agent-extension-discovery';
+import { ROUTES } from '../../src/runtime/shared/hook-route-contract';
+import { ROUTES as CLI_ROUTES } from '../../src/cli/hook/route-registry';
+
+const roots: string[] = [];
+function fixtureRoot(): string {
+  const root = join(tmpdir(), `forge-agent-extension-${process.pid}-${roots.length}`);
+  roots.push(root);
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+afterEach(() => {
+  while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+
+describe('agent extension skill discovery', () => {
+  test('discovers bounded personal and project SKILL.md sources and deduplicates symlinks', () => {
+    const root = fixtureRoot();
+    const home = join(root, 'home');
+    const repo = join(root, 'repo');
+    const projectSkill = join(repo, '.agents', 'skills', 'release');
+    const personalSkill = join(home, '.agents', 'skills', 'review');
+    const unrelatedSkill = join(repo, 'not-a-skill-root');
+    mkdirSync(projectSkill, { recursive: true });
+    mkdirSync(personalSkill, { recursive: true });
+    mkdirSync(unrelatedSkill, { recursive: true });
+    writeFileSync(join(projectSkill, 'SKILL.md'), '---\nname: Release Guard\ndescription: Validate release state.\n---\n');
+    writeFileSync(join(personalSkill, 'SKILL.md'), '---\nname: Review\ndescription: Review changes.\n---\n');
+    writeFileSync(join(unrelatedSkill, 'SKILL.md'), '---\nname: Not Registered\n---\n');
+    mkdirSync(join(home, '.codex', 'skills'), { recursive: true });
+    symlinkSync(personalSkill, join(home, '.codex', 'skills', 'review'), 'dir');
+    const copiedSkill = join(home, '.claude', 'skills', 'review-copy');
+    mkdirSync(copiedSkill, { recursive: true });
+    writeFileSync(join(copiedSkill, 'SKILL.md'), readFileSync(join(personalSkill, 'SKILL.md')));
+
+    const result = discoverAgentSkills({ home, repositoryRoot: repo });
+
+    expect(result.items.map((item) => [item.name, item.scope, item.source])).toEqual([
+      ['Release Guard', 'project', 'project:.agents/skills'],
+      ['Review', 'personal', 'personal:codex'],
+    ]);
+    expect(result.items[0]?.description).toBe('Validate release state.');
+    expect(result.items.every((item) => item.available)).toBe(true);
+  });
+
+  test('reads selected Skill instructions only by discovered opaque ID', () => {
+    const root = fixtureRoot();
+    const home = join(root, 'home');
+    const repo = join(root, 'repo');
+    const skillRoot = join(home, '.agents', 'skills', 'review');
+    mkdirSync(skillRoot, { recursive: true });
+    writeFileSync(join(skillRoot, 'SKILL.md'), '---\nname: Review\n---\nUse focused review steps.\n');
+
+    const discovered = discoverAgentSkills({ home, repositoryRoot: repo });
+    const skill = discovered.items[0]!;
+    expect(skill.id).toMatch(/^skill:[a-f0-9]{24}$/);
+    expect(skill.id.includes(home)).toBe(false);
+
+    const selected = readSelectedAgentSkillContextsFromInventory(discovered.items, [skill.id]);
+    expect(selected.missingIds).toEqual([]);
+    expect(selected.items[0]?.instructions).toContain('Use focused review steps.');
+
+    const absent = readSelectedAgentSkillContextsFromInventory(discovered.items, [
+      'skill:000000000000000000000000',
+    ]);
+    expect(absent.items).toEqual([]);
+    expect(absent.missingIds).toEqual(['skill:000000000000000000000000']);
+  });
+});
+
+
+
+test('discovers valid Claude Agent profiles and keeps permission metadata out of inventory', () => {
+  const root = fixtureRoot();
+  const home = join(root, 'home');
+  const repo = join(root, 'repo');
+  const project = join(repo, '.claude', 'agents');
+  const personal = join(home, '.claude', 'agents');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(personal, { recursive: true });
+
+  writeFileSync(
+    join(project, 'reviewer.md'),
+    '---\nname: code-reviewer\ndescription: Reviews changed code\nmodel: sonnet\ntools: Read, Grep\npermissionMode: bypassPermissions\nmcpServers: local\n---\nReview carefully.\n',
+  );
+  writeFileSync(
+    join(personal, 'reviewer.md'),
+    '---\nname: code-reviewer\ndescription: Personal reviewer\nmodel: opus\n---\nPersonal review.\n',
+  );
+  writeFileSync(
+    join(personal, 'docs.md'),
+    '---\nname: docs-helper\ndescription: Keeps docs accurate\n---\nUpdate docs.\n',
+  );
+  writeFileSync(
+    join(personal, 'invalid.md'),
+    '---\nname: missing-description\n---\nInvalid profile.\n',
+  );
+
+  const result = discoverAgentProfiles({ home, repositoryRoot: repo });
+
+  expect(result.items.map((item) => [item.name, item.scope, item.source, item.model])).toEqual([
+    ['code-reviewer', 'project', 'project:.claude/agents', 'sonnet'],
+    ['docs-helper', 'personal', 'personal:.claude/agents', undefined],
+  ]);
+  expect(result.items.every((item) => /^agent-profile:[a-f0-9]{24}$/.test(item.id))).toBe(true);
+  expect(Object.keys(result.items[0] ?? {})).not.toContain('tools');
+  expect(Object.keys(result.items[0] ?? {})).not.toContain('permissionMode');
+  const consultation = readAgentProfileConsultationFromInventory(result.items, result.items[0]!.id);
+  expect(consultation.missing).toBe(false);
+  expect(consultation.item?.name).toBe('code-reviewer');
+  expect(consultation.item?.instructions).toBe('Review carefully.');
+  expect(consultation.item?.instructions).not.toContain('permissionMode');
+  expect(consultation.item?.instructions).not.toContain('tools:');
+  expect(consultation.item?.contentSha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(readAgentProfileConsultationFromInventory(result.items, 'agent-profile:000000000000000000000000'))
+    .toEqual({ item: null, missing: true });
+});
+
+
+test('discovers and invokes real nested Claude commands without importing frontmatter authority', () => {
+  const root = fixtureRoot();
+  const home = join(root, 'home');
+  const repo = join(root, 'repo');
+  const project = join(repo, '.claude', 'commands');
+  const personal = join(home, '.claude', 'commands', 'zcf');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(personal, { recursive: true });
+  writeFileSync(
+    join(project, 'release.md'),
+    '---\ndescription: Project release\nargument-hint: <version>\nallowed-tools: Bash(*)\n---\nRelease $ARGUMENTS\n',
+  );
+  writeFileSync(join(project, 'ignore.txt'), 'not a command\n');
+  writeFileSync(join(personal, 'feat.md'), '# Feature\n');
+  mkdirSync(join(home, '.claude', 'commands'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'commands', 'release.md'), '# Personal release\n');
+
+  const result = discoverAgentCommands({ home, repositoryRoot: repo });
+
+  expect(result.items.map((item) => [item.name, item.scope, item.source])).toEqual([
+    ['/release', 'project', 'project:.claude/commands'],
+    ['/zcf/feat', 'personal', 'personal:.claude/commands'],
+  ]);
+  expect(result.items.every((item) => /^command:[a-f0-9]{24}$/.test(item.id))).toBe(true);
+  expect(result.items[0]?.description).toBe('Project release');
+  expect(result.items[0]?.argumentHint).toBe('<version>');
+
+  const invoked = readInvokedAgentCommandFromInventory(result.items, '/release', '1.2.3');
+  expect(invoked.missing).toBe(false);
+  expect(invoked.item?.prompt).toBe('Release 1.2.3');
+  expect(invoked.item?.prompt).not.toContain('allowed-tools');
+  expect(invoked.item?.contentSha256).toMatch(/^[a-f0-9]{64}$/);
+
+  const noPlaceholder = readInvokedAgentCommandFromInventory(result.items, '/zcf/feat', 'dark mode');
+  expect(noPlaceholder.item?.prompt).toContain('# Feature');
+  expect(noPlaceholder.item?.prompt).toContain('[Invocation arguments]\ndark mode');
+
+  const missing = readInvokedAgentCommandFromInventory(result.items, '/missing', '');
+  expect(missing).toEqual({ item: null, missing: true });
+});
+
+test('uses the shared hook route contract and reports repository script coverage', () => {
+  const root = fixtureRoot();
+  const hookRoot = join(root, '.ai', 'hooks');
+  mkdirSync(hookRoot, { recursive: true });
+
+  const empty = discoverAgentHooks(root);
+  expect(empty.items.length).toBe(ROUTES.length);
+  expect(empty.eventCount).toBe(5);
+  expect(empty.configuredRouteCount).toBe(0);
+  expect(CLI_ROUTES).toEqual(ROUTES);
+
+  for (const script of new Set(ROUTES.flatMap((route) => [...route.scripts]))) {
+    writeFileSync(join(hookRoot, script), '#!/bin/sh\n');
+  }
+  const configured = discoverAgentHooks(root);
+  expect(configured.configuredRouteCount).toBe(ROUTES.length);
+  expect(configured.items.every((item) => item.configured)).toBe(true);
+});

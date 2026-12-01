@@ -182,6 +182,8 @@ export interface AssistantPluginActionExecutionInput {
   signal?: AbortSignal;
   /** Exact reusable grants bound to the Workflow asset. Never accepts grant contents. */
   authorizationGrantRefs?: readonly string[];
+  /** Exact authorization target approved for this invocation after grant/host-policy resolution. */
+  authorizedTarget?: AssistantPluginAuthorizationTarget;
   /** Internal absolute request deadline; propagated only across nested adapter actions. */
   deadlineAtMs?: number;
   /** Internal proof that this exact adapter instance just built and validated the live provider manifest. */
@@ -213,6 +215,16 @@ export interface AssistantPluginAdapter {
   /** Internal adapters remain exactly addressable by trusted composition but are omitted from normal user-facing plugin listings. */
   exposure?: AssistantPluginExposure;
   buildManifest(
+    previousRevision?: number,
+    previousUpdatedAt?: string,
+    repoRoot?: string,
+    context?: AssistantPluginBuildContext,
+  ): AssistantPluginManifest;
+  /**
+   * Optional non-probing manifest for intent/schema discovery. It describes
+   * the current action contract but is never provider-readiness evidence.
+   */
+  buildDiscoveryManifest?(
     previousRevision?: number,
     previousUpdatedAt?: string,
     repoRoot?: string,

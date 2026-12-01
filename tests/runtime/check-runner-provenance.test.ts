@@ -115,6 +115,77 @@ describe('controller check provenance and failure classification', () => {
     expect(existsSync(join(repoRoot, '.ai/harness/design-system-audit.json'))).toBe(true);
   });
 
+  test('distinct heavy checks overlap when host/resource claims permit it (#725)', async () => {
+    const markerRoot = mkdtempSync(join(tmpdir(), 'forge-heavy-overlap-'));
+    roots.push(markerRoot);
+    const leftMarker = join(markerRoot, 'left');
+    const rightMarker = join(markerRoot, 'right');
+    const rendezvous = (self: string, peer: string) => [
+      process.execPath,
+      '-e',
+      `const fs=require('fs');fs.writeFileSync(${JSON.stringify(self)},'1');const deadline=Date.now()+2500;const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(peer)})){clearInterval(timer);process.exit(0)}if(Date.now()>=deadline){clearInterval(timer);process.exit(23)}},20)`,
+    ];
+    const repoRoot = fixture({
+      'package:check:ci': {
+        command: rendezvous(leftMarker, rightMarker),
+        effects: { reads: ['package.json'], temp: 'isolated' },
+        timeoutMs: 5_000,
+      },
+      'package:check:release': {
+        command: rendezvous(rightMarker, leftMarker),
+        effects: { reads: ['package.json'], temp: 'isolated' },
+        timeoutMs: 5_000,
+      },
+    });
+
+    const [ci, release] = await Promise.all([
+      runControllerCheckAsync(repoRoot, 'package:check:ci'),
+      runControllerCheckAsync(repoRoot, 'package:check:release'),
+    ]);
+
+    expect(ci.ok).toBe(true);
+    expect(release.ok).toBe(true);
+  });
+
+  test('scoped check evidence ignores unrelated edits but stales on declared input changes (#725)', async () => {
+    const delayCommand = [process.execPath, '-e', 'setTimeout(() => process.exit(0), 700)'];
+    const repoRoot = fixture({
+      scoped_unrelated: { command: delayCommand, effects: { reads: ['src/input.txt'] }, timeoutMs: 5_000 },
+      scoped_related: { command: delayCommand, effects: { reads: ['src/input.txt'] }, timeoutMs: 5_000 },
+    });
+    mkdirSync(join(repoRoot, 'src'), { recursive: true });
+    writeFileSync(join(repoRoot, 'src/input.txt'), 'input-v1\n');
+    writeFileSync(join(repoRoot, 'src/unrelated.txt'), 'other-v1\n');
+
+    let unrelatedSpawned!: () => void;
+    const unrelatedStarted = new Promise<void>((resolve) => {
+      unrelatedSpawned = resolve;
+    });
+    const unrelatedResultPromise = runControllerCheckAsync(repoRoot, 'scoped_unrelated', {
+      onSpawn: unrelatedSpawned,
+    });
+    await unrelatedStarted;
+    writeFileSync(join(repoRoot, 'src/unrelated.txt'), 'other-v2\n');
+    const unrelatedResult = await unrelatedResultPromise;
+    expect(unrelatedResult.ok).toBe(true);
+    expect(unrelatedResult.failureClass).toBeUndefined();
+    expect(unrelatedResult.stderr).not.toContain('evidence is stale');
+
+    let relatedSpawned!: () => void;
+    const relatedStarted = new Promise<void>((resolve) => {
+      relatedSpawned = resolve;
+    });
+    const relatedResultPromise = runControllerCheckAsync(repoRoot, 'scoped_related', {
+      onSpawn: relatedSpawned,
+    });
+    await relatedStarted;
+    writeFileSync(join(repoRoot, 'src/input.txt'), 'input-v2\n');
+    const relatedResult = await relatedResultPromise;
+    expect(relatedResult.ok).toBe(false);
+    expect(relatedResult.failureClass).toBe('infrastructure_failure');
+    expect(relatedResult.stderr).toContain('repository revision changed while the check was running');
+  });
+
   test('fails closed when a check adds repository source content', () => {
     const repoRoot = fixture({
       source_drift: {

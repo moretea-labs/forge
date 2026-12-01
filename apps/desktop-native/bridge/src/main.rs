@@ -1493,6 +1493,142 @@ async fn read_project_knowledge(
 }
 
 #[tauri::command]
+async fn read_agent_profile(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    profile_id: String,
+) -> Result<Value, String> {
+    let valid_profile_id = profile_id.starts_with("agent-profile:")
+        && profile_id.len() == 38
+        && profile_id.as_bytes()[14..].iter().all(|byte| {
+            matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+        });
+    if repo_id.trim().is_empty() || repo_id.len() > 256 || !valid_profile_id {
+        return Err("FORGE_DESKTOP_AGENT_PROFILE_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool_scoped(
+        &host, &mut session, repo_id, checkout_id,
+        "desktop-agent-profile-context".into(),
+        "forge_extensions".into(),
+        json!({ "selected_agent_profile_id": profile_id }),
+        false, true,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_AGENT_PROFILE_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
+async fn read_invoked_agent_command(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    command_name: String,
+    invocation_arguments: String,
+) -> Result<Value, String> {
+    let command_name = command_name.trim().to_string();
+    let valid_name = command_name.len() >= 2
+        && command_name.len() <= 160
+        && command_name.starts_with('/')
+        && command_name.as_bytes()[1..].iter().all(|byte| {
+            matches!(byte,
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'
+                | b'.' | b'_' | b'/' | b'-')
+        })
+        && command_name[1..].split('/').all(|segment| !segment.is_empty() && segment != "..");
+    if repo_id.trim().is_empty() || repo_id.len() > 256 || !valid_name
+        || invocation_arguments.len() > 16 * 1024
+    {
+        return Err("FORGE_DESKTOP_AGENT_COMMAND_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool_scoped(
+        &host, &mut session, repo_id, checkout_id,
+        "desktop-invoked-agent-command".into(),
+        "forge_extensions".into(),
+        json!({
+            "invoked_command": {
+                "name": command_name,
+                "arguments": invocation_arguments,
+            }
+        }),
+        false, true,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_AGENT_COMMAND_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
+async fn read_selected_agent_skills(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    skill_ids: Vec<String>,
+) -> Result<Value, String> {
+    if repo_id.trim().is_empty() || repo_id.len() > 256 || skill_ids.len() > 4
+        || skill_ids.iter().any(|value| {
+            !value.starts_with("skill:")
+                || value.len() != 30
+                || !value.as_bytes()[6..].iter().all(|byte| {
+                    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+                })
+        })
+    {
+        return Err("FORGE_DESKTOP_SELECTED_SKILLS_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool_scoped(
+        &host, &mut session, repo_id, checkout_id,
+        "desktop-selected-skill-context".into(),
+        "forge_extensions".into(),
+        json!({ "selected_skill_ids": skill_ids }), false, true,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_SELECTED_SKILLS_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
+async fn read_agent_extensions(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+) -> Result<Value, String> {
+    if repo_id.trim().is_empty() || repo_id.len() > 256 {
+        return Err("FORGE_DESKTOP_AGENT_EXTENSIONS_ARGUMENT_INVALID".into());
+    }
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    let mut session = None;
+    let response = run_local_forge_tool(
+        &host,
+        &mut session,
+        repo_id,
+        checkout_id,
+        "desktop-agent-extension-inventory".into(),
+        "forge_extensions".into(),
+        json!({}),
+        false,
+    ).await?;
+    response.get("result").cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_AGENT_EXTENSIONS_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
 async fn read_plugin_management() -> Result<Value, String> {
     call_runtime_tool("capability_execute", json!({
         "capability_id": "controller.plugins",
@@ -3002,12 +3138,17 @@ fn local_tool_catalog(allow_effects: bool) -> Vec<Value> {
         json!({"type":"function","function":{"name":"read_file","description":"Read bounded lines of a file in the user's selected registered Forge repository. Paths are repo-relative.","parameters":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"git_status","description":"Read actual Git status of the selected Forge project, not a cached model guess.","parameters":{"type":"object","properties":{},"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"git_diff","description":"Inspect a bounded Git diff in the selected repository.","parameters":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"staged":{"type":"boolean"},"max_bytes":{"type":"integer","minimum":100,"maximum":16000}},"additionalProperties":false}}}),
+        json!({"type":"function","function":{"name":"forge_project","description":"Read Forge's canonical Project, Requirement, Plan, or Requirement Autopilot semantic state for the attached repository. Use this only when exact Forge semantic context can change the answer; ordinary source work should use repository tools.","parameters":{"type":"object","properties":{"operation":{"type":"string","enum":["project_list","project_get","requirement_list","requirement_manifest","requirement_get","autopilot_status","plan_get","plan_list"]},"project_id":{"type":"string","maxLength":512},"requirement_id":{"type":"string","maxLength":512},"plan_id":{"type":"string","maxLength":512},"workspace_id":{"type":"string","maxLength":512},"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0,"maximum":100000},"search_query":{"type":"string","maxLength":256},"detail_level":{"type":"string","enum":["summary","detail"]}},"required":["operation"],"additionalProperties":false}}}),
+        json!({"type":"function","function":{"name":"forge_context","description":"Discover Forge capabilities or read bounded canonical repository context when Forge feature availability, plugin schemas, or registered checks can change the next action.","parameters":{"type":"object","properties":{"operation":{"type":"string","enum":["list","get"]},"query":{"type":"string","maxLength":256},"capability_id":{"type":"string","maxLength":512},"requested_check_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":160}},"detail_level":{"type":"string","enum":["summary","detail"]}},"additionalProperties":false}}}),
+        json!({"type":"function","function":{"name":"forge_status","description":"Read bounded canonical Forge Controller/runtime readiness for the attached repository. This is observational only and never repairs or switches Runtime.","parameters":{"type":"object","properties":{"detail_level":{"type":"string","enum":["summary","detail"]}},"additionalProperties":false}}}),
+        json!({"type":"function","function":{"name":"forge_extensions","description":"Discover the attached repository's real local Skills, Claude Agent Profiles, Claude Commands, Forge Hook route coverage, and Controller-confirmed executor readiness. Agent Profiles and executors are distinct: profile frontmatter is descriptive only and never grants Forge authority. Discovery is read-only: it never executes a Command or Hook, logs in, launches an Agent, or activates an extension.","parameters":{"type":"object","properties":{},"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"process_status","description":"Read the canonical Forge Process Runtime status for a previously returned managed process ID. Never re-run a pending command.","parameters":{"type":"object","properties":{"process_id":{"type":"string","minLength":5,"maxLength":128}},"required":["process_id"],"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"patch_plan","description":"Review the preconditions and affected paths of proposed canonical Forge edit operations before applying anything.","parameters":{"type":"object","properties":{"operations":{"type":"array","items":{"type":"object"}}},"required":["operations"],"additionalProperties":false}}}),
         json!({"type":"function","function":{"name":"recall_knowledge","description":"Retrieve a small relevance-ranked advisory Cognitive working set by current task intent, with memory IDs and actual rejection/usage evidence. Use on meaningful strategy changes, not on every tool step. Never treat memory as current code or authorization truth.","parameters":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":160}},"required":["query"],"additionalProperties":false}}}),
     ];
     if allow_effects {
         tools.extend([
+            json!({"type":"function","function":{"name":"forge_capability_execute","description":"Execute a currently neutralized Forge capability through its protocol-neutral owner. This slice supports controller.plugins (get/install_official). First use forge_context with capability_id=controller.plugins to inspect the current action schema/policy. Client Full Access and Forge plugin lifecycle/trust authorities remain mandatory; request_id is supplied by the Client, not by the model.","parameters":{"type":"object","properties":{"capability_id":{"type":"string","enum":["controller.plugins"]},"action":{"type":"string","enum":["get","install_official"]},"arguments":{"type":"object"}},"required":["capability_id","action"],"additionalProperties":false}}}),
             json!({"type":"function","function":{"name":"apply_patch","description":"Apply typed Forge safe-patch operations to the selected registered repository. Forge owns mutation exclusion, fingerprint validation and evidence.","parameters":{"type":"object","properties":{"purpose":{"type":"string"},"operations":{"type":"array","items":{"type":"object"},"minItems":1,"maxItems":16},"allowed_paths":{"type":"array","items":{"type":"string"}}},"required":["purpose","operations"],"additionalProperties":false}}}),
             json!({"type":"function","function":{"name":"run_command","description":"Execute typed command arguments via Forge's authorized Process Runtime and checkout leases. Up to 10 minutes execution; if a managed Process ID is returned, inspect it with process_status before proceeding, never replay the command. No host scope.","parameters":{"type":"object","properties":{"command":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":24},"timeout_ms":{"type":"integer","minimum":1000,"maximum":600000},"max_output_bytes":{"type":"integer","minimum":1000,"maximum":12000}},"required":["command"],"additionalProperties":false}}}),
             json!({"type":"function","function":{"name":"process_cancel","description":"Cancel a previously returned managed Process through the same Native Agent principal, repository and checkout. Use only when the user explicitly asks to stop it or continuing is unsafe; an interrupted observation alone is not a reason to cancel. Read process_status afterward and never replay the command.","parameters":{"type":"object","properties":{"process_id":{"type":"string","minLength":5,"maxLength":128}},"required":["process_id"],"additionalProperties":false}}}),
@@ -3067,6 +3208,7 @@ fn local_effect_outcome(name: &str, receipt: &Value) -> LocalEffectOutcome {
             Some(false) => LocalEffectOutcome::TerminalFailure,
             None => LocalEffectOutcome::Unknown,
         },
+        "forge_capability_execute" => LocalEffectOutcome::Succeeded,
         _ => LocalEffectOutcome::Unknown,
     }
 }
@@ -3102,7 +3244,7 @@ fn local_tool_execution_timeout(name: &str, arguments: &Value) -> std::time::Dur
 }
 
 fn local_tool_timeout_error(name: &str) -> &'static str {
-    if matches!(name, "run_command" | "apply_patch" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback") {
+    if matches!(name, "run_command" | "apply_patch" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback" | "forge_capability_execute") {
         "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN"
     } else {
         "FORGE_DESKTOP_LOCAL_TOOL_TIMEOUT"
@@ -3238,7 +3380,7 @@ impl LocalToolSession {
     }
 }
 
-async fn run_local_forge_tool<H: LocalApiHost + Sync>(
+async fn run_local_forge_tool_scoped<H: LocalApiHost + Sync>(
     host: &H,
     session: &mut Option<LocalToolSession>,
     repo_id: String,
@@ -3247,6 +3389,7 @@ async fn run_local_forge_tool<H: LocalApiHost + Sync>(
     tool_name: String,
     arguments: Value,
     allow_effects: bool,
+    internal_read: bool,
 ) -> Result<Value, String> {
     let tool_timeout = local_tool_execution_timeout(&tool_name, &arguments);
     let timeout_error = local_tool_timeout_error(&tool_name);
@@ -3255,6 +3398,7 @@ async fn run_local_forge_tool<H: LocalApiHost + Sync>(
     if let Some(result) = host.execute_test_tool(&json!({
         "repoId":&repo_id, "checkoutId":&checkout_id, "conversationId":&conversation_id,
         "tool":&tool_name, "arguments":&arguments, "allowEffects":allow_effects,
+        "internalRead":internal_read,
     })) {
         return result;
     }
@@ -3271,8 +3415,25 @@ async fn run_local_forge_tool<H: LocalApiHost + Sync>(
         "tool": tool_name,
         "arguments": arguments,
         "allowEffects": allow_effects,
+        "internalRead": internal_read,
     });
     tool_session.call(payload, tool_timeout, timeout_error).await
+}
+
+async fn run_local_forge_tool<H: LocalApiHost + Sync>(
+    host: &H,
+    session: &mut Option<LocalToolSession>,
+    repo_id: String,
+    checkout_id: Option<String>,
+    conversation_id: String,
+    tool_name: String,
+    arguments: Value,
+    allow_effects: bool,
+) -> Result<Value, String> {
+    run_local_forge_tool_scoped(
+        host, session, repo_id, checkout_id, conversation_id, tool_name, arguments,
+        allow_effects, false,
+    ).await
 }
 
 // Provider-specific tool-call envelope parsing. Execution remains a single
@@ -4097,7 +4258,7 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         } else {
             "Recalled Project/Workspace memories are advisory; use recall_knowledge when new task context warrants it, not per tool call. Read-only access does not authorize learning writes. Current user instructions and repository source facts always take priority."
         };
-        format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through the existing Forge repository authority in the local process, not MCP HTTP. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
+        format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through existing Forge authority in the local process, never through a remote MCP hop. Use forge_extensions when installed Skill, Agent Profile, executor, Command, or Hook availability can change the answer; discovery is read-only and does not execute or activate the extension. Treat Agent Profile frontmatter such as tools, permissionMode, MCP servers, and hooks as non-authoritative metadata: only Forge AccessPolicy and runtime authorities govern effects. Use forge_project only when exact Project, Requirement, Plan, or Autopilot semantic state can change the answer. Use forge_context to discover Forge capabilities or schemas only when availability can change the next action, and forge_status only for runtime readiness or blocked-state diagnostics. Before forge_capability_execute, read controller.plugins with forge_context and follow its current action schema/policy; this slice only executes controller.plugins get/install_official, while other capabilities remain discovery-only until their protocol-neutral owner is exposed. Ordinary source execution should stay on the direct repository tools. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
     } else {
         "You are the Forge Desktop assistant. No Forge project is attached: tools are disabled. Do not invent repository changes or imply that you ran a command. Ask the user to attach a project to work on files.".to_string()
     };
@@ -4292,7 +4453,7 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
                     "FORGE_DESKTOP_API_TURN_CANCELLED".into(), last_effect_request_id.as_deref()
                 ));
             }
-            let effectful = matches!(name.as_str(), "apply_patch" | "run_command" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback");
+            let effectful = matches!(name.as_str(), "apply_patch" | "run_command" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback" | "forge_capability_execute");
             let verification_attempt = name == "run_command" && local_verification_command(&args);
             let command_budget_ms = args.get("timeout_ms").and_then(Value::as_u64)
                 .unwrap_or(60_000).clamp(1_000, 600_000);
@@ -4528,6 +4689,10 @@ fn main() {
             read_connection_status,
             configure_initial_connection,
             repair_connection,
+            read_agent_profile,
+            read_invoked_agent_command,
+            read_selected_agent_skills,
+            read_agent_extensions,
             read_plugin_management,
             read_tool_surface,
             install_official_plugin
@@ -7021,11 +7186,13 @@ mod tests {
             let effect = effect.strip_suffix(" }").expect("adapter entry end");
             adapters.insert(name.to_string(), (canonical_name.to_string(), effect == "true"));
         }
-        let names = |items: Vec<Value>| items.iter().filter_map(|item|
+        let names = |items: &[Value]| items.iter().filter_map(|item|
             item.pointer("/function/name").and_then(Value::as_str).map(str::to_owned)
         ).collect::<std::collections::BTreeSet<_>>();
-        let all = names(local_tool_catalog(true));
-        let readonly = names(local_tool_catalog(false));
+        let all_catalog = local_tool_catalog(true);
+        let all = names(&all_catalog);
+        let readonly_catalog = local_tool_catalog(false);
+        let readonly = names(&readonly_catalog);
         assert_eq!(adapters.keys().cloned().collect::<std::collections::BTreeSet<_>>(), all,
             "the provider-facing catalog and direct adapter must expose the same tool names");
         for (name, (canonical_name, effect)) in adapters {
@@ -7035,28 +7202,99 @@ mod tests {
         assert!(source.contains("repository-tool-dispatch.ts"));
         assert!(source.contains("callRepositoryTool(controllerHome, tool.name"));
         assert!(source.contains("callProcessTool"), "managed Process controls use their canonical dispatcher");
+        assert!(!source.contains("adapters/mcp/"), "local Agent tools must stay below transport adapters");
+        assert!(source.contains("capability-registry.ts"), "Forge capability discovery uses the protocol-neutral registry");
+        assert!(source.contains("runtime-status-client.ts"), "Forge status uses the protocol-neutral runtime observer");
+        assert!(source.contains("requirement-store.ts"), "Forge project context reads canonical semantic stores");
+        assert!(source.contains("agent-extension-discovery.ts"), "extension discovery uses the protocol-neutral inventory owner");
+    }
+
+    #[test]
+    fn local_tool_catalog_exposes_read_only_forge_semantics_without_mutators() {
+        let catalog = local_tool_catalog(false);
+        let tool = catalog.iter().find(|item|
+            item.pointer("/function/name").and_then(Value::as_str) == Some("forge_project")
+        ).expect("forge_project tool");
+        let operations = tool.pointer("/function/parameters/properties/operation/enum")
+            .and_then(Value::as_array).expect("semantic operation enum")
+            .iter().filter_map(Value::as_str).collect::<Vec<_>>();
+        assert!(operations.contains(&"project_get"));
+        assert!(operations.contains(&"requirement_get"));
+        assert!(operations.contains(&"autopilot_status"));
+        assert!(operations.contains(&"plan_get"));
+        assert!(!operations.contains(&"requirement_revise"));
+        assert!(!operations.contains(&"autopilot_start"));
+        assert!(!operations.contains(&"plan_create"));
+    }
+
+    #[test]
+    fn local_tool_forge_capability_execution_is_effect_gated_and_request_identity_is_host_owned() {
+        let readonly = local_tool_catalog(false);
+        assert!(readonly.iter().all(|item|
+            item.pointer("/function/name").and_then(Value::as_str) != Some("forge_capability_execute")
+        ));
+        let full = local_tool_catalog(true);
+        let tool = full.iter().find(|item|
+            item.pointer("/function/name").and_then(Value::as_str) == Some("forge_capability_execute")
+        ).expect("effectful Forge capability tool");
+        let properties = tool.pointer("/function/parameters/properties").and_then(Value::as_object)
+            .expect("capability schema properties");
+        assert!(properties.contains_key("capability_id"));
+        assert!(properties.contains_key("action"));
+        assert!(properties.contains_key("arguments"));
+        let capability_ids = properties.get("capability_id")
+            .and_then(|value| value.get("enum")).and_then(Value::as_array)
+            .expect("neutralized capability id enum");
+        assert_eq!(capability_ids, &vec![Value::String("controller.plugins".to_string())]);
+        let actions = properties.get("action")
+            .and_then(|value| value.get("enum")).and_then(Value::as_array)
+            .expect("neutralized action enum");
+        assert!(actions.contains(&Value::String("get".to_string())));
+        assert!(actions.contains(&Value::String("install_official".to_string())));
+        assert!(!properties.contains_key("request_id"), "request identity is injected by the Client");
+        assert!(tool.pointer("/function/description").and_then(Value::as_str)
+            .unwrap().contains("forge_context"));
     }
 
     #[test]
     fn local_tool_catalog_requires_user_grant_for_effects() {
         let readonly = local_tool_catalog(false);
-        let names = |items: Vec<Value>| items.iter().filter_map(|item|
+        let names = |items: &[Value]| items.iter().filter_map(|item|
             item.pointer("/function/name").and_then(Value::as_str).map(str::to_owned)
         ).collect::<Vec<_>>();
-        let readonly_names = names(readonly);
+        let readonly_names = names(&readonly);
         assert!(readonly_names.contains(&"read_file".to_string()));
         assert!(readonly_names.contains(&"search_code".to_string()));
         assert!(readonly_names.contains(&"recall_knowledge".to_string()));
         assert!(readonly_names.contains(&"git_status".to_string()));
+        assert!(readonly_names.contains(&"forge_project".to_string()));
+        assert!(readonly_names.contains(&"forge_context".to_string()));
+        assert!(readonly_names.contains(&"forge_status".to_string()));
+        assert!(readonly_names.contains(&"forge_extensions".to_string()));
+        assert!(!readonly_names.contains(&"selected_skill_context".to_string()));
+        let extension_tool = readonly.iter().find(|item|
+            item.pointer("/function/name").and_then(Value::as_str) == Some("forge_extensions")
+        ).expect("forge_extensions tool");
+        let extension_properties = extension_tool.pointer("/function/parameters/properties")
+            .and_then(Value::as_object).expect("forge_extensions properties");
+        assert!(!extension_properties.contains_key("selected_skill_ids"),
+            "selected Skill content remains Native-client-only");
+        assert!(!extension_properties.contains_key("invoked_command"),
+            "Command template expansion remains Native-client-only");
+        assert!(!extension_properties.contains_key("selected_agent_profile_id"),
+            "Agent Profile instructions remain Native-client-only");
+        assert!(!readonly_names.contains(&"forge_capability_execute".to_string()));
         assert!(!readonly_names.contains(&"run_command".to_string()));
         assert!(!readonly_names.contains(&"apply_patch".to_string()));
         assert!(!readonly_names.contains(&"process_cancel".to_string()));
         assert!(!readonly_names.contains(&"record_learning".to_string()));
         assert!(!readonly_names.contains(&"memory_feedback".to_string()));
-        let with_permission = names(local_tool_catalog(true));
+        let with_permission_catalog = local_tool_catalog(true);
+        let with_permission = names(&with_permission_catalog);
         assert!(with_permission.contains(&"record_learning".to_string()));
         assert!(with_permission.contains(&"recall_knowledge".to_string()));
         assert!(with_permission.contains(&"memory_feedback".to_string()));
+        assert!(with_permission.contains(&"forge_capability_execute".to_string()));
         assert!(with_permission.contains(&"run_command".to_string()));
         assert!(with_permission.contains(&"apply_patch".to_string()));
         assert!(with_permission.contains(&"process_cancel".to_string()));
@@ -7071,6 +7309,7 @@ mod tests {
         assert_eq!(local_tool_execution_timeout("apply_patch", &json!({})).as_secs(), 180);
         assert_eq!(local_tool_timeout_error("git_status"), "FORGE_DESKTOP_LOCAL_TOOL_TIMEOUT");
         assert_eq!(local_tool_timeout_error("apply_patch"), "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN");
+        assert_eq!(local_tool_timeout_error("forge_capability_execute"), "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN");
         assert_eq!(local_tool_timeout_error("process_cancel"), "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN");
     }
 

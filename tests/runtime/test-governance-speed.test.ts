@@ -10,6 +10,7 @@ import {
   testInputDigest,
   testInputPaths,
   workspaceMutationDigest,
+  workspaceValidationPaths,
 } from '../../scripts/testing/test-governance';
 import { gateContentDigest, gateDefinitionDigest, stepsFor } from '../../scripts/run-governed-gate';
 import { runCandidateModuleBoundaries } from '../../scripts/check-candidate-module-boundaries';
@@ -17,6 +18,8 @@ import {
   committedSourceCandidate,
   materializeCommittedSourceCandidate,
   materializeCommittedTypeScriptCandidate,
+  materializeWorkspaceTestCandidate,
+  materializeWorkspaceTypeScriptCandidate,
 } from '../../scripts/testing/source-quality-candidate';
 
 const ROOT = join(import.meta.dir, '../..');
@@ -54,6 +57,15 @@ describe('execution-speed test governance', () => {
     expect(selection.changedPaths).toEqual([]);
     expect(selection.reason).toContain('core smoke');
     expect(selection.files.every((file) => manifest.tests[file]?.smoke)).toBe(true);
+  });
+
+  test('routes MCP adapter changes through controller and workflow regressions', () => {
+    const manifest = loadTestManifest(ROOT);
+    const selection = selectTests(manifest, 'affected', ['adapters/mcp/runtime-gateway/cognition-settlement.ts']);
+    expect(selection.modules).toEqual(['controller', 'workflow']);
+    expect(selection.files).toContain('tests/cli/mcp-runtime-proxy-routing.test.ts');
+    expect(selection.files).toContain('tests/runtime/facade-contracts.test.ts');
+    expect(selection.files).toHaveLength(33);
   });
 
   test('keys a test to recursive local inputs instead of unrelated repository content', () => {
@@ -189,6 +201,61 @@ describe('execution-speed test governance', () => {
     expect(source.indexOf('if (gateContentDigest() !== contentDigest)')).toBeLessThan(
       source.indexOf('atomicJson(cachePath, {'),
     );
+  });
+
+  test('workspace validation snapshot overlays only owned paths', () => {
+    const repo = temporaryRepository();
+    mkdirSync(join(repo, 'node_modules'), { recursive: true });
+    let snapshot: string | undefined;
+    try {
+      writeFileSync(join(repo, 'src/value.ts'), 'export const value = 2; // owned\n');
+      writeFileSync(join(repo, 'src/unrelated.ts'), 'export const unrelated = 99; // other writer\n');
+      rmSync(join(repo, 'src/nested.ts'));
+      snapshot = materializeWorkspaceTypeScriptCandidate(repo, ['src/value.ts', 'src/nested.ts']);
+      expect(readFileSync(join(snapshot, 'src/value.ts'), 'utf8')).toContain('owned');
+      expect(readFileSync(join(snapshot, 'src/unrelated.ts'), 'utf8')).toBe('export const unrelated = 1;\n');
+      expect(existsSync(join(snapshot, 'src/nested.ts'))).toBe(false);
+    } finally {
+      if (snapshot) rmSync(snapshot, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test('workspace test snapshot pins unrelated dirty to HEAD and commits only owned overlays', () => {
+    const repo = temporaryRepository();
+    let snapshot: string | undefined;
+    try {
+      symlinkSync(join(ROOT, 'node_modules'), join(repo, 'node_modules'), 'dir');
+      writeFileSync(join(repo, 'src/value.ts'), "export { nested as value } from './nested'; // owned\n");
+      writeFileSync(join(repo, 'tests/sample.test.ts'), "throw new Error('foreign dirty test must not run');\n");
+      snapshot = materializeWorkspaceTestCandidate(repo, ['src/value.ts']);
+      expect(readFileSync(join(snapshot, 'src/value.ts'), 'utf8')).toContain('// owned');
+      expect(readFileSync(join(snapshot, 'tests/sample.test.ts'), 'utf8')).toContain('expect(value).toBe(1)');
+      expect(git(snapshot, 'status', '--porcelain=v1', '--untracked-files=no')).toBe('');
+    } finally {
+      if (snapshot) rmSync(snapshot, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test('path-scoped workspace Gate identity ignores unrelated Writer dirty but follows owned overlays', () => {
+    const repo = temporaryRepository();
+    const scopeFile = join(repo, 'validation-paths.bin');
+    try {
+      writeFileSync(scopeFile, Buffer.from('src/value.ts\0'));
+      const env = { ...process.env, FORGE_CHECK_WORKSPACE_PATHS_FILE: scopeFile };
+      expect(workspaceValidationPaths(repo, env)).toEqual(['src/value.ts']);
+      const scoped = gateContentDigest(repo, env);
+
+      writeFileSync(join(repo, 'src/unrelated.ts'), 'export const unrelated = 42;\n');
+      writeFileSync(join(repo, 'other-writer.ts'), 'export  const broken=1;\n');
+      expect(gateContentDigest(repo, env)).toBe(scoped);
+
+      writeFileSync(join(repo, 'src/value.ts'), "export { nested as value } from './nested'; // owned\n");
+      expect(gateContentDigest(repo, env)).not.toBe(scoped);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test('committed Gate content identity ignores unrelated Writer dirty and follows the exact candidate tree', () => {

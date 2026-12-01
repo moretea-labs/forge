@@ -122,7 +122,6 @@ interface CheckConfig {
 const CHECK_CONFIG = '.forge/checks.json';
 const LEGACY_TRACKED_CHECK_CONFIG = '.repo-harness/checks.json';
 const CHECK_EVIDENCE_SUBDIR = 'controller';
-const HEAVY_CHECK_LOCK = 'heavy-check.lock';
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_TIMEOUT_MS = 30 * 60 * 1000;
 const SAFE_PACKAGE_SCRIPT = /^(test(?::|$)|check(?::|$)|lint(?::|$)|typecheck(?::|$)|format:check$)/;
@@ -313,6 +312,7 @@ function inferredPackageCheckEffects(name: string): ControllerCheckEffects | und
     return { reads: ['.'], hostServices: ['canonical-runtime', 'forge-recovery'] };
   }
   if (normalized === 'check:type') return { reads: ['.'] };
+  if (normalized === 'check:git-sync') return { reads: ['.'], temp: 'isolated' };
   const cachedStaticAnalysis = /(?:^|:)(?:typecheck|lint|format:check)$/.test(normalized);
   if (cachedStaticAnalysis) return { reads: ['.'], cache: 'write' };
   const browserLive = /(?:^|:)browser-live$/.test(normalized);
@@ -1129,7 +1129,7 @@ export function runControllerCheck(
   }
   const heavy = controllerCheckConcurrencyClass(id) === 'heavy';
   const lease = heavy ? tryAcquireHeavyCheckLock(storage, id) : undefined;
-  if (heavy && !lease) throw new Error(`heavy check already running for repository: ${id}`);
+  if (heavy && !lease) throw new Error(`same heavy check already running: ${id}`);
   const structuredResultPath = structuredCheckResultPath(check);
   let result: ProcessRunResult;
   try {
@@ -1319,11 +1319,16 @@ interface HeavyCheckLease {
   release(): void;
 }
 
+function heavyCheckLockName(checkId: string): string {
+  const identity = createHash('sha256').update(checkId).digest('hex').slice(0, 24);
+  return `heavy-check-${identity}.lock`;
+}
+
 function tryAcquireHeavyCheckLock(
   storage: ResolvedRepositoryCheckStorage,
   checkId: string,
 ): HeavyCheckLease | undefined {
-  const path = join(storage.lockRoot, HEAVY_CHECK_LOCK);
+  const path = join(storage.lockRoot, heavyCheckLockName(checkId));
   mkdirSync(dirname(path), { recursive: true });
   const lockId = `${process.pid}:${Date.now()}:${checkId}`;
   const record: HeavyCheckLockRecord = {
@@ -1731,16 +1736,16 @@ export function runControllerCheckAsync(
   const promise =
     controllerCheckConcurrencyClass(id) === 'heavy'
       ? (() => {
-          const repoKey = resolve(repoRoot);
-          const previous = heavyCheckQueues.get(repoKey) ?? Promise.resolve();
+          const queueKey = `${resolve(repoRoot)}\0${id}`;
+          const previous = heavyCheckQueues.get(queueKey) ?? Promise.resolve();
           const queued = previous.catch(() => undefined).then(executeHeavy);
           const tail = queued.then(
             () => undefined,
             () => undefined,
           );
-          heavyCheckQueues.set(repoKey, tail);
+          heavyCheckQueues.set(queueKey, tail);
           void tail.then(() => {
-            if (heavyCheckQueues.get(repoKey) === tail) heavyCheckQueues.delete(repoKey);
+            if (heavyCheckQueues.get(queueKey) === tail) heavyCheckQueues.delete(queueKey);
           });
           return queued;
         })()

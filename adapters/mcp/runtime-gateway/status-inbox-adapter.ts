@@ -18,7 +18,7 @@ import {
 import type { listControllerChecks } from '../../../src/runtime/execution/process-runtime/check-runner';
 import { buildCheckExecutionSchedule } from '../../../src/runtime/execution/process-runtime/check-scheduling';
 import { listAssistantPluginManifests } from '../../../src/runtime/plugins/store';
-import { cachedGitIdentityAsync, gitSnapshot, gitSnapshotAsync } from '../../../src/runtime/repositories/inspector';
+import { gitSnapshot, gitSnapshotAsync } from '../../../src/runtime/repositories/inspector';
 import { buildRuntimeMaintenanceStatus } from '../../../src/runtime/recovery';
 import {
   allowedFacadeOperations,
@@ -30,7 +30,7 @@ import {
   runHandoffInboxApplication,
   type FacadeTool,
 } from '../../../src/runtime/control-plane/facade';
-import { observeRuntimeStatus } from '../../../src/runtime/root/status';
+import { observeRuntimeStatusAsync } from '../../../src/runtime/root/status';
 import { summarizeHandoffItem } from '../../../src/runtime/control-plane/facade';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
@@ -250,16 +250,11 @@ export async function callStatusInboxAdapter(
         summaryPhaseTimingsMs[phase] = Number((now - summaryTimingMark).toFixed(2));
         summaryTimingMark = now;
       };
-      const observation = observeRuntimeStatus(ctx.controllerHome);
+      const observation = await observeRuntimeStatusAsync(ctx.controllerHome);
       markSummaryPhase('runtime');
-      // Summary answers only whether this repository can work now. Reuse one
-      // porcelain-v2 sample for branch/HEAD/dirty and avoid the full Git
-      // status/diff-stat, access-policy, and inventory construction paths.
-      const repositoryIdentity = repository ? await cachedGitIdentityAsync(repository.canonicalRoot) : undefined;
-      const repositoryIdentityAgeMs = repositoryIdentity
-        ? Math.max(0, Date.now() - repositoryIdentity.sampledAt)
-        : undefined;
-      markSummaryPhase('git');
+      // Summary is controller/runtime readiness only. Repository branch/HEAD/dirty
+      // belongs to rh_context or detail status; keeping Git off this hot path avoids
+      // a subprocess/sample on ordinary readiness checks.
       const runtimeGeneration = readRuntimeGeneration(ctx.controllerHome);
       const runtimeSource = runtimeSourceSnapshotStatus(runtimeGeneration?.source, ctx.runtimeSourceRoot);
       const sourceSnapshotStale = runtimeSource.restartRequired;
@@ -286,14 +281,6 @@ export async function callStatusInboxAdapter(
       const pendingHandoffSnapshot = pendingHandoffAttention.slice(0, 4);
       const pendingHandoffCount = pendingHandoffAttention.length;
       markSummaryPhase('controller_state');
-      const preferredFacadeTools = [
-        'rh_access',
-        'rh_status',
-        'rh_inbox',
-        'rh_context',
-        'rh_project',
-        'capability_execute',
-      ] as const;
       const facade = buildFacadeResult({
         status: ready ? 'ok' : 'blocked',
         summary: ready
@@ -304,7 +291,6 @@ export async function callStatusInboxAdapter(
           ...(repository ? { repoId: repository.repoId } : {}),
           /** Null means this answer is ForgeInstance-scoped, not repository-scoped. */
           repositoryContext: repository ? { repoId: repository.repoId, checkoutId: repository.activeCheckoutId } : null,
-          requestedDetailLevel,
           readiness: {
             ready,
             readyFor: 'bounded_execution',
@@ -320,17 +306,6 @@ export async function callStatusInboxAdapter(
                     mcpEndToEnd: runtimeReadiness.diagnostics.mcpEndToEnd,
                   }
                 : undefined,
-              toolSurface: {
-                ready: toolSurfaceReady,
-                expectedToolCount: exposure.expectedToolNames.length,
-                actualToolCount: exposure.actualToolNames.length,
-                observation: 'computed',
-                missingTools: exposure.missingToolNames,
-                unexpectedTools: exposure.unexpectedToolNames,
-                duplicateTools: exposure.duplicateToolNames,
-                fingerprint: exposure.fingerprint,
-                schemaStableAcrossAccessModes: exposure.schemaStableAcrossAccessModes,
-              },
               semantics: {
                 executionReady: observation.ready,
                 // Summary is intentionally the cheap Runtime snapshot path. It
@@ -349,28 +324,6 @@ export async function callStatusInboxAdapter(
             },
             observedAt: observation.observedAt,
           },
-          repositoryState: repositoryIdentity
-            ? {
-                branch: repositoryIdentity.branch,
-                head: repositoryIdentity.head,
-                dirty: repositoryIdentity.dirty,
-                observedAt: new Date(repositoryIdentity.sampledAt).toISOString(),
-                observationAgeMs: repositoryIdentityAgeMs,
-                observationMaxAgeMs: GIT_IDENTITY_SAMPLE_TTL_MS,
-                observationPolicy: 'bounded_sample_with_mutation_invalidation',
-                sourceSnapshotAgeMs: runtimeGeneration?.source.observedAt
-                  ? Math.max(0, Date.now() - Date.parse(runtimeGeneration.source.observedAt))
-                  : undefined,
-                sourceSnapshotStale,
-                sourceSnapshotReasons: runtimeSource.reasons,
-                runtimeSourceDirty: runtimeSource.current?.dirty === true,
-              }
-            : null,
-          toolArchitecture: {
-            facadeTools: [...preferredFacadeTools],
-            domainSchemaLoading: 'status_summary_runtime_snapshot',
-          },
-          toolSurface: preferredFacadeTools.filter((tool) => exposure.actualToolNames.includes(tool)),
           toolSurfaceStatus: {
             ready: toolSurfaceReady,
             expectedToolCount: exposure.expectedToolNames.length,
@@ -391,8 +344,6 @@ export async function callStatusInboxAdapter(
               updatedAt: item.updatedAt,
             })),
             bounded: true,
-            nextDetail:
-              'Use rh_context or rh_project(plan_get/requirement_get) only when the next decision requires more detail.',
           },
         },
         suggestedNextActions: [
@@ -437,7 +388,7 @@ export async function callStatusInboxAdapter(
       detailPhaseTimingsMs[phase] = Number((now - detailTimingMark).toFixed(2));
       detailTimingMark = now;
     };
-    const runtimeObservation = observeRuntimeStatus(ctx.controllerHome);
+    const runtimeObservation = await observeRuntimeStatusAsync(ctx.controllerHome);
     const readiness = await controllerReadinessEvidence(ctx, repository, {}, { runtimeObservation });
     markDetailPhase('readiness');
     const repositoryReadSession =

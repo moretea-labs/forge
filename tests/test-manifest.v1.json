@@ -44,6 +44,10 @@
       "modules": ["controller"]
     },
     {
+      "prefix": "adapters/mcp/",
+      "modules": ["controller", "workflow"]
+    },
+    {
       "prefix": "src/cli/commands/computer.ts",
       "modules": ["core"]
     },
@@ -343,6 +347,10 @@
       "module": "release",
       "resource": "temp-isolated"
     },
+    "tests/runtime/agent-extension-discovery.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/agentmail-event-workflow.test.ts": {
       "module": "workflow",
       "resource": "controller-home-isolated"
@@ -362,6 +370,10 @@
     "tests/runtime/assistant-learning.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/authorization-delegation.test.ts": {
+      "module": "controller",
+      "resource": "pure"
     },
     "tests/runtime/autopilot-cross-project-dispatch.test.ts": {
       "module": "controller",
@@ -492,6 +504,14 @@
       "resource": "pure"
     },
     "tests/runtime/computer-chatgpt-macos-target.test.ts": {
+      "module": "browser",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/computer-chatgpt-draft-cas.test.ts": {
+      "module": "browser",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/computer-chatgpt-marker-binding.test.ts": {
       "module": "browser",
       "resource": "controller-home-isolated"
     },
@@ -983,6 +1003,10 @@
       "module": "process-runtime",
       "resource": "process-tree"
     },
+    "tests/runtime/runtime-status-async.test.ts": {
+      "module": "process-runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/runtime-write-fence.test.ts": {
       "module": "process-runtime",
       "resource": "controller-home-isolated"
@@ -998,6 +1022,10 @@
     "tests/runtime/sensitive-output-swift-source.test.ts": {
       "module": "process-runtime",
       "resource": "pure"
+    },
+    "tests/runtime/session-repository-binding.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/sessionless-safe-patch.test.ts": {
       "module": "repository",
@@ -1046,6 +1074,14 @@
     },
     "tests/runtime/uu-remote-rescue-registration.test.ts": {
       "module": "controller",
+      "resource": "pure"
+    },
+    "tests/runtime/windows-computer-observation.test.ts": {
+      "module": "browser",
+      "resource": "pure"
+    },
+    "tests/runtime/windows-computer-target.test.ts": {
+      "module": "browser",
       "resource": "pure"
     },
     "tests/runtime/windows-host-discovery.test.ts": {

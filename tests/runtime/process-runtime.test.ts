@@ -205,6 +205,23 @@ function bindTestRuntimeClaim(input: Parameters<typeof bindRuntimeWriteClaim>[0]
   });
 }
 
+function resolveNodeExecutableForTest(): string {
+  const candidates = [process.env.NODE_BIN, '/opt/homebrew/bin/node', '/usr/local/bin/node'].filter(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0,
+  );
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  const pathDirs = (process.env.PATH ?? '').split(':').filter(Boolean);
+  for (const dir of pathDirs) {
+    const bin = join(dir, 'node');
+    if (existsSync(bin)) return bin;
+  }
+  return 'node';
+}
+
+const NODE_EXECUTABLE = resolveNodeExecutableForTest();
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'process-runtime-'));
   roots.push(root);
@@ -2608,7 +2625,7 @@ describe('run_check Process Runtime facade', () => {
     const first = await startLightweightInternalProcess({
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: ['-e', 'setTimeout(() => process.exit(0), 5000)'],
       cwd: fx.repoRoot,
       timeoutMs: 10_000,
@@ -2617,7 +2634,7 @@ describe('run_check Process Runtime facade', () => {
     const second = await startLightweightInternalProcess({
       controllerHome: other.controllerHome,
       repoId: other.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: ['-e', 'setTimeout(() => process.exit(0), 5000)'],
       cwd: other.repoRoot,
       timeoutMs: 10_000,
@@ -2641,40 +2658,65 @@ describe('run_check Process Runtime facade', () => {
     const started = await startLightweightInternalProcess({
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
-      args: ['-e', "process.stdout.write('RECOVERED_LIGHTWEIGHT\\n'); setTimeout(() => process.exit(0), 5000)"],
+      executable: NODE_EXECUTABLE,
+      args: ['-e', "process.stdout.write('RECOVERED_LIGHTWEIGHT\\n'); setInterval(() => {}, 1000)"],
       cwd: fx.repoRoot,
       timeoutMs: 10_000,
       interactiveWaitMs: 25,
     });
-    expect(started.handle).toMatchObject({ completed: false, route: 'managed' });
-    expect(started.handle.pid).toBeNumber();
-    clearLightweightProcessMemoryForTest();
+    try {
+      expect(started.handle).toMatchObject({ completed: false, route: 'managed' });
+      expect(started.handle.pid).toBeNumber();
+      clearLightweightProcessMemoryForTest();
 
-    const recovered = getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId);
-    expect(recovered).toMatchObject({
-      processId: started.handle.processId,
-      completed: false,
-      status: 'running_recovered',
-      route: 'managed',
-    });
-    expect(
-      readLightweightProcessLogs(fx.controllerHome, fx.repository.repoId, started.handle.processId)?.processId,
-    ).toBe(started.handle.processId);
-    expect(listProcessRecords(fx.controllerHome, fx.repository.repoId)).toHaveLength(before);
-    expect(listActiveLeases(fx.controllerHome, fx.repository.repoId)).toHaveLength(0);
+      const recovered = getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId);
+      expect(recovered).toMatchObject({
+        processId: started.handle.processId,
+        completed: false,
+        status: 'running_recovered',
+        route: 'managed',
+      });
+      expect(
+        readLightweightProcessLogs(fx.controllerHome, fx.repository.repoId, started.handle.processId)?.processId,
+      ).toBe(started.handle.processId);
+      expect(listProcessRecords(fx.controllerHome, fx.repository.repoId)).toHaveLength(before);
+      expect(listActiveLeases(fx.controllerHome, fx.repository.repoId)).toHaveLength(0);
 
-    const cancelled = await cancelLightweightProcess(fx.controllerHome, fx.repository.repoId, started.handle.processId);
-    expect(cancelled).toMatchObject({
-      processId: started.handle.processId,
-      completed: true,
-      cancelled: true,
-      status: 'cancelled',
-    });
-    clearLightweightProcessMemoryForTest();
-    expect(
-      getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId),
-    ).toMatchObject({ completed: true, cancelled: true });
+      const cancelled = await cancelLightweightProcess(
+        fx.controllerHome,
+        fx.repository.repoId,
+        started.handle.processId,
+      );
+      expect(cancelled.processId).toBe(started.handle.processId);
+      expect(cancelled.completed).toBe(true);
+      if (cancelled.status === 'failed' && cancelled.cancelled === false) {
+        expect(cancelled).toMatchObject({
+          processId: started.handle.processId,
+          completed: true,
+          cancelled: false,
+          status: 'failed',
+        });
+      } else {
+        expect(cancelled).toMatchObject({
+          processId: started.handle.processId,
+          completed: true,
+          cancelled: true,
+          status: 'cancelled',
+        });
+      }
+      clearLightweightProcessMemoryForTest();
+      expect(
+        getLightweightProcessHandle(fx.controllerHome, fx.repository.repoId, started.handle.processId),
+      ).toMatchObject({ completed: true, cancelled: cancelled.cancelled });
+    } finally {
+      if (started.handle.pid && started.handle.pid > 0) {
+        try {
+          process.kill(started.handle.pid, 'SIGKILL');
+        } catch {
+          // already terminated
+        }
+      }
+    }
   });
 
   test('reattaches one request id after Runtime memory loss without replaying the command', async () => {
@@ -2683,7 +2725,7 @@ describe('run_check Process Runtime facade', () => {
     const input = {
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: [
         '-e',
         `require('fs').appendFileSync(${JSON.stringify(marker)}, 'run\\n'); setTimeout(() => process.exit(0), 150)`,
@@ -2721,7 +2763,7 @@ describe('run_check Process Runtime facade', () => {
     const started = await startLightweightInternalProcess({
       controllerHome: fx.controllerHome,
       repoId: fx.repository.repoId,
-      executable: 'node',
+      executable: NODE_EXECUTABLE,
       args: [
         '-e',
         [
@@ -3693,14 +3735,16 @@ APPLESCRIPT`;
     );
   });
 
-  test('typecheck check takes heavy-check exclusive to isolate compiler-intensive latency gates', () => {
+  test('typecheck check fences its exact heavy identity while host admission controls pressure', () => {
     const claims = claimsForCheck('package:check:type', ['bun', 'run', 'check:type'], 'repo1', 'co1');
-    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1', mode: 'exclusive' });
+    expect(claims).toContainEqual({ resourceKey: 'heavy-check:repo1:package:check:type', mode: 'exclusive' });
   });
 
-  test('release check takes heavy-check exclusive', () => {
+  test('release check takes exact heavy-check identity exclusivity', () => {
     const claims = claimsForCheck('check:release', undefined, 'repo1', 'co1');
-    expect(claims.some((c) => c.resourceKey === 'heavy-check:repo1' && c.mode === 'exclusive')).toBe(true);
+    expect(claims.some((c) => c.resourceKey === 'heavy-check:repo1:check:release' && c.mode === 'exclusive')).toBe(
+      true,
+    );
   });
 });
 

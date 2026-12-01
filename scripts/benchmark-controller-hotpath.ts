@@ -143,7 +143,7 @@ async function benchmarkScale(scale: number): Promise<Record<string, unknown>> {
     const coldSummary = duration(await callRuntimeTool(ctx, 'controller_context', { repo_id: repository.repoId }));
     const sectionReadResult = await callRuntimeTool(ctx, 'controller_context', {
       repo_id: repository.repoId,
-      sections: ['git', 'focus'],
+      sections: ['git', 'readiness'],
     });
     const sectionRead = duration(sectionReadResult);
     const sectionValue = (sectionReadResult?.structuredContent ??
@@ -155,9 +155,13 @@ async function benchmarkScale(scale: number): Promise<Record<string, unknown>> {
     if (
       sectionValue.detailLevel !== 'sections' ||
       !('git' in returnedSections) ||
-      !('focus' in returnedSections) ||
+      !('readiness' in returnedSections) ||
       'taskLedger' in returnedSections ||
-      'readiness' in returnedSections
+      'activeRuns' in returnedSections ||
+      'localBridge' in returnedSections ||
+      'history' in returnedSections ||
+      'checks' in returnedSections ||
+      'plugins' in returnedSections
     ) {
       throw new Error('CONTROLLER_CONTEXT_SECTION_SELECTION_FAILED: requested sections were not isolated');
     }

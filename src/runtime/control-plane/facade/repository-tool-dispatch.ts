@@ -28,11 +28,21 @@ import {
   removeRepository,
   repositorySummary,
   resolveRepositorySelection,
+  selectRepositoryCheckout,
   updateRepository,
   validateRepository,
 } from '../../repositories/registry';
 import { repositoryGitRemoveWorktree } from '../../repositories/structured-worktree-cleanup';
 import { buildControllerWorkbench } from '../../repositories/workbench';
+import {
+  effectiveRepositorySourcePolicy,
+  isRepositoryManagedIsolation,
+  repositorySourceGroups,
+  repositorySourcePolicySummary,
+  resolveRepositorySourcePinnedTarget,
+  writeRepositorySourcePolicy,
+  type RepositoryCheckoutPolicyMode,
+} from '../../repositories/source-policy';
 import {
   applySessionlessMutationBatch,
   buildSafePatchPlan,
@@ -61,6 +71,8 @@ import {
   classifyRepositoryCommandRoute,
   executeRepositoryCommandViaProcessRuntime,
 } from '../../execution/process-runtime/command-facade';
+import { ensureManagedWorkspace } from '../../execution/managed-workspace';
+import { classifyRepositoryCommand } from '../../../core/repository-command/classification';
 import { claimPathWrites } from '../../execution/process-runtime/resource-claims';
 import { normalizeRepositoryCommand } from '../../../core/repository-command/normalization';
 import { readRepositoryRange } from '../../repositories/inspector';
@@ -138,6 +150,7 @@ function resolveRepositoryCommandTarget(
   controllerHome: string,
   args: Record<string, unknown>,
   repoIdValue: string,
+  callerSessionId?: string,
 ): {
   /** Present only for a repository target; absent for an arbitrary workspace. */
   repository?: ReturnType<typeof resolveRepositorySelection>;
@@ -167,7 +180,55 @@ function resolveRepositoryCommandTarget(
       workspace: { workspaceId: target.workspaceId, root: target.canonicalRoot, registered: false },
     };
   }
-  const repository = resolveRepositorySelectionForTool(controllerHome, args, repoIdValue);
+
+  let repository = resolveRepositorySelectionForTool(controllerHome, args, repoIdValue);
+  const sourcePolicy = effectiveRepositorySourcePolicy(controllerHome, repository);
+  const command = args.command as string | string[] | undefined;
+  const mutationPaths = Array.isArray(args.mutation_paths)
+    ? args.mutation_paths
+        .map(String)
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : [];
+  const writeIntent =
+    command !== undefined &&
+    (classifyRepositoryCommand(command, sourcePolicy.developmentBranch ?? repository.defaultBranch).risk !==
+      'readonly' ||
+      mutationPaths.length > 0);
+  const isolationRequested = args.isolate === true;
+
+  if (writeIntent && sourcePolicy.persisted) {
+    if (sourcePolicy.mode === 'canonical' && isolationRequested) {
+      throw new Error('SOURCE_POLICY_ISOLATION_FORBIDDEN:' + repository.sourceId);
+    }
+    const selectedIsManaged = isRepositoryManagedIsolation(controllerHome, repository);
+    const shouldIsolate = sourcePolicy.mode === 'isolated' || (sourcePolicy.mode === 'adaptive' && isolationRequested);
+    if (shouldIsolate && !selectedIsManaged) {
+      if (args.dry_run === true) {
+        throw new Error(
+          'SOURCE_POLICY_ISOLATION_PREVIEW_REQUIRES_PREPARED_CHECKOUT: run the isolated command with a stable request_id first or target an existing managed checkout',
+        );
+      }
+      const isolationIdentity =
+        callerSessionId?.trim() || (typeof args.request_id === 'string' ? args.request_id.trim() : '') || '';
+      if (!isolationIdentity) {
+        throw new Error(
+          'SOURCE_POLICY_ISOLATION_IDENTITY_REQUIRED: provide request_id for deterministic managed-workspace reuse',
+        );
+      }
+      const canonical = resolveRepositorySourcePinnedTarget(controllerHome, repository);
+      if (!canonical) throw new Error('SOURCE_POLICY_PIN_REQUIRED:' + repository.sourceId);
+      const managed = ensureManagedWorkspace(controllerHome, canonical, {
+        requestId: 'source-policy:' + isolationIdentity,
+        title: 'source-policy-isolation',
+      });
+      if (!managed.checkoutId) throw new Error('SOURCE_POLICY_MANAGED_CHECKOUT_MISSING');
+      repository = selectRepositoryCheckout(getRepository(canonical.repoId, controllerHome), managed.checkoutId);
+    }
+  } else if (writeIntent && isolationRequested) {
+    throw new Error('SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY');
+  }
+
   return {
     repository,
     commandTarget: repository,
@@ -235,8 +296,29 @@ export function summarizeRepositoryRegistration(
 export function summarizeRepositoryInspection(
   repository: ReturnType<typeof getRepository>,
   detail = false,
+  includeRemovedCheckouts = true,
 ): Record<string, unknown> {
-  if (detail) return { detailLevel: 'detail', repository };
+  if (detail) {
+    const checkouts = includeRemovedCheckouts
+      ? repository.checkouts
+      : repository.checkouts.filter((checkout) => checkout.lifecycle !== 'removed');
+    const omittedRemovedCheckoutCount = repository.checkouts.length - checkouts.length;
+    return {
+      detailLevel: 'detail',
+      repository: {
+        ...repository,
+        checkouts,
+      },
+      checkoutCount: repository.checkouts.length,
+      returnedCheckoutCount: checkouts.length,
+      omittedRemovedCheckoutCount,
+      ...(omittedRemovedCheckoutCount > 0
+        ? {
+            next: 'Set include_removed=true only when removed checkout tombstones are required for repository history audit.',
+          }
+        : {}),
+    };
+  }
   const checkoutCounts = repository.checkouts.reduce<Record<string, number>>((counts, checkout) => {
     const lifecycle = checkout.lifecycle ?? 'active';
     counts[lifecycle] = (counts[lifecycle] ?? 0) + 1;
@@ -253,7 +335,7 @@ export function summarizeRepositoryInspection(
       checkoutCounts,
     },
     omittedCheckoutCount: Math.max(0, repository.checkouts.length - (activeCheckout ? 1 : 0)),
-    next: 'Re-call with detail_level=detail only when complete checkout history is required.',
+    next: 'Re-call with detail_level=detail for current checkout history; add include_removed=true only when removed checkout tombstones are required.',
   };
 }
 
@@ -511,47 +593,76 @@ export async function callRepositoryTool(
             confirmAuthorization: args.confirm_authorization === true,
           }),
         });
-      case 'repository_list':
+      case 'repository_list': {
+        const repositories = listRepositories(controllerHome, { includeRemoved: args.include_removed === true });
+        const sources = repositorySourceGroups(controllerHome);
         return result({
-          repositories: listRepositories(controllerHome, { includeRemoved: args.include_removed === true }).map(
-            repositorySummary,
-          ),
+          sources,
+          sourceCount: sources.length,
+          repositoryCount: repositories.length,
+          repositoriesOmitted: true,
+          next: 'Repository list is source-first. Select an installation repoId from sources[].installations and call repository_get only when physical checkout detail is needed.',
         });
-      case 'repository_get': {
-        // Repository inspection is also the bounded reconciliation point for
-        // checkout lifecycle drift caused by worktrees being removed outside
-        // Forge. Reuse the existing registry reconciler so stale worktrees are
-        // not exposed as lifecycle=active to automation callers.
-        reconcileRepositoryCheckouts(repoIdValue, controllerHome);
-        const repository = getRepository(repoIdValue, controllerHome, {
-          includeRemoved: args.include_removed === true,
-        });
-        return result(summarizeRepositoryInspection(repository, args.detail_level === 'detail'));
       }
-      case 'repository_validate': {
-        const startedAt = performance.now();
-        const repository = getRepository(repoIdValue, controllerHome, { includeRemoved: true });
-        const payload = {
-          detailLevel: args.detail_level === 'detail' ? 'detail' : 'summary',
-          validation: validateRepository(repoIdValue, controllerHome),
-          migration: summarizeEntityMigrationReport(bindRepositoryEntities(repository), args.detail_level === 'detail'),
-        };
-        return result(withResponseMeta(payload, startedAt));
-      }
-      case 'repository_refresh': {
-        const startedAt = performance.now();
-        const repository = refreshRepository(repoIdValue, controllerHome);
-        const migration = bindRepositoryEntities(repository);
-        return result(
-          withResponseMeta(
-            summarizeRepositoryRegistration(repository, migration, args.detail_level === 'detail'),
-            startedAt,
-          ),
-        );
-      }
+      case 'repository_manage':
+      case 'repository_get':
+      case 'repository_validate':
+      case 'repository_refresh':
       case 'repository_update':
-        return result({
-          repository: updateRepository(
+      case 'repository_disable':
+      case 'repository_remove': {
+        const op =
+          name === 'repository_manage'
+            ? typeof args.operation === 'string' && args.operation.trim()
+              ? args.operation.trim()
+              : 'inspect'
+            : name === 'repository_get'
+              ? 'inspect'
+              : name.replace('repository_', '');
+        if (op === 'inspect') {
+          // Repository inspection is also the bounded reconciliation point for
+          // checkout lifecycle drift caused by worktrees being removed outside
+          // Forge. Reuse the existing registry reconciler so stale worktrees are
+          // not exposed as lifecycle=active to automation callers.
+          const { repository } = reconcileRepositoryCheckouts(repoIdValue, controllerHome);
+          if (repository.removedAt && args.include_removed !== true) {
+            throw new Error(`repository not found: ${repoIdValue}`);
+          }
+          return result({
+            ...summarizeRepositoryInspection(
+              repository,
+              args.detail_level === 'detail',
+              name === 'repository_get' ? args.include_removed === true : true,
+            ),
+            sourcePolicy: repositorySourcePolicySummary(controllerHome, repository),
+          });
+        }
+        if (op === 'validate') {
+          const startedAt = performance.now();
+          const repository = getRepository(repoIdValue, controllerHome, { includeRemoved: true });
+          const payload = {
+            detailLevel: args.detail_level === 'detail' ? 'detail' : 'summary',
+            validation: validateRepository(repoIdValue, controllerHome),
+            migration: summarizeEntityMigrationReport(
+              bindRepositoryEntities(repository),
+              args.detail_level === 'detail',
+            ),
+          };
+          return result(withResponseMeta(payload, startedAt));
+        }
+        if (op === 'refresh') {
+          const startedAt = performance.now();
+          const repository = refreshRepository(repoIdValue, controllerHome);
+          const migration = bindRepositoryEntities(repository);
+          return result(
+            withResponseMeta(
+              summarizeRepositoryRegistration(repository, migration, args.detail_level === 'detail'),
+              startedAt,
+            ),
+          );
+        }
+        if (op === 'update') {
+          const repository = updateRepository(
             repoIdValue,
             {
               displayName: typeof args.display_name === 'string' ? args.display_name : undefined,
@@ -559,12 +670,66 @@ export async function callRepositoryTool(
               enabled: typeof args.enabled === 'boolean' ? args.enabled : undefined,
             },
             controllerHome,
-          ),
-        });
-      case 'repository_disable':
-        return result({ repository: disableRepository(repoIdValue, controllerHome) });
-      case 'repository_remove':
-        return result({ repository: removeRepository(repoIdValue, controllerHome) });
+          );
+          const requestedMode = typeof args.checkout_policy === 'string' ? args.checkout_policy.trim() : '';
+          let sourcePolicy;
+          if (requestedMode) {
+            if (!['canonical', 'adaptive', 'isolated'].includes(requestedMode)) {
+              throw new Error('SOURCE_POLICY_MODE_INVALID:' + requestedMode);
+            }
+            const checkoutId = typeof args.checkout_id === 'string' ? args.checkout_id.trim() : '';
+            if (args.canonical_targets !== undefined && !Array.isArray(args.canonical_targets)) {
+              throw new Error('SOURCE_POLICY_CANONICAL_TARGETS_INVALID');
+            }
+            const canonicalTargets = (Array.isArray(args.canonical_targets) ? args.canonical_targets : []).map(
+              (value, index) => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                  throw new Error('SOURCE_POLICY_CANONICAL_TARGET_INVALID:' + index);
+                }
+                const row = value as Record<string, unknown>;
+                const targetRepoId = typeof row.repo_id === 'string' ? row.repo_id.trim() : '';
+                const targetCheckoutId = typeof row.checkout_id === 'string' ? row.checkout_id.trim() : '';
+                const branch = typeof row.branch === 'string' ? row.branch.trim() : '';
+                if (!targetRepoId || !targetCheckoutId) {
+                  throw new Error('SOURCE_POLICY_CANONICAL_TARGET_INVALID:' + index);
+                }
+                return {
+                  repoId: targetRepoId,
+                  checkoutId: targetCheckoutId,
+                  ...(branch ? { branch } : {}),
+                };
+              },
+            );
+            if (checkoutId && canonicalTargets.length > 0) {
+              throw new Error('SOURCE_POLICY_TARGET_INPUT_CONFLICT');
+            }
+            if (!checkoutId && canonicalTargets.length === 0) {
+              throw new Error('SOURCE_POLICY_TARGET_REQUIRED');
+            }
+            sourcePolicy = writeRepositorySourcePolicy({
+              controllerHome,
+              repository,
+              ...(checkoutId ? { checkoutId } : {}),
+              ...(canonicalTargets.length > 0 ? { targets: canonicalTargets } : {}),
+              mode: requestedMode as RepositoryCheckoutPolicyMode,
+              developmentBranch: typeof args.development_branch === 'string' ? args.development_branch : undefined,
+              expectedRevision:
+                typeof args.expected_policy_revision === 'number' ? args.expected_policy_revision : undefined,
+            });
+          }
+          return result({
+            repository,
+            sourcePolicy: sourcePolicy ?? repositorySourcePolicySummary(controllerHome, repository),
+          });
+        }
+        if (op === 'disable') {
+          return result({ repository: disableRepository(repoIdValue, controllerHome) });
+        }
+        if (op === 'remove') {
+          return result({ repository: removeRepository(repoIdValue, controllerHome) });
+        }
+        return failure(new Error(`REPOSITORY_MANAGE_OPERATION_INVALID: ${op}`));
+      }
       case 'repository_workbench': {
         const operation = typeof args.operation === 'string' ? args.operation : 'summary';
         if (operation === 'summary') {
@@ -656,88 +821,101 @@ export async function callRepositoryTool(
           ),
         );
       }
-      case 'repository_git_create_branch': {
-        const repository = resolveRepositorySelection({
-          repoId: repoIdValue || undefined,
-          checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
-          controllerHome,
-          allowSoleRepository: true,
-        });
-        return result({
-          repoId: repository.repoId,
-          checkoutId: repository.activeCheckoutId,
-          ...(repositoryGitCreateBranch(controllerHome, repository, {
-            branch: args.branch,
-            startPoint: args.start_point,
-            switchTo: args.switch_to,
-          }) as unknown as Record<string, unknown>),
-        });
-      }
-      case 'repository_git_switch_branch': {
-        const repository = resolveRepositorySelection({
-          repoId: repoIdValue || undefined,
-          checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
-          controllerHome,
-          allowSoleRepository: true,
-        });
-        return result({
-          repoId: repository.repoId,
-          checkoutId: repository.activeCheckoutId,
-          ...(repositoryGitSwitchBranch(controllerHome, repository, { branch: args.branch }) as unknown as Record<
-            string,
-            unknown
-          >),
-        });
-      }
-      case 'repository_git_merge_branch': {
-        const repository = resolveRepositorySelection({
-          repoId: repoIdValue || undefined,
-          checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
-          controllerHome,
-          allowSoleRepository: true,
-        });
-        return result({
-          repoId: repository.repoId,
-          checkoutId: repository.activeCheckoutId,
-          ...(repositoryGitMergeBranch(controllerHome, repository, {
-            branch: args.branch,
-            noFf: args.no_ff,
-          }) as unknown as Record<string, unknown>),
-        });
-      }
-      case 'repository_git_delete_branch': {
-        const repository = resolveRepositorySelection({
-          repoId: repoIdValue || undefined,
-          checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
-          controllerHome,
-          allowSoleRepository: true,
-        });
-        return result({
-          repoId: repository.repoId,
-          checkoutId: repository.activeCheckoutId,
-          ...(repositoryGitDeleteBranch(controllerHome, repository, {
-            branch: args.branch,
-            force: args.force,
-            remote: args.remote,
-            expectedRemoteSha: args.expected_remote_sha,
-            approvalRequestId: typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined,
-          }) as unknown as Record<string, unknown>),
-        });
-      }
-
+      case 'repository_git_manage':
+      case 'repository_git_create_branch':
+      case 'repository_git_switch_branch':
+      case 'repository_git_merge_branch':
+      case 'repository_git_delete_branch':
       case 'repository_git_remove_worktree': {
-        if (!repoIdValue) throw new Error('REPOSITORY_ID_REQUIRED');
-        const repository = getRepository(repoIdValue, controllerHome);
-        if (!repository) throw new Error('REPOSITORY_NOT_FOUND');
-        return result({
-          cleanup: repositoryGitRemoveWorktree(controllerHome, repository, {
-            checkoutId: String(args.checkout_id ?? '').trim(),
-            expectedHead: typeof args.expected_head === 'string' ? args.expected_head : undefined,
-            expectedIdentity: typeof args.expected_identity === 'string' ? args.expected_identity : undefined,
-            previewToken: typeof args.preview_token === 'string' ? args.preview_token : undefined,
-            confirmCleanup: args.confirm_cleanup === true,
-          }),
-        });
+        const op =
+          name === 'repository_git_manage'
+            ? typeof args.operation === 'string'
+              ? args.operation.trim()
+              : ''
+            : name.replace('repository_git_', '');
+        if (op === 'create_branch') {
+          const repository = resolveRepositorySelection({
+            repoId: repoIdValue || undefined,
+            checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
+            controllerHome,
+            allowSoleRepository: true,
+          });
+          return result({
+            repoId: repository.repoId,
+            checkoutId: repository.activeCheckoutId,
+            ...(repositoryGitCreateBranch(controllerHome, repository, {
+              branch: args.branch,
+              startPoint: args.start_point,
+              switchTo: args.switch_to,
+            }) as unknown as Record<string, unknown>),
+          });
+        }
+        if (op === 'switch_branch') {
+          const repository = resolveRepositorySelection({
+            repoId: repoIdValue || undefined,
+            checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
+            controllerHome,
+            allowSoleRepository: true,
+          });
+          return result({
+            repoId: repository.repoId,
+            checkoutId: repository.activeCheckoutId,
+            ...(repositoryGitSwitchBranch(controllerHome, repository, { branch: args.branch }) as unknown as Record<
+              string,
+              unknown
+            >),
+          });
+        }
+        if (op === 'merge_branch') {
+          const repository = resolveRepositorySelection({
+            repoId: repoIdValue || undefined,
+            checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
+            controllerHome,
+            allowSoleRepository: true,
+          });
+          return result({
+            repoId: repository.repoId,
+            checkoutId: repository.activeCheckoutId,
+            ...(repositoryGitMergeBranch(controllerHome, repository, {
+              branch: args.branch,
+              noFf: args.no_ff,
+            }) as unknown as Record<string, unknown>),
+          });
+        }
+        if (op === 'delete_branch') {
+          const repository = resolveRepositorySelection({
+            repoId: repoIdValue || undefined,
+            checkoutId: typeof args.checkout_id === 'string' ? args.checkout_id : undefined,
+            controllerHome,
+            allowSoleRepository: true,
+          });
+          return result({
+            repoId: repository.repoId,
+            checkoutId: repository.activeCheckoutId,
+            ...(repositoryGitDeleteBranch(controllerHome, repository, {
+              branch: args.branch,
+              force: args.force,
+              remote: args.remote,
+              expectedRemoteSha: args.expected_remote_sha,
+              approvalRequestId: typeof args.approval_request_id === 'string' ? args.approval_request_id : undefined,
+            }) as unknown as Record<string, unknown>),
+          });
+        }
+        if (op === 'remove_worktree') {
+          if (!repoIdValue) throw new Error('REPOSITORY_ID_REQUIRED');
+          const repository = getRepository(repoIdValue, controllerHome);
+          if (!repository) throw new Error('REPOSITORY_NOT_FOUND');
+          return result({
+            cleanup: repositoryGitRemoveWorktree(controllerHome, repository, {
+              checkoutId: String(args.checkout_id ?? '').trim(),
+              expectedHead: typeof args.expected_head === 'string' ? args.expected_head : undefined,
+              expectedIdentity: typeof args.expected_identity === 'string' ? args.expected_identity : undefined,
+              previewToken: typeof args.preview_token === 'string' ? args.preview_token : undefined,
+              confirmCleanup: args.confirm_cleanup === true,
+            }),
+          });
+        }
+        return failure(new Error(`REPOSITORY_GIT_MANAGE_OPERATION_INVALID: ${op}`));
       }
       case 'repository_git_commit': {
         const startedAt = performance.now();
@@ -876,7 +1054,7 @@ export async function callRepositoryTool(
           throw new Error('COMMAND_SCOPE_INVALID: shell_command requires scope=host');
         if (args.command === undefined) throw new Error('COMMAND_REQUIRED: repository commands require command');
         if (args.dry_run === true) {
-          const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue);
+          const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue, caller?.sessionId);
           const { commandTarget } = target;
           const { execution } = await previewRepositoryCommandExecutionAsync(
             commandTarget,
@@ -906,7 +1084,7 @@ export async function callRepositoryTool(
             ...(target.workspace ? { workspace: target.workspace } : {}),
           });
         }
-        const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue);
+        const target = resolveRepositoryCommandTarget(controllerHome, args, repoIdValue, caller?.sessionId);
         const { repository, commandTarget, executionIdentity } = target;
         // Repository targets keep their established identity fields. An arbitrary
         // workspace target reports a workspace scope id and never a repository id.

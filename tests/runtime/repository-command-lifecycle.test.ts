@@ -15,6 +15,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 import { MAX_AGENT_TIMEOUT_MS, MIN_AGENT_TIMEOUT_MS } from '../../src/runtime/shared/runtime-config';
 import { getLocalBridgeJob, reconcileLocalBridgeJobs } from '../../src/cli/local-bridge/job-store';
 import {
@@ -545,15 +546,21 @@ describe('repository command execution lifecycle', () => {
     writeFileSync(join(repoRoot, 'other.txt'), 'other staged change\n');
     git(repoRoot, ['add', 'other.txt']);
 
+    writeFileSync(join(repoRoot, 'lock-independent.txt'), 'independent exact commit\n');
     const held = acquireControllerLock(
       controllerHome,
       { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
-      'concurrent-controller',
+      'legacy-worktree-lock',
     );
     try {
-      expect(() =>
-        commitSelectedPaths(controllerHome, repository, { paths: ['README.md'], message: 'selected only' }),
-      ).toThrow(/LOCK_HELD/);
+      const independent = commitSelectedPaths(controllerHome, repository, {
+        paths: ['lock-independent.txt'],
+        message: 'commit beside legacy worktree lock',
+      });
+      expect(independent.error).toBeUndefined();
+      expect(independent.commit?.ok).toBe(true);
+      expect(gitOutput(repoRoot, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe('lock-independent.txt');
+      expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
     } finally {
       releaseControllerLock(
         controllerHome,
@@ -835,6 +842,107 @@ describe('repository command execution lifecycle', () => {
     expect(gitOutput(repoRoot, ['status', '--short', '--', 'README.md'])).toBe('');
   });
 
+  test('two Writers concurrently commit disjoint exact patches without losing either commit (#725)', async () => {
+    const controllerHome = tempRoot('forge-725-dual-commit-home-');
+    const repoRoot = tempRoot('forge-725-dual-commit-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    writeFileSync(join(repoRoot, 'a.txt'), 'a-base\n');
+    writeFileSync(join(repoRoot, 'b.txt'), 'b-base\n');
+    writeFileSync(join(repoRoot, 'other.txt'), 'other-base\n');
+    git(repoRoot, ['add', 'a.txt', 'b.txt', 'other.txt']);
+    git(repoRoot, ['commit', '-m', 'seed dual exact commits']);
+
+    writeFileSync(join(repoRoot, 'a.txt'), 'a-owned\n');
+    const patchA = gitRawOutput(repoRoot, ['diff', '--binary', '--', 'a.txt']);
+    writeFileSync(join(repoRoot, 'b.txt'), 'b-owned\n');
+    const patchB = gitRawOutput(repoRoot, ['diff', '--binary', '--', 'b.txt']);
+    writeFileSync(join(repoRoot, 'other.txt'), 'other-staged\n');
+    git(repoRoot, ['add', 'other.txt']);
+
+    const workerModule = pathToFileURL(join(process.cwd(), 'src/runtime/repositories/selected-path-actions.ts')).href;
+    const repositoryJson = JSON.stringify(repository);
+    const workerSource = `
+      import { existsSync, readFileSync, writeFileSync } from 'fs';
+      const { commitSelectedPatch } = await import(${JSON.stringify(workerModule)});
+      const controllerHome = process.env.DUAL_CONTROLLER_HOME;
+      const repository = JSON.parse(process.env.DUAL_REPOSITORY);
+      const path = process.env.DUAL_PATH;
+      const patchPath = process.env.DUAL_PATCH_PATH;
+      const message = process.env.DUAL_MESSAGE;
+      const ready = process.env.DUAL_READY;
+      const peerReady = process.env.DUAL_PEER_READY;
+      if (!controllerHome || !path || !patchPath || !message || !ready || !peerReady) {
+        throw new Error('missing dual commit worker env');
+      }
+      const waiter = new Int32Array(new SharedArrayBuffer(4));
+      const deadline = Date.now() + 5_000;
+      const result = commitSelectedPatch(controllerHome, repository, {
+        paths: [path],
+        patch: readFileSync(patchPath, 'utf8'),
+        message,
+        beforeRefUpdateGuard: ({ attempt }) => {
+          if (attempt !== 1) return;
+          writeFileSync(ready, 'ready');
+          while (!existsSync(peerReady)) {
+            if (Date.now() >= deadline) throw new Error('dual commit rendezvous timeout');
+            Atomics.wait(waiter, 0, 0, 5);
+          }
+        },
+      });
+      process.stdout.write(JSON.stringify(result));
+    `;
+    const patchAPath = join(repoRoot, '.dual-a.patch');
+    const patchBPath = join(repoRoot, '.dual-b.patch');
+    const readyA = join(repoRoot, '.dual-a-ready');
+    const readyB = join(repoRoot, '.dual-b-ready');
+    writeFileSync(patchAPath, patchA);
+    writeFileSync(patchBPath, patchB);
+
+    const spawnWriter = (path: string, patchPath: string, message: string, ready: string, peerReady: string) =>
+      Bun.spawn([process.execPath, '-e', workerSource], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          DUAL_CONTROLLER_HOME: controllerHome,
+          DUAL_REPOSITORY: repositoryJson,
+          DUAL_PATH: path,
+          DUAL_PATCH_PATH: patchPath,
+          DUAL_MESSAGE: message,
+          DUAL_READY: ready,
+          DUAL_PEER_READY: peerReady,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+    const writerA = spawnWriter('a.txt', patchAPath, 'writer A exact commit', readyA, readyB);
+    const writerB = spawnWriter('b.txt', patchBPath, 'writer B exact commit', readyB, readyA);
+    const [exitA, exitB] = await Promise.all([writerA.exited, writerB.exited]);
+    const [stdoutA, stdoutB, stderrA, stderrB] = await Promise.all([
+      new Response(writerA.stdout).text(),
+      new Response(writerB.stdout).text(),
+      new Response(writerA.stderr).text(),
+      new Response(writerB.stderr).text(),
+    ]);
+    if (exitA !== 0 || exitB !== 0) {
+      throw new Error(`dual commit worker failed: A(${exitA}) ${stderrA}; B(${exitB}) ${stderrB}`);
+    }
+    const resultA = JSON.parse(stdoutA) as { attempts: number; error?: unknown };
+    const resultB = JSON.parse(stdoutB) as { attempts: number; error?: unknown };
+    expect(resultA.error).toBeUndefined();
+    expect(resultB.error).toBeUndefined();
+    expect(Math.max(resultA.attempts, resultB.attempts)).toBeGreaterThanOrEqual(2);
+
+    const subjects = gitOutput(repoRoot, ['log', '-2', '--pretty=%s']).split(/\r?\n/);
+    expect(new Set(subjects)).toEqual(new Set(['writer A exact commit', 'writer B exact commit']));
+    expect(gitOutput(repoRoot, ['show', 'HEAD:a.txt'])).toBe('a-owned');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:b.txt'])).toBe('b-owned');
+    expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:other.txt'])).toBe('other-base');
+  });
+
   test('exact patch rejects out-of-scope files before ref mutation (#716)', () => {
     const controllerHome = tempRoot('forge-716-patch-scope-home-');
     const repoRoot = tempRoot('forge-716-patch-scope-repo-');
@@ -883,7 +991,7 @@ describe('repository command execution lifecycle', () => {
     expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('different-writer-version\n');
   });
 
-  test('reviewed selected-path restore shares checkout with unrelated Process but observes index/ref (#713)', () => {
+  test('reviewed selected-path restore ignores legacy worktree lock and unrelated Process but observes exact fences (#713 #725)', () => {
     const controllerHome = tempRoot('forge-713-selected-restore-home-');
     const repoRoot = tempRoot('forge-713-selected-restore-repo-');
     const repository = seedRepo(controllerHome, repoRoot);
@@ -911,10 +1019,23 @@ describe('repository command execution lifecycle', () => {
     const unrelated = acquire('foreign-restore-unrelated', `path:${repository.activeCheckoutId}:other.txt`);
     expect(unrelated.acquired).toBe(true);
     try {
-      const result = restore(reviewed);
-      expect(result.error).toBeUndefined();
-      expect(result.execution?.ok).toBe(true);
-      expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('hello\n');
+      const legacyHeld = acquireControllerLock(
+        controllerHome,
+        { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
+        'legacy-restore-worktree-lock',
+      );
+      try {
+        const result = restore(reviewed);
+        expect(result.error).toBeUndefined();
+        expect(result.execution?.ok).toBe(true);
+        expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('hello\n');
+      } finally {
+        releaseControllerLock(
+          controllerHome,
+          { scope: 'worktree', repoId: repository.repoId, worktreeId: repository.activeCheckoutId },
+          legacyHeld.lockId,
+        );
+      }
     } finally {
       if (unrelated.acquired)
         releaseExecutionLeases(controllerHome, repository.repoId, 'foreign-restore-unrelated', unrelated.leases, opts);
@@ -1123,7 +1244,8 @@ describe('repository command execution lifecycle', () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(result.before.paths.length).toBeGreaterThan(200);
+    expect(result.before.paths).toEqual(['target.txt']);
+    expect(result.after?.paths).toEqual(['target.txt']);
     expect(Object.keys(result.before.pathFingerprints)).toEqual(['target.txt']);
     expect(Object.keys(result.after?.pathFingerprints ?? {})).toEqual(['target.txt']);
     expect(result.repositoryChanged).toBe(true);
@@ -1207,6 +1329,37 @@ describe('repository command execution lifecycle', () => {
     expect(result.after?.mutationEvidence).toBe('observed');
     expect(result.repositoryChanged).toBe(true);
     expect(result.changedPaths).toContain('marker.txt');
+  });
+
+  test('exact mutation-path evidence ignores unrelated concurrent Git metadata changes (#725)', async () => {
+    const controllerHome = tempRoot('forge-cmd-concurrent-metadata-home-');
+    const repoRoot = tempRoot('forge-cmd-concurrent-metadata-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    const result = await executeRepositoryCommandAsync(
+      controllerHome,
+      repository,
+      {
+        command: ['bash', '-lc', "sleep 0.2; printf 'owned\n' > owned.txt"],
+        mutationPaths: ['owned.txt'],
+        timeoutMs: 10_000,
+      },
+      {
+        onSpawn: () => {
+          writeFileSync(join(repoRoot, 'unrelated.txt'), 'unrelated\n');
+          git(repoRoot, ['add', 'unrelated.txt']);
+          git(repoRoot, ['commit', '-m', 'concurrent unrelated change']);
+        },
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.evidenceError).toBeUndefined();
+    expect(result.repositoryChanged).toBe(true);
+    expect(result.changedPaths).toEqual(['owned.txt']);
+    expect(readFileSync(join(repoRoot, 'owned.txt'), 'utf8')).toBe('owned\n');
+    expect(gitOutput(repoRoot, ['show', '--name-only', '--format=', 'HEAD'])).toBe('unrelated.txt');
   });
 
   test('ordinary readonly command stays on the direct path without semantic attribution', async () => {

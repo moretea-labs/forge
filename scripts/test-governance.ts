@@ -2,7 +2,11 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, resolve } from 'path';
 import { ensureControllerHome } from '../src/effects/controller-home';
-import { committedChangedPaths, materializeCommittedTestCandidate } from './testing/source-quality-candidate';
+import {
+  committedChangedPaths,
+  materializeCommittedTestCandidate,
+  materializeWorkspaceTestCandidate,
+} from './testing/source-quality-candidate';
 import { findRegisteredRepositoryByCheckoutRoot, registerRepository } from '../src/runtime/repositories/registry';
 import {
   collectChangedPaths,
@@ -10,6 +14,7 @@ import {
   runTestSelection,
   selectTests,
   validateTestManifest,
+  workspaceValidationPaths,
   type TestGate,
 } from './testing/test-governance';
 import { TEST_FAILURE_CODES } from './run-bun-test-file';
@@ -79,7 +84,12 @@ export async function main(args: string[]): Promise<number> {
   const committedMode = process.env.FORGE_CHECK_SOURCE_QUALITY_MODE === 'committed';
   const revision = process.env.FORGE_CHECK_CANDIDATE_SHA;
   if (committedMode && (!revision || !baseRef)) throw new Error('Committed tests require candidate SHA and base ref');
-  const isolatedRoot = committedMode ? materializeCommittedTestCandidate(ROOT, revision!) : undefined;
+  const workspacePaths = committedMode ? undefined : workspaceValidationPaths(ROOT);
+  const isolatedRoot = committedMode
+    ? materializeCommittedTestCandidate(ROOT, revision!)
+    : workspacePaths
+      ? materializeWorkspaceTestCandidate(ROOT, workspacePaths)
+      : undefined;
   try {
     const sourceRoot = isolatedRoot ?? ROOT;
     const manifest = loadTestManifest(sourceRoot);
@@ -116,7 +126,11 @@ export async function main(args: string[]): Promise<number> {
         ? options.changedPaths
         : committedMode
           ? committedChangedPaths(ROOT, baseRef!, revision!)
-          : collectChangedPaths(ROOT, { baseRef });
+          : collectChangedPaths(ROOT, {
+              baseRef,
+              explicit: workspacePaths,
+              includeWorkspaceChanges: workspacePaths === undefined,
+            });
     const selection = selectTests(manifest, options.gate, changedPaths, options.explicitTests);
     console.error(`[tests] gate=${selection.gate}; reason=${selection.reason}`);
     console.error(
@@ -130,12 +144,15 @@ export async function main(args: string[]): Promise<number> {
     const repository =
       findRegisteredRepositoryByCheckoutRoot(ROOT, controllerHome) ??
       registerRepository({ path: ROOT, controllerHome });
-    if (isolatedRoot)
-      console.error(`[tests] pinned candidate ${revision!.slice(0, 12)} for independent test resources`);
+    if (isolatedRoot) {
+      if (committedMode)
+        console.error(`[tests] pinned candidate ${revision!.slice(0, 12)} for independent test resources`);
+      else console.error(`[tests] path-scoped workspace candidate (${workspacePaths?.length ?? 0} overlay(s))`);
+    }
     return await runTestSelection(ROOT, manifest, selection, {
       useCache: options.useCache,
       isolatedCandidateRoot: isolatedRoot,
-      isolatedCandidateRevision: revision,
+      isolatedCandidateRevision: revision ?? (workspacePaths ? 'workspace' : undefined),
       storageAuthority: { controllerHome, repoId: repository.repoId },
       onReceipt: (receipt) => writeStructuredCheckEvidence(structuredResultPath, receipt.failureEvidence),
     });

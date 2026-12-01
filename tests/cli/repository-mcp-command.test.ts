@@ -60,12 +60,12 @@ test('registry reads never cache old contents under a replacement file identity'
           `
         import { mock } from 'bun:test';
         import * as fs from 'fs';
-        const read = fs.readFileSync, exists = fs.existsSync, write = fs.writeFileSync, rename = fs.renameSync, remove = fs.rmSync;
+        const read = fs.readFileSync.bind(fs), exists = fs.existsSync.bind(fs), write = fs.writeFileSync.bind(fs), rename = fs.renameSync.bind(fs), remove = fs.rmSync.bind(fs);
         const path = ${JSON.stringify(join(controllerHome, 'repositories.json'))};
         let reads = 0, created = false;
         function replace(label) {
           write(path + '.next', JSON.stringify({ schemaVersion: 1, repositories: [
-            { repoId: 'repo-snapshot-race', displayName: label, checkouts: [],
+            { repoId: 'repo-snapshot-race', displayName: label, canonicalRoot: path + '.root', checkouts: [],
               ...(label === 'B' ? { removedAt: new Date().toISOString() } : {}) },
           ], updatedAt: new Date().toISOString() }));
           rename(path + '.next', path);
@@ -848,8 +848,10 @@ describe('repository MCP command tools', () => {
       expect(response.diagnosis.recommendedPath).toBe(canonicalRichRoot);
       expect(response.diagnosis.noMutation).toBe(true);
       // One complete tools/list includes source diagnosis and onboarding.
-      expect(capabilities.expectedTools).toContain('repository_latest_source_diagnose');
-      expect(capabilities.expectedTools).toContain('repository_bootstrap_local_project');
+      // Internal repository handlers remain callable behind the stable dispatcher;
+      // tools/list publishes only the bounded preferred surface.
+      expect(capabilities.expectedTools).not.toContain('repository_latest_source_diagnose');
+      expect(capabilities.expectedTools).toContain('capability_execute');
       expect(capabilities.expectedTools).toContain('execute_command');
       expect(existsSync(join(richRoot, '.git'))).toBe(false);
     } finally {
