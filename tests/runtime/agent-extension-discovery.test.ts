@@ -3,9 +3,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'fs'
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
+  discoverAgentCommands,
+  discoverAgentHooks,
   discoverAgentSkills,
   readSelectedAgentSkillContextsFromInventory,
 } from '../../src/runtime/control-plane/facade/agent-extension-discovery';
+import { ROUTES } from '../../src/runtime/shared/hook-route-contract';
+import { ROUTES as CLI_ROUTES } from '../../src/cli/hook/route-registry';
 
 const roots: string[] = [];
 function fixtureRoot(): string {
@@ -71,4 +75,45 @@ describe('agent extension skill discovery', () => {
     expect(absent.items).toEqual([]);
     expect(absent.missingIds).toEqual(['skill:000000000000000000000000']);
   });
+});
+
+
+test('discovers real nested Claude commands from project and personal scopes', () => {
+  const root = fixtureRoot();
+  const home = join(root, 'home');
+  const repo = join(root, 'repo');
+  const project = join(repo, '.claude', 'commands');
+  const personal = join(home, '.claude', 'commands', 'zcf');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(personal, { recursive: true });
+  writeFileSync(join(project, 'release.md'), '# Release\n');
+  writeFileSync(join(project, 'ignore.txt'), 'not a command\n');
+  writeFileSync(join(personal, 'feat.md'), '# Feature\n');
+
+  const result = discoverAgentCommands({ home, repositoryRoot: repo });
+
+  expect(result.items.map((item) => [item.name, item.scope, item.source])).toEqual([
+    ['/release', 'project', 'project:.claude/commands'],
+    ['/zcf/feat', 'personal', 'personal:.claude/commands'],
+  ]);
+  expect(result.items.every((item) => /^command:[a-f0-9]{24}$/.test(item.id))).toBe(true);
+});
+
+test('uses the shared hook route contract and reports repository script coverage', () => {
+  const root = fixtureRoot();
+  const hookRoot = join(root, '.ai', 'hooks');
+  mkdirSync(hookRoot, { recursive: true });
+
+  const empty = discoverAgentHooks(root);
+  expect(empty.items.length).toBe(ROUTES.length);
+  expect(empty.eventCount).toBe(5);
+  expect(empty.configuredRouteCount).toBe(0);
+  expect(CLI_ROUTES).toEqual(ROUTES);
+
+  for (const script of new Set(ROUTES.flatMap((route) => [...route.scripts]))) {
+    writeFileSync(join(hookRoot, script), '#!/bin/sh\n');
+  }
+  const configured = discoverAgentHooks(root);
+  expect(configured.configuredRouteCount).toBe(ROUTES.length);
+  expect(configured.items.every((item) => item.configured)).toBe(true);
 });

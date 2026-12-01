@@ -64,7 +64,7 @@ enum AgentCapabilityExtension: String, CaseIterable, Identifiable {
     case skills, mcp, agents, commands, hooks
 
     /// Only capabilities backed by a real discovery/status surface are shown in the client.
-    static let visibleCases: [Self] = [.skills, .mcp, .agents]
+    static let visibleCases: [Self] = [.skills, .mcp, .agents, .commands, .hooks]
 
     var id: String { rawValue }
     var accessibilityIdentifier: String { "agent.capability.\(rawValue)" }

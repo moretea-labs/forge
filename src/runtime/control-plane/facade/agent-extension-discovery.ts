@@ -7,13 +7,14 @@ import {
 } from 'fs';
 import { createHash } from 'crypto';
 import { homedir } from 'os';
-import { basename, dirname, join } from 'path';
+import { basename, dirname, join, relative } from 'path';
 import {
   getRepository,
   selectRepositoryCheckout,
 } from '../../repositories/registry';
 import { readAgentExecutableReadinessSnapshot } from '../../agents/executable-resolver';
 import type { AgentAuthenticationReadiness } from '../../agents/types';
+import { ROUTES, allEvents } from '../../shared/hook-route-contract';
 
 export type AgentExtensionScope = 'personal' | 'project';
 
@@ -25,6 +26,26 @@ export interface AgentSkillExtension {
   filePath: string;
   description?: string;
   available: true;
+}
+
+export interface AgentCommandExtension {
+  id: string;
+  name: string;
+  scope: AgentExtensionScope;
+  source: 'project:.claude/commands' | 'personal:.claude/commands';
+  filePath: string;
+  available: true;
+}
+
+export interface AgentHookExtension {
+  id: string;
+  event: string;
+  routeId: string;
+  matcher?: string;
+  scripts: string[];
+  presentScriptCount: number;
+  configured: boolean;
+  source: 'forge_hook_route_registry';
 }
 
 export interface SelectedAgentSkillContext {
@@ -69,6 +90,18 @@ export interface AgentExtensionInventory {
     readyCount: number;
     snapshotUpdatedAt?: string;
     status: 'confirmed' | 'unknown';
+  };
+  commands: {
+    items: AgentCommandExtension[];
+    projectCount: number;
+    personalCount: number;
+    rootsChecked: string[];
+  };
+  hooks: {
+    items: AgentHookExtension[];
+    routeCount: number;
+    configuredRouteCount: number;
+    eventCount: number;
   };
 }
 
@@ -179,6 +212,100 @@ export function discoverAgentSkills(input: {
   return { items, rootsChecked: roots.map((entry) => entry.root) };
 }
 
+function stableCommandId(scope: AgentExtensionScope, identity: string): string {
+  return 'command:' + createHash('sha256').update(scope + '|' + identity).digest('hex').slice(0, 24);
+}
+
+function commandFiles(root: string, depth = 0): string[] {
+  if (!existsSync(root) || depth > 4) return [];
+  const files: string[] = [];
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const candidate = join(root, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...commandFiles(candidate, depth + 1));
+        continue;
+      }
+      if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.toLowerCase().endsWith('.md')) {
+        files.push(candidate);
+      }
+      if (files.length >= 128) break;
+    }
+  } catch {
+    return files;
+  }
+  return files;
+}
+
+export function discoverAgentCommands(input: {
+  home?: string;
+  repositoryRoot: string;
+}): { items: AgentCommandExtension[]; rootsChecked: string[] } {
+  const home = input.home ?? homedir();
+  const roots = [
+    {
+      root: join(input.repositoryRoot, '.claude', 'commands'),
+      scope: 'project' as const,
+      source: 'project:.claude/commands' as const,
+    },
+    {
+      root: join(home, '.claude', 'commands'),
+      scope: 'personal' as const,
+      source: 'personal:.claude/commands' as const,
+    },
+  ];
+  const seen = new Set<string>();
+  const items: AgentCommandExtension[] = [];
+  for (const root of roots) {
+    for (const filePath of commandFiles(root.root)) {
+      let identity = filePath;
+      try { identity = realpathSync(filePath); } catch {}
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      const relativeName = relative(root.root, filePath).replace(/\\/g, '/').replace(/\.md$/i, '');
+      if (!relativeName || relativeName.startsWith('../')) continue;
+      items.push({
+        id: stableCommandId(root.scope, identity),
+        name: '/' + relativeName,
+        scope: root.scope,
+        source: root.source,
+        filePath,
+        available: true,
+      });
+      if (items.length >= 128) break;
+    }
+    if (items.length >= 128) break;
+  }
+  return { items, rootsChecked: roots.map((entry) => entry.root) };
+}
+
+export function discoverAgentHooks(repositoryRoot: string): {
+  items: AgentHookExtension[];
+  eventCount: number;
+  configuredRouteCount: number;
+} {
+  const hookRoot = join(repositoryRoot, '.ai', 'hooks');
+  const items: AgentHookExtension[] = ROUTES.map((route) => {
+    const scripts = [...route.scripts];
+    const presentScriptCount = scripts.filter((script) => existsSync(join(hookRoot, script))).length;
+    return {
+      id: 'hook:' + route.event + ':' + route.routeId,
+      event: route.event,
+      routeId: route.routeId,
+      ...(route.matcher ? { matcher: route.matcher } : {}),
+      scripts,
+      presentScriptCount,
+      configured: scripts.length > 0 && presentScriptCount === scripts.length,
+      source: 'forge_hook_route_registry',
+    };
+  });
+  return {
+    items,
+    eventCount: allEvents().length,
+    configuredRouteCount: items.filter((item) => item.configured).length,
+  };
+}
+
 function executorName(id: 'codex' | 'claude'): string {
   return id === 'codex' ? 'Codex' : 'Claude Code';
 }
@@ -197,6 +324,11 @@ export function readAgentExtensionInventory(
     home: options.home,
     repositoryRoot: repository.canonicalRoot,
   });
+  const commandInventory = discoverAgentCommands({
+    home: options.home,
+    repositoryRoot: repository.canonicalRoot,
+  });
+  const hookInventory = discoverAgentHooks(repository.canonicalRoot);
   const snapshot = readAgentExecutableReadinessSnapshot(controllerHome);
   const agents: AgentExecutorExtension[] = (['codex', 'claude'] as const).map((id) => {
     const readiness = snapshot?.executors[id];
@@ -228,6 +360,18 @@ export function readAgentExtensionInventory(
       readyCount: agents.filter((item) => item.ready).length,
       ...(snapshot?.updatedAt ? { snapshotUpdatedAt: snapshot.updatedAt } : {}),
       status: snapshot ? 'confirmed' : 'unknown',
+    },
+    commands: {
+      items: commandInventory.items,
+      projectCount: commandInventory.items.filter((item) => item.scope === 'project').length,
+      personalCount: commandInventory.items.filter((item) => item.scope === 'personal').length,
+      rootsChecked: commandInventory.rootsChecked,
+    },
+    hooks: {
+      items: hookInventory.items,
+      routeCount: hookInventory.items.length,
+      configuredRouteCount: hookInventory.configuredRouteCount,
+      eventCount: hookInventory.eventCount,
     },
   };
 }

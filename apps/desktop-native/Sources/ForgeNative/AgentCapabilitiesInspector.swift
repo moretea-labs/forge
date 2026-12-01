@@ -245,8 +245,25 @@ struct AgentCapabilitiesInspector: View {
             if model.agentExtensionsLoading { return "正在读取 Controller Agent readiness 快照…" }
             if model.agentExtensionsError != nil { return "Agent readiness 暂未确认。" }
             return "等待读取 Controller Agent readiness 快照。"
-        case .commands, .hooks:
-            return extensionPoint.summary
+        case .commands:
+            if let inventory = model.agentExtensions {
+                guard !inventory.commands.isEmpty else {
+                    return "已检查项目与个人 .claude/commands，当前未发现命令。"
+                }
+                let names = inventory.commands.prefix(5).map(\.name).joined(separator: " · ")
+                let suffix = inventory.commands.count > 5 ? " · …" : ""
+                return "\(inventory.commands.count) 个真实命令 · 项目 \(inventory.projectCommandCount) · 个人 \(inventory.personalCommandCount) · \(names)\(suffix)"
+            }
+            if model.agentExtensionsLoading { return "正在读取 .claude/commands…" }
+            if model.agentExtensionsError != nil { return "Command 状态暂未确认。" }
+            return "等待读取真实 Command 目录。"
+        case .hooks:
+            if let inventory = model.agentExtensions {
+                return "\(inventory.hooks.count) 条 route · \(inventory.hookEventCount) 类事件 · \(inventory.configuredHookRouteCount) 条在当前仓库脚本齐全"
+            }
+            if model.agentExtensionsLoading { return "正在读取 Forge Hook route contract…" }
+            if model.agentExtensionsError != nil { return "Hook 状态暂未确认。" }
+            return "等待读取 Forge Hook route contract。"
         }
     }
 
@@ -268,8 +285,16 @@ struct AgentCapabilitiesInspector: View {
             guard let inventory = model.agentExtensions else { return "待读取" }
             if inventory.agentStatus == "unknown" { return "未确认" }
             return inventory.readyAgentCount > 0 ? "\(inventory.readyAgentCount) 可用" : "未就绪"
-        case .commands, .hooks:
-            return "待接入"
+        case .commands:
+            if model.agentExtensionsLoading { return model.agentExtensions == nil ? "读取中" : "刷新中" }
+            if model.agentExtensionsError != nil { return model.agentExtensions == nil ? "未知" : "需确认" }
+            if let inventory = model.agentExtensions { return "\(inventory.commands.count) 个" }
+            return "待读取"
+        case .hooks:
+            if model.agentExtensionsLoading { return model.agentExtensions == nil ? "读取中" : "刷新中" }
+            if model.agentExtensionsError != nil { return model.agentExtensions == nil ? "未知" : "需确认" }
+            guard let inventory = model.agentExtensions else { return "待读取" }
+            return "\(inventory.configuredHookRouteCount)/\(inventory.hooks.count) 覆盖"
         }
     }
 
@@ -285,8 +310,11 @@ struct AgentCapabilitiesInspector: View {
             return !surface.staleConnector
         case .agents:
             return model.agentExtensionsError == nil && (model.agentExtensions?.readyAgentCount ?? 0) > 0
-        case .commands, .hooks:
-            return false
+        case .commands:
+            return model.agentExtensionsError == nil && (model.agentExtensions?.commands.isEmpty == false)
+        case .hooks:
+            return model.agentExtensionsError == nil
+                && (model.agentExtensions?.configuredHookRouteCount ?? 0) > 0
         }
     }
 
@@ -294,11 +322,9 @@ struct AgentCapabilitiesInspector: View {
         switch extensionPoint {
         case .mcp:
             return mcpRefreshTitle
-        case .skills, .agents:
+        case .skills, .agents, .commands, .hooks:
             guard !model.agentExtensionsLoading else { return nil }
             return model.agentExtensionsError == nil ? nil : "重试"
-        case .commands, .hooks:
-            return nil
         }
     }
 
@@ -306,10 +332,8 @@ struct AgentCapabilitiesInspector: View {
         switch extensionPoint {
         case .mcp:
             Task { await model.loadToolSurface() }
-        case .skills, .agents:
+        case .skills, .agents, .commands, .hooks:
             Task { await model.loadAgentExtensions() }
-        case .commands, .hooks:
-            break
         }
     }
 

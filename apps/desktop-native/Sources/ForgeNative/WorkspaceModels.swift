@@ -819,6 +819,25 @@ struct AgentSkillExtensionItem: Identifiable, Equatable {
   let description: String?
 }
 
+struct AgentCommandExtensionItem: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let scope: String
+  let source: String
+  let filePath: String
+}
+
+struct AgentHookExtensionItem: Identifiable, Equatable {
+  let id: String
+  let event: String
+  let routeId: String
+  let matcher: String?
+  let scripts: [String]
+  let presentScriptCount: Int
+  let configured: Bool
+  let source: String
+}
+
 struct AgentSelectedSkillContext: Equatable {
   let id: String
   let name: String
@@ -846,6 +865,12 @@ struct AgentExtensionInventory: Equatable {
   let readyAgentCount: Int
   let agentStatus: String
   let snapshotUpdatedAt: String?
+  let commands: [AgentCommandExtensionItem]
+  let projectCommandCount: Int
+  let personalCommandCount: Int
+  let hooks: [AgentHookExtensionItem]
+  let configuredHookRouteCount: Int
+  let hookEventCount: Int
 }
 
 struct ToolSurfaceDetail: Equatable {

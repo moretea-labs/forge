@@ -101,7 +101,7 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
       AgentConversationHeaderContract.requiredActionIdentifiers.contains("agent.changes"))
   }
 
-  func testCapabilityInspectorHidesPlaceholdersAndOffersMCPRecovery() throws {
+  func testCapabilityInspectorShowsOnlyBackendBackedExtensionsAndOffersRecovery() throws {
     let testFile = URL(fileURLWithPath: #filePath)
     let packageRoot =
       testFile
@@ -114,7 +114,8 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
 
     XCTAssertTrue(capSource.contains("ForEach(AgentCapabilityExtension.visibleCases)"))
     XCTAssertFalse(capSource.contains("Text(\"扩展能力\")"))
-    XCTAssertTrue(capSource.contains("actionTitle:mcpRefreshTitle"))
+    XCTAssertTrue(capSource.contains("actionTitle:extensionActionTitle(extensionPoint)"))
+    XCTAssertTrue(capSource.contains("return mcpRefreshTitle"))
     XCTAssertTrue(capSource.contains("await model.loadToolSurface()"))
   }
 
@@ -127,8 +128,8 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
     XCTAssertEqual(
       AgentCapabilityExtension.allCases.map(\.title),
       ["Skills", "MCP / 外部工具", "Agents", "Commands", "Hooks"])
-    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.rawValue), ["skills", "mcp", "agents"])
-    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.title), ["Skills", "MCP / 外部工具", "Agents"])
+    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.rawValue), ["skills", "mcp", "agents", "commands", "hooks"])
+    XCTAssertEqual(AgentCapabilityExtension.visibleCases.map(\.title), ["Skills", "MCP / 外部工具", "Agents", "Commands", "Hooks"])
     XCTAssertEqual(
       AgentCapabilityExtension.allCases.map(\.accessibilityIdentifier),
       [

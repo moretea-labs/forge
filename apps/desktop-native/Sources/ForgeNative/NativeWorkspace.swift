@@ -1787,8 +1787,12 @@ final class NativeWorkspace: ObservableObject {
   nonisolated static func agentExtensionInventory(_ result: [String: Any]) -> AgentExtensionInventory? {
     guard let skills = result["skills"] as? [String: Any],
       let agents = result["agents"] as? [String: Any],
+      let commands = result["commands"] as? [String: Any],
+      let hooks = result["hooks"] as? [String: Any],
       let skillRows = skills["items"] as? [[String: Any]],
-      let agentRows = agents["items"] as? [[String: Any]]
+      let agentRows = agents["items"] as? [[String: Any]],
+      let commandRows = commands["items"] as? [[String: Any]],
+      let hookRows = hooks["items"] as? [[String: Any]]
     else { return nil }
 
     let parsedSkills = skillRows.compactMap { row -> AgentSkillExtensionItem? in
@@ -1822,6 +1826,36 @@ final class NativeWorkspace: ObservableObject {
         lastProbeAt: row["lastProbeAt"] as? String)
     }
 
+    let parsedCommands = commandRows.compactMap { row -> AgentCommandExtensionItem? in
+      guard let id = row["id"] as? String, !id.isEmpty,
+        let name = row["name"] as? String, !name.isEmpty,
+        let scope = row["scope"] as? String, !scope.isEmpty,
+        let source = row["source"] as? String, !source.isEmpty,
+        let filePath = row["filePath"] as? String, !filePath.isEmpty
+      else { return nil }
+      return AgentCommandExtensionItem(
+        id: id, name: name, scope: scope, source: source, filePath: filePath)
+    }
+
+    let parsedHooks = hookRows.compactMap { row -> AgentHookExtensionItem? in
+      guard let id = row["id"] as? String, !id.isEmpty,
+        let event = row["event"] as? String, !event.isEmpty,
+        let routeId = row["routeId"] as? String, !routeId.isEmpty,
+        let scripts = row["scripts"] as? [String],
+        let source = row["source"] as? String, !source.isEmpty
+      else { return nil }
+      return AgentHookExtensionItem(
+        id: id,
+        event: event,
+        routeId: routeId,
+        matcher: row["matcher"] as? String,
+        scripts: scripts,
+        presentScriptCount: (row["presentScriptCount"] as? NSNumber)?.intValue ?? 0,
+        configured: row["configured"] as? Bool == true,
+        source: source)
+    }
+
+
     return AgentExtensionInventory(
       skills: parsedSkills,
       projectSkillCount: (skills["projectCount"] as? NSNumber)?.intValue ?? 0,
@@ -1829,7 +1863,13 @@ final class NativeWorkspace: ObservableObject {
       agents: parsedAgents,
       readyAgentCount: (agents["readyCount"] as? NSNumber)?.intValue ?? 0,
       agentStatus: agents["status"] as? String ?? "unknown",
-      snapshotUpdatedAt: agents["snapshotUpdatedAt"] as? String)
+      snapshotUpdatedAt: agents["snapshotUpdatedAt"] as? String,
+      commands: parsedCommands,
+      projectCommandCount: (commands["projectCount"] as? NSNumber)?.intValue ?? 0,
+      personalCommandCount: (commands["personalCount"] as? NSNumber)?.intValue ?? 0,
+      hooks: parsedHooks,
+      configuredHookRouteCount: (hooks["configuredRouteCount"] as? NSNumber)?.intValue ?? 0,
+      hookEventCount: (hooks["eventCount"] as? NSNumber)?.intValue ?? 0)
   }
 
   nonisolated static func selectedSkillContexts(_ result: [String: Any])
