@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { applyRuntimeMcpToolNamePrefix } from '../shared/mcp-tool-name';
 import { statSync } from 'fs';
 import { writeJsonAtomic } from '../shared/json-files';
 import { ensureForgeInstanceIdentity } from '../../../packages/kernel/identity/api/index';
@@ -103,13 +104,14 @@ async function defaultMcpProbe(endpoint: string, authToken: string): Promise<voi
   try {
     await client.connect(transport);
     const tools = await client.listTools();
-    if (!tools.tools.some((tool) => tool.name === 'repository_list')) {
-      throw new Error('MCP_PROBE_TOOL_MISSING: repository_list');
+    const bootstrapToolName = applyRuntimeMcpToolNamePrefix('repository_list');
+    if (!tools.tools.some((tool) => tool.name === bootstrapToolName)) {
+      throw new Error(`MCP_PROBE_TOOL_MISSING: ${bootstrapToolName}`);
     }
-    // Probe a permanent bootstrap tool that is valid before any repository is
-    // selected or registered. Database initialization has already failed closed
+    // Probe the permanent bootstrap tool using the same environment-aware name
+    // exposed to clients. Database initialization has already failed closed
     // earlier in Runtime startup; this probe owns only MCP initialize/list/call.
-    const result = await client.callTool({ name: 'repository_list', arguments: {} });
+    const result = await client.callTool({ name: bootstrapToolName, arguments: {} });
     if (result.isError || !result.structuredContent) {
       throw new Error('MCP_PROBE_BOOTSTRAP_CALL_FAILED');
     }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { McpToolDefinition } from '../../packages/protocols/mcp/tool-contract';
+import { applyRuntimeMcpToolNamePrefix } from '../../src/runtime/shared/mcp-tool-name';
 
 export interface McpToolNamingConfig {
   prefix: string;
@@ -19,7 +20,8 @@ const DEFAULT_ENVIRONMENT_DESCRIPTION_PREFIXES: Record<string, string> = {
   macos: '[Forge Mac / macOS - PRIMARY] Default environment for development tasks. ',
   darwin: '[Forge Mac / macOS - PRIMARY] Default environment for development tasks. ',
   wsl: '[Forge WSL / Linux-WSL - SECONDARY] ONLY use when the user explicitly asks for WSL or Windows. NEVER use as a fallback for macOS tasks. ',
-  windows: '[Forge Windows - SECONDARY] ONLY use when the user explicitly asks for Windows. NEVER use as a fallback for macOS tasks. ',
+  windows:
+    '[Forge Windows - SECONDARY] ONLY use when the user explicitly asks for Windows. NEVER use as a fallback for macOS tasks. ',
 };
 
 function readPersistedMcpNamingFile(env: NodeJS.ProcessEnv): PersistedMcpNamingFile {
@@ -72,8 +74,7 @@ export function applyMcpToolNamePrefix(
   name: string,
   config: McpToolNamingConfig = resolveMcpToolNamingConfig(),
 ): string {
-  if (!config.prefix || name.startsWith(config.prefix)) return name;
-  return `${config.prefix}${name}`;
+  return applyRuntimeMcpToolNamePrefix(name, config.prefix);
 }
 
 export function stripMcpToolNamePrefix(

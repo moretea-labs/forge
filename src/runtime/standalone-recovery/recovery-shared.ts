@@ -1,3 +1,4 @@
+import { applyRuntimeMcpToolNamePrefix } from '../shared/mcp-tool-name';
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
@@ -450,7 +451,10 @@ export function recoveryMachineIdentity(
 // This must be a bounded, stable tool that succeeds before a repository has
 // been selected. rh_status is repository-scoped in multi-repository homes, so
 // it can report REPOSITORY_AMBIGUOUS even when the Runtime is healthy.
-export const STABLE_RECOVERY_READ_ONLY_TOOL = { name: 'repository_list', arguments: {} } as const;
+export const STABLE_RECOVERY_READ_ONLY_TOOL = {
+  name: applyRuntimeMcpToolNamePrefix('repository_list'),
+  arguments: {},
+} as const;
 const RETIRED_RECOVERY_READ_ONLY_TOOLS = new Set(['controller_context', 'controller_ready']);
 
 export function normalizeRecoveryReadOnlyTool(
@@ -459,7 +463,7 @@ export function normalizeRecoveryReadOnlyTool(
   if (!input || RETIRED_RECOVERY_READ_ONLY_TOOLS.has(input.name)) {
     return { name: STABLE_RECOVERY_READ_ONLY_TOOL.name, arguments: { ...STABLE_RECOVERY_READ_ONLY_TOOL.arguments } };
   }
-  return input;
+  return { ...input, name: applyRuntimeMcpToolNamePrefix(input.name) };
 }
 
 export function defaultPrimaryRuntimeServiceConfig(
