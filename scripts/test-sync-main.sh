@@ -708,6 +708,27 @@ git ls-files --error-unmatch conflict-preserved.txt >/dev/null 2>&1 && fail "mer
 [[ "$(cat unrelated.txt)" == 'preserve this unstaged Writer change' ]] || fail "merge abort lost unrelated tracked dirty work"
 git diff --quiet -- unrelated.txt && fail "merge abort staged or discarded unrelated tracked dirty work"
 
+# A protected GitHub main that requires linear history must reject divergent
+# histories before creating a merge commit or changing either ref.
+cat >"$TMP/fake-linear-history-gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == api && "$2" == "repos/moretea-labs/forge/branches/main/protection" ]] || {
+  echo "unexpected GitHub API request: $*" >&2
+  exit 2
+}
+printf '{"required_linear_history":{"enabled":true}}\n'
+GH
+chmod +x "$TMP/fake-linear-history-gh"
+LOCAL_BEFORE_LINEAR_GUARD="$(git rev-parse HEAD)"
+REMOTE_BEFORE_LINEAR_GUARD="$(git --git-dir="$BARE" rev-parse main)"
+expect_failure 'protected linear-history divergence' 'required_linear_history=true' \
+  env FORGE_GITHUB_REPOSITORY=moretea-labs/forge FORGE_GH_BIN="$TMP/fake-linear-history-gh" \
+  bash scripts/sync-main.sh
+[[ "$(git rev-parse HEAD)" == "$LOCAL_BEFORE_LINEAR_GUARD" ]] || fail "linear-history preflight changed local main"
+[[ "$(git --git-dir="$BARE" rev-parse main)" == "$REMOTE_BEFORE_LINEAR_GUARD" ]] || fail "linear-history preflight changed remote main"
+[[ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ]] || fail "linear-history preflight created a merge state"
+
 # Non-main source branches and actual selected-path index overlap are rejected.
 # Unrelated staged entries are intentionally supported and covered above.
 git switch -c forbidden-feature >/dev/null

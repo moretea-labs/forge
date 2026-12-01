@@ -24,9 +24,9 @@ Usage:
   scripts/sync-main.sh --dry-run
 
 Default mode fetches origin/main, fast-forwards when possible, and merges
-divergent local/remote main histories in place when Git can preserve existing
-dirty paths. It pushes validated commits with a normal fast-forward and verifies
-that local main equals origin/main. It never stages or commits dirty paths.
+divergent local/remote main histories in place only when branch protection
+permits merge commits and Git can preserve existing dirty paths. It refuses
+divergent merges when linear history is required or policy cannot be verified.
 
 Commit mode runs the configured check (default: bun run check:main), stages
 only the explicitly named --path values, commits them, then synchronizes main.
@@ -178,6 +178,24 @@ github_cli() {
   gh_bin="$(printenv FORGE_GH_BIN || command -v gh || true)"
   if [[ -z "$gh_bin" && -x /opt/homebrew/bin/gh ]]; then gh_bin=/opt/homebrew/bin/gh; fi
   printf '%s' "$gh_bin"
+}
+
+main_requires_linear_history() {
+  local repository gh_bin protection required
+  repository="$(github_repository)"
+  [[ -n "$repository" ]] || return 1
+  gh_bin="$(github_cli)"
+  [[ -n "$gh_bin" && -x "$gh_bin" ]] ||
+    fail "cannot verify $repository/$BRANCH linear-history policy; refusing divergent main reconciliation"
+
+  if ! protection="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api \
+    "repos/$repository/branches/$BRANCH/protection" 2>&1)"; then
+    fail "could not verify $repository/$BRANCH branch protection before divergent reconciliation: $protection"
+  fi
+  if ! required="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const v=JSON.parse(s).required_linear_history?.enabled;if(typeof v!=="boolean")process.exit(2);process.stdout.write(v?"true":"false")}catch{process.exit(1)}})' <<<"$protection")"; then
+    fail "branch protection did not expose a valid required_linear_history flag; refusing divergent main reconciliation"
+  fi
+  [[ "$required" == true ]]
 }
 
 confirm_main_gate_check() {
@@ -576,6 +594,9 @@ reconcile_divergence() {
   # unstaged/untracked work survives, while staged or overlapping work fails
   # closed without being staged, discarded, or rewritten by this script.
   [[ "$ahead" -gt 0 && "$behind" -gt 0 ]] || return 0
+  if main_requires_linear_history; then
+    fail "origin/$BRANCH requires required_linear_history=true; refusing to create a merge commit for divergent main (ahead=$ahead behind=$behind). Preserve both histories and obtain an authorized branch-policy or local-history decision; no rebase, squash, reset, or force push was attempted"
+  fi
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "[sync-main] would merge $ahead local and $behind remote commit(s) in place with a non-rewriting merge commit" >&2

@@ -2022,16 +2022,16 @@ requireText('scripts/smoke-schedule-engine.ts', 'listHandoffItems');
 requireText('scripts/smoke-schedule-engine.ts', 'listExecutionJobs');
 requireText('scripts/smoke-schedule-engine.ts', "operation: 'runtime_maintenance_apply'");
 const server = text('adapters/mcp/server.ts');
-const runtimeCall = server.indexOf('callRuntimeTool(ctx, name, args)');
-const durableCall = server.indexOf('routeDurableMcpCall(ctx, name, args)');
-const legacyCall = server.indexOf('callMultiRepositoryTool(ctx, name, args)');
+const runtimeCall = server.indexOf('const runtimeResult = await callRuntimeTool(ctx, canonicalName, args)');
+const durableCall = server.indexOf('const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)');
+const legacyCall = server.indexOf('return await callMultiRepositoryTool(ctx, canonicalName, args)');
 if (!(runtimeCall >= 0 && durableCall > runtimeCall && legacyCall > durableCall)) {
   failures.push(
     'MCP routing must evaluate runtime reads/control, then durable acceptance, before the legacy Worker-only implementation',
   );
 }
-const executionToolCall = server.indexOf('const executionResult = await callExecutionTool(ctx, name, args)');
-const durableCallAfterExecution = server.indexOf('const durableResult = await routeDurableMcpCall(ctx, name, args)');
+const executionToolCall = server.indexOf('const executionResult = await callExecutionTool(ctx, canonicalName, args)');
+const durableCallAfterExecution = server.indexOf('const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)');
 if (!(executionToolCall >= 0 && durableCallAfterExecution > executionToolCall)) {
   failures.push(
     'Public MCP Work mutations must execute through callExecutionTool before any durable Operation admission',
@@ -3080,7 +3080,7 @@ requireText(
 // Cognitive Plane stays one advisory application path: all Controller tools expose the
 // same optional settlement metadata, and the MCP server settles it after the primary outcome.
 requireText('adapters/mcp/toolset.ts', 'injectCognitionSettlementFields(injectDurableCommandFields(definition))');
-requireText('adapters/mcp/server.ts', 'settleCognitionAfterTool(ctx, name, args, localResult)');
+requireText('adapters/mcp/server.ts', 'settleCognitionAfterTool(ctx, canonicalName, args, localResult)');
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tools.ts',
   /settleCognitionEnvelope/,
