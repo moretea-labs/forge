@@ -9,8 +9,16 @@ export interface LauncherExecutableRequest {
   cwd: string;
 }
 
+export type ExternalControllerToolAuthority = 'provider-native' | 'forge-mcp-only';
+
 export interface ExternalControllerInvocationRequest extends LauncherExecutableRequest {
   args?: string[];
+  /**
+   * provider-native preserves the provider's built-in tools/sandbox.
+   * forge-mcp-only must remove provider-local effect paths and leave Forge MCP
+   * as the sole model-visible execution authority.
+   */
+  toolAuthority?: ExternalControllerToolAuthority;
 }
 
 export function launcherProcessEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -101,6 +109,7 @@ export interface ClaudeControllerInvocationRequest {
   prompt: string;
   mcpBootstrap: ProviderMcpBootstrap;
   args?: string[];
+  toolAuthority?: ExternalControllerToolAuthority;
 }
 
 export function buildClaudeControllerInvocation(
@@ -113,11 +122,25 @@ export function buildClaudeControllerInvocation(
   if (userArgs.some(arg => arg === '--strict-mcp-config' || arg.startsWith('--strict-mcp-config='))) {
     throw new Error('LAUNCHER_CLAUDE_STRICT_MCP_CONFIG_CONFLICT: Forge manages strict-mcp-config');
   }
+  const forgeOnly = request.toolAuthority === 'forge-mcp-only';
+  if (forgeOnly && userArgs.length > 0) {
+    throw new Error(
+      'LAUNCHER_CLAUDE_FORGE_ONLY_ARGS_FORBIDDEN: Forge-only child controllers do not accept caller-owned CLI args',
+    );
+  }
   return {
     executable: request.executable,
     args: [
       '--print',
       '--permission-mode', 'auto',
+      ...(forgeOnly
+        ? [
+            '--restricted',
+            '--tools', '',
+            '--permission-prompts', 'none',
+            '--disable-slash-commands',
+          ]
+        : []),
       ...claudeMcpConfigArgs(request.mcpBootstrap),
       ...userArgs,
       request.prompt,
@@ -133,6 +156,11 @@ export function buildSuperControllerInvocation(
 ): { executable: string; args: string[] } {
   if (request.controllerType === 'codex') {
     if (!mcpBootstrap) throw new Error('LAUNCHER_CODEX_FORGE_MCP_REQUIRED');
+    if (request.toolAuthority === 'forge-mcp-only') {
+      throw new Error(
+        'LAUNCHER_CODEX_FORGE_ONLY_UNSUPPORTED: Codex local tool isolation is not yet strong enough for Forge-only child execution',
+      );
+    }
     return buildCodexControllerInvocation({
       executable,
       prompt,
@@ -148,6 +176,7 @@ export function buildSuperControllerInvocation(
       prompt,
       mcpBootstrap,
       args: request.args,
+      toolAuthority: request.toolAuthority,
     });
   }
   if (request.controllerType === 'chatgpt') {
