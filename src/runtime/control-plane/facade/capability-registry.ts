@@ -856,6 +856,75 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
           },
         },
       },
+      create_branch: {
+        readOnly: false,
+        risk: 'local_repo_write',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['branch'],
+          properties: {
+            branch: { type: 'string', minLength: 1, maxLength: 512 },
+            start_point: { type: 'string', minLength: 1, maxLength: 512 },
+            switch_to: { type: 'boolean' },
+          },
+        },
+      },
+      switch_branch: {
+        readOnly: false,
+        risk: 'local_repo_write',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['branch'],
+          properties: {
+            branch: { type: 'string', minLength: 1, maxLength: 512 },
+          },
+        },
+      },
+      merge_branch: {
+        readOnly: false,
+        risk: 'local_repo_write',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['branch'],
+          properties: {
+            branch: { type: 'string', minLength: 1, maxLength: 512 },
+            no_ff: { type: 'boolean' },
+          },
+        },
+      },
+      remove_worktree: {
+        readOnly: false,
+        risk: 'destructive',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['checkout_id'],
+          properties: {
+            checkout_id: { type: 'string', minLength: 1 },
+            expected_head: { type: 'string', minLength: 1, maxLength: 128 },
+            expected_identity: { type: 'string', minLength: 1, maxLength: 512 },
+            preview_token: { type: 'string', minLength: 1 },
+            confirm_cleanup: { type: 'boolean' },
+          },
+        },
+      },
+      finish_workflow: {
+        readOnly: false,
+        risk: 'local_repo_write',
+        argumentsSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            feature_branch: { type: 'string', minLength: 1, maxLength: 512 },
+            target_branch: { type: 'string', minLength: 1, maxLength: 512 },
+            delete_branch: { type: 'boolean' },
+            no_ff: { type: 'boolean' },
+          },
+        },
+      },
     },
   };
 }

@@ -571,6 +571,110 @@ export async function callCoreCapabilityAdapter(
           )
         );
       }
+      case 'create_branch': {
+        const forwarded = await callRepositoryTool(ctx.controllerHome, 'repository_git_create_branch', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          branch: input.branch,
+          start_point: input.start_point,
+          switch_to: input.switch_to,
+        });
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository Git create-branch route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
+      case 'switch_branch': {
+        const forwarded = await callRepositoryTool(ctx.controllerHome, 'repository_git_switch_branch', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          branch: input.branch,
+        });
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository Git switch-branch route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
+      case 'merge_branch': {
+        const forwarded = await callRepositoryTool(ctx.controllerHome, 'repository_git_merge_branch', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          branch: input.branch,
+          no_ff: input.no_ff,
+        });
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository Git merge-branch route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
+      case 'remove_worktree': {
+        const forwarded = await callRepositoryTool(ctx.controllerHome, 'repository_git_remove_worktree', {
+          repo_id: repository.repoId,
+          checkout_id: input.checkout_id,
+          expected_head: input.expected_head,
+          expected_identity: input.expected_identity,
+          preview_token: input.preview_token,
+          confirm_cleanup: input.confirm_cleanup,
+        });
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository Git remove-worktree route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
+      case 'finish_workflow': {
+        const forwarded = await callRepositoryTool(ctx.controllerHome, 'repository_git_finish_workflow', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          feature_branch: input.feature_branch,
+          target_branch: input.target_branch,
+          delete_branch: input.delete_branch,
+          no_ff: input.no_ff,
+        });
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository Git finish-workflow route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
       case 'deliver_work':
       case 'discard_work':
         return result(

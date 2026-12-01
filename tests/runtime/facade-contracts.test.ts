@@ -405,12 +405,17 @@ describe('handoff and facade contracts', () => {
     expect(schema?.executeWith).toBe('capability_execute');
     expect(Object.keys(schema?.actions ?? {}).sort()).toEqual([
       'commit_paths',
+      'create_branch',
       'delete_remote_branch',
       'diff',
       'diff_paths',
+      'finish_workflow',
+      'merge_branch',
+      'remove_worktree',
       'restore_paths',
       'stage_paths',
       'status',
+      'switch_branch',
     ]);
     expect(schema?.actions?.status).toMatchObject({ readOnly: true, risk: 'readonly' });
     expect(schema?.actions?.status?.argumentsSchema?.required).toBeUndefined();
@@ -431,6 +436,15 @@ describe('handoff and facade contracts', () => {
     expect(schema?.actions?.delete_remote_branch).toMatchObject({ readOnly: false, risk: 'destructive_remote' });
     expect(schema?.actions?.delete_remote_branch?.argumentsSchema?.required).toEqual(['branch', 'expected_remote_sha']);
     expect(schema?.actions?.delete_remote_branch?.argumentsSchema?.properties).toHaveProperty('approval_request_id');
+    expect(schema?.actions?.create_branch).toMatchObject({ readOnly: false, risk: 'local_repo_write' });
+    expect(schema?.actions?.create_branch?.argumentsSchema?.required).toEqual(['branch']);
+    expect(schema?.actions?.switch_branch).toMatchObject({ readOnly: false, risk: 'local_repo_write' });
+    expect(schema?.actions?.switch_branch?.argumentsSchema?.required).toEqual(['branch']);
+    expect(schema?.actions?.merge_branch).toMatchObject({ readOnly: false, risk: 'local_repo_write' });
+    expect(schema?.actions?.merge_branch?.argumentsSchema?.required).toEqual(['branch']);
+    expect(schema?.actions?.remove_worktree).toMatchObject({ readOnly: false, risk: 'destructive' });
+    expect(schema?.actions?.remove_worktree?.argumentsSchema?.required).toEqual(['checkout_id']);
+    expect(schema?.actions?.finish_workflow).toMatchObject({ readOnly: false, risk: 'local_repo_write' });
     expect(runtimeToolDefinitions.some((definition) => definition.name === 'work_deliver')).toBe(false);
     expect(FACADE_TOOLS).toHaveLength(6);
   });
