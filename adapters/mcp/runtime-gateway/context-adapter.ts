@@ -829,9 +829,9 @@ export async function callContextAdapter(
     (process) => liveProcessIds.has(process.processId) && isManagedProcessActive(process),
   );
   const manifestOptions = { preferStored: true };
-  const manifests = isSummary
-    ? []
-    : (() => {
+  const includeCapabilityInventory = !isSummary && requested.length === 0;
+  const manifests = includeCapabilityInventory
+    ? (() => {
         const repositoryManifests = listAssistantPluginManifests(ctx.controllerHome, repository, manifestOptions);
         const controllerManifests = listControllerPluginManifests(ctx.controllerHome, manifestOptions);
         return [
@@ -839,9 +839,10 @@ export async function callContextAdapter(
             [...repositoryManifests, ...controllerManifests].map((manifest) => [manifest.pluginId, manifest] as const),
           ).values(),
         ];
-      })();
-  const capabilities = isSummary ? [] : listCapabilityDescriptors(manifests);
-  const capabilityGroups = isSummary ? [] : summarizeCapabilityGroups(manifests);
+      })()
+    : [];
+  const capabilities = includeCapabilityInventory ? listCapabilityDescriptors(manifests) : [];
+  const capabilityGroups = includeCapabilityInventory ? summarizeCapabilityGroups(manifests) : [];
   const capabilityLookup = undefined;
   const selectedChecks = normalizedChecks.validCheckIds
     .map((id) => checks.find((check) => check.id === id))
@@ -934,6 +935,16 @@ export async function callContextAdapter(
     requestedCheckIds: requested,
     normalizedChecks,
     invalidCheckIdsAreNotFailures: true,
+    ...(includeCapabilityInventory
+      ? {}
+      : {
+          capabilityInventory: {
+            deferred: true,
+            mode: 'deferred_for_requested_checks',
+            reason:
+              'Explicit requested_check_ids bounds this detail read to check context; use capability_id or operation=list with query for capability discovery.',
+          },
+        }),
     capabilityCount: capabilities.length,
     capabilities: detailCapabilities,
     omittedCapabilityCount: Math.max(0, capabilities.length - detailCapabilities.length),

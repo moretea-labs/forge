@@ -947,6 +947,45 @@ printf '{"ok":true}\\n'
     expect(payload.warnings).toContain('invalid_operation: rh_context does not support "search"');
   });
 
+  test('rh_context requested-check detail defers unrelated capability inventory', async () => {
+    const business = tempRoot('forge-context-check-detail-');
+    const controllerHome = tempRoot('forge-home-context-check-detail-');
+    initGitRepo(business, 'context-check-detail');
+    writeFileSync(
+      join(business, 'package.json'),
+      JSON.stringify({ name: 'context-check-detail', scripts: { 'check:type': 'bun x tsc --noEmit' } }, null, 2),
+    );
+    ensureControllerHome(controllerHome);
+    const repository = registerRepository({ path: business, controllerHome, displayName: 'Context Check Detail' });
+
+    const payload = structured(
+      await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_context', {
+        repo_id: repository.repoId,
+        operation: 'get',
+        requested_check_ids: ['package:check:type'],
+        detail_level: 'detail',
+      }),
+    );
+    const data = payload.data as {
+      selectedChecks?: Array<{ id?: string }>;
+      capabilityInventory?: { deferred?: boolean; mode?: string; reason?: string };
+      capabilityCount?: number;
+      capabilities?: unknown[];
+      capabilityGroups?: unknown[];
+    };
+
+    expect(data.selectedChecks).toEqual([expect.objectContaining({ id: 'package:check:type' })]);
+    expect(data.capabilityInventory).toEqual({
+      deferred: true,
+      mode: 'deferred_for_requested_checks',
+      reason:
+        'Explicit requested_check_ids bounds this detail read to check context; use capability_id or operation=list with query for capability discovery.',
+    });
+    expect(data.capabilityCount).toBe(0);
+    expect(data.capabilities).toEqual([]);
+    expect(data.capabilityGroups).toEqual([]);
+  });
+
   test('rh_context get audits learned memory within current Project and Workspace scopes', async () => {
     const business = tempRoot('forge-context-knowledge-audit-');
     const controllerHome = tempRoot('forge-home-context-knowledge-audit-');
