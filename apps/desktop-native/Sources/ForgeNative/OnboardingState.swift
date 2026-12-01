@@ -1,0 +1,122 @@
+import Foundation
+
+struct AgentOnboardingState: Equatable {
+  let isLoading: Bool
+  let loadingLabel: String?
+  let providerReady: Bool
+  let projectReady: Bool
+  let requiresProject: Bool
+  let hasRegisteredProjects: Bool
+  let hasBoundRepo: Bool
+  let isRegisteringProject: Bool
+  let registrationError: String?
+
+  var isReady: Bool {
+    !isLoading && providerReady && (!requiresProject || projectReady)
+  }
+
+  var completedStepCount: Int {
+    var count = 0
+    if providerReady { count += 1 }
+    if requiresProject && projectReady { count += 1 }
+    return count
+  }
+
+  var totalStepCount: Int {
+    requiresProject ? 2 : 1
+  }
+
+  nonisolated static func resolve(
+    initialRefreshCompleted: Bool,
+    settingsLoading: Bool,
+    checkoutContextLoading: Bool,
+    registeringProject: Bool,
+    registrationError: String?,
+    providerReady: Bool,
+    checkoutIsAvailable: Bool,
+    isProjectOnlyConversation: Bool,
+    hasBoundRepo: Bool,
+    hasRegisteredProjects: Bool
+  ) -> AgentOnboardingState {
+    let awaitingInitialLoad = !initialRefreshCompleted && (!providerReady || (hasBoundRepo && !checkoutIsAvailable))
+    let awaitingSettings = settingsLoading && !providerReady
+    let awaitingCheckout = hasBoundRepo && checkoutContextLoading && !checkoutIsAvailable
+    let isLoading = registeringProject || awaitingCheckout || awaitingInitialLoad || awaitingSettings
+
+    let loadingLabel: String?
+    if registeringProject {
+      loadingLabel = "正在添加本地项目并初始化工作区…"
+    } else if awaitingCheckout {
+      loadingLabel = "正在验证当前工作区…"
+    } else if awaitingInitialLoad || awaitingSettings {
+      loadingLabel = "正在检查模型与工作区配置…"
+    } else {
+      loadingLabel = nil
+    }
+
+    return AgentOnboardingState(
+      isLoading: isLoading,
+      loadingLabel: loadingLabel,
+      providerReady: providerReady,
+      projectReady: checkoutIsAvailable,
+      requiresProject: !isProjectOnlyConversation,
+      hasRegisteredProjects: hasRegisteredProjects,
+      hasBoundRepo: hasBoundRepo,
+      isRegisteringProject: registeringProject,
+      registrationError: registrationError
+    )
+  }
+}
+
+enum SettingsDraftSyncPolicy {
+  nonisolated static func shouldApplyServerSync(
+    hasUnsavedDraft: Bool,
+    force: Bool,
+    lastSyncedSignature: String?,
+    incomingSignature: String
+  ) -> Bool {
+    if force { return true }
+    if lastSyncedSignature == nil { return true }
+    if hasUnsavedDraft { return false }
+    return lastSyncedSignature != incomingSignature
+  }
+}
+
+struct ConnectionSetupGuidance: Equatable {
+  let title: String
+  let summary: String
+  let risk: String?
+  let requiresUser: Bool
+  let isFallback: Bool
+
+  nonisolated static func resolve(status: ControllerConnectionDetail) -> ConnectionSetupGuidance? {
+    guard status.configured, !status.ready else { return nil }
+    if let setup = status.setup,
+      let summary = setup.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !summary.isEmpty
+    {
+      return ConnectionSetupGuidance(
+        title: setup.requiresUser ? "需要你的操作" : "下一步",
+        summary: summary,
+        risk: setup.risk,
+        requiresUser: setup.requiresUser,
+        isFallback: false
+      )
+    }
+    let fallbackSummary: String
+    if !status.controller.ready {
+      fallbackSummary = "本机服务尚未就绪；请点击「重新检测」或重新选择连接方式。"
+    } else if !status.tunnel.ready {
+      fallbackSummary = "远程连接尚未就绪；请点击「重新检测」或重新选择连接方式。"
+    } else {
+      fallbackSummary = "连接配置已保存但尚未就绪；请点击「重新检测」或重新选择连接方式。"
+    }
+    return ConnectionSetupGuidance(
+      title: "下一步",
+      summary: fallbackSummary,
+      risk: nil,
+      requiresUser: true,
+      isFallback: true
+    )
+  }
+}

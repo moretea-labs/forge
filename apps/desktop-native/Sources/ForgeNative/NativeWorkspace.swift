@@ -193,6 +193,10 @@ final class NativeWorkspace: ObservableObject {
   @Published var localApiSettings: LocalApiSettingsDetail?
   @Published private(set) var managedApiCredentials: [ManagedApiCredentialDetail] = []
   @Published var settingsLoading = false
+  @Published var initialRefreshCompleted = false
+  @Published var registeringProject = false
+  @Published var projectRegistrationError: String?
+  @Published var onboardingReturnToAgent = false
   let store: URL
 
   init(store: URL? = nil) {
@@ -345,6 +349,21 @@ final class NativeWorkspace: ObservableObject {
   var isProjectOnlyConversation: Bool {
     guard let thread else { return false }
     return thread.projectId != nil && thread.repoId == nil
+  }
+
+  var agentOnboardingState: AgentOnboardingState {
+    AgentOnboardingState.resolve(
+      initialRefreshCompleted: initialRefreshCompleted,
+      settingsLoading: settingsLoading,
+      checkoutContextLoading: checkoutContextLoading,
+      registeringProject: registeringProject,
+      registrationError: projectRegistrationError,
+      providerReady: selectedProviderReady,
+      checkoutIsAvailable: checkoutIsAvailable,
+      isProjectOnlyConversation: isProjectOnlyConversation,
+      hasBoundRepo: thread?.repoId != nil,
+      hasRegisteredProjects: !projects.isEmpty
+    )
   }
 
   var agentWorkspaceStatusLabel: String {
@@ -1047,10 +1066,16 @@ final class NativeWorkspace: ObservableObject {
 
   func registerProject(path: String, openConversation: Bool = true) async -> Bool {
     guard !rejectConversationMutationDuringZenRefinement() else { return false }
+    guard !registeringProject else { return false }
     guard !busy else {
-      self.error = "请先停止正在运行的会话。"
+      let message = "请先停止正在运行的会话。"
+      self.error = message
+      self.projectRegistrationError = message
       return false
     }
+    registeringProject = true
+    projectRegistrationError = nil
+    defer { registeringProject = false }
     let target = URL(fileURLWithPath: path)
       .resolvingSymlinksInPath().standardizedFileURL
     do {
@@ -1059,12 +1084,16 @@ final class NativeWorkspace: ObservableObject {
         let registeredRepoId = repository["repoId"] as? String,
         let registeredCheckoutId = repository["activeCheckoutId"] as? String
       else {
-        self.error = "Forge 注册成功响应缺少 Repository / Checkout 身份，未切换会话。"
+        let message = "Forge 注册成功响应缺少 Repository / Checkout 身份，未切换会话。"
+        self.error = message
+        self.projectRegistrationError = message
         return false
       }
       await refreshProjects()
       guard projects.contains(where: { $0.repoId == registeredRepoId }) else {
-        self.error = "新注册仓库尚未出现在 Forge Registry 中。"
+        let message = "新注册仓库尚未出现在 Forge Registry 中。"
+        self.error = message
+        self.projectRegistrationError = message
         return false
       }
       // A linked worktree may share the primary repository's display
@@ -1075,9 +1104,11 @@ final class NativeWorkspace: ObservableObject {
       } else {
         focusZenProject(registeredRepoId, requestedCheckoutId: registeredCheckoutId)
       }
+      projectRegistrationError = nil
       return true
     } catch {
       self.error = error.localizedDescription
+      self.projectRegistrationError = error.localizedDescription
       return false
     }
   }
@@ -2688,7 +2719,6 @@ final class NativeWorkspace: ObservableObject {
       }
       connectionStatus = parsed
     } catch {
-      connectionStatus = nil
       failures.append("连接：\(error.localizedDescription)")
     }
     self.error = failures.isEmpty ? nil : failures.joined(separator: "\n")

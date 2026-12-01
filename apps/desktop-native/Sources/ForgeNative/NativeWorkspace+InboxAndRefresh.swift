@@ -571,12 +571,11 @@ extension NativeWorkspace {
       guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
       if let connectionValue, let parsed = Self.controllerConnectionDetail(connectionValue) {
         connectionStatus = parsed
-      } else {
-        connectionStatus = nil
       }
     }
     await refreshProject()
     guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
+    initialRefreshCompleted = true
     await loadUserRequests()
     guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
     error = nil
