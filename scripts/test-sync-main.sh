@@ -56,13 +56,35 @@ git --git-dir="$BARE" symbolic-ref HEAD refs/heads/main
 printf 'committed\n' >owned.txt
 printf 'uncommitted\n' >unrelated.txt
 printf 'new source\n' >new-source.ts
-bash scripts/sync-main.sh --commit --message 'test: path-scoped main sync' --check-command 'test "$TEST_BASE_REF" = origin/main && test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = workspace' --path owned.txt --path new-source.ts >/dev/null
+bash scripts/sync-main.sh --commit --message 'test: path-scoped main sync' --check-command 'test "$TEST_BASE_REF" = origin/main && test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = workspace && test -f "$FORGE_CHECK_WORKSPACE_PATHS_FILE" && test "$(tr "\\000" "\\n" <"$FORGE_CHECK_WORKSPACE_PATHS_FILE" | sort)" = "$(printf "%s\\n" new-source.ts owned.txt)"' --path owned.txt --path new-source.ts >/dev/null
 REMOTE_OWNED="$(git --git-dir="$BARE" show main:owned.txt)"
 REMOTE_NEW="$(git --git-dir="$BARE" show main:new-source.ts)"
 [[ "$REMOTE_OWNED" == committed ]] || fail "selected tracked path was not committed"
 [[ "$REMOTE_NEW" == 'new source' ]] || fail "selected untracked source file was not committed"
 [[ "$(git --git-dir="$BARE" show main:unrelated.txt)" == untouched ]] || fail "unselected dirty path leaked into commit"
 git diff --quiet -- unrelated.txt && fail "unselected dirty path was unexpectedly discarded"
+
+# An unrelated Writer may already own staged index entries. Exact-path commit
+# must preserve that staged patch byte-for-byte while still accepting tracked,
+# deleted, and new selected paths through Git's native partial-commit path.
+git add unrelated.txt
+FOREIGN_STAGED_BEFORE="$(git diff --cached --binary -- unrelated.txt)"
+printf 'second committed\n' >owned.txt
+printf 'second new source\n' >second-new-source.ts
+bash scripts/sync-main.sh --commit --message 'test: preserve unrelated staged work' --check-command 'test -f "$FORGE_CHECK_WORKSPACE_PATHS_FILE"' --path owned.txt --path second-new-source.ts >/dev/null
+[[ "$(git --git-dir="$BARE" show main:owned.txt)" == 'second committed' ]] || fail "tracked selected path was not committed beside unrelated staged work"
+[[ "$(git --git-dir="$BARE" show main:second-new-source.ts)" == 'second new source' ]] || fail "new selected path was not committed beside unrelated staged work"
+[[ "$(git diff --cached --binary -- unrelated.txt)" == "$FOREIGN_STAGED_BEFORE" ]] || fail "unrelated staged patch changed during exact-path commit"
+[[ "$(git --git-dir="$BARE" show main:unrelated.txt)" == untouched ]] || fail "unrelated staged path leaked into exact-path commit"
+git restore --staged -- unrelated.txt
+
+# Actual overlap remains a conflict: never consume another Writer's staged
+# version of one of the selected paths.
+printf 'overlapping staged\n' >owned.txt
+git add owned.txt
+expect_failure 'selected staged overlap' 'selected paths already contain staged/index changes' bash scripts/sync-main.sh --commit --message 'test: reject staged overlap' --check-command true --path owned.txt
+git restore --staged -- owned.txt
+git restore -- owned.txt
 
 # A failed validation must not create a commit or stage the selected file.
 BEFORE="$(git rev-parse HEAD)"
@@ -128,6 +150,9 @@ if contains_arg fetch "$@" && contains_arg http.version=HTTP/2 "$@" && \
 fi
 if contains_arg fetch "$@" && contains_arg http.version=HTTP/1.1 "$@"; then
   printf '%s\\n' "$*" >"${FORGE_TEST_HTTP1_FETCH_MARKER:?missing HTTP/1.1 fetch marker}"
+fi
+if contains_arg ls-remote "$@" && [[ -n "${FORGE_TEST_LS_REMOTE_MARKER:-}" ]]; then
+  printf '%s\n' "$*" >"$FORGE_TEST_LS_REMOTE_MARKER"
 fi
 if contains_arg push "$@" && is_main_ref_update "$@" && [[ "${FORGE_TEST_PUSH_RACE:-}" == 1 ]] && \
   [[ ! -e "${FORGE_TEST_PUSH_RACE_MARKER:-/dev/null}" ]]; then
@@ -548,7 +573,20 @@ git --git-dir="$BARE_CLONE" worktree add "$LINKED_MAIN" main >/dev/null 2>&1
 mkdir -p "$LINKED_MAIN/scripts"
 cp "$ROOT/scripts/sync-main.sh" "$LINKED_MAIN/scripts/sync-main.sh"
 chmod +x "$LINKED_MAIN/scripts/sync-main.sh"
-(cd "$LINKED_MAIN" && bash scripts/sync-main.sh --dry-run >/dev/null)
+rm -f "$TMP/dry-run-ls-remote-marker"
+(
+  cd "$LINKED_MAIN" &&
+    env PATH="$TMP/git-wrapper:$PATH" \
+      FORGE_GIT_HTTP_PROXY=http://127.0.0.1:17890 \
+      FORGE_TEST_LS_REMOTE_MARKER="$TMP/dry-run-ls-remote-marker" \
+      FORGE_TEST_REAL_GIT="$(command -v git)" \
+      bash scripts/sync-main.sh --dry-run >/dev/null
+)
+[[ -f "$TMP/dry-run-ls-remote-marker" ]] || fail "dry-run did not use the bounded remote-SHA read path"
+grep -Fq 'http.proxy=http://127.0.0.1:17890' "$TMP/dry-run-ls-remote-marker" ||
+  fail "dry-run remote-SHA read did not receive the configured HTTP proxy"
+grep -Fq 'http.version=HTTP/1.1' "$TMP/dry-run-ls-remote-marker" ||
+  fail "dry-run remote-SHA read did not use the bounded HTTP/1.1 probe contract"
 
 # Legacy sync Merge Commits are flattened by rebase. Dirty Writer changes
 # block reconciliation without stash/reset; after the Writer finishes, the
@@ -598,14 +636,15 @@ expect_failure 'conflicting divergence' 'rebase conflicted' bash scripts/sync-ma
 [[ "$(git rev-parse HEAD)" == "$LOCAL_BEFORE" ]] || fail "conflicting divergence rewrote local main"
 [[ "$(git rev-parse origin/main)" == "$REMOTE_BEFORE" ]] || fail "conflicting divergence changed the remote tracking ref"
 
-# Non-main source branches and pre-staged indexes are rejected.
+# Non-main source branches and actual selected-path index overlap are rejected.
+# Unrelated staged entries are intentionally supported and covered above.
 git switch -c forbidden-feature >/dev/null
 expect_failure 'non-main branch' 'must run from the canonical main checkout' bash scripts/sync-main.sh
 
 git switch main >/dev/null
-printf 'staged elsewhere\n' >unrelated.txt
-git add unrelated.txt
-expect_failure 'pre-staged index' 'index already contains staged changes' bash scripts/sync-main.sh --commit --message 'test: no staged leakage' --check-command true --path owned.txt
+printf 'staged selected path\n' >owned.txt
+git add owned.txt
+expect_failure 'selected-path staged index' 'selected paths already contain staged/index changes' bash scripts/sync-main.sh --commit --message 'test: reject selected staged overlap' --check-command true --path owned.txt
 
 # Legacy task worktree and PR delivery entry points must fail closed.
 expect_failure 'legacy worktree start' 'branch/worktree creation is disabled' bash "$ROOT/scripts/contract-worktree.sh" start

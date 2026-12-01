@@ -114,18 +114,25 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   mkdir "$LOCK_DIR" 2>/dev/null || fail "another sync-main process acquired the lock; retry next interval"
 fi
 printf '%s\n' "$$" >"$LOCK_DIR/pid"
-trap 'rm -f "$LOCK_DIR/pid"; rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+VALIDATION_PATH_SCOPE_FILE=""
+cleanup_sync_main() {
+  [[ -z "$VALIDATION_PATH_SCOPE_FILE" ]] || rm -f "$VALIDATION_PATH_SCOPE_FILE"
+  rm -f "$LOCK_DIR/pid"
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+trap cleanup_sync_main EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [[ "$COMMIT" -eq 1 ]]; then
   [[ -n "$MESSAGE" ]] || fail "--commit requires --message"
   [[ "${#PATHS[@]}" -gt 0 ]] || fail "--commit requires one or more explicit --path values"
-  git diff --cached --quiet || fail "the Git index already contains staged changes; reconcile them before a path-scoped commit"
   for path in "${PATHS[@]}"; do
     [[ "$path" != /* && "$path" != .. && "$path" != ../* && "$path" != */../* ]] || fail "path must stay inside the repository: $path"
     [[ -e "$path" ]] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || fail "path does not exist: $path"
   done
+  git diff --cached --quiet --ita-visible-in-index -- "${PATHS[@]}" ||
+    fail "selected paths already contain staged/index changes; reconcile only the overlapping paths before commit"
 elif [[ "${#PATHS[@]}" -gt 0 || -n "$MESSAGE" ]]; then
   fail "--path and --message require --commit"
 fi
@@ -581,7 +588,13 @@ sync_refs() {
 }
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  remote_sha="$(git ls-remote "$REMOTE" "refs/heads/$BRANCH" | awk 'NR == 1 { print $1 }')"
+  proxy="$(git_http_proxy)"
+  if ! remote_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git_http 10 "$proxy" \
+    -c http.version=HTTP/1.1 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=8 \
+    ls-remote "$REMOTE" "refs/heads/$BRANCH" 2>&1)"; then
+    fail "could not read remote branch $REMOTE/$BRANCH during dry-run: $remote_output"
+  fi
+  remote_sha="$(awk 'NR == 1 { print $1 }' <<<"$remote_output")"
   [[ -n "$remote_sha" ]] || fail "remote branch $REMOTE/$BRANCH does not exist"
   tracked_sha="$(git rev-parse "$REMOTE/$BRANCH" 2>/dev/null || true)"
   if [[ "$remote_sha" != "$tracked_sha" ]]; then
@@ -640,6 +653,15 @@ COMMITTED=0
 VALIDATED_HEAD=""
 MAIN_GATE_VALIDATED_SHA=""
 
+refresh_workspace_validation_scope() {
+  [[ -z "$VALIDATION_PATH_SCOPE_FILE" ]] || rm -f "$VALIDATION_PATH_SCOPE_FILE"
+  VALIDATION_PATH_SCOPE_FILE="$(mktemp "${TMPDIR:-/tmp}/forge-sync-main-paths.XXXXXX")"
+  {
+    git diff --no-renames --name-only -z -- "${PATHS[@]}"
+    git ls-files --others --exclude-standard -z -- "${PATHS[@]}"
+  } >"$VALIDATION_PATH_SCOPE_FILE"
+}
+
 while true; do
   read -r ahead behind < <(sync_refs)
   VALIDATED_HEAD="$(git rev-parse HEAD)"
@@ -649,14 +671,30 @@ while true; do
 
   if [[ "$COMMIT" -eq 1 && "$COMMITTED" -eq 0 ]]; then
     echo "[sync-main] running validation: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
-    TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=workspace FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" bash -lc "$CHECK_COMMAND"
+    refresh_workspace_validation_scope
+    TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=workspace FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" FORGE_CHECK_WORKSPACE_PATHS_FILE="$VALIDATION_PATH_SCOPE_FILE" bash -lc "$CHECK_COMMAND"
     [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed during validation; keep successor commits and retry"
     git diff --check -- "${PATHS[@]}"
-    git add -- "${PATHS[@]}"
-    git diff --cached --check -- "${PATHS[@]}"
-    git diff --cached --quiet && fail "the selected paths contain no staged changes"
-    echo "[sync-main] committing only the selected paths"
-    git commit -m "$MESSAGE"
+    [[ -n "$(git status --porcelain=v1 --untracked-files=all -- "${PATHS[@]}")" ]] ||
+      fail "the selected paths contain no changes"
+    SELECTED_UNTRACKED_PATHS=()
+    while IFS= read -r -d '' path; do
+      SELECTED_UNTRACKED_PATHS+=("$path")
+    done < <(git ls-files --others --exclude-standard -z -- "${PATHS[@]}")
+    if [[ "${#SELECTED_UNTRACKED_PATHS[@]}" -gt 0 ]]; then
+      # `git commit --only` deliberately ignores unrelated staged entries, but
+      # Git must know a new file before it can be named by the partial commit.
+      # Intent-to-add touches only the selected new paths and is removed again
+      # if the commit fails before Git can normalize those entries to HEAD.
+      git add -N -- "${SELECTED_UNTRACKED_PATHS[@]}"
+    fi
+    echo "[sync-main] committing only the selected paths; unrelated staged entries remain in the shared index"
+    if ! git commit --only -m "$MESSAGE" -- "${PATHS[@]}"; then
+      if [[ "${#SELECTED_UNTRACKED_PATHS[@]}" -gt 0 ]]; then
+        git reset -q HEAD -- "${SELECTED_UNTRACKED_PATHS[@]}" >/dev/null 2>&1 || true
+      fi
+      fail "could not commit the selected paths; unrelated staged entries were not included"
+    fi
     COMMITTED=1
     VALIDATED_HEAD="$(git rev-parse HEAD)"
   elif [[ "$ahead" -gt 0 ]]; then

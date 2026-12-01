@@ -4,7 +4,7 @@ import { spawnSync } from 'child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { runBoundedChild } from '../src/runtime/shared/bounded-child-supervisor';
-import { testContentDigest } from './testing/test-governance';
+import { testContentDigest, workspaceValidationPaths } from './testing/test-governance';
 import { resolveControllerHome } from '../src/effects/controller-home';
 
 export type Gate = 'task' | 'main' | 'release';
@@ -150,7 +150,9 @@ function resolvedGateCommit(ref: string, label: string): string {
 }
 
 export function gateContentDigest(repoRoot = ROOT, env: NodeJS.ProcessEnv = process.env): string {
-  if (env.FORGE_CHECK_SOURCE_QUALITY_MODE?.trim() !== 'committed') return testContentDigest(repoRoot);
+  if (env.FORGE_CHECK_SOURCE_QUALITY_MODE?.trim() !== 'committed') {
+    return testContentDigest(repoRoot, workspaceValidationPaths(repoRoot, env));
+  }
   const candidateRef = env.FORGE_CHECK_CANDIDATE_SHA?.trim();
   if (!candidateRef) throw new Error('GATE_COMMITTED_CANDIDATE_REQUIRED');
   const result = spawnSync('git', ['rev-parse', '--verify', '--end-of-options', candidateRef + '^{tree}'], {

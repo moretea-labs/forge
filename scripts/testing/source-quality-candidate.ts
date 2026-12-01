@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
@@ -110,6 +110,29 @@ export function materializeCommittedTypeScriptCandidate(repoRoot: string, candid
   }
 }
 
+/**
+ * Disposable validation tree from committed HEAD plus only the current Writer's
+ * declared workspace overlays. Other Writers' dirty files are never copied.
+ */
+export function materializeWorkspaceTypeScriptCandidate(repoRoot: string, paths: string[]): string {
+  const root = materializeCommittedTypeScriptCandidate(repoRoot, 'HEAD');
+  try {
+    for (const path of [...new Set(paths)].sort()) {
+      requireRepositoryPath(path);
+      const source = resolve(repoRoot, path);
+      const target = resolve(root, path);
+      rmSync(target, { recursive: true, force: true });
+      if (!existsSync(source)) continue;
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(source, target, { recursive: true, dereference: false, preserveTimestamps: true });
+    }
+    return root;
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** Include deleted source paths when deciding which committed regressions to run. */
 export function committedChangedPaths(repoRoot: string, baseRef: string, revisionRef: string): string[] {
   const revision = git(repoRoot, ['rev-parse', '--verify', `${revisionRef}^{commit}`])
@@ -120,13 +143,7 @@ export function committedChangedPaths(repoRoot: string, baseRef: string, revisio
   return paths;
 }
 
-/**
- * Disposable test fixture for the pinned commit, not another development
- * checkout or task ledger. Git metadata exists only to let tests detect
- * tracked source mutations inside this isolated tree.
- */
-export function materializeCommittedTestCandidate(repoRoot: string, revision: string): string {
-  const root = materializeCommittedTypeScriptCandidate(repoRoot, revision);
+function initializeTestCandidateRoot(root: string, message: string): string {
   const runGit = (args: string[]): void => {
     const result = spawnSync('git', args, {
       cwd: root,
@@ -140,7 +157,7 @@ export function materializeCommittedTestCandidate(repoRoot: string, revision: st
     });
     if (result.error || result.status !== 0) {
       throw new Error(
-        `Cannot initialize committed test fixture: ${result.error?.message ?? result.stderr?.toString() ?? result.status}`,
+        `Cannot initialize isolated test fixture: ${result.error?.message ?? result.stderr?.toString() ?? result.status}`,
       );
     }
   };
@@ -170,11 +187,34 @@ export function materializeCommittedTestCandidate(repoRoot: string, revision: st
       'commit',
       '-q',
       '-m',
-      'pinned committed test candidate',
+      message,
     ]);
     return root;
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Disposable test fixture for the pinned commit, not another development
+ * checkout or task ledger. Git metadata exists only to let tests detect
+ * tracked source mutations inside this isolated tree.
+ */
+export function materializeCommittedTestCandidate(repoRoot: string, revision: string): string {
+  return initializeTestCandidateRoot(
+    materializeCommittedTypeScriptCandidate(repoRoot, revision),
+    'pinned committed test candidate',
+  );
+}
+
+/**
+ * Disposable workspace test fixture from HEAD plus only the current Writer's
+ * declared overlays. Unrelated dirty test/harness files never enter the run.
+ */
+export function materializeWorkspaceTestCandidate(repoRoot: string, paths: string[]): string {
+  return initializeTestCandidateRoot(
+    materializeWorkspaceTypeScriptCandidate(repoRoot, paths),
+    'path-scoped workspace test candidate',
+  );
 }
