@@ -140,4 +140,27 @@ describe('MCP tool naming by environment', () => {
       await Promise.all([client.close(), server.close()]);
     }
   });
+  it('reads persisted naming.json under FORGE_CONTROLLER_HOME and allows env overrides', () => {
+    const controllerHome = makeTempControllerHome();
+    fs.mkdirSync(path.join(controllerHome, 'mcp'), { recursive: true });
+    fs.writeFileSync(
+      path.join(controllerHome, 'mcp', 'naming.json'),
+      JSON.stringify({ env: 'mac', toolPrefix: 'mac_' }),
+      'utf8',
+    );
+
+    const fromFile = resolveMcpToolNamingConfig({ FORGE_CONTROLLER_HOME: controllerHome });
+    expect(fromFile.prefix).toBe('mac_');
+    expect(fromFile.environment).toBe('mac');
+    expect(fromFile.descriptionPrefix.startsWith('[Forge Mac / macOS - PRIMARY]')).toBe(true);
+
+    const overridden = resolveMcpToolNamingConfig({
+      FORGE_CONTROLLER_HOME: controllerHome,
+      FORGE_MCP_ENV: 'wsl',
+      FORGE_MCP_TOOL_PREFIX: 'wsl_',
+    });
+    expect(overridden.prefix).toBe('wsl_');
+    expect(overridden.environment).toBe('wsl');
+    expect(overridden.descriptionPrefix.startsWith('[Forge WSL / Linux-WSL - SECONDARY]')).toBe(true);
+  });
 });
