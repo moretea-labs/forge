@@ -266,6 +266,14 @@ fi
   exit 2
 }
 endpoint="$2"
+if [[ "$endpoint" == *actions/workflows/ci.yml/runs* && "$(printenv FORGE_TEST_GH_READ_EOF_ONCE || printf '0')" == 1 ]]; then
+  read_eof_marker="$(printenv FORGE_TEST_GH_READ_EOF_MARKER || true)"
+  if [[ -n "$read_eof_marker" && ! -e "$read_eof_marker" ]]; then
+    touch "$read_eof_marker"
+    echo 'Get "https://api.github.com/repos/moretea-labs/forge/actions/workflows/ci.yml/runs": EOF' >&2
+    exit 1
+  fi
+fi
 case "$endpoint" in
   repos/moretea-labs/forge/git/matching-refs/tags/forge-validation/)
     git --git-dir="$FORGE_TEST_BARE_GIT_DIR" for-each-ref --format='%(objectname)%09%(refname)' refs/tags/forge-validation/
@@ -327,7 +335,7 @@ chmod +x "$TMP/fake-gh"
 GATE_SUCCESS_SHA="$(git rev-parse HEAD)"
 GATE_SUCCESS_TAG="forge-validation/$GATE_SUCCESS_SHA"
 GATE_SUCCESS_REMOTE_BASE="$(git --git-dir="$BARE" rev-parse main)"
-rm -f "$TMP/github-actions-marker" "$TMP/github-actions-dispatches" "$TMP/github-actions-run-count" "$TMP/github-actions-poll-count"
+rm -f "$TMP/github-actions-marker" "$TMP/github-actions-dispatches" "$TMP/github-actions-run-count" "$TMP/github-actions-poll-count" "$TMP/github-actions-read-eof"
 # shellcheck disable=SC2016
 env PATH="$TMP/git-wrapper:$PATH" \
   FORGE_TEST_VALIDATION_LS_REMOTE_FAILURE=1 \
@@ -345,6 +353,8 @@ env PATH="$TMP/git-wrapper:$PATH" \
   FORGE_TEST_GH_CONCLUSION=success \
   FORGE_TEST_GH_APP_ID=15368 \
   FORGE_TEST_GH_PENDING_FIRST=1 \
+  FORGE_TEST_GH_READ_EOF_ONCE=1 \
+  FORGE_TEST_GH_READ_EOF_MARKER="$TMP/github-actions-read-eof" \
   FORGE_TEST_GH_MARKER="$TMP/github-actions-marker" \
   FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-dispatches" \
   FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-run-count" \
@@ -356,6 +366,10 @@ env PATH="$TMP/git-wrapper:$PATH" \
   fail "candidate was pushed without first completing GitHub Actions Main gate"
 [[ "$(cat "$TMP/github-actions-poll-count")" -ge 2 ]] ||
   fail "sync-main did not wait for the in-progress GitHub Actions run"
+[[ -f "$TMP/github-actions-read-eof" ]] ||
+  fail "GitHub Actions transient EOF was not injected"
+[[ "$(cat "$TMP/github-actions-run-count")" == 1 ]] ||
+  fail "read-only GitHub API retry duplicated the workflow dispatch"
 grep -Fq "api --method POST repos/moretea-labs/forge/actions/workflows/ci.yml/dispatches -f ref=$GATE_SUCCESS_TAG" "$TMP/github-actions-marker" ||
   fail "exact candidate tag was not dispatched through the Actions REST API"
 grep -Fq 'check-suites/' "$TMP/github-actions-marker" ||

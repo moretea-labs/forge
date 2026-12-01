@@ -180,6 +180,31 @@ github_cli() {
   printf '%s' "$gh_bin"
 }
 
+github_api_read() {
+  local gh_bin="$1" attempt output status
+  shift
+  for attempt in 1 2 3; do
+    if output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api "$@" 2>&1)"; then
+      printf '%s' "$output"
+      return 0
+    else
+      status=$?
+    fi
+
+    if ((attempt == 3)); then
+      printf '%s' "$output" >&2
+      return "$status"
+    fi
+    if ((status != 124 && status != 142 && status != 143)) &&
+      ! grep -Eqi 'EOF|unexpected EOF|connection reset|connection refused|network is unreachable|TLS handshake timeout|i/o timeout|timed out|HTTP 5[0-9][0-9]|HTTP 429|rate limit|alarm clock|signal 14' <<<"$output"; then
+      printf '%s' "$output" >&2
+      return "$status"
+    fi
+    sleep "$attempt"
+  done
+  return 1
+}
+
 main_requires_linear_history() {
   local repository gh_bin protection required
   repository="$(github_repository)"
@@ -188,8 +213,7 @@ main_requires_linear_history() {
   [[ -n "$gh_bin" && -x "$gh_bin" ]] ||
     fail "cannot verify $repository/$BRANCH linear-history policy; refusing divergent main reconciliation"
 
-  if ! protection="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api \
-    "repos/$repository/branches/$BRANCH/protection" 2>&1)"; then
+  if ! protection="$(github_api_read "$gh_bin" "repos/$repository/branches/$BRANCH/protection" 2>&1)"; then
     fail "could not verify $repository/$BRANCH branch protection before divergent reconciliation: $protection"
   fi
   if ! required="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const v=JSON.parse(s).required_linear_history?.enabled;if(typeof v!=="boolean")process.exit(2);process.stdout.write(v?"true":"false")}catch{process.exit(1)}})' <<<"$protection")"; then
@@ -207,7 +231,7 @@ confirm_main_gate_check() {
     fail "GitHub Actions Main gate did not succeed for $sha (conclusion=$run_conclusion)"
   check_suite_id="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).check_suite_id||""))}catch{process.exit(1)}})' <<<"$run_json")"
   [[ "$check_suite_id" =~ ^[0-9]+$ ]] || fail "GitHub Actions run for $sha did not expose a valid check_suite_id"
-  if ! check_runs_response="$("$gh_bin" api "repos/$repository/check-suites/$check_suite_id/check-runs?per_page=100" 2>&1)"; then
+  if ! check_runs_response="$(github_api_read "$gh_bin" "repos/$repository/check-suites/$check_suite_id/check-runs?per_page=100" 2>&1)"; then
     fail "could not read GitHub Actions check suite $check_suite_id for $sha: $check_runs_response"
   fi
   if ! node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const c=(x.check_runs||[]).find(v=>v.name===process.argv[1]&&Number(v.app&&v.app.id)===Number(process.argv[2]));process.exit(c&&c.status==="completed"&&c.conclusion==="success"?0:1)}catch{process.exit(1)}})' \
@@ -230,7 +254,7 @@ reuse_successful_main_gate_workflow() {
   [[ -n "$gh_bin" && -x "$gh_bin" ]] || return 1
   validation_tag="forge-validation/$sha"
 
-  if ! existing_runs="$("$gh_bin" api "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>/dev/null)"; then
+  if ! existing_runs="$(github_api_read "$gh_bin" "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>/dev/null)"; then
     return 1
   fi
   existing_run_json="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const run=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch").sort((a,b)=>Number(b.run_number)-Number(a.run_number))[0];if(run)process.stdout.write(JSON.stringify(run))}catch{process.exit(1)}})' "$sha" "$validation_tag" <<<"$existing_runs")"
@@ -284,7 +308,7 @@ run_required_main_gate_workflow() {
     return 0
   fi
 
-  if ! existing_runs="$("$gh_bin" api "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>&1)"; then
+  if ! existing_runs="$(github_api_read "$gh_bin" "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>&1)"; then
     fail "could not inspect previous GitHub Actions Main gate runs for $sha: $existing_runs"
   fi
   previous_run_number="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const runs=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch");process.stdout.write(String(runs.reduce((n,r)=>Math.max(n,Number(r.run_number)||0),0)))}catch{process.exit(1)}})' \
@@ -323,7 +347,7 @@ run_required_main_gate_workflow() {
 
   deadline=$(($(date +%s) + timeout_seconds))
   while true; do
-    if ! runs_response="$("$gh_bin" api "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>&1)"; then
+    if ! runs_response="$(github_api_read "$gh_bin" "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>&1)"; then
       fail "could not read GitHub Actions Main gate run for $sha: $runs_response"
     fi
     run_json="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const run=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch"&&Number(r.run_number)>Number(process.argv[3])).sort((a,b)=>Number(b.run_number)-Number(a.run_number))[0];if(run)process.stdout.write(JSON.stringify(run))}catch{process.exit(1)}})' \
@@ -408,8 +432,7 @@ read_remote_validation_ref() {
   gh_bin="$(github_cli)"
   if [[ -n "$repository" && -n "$gh_bin" && -x "$gh_bin" && "$ref" == refs/tags/forge-validation/* ]]; then
     tag_name="${ref#refs/tags/}"
-    if api_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api \
-      "repos/$repository/git/ref/tags/$tag_name" --jq '.object.sha' 2>&1)"; then
+    if api_output="$(github_api_read "$gh_bin" "repos/$repository/git/ref/tags/$tag_name" --jq '.object.sha' 2>&1)"; then
       echo "[sync-main] Git validation-ref readback failed; confirmed exact ref through GitHub API" >&2
       awk 'NR == 1 { print $1 }' <<<"$api_output"
       return 0
@@ -437,8 +460,7 @@ list_remote_validation_refs() {
   repository="$(github_repository)"
   gh_bin="$(github_cli)"
   if [[ -n "$repository" && -n "$gh_bin" && -x "$gh_bin" ]]; then
-    if api_output="$(GIT_TERMINAL_PROMPT=0 run_bounded_git 10 "$gh_bin" api \
-      "repos/$repository/git/matching-refs/tags/forge-validation/" \
+    if api_output="$(github_api_read "$gh_bin" "repos/$repository/git/matching-refs/tags/forge-validation/" \
       --jq '.[] | [.object.sha,.ref] | @tsv' 2>&1)"; then
       echo "[sync-main] Git validation-ref listing failed; using GitHub API readback" >&2
       printf '%s\n' "$api_output"
