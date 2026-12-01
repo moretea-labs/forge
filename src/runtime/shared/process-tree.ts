@@ -145,6 +145,17 @@ export function listProcessTreeMembers(pid: number | undefined): number[] {
   return isProcessAlive(pid) ? [pid] : [];
 }
 
+/** Cheap POSIX process-group existence probe; avoids spawning pgrep/ps for exited children. */
+export function isProcessGroupAlive(processGroupId: number | undefined): boolean {
+  if (!processGroupId || processGroupId <= 1 || process.platform === 'win32') return false;
+  try {
+    process.kill(-processGroupId, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 async function listProcessGroupMembersPosixAsync(processGroupId: number): Promise<number[]> {
   const pidResult = await execFileText('pgrep', ['-g', String(processGroupId)]);
   if (!pidResult.ok || !pidResult.stdout.trim()) return [];
@@ -161,6 +172,7 @@ async function listProcessGroupMembersPosixAsync(processGroupId: number): Promis
 export async function listProcessTreeMembersAsync(pid: number | undefined): Promise<number[]> {
   if (!pid || pid <= 0) return [];
   if (process.platform === 'win32') return (await isProcessAliveAsync(pid)) ? [pid] : [];
+  if (!isProcessGroupAlive(pid)) return (await isProcessAliveAsync(pid)) ? [pid] : [];
   const members = await listProcessGroupMembersPosixAsync(pid);
   if (members.length > 0) return members;
   return (await isProcessAliveAsync(pid)) ? [pid] : [];

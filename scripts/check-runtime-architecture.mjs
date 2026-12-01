@@ -2024,29 +2024,31 @@ requireText('scripts/smoke-schedule-engine.ts', "operation: 'runtime_maintenance
 const server = text('adapters/mcp/server.ts');
 const runtimeCall = server.indexOf('const runtimeResult = await callRuntimeTool(ctx, canonicalName, args)');
 const durableCall = server.indexOf('const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)');
+const repositoryCall = server.indexOf(
+  'const repositoryResult = await callRepositoryTool(ctx.controllerHome, canonicalName, args, ctx)',
+);
 const legacyCall = server.indexOf('return await callMultiRepositoryTool(ctx, canonicalName, args)');
-if (!(runtimeCall >= 0 && durableCall > runtimeCall && legacyCall > durableCall)) {
+if (!(runtimeCall >= 0 && durableCall > runtimeCall && repositoryCall > durableCall && legacyCall > repositoryCall)) {
   failures.push(
-    'MCP routing must evaluate runtime reads/control, then durable acceptance, before the legacy Worker-only implementation',
+    'MCP routing must resolve Runtime tools, durable gateway tools, repository tools, then the legacy multi-repository fallback',
   );
 }
 const executionToolCall = server.indexOf('const executionResult = await callExecutionTool(ctx, canonicalName, args)');
+const processToolCall = server.indexOf('const processResult = await callProcessTool(ctx, canonicalName, args)');
 const durableCallAfterExecution = server.indexOf(
   'const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)',
 );
-if (!(executionToolCall >= 0 && durableCallAfterExecution > executionToolCall)) {
-  failures.push(
-    'Public MCP Work mutations must execute through callExecutionTool before any durable Operation admission',
-  );
+if (!(executionToolCall >= 0 && processToolCall > executionToolCall && durableCallAfterExecution > processToolCall)) {
+  failures.push('MCP execution handlers must run before Process Runtime and durable gateway fallbacks');
 }
-// SuperController peer model: Work mutations are owned by WorkContract + Process Runtime.
-// They must not be forced back onto the retired ExecutionJob durable path at the gateway.
+// Gateway-isolated tools may explicitly request durable read-only routing, but
+// ordinary execution handlers must never be forced onto a retired Work/ExecutionJob path.
 const executionRegion =
   executionToolCall >= 0 && durableCallAfterExecution > executionToolCall
     ? server.slice(executionToolCall, durableCallAfterExecution)
     : '';
 if (executionRegion.includes('forceDurable: true') && executionRegion.includes('isDurableWorkOperation')) {
-  failures.push('Public MCP Work mutations must not force the retired durable ExecutionJob path');
+  failures.push('MCP execution handlers must not force the retired Work/ExecutionJob durable path');
 }
 forbid(
   'adapters/mcp/runtime-gateway/router.ts',

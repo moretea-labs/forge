@@ -807,6 +807,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/mcp-tool-naming.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/mcp-timing.test.ts": {
       "module": "process-runtime",
       "resource": "temp-isolated"

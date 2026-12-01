@@ -45,6 +45,8 @@ export interface CachedGitIdentity {
   /** Dirty state comes from the same porcelain-v2 sample as branch/HEAD. */
   dirty: boolean;
   workingTreeFingerprint?: string;
+  /** Short status derived from the same porcelain-v2 sample when paths are unambiguous. */
+  snapshotStatus?: string;
 }
 
 export interface GitIdentityPerformanceSnapshot {
@@ -73,6 +75,101 @@ function pruneGitIdentityCache(): void {
   }
 }
 
+interface GitStatusBranchMetadata {
+  branch?: string;
+  branchOid?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+}
+
+function parseGitStatusBranchMetadata(lines: readonly string[]): GitStatusBranchMetadata | undefined {
+  let branch: string | undefined;
+  let branchOid: string | undefined;
+  let upstream: string | undefined;
+  let ahead = 0;
+  let behind = 0;
+
+  for (const line of lines) {
+    if (line.startsWith('# branch.head ')) {
+      const value = line.slice('# branch.head '.length).trim();
+      branch = value && value !== '(detached)' && value !== '(unknown)' ? value : undefined;
+    } else if (line.startsWith('# branch.oid ')) {
+      branchOid = line.slice('# branch.oid '.length).trim();
+    } else if (line.startsWith('# branch.upstream ')) {
+      upstream = line.slice('# branch.upstream '.length).trim();
+    } else if (line.startsWith('# branch.ab ')) {
+      const match = /^# branch\.ab \+(\d+) -(\d+)$/.exec(line);
+      if (!match) return undefined;
+      ahead = Number(match[1]);
+      behind = Number(match[2]);
+    }
+  }
+
+  if (!branch && branchOid !== '(initial)') return undefined;
+  return { branch, branchOid, upstream, ahead, behind };
+}
+
+function isPlainGitStatusPath(path: string): boolean {
+  return /^[A-Za-z0-9._/+@%-]+$/.test(path);
+}
+
+function formatPorcelainV2Change(line: string): string | undefined {
+  if (line.startsWith('1 ')) {
+    const fields = line.split(' ');
+    const code = fields[1];
+    const path = fields.slice(8).join(' ');
+    return code && isPlainGitStatusPath(path) ? code.replaceAll('.', ' ') + ' ' + path : undefined;
+  }
+  if (line.startsWith('2 ')) {
+    const fields = line.split(' ');
+    const code = fields[1];
+    const paths = fields.slice(9).join(' ').split('\t');
+    const newPath = paths[0] ?? '';
+    const originalPath = paths[1] ?? '';
+    return code && paths.length === 2 && isPlainGitStatusPath(newPath) && isPlainGitStatusPath(originalPath)
+      ? code.replaceAll('.', ' ') + ' ' + originalPath + ' -> ' + newPath
+      : undefined;
+  }
+  if (line.startsWith('u ')) {
+    const fields = line.split(' ');
+    const code = fields[1];
+    const path = fields.slice(10).join(' ');
+    return code && isPlainGitStatusPath(path) ? code.replaceAll('.', ' ') + ' ' + path : undefined;
+  }
+  if (line.startsWith('? ') || line.startsWith('! ')) {
+    const path = line.slice(2);
+    if (!isPlainGitStatusPath(path)) return undefined;
+    return (line.startsWith('? ') ? '?? ' : '!! ') + path;
+  }
+  return undefined;
+}
+
+function formatGitStatusBranchHeader(metadata: GitStatusBranchMetadata): string {
+  const branchLabel = metadata.branch ?? 'HEAD (no branch)';
+  let header = metadata.branchOid === '(initial)' ? '## No commits yet on ' + branchLabel : '## ' + branchLabel;
+  if (metadata.upstream) header += '...' + metadata.upstream;
+  const divergence: string[] = [];
+  if (metadata.ahead > 0) divergence.push('ahead ' + metadata.ahead);
+  if (metadata.behind > 0) divergence.push('behind ' + metadata.behind);
+  return divergence.length > 0 ? header + ' [' + divergence.join(', ') + ']' : header;
+}
+
+function snapshotStatusFromPorcelainV2(stdout: string): string | undefined {
+  const lines = stdout.split(/\r?\n/);
+  const metadata = parseGitStatusBranchMetadata(lines);
+  if (!metadata) return undefined;
+  const changes: string[] = [];
+  for (const line of lines) {
+    if (!line || line.startsWith('# ')) continue;
+    const change = formatPorcelainV2Change(line);
+    if (change === undefined) return undefined;
+    changes.push(change);
+  }
+  const status = [formatGitStatusBranchHeader(metadata), ...changes].join('\n');
+  return Buffer.byteLength(status, 'utf8') <= 64 * 1024 ? status : undefined;
+}
+
 function gitIdentityFromStatus(repoRoot: string, stdout: string): Omit<CachedGitIdentity, 'sampledAt'> {
   let head: string | null = null;
   let branch: string | null = null;
@@ -90,30 +187,34 @@ function gitIdentityFromStatus(repoRoot: string, stdout: string): Omit<CachedGit
   }
   const status = statusLines.join('\n');
   let dirtyBytes = 0;
-  const dirtyContentIdentity = statusLines.slice(0, 500).map((line) => {
-    const path = line.startsWith('? ') || line.startsWith('! ')
-      ? line.slice(2)
-      : line.startsWith('1 ')
-        ? line.split(' ').slice(8).join(' ')
-        : line.startsWith('2 ')
-          ? line.split(' ').slice(9).join(' ').split('\t')[0]
-          : line.startsWith('u ')
-            ? line.split(' ').slice(10).join(' ')
-            : '';
-    if (!path) return line;
-    try {
-      const absolute = join(repoRoot, path);
-      const stat = lstatSync(absolute);
-      if (!stat.isFile()) return `${path}:${stat.mode}:${stat.size}:${stat.mtimeMs}`;
-      if (stat.size <= 256 * 1024 && dirtyBytes + stat.size <= 4 * 1024 * 1024) {
-        dirtyBytes += stat.size;
-        return `${path}:${createHash('sha256').update(readFileSync(absolute)).digest('hex')}`;
+  const dirtyContentIdentity = statusLines
+    .slice(0, 500)
+    .map((line) => {
+      const path =
+        line.startsWith('? ') || line.startsWith('! ')
+          ? line.slice(2)
+          : line.startsWith('1 ')
+            ? line.split(' ').slice(8).join(' ')
+            : line.startsWith('2 ')
+              ? line.split(' ').slice(9).join(' ').split('\t')[0]
+              : line.startsWith('u ')
+                ? line.split(' ').slice(10).join(' ')
+                : '';
+      if (!path) return line;
+      try {
+        const absolute = join(repoRoot, path);
+        const stat = lstatSync(absolute);
+        if (!stat.isFile()) return `${path}:${stat.mode}:${stat.size}:${stat.mtimeMs}`;
+        if (stat.size <= 256 * 1024 && dirtyBytes + stat.size <= 4 * 1024 * 1024) {
+          dirtyBytes += stat.size;
+          return `${path}:${createHash('sha256').update(readFileSync(absolute)).digest('hex')}`;
+        }
+        return `${path}:${stat.size}:${stat.mtimeMs}`;
+      } catch {
+        return `${path}:missing`;
       }
-      return `${path}:${stat.size}:${stat.mtimeMs}`;
-    } catch {
-      return `${path}:missing`;
-    }
-  }).join('\n');
+    })
+    .join('\n');
   const workingTreeFingerprint = createHash('sha256')
     .update(`${head ?? ''}\n${branch ?? ''}\n${status}\n${dirtyContentIdentity}`)
     .digest('hex')
@@ -123,6 +224,7 @@ function gitIdentityFromStatus(repoRoot: string, stdout: string): Omit<CachedGit
     branch,
     dirty: statusLines.length > 0,
     workingTreeFingerprint: head || status ? workingTreeFingerprint : undefined,
+    snapshotStatus: snapshotStatusFromPorcelainV2(stdout),
   };
 }
 
@@ -145,23 +247,26 @@ async function gitIdentityFromStatusAsync(
     }
   }
 
-  const statEntries = await Promise.all(statusLines.slice(0, 500).map(async (line) => {
-    const path = line.startsWith('? ') || line.startsWith('! ')
-      ? line.slice(2)
-      : line.startsWith('1 ')
-        ? line.split(' ').slice(8).join(' ')
-        : line.startsWith('2 ')
-          ? line.split(' ').slice(9).join(' ').split('\t')[0]
-          : line.startsWith('u ')
-            ? line.split(' ').slice(10).join(' ')
-            : '';
-    if (!path) return { line, path, stat: undefined };
-    try {
-      return { line, path, stat: await lstat(join(repoRoot, path)) };
-    } catch {
-      return { line, path, stat: undefined };
-    }
-  }));
+  const statEntries = await Promise.all(
+    statusLines.slice(0, 500).map(async (line) => {
+      const path =
+        line.startsWith('? ') || line.startsWith('! ')
+          ? line.slice(2)
+          : line.startsWith('1 ')
+            ? line.split(' ').slice(8).join(' ')
+            : line.startsWith('2 ')
+              ? line.split(' ').slice(9).join(' ').split('\t')[0]
+              : line.startsWith('u ')
+                ? line.split(' ').slice(10).join(' ')
+                : '';
+      if (!path) return { line, path, stat: undefined };
+      try {
+        return { line, path, stat: await lstat(join(repoRoot, path)) };
+      } catch {
+        return { line, path, stat: undefined };
+      }
+    }),
+  );
 
   let dirtyBytes = 0;
   const identityParts = statEntries.map(async ({ line, path, stat }) => {
@@ -190,6 +295,7 @@ async function gitIdentityFromStatusAsync(
     branch,
     dirty: statusLines.length > 0,
     workingTreeFingerprint: head || status ? workingTreeFingerprint : undefined,
+    snapshotStatus: snapshotStatusFromPorcelainV2(stdout),
   };
 }
 
@@ -246,11 +352,14 @@ export async function freshGitIdentityAsync(repoRoot: string): Promise<CachedGit
     let sampled: Omit<CachedGitIdentity, 'sampledAt'>;
     try {
       const result = await runBoundedChild('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all'], {
-        cwd: root, timeoutMs: 10_000, maxOutputBytes: 4 * 1024 * 1024,
+        cwd: root,
+        timeoutMs: 10_000,
+        maxOutputBytes: 4 * 1024 * 1024,
       });
-      sampled = result.status === 0 && !result.timedOut && !result.failureCode
-        ? await gitIdentityFromStatusAsync(root, result.stdout)
-        : { head: null, branch: null, dirty: false };
+      sampled =
+        result.status === 0 && !result.timedOut && !result.failureCode
+          ? await gitIdentityFromStatusAsync(root, result.stdout)
+          : { head: null, branch: null, dirty: false };
     } catch {
       sampled = { head: null, branch: null, dirty: false };
     }
@@ -361,8 +470,12 @@ function bindSessionCache(repoRoot: string, session?: RepositoryReadSession): Re
     checkoutId: session.checkoutId,
     branch: sampled.branch,
     head: sampled.head,
-    workingTreeFingerprint: sampled.workingTreeFingerprint
-      ?? createHash('sha256').update(`${sampled.head ?? ''}\n${sampled.branch ?? ''}`).digest('hex').slice(0, 24),
+    workingTreeFingerprint:
+      sampled.workingTreeFingerprint ??
+      createHash('sha256')
+        .update(`${sampled.head ?? ''}\n${sampled.branch ?? ''}`)
+        .digest('hex')
+        .slice(0, 24),
   };
   return getOrCreateSessionCache(session.sessionId, repoRoot, identity);
 }
@@ -375,11 +488,7 @@ export function getRepositoryReadSessionCache(
   return bindSessionCache(repoRoot, session);
 }
 
-export function resolveSessionIdentity(
-  repoRoot: string,
-  repoId: string,
-  checkoutId: string,
-): SessionIdentity {
+export function resolveSessionIdentity(repoRoot: string, repoId: string, checkoutId: string): SessionIdentity {
   return collectSessionIdentity({ repoRoot, repoId, checkoutId });
 }
 
@@ -416,12 +525,14 @@ const SEARCH_GIT_INVENTORY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
  * fallback below.
  */
 function parseGitSearchFileInventory(stdout: string): string[] {
-  return stdout
-    .split('\0')
-    // NUL framing already gives exact Git paths; do not trim because leading
-    // or trailing whitespace is legal in a repository filename.
-    .filter((path) => path.length > 0)
-    .sort((left, right) => left.localeCompare(right));
+  return (
+    stdout
+      .split('\0')
+      // NUL framing already gives exact Git paths; do not trim because leading
+      // or trailing whitespace is legal in a repository filename.
+      .filter((path) => path.length > 0)
+      .sort((left, right) => left.localeCompare(right))
+  );
 }
 
 function gitSearchFileInventory(repoRoot: string): string[] | null {
@@ -525,7 +636,9 @@ export interface SearchRepositoryManyCacheIdentity {
 }
 
 /** Shared normalization/cache identity for sync search and worker-prefetched search. */
-export function searchRepositoryManyCacheIdentity(opts: SearchRepositoryManyOptions): SearchRepositoryManyCacheIdentity {
+export function searchRepositoryManyCacheIdentity(
+  opts: SearchRepositoryManyOptions,
+): SearchRepositoryManyCacheIdentity {
   const queries = Array.from(new Set(opts.queries.map((query) => query.trim()).filter(Boolean)));
   if (queries.length === 0) throw new Error('at least one search query is required');
   const maxResultsPerQuery = Math.min(Math.max(opts.maxResultsPerQuery ?? 100, 1), 500);
@@ -537,14 +650,17 @@ export function searchRepositoryManyCacheIdentity(opts: SearchRepositoryManyOpti
     ? Array.from(new Set(directFiles)).filter((path) => !isExcluded(path, excludes))
     : undefined;
   const completionMode = opts.completionMode === 'discovery' ? 'discovery' : 'per_query';
-  const discoveryTargetFiles = completionMode === 'discovery'
-    ? Math.min(Math.max(opts.discoveryTargetFiles ?? Math.max(12, Math.ceil(maxResultsPerQuery / 2)), 1), maxFiles)
-    : maxFiles;
-  const discoveryMinQueryCoverage = completionMode === 'discovery'
-    ? Math.min(Math.max(opts.discoveryMinQueryCoverage ?? Math.min(3, queries.length), 1), queries.length)
-    : queries.length;
-  const requiredQueries = Array.from(new Set((opts.requiredQueries ?? [])
-    .map((query) => query.trim()).filter((query) => queries.includes(query))));
+  const discoveryTargetFiles =
+    completionMode === 'discovery'
+      ? Math.min(Math.max(opts.discoveryTargetFiles ?? Math.max(12, Math.ceil(maxResultsPerQuery / 2)), 1), maxFiles)
+      : maxFiles;
+  const discoveryMinQueryCoverage =
+    completionMode === 'discovery'
+      ? Math.min(Math.max(opts.discoveryMinQueryCoverage ?? Math.min(3, queries.length), 1), queries.length)
+      : queries.length;
+  const requiredQueries = Array.from(
+    new Set((opts.requiredQueries ?? []).map((query) => query.trim()).filter((query) => queries.includes(query))),
+  );
   const includeKey = JSON.stringify({
     files: directCandidates,
     includes,
@@ -587,15 +703,17 @@ function searchInventory(
   const inventory = cacheHit
     ? cachedInventory!.files
     : (() => {
-      const gitFiles = gitSearchFileInventory(repoRoot);
-      const files = gitFiles ?? (() => {
-        const walked: string[] = [];
-        walk(repoRoot, '', 20_000, excludes, walked);
-        return walked;
+        const gitFiles = gitSearchFileInventory(repoRoot);
+        const files =
+          gitFiles ??
+          (() => {
+            const walked: string[] = [];
+            walk(repoRoot, '', 20_000, excludes, walked);
+            return walked;
+          })();
+        searchFileInventoryCache.set(inventoryKey, { createdAt: now, files });
+        return files;
       })();
-      searchFileInventoryCache.set(inventoryKey, { createdAt: now, files });
-      return files;
-    })();
   const candidates = inventory.filter((path) => isIncluded(path, includes) && !isExcluded(path, excludes));
   // A lexical hit beyond the first N alphabetic Git paths is not optional.
   // The bounded rg matcher owns result limits; inventory must retain all
@@ -650,8 +768,7 @@ function searchManyComplete(state: SearchManyMatchState): boolean {
     (count, { query }) => count + ((state.counts.get(query) ?? 0) > 0 ? 1 : 0),
     0,
   );
-  return state.matchedPaths.size >= state.discoveryTargetFiles
-    && coveredQueries >= state.discoveryMinQueryCoverage;
+  return state.matchedPaths.size >= state.discoveryTargetFiles && coveredQueries >= state.discoveryMinQueryCoverage;
 }
 
 function escapeCodeNeedle(needle: string): string {
@@ -693,27 +810,34 @@ function rankDiscoveryPaths(
     for (const query of matchedQueries) documentFrequency.set(query, (documentFrequency.get(query) ?? 0) + 1);
   }
   const documentCount = paths.length;
-  const scores = new Map(paths.map((path) => {
-    const queries = matchedQueriesByPath.get(path) ?? new Set<string>();
-    const weightedCoverage = [...queries].reduce(
-      (score, query) => score + 1 + Math.log((documentCount + 1) / ((documentFrequency.get(query) ?? 0) + 1)),
-      0,
-    );
-    return [path, {
-      weightedCoverage,
-      queryCoverage: queries.size,
-      primaryMatch: Number(queries.has(state.queries[0]!)),
-      hitCount: Math.min((hitsByPath.get(path) ?? []).length, state.maxResultsPerQuery),
-    }] as const;
-  }));
+  const scores = new Map(
+    paths.map((path) => {
+      const queries = matchedQueriesByPath.get(path) ?? new Set<string>();
+      const weightedCoverage = [...queries].reduce(
+        (score, query) => score + 1 + Math.log((documentCount + 1) / ((documentFrequency.get(query) ?? 0) + 1)),
+        0,
+      );
+      return [
+        path,
+        {
+          weightedCoverage,
+          queryCoverage: queries.size,
+          primaryMatch: Number(queries.has(state.queries[0]!)),
+          hitCount: Math.min((hitsByPath.get(path) ?? []).length, state.maxResultsPerQuery),
+        },
+      ] as const;
+    }),
+  );
   return [...paths].sort((left, right) => {
     const leftScore = scores.get(left)!;
     const rightScore = scores.get(right)!;
-    return rightScore.weightedCoverage - leftScore.weightedCoverage
-      || rightScore.queryCoverage - leftScore.queryCoverage
-      || rightScore.primaryMatch - leftScore.primaryMatch
-      || rightScore.hitCount - leftScore.hitCount
-      || left.localeCompare(right);
+    return (
+      rightScore.weightedCoverage - leftScore.weightedCoverage ||
+      rightScore.queryCoverage - leftScore.queryCoverage ||
+      rightScore.primaryMatch - leftScore.primaryMatch ||
+      rightScore.hitCount - leftScore.hitCount ||
+      left.localeCompare(right)
+    );
   });
 }
 
@@ -741,7 +865,9 @@ function finalizeSearchManyResult(input: {
   const { state } = input;
   const queryPriority = new Map(state.queries.map((query, index) => [query, index]));
   state.results.sort((left, right) => {
-    const priority = (queryPriority.get(left.query) ?? state.queries.length) - (queryPriority.get(right.query) ?? state.queries.length);
+    const priority =
+      (queryPriority.get(left.query) ?? state.queries.length) -
+      (queryPriority.get(right.query) ?? state.queries.length);
     if (priority !== 0) return priority;
     const pathOrder = left.path.localeCompare(right.path);
     return pathOrder !== 0 ? pathOrder : left.line - right.line;
@@ -749,11 +875,11 @@ function finalizeSearchManyResult(input: {
   const discoveryBudgetReached = state.completionMode === 'discovery' && searchManyComplete(state);
   const hitResultLimit = state.needles.some(({ query }) => (state.counts.get(query) ?? 0) >= state.maxResultsPerQuery);
   const truncationReason = discoveryBudgetReached
-    ? 'discovery_budget' as const
+    ? ('discovery_budget' as const)
     : hitResultLimit
-      ? 'max_results' as const
+      ? ('max_results' as const)
       : input.candidateCount > input.inventoryFileCount
-        ? 'max_files' as const
+        ? ('max_files' as const)
         : undefined;
   return {
     queries: state.queries,
@@ -820,27 +946,48 @@ function ripgrepCandidateLines(
     const paths = allowedPaths.slice(offset, offset + 128);
     const remainingMs = searchDeadline - Date.now();
     if (remainingMs <= 0) throw new Error('RIPGREP_SEARCH_TIMEOUT: source discovery exceeded 15s total budget');
-    const result = runProcess('rg', [
-      '--json', '--with-filename', '--line-number', '--no-heading', '--color', 'never', '--no-ignore', '--no-config', '--no-messages',
-      ...(exactCodeSymbols ? [] : ['--fixed-strings']),
-      '--max-count', String(maxMatchesPerFile),
-      ...(caseSensitive ? [] : ['--ignore-case']),
-      ...queries.flatMap((query) => ['-e', exactCodeSymbols
-        ? `(?:^|[^\\p{L}\\p{N}_$])${escapeCodeNeedle(query)}(?:$|[^\\p{L}\\p{N}_$])`
-        : query]),
-      '--', ...paths,
-    ], {
-      cwd: repoRoot,
-      // launchd/systemd often omit package-manager bins from PATH. A missing
-      // executable must never masquerade as rg exit 1 (no matches).
-      env: { PATH: [process.env.PATH, ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])].filter(Boolean).join(delimiter) },
-      timeoutMs: Math.min(remainingMs, 5_000),
-      maxOutputBytes: 16 * 1024 * 1024,
-      // Keep JSON frames intact until validation; source text is redacted below.
-      structuredStdout: true,
-    });
+    const result = runProcess(
+      'rg',
+      [
+        '--json',
+        '--with-filename',
+        '--line-number',
+        '--no-heading',
+        '--color',
+        'never',
+        '--no-ignore',
+        '--no-config',
+        '--no-messages',
+        ...(exactCodeSymbols ? [] : ['--fixed-strings']),
+        '--max-count',
+        String(maxMatchesPerFile),
+        ...(caseSensitive ? [] : ['--ignore-case']),
+        ...queries.flatMap((query) => [
+          '-e',
+          exactCodeSymbols ? `(?:^|[^\\p{L}\\p{N}_$])${escapeCodeNeedle(query)}(?:$|[^\\p{L}\\p{N}_$])` : query,
+        ]),
+        '--',
+        ...paths,
+      ],
+      {
+        cwd: repoRoot,
+        // launchd/systemd often omit package-manager bins from PATH. A missing
+        // executable must never masquerade as rg exit 1 (no matches).
+        env: {
+          PATH: [process.env.PATH, ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])]
+            .filter(Boolean)
+            .join(delimiter),
+        },
+        timeoutMs: Math.min(remainingMs, 5_000),
+        maxOutputBytes: 16 * 1024 * 1024,
+        // Keep JSON frames intact until validation; source text is redacted below.
+        structuredStdout: true,
+      },
+    );
     if (result.stdoutTruncated) {
-      throw new Error('RIPGREP_SEARCH_OUTPUT_TRUNCATED: source discovery exceeded 16MB; narrow the query or include_globs');
+      throw new Error(
+        'RIPGREP_SEARCH_OUTPUT_TRUNCATED: source discovery exceeded 16MB; narrow the query or include_globs',
+      );
     }
     if (result.error || (result.status !== 0 && result.status !== 1) || result.timedOut) {
       throw new Error('RIPGREP_SEARCH_FAILED: ' + (result.error || result.stderr || String(result.status)));
@@ -865,7 +1012,9 @@ function ripgrepCandidateLines(
       }
       const path = decodeRipgrepJsonValue(event.data?.path);
       if (!path || !allowed.has(path)) {
-        throw new Error(`RIPGREP_SEARCH_UNAUTHORIZED_PATH: ${path ? path.slice(0, 300) : '<missing>'} is not an authorized candidate`);
+        throw new Error(
+          `RIPGREP_SEARCH_UNAUTHORIZED_PATH: ${path ? path.slice(0, 300) : '<missing>'} is not an authorized candidate`,
+        );
       }
       const lineNumber = Number(event.data?.line_number);
       if (!Number.isSafeInteger(lineNumber) || lineNumber <= 0) {
@@ -923,9 +1072,10 @@ export function searchRepositoryMany(
       return { ...(cached.result as SearchRepositoryManyResult), cacheHit: true };
     }
   }
-  const inventory = directCandidates !== undefined
-    ? { files: directCandidates.slice(0, maxFiles), candidateCount: directCandidates.length, cacheHit: false }
-    : searchInventory(repoRoot, includes, excludes, opts.cacheKey);
+  const inventory =
+    directCandidates !== undefined
+      ? { files: directCandidates.slice(0, maxFiles), candidateCount: directCandidates.length, cacheHit: false }
+      : searchInventory(repoRoot, includes, excludes, opts.cacheKey);
   const matchState = createSearchManyMatchState(
     queries,
     maxResultsPerQuery,
@@ -945,86 +1095,134 @@ export function searchRepositoryMany(
   // No external search process may inspect a file before MCP read authorization.
   for (const path of inventory.files) {
     const decision = resolveMcpPath(repoRoot, path, policy, 'read', canonicalRepoRoot);
-    if (!decision.ok || !decision.absolutePath) { policyDeniedFiles += 1; continue; }
+    if (!decision.ok || !decision.absolutePath) {
+      policyDeniedFiles += 1;
+      continue;
+    }
     const info = statSync(decision.absolutePath);
     if (!info.isFile()) continue;
-    if (info.size > policy.maxFileBytes) { skippedLargeFiles += 1; continue; }
+    if (info.size > policy.maxFileBytes) {
+      skippedLargeFiles += 1;
+      continue;
+    }
     authorizedCandidatePaths.push(path);
   }
   // Known-file queries can use one rg pass for both broad recall and exact
   // symbols. Only re-scan exact needles when a file saturates rg's per-file
   // hit cap, since broad terms could otherwise hide later symbol evidence.
-  const boundedScopedSearch = directCandidates !== undefined
-    && authorizedCandidatePaths.length <= 4
-    && completionMode === 'per_query'
-    && requiredQueries.length > 0
-    && requiredQueries.length <= 2;
+  const boundedScopedSearch =
+    directCandidates !== undefined &&
+    authorizedCandidatePaths.length <= 4 &&
+    completionMode === 'per_query' &&
+    requiredQueries.length > 0 &&
+    requiredQueries.length <= 2;
   // Keep lexical retrieval at the normal bounded per-file budget. Exact owner
   // windows are selected from the authorized full source by Source Materializer,
   // so dense references cannot hide a late declaration or justify a large rg cap.
-  const scopedHits = boundedScopedSearch && authorizedCandidatePaths.length
-    ? ripgrepCandidateLines(repoRoot, authorizedCandidatePaths, queries, opts.caseSensitive === true, maxResultsPerQuery, skippedBinaryPaths)
-    : null;
-  const exactHits = authorizedCandidatePaths.length && requiredQueries.length
-    ? (() => {
-        const exact = scopedHits !== null
-          ? (() => {
-              const selected = new Map<string, Array<{ line: number; text: string }>>();
-              for (const [path, lines] of scopedHits) {
-                const requiredLines = lines.filter(({ text }) => requiredQueries.some((needle) =>
-                  exactCodeNeedleMatches(
-                    opts.caseSensitive ? text : text.toLowerCase(),
-                    opts.caseSensitive ? needle : needle.toLowerCase(),
-                  )));
-                if (requiredLines.length > 0) selected.set(path, requiredLines);
-              }
-              return selected;
-            })()
-          : ripgrepCandidateLines(
-              repoRoot, authorizedCandidatePaths, requiredQueries, opts.caseSensitive === true,
-              maxResultsPerQuery, skippedBinaryPaths, undefined, true,
-            );
-        return exact;
-      })()
-    : null;
-  const hasRequiredHit = (needle: string): boolean => exactHits !== null
-    && [...exactHits.values()].some((lines) => lines.some(({ text }) => exactCodeNeedleMatches(
-      opts.caseSensitive ? text : text.toLowerCase(),
-      opts.caseSensitive ? needle : needle.toLowerCase(),
-    )));
+  const scopedHits =
+    boundedScopedSearch && authorizedCandidatePaths.length
+      ? ripgrepCandidateLines(
+          repoRoot,
+          authorizedCandidatePaths,
+          queries,
+          opts.caseSensitive === true,
+          maxResultsPerQuery,
+          skippedBinaryPaths,
+        )
+      : null;
+  const exactHits =
+    authorizedCandidatePaths.length && requiredQueries.length
+      ? (() => {
+          const exact =
+            scopedHits !== null
+              ? (() => {
+                  const selected = new Map<string, Array<{ line: number; text: string }>>();
+                  for (const [path, lines] of scopedHits) {
+                    const requiredLines = lines.filter(({ text }) =>
+                      requiredQueries.some((needle) =>
+                        exactCodeNeedleMatches(
+                          opts.caseSensitive ? text : text.toLowerCase(),
+                          opts.caseSensitive ? needle : needle.toLowerCase(),
+                        ),
+                      ),
+                    );
+                    if (requiredLines.length > 0) selected.set(path, requiredLines);
+                  }
+                  return selected;
+                })()
+              : ripgrepCandidateLines(
+                  repoRoot,
+                  authorizedCandidatePaths,
+                  requiredQueries,
+                  opts.caseSensitive === true,
+                  maxResultsPerQuery,
+                  skippedBinaryPaths,
+                  undefined,
+                  true,
+                );
+          return exact;
+        })()
+      : null;
+  const hasRequiredHit = (needle: string): boolean =>
+    exactHits !== null &&
+    [...exactHits.values()].some((lines) =>
+      lines.some(({ text }) =>
+        exactCodeNeedleMatches(
+          opts.caseSensitive ? text : text.toLowerCase(),
+          opts.caseSensitive ? needle : needle.toLowerCase(),
+        ),
+      ),
+    );
   // Exact hits in a caller-selected file already preserve their source owner.
   // When one of at most two authored symbols is missing, do not pay for a
   // second broad rg pass that cannot recover that absent symbol and can bury
   // the present one behind earlier natural-language matches.
   const exactSearchSatisfied = exactHits !== null && requiredQueries.every(hasRequiredHit);
-  const partialKnownScopeSatisfied = !exactSearchSatisfied
-    && directCandidates !== undefined
-    && completionMode === 'per_query'
-    && requiredQueries.length > 0
-    && requiredQueries.length <= 2
-    && requiredQueries.some(hasRequiredHit);
-  const hitsByPath = exactSearchSatisfied || partialKnownScopeSatisfied
-    ? exactHits!
-    : scopedHits ?? (authorizedCandidatePaths.length
-      ? ripgrepCandidateLines(repoRoot, authorizedCandidatePaths, queries, opts.caseSensitive === true, maxResultsPerQuery, skippedBinaryPaths)
-      : new Map<string, Array<{ line: number; text: string }>>());
+  const partialKnownScopeSatisfied =
+    !exactSearchSatisfied &&
+    directCandidates !== undefined &&
+    completionMode === 'per_query' &&
+    requiredQueries.length > 0 &&
+    requiredQueries.length <= 2 &&
+    requiredQueries.some(hasRequiredHit);
+  const hitsByPath =
+    exactSearchSatisfied || partialKnownScopeSatisfied
+      ? exactHits!
+      : (scopedHits ??
+        (authorizedCandidatePaths.length
+          ? ripgrepCandidateLines(
+              repoRoot,
+              authorizedCandidatePaths,
+              queries,
+              opts.caseSensitive === true,
+              maxResultsPerQuery,
+              skippedBinaryPaths,
+            )
+          : new Map<string, Array<{ line: number; text: string }>>()));
   if (exactHits && !exactSearchSatisfied && !partialKnownScopeSatisfied) {
     // Missing one required symbol must not let broad matches erase another.
     for (const [path, requiredLines] of exactHits) {
       const exactLineNumbers = new Set(requiredLines.map((hit) => hit.line));
-      hitsByPath.set(path, [
-        ...requiredLines,
-        ...(hitsByPath.get(path) ?? []).filter((hit) => !exactLineNumbers.has(hit.line)),
-      ].slice(0, Math.max(maxResultsPerQuery, 32)));
+      hitsByPath.set(
+        path,
+        [...requiredLines, ...(hitsByPath.get(path) ?? []).filter((hit) => !exactLineNumbers.has(hit.line))].slice(
+          0,
+          Math.max(maxResultsPerQuery, 32),
+        ),
+      );
     }
   }
   // Exact symbol needles must not lose to broad recall-token matches that
   // occur in earlier alphabetic paths.
-  const exactHit = (path: string): boolean => requiredQueries.some((needle) =>
-    (hitsByPath.get(path) ?? []).some((hit) => exactCodeNeedleMatches(
-      opts.caseSensitive ? hit.text : hit.text.toLowerCase(),
-      opts.caseSensitive ? needle : needle.toLowerCase(),
-    )));
+  const exactHit = (path: string): boolean =>
+    requiredQueries.some((needle) =>
+      (hitsByPath.get(path) ?? []).some((hit) =>
+        exactCodeNeedleMatches(
+          opts.caseSensitive ? hit.text : hit.text.toLowerCase(),
+          opts.caseSensitive ? needle : needle.toLowerCase(),
+        ),
+      ),
+    );
   // Prefer the public source owner over same-named local wrappers. A bare
   // declaration and an exported declaration are both exact hits, but they
   // are not equally useful when only a few source files can be returned.
@@ -1035,9 +1233,17 @@ export function searchRepositoryMany(
     let rank = 0;
     for (const hit of hitsByPath.get(path) ?? []) {
       const source = hit.text.trimStart();
-      const declared = /^(?:(?:export|declare|default|async)\s+)*(?:function|class|interface|type|const|let|enum)\s+([\w$]+)/.exec(source)?.[1];
-      if (declared === undefined || !requiredQueries.some((needle) =>
-        opts.caseSensitive ? declared === needle : declared.toLowerCase() === needle.toLowerCase())) continue;
+      const declared =
+        /^(?:(?:export|declare|default|async)\s+)*(?:function|class|interface|type|const|let|enum)\s+([\w$]+)/.exec(
+          source,
+        )?.[1];
+      if (
+        declared === undefined ||
+        !requiredQueries.some((needle) =>
+          opts.caseSensitive ? declared === needle : declared.toLowerCase() === needle.toLowerCase(),
+        )
+      )
+        continue;
       rank = Math.max(rank, source.startsWith('export ') ? 2 : 1);
       if (rank === 2) break;
     }
@@ -1048,9 +1254,10 @@ export function searchRepositoryMany(
   // while avoiding comparisons across thousands of guaranteed no-hit files.
   const pathsWithHits = authorizedCandidatePaths.filter((path) => hitsByPath.has(path));
   const orderedPaths = exactSearchSatisfied
-    ? pathsWithHits.sort((left, right) =>
-        declarationRank(right) - declarationRank(left)
-        || Number(exactHit(right)) - Number(exactHit(left)))
+    ? pathsWithHits.sort(
+        (left, right) =>
+          declarationRank(right) - declarationRank(left) || Number(exactHit(right)) - Number(exactHit(left)),
+      )
     : completionMode === 'discovery'
       ? rankDiscoveryPaths(pathsWithHits, hitsByPath, matchState)
       : pathsWithHits;
@@ -1101,9 +1308,13 @@ export async function searchRepositoryManyAsync(
 }
 
 /** Single-query facade delegates to the canonical policy-checked rg engine. */
-export function searchRepository(repoRoot: string, policy: ToolPolicy, opts: SearchRepositoryOptions & {
-  session?: RepositoryReadSession;
-}): {
+export function searchRepository(
+  repoRoot: string,
+  policy: ToolPolicy,
+  opts: SearchRepositoryOptions & {
+    session?: RepositoryReadSession;
+  },
+): {
   query: string;
   results: Array<{ path: string; line: number; text: string }>;
   scannedFiles: number;
@@ -1153,7 +1364,8 @@ export function readRepositoryRange(
   cacheHit?: boolean;
 } {
   const decision = resolveMcpPath(repoRoot, path, policy, 'read');
-  if (!decision.ok || !decision.absolutePath || !decision.relativePath) throw new Error(decision.reason ?? 'path denied');
+  if (!decision.ok || !decision.absolutePath || !decision.relativePath)
+    throw new Error(decision.reason ?? 'path denied');
   const info = statSync(decision.absolutePath);
   if (!info.isFile()) throw new Error(`path is not a file: ${decision.relativePath}`);
   if (info.size > policy.maxFileBytes) throw new Error(`file exceeds ${policy.maxFileBytes} bytes`);
@@ -1183,7 +1395,10 @@ export function readRepositoryRange(
   const resolvedStart = Math.min(Math.max(Math.trunc(startLine), 1), Math.max(lines.length, 1));
   const resolvedEnd = Math.min(Math.max(Math.trunc(endLine), resolvedStart), lines.length);
   const sha256 = createHash('sha256').update(raw).digest('hex');
-  const content = lines.slice(resolvedStart - 1, resolvedEnd).map((line, index) => `${resolvedStart + index}: ${line}`).join('\n');
+  const content = lines
+    .slice(resolvedStart - 1, resolvedEnd)
+    .map((line, index) => `${resolvedStart + index}: ${line}`)
+    .join('\n');
   if (sessionCache) {
     sessionCache.putRange({
       path: decision.relativePath,
@@ -1232,16 +1447,16 @@ async function bindSessionCacheAsync(
     head: sampled.head,
     workingTreeFingerprint:
       sampled.workingTreeFingerprint ??
-      createHash('sha256').update(`${sampled.head ?? ''}\n${sampled.branch ?? ''}`).digest('hex').slice(0, 24),
+      createHash('sha256')
+        .update(`${sampled.head ?? ''}\n${sampled.branch ?? ''}`)
+        .digest('hex')
+        .slice(0, 24),
   };
   return getOrCreateSessionCache(session.sessionId, repoRoot, identity);
 }
 
 /** Async Git snapshot for MCP hot paths; concurrent cold reads share one refresh. */
-export async function gitSnapshotAsync(
-  repoRoot: string,
-  session?: RepositoryReadSession,
-): Promise<GitSnapshotResult> {
+export async function gitSnapshotAsync(repoRoot: string, session?: RepositoryReadSession): Promise<GitSnapshotResult> {
   const root = resolve(repoRoot);
   const sessionCache = await bindSessionCacheAsync(root, session);
   if (sessionCache) {
@@ -1272,18 +1487,21 @@ export async function gitSnapshotAsync(
   const refresh = (async (): Promise<GitSnapshotResult> => {
     gitSnapshotPerformance.refreshes += 1;
     const identity = await cachedGitIdentityAsync(root);
-    gitSnapshotPerformance.subprocesses += 1;
-    const statusResult = await runBoundedChild('git', ['status', '--short', '--branch'], {
-      cwd: root,
-      timeoutMs: 10_000,
-      maxOutputBytes: 64 * 1024,
-    });
-    const status =
-      statusResult.status === 0 && !statusResult.timedOut && !statusResult.failureCode
-        ? statusResult.stdout.trim()
-        : statusResult.error || statusResult.stderr.trim();
+    let status = identity.snapshotStatus;
+    if (status === undefined) {
+      gitSnapshotPerformance.subprocesses += 1;
+      const statusResult = await runBoundedChild('git', ['status', '--short', '--branch'], {
+        cwd: root,
+        timeoutMs: 10_000,
+        maxOutputBytes: 64 * 1024,
+      });
+      status =
+        statusResult.status === 0 && !statusResult.timedOut && !statusResult.failureCode
+          ? statusResult.stdout.trim()
+          : statusResult.error || statusResult.stderr.trim();
+    }
     const changeLines = status.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('##'));
-    const dirty = changeLines.length > 0;
+    const dirty = identity.snapshotStatus !== undefined ? identity.dirty : changeLines.length > 0;
     const hasWorktreeDiff = changeLines.some((line) => {
       const code = line.slice(0, 2);
       return code !== '??' && code !== '!!' && code.length === 2 && code[1] !== ' ';
@@ -1345,11 +1563,18 @@ export function gitSnapshot(repoRoot: string, session?: RepositoryReadSession): 
   // Reuse the identity sampled by controller_context (or sample it once here)
   // and keep only the two outputs unique to the full snapshot.
   const identity = cachedGitIdentity(repoRoot);
-  gitSnapshotPerformance.subprocesses += 1;
-  const statusResult = runProcess('git', ['status', '--short', '--branch'], { cwd: repoRoot, timeoutMs: 10_000, maxOutputBytes: 64 * 1024 });
-  const status = statusResult.ok ? statusResult.stdout.trim() : statusResult.error || statusResult.stderr.trim();
+  let status = identity.snapshotStatus;
+  if (status === undefined) {
+    gitSnapshotPerformance.subprocesses += 1;
+    const statusResult = runProcess('git', ['status', '--short', '--branch'], {
+      cwd: repoRoot,
+      timeoutMs: 10_000,
+      maxOutputBytes: 64 * 1024,
+    });
+    status = statusResult.ok ? statusResult.stdout.trim() : statusResult.error || statusResult.stderr.trim();
+  }
   const changeLines = status.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('##'));
-  const dirty = changeLines.length > 0;
+  const dirty = identity.snapshotStatus !== undefined ? identity.dirty : changeLines.length > 0;
   // `git diff --stat` reports only worktree (unstaged/unmerged) changes. For a
   // clean, untracked-only, or staged-only status its output is guaranteed empty,
   // so avoid spawning a second Git process just to rediscover that fact.
@@ -1360,7 +1585,11 @@ export function gitSnapshot(repoRoot: string, session?: RepositoryReadSession): 
   let diffStat = '';
   if (hasWorktreeDiff) {
     gitSnapshotPerformance.subprocesses += 1;
-    const diffResult = runProcess('git', ['diff', '--stat'], { cwd: repoRoot, timeoutMs: 10_000, maxOutputBytes: 64 * 1024 });
+    const diffResult = runProcess('git', ['diff', '--stat'], {
+      cwd: repoRoot,
+      timeoutMs: 10_000,
+      maxOutputBytes: 64 * 1024,
+    });
     diffStat = diffResult.ok ? diffResult.stdout.trim() : diffResult.error || diffResult.stderr.trim();
   }
   const value: GitSnapshotResult = {
@@ -1376,7 +1605,11 @@ export function gitSnapshot(repoRoot: string, session?: RepositoryReadSession): 
   return value;
 }
 
-export function gitDiff(repoRoot: string, path?: string, maxBytes = 128 * 1024): { path?: string; diff: string; truncated: boolean } {
+export function gitDiff(
+  repoRoot: string,
+  path?: string,
+  maxBytes = 128 * 1024,
+): { path?: string; diff: string; truncated: boolean } {
   const args = ['diff', '--'];
   if (path?.trim()) args.push(path.trim());
   const result = runProcess('git', args, { cwd: repoRoot, timeoutMs: 20_000, maxOutputBytes: maxBytes });

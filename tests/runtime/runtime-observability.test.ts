@@ -53,6 +53,16 @@ import {
   repositoryLifecycleAttentionBlocksReadiness,
 } from '../../src/runtime/control-plane/execution/repository-lifecycle-audit';
 import { sampleRepositoryGitStatusForRepositories } from '../../src/runtime/projections/git-status-sampler';
+import {
+  clearGitIdentityCacheForTest,
+  clearGitSnapshotCacheForTest,
+  freshGitIdentity,
+  freshGitIdentityAsync,
+  gitIdentityPerformanceSnapshot,
+  gitSnapshotAsync,
+  gitSnapshotPerformanceSnapshot,
+  invalidateRepositoryReadCaches,
+} from '../../src/runtime/repositories/inspector';
 import { createHandoffItem } from '../../src/runtime/control-plane/facade/handoff-inbox-store';
 import { runHandoffInboxApplication } from '../../src/runtime/control-plane/facade/handoff-inbox-application';
 import { PREFERRED_CONTROLLER_TOOL_NAMES } from '../../adapters/mcp/toolset-names';
@@ -899,8 +909,9 @@ describe('runtime observability', () => {
       expect(defaultNames).toEqual([...PREFERRED_CONTROLLER_TOOL_NAMES]);
       expect(defaultNames).toHaveLength(PREFERRED_CONTROLLER_TOOL_NAMES.length);
       expect(defaultNames).toEqual(
-        expect.arrayContaining(['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'rh_project']),
+        expect.arrayContaining(['rh_access', 'rh_status', 'rh_inbox', 'rh_context', 'capability_execute']),
       );
+      expect(defaultNames).not.toContain('rh_project');
       expect(defaultNames).toContain('execute_command');
       expect(defaultNames).not.toContain('repository_command_execute');
       expect(defaultNames).not.toContain('repository_manage');
@@ -1240,5 +1251,147 @@ describe('runtime observability', () => {
         rmSync(root, { recursive: true, force: true });
       }
     });
+  });
+});
+
+function runGitSnapshotTestCommand(repoRoot: string, args: string[]): string {
+  const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return result.stdout.trimEnd();
+}
+
+function configureGitSnapshotTestRepository(repoRoot: string): void {
+  runGitSnapshotTestCommand(repoRoot, ['init', '-b', 'main']);
+  runGitSnapshotTestCommand(repoRoot, ['config', 'user.name', 'Test']);
+  runGitSnapshotTestCommand(repoRoot, ['config', 'user.email', 'test@example.com']);
+}
+
+describe('asynchronous Git snapshot hot path', () => {
+  test('async Git identity preserves the content fingerprint and derives short status from the same sample', async () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-git-identity-async-'));
+    try {
+      configureGitSnapshotTestRepository(repoRoot);
+      writeFileSync(join(repoRoot, 'README.md'), 'base\n');
+      runGitSnapshotTestCommand(repoRoot, ['add', 'README.md']);
+      runGitSnapshotTestCommand(repoRoot, ['commit', '-m', 'init']);
+      writeFileSync(join(repoRoot, 'README.md'), 'modified content\n');
+      writeFileSync(join(repoRoot, 'new-file.txt'), 'untracked content\n');
+
+      const expectedStatus = runGitSnapshotTestCommand(repoRoot, ['status', '--short', '--branch']);
+      clearGitIdentityCacheForTest();
+      const syncIdentity = freshGitIdentity(repoRoot);
+      clearGitIdentityCacheForTest();
+      const asyncIdentity = await freshGitIdentityAsync(repoRoot);
+
+      expect(asyncIdentity.head).toBe(syncIdentity.head);
+      expect(asyncIdentity.branch).toBe(syncIdentity.branch);
+      expect(asyncIdentity.dirty).toBe(true);
+      expect(asyncIdentity.workingTreeFingerprint).toBe(syncIdentity.workingTreeFingerprint);
+      expect(asyncIdentity.snapshotStatus).toBe(expectedStatus);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+      clearGitIdentityCacheForTest();
+    }
+  });
+
+  test('concurrent cold snapshots share one identity sample and session cache survives global TTL eviction', async () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-git-snapshot-async-'));
+    try {
+      configureGitSnapshotTestRepository(repoRoot);
+      writeFileSync(join(repoRoot, 'README.md'), 'clean\n');
+      runGitSnapshotTestCommand(repoRoot, ['add', 'README.md']);
+      runGitSnapshotTestCommand(repoRoot, ['commit', '-m', 'init']);
+      clearGitIdentityCacheForTest();
+      clearGitSnapshotCacheForTest();
+
+      const session = { sessionId: 'git-snapshot-session', repoId: 'test-repo', checkoutId: 'test-checkout' };
+      const snapshots = await Promise.all(Array.from({ length: 8 }, () => gitSnapshotAsync(repoRoot, session)));
+      const expectedStatus = runGitSnapshotTestCommand(repoRoot, ['status', '--short', '--branch']);
+      expect(snapshots.every((snapshot) => snapshot.dirty === false && snapshot.branch === 'main')).toBe(true);
+      expect(snapshots[0]?.status).toBe(expectedStatus);
+      expect(gitSnapshotPerformanceSnapshot()).toEqual({ cacheHits: 7, refreshes: 1, subprocesses: 0 });
+      expect(gitIdentityPerformanceSnapshot().subprocesses).toBe(1);
+
+      clearGitSnapshotCacheForTest();
+      const sessionHit = await gitSnapshotAsync(repoRoot, session);
+      expect(sessionHit).toEqual(snapshots[0]);
+      expect(gitSnapshotPerformanceSnapshot()).toEqual({ cacheHits: 1, refreshes: 0, subprocesses: 0 });
+
+      writeFileSync(join(repoRoot, 'README.md'), 'dirty\n');
+      invalidateRepositoryReadCaches(repoRoot);
+      const dirty = await gitSnapshotAsync(repoRoot, session);
+      expect(dirty.dirty).toBe(true);
+      expect(dirty.diffStat).toContain('README.md');
+      expect(gitSnapshotPerformanceSnapshot().subprocesses).toBe(1);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+      clearGitIdentityCacheForTest();
+      clearGitSnapshotCacheForTest();
+    }
+  });
+
+  test('porcelain-v2 projection preserves upstream, ahead, rename, unstaged and untracked states', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'forge-git-status-projection-'));
+    const repoRoot = join(workspace, 'work');
+    const bareRoot = join(workspace, 'remote.git');
+    try {
+      mkdirSync(repoRoot, { recursive: true });
+      runGitSnapshotTestCommand(workspace, ['init', '--bare', bareRoot]);
+      configureGitSnapshotTestRepository(repoRoot);
+      writeFileSync(join(repoRoot, 'old.txt'), 'base\n');
+      runGitSnapshotTestCommand(repoRoot, ['add', 'old.txt']);
+      runGitSnapshotTestCommand(repoRoot, ['commit', '-m', 'init']);
+      runGitSnapshotTestCommand(repoRoot, ['remote', 'add', 'origin', bareRoot]);
+      runGitSnapshotTestCommand(repoRoot, ['push', '-u', 'origin', 'main']);
+      writeFileSync(join(repoRoot, 'ahead.txt'), 'ahead\n');
+      runGitSnapshotTestCommand(repoRoot, ['add', 'ahead.txt']);
+      runGitSnapshotTestCommand(repoRoot, ['commit', '-m', 'ahead of upstream']);
+
+      runGitSnapshotTestCommand(repoRoot, ['mv', 'old.txt', 'new.txt']);
+      runGitSnapshotTestCommand(repoRoot, ['add', 'new.txt']);
+      writeFileSync(join(repoRoot, 'new.txt'), 'modified after staging\n');
+      writeFileSync(join(repoRoot, 'untracked.txt'), 'untracked\n');
+
+      const expectedStatus = runGitSnapshotTestCommand(repoRoot, ['status', '--short', '--branch']);
+      clearGitIdentityCacheForTest();
+      clearGitSnapshotCacheForTest();
+      const snapshot = await gitSnapshotAsync(repoRoot);
+
+      expect(snapshot.status).toBe(expectedStatus);
+      expect(snapshot.status).toContain('## main...origin/main [ahead 1]');
+      expect(snapshot.status).toContain('RM old.txt -> new.txt');
+      expect(snapshot.status).toContain('?? untracked.txt');
+      expect(snapshot.dirty).toBe(true);
+      expect(snapshot.diffStat).toContain('new.txt');
+      expect(gitSnapshotPerformanceSnapshot().subprocesses).toBe(1);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      clearGitIdentityCacheForTest();
+      clearGitSnapshotCacheForTest();
+    }
+  });
+
+  test('ambiguous paths fall back to Git short status rather than changing quoting semantics', async () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-git-status-quoted-path-'));
+    try {
+      configureGitSnapshotTestRepository(repoRoot);
+      writeFileSync(join(repoRoot, 'README.md'), 'base\n');
+      runGitSnapshotTestCommand(repoRoot, ['add', 'README.md']);
+      runGitSnapshotTestCommand(repoRoot, ['commit', '-m', 'init']);
+      writeFileSync(join(repoRoot, 'file with spaces.txt'), 'untracked\n');
+
+      const expectedStatus = runGitSnapshotTestCommand(repoRoot, ['status', '--short', '--branch']);
+      clearGitIdentityCacheForTest();
+      clearGitSnapshotCacheForTest();
+      const snapshot = await gitSnapshotAsync(repoRoot);
+
+      expect(snapshot.status).toBe(expectedStatus);
+      expect(snapshot.status).toContain('?? "file with spaces.txt"');
+      expect(gitSnapshotPerformanceSnapshot().subprocesses).toBe(1);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+      clearGitIdentityCacheForTest();
+      clearGitSnapshotCacheForTest();
+    }
   });
 });
