@@ -2031,7 +2031,9 @@ if (!(runtimeCall >= 0 && durableCall > runtimeCall && legacyCall > durableCall)
   );
 }
 const executionToolCall = server.indexOf('const executionResult = await callExecutionTool(ctx, canonicalName, args)');
-const durableCallAfterExecution = server.indexOf('const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)');
+const durableCallAfterExecution = server.indexOf(
+  'const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)',
+);
 if (!(executionToolCall >= 0 && durableCallAfterExecution > executionToolCall)) {
   failures.push(
     'Public MCP Work mutations must execute through callExecutionTool before any durable Operation admission',

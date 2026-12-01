@@ -213,6 +213,19 @@ describe('handoff and facade contracts', () => {
     expect(getCoreCapabilityExecutionSchema('controller.local_conversation')).toBeUndefined();
   });
 
+  test('MCP instructions identify runtime and isolate Mac from WSL repository registries', () => {
+    const macGuidance = mcpServerInstructions('controller', 'darwin');
+    expect(macGuidance).toContain('Forge MCP Mac Primary');
+    expect(macGuidance).toContain('Never select, invoke, or silently fall back to Forge WSL');
+    expect(macGuidance).toContain('Repository IDs are local to this exact Forge instance');
+    expect(macGuidance).toContain('query repository_list on this same endpoint');
+
+    const linuxGuidance = mcpServerInstructions('controller', 'linux');
+    expect(linuxGuidance).toContain('not Forge MCP Mac Primary');
+    expect(linuxGuidance).toContain('only when the user explicitly authorizes Forge WSL/Linux');
+    expect(linuxGuidance).toContain('never reuse identifiers from Mac');
+  });
+
   test('Controller MCP instructions align GitHub progress authority and prevent unbounded ChatGPT waits', () => {
     const guidance = mcpServerInstructions('controller');
     expect(guidance).toContain('Progressive source discovery');

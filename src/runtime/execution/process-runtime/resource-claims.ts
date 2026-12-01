@@ -73,6 +73,12 @@ export function claimPathWrite(path: string, checkoutId?: string, repoId?: strin
   return { resourceKey: `path:${checkoutScope(checkoutId, repoId)}:${normalized}`, mode: 'write' };
 }
 
+export function claimPathRead(path: string, checkoutId?: string, repoId?: string): ResourceClaimSpec | undefined {
+  const normalized = normalizeClaimPath(path);
+  if (!normalized) return undefined;
+  return { resourceKey: 'path:' + checkoutScope(checkoutId, repoId) + ':' + normalized, mode: 'read' };
+}
+
 export function claimBuildCacheRead(repoId: string): ResourceClaimSpec {
   return { resourceKey: `build-cache:${repoId}`, mode: 'read' };
 }
@@ -136,6 +142,10 @@ export function claimRelease(_repoId: string): ResourceClaimSpec {
 /** Exact source-path claims for every provable path; classifier-only unknowns take none. */
 export function claimPathWrites(paths: readonly string[], checkoutId?: string, repoId?: string): ResourceClaimSpec[] {
   return paths.flatMap((path) => claimPathWrite(path, checkoutId, repoId) ?? []);
+}
+
+export function claimPathReads(paths: readonly string[], checkoutId?: string, repoId?: string): ResourceClaimSpec[] {
+  return paths.flatMap((path) => claimPathRead(path, checkoutId, repoId) ?? []);
 }
 
 /** Explicit source mutation paths must all be provable before the operation can proceed. */

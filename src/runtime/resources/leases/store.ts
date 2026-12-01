@@ -4,8 +4,10 @@ import { join } from 'path';
 import { checkHostBuildCpu } from './host-build-admission';
 import { controllerSystemRoot } from '../../../effects/controller-home';
 import {
+  acquireControllerLock,
   ControllerLockContentionError,
   readControllerLock,
+  releaseControllerLock,
   withControllerLock,
   withControllerLockAsync,
 } from '../../../effects/controller-locks';
@@ -32,6 +34,43 @@ import type {
 const SYNC_LEASE_INDEX_WAIT_MS = 2_000;
 const SYNC_LEASE_INDEX_RETRY_MS = 10;
 const SYNC_LEASE_INDEX_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+
+/**
+ * Lease-index metadata is globally serialized only for its tiny JSON transaction.
+ * Independent source Writers must wait out this lock collision rather than fail
+ * their completed mutation during lease release.
+ */
+function withSynchronousLeaseIndexLock<T>(controllerHome: string, owner: string, operation: () => T): T {
+  const key = { scope: 'global', resource: 'execution-leases' } as const;
+  const deadline = Date.now() + SYNC_LEASE_INDEX_WAIT_MS;
+  for (;;) {
+    let lock: ReturnType<typeof acquireControllerLock>;
+    try {
+      lock = acquireControllerLock(controllerHome, key, owner, 10_000);
+    } catch (error) {
+      if (!(error instanceof ControllerLockContentionError)) throw error;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(
+          'LEASE_STORE_LOCK_TIMEOUT: ' +
+            owner +
+            ' could not acquire the short lease-index metadata lock within ' +
+            SYNC_LEASE_INDEX_WAIT_MS +
+            'ms: ' +
+            error.message,
+        );
+      }
+      Atomics.wait(SYNC_LEASE_INDEX_WAIT_BUFFER, 0, 0, Math.min(SYNC_LEASE_INDEX_RETRY_MS, Math.max(1, remaining)));
+      continue;
+    }
+
+    try {
+      return operation();
+    } finally {
+      releaseControllerLock(controllerHome, key, lock.lockId);
+    }
+  }
+}
 
 function leaseRoot(controllerHome: string, _repoId: string): string {
   // Concrete resource leases coordinate across the whole ForgeInstance. repoId
@@ -706,39 +745,33 @@ export function releaseExecutionLeases(
     if (isRuntimeWriteFenceError(error)) throw error;
     /* unbound legacy */
   }
-  return withControllerLock(
-    controllerHome,
-    { scope: 'global', resource: 'execution-leases' },
-    `lease-release:${ownerJobId}`,
-    () => {
-      const expectedRefs = expectedLeaseMap(expected);
-      let releasedCount = 0;
-      let visibility: LeaseVisibility = options?.visibility ?? 'durable';
-      for (const lease of listActiveLeasesUnlocked(controllerHome, repoId)) {
-        if (lease.ownerJobId !== ownerJobId) continue;
-        if (expectedRefs && !leaseMatchesExpected(lease, expectedRefs.get(lease.leaseId))) continue;
-        visibility = lease.visibility ?? visibility;
-        appendLeaseLifecycleEvent(controllerHome, lease, 'lease_released', { releaseReason: 'explicit_release' });
-        leaseSideEffectMetrics.durableReleaseEvents += 1;
-        removeFile(leasePath(controllerHome, repoId, lease.leaseId));
-        if (lease.visibility === 'ephemeral') leaseSideEffectMetrics.ephemeralReleases += 1;
-        releasedCount += 1;
+  return withSynchronousLeaseIndexLock(controllerHome, 'lease-release:' + ownerJobId, () => {
+    const expectedRefs = expectedLeaseMap(expected);
+    let releasedCount = 0;
+    let visibility: LeaseVisibility = options?.visibility ?? 'durable';
+    for (const lease of listActiveLeasesUnlocked(controllerHome, repoId)) {
+      if (lease.ownerJobId !== ownerJobId) continue;
+      if (expectedRefs && !leaseMatchesExpected(lease, expectedRefs.get(lease.leaseId))) continue;
+      visibility = lease.visibility ?? visibility;
+      appendLeaseLifecycleEvent(controllerHome, lease, 'lease_released', { releaseReason: 'explicit_release' });
+      leaseSideEffectMetrics.durableReleaseEvents += 1;
+      removeFile(leasePath(controllerHome, repoId, lease.leaseId));
+      if (lease.visibility === 'ephemeral') leaseSideEffectMetrics.ephemeralReleases += 1;
+      releasedCount += 1;
+    }
+    if (releasedCount > 0) {
+      const effects = resolveSideEffects(options, visibility);
+      if (effects.invalidateProjection) {
+        markRepositoryProjectionDirty(controllerHome, repoId, `leases-released:${ownerJobId}`);
+        leaseSideEffectMetrics.projectionDirtyMarks += 1;
       }
-      if (releasedCount > 0) {
-        const effects = resolveSideEffects(options, visibility);
-        if (effects.invalidateProjection) {
-          markRepositoryProjectionDirty(controllerHome, repoId, `leases-released:${ownerJobId}`);
-          leaseSideEffectMetrics.projectionDirtyMarks += 1;
-        }
-        if (effects.notifyScheduler) {
-          touchSchedulerWakeSignal(controllerHome, `leases-released:${ownerJobId}`);
-          leaseSideEffectMetrics.schedulerWakes += 1;
-        }
+      if (effects.notifyScheduler) {
+        touchSchedulerWakeSignal(controllerHome, `leases-released:${ownerJobId}`);
+        leaseSideEffectMetrics.schedulerWakes += 1;
       }
-      return releasedCount;
-    },
-    10_000,
-  );
+    }
+    return releasedCount;
+  });
 }
 
 // Writer fencing: a passive or fenced Runtime cannot release a lease owned by the active Runtime.

@@ -1,7 +1,14 @@
 import type { ToolProfileName } from '../../src/runtime/control-plane/tool-policy';
 
-export function mcpServerInstructions(profile: ToolProfileName): string {
+export function mcpServerInstructions(profile: ToolProfileName, runtimePlatform: string = process.platform): string {
+  const runtimeIdentity =
+    runtimePlatform === 'darwin'
+      ? 'Runtime identity: this MCP endpoint is Forge MCP Mac Primary, running on macOS. Use this endpoint as the only default Forge execution interface for software development and repository operations. Never select, invoke, or silently fall back to Forge WSL or another Linux Forge connector for tasks addressed to this Mac Primary endpoint. Repository IDs are local to this exact Forge instance: use only repo_id returned by repository_list from this endpoint, and always pass it explicitly to repository, process, check, and edit tools. Never reuse repo_id or checkout_id from WSL or another Forge instance. If a repository is not found, query repository_list on this same endpoint and resolve its exact Mac repo_id before retrying; do not switch connectors.'
+      : runtimePlatform === 'linux'
+        ? 'Runtime identity: this MCP endpoint runs on Linux and is not Forge MCP Mac Primary. Do not claim Mac filesystem access or present this endpoint as Mac. Use this Linux endpoint for development only when the user explicitly authorizes Forge WSL/Linux. Repository IDs are local to this exact Forge instance; never reuse identifiers from Mac.'
+        : 'Runtime identity: this MCP endpoint is not Forge MCP Mac Primary. Do not claim Mac filesystem access or silently route Mac-primary tasks through this endpoint. Repository IDs are local to this exact Forge instance and must not be reused across Forge runtimes.';
   const common = [
+    runtimeIdentity,
     'Forge is the repository execution and safety control plane. Follow the canonical repository progress owner and current project instructions (Forge source uses GitHub Issue/Project); Requirement/Plan records are optional semantic context. Process/Job/effect receipts and direct capabilities own execution outcomes; provider/session binding and transport recovery remain internal.',
     'Treat the configured repository tracker as progress authority, repository files as source/instruction authority, Git identity as code-state authority, Controller Home as optional semantic context, and exact receipts as execution authority. Do not infer terminal effects from ChatGPT thinking/stop indicators.',
     'Never expose secrets, credentials, local MCP auth state, or files denied by policy.',

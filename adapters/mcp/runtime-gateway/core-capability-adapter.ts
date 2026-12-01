@@ -527,7 +527,7 @@ export async function callCoreCapabilityAdapter(
             checkoutId: repository.activeCheckoutId,
             ...committed,
           },
-          Boolean(committed.error),
+          Boolean(committed.error && !committed.committedHead),
         );
       }
       case 'restore_paths': {

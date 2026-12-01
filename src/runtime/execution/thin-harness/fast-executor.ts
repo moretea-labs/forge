@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { applySessionlessMutationBatch, isSessionlessTextEditBatch } from '../../repositories/safe-patch';
+import { commitSelectedWorkingTreePaths } from '../../repositories/selected-path-actions';
 import {
   executeRepositoryCommandAsync,
   previewRepositoryCommandExecutionAsync,
@@ -479,6 +480,8 @@ function ownershipOptionsFor(
     ...(Array.isArray(input.allowed_paths) ? input.allowed_paths.map(String) : []),
     ...(Array.isArray(input.mutation_paths) ? input.mutation_paths.map(String) : []),
   ];
+  const exactPathCommit =
+    ['commit_paths', 'git_commit_paths'].includes(operation) && writePaths.length > 0 && input.allow_empty !== true;
   const operationMutatesGitIndex = [
     'stage_paths',
     'git_stage_paths',
@@ -487,12 +490,16 @@ function ownershipOptionsFor(
     'repository_git_commit',
   ].includes(operation);
   return {
-    writePaths: writePaths.length ? [...new Set(writePaths)] : undefined,
-    mutatesGitRefs:
-      decision.effects.mutatesGitRefs || operation.includes('commit') || operation === 'repository_git_commit',
+    // Exact path commits acquire their source ownership inside the canonical
+    // private-index/CAS authority. The outer Fast gate remains owner-scoped
+    // for request-ledger fencing and heartbeat only.
+    writePaths: exactPathCommit ? undefined : writePaths.length ? [...new Set(writePaths)] : undefined,
+    mutatesGitRefs: exactPathCommit
+      ? false
+      : decision.effects.mutatesGitRefs || operation.includes('commit') || operation === 'repository_git_commit',
     // Workspace writes do not mutate the Git index. Claim it only for actual
     // Git index commands or explicit stage/commit operations.
-    mutatesGitIndex: operationMutatesGitIndex || commandMutatesGitIndex(input.command),
+    mutatesGitIndex: exactPathCommit ? false : operationMutatesGitIndex || commandMutatesGitIndex(input.command),
   };
 }
 
@@ -897,11 +904,23 @@ export async function executeFast(ctx: FastExecutorContext, request: FastExecute
         operation === 'repository_git_commit'
       ) {
         helpers?.assert();
+        const exactPaths = stringList(request.input.paths) ?? [];
+        const exactPathCommit =
+          operation !== 'repository_git_commit' && exactPaths.length > 0 && request.input.allow_empty !== true;
         const commit = await trace.measure('executionMs', async () =>
-          executeFastGitCommit(root, request.input, timeoutMs, signal),
+          exactPathCommit
+            ? commitSelectedWorkingTreePaths(ctx.controllerHome, ctx.repository, {
+                paths: exactPaths,
+                message: request.input.message,
+              })
+            : executeFastGitCommit(root, request.input, timeoutMs, signal),
         );
         resultPayload = { commit, fencingToken, baseHead };
-        changedPaths = (commit.paths as string[] | undefined) ?? stringList(request.input.paths) ?? [];
+        changedPaths =
+          (commit.patchPaths as string[] | undefined) ??
+          (commit.paths as string[] | undefined) ??
+          stringList(request.input.paths) ??
+          [];
         repositoryChanged = true;
       } else if (
         operation === 'run_short_command' ||

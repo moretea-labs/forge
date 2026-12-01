@@ -16,6 +16,7 @@ import {
   claimGitIndexRead,
   claimGitRefs,
   claimGitRefsRead,
+  claimPathReads,
   claimPathWrites,
 } from '../execution/process-runtime/resource-claims';
 import type { ResourceClaimSpec } from '../../runtime/execution/jobs/types';
@@ -43,14 +44,6 @@ export interface SelectedPathDiffResult {
   diff: string;
 }
 
-export interface SelectedPathCommitResult {
-  paths: string[];
-  stage: RepositoryGitExecution;
-  stagedPaths: string[];
-  commit?: RepositoryGitExecution;
-  error?: { code: string; message: string };
-}
-
 export interface SelectedPatchCommitResult {
   paths: string[];
   patchPaths: string[];
@@ -60,6 +53,25 @@ export interface SelectedPatchCommitResult {
   attempts: number;
   indexReset: { ok: boolean; exitCode: number; stdout: string; stderr: string };
   error?: { code: string; message: string };
+}
+
+export interface SelectedPathCommitResult extends SelectedPatchCommitResult {
+  stage: {
+    status: 'executed';
+    ok: true;
+    privateIndex: true;
+    paths: string[];
+    stdout: string;
+    stderr: string;
+  };
+  stagedPaths: string[];
+  commit: {
+    status: 'executed';
+    ok: true;
+    committedHead: string;
+    stdout: string;
+    stderr: string;
+  };
 }
 
 export interface SelectedPatchBeforeRefUpdateInput {
@@ -85,6 +97,13 @@ export interface SelectedPathBeforeCommitGuardInput {
 }
 
 export type SelectedPathBeforeCommitGuard = (input: SelectedPathBeforeCommitGuardInput) => void;
+
+interface SelectedWorkingTreeCommitHooks {
+  beforeStageGuard?: () => void;
+  beforeCommitGuard?: SelectedPathBeforeCommitGuard;
+  afterCommit?: () => void;
+  beforeRefUpdateGuard?: (input: SelectedPatchBeforeRefUpdateInput) => void;
+}
 
 export interface TransferArtifactPreview {
   path: string;
@@ -419,6 +438,57 @@ function nulSeparatedPaths(output: string): string[] {
     .sort();
 }
 
+function exactWorkingTreeCandidate(
+  repository: RepositoryRecord,
+  baseHead: string,
+  selectedPaths: string[],
+  message: string,
+): { candidateHead: string; paths: string[] } {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'forge-exact-working-tree-index-'));
+  const indexPath = join(tempRoot, 'index');
+  const env = { GIT_INDEX_FILE: indexPath };
+  try {
+    const readTree = runGit(repository, ['read-tree', baseHead], 64 * 1024, { env });
+    if (!readTree.ok) {
+      throw new Error(`SELECTED_COMMIT_INDEX_INIT_FAILED: ${readTree.stderr || `exit ${readTree.exitCode}`}`);
+    }
+    const staged = runGit(repository, ['add', '--all', '--', ...selectedPaths], 128 * 1024, { env });
+    if (!staged.ok) {
+      throw new Error(`SELECTED_COMMIT_STAGE_FAILED: ${staged.stderr || `exit ${staged.exitCode}`}`);
+    }
+    const names = runGit(
+      repository,
+      ['diff', '--cached', '--no-renames', '--name-only', '-z', baseHead, '--'],
+      128 * 1024,
+      { env },
+    );
+    if (!names.ok) {
+      throw new Error(`SELECTED_COMMIT_SCOPE_READ_FAILED: ${names.stderr || `exit ${names.exitCode}`}`);
+    }
+    const paths = nulSeparatedPaths(names.stdout);
+    if (paths.length === 0) throw new Error('GIT_NOTHING_STAGED: selected paths contain no changes to commit');
+    const outOfScope = paths.filter((path) => !patchPathInScope(path, selectedPaths));
+    if (outOfScope.length > 0) {
+      throw new Error(`SELECTED_COMMIT_SCOPE_DENIED: candidate touches unselected paths: ${outOfScope.join(', ')}`);
+    }
+    const tree = runGit(repository, ['write-tree'], 64 * 1024, { env });
+    if (!tree.ok || !tree.stdout.trim()) {
+      throw new Error(`SELECTED_COMMIT_WRITE_TREE_FAILED: ${tree.stderr || `exit ${tree.exitCode}`}`);
+    }
+    const commit = runGit(repository, ['commit-tree', tree.stdout.trim(), '-p', baseHead], 64 * 1024, {
+      env,
+      input: `${message}
+`,
+    });
+    if (!commit.ok || !commit.stdout.trim()) {
+      throw new Error(`SELECTED_COMMIT_TREE_FAILED: ${commit.stderr || `exit ${commit.exitCode}`}`);
+    }
+    return { candidateHead: commit.stdout.trim(), paths };
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
 function exactPatchCandidate(
   repository: RepositoryRecord,
   baseHead: string,
@@ -531,9 +601,15 @@ function selectedPatchCommitAttempt(
   const refUpdate = withShortGitResourceLease(
     controllerHome,
     repository,
-    `selected-patch-ref-update:${repository.activeCheckoutId}`,
+    'selected-patch-ref-update:' + repository.activeCheckoutId,
     [claimGitRefs(repository.repoId)],
-    () => runGit(repository, ['update-ref', input.headRef, candidate.candidateHead, baseHead], 64 * 1024),
+    () => {
+      const activeRef = currentHeadRef(repository);
+      if (activeRef !== input.headRef) {
+        throw new Error('SELECTED_PATCH_BRANCH_CHANGED: expected ' + input.headRef + ', found ' + activeRef);
+      }
+      return runGit(repository, ['update-ref', input.headRef, candidate.candidateHead, baseHead], 64 * 1024);
+    },
   );
   if (!refUpdate.ok) {
     const latestHead = gitText(repository, ['rev-parse', '--verify', 'HEAD']);
@@ -609,6 +685,258 @@ function commitSelectedPatchUnderLease(
   throw new Error('SELECTED_PATCH_REF_RETRY_EXHAUSTED');
 }
 
+function selectedWorkingTreeCommitHeadRef(repository: RepositoryRecord, hooks: SelectedWorkingTreeCommitHooks): string {
+  const headRef = currentHeadRef(repository);
+  if (!hooks.beforeStageGuard) return headRef;
+
+  const initial = repositoryGitStatus(repository);
+  hooks.beforeStageGuard();
+  const afterStageGuard = repositoryGitStatus(repository);
+  if (afterStageGuard.branch !== initial.branch) {
+    throw new Error(
+      'SELECTED_PATH_COMMIT_BRANCH_CHANGED: phase=before_stage; expected ' +
+        String(initial.branch ?? 'detached') +
+        ', found ' +
+        String(afterStageGuard.branch ?? 'detached'),
+    );
+  }
+  if (afterStageGuard.head !== initial.head) {
+    throw new Error(
+      'SELECTED_PATH_COMMIT_HEAD_CHANGED: phase=before_stage; expected ' +
+        String(initial.head ?? 'missing') +
+        ', found ' +
+        String(afterStageGuard.head ?? 'missing'),
+    );
+  }
+  return headRef;
+}
+
+function buildSelectedWorkingTreeCandidate(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  baseHead: string,
+  paths: string[],
+  message: string,
+): ReturnType<typeof exactWorkingTreeCandidate> & { indexSnapshot: string } {
+  return withRepositoryMutationExclusion(
+    controllerHome,
+    repository.repoId,
+    'selected-working-tree-snapshot:' + repository.activeCheckoutId,
+    () => {
+      // This read is intentionally outside the shared Git-index lease. The
+      // path read claim stabilizes selected entries; post-commit reconciliation
+      // compares them under the exclusive index lease and skips reset if they changed.
+      const index = runGit(repository, ['ls-files', '--stage', '-z', '--', ...paths], 128 * 1024);
+      if (!index.ok) {
+        throw new Error('SELECTED_COMMIT_INDEX_SNAPSHOT_FAILED: ' + (index.stderr || 'exit ' + index.exitCode));
+      }
+      const indexSnapshot = index.stdout;
+      return { ...exactWorkingTreeCandidate(repository, baseHead, paths, message), indexSnapshot };
+    },
+    undefined,
+    claimPathReads(paths, repository.activeCheckoutId, repository.repoId),
+  );
+}
+
+function updateSelectedWorkingTreeHead(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  headRef: string,
+  candidateHead: string,
+  baseHead: string,
+): ReturnType<typeof runGit> {
+  return withShortGitResourceLease(
+    controllerHome,
+    repository,
+    'selected-working-tree-ref-update:' + repository.activeCheckoutId,
+    [claimGitRefs(repository.repoId)],
+    () => {
+      const currentRef = currentHeadRef(repository);
+      if (currentRef !== headRef) {
+        throw new Error('SELECTED_COMMIT_BRANCH_CHANGED: expected ' + headRef + ', found ' + currentRef);
+      }
+      return runGit(repository, ['update-ref', headRef, candidateHead, baseHead], 64 * 1024);
+    },
+  );
+}
+
+function reconcileSelectedWorkingTreeIndex(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  candidateHead: string,
+  paths: string[],
+  expectedIndexSnapshot: string,
+): SelectedPatchCommitResult['indexReset'] {
+  try {
+    return withShortGitResourceLease(
+      controllerHome,
+      repository,
+      'selected-working-tree-index-reconcile:' + repository.activeCheckoutId,
+      [claimGitIndex(repository.activeCheckoutId, repository.repoId)],
+      () => {
+        const currentIndex = runGit(repository, ['ls-files', '--stage', '-z', '--', ...paths], 128 * 1024);
+        if (!currentIndex.ok) {
+          return {
+            ok: false,
+            exitCode: currentIndex.exitCode,
+            stdout: currentIndex.stdout,
+            stderr:
+              'SELECTED_COMMIT_INDEX_RECONCILE_READ_FAILED: ' +
+              (currentIndex.stderr || 'exit ' + currentIndex.exitCode),
+          };
+        }
+        if (currentIndex.stdout !== expectedIndexSnapshot) {
+          return {
+            ok: false,
+            exitCode: 1,
+            stdout: '',
+            stderr:
+              'SELECTED_COMMIT_INDEX_CONCURRENT_CHANGE: selected-path index entries changed after the candidate snapshot; current staged work was preserved',
+          };
+        }
+        return runGit(repository, ['reset', candidateHead, '--', ...paths], 64 * 1024);
+      },
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      exitCode: 1,
+      stdout: '',
+      stderr: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function shouldRetrySelectedWorkingTreeRefUpdate(
+  repository: RepositoryRecord,
+  baseHead: string,
+  attempt: number,
+  refUpdate: ReturnType<typeof runGit>,
+): boolean {
+  if (refUpdate.ok) return false;
+  const latestHead = gitText(repository, ['rev-parse', '--verify', 'HEAD']);
+  if (latestHead && latestHead !== baseHead && attempt < EXACT_PATCH_REF_RETRIES) return true;
+  throw new Error('SELECTED_COMMIT_REF_UPDATE_FAILED: ' + (refUpdate.stderr || 'exit ' + refUpdate.exitCode));
+}
+
+function selectedWorkingTreeCommitError(
+  indexReset: SelectedPatchCommitResult['indexReset'],
+  callbackError?: string,
+): SelectedPatchCommitResult['error'] {
+  const messages = [
+    ...(!indexReset.ok ? [indexReset.stderr || 'commit succeeded but selected-path index reconciliation failed'] : []),
+    ...(callbackError ? ['after-commit callback failed: ' + callbackError] : []),
+  ];
+  if (messages.length === 0) return undefined;
+  return {
+    code: !indexReset.ok ? 'SELECTED_COMMIT_INDEX_RECONCILE_FAILED' : 'SELECTED_COMMIT_AFTER_COMMIT_CALLBACK_FAILED',
+    message: messages.join('; '),
+  };
+}
+
+function commitSelectedWorkingTreePathsUnderLease(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  paths: string[],
+  message: string,
+  hooks: SelectedWorkingTreeCommitHooks = {},
+): SelectedPatchCommitResult {
+  const headRef = selectedWorkingTreeCommitHeadRef(repository, hooks);
+  let firstBaseHead = '';
+
+  for (let attempt = 1; attempt <= EXACT_PATCH_REF_RETRIES; attempt++) {
+    const currentRef = currentHeadRef(repository);
+    if (currentRef !== headRef) {
+      throw new Error('SELECTED_COMMIT_BRANCH_CHANGED: expected ' + headRef + ', found ' + currentRef);
+    }
+    const baseHead = gitText(repository, ['rev-parse', '--verify', 'HEAD']);
+    if (!baseHead) throw new Error('SELECTED_COMMIT_HEAD_MISSING: HEAD could not be resolved');
+    if (!firstBaseHead) firstBaseHead = baseHead;
+
+    const candidate = buildSelectedWorkingTreeCandidate(controllerHome, repository, baseHead, paths, message);
+    hooks.beforeCommitGuard?.({
+      repository,
+      requestedPaths: paths,
+      stagedPaths: candidate.paths,
+      currentHead: baseHead,
+    });
+    hooks.beforeRefUpdateGuard?.({
+      repository,
+      attempt,
+      baseHead,
+      candidateHead: candidate.candidateHead,
+      headRef,
+    });
+
+    const refUpdate = updateSelectedWorkingTreeHead(
+      controllerHome,
+      repository,
+      headRef,
+      candidate.candidateHead,
+      baseHead,
+    );
+    if (shouldRetrySelectedWorkingTreeRefUpdate(repository, baseHead, attempt, refUpdate)) continue;
+
+    const indexReset = reconcileSelectedWorkingTreeIndex(
+      controllerHome,
+      repository,
+      candidate.candidateHead,
+      paths,
+      candidate.indexSnapshot,
+    );
+    let callbackError: string | undefined;
+    try {
+      hooks.afterCommit?.();
+    } catch (error) {
+      callbackError = error instanceof Error ? error.message : String(error);
+    }
+    const error = selectedWorkingTreeCommitError(indexReset, callbackError);
+
+    return {
+      paths,
+      patchPaths: candidate.paths,
+      headRef,
+      baseHead: firstBaseHead,
+      committedHead: candidate.candidateHead,
+      attempts: attempt,
+      indexReset,
+      ...(error ? { error } : {}),
+    };
+  }
+  throw new Error('SELECTED_COMMIT_REF_RETRY_EXHAUSTED');
+}
+
+/**
+ * Commit the complete current after-image of selected working-tree paths.
+ * A private index stages only those paths, so staged/unstaged/new/deleted
+ * selected content is committed without pulling in unrelated staged work.
+ * Source ownership is path-scoped; shared refs/index are leased only around
+ * their short physical mutation windows.
+ */
+export function commitSelectedWorkingTreePaths(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  input: {
+    paths: unknown;
+    message: unknown;
+    beforeStageGuard?: () => void;
+    beforeCommitGuard?: SelectedPathBeforeCommitGuard;
+    afterCommit?: () => void;
+    beforeRefUpdateGuard?: (input: SelectedPatchBeforeRefUpdateInput) => void;
+  },
+): SelectedPatchCommitResult {
+  const paths = normalizeSelectedPaths(repository, input.paths);
+  const message = String(input.message ?? '').trim();
+  if (!message) throw new Error('COMMIT_MESSAGE_REQUIRED: message is required');
+
+  const hooks: SelectedWorkingTreeCommitHooks = {
+    beforeStageGuard: input.beforeStageGuard,
+    beforeCommitGuard: input.beforeCommitGuard,
+    afterCommit: input.afterCommit,
+    beforeRefUpdateGuard: input.beforeRefUpdateGuard,
+  };
+  return commitSelectedWorkingTreePathsUnderLease(controllerHome, repository, paths, message, hooks);
+}
 /**
  * Commit only the reviewed patch hunks. A private temporary index builds the
  * candidate tree. Source-path leases cover only the reviewed working-tree
@@ -756,100 +1084,36 @@ export function commitSelectedPaths(
 ): SelectedPathCommitResult {
   const selectedPaths = normalizeSelectedPaths(repository, input.paths);
   const scope = resolveRepositoryGitCommitScope(repository, { paths: selectedPaths });
-  if (scope.source !== 'explicit_paths')
+  if (scope.source !== 'explicit_paths') {
     throw new Error('SELECTED_PATH_COMMIT_SCOPE_INVALID: selected-path commit requires explicit path scope');
-  const paths = scope.paths;
-  const message = String(input.message ?? '').trim();
-  if (!message) throw new Error('COMMIT_MESSAGE_REQUIRED: message is required');
+  }
 
-  return withRepositoryMutationExclusion(
-    controllerHome,
-    repository.repoId,
-    `selected-path-commit:${repository.activeCheckoutId}`,
-    () => {
-      // Pin the transaction to the selected checkout independently of Work
-      // identity. Exact path/index/ref leases fence only the resources this
-      // transaction mutates; branch/HEAD checks reject stale placement at both boundaries.
-      const initial = repositoryGitStatus(repository);
-      const assertCheckoutUnchanged = (phase: string) => {
-        const current = repositoryGitStatus(repository);
-        if (current.branch !== initial.branch) {
-          throw new Error(
-            `SELECTED_PATH_COMMIT_BRANCH_CHANGED: phase=${phase}; expected ${initial.branch ?? 'detached'}, found ${current.branch ?? 'detached'}`,
-          );
-        }
-        if (current.head !== initial.head) {
-          throw new Error(
-            `SELECTED_PATH_COMMIT_HEAD_CHANGED: phase=${phase}; expected ${initial.head ?? 'missing'}, found ${current.head ?? 'missing'}`,
-          );
-        }
-        return current;
-      };
-      input.beforeStageGuard?.();
-      assertCheckoutUnchanged('before_stage');
-      const stage = executeRepositoryGitCommand(controllerHome, repository, {
-        args: ['add', '--all', '--', ...paths],
-        authorization: 'explicit_user_request',
-      });
-      if (stage.status !== 'executed' || stage.ok !== true) {
-        return {
-          paths,
-          stage,
-          stagedPaths: [],
-          error: {
-            code: 'SELECTED_PATH_STAGE_FAILED',
-            message: stage.stderr || 'git add failed for selected paths',
-          },
-        };
-      }
-
-      const staged = stagedPaths(repository, paths);
-      if (staged.length === 0) {
-        return {
-          paths,
-          stage,
-          stagedPaths: staged,
-          error: { code: 'NO_SELECTED_CHANGES', message: 'No staged changes remain for the selected paths.' },
-        };
-      }
-
-      // The repository layer owns staging and exact staged-path discovery, but it
-      // does not own Work lifecycle/review policy. Callers may inject one typed
-      // fail-closed guard at the last safe boundary before the physical commit.
-      const current = assertCheckoutUnchanged('before_commit');
-      input.beforeCommitGuard?.({
-        repository,
-        requestedPaths: paths,
-        stagedPaths: staged,
-        currentHead: current.head,
-      });
-      assertCheckoutUnchanged('before_commit_guard');
-
-      const commit = executeRepositoryGitCommand(controllerHome, repository, {
-        args: ['commit', '--only', '-m', message, '--', ...paths],
-        authorization: 'explicit_user_request',
-      });
-      // Settle the explicit owning Work while the exact mutation leases are
-      // still held. A failed physical commit must never advance Work HEAD.
-      if (commit.status === 'executed' && commit.ok === true) input.afterCommit?.();
-      return {
-        paths,
-        stage,
-        stagedPaths: staged,
-        commit,
-        ...(commit.status !== 'executed' || commit.ok !== true
-          ? {
-              error: {
-                code: 'SELECTED_PATH_COMMIT_FAILED',
-                message: commit.stderr || 'git commit failed for selected paths',
-              },
-            }
-          : {}),
-      };
+  const committed = commitSelectedWorkingTreePaths(controllerHome, repository, {
+    paths: scope.paths,
+    message: input.message,
+    beforeStageGuard: input.beforeStageGuard,
+    beforeCommitGuard: input.beforeCommitGuard,
+    afterCommit: input.afterCommit,
+  });
+  return {
+    ...committed,
+    stage: {
+      status: 'executed',
+      ok: true,
+      privateIndex: true,
+      paths: committed.patchPaths,
+      stdout: committed.patchPaths.join('\n'),
+      stderr: '',
     },
-    undefined,
-    selectedPathMutationClaims(repository, paths, 'commit'),
-  );
+    stagedPaths: committed.patchPaths,
+    commit: {
+      status: 'executed',
+      ok: true,
+      committedHead: committed.committedHead,
+      stdout: committed.committedHead,
+      stderr: '',
+    },
+  };
 }
 
 export function prepareTransferArtifacts(

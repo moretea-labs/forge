@@ -88,11 +88,24 @@ mod macos {
         let current = env::current_exe().ok();
         if let Some(path) = current.as_ref() {
             if path.file_name().and_then(|value| value.to_str()) == Some("forge-desktop")
-                && path.parent().and_then(Path::file_name).and_then(|value| value.to_str()) == Some("MacOS")
-                && path.parent().and_then(Path::parent).and_then(Path::file_name)
-                    .and_then(|value| value.to_str()) == Some("Contents")
-                && path.parent().and_then(Path::parent).and_then(Path::parent)
-                    .and_then(Path::file_name).and_then(|value| value.to_str()) == Some("Forge.app")
+                && path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|value| value.to_str())
+                    == Some("MacOS")
+                && path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .and_then(|value| value.to_str())
+                    == Some("Contents")
+                && path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .and_then(|value| value.to_str())
+                    == Some("Forge.app")
             {
                 return Some(path.clone());
             }
@@ -130,11 +143,8 @@ mod macos {
         let list_owned = CfOwned(trusted_list.cast());
 
         let label = CString::new("Forge managed API credential").expect("static keychain label");
-        let descriptor = CFStringCreateWithCString(
-            ptr::null(),
-            label.as_ptr(),
-            kCFStringEncodingUTF8,
-        );
+        let descriptor =
+            CFStringCreateWithCString(ptr::null(), label.as_ptr(), kCFStringEncodingUTF8);
         if descriptor.is_null() {
             return Err("FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_ACCESS_CREATE_FAILED".into());
         }
@@ -209,7 +219,8 @@ mod macos {
                         "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_ACCESS_NOT_TRUSTED"
                     } else {
                         "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_WRITE_FAILED"
-                    }.into());
+                    }
+                    .into());
                 }
                 return Ok(());
             }
@@ -245,7 +256,8 @@ mod macos {
                     "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_ACCESS_NOT_TRUSTED"
                 } else {
                     "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_WRITE_FAILED"
-                }.into());
+                }
+                .into());
             }
             drop(KeychainItemOwned(item));
             Ok(())
@@ -256,7 +268,9 @@ mod macos {
         let _interaction = SecKeychain::disable_user_interaction()
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_INTERACTION_CONTROL_FAILED")?;
         unsafe {
-            let Some(item) = find_item(account)? else { return Ok(()); };
+            let Some(item) = find_item(account)? else {
+                return Ok(());
+            };
             let status = SecKeychainItemDelete(item.0);
             if status == errSecSuccess || status == errSecItemNotFound {
                 return Ok(());

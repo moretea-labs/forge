@@ -543,8 +543,9 @@ describe('repository command execution lifecycle', () => {
     expect(gitOutput(repoRoot, ['status', '--short'])).toContain('?? unstaged-only.txt');
 
     writeFileSync(join(repoRoot, 'README.md'), 'selected change\n');
+    writeFileSync(join(repoRoot, 'selected-staged.txt'), 'selected staged change\n');
     writeFileSync(join(repoRoot, 'other.txt'), 'other staged change\n');
-    git(repoRoot, ['add', 'other.txt']);
+    git(repoRoot, ['add', 'selected-staged.txt', 'other.txt']);
 
     writeFileSync(join(repoRoot, 'lock-independent.txt'), 'independent exact commit\n');
     const held = acquireControllerLock(
@@ -558,9 +559,12 @@ describe('repository command execution lifecycle', () => {
         message: 'commit beside legacy worktree lock',
       });
       expect(independent.error).toBeUndefined();
-      expect(independent.commit?.ok).toBe(true);
+      expect(independent.commit.ok).toBe(true);
       expect(gitOutput(repoRoot, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe('lock-independent.txt');
-      expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
+      expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only']).split(/\r?\n/).filter(Boolean).sort()).toEqual([
+        'other.txt',
+        'selected-staged.txt',
+      ]);
     } finally {
       releaseControllerLock(
         controllerHome,
@@ -572,32 +576,111 @@ describe('repository command execution lifecycle', () => {
     const headBeforeReviewGuard = gitOutput(repoRoot, ['rev-parse', 'HEAD']);
     expect(() =>
       commitSelectedPaths(controllerHome, repository, {
-        paths: ['README.md'],
+        paths: ['README.md', 'selected-staged.txt'],
         message: 'review gate must stop this commit',
         beforeCommitGuard: ({ requestedPaths, stagedPaths, currentHead }) => {
-          expect(requestedPaths).toEqual(['README.md']);
-          expect(stagedPaths).toEqual(['README.md']);
+          expect(requestedPaths).toEqual(['README.md', 'selected-staged.txt']);
+          expect(stagedPaths).toEqual(['README.md', 'selected-staged.txt']);
           expect(currentHead).toBe(headBeforeReviewGuard);
           throw new Error('TEST_IMPLEMENTATION_REVIEW_BLOCKED');
         },
       }),
     ).toThrow('TEST_IMPLEMENTATION_REVIEW_BLOCKED');
     expect(gitOutput(repoRoot, ['rev-parse', 'HEAD'])).toBe(headBeforeReviewGuard);
+    // Guard rejection leaves the shared index untouched; only the pre-existing
+    // unrelated staged path remains there.
     expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only']).split(/\r?\n/).filter(Boolean).sort()).toEqual([
-      'README.md',
       'other.txt',
+      'selected-staged.txt',
     ]);
 
     const committed = commitSelectedPaths(controllerHome, repository, {
-      paths: ['README.md'],
+      paths: ['README.md', 'selected-staged.txt'],
       message: 'selected only',
+      beforeCommitGuard: () => {
+        // The source-path read lease protects only candidate construction. A
+        // new writer may acquire the same path before the short ref-CAS window.
+        const owner = 'same-path-writer-after-snapshot';
+        const opts = {
+          visibility: 'ephemeral' as const,
+          notifyScheduler: false,
+          invalidateProjection: false,
+          emitRuntimeEvent: false,
+        };
+        const writer = acquireExecutionLeases(
+          controllerHome,
+          repository.repoId,
+          owner,
+          [{ resourceKey: 'path:' + repository.activeCheckoutId + ':README.md', mode: 'write' as const }],
+          opts,
+        );
+        expect(writer.acquired).toBe(true);
+        if (writer.acquired) {
+          releaseExecutionLeases(controllerHome, repository.repoId, owner, writer.leases, opts);
+        }
+      },
     });
     expect(committed.error).toBeUndefined();
-    expect(committed.commit?.ok).toBe(true);
+    expect(committed.commit.ok).toBe(true);
     expect(
       gitOutput(repoRoot, ['show', '--pretty=format:', '--name-only', 'HEAD']).split(/\r?\n/).filter(Boolean),
-    ).toEqual(['README.md']);
+    ).toEqual(['README.md', 'selected-staged.txt']);
     expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
+  });
+
+  test('selected-path commit preserves a concurrent staged-only selected-path change after candidate snapshot (#725)', () => {
+    const controllerHome = tempRoot('forge-725-index-snapshot-home-');
+    const repoRoot = tempRoot('forge-725-index-snapshot-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    writeFileSync(join(repoRoot, 'README.md'), 'selected snapshot\n');
+    const stagedBlobFile = join(repoRoot, 'staged-only-blob.txt');
+    writeFileSync(stagedBlobFile, 'concurrent staged after snapshot\n');
+    const stagedBlob = gitOutput(repoRoot, ['hash-object', '-w', 'staged-only-blob.txt']);
+    unlinkSync(stagedBlobFile);
+
+    const committed = commitSelectedPaths(controllerHome, repository, {
+      paths: ['README.md'],
+      message: 'commit selected snapshot while preserving later staged content',
+      beforeCommitGuard: () => {
+        git(repoRoot, ['update-index', '--cacheinfo', '100644,' + stagedBlob + ',README.md']);
+      },
+    });
+
+    expect(committed.committedHead).toBeTruthy();
+    expect(committed.commit.ok).toBe(true);
+    expect(committed.indexReset.ok).toBe(false);
+    expect(committed.error?.code).toBe('SELECTED_COMMIT_INDEX_RECONCILE_FAILED');
+    expect(committed.error?.message).toContain('SELECTED_COMMIT_INDEX_CONCURRENT_CHANGE');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:README.md'])).toBe('selected snapshot');
+    expect(gitOutput(repoRoot, ['show', ':README.md'])).toBe('concurrent staged after snapshot');
+    expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('selected snapshot\n');
+    expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('README.md');
+    expect(gitOutput(repoRoot, ['diff', '--name-only'])).toBe('README.md');
+  });
+
+  test('selected-path commit refuses to update a stale branch ref after candidate snapshot (#725)', () => {
+    const controllerHome = tempRoot('forge-725-branch-ref-home-');
+    const repoRoot = tempRoot('forge-725-branch-ref-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    writeFileSync(join(repoRoot, 'README.md'), 'selected branch snapshot\n');
+    const headBefore = gitOutput(repoRoot, ['rev-parse', 'HEAD']);
+    expect(() =>
+      commitSelectedPaths(controllerHome, repository, {
+        paths: ['README.md'],
+        message: 'must not update a stale branch ref',
+        beforeCommitGuard: () => git(repoRoot, ['checkout', '-b', 'writer-branch-change']),
+      }),
+    ).toThrow('SELECTED_COMMIT_BRANCH_CHANGED');
+
+    expect(gitOutput(repoRoot, ['rev-parse', 'main'])).toBe(headBefore);
+    expect(gitOutput(repoRoot, ['rev-parse', 'HEAD'])).toBe(headBefore);
+    expect(gitOutput(repoRoot, ['branch', '--show-current'])).toBe('writer-branch-change');
+    expect(readFileSync(join(repoRoot, 'README.md'), 'utf8')).toBe('selected branch snapshot\n');
+    expect(gitOutput(repoRoot, ['status', '--short'])).toContain('M README.md');
   });
 
   test('two awaited path-scoped editors overlap without repository lock and preserve conflict fencing (#713)', async () => {
@@ -715,7 +798,7 @@ describe('repository command execution lifecycle', () => {
         message: 'only README',
       });
       expect(committed.error).toBeUndefined();
-      expect(committed.commit?.ok).toBe(true);
+      expect(committed.commit.ok).toBe(true);
       expect(gitOutput(repoRoot, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe('README.md');
       expect(readFileSync(join(repoRoot, 'unrelated.txt'), 'utf8')).toBe('foreign untracked dirty\n');
       expect(
@@ -727,24 +810,54 @@ describe('repository command execution lifecycle', () => {
     }
 
     writeFileSync(join(repoRoot, 'README.md'), 'another reviewed change\n');
-    for (const key of [
-      `path:${repository.activeCheckoutId}:README.md`,
-      `git-index:${repository.activeCheckoutId}`,
-      `git-refs:${repository.repoId}`,
-    ]) {
-      const held = acquire('foreign-overlap', key);
-      expect(held.acquired).toBe(true);
-      try {
-        expect(() =>
-          commitSelectedPaths(controllerHome, repository, {
-            paths: ['README.md'],
-            message: 'must not race',
-          }),
-        ).toThrow('REPOSITORY_PROCESS_LEASE_HELD');
-      } finally {
-        if (held.acquired)
-          releaseExecutionLeases(controllerHome, repository.repoId, 'foreign-overlap', held.leases, opts);
-      }
+    const headBeforePathLease = gitOutput(repoRoot, ['rev-parse', 'HEAD']);
+    const pathHeld = acquire('foreign-path', 'path:' + repository.activeCheckoutId + ':README.md');
+    expect(pathHeld.acquired).toBe(true);
+    try {
+      expect(() =>
+        commitSelectedPaths(controllerHome, repository, {
+          paths: ['README.md'],
+          message: 'must respect selected path ownership',
+        }),
+      ).toThrow('REPOSITORY_PROCESS_LEASE_HELD');
+      expect(gitOutput(repoRoot, ['rev-parse', 'HEAD'])).toBe(headBeforePathLease);
+    } finally {
+      if (pathHeld.acquired)
+        releaseExecutionLeases(controllerHome, repository.repoId, 'foreign-path', pathHeld.leases, opts);
+    }
+
+    const headBeforeRefsLease = gitOutput(repoRoot, ['rev-parse', 'HEAD']);
+    const refsHeld = acquire('foreign-refs', 'git-refs:' + repository.repoId);
+    expect(refsHeld.acquired).toBe(true);
+    try {
+      expect(() =>
+        commitSelectedPaths(controllerHome, repository, {
+          paths: ['README.md'],
+          message: 'must respect short ref-update lease',
+        }),
+      ).toThrow('GIT_RESOURCE_WAIT_TIMEOUT');
+      expect(gitOutput(repoRoot, ['rev-parse', 'HEAD'])).toBe(headBeforeRefsLease);
+    } finally {
+      if (refsHeld.acquired)
+        releaseExecutionLeases(controllerHome, repository.repoId, 'foreign-refs', refsHeld.leases, opts);
+    }
+
+    const indexHeld = acquire('foreign-index', 'git-index:' + repository.activeCheckoutId);
+    expect(indexHeld.acquired).toBe(true);
+    try {
+      const committedDespiteIndexContention = commitSelectedPaths(controllerHome, repository, {
+        paths: ['README.md'],
+        message: 'commit remains authoritative when index reconcile is delayed',
+      });
+      expect(committedDespiteIndexContention.committedHead).toBeTruthy();
+      expect(committedDespiteIndexContention.commit.ok).toBe(true);
+      expect(committedDespiteIndexContention.indexReset.ok).toBe(false);
+      expect(committedDespiteIndexContention.error?.code).toBe('SELECTED_COMMIT_INDEX_RECONCILE_FAILED');
+      expect(gitOutput(repoRoot, ['rev-parse', 'HEAD'])).toBe(committedDespiteIndexContention.committedHead);
+      expect(gitOutput(repoRoot, ['show', 'HEAD:README.md'])).toBe('another reviewed change');
+    } finally {
+      if (indexHeld.acquired)
+        releaseExecutionLeases(controllerHome, repository.repoId, 'foreign-index', indexHeld.leases, opts);
     }
   });
 
@@ -937,6 +1050,102 @@ describe('repository command execution lifecycle', () => {
 
     const subjects = gitOutput(repoRoot, ['log', '-2', '--pretty=%s']).split(/\r?\n/);
     expect(new Set(subjects)).toEqual(new Set(['writer A exact commit', 'writer B exact commit']));
+    expect(gitOutput(repoRoot, ['show', 'HEAD:a.txt'])).toBe('a-owned');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:b.txt'])).toBe('b-owned');
+    expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');
+    expect(gitOutput(repoRoot, ['show', 'HEAD:other.txt'])).toBe('other-base');
+  });
+
+  test('two Writers concurrently commit disjoint selected working-tree paths without losing either commit (#725)', async () => {
+    const controllerHome = tempRoot('forge-725-dual-working-tree-home-');
+    const repoRoot = tempRoot('forge-725-dual-working-tree-repo-');
+    const repository = seedRepo(controllerHome, repoRoot);
+    persistControllerAccessMode(controllerHome, 'full_access');
+
+    writeFileSync(join(repoRoot, 'a.txt'), 'a-base\n');
+    writeFileSync(join(repoRoot, 'b.txt'), 'b-base\n');
+    writeFileSync(join(repoRoot, 'other.txt'), 'other-base\n');
+    git(repoRoot, ['add', 'a.txt', 'b.txt', 'other.txt']);
+    git(repoRoot, ['commit', '-m', 'seed dual selected working-tree commits']);
+
+    writeFileSync(join(repoRoot, 'a.txt'), 'a-owned\n');
+    writeFileSync(join(repoRoot, 'b.txt'), 'b-owned\n');
+    writeFileSync(join(repoRoot, 'other.txt'), 'other-staged\n');
+    git(repoRoot, ['add', 'other.txt']);
+
+    const workerModule = pathToFileURL(join(process.cwd(), 'src/runtime/repositories/selected-path-actions.ts')).href;
+    const repositoryJson = JSON.stringify(repository);
+    const workerSource = [
+      "import { existsSync, writeFileSync } from 'fs';",
+      'const { commitSelectedPaths } = await import(' + JSON.stringify(workerModule) + ');',
+      'const controllerHome = process.env.DUAL_CONTROLLER_HOME;',
+      'const repository = JSON.parse(process.env.DUAL_REPOSITORY);',
+      'const path = process.env.DUAL_PATH;',
+      'const message = process.env.DUAL_MESSAGE;',
+      'const ready = process.env.DUAL_READY;',
+      'const peerReady = process.env.DUAL_PEER_READY;',
+      "if (!controllerHome || !path || !message || !ready || !peerReady) throw new Error('missing dual selected-path commit worker env');",
+      'const waiter = new Int32Array(new SharedArrayBuffer(4));',
+      'const deadline = Date.now() + 5_000;',
+      'let waited = false;',
+      'const result = commitSelectedPaths(controllerHome, repository, {',
+      '  paths: [path],',
+      '  message,',
+      '  beforeCommitGuard: () => {',
+      '    if (waited) return;',
+      '    waited = true;',
+      "    writeFileSync(ready, 'ready');",
+      '    while (!existsSync(peerReady)) {',
+      "      if (Date.now() >= deadline) throw new Error('dual selected-path commit rendezvous timeout');",
+      '      Atomics.wait(waiter, 0, 0, 5);',
+      '    }',
+      '  },',
+      '});',
+      'process.stdout.write(JSON.stringify(result));',
+    ].join('\n');
+    const readyA = join(repoRoot, '.dual-working-a-ready');
+    const readyB = join(repoRoot, '.dual-working-b-ready');
+
+    const spawnWriter = (path: string, message: string, ready: string, peerReady: string) =>
+      Bun.spawn([process.execPath, '-e', workerSource], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          DUAL_CONTROLLER_HOME: controllerHome,
+          DUAL_REPOSITORY: repositoryJson,
+          DUAL_PATH: path,
+          DUAL_MESSAGE: message,
+          DUAL_READY: ready,
+          DUAL_PEER_READY: peerReady,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+    const writerA = spawnWriter('a.txt', 'writer A selected-path commit', readyA, readyB);
+    const writerB = spawnWriter('b.txt', 'writer B selected-path commit', readyB, readyA);
+    const [exitA, exitB] = await Promise.all([writerA.exited, writerB.exited]);
+    const [stdoutA, stdoutB, stderrA, stderrB] = await Promise.all([
+      new Response(writerA.stdout).text(),
+      new Response(writerB.stdout).text(),
+      new Response(writerA.stderr).text(),
+      new Response(writerB.stderr).text(),
+    ]);
+    if (exitA !== 0 || exitB !== 0) {
+      throw new Error(
+        'dual selected-path worker failed: A(' + exitA + ') ' + stderrA + '; B(' + exitB + ') ' + stderrB,
+      );
+    }
+    const resultA = JSON.parse(stdoutA) as { attempts: number; committedHead: string; error?: unknown };
+    const resultB = JSON.parse(stdoutB) as { attempts: number; committedHead: string; error?: unknown };
+    expect(resultA.error).toBeUndefined();
+    expect(resultB.error).toBeUndefined();
+    expect(resultA.committedHead).toBeTruthy();
+    expect(resultB.committedHead).toBeTruthy();
+    expect(Math.max(resultA.attempts, resultB.attempts)).toBeGreaterThanOrEqual(2);
+
+    const subjects = gitOutput(repoRoot, ['log', '-2', '--pretty=%s']).split(/\r?\n/);
+    expect(new Set(subjects)).toEqual(new Set(['writer A selected-path commit', 'writer B selected-path commit']));
     expect(gitOutput(repoRoot, ['show', 'HEAD:a.txt'])).toBe('a-owned');
     expect(gitOutput(repoRoot, ['show', 'HEAD:b.txt'])).toBe('b-owned');
     expect(gitOutput(repoRoot, ['diff', '--cached', '--name-only'])).toBe('other.txt');

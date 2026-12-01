@@ -1442,6 +1442,47 @@ test('Local Bridge Console routes multi-mutation batches through the shared sess
   expect(fx.sessions()).toHaveLength(0);
 });
 
+test('Fast commit_paths uses exact private-index authority and preserves unrelated staged work (#725)', async () => {
+  const fx = fixture();
+  const ctx = { controllerHome: fx.controllerHome, repository: fx.repository };
+  writeFileSync(join(fx.repoRoot, 'source.ts'), 'export const n = 9;\nexport const label = 1;\n');
+  writeFileSync(join(fx.repoRoot, 'new.ts'), 'export const created = true;\n');
+  writeFileSync(join(fx.repoRoot, 'selected-staged.ts'), 'export const stagedSelected = true;\n');
+  writeFileSync(join(fx.repoRoot, 'unrelated.ts'), 'export const unrelated = true;\n');
+  const stageUnrelated = spawnSync('git', ['add', 'unrelated.ts'], { cwd: fx.repoRoot, encoding: 'utf8' });
+  expect(stageUnrelated.status).toBe(0);
+  const stageSelected = spawnSync('git', ['add', 'selected-staged.ts'], { cwd: fx.repoRoot, encoding: 'utf8' });
+  expect(stageSelected.status).toBe(0);
+
+  const result = await executeFast(ctx, {
+    operation: 'commit_paths',
+    requestId: 'fast-exact-path-commit',
+    input: {
+      paths: ['source.ts', 'new.ts', 'selected-staged.ts'],
+      message: 'exact product commit',
+    },
+  });
+
+  expect(result.ok).toBe(true);
+  const commit = (result.result as { commit: { committedHead: string; paths: string[]; patchPaths: string[] } }).commit;
+  expect(commit.committedHead).toBeTruthy();
+  expect(commit.paths).toEqual(['new.ts', 'selected-staged.ts', 'source.ts']);
+  expect(commit.patchPaths).toEqual(['new.ts', 'selected-staged.ts', 'source.ts']);
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: fx.repoRoot, encoding: 'utf8' });
+  expect(head.stdout.trim()).toBe(commit.committedHead);
+  const committedPaths = spawnSync('git', ['show', '--pretty=format:', '--name-only', 'HEAD'], {
+    cwd: fx.repoRoot,
+    encoding: 'utf8',
+  });
+  expect(new Set(committedPaths.stdout.trim().split(/\r?\n/))).toEqual(
+    new Set(['new.ts', 'selected-staged.ts', 'source.ts']),
+  );
+  const staged = spawnSync('git', ['diff', '--cached', '--name-only'], { cwd: fx.repoRoot, encoding: 'utf8' });
+  expect(staged.stdout.trim()).toBe('unrelated.ts');
+  const unrelatedHead = spawnSync('git', ['show', 'HEAD:unrelated.ts'], { cwd: fx.repoRoot, encoding: 'utf8' });
+  expect(unrelatedHead.status).not.toBe(0);
+});
+
 test('Fast Executor routes multi-mutation batches through the shared sessionless planner (#716)', async () => {
   const fx = fixture();
   const ctx = { controllerHome: fx.controllerHome, repository: fx.repository };
