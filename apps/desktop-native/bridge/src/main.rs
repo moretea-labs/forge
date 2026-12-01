@@ -344,11 +344,50 @@ async fn perform_recovery_action(action: String) -> Result<Value, String> {
     call_recovery_tool(tool, arguments).await
 }
 
-fn project_rows(result: &Value) -> Result<&[Value], String> {
-    result.get("repositories")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or_else(|| "FORGE_DESKTOP_PROJECT_LIST_INVALID".to_string())
+fn project_rows(result: &Value) -> Result<Vec<Value>, String> {
+    if let Some(repositories) = result.get("repositories").and_then(Value::as_array) {
+        return Ok(repositories.clone());
+    }
+
+    let sources = result.get("sources").and_then(Value::as_array)
+        .ok_or_else(|| "FORGE_DESKTOP_PROJECT_LIST_INVALID".to_string())?;
+    let mut repositories = Vec::new();
+
+    for source in sources {
+        let installations = source.get("installations").and_then(Value::as_array)
+            .ok_or_else(|| "FORGE_DESKTOP_PROJECT_LIST_INVALID".to_string())?;
+        let source_display_name = source.get("displayName").and_then(Value::as_str)
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty());
+
+        for installation in installations {
+            let repo_id = installation.get("repoId").and_then(Value::as_str)
+                .map(|id| id.trim())
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| "FORGE_DESKTOP_PROJECT_LIST_INVALID".to_string())?;
+            let display_name = installation.get("displayName").and_then(Value::as_str)
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+                .or(source_display_name)
+                .unwrap_or(repo_id);
+            let canonical_root = installation.get("canonicalRoot").and_then(Value::as_str)
+                .or_else(|| installation.get("localRoot").and_then(Value::as_str));
+
+            repositories.push(json!({
+                "repoId": repo_id,
+                "displayName": display_name,
+                "canonicalRoot": canonical_root,
+                "localRoot": canonical_root,
+                "checkoutId": installation.get("checkoutId").and_then(Value::as_str),
+                "remoteUrl": installation.get("remoteUrl").and_then(Value::as_str)
+                    .or_else(|| source.get("remoteUrl").and_then(Value::as_str)),
+                "defaultBranch": installation.get("defaultBranch").and_then(Value::as_str)
+                    .or_else(|| source.get("defaultBranch").and_then(Value::as_str))
+            }));
+        }
+    }
+
+    Ok(repositories)
 }
 
 #[tauri::command]
@@ -4729,13 +4768,70 @@ mod tests {
     }
 
     #[test]
-    fn project_rows_rejects_missing_or_malformed_arrays_but_accepts_valid_empty() {
+    fn project_rows_accepts_legacy_repository_arrays_and_rejects_invalid_shapes() {
         let missing = json!({});
         assert_eq!(project_rows(&missing).unwrap_err(), "FORGE_DESKTOP_PROJECT_LIST_INVALID");
         let malformed = json!({ "repositories": "not-an-array" });
         assert_eq!(project_rows(&malformed).unwrap_err(), "FORGE_DESKTOP_PROJECT_LIST_INVALID");
         let empty = json!({ "repositories": [] });
         assert!(project_rows(&empty).unwrap().is_empty());
+    }
+
+    #[test]
+    fn project_rows_flattens_source_installations_from_current_registry_contract() {
+        let source_first = json!({
+            "sourceCount": 2,
+            "repositoryCount": 3,
+            "repositoriesOmitted": true,
+            "sources": [
+                {
+                    "displayName": "Forge",
+                    "installations": [{
+                        "repoId": "repo_forge",
+                        "checkoutId": "checkout_forge",
+                        "canonicalRoot": "/workspace/forge"
+                    }]
+                },
+                {
+                    "displayName": "Forge Design",
+                    "installations": [
+                        {
+                            "repoId": "repo_design_a",
+                            "checkoutId": "checkout_design_a",
+                            "canonicalRoot": "/workspace/design-a"
+                        },
+                        {
+                            "repoId": "repo_design_b",
+                            "checkoutId": "checkout_design_b",
+                            "canonicalRoot": "/workspace/design-b"
+                        }
+                    ]
+                }
+            ]
+        });
+
+        let rows = project_rows(&source_first).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["repoId"], "repo_forge");
+        assert_eq!(rows[0]["displayName"], "Forge");
+        assert_eq!(rows[0]["canonicalRoot"], "/workspace/forge");
+        assert_eq!(rows[0]["localRoot"], "/workspace/forge");
+        assert_eq!(rows[0]["checkoutId"], "checkout_forge");
+        assert_eq!(rows[1]["displayName"], "Forge Design");
+        assert_eq!(rows[2]["repoId"], "repo_design_b");
+        assert_eq!(rows[2]["localRoot"], "/workspace/design-b");
+    }
+
+    #[test]
+    fn project_rows_uses_repo_id_when_source_display_name_is_missing() {
+        let source_first = json!({
+            "sources": [{
+                "installations": [{"repoId": "repo_without_source_name"}]
+            }]
+        });
+        let rows = project_rows(&source_first).unwrap();
+        assert_eq!(rows[0]["displayName"], "repo_without_source_name");
+        assert!(rows[0]["localRoot"].is_null());
     }
 
     #[test]
