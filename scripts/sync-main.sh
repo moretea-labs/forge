@@ -23,8 +23,9 @@ Usage:
   scripts/sync-main.sh --commit --message "fix: ..." --path <owned-path> [--path <owned-path> ...]
   scripts/sync-main.sh --dry-run
 
-Default mode fetches origin/main, fast-forwards local main when possible,
-pushes already-committed main changes with a normal fast-forward, and verifies
+Default mode fetches origin/main, fast-forwards when possible, and merges
+divergent local/remote main histories in place when Git can preserve existing
+dirty paths. It pushes validated commits with a normal fast-forward and verifies
 that local main equals origin/main. It never stages or commits dirty paths.
 
 Commit mode runs the configured check (default: bun run check:main), stages
@@ -566,38 +567,32 @@ fetch_remote_main() {
 }
 
 reconcile_divergence() {
-  local counts ahead behind merge_count dirty_status rebase_output
+  local counts ahead behind merge_output original_head
   counts="$(git rev-list --left-right --count "$BRANCH...$REMOTE/$BRANCH")"
   read -r ahead behind <<<"$counts"
 
-  # Rebase only when histories diverge, or an older sync left an unpublished
-  # merge commit behind. Never create a new merge commit.
-  if [[ "$ahead" -gt 0 && "$behind" -eq 0 ]]; then
-    merge_count="$(git rev-list --count --merges "$REMOTE/$BRANCH..$BRANCH")"
-    [[ "$merge_count" -gt 0 ]] || return 0
-  elif [[ "$ahead" -gt 0 && "$behind" -gt 0 ]]; then
-    :
-  else
-    return 0
-  fi
-
-  dirty_status="$(git status --porcelain=v1 --untracked-files=all)"
-  [[ -z "$dirty_status" ]] ||
-    fail "local main and origin/main require linear reconciliation (ahead=$ahead behind=$behind), but the checkout is dirty; preserve Writer changes and retry after the Writer finishes: $(git status --short)"
+  # Keep both histories intact. Git itself decides whether the current index
+  # and working tree can safely accommodate the remote changes: disjoint
+  # unstaged/untracked work survives, while staged or overlapping work fails
+  # closed without being staged, discarded, or rewritten by this script.
+  [[ "$ahead" -gt 0 && "$behind" -gt 0 ]] || return 0
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[sync-main] would linearize $ahead local and $behind remote commit(s) with rebase; no merge commit will be created" >&2
+    echo "[sync-main] would merge $ahead local and $behind remote commit(s) in place with a non-rewriting merge commit" >&2
     return 0
   fi
 
-  echo "[sync-main] linearizing $ahead local and $behind remote commit(s) onto $REMOTE/$BRANCH" >&2
-  if ! rebase_output="$(git -c rebase.autoStash=false rebase --no-rebase-merges "$REMOTE/$BRANCH" 2>&1)"; then
-    git rebase --abort >/dev/null 2>&1 || true
-    fail "linear rebase conflicted; rebase was aborted and the original checkout was preserved: $rebase_output"
-  fi
-
-  if [[ -n "$(git rev-list --merges "$REMOTE/$BRANCH..$BRANCH")" ]]; then
-    fail "linear reconciliation left unpublished merge commits; refusing publication"
+  original_head="$(git rev-parse HEAD)"
+  echo "[sync-main] merging $ahead local and $behind remote commit(s) in place without rewriting either history" >&2
+  if ! merge_output="$(git merge --no-ff --no-edit "$REMOTE/$BRANCH" 2>&1)"; then
+    if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+      if ! git merge --abort >/dev/null 2>&1; then
+        fail "main reconciliation merge failed and Git could not abort it; inspect the current merge state before retrying: $merge_output"
+      fi
+    fi
+    [[ "$(git rev-parse HEAD)" == "$original_head" ]] ||
+      fail "main reconciliation failed and HEAD changed unexpectedly; inspect the current repository state before retrying"
+    fail "main reconciliation merge failed without rewriting history; resolve only the overlapping paths or staged-index blocker and retry: $merge_output"
   fi
 }
 
@@ -676,7 +671,7 @@ if [[ "$COMMIT" -eq 0 && "$ahead" -eq 0 ]]; then
 fi
 
 # Validate the complete candidate against the remote branch, not only HEAD.
-# If the remote moves during validation, reconcile and validate the new linear
+# If the remote moves during validation, reconcile and validate the new merged
 # candidate again. The bounded loop prevents remote churn from running forever.
 CHECK_BASE_REF="${TEST_BASE_REF:-$REMOTE/$BRANCH}"
 MAX_REVALIDATIONS=3
@@ -762,10 +757,8 @@ done
 
 if [[ "$ahead" -gt 0 ]]; then
   [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed since validation; refusing to push unvalidated successor commits"
-  [[ -z "$(git rev-list --merges "$REMOTE/$BRANCH..$VALIDATED_HEAD")" ]] ||
-    fail "validated candidate contains unpublished merge commits; refusing to bypass the linear-history rule"
   [[ "$MAIN_GATE_VALIDATED_SHA" == "$VALIDATED_HEAD" ]] || fail "candidate $VALIDATED_HEAD has no successful GitHub Actions Main gate check from the required app"
-  echo "[sync-main] pushing $ahead linear commit(s) to $REMOTE/$BRANCH (fast-forward only)"
+  echo "[sync-main] pushing $ahead commit(s) to $REMOTE/$BRANCH (fast-forward only)"
   # Push the exact validated commit object, not a moving local branch ref.
   # Another Writer can advance main after the last HEAD check but before
   # Git resolves push refs; that successor was never included in this Gate.

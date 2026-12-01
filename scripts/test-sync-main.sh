@@ -619,9 +619,8 @@ grep -Fq 'http.proxy=http://127.0.0.1:17890' "$TMP/dry-run-ls-remote-marker" ||
 grep -Fq 'http.version=HTTP/1.1' "$TMP/dry-run-ls-remote-marker" ||
   fail "dry-run remote-SHA read did not use the bounded HTTP/1.1 probe contract"
 
-# Legacy sync Merge Commits are flattened by rebase. Dirty Writer changes
-# block reconciliation without stash/reset; after the Writer finishes, the
-# same candidate is rebased linearly and both sides' content is preserved.
+# Existing merge commits are preserved as-is and pushed with a normal
+# fast-forward. Unrelated dirty Writer changes stay outside that commit.
 git restore -- unrelated.txt owned.txt
 rm -f scratch.txt
 printf 'writer-owned dirty\n' >writer-unrelated.txt
@@ -637,17 +636,53 @@ cd "$WORK"
 git fetch origin refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1
 git merge --no-edit --no-ff origin/main >/dev/null
 LOCAL_MERGED_HEAD="$(git rev-parse HEAD)"
-REMOTE_BEFORE_REBASE="$(git --git-dir="$BARE" rev-parse main)"
-expect_failure 'dirty divergent Writer' 'checkout is dirty' bash scripts/sync-main.sh --check-command true
-[[ "$(git rev-parse HEAD)" == "$LOCAL_MERGED_HEAD" ]] || fail "dirty divergence rewrote local main"
-[[ "$(git rev-parse origin/main)" == "$REMOTE_BEFORE_REBASE" ]] || fail "dirty divergence changed the remote tracking ref"
-[[ "$(cat writer-unrelated.txt)" == 'writer-owned dirty' ]] || fail "dirty Writer changes were lost during rejected reconciliation"
-rm -f writer-unrelated.txt
+REMOTE_BEFORE_MERGE="$(git --git-dir="$BARE" rev-parse main)"
 bash scripts/sync-main.sh --check-command true >/dev/null
-[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || fail "divergent histories did not converge"
-[[ -z "$(git rev-list --merges origin/main..main)" ]] || fail "linear reconciliation left a merge commit"
-[[ "$(git show main:local-only.txt)" == 'local commit' ]] || fail "local divergent commit was lost"
-[[ "$(git show main:remote-only.txt)" == 'remote divergent' ]] || fail "remote divergent commit was lost"
+[[ "$(git rev-parse HEAD)" == "$LOCAL_MERGED_HEAD" ]] || fail "existing merge commit was rewritten"
+[[ "$(git --git-dir="$BARE" rev-parse main)" == "$LOCAL_MERGED_HEAD" ]] || fail "existing merge commit was not published as a normal fast-forward"
+git merge-base --is-ancestor "$REMOTE_BEFORE_MERGE" HEAD || fail "remote history was not preserved as a merge parent"
+[[ "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" -eq 3 ]] || fail "existing merge commit was flattened or lost"
+[[ "$(git --git-dir="$BARE" show main:local-only.txt)" == 'local commit' ]] || fail "local divergent commit was lost"
+[[ "$(git --git-dir="$BARE" show main:remote-only.txt)" == 'remote divergent' ]] || fail "remote divergent commit was lost"
+[[ "$(cat writer-unrelated.txt)" == 'writer-owned dirty' ]] || fail "unrelated dirty Writer changes were lost"
+git ls-files --error-unmatch writer-unrelated.txt >/dev/null 2>&1 && fail "unrelated dirty Writer file was included in the merge commit"
+rm -f writer-unrelated.txt
+
+# Divergent local/remote histories merge in place without rewriting either
+# side. Non-overlapping dirty and untracked work remains outside the merge.
+printf 'local divergence\n' >sync-local-divergence.ts
+git add sync-local-divergence.ts
+git commit -m 'test: local divergent main commit' >/dev/null
+LOCAL_DIVERGENCE_SHA="$(git rev-parse HEAD)"
+cd "$OTHER"
+git fetch origin refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1
+git merge --ff-only origin/main >/dev/null
+printf 'remote divergence\n' >sync-remote-divergence.ts
+git add sync-remote-divergence.ts
+git commit -m 'test: remote divergent main commit' >/dev/null
+REMOTE_DIVERGENCE_SHA="$(git rev-parse HEAD)"
+git push origin main >/dev/null 2>&1
+cd "$WORK"
+printf 'preserve this unstaged Writer change\n' >unrelated.txt
+printf 'preserve this untracked Writer file\n' >sync-preserved-untracked.txt
+git fetch origin refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1
+HEAD_BEFORE_DRY_RUN="$(git rev-parse HEAD)"
+bash scripts/sync-main.sh --dry-run >"$TMP/divergence-dry-run.out" 2>&1
+grep -Fq 'would merge 1 local and 1 remote commit(s) in place' "$TMP/divergence-dry-run.out" ||
+  fail "divergent dry-run did not describe the non-rewriting merge"
+[[ "$(git rev-parse HEAD)" == "$HEAD_BEFORE_DRY_RUN" ]] || fail "divergent dry-run changed local main"
+[[ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ]] || fail "divergent dry-run left a merge in progress"
+bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed && test "$TEST_BASE_REF" = origin/main && git merge-base --is-ancestor origin/main HEAD && test -f sync-local-divergence.ts && test -f sync-remote-divergence.ts' >/dev/null
+[[ "$(git rev-parse HEAD)" == "$(git --git-dir="$BARE" rev-parse main)" ]] || fail "non-rewriting divergent merge did not publish as a normal fast-forward"
+git merge-base --is-ancestor "$LOCAL_DIVERGENCE_SHA" HEAD || fail "local divergent history was rewritten or lost"
+git merge-base --is-ancestor "$REMOTE_DIVERGENCE_SHA" HEAD || fail "remote divergent history was rewritten or lost"
+[[ "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" -eq 3 ]] || fail "divergent reconciliation did not preserve both parents"
+[[ "$(git --git-dir="$BARE" show main:sync-local-divergence.ts)" == 'local divergence' ]] || fail "local divergent source was not published"
+[[ "$(git --git-dir="$BARE" show main:sync-remote-divergence.ts)" == 'remote divergence' ]] || fail "remote divergent source was not published"
+[[ "$(cat unrelated.txt)" == 'preserve this unstaged Writer change' ]] || fail "non-overlapping unstaged Writer change was lost"
+git diff --quiet -- unrelated.txt && fail "non-overlapping unstaged Writer change was staged or discarded"
+[[ "$(cat sync-preserved-untracked.txt)" == 'preserve this untracked Writer file' ]] || fail "untracked Writer file was lost"
+git ls-files --error-unmatch sync-preserved-untracked.txt >/dev/null 2>&1 && fail "untracked Writer file was unexpectedly staged"
 
 # Conflicting histories remain untouched and are reported for manual resolution.
 printf 'local conflict\n' >conflict.txt
@@ -663,9 +698,15 @@ git commit -m 'test: remote conflicting commit' >/dev/null
 git push origin main >/dev/null 2>&1
 REMOTE_BEFORE="$(git --git-dir="$BARE" rev-parse main)"
 cd "$WORK"
-expect_failure 'conflicting divergence' 'rebase conflicted' bash scripts/sync-main.sh
+printf '%s\n' 'preserve during merge conflict' >conflict-preserved.txt
+expect_failure 'conflicting divergence' 'main reconciliation merge failed' bash scripts/sync-main.sh
 [[ "$(git rev-parse HEAD)" == "$LOCAL_BEFORE" ]] || fail "conflicting divergence rewrote local main"
 [[ "$(git rev-parse origin/main)" == "$REMOTE_BEFORE" ]] || fail "conflicting divergence changed the remote tracking ref"
+[[ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ]] || fail "conflicting divergence left an active merge state"
+[[ "$(cat conflict-preserved.txt)" == 'preserve during merge conflict' ]] || fail "merge abort lost unrelated dirty work"
+git ls-files --error-unmatch conflict-preserved.txt >/dev/null 2>&1 && fail "merge abort staged unrelated untracked work"
+[[ "$(cat unrelated.txt)" == 'preserve this unstaged Writer change' ]] || fail "merge abort lost unrelated tracked dirty work"
+git diff --quiet -- unrelated.txt && fail "merge abort staged or discarded unrelated tracked dirty work"
 
 # Non-main source branches and actual selected-path index overlap are rejected.
 # Unrelated staged entries are intentionally supported and covered above.
