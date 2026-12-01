@@ -3,14 +3,17 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 
-// Local direct adapter: it imports the protocol-neutral canonical dispatchers.
-// Neither MCP HTTP nor the MCP adapter is involved in the built-in local Agent
-// Harness path; every transport shares the same tool authority below it.
+// Local Agent adapter: repository/process/cognition tools use their canonical
+// in-process dispatchers. Forge semantic reads reuse the canonical Runtime adapter
+// in-process as well. No MCP HTTP/network hop is involved in this path.
 const tools = Object.freeze({
   read_file: { name: 'read_repository_file', effect: false },
   search_code: { name: 'execute_command', effect: false },
   git_status: { name: 'repository_git_status', effect: false },
   git_diff: { name: 'repository_git_diff', effect: false },
+  forge_project: { name: 'rh_project', effect: false },
+  forge_context: { name: 'rh_context', effect: false },
+  forge_status: { name: 'rh_status', effect: false },
   process_status: { name: 'process_get', effect: false },
   process_cancel: { name: 'process_cancel', effect: true },
   patch_plan: { name: 'repository_safe_patch_plan', effect: false },
@@ -51,6 +54,9 @@ async function execute(raw) {
     search_code: ['query','path'],
     git_status: ['refresh'],
     git_diff: ['paths','staged','max_bytes'],
+    forge_project: ['operation','project_id','requirement_id','plan_id','workspace_id','limit','offset','search_query','detail_level'],
+    forge_context: ['operation','query','capability_id','requested_check_ids','detail_level'],
+    forge_status: ['detail_level'],
     process_status: ['process_id','wait_ms'],
     process_cancel: ['process_id'],
     patch_plan: ['operations','chunk_size'],
@@ -63,6 +69,69 @@ async function execute(raw) {
   };
   if (Object.keys(args).some((key) => !keys[input.tool]?.includes(key))) {
     throw Error('LOCAL_FORGE_TOOL_ARGUMENTS_FORBIDDEN');
+  }
+
+  if (input.tool === 'forge_project') {
+    const operations = new Set([
+      'project_list', 'project_get',
+      'requirement_list', 'requirement_manifest', 'requirement_get',
+      'autopilot_status',
+      'plan_get', 'plan_list',
+    ]);
+    if (typeof args.operation !== 'string' || !operations.has(args.operation)) {
+      throw Error('LOCAL_FORGE_PROJECT_OPERATION_INVALID');
+    }
+    for (const key of ['project_id','requirement_id','plan_id','workspace_id']) {
+      if (args[key] !== undefined
+          && (typeof args[key] !== 'string' || !args[key].trim() || args[key].length > 512)) {
+        throw Error('LOCAL_FORGE_PROJECT_ARGUMENT_INVALID');
+      }
+    }
+    if (args.limit !== undefined
+        && (!Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > 100)) {
+      throw Error('LOCAL_FORGE_PROJECT_ARGUMENT_INVALID');
+    }
+    if (args.offset !== undefined
+        && (!Number.isSafeInteger(args.offset) || args.offset < 0 || args.offset > 100000)) {
+      throw Error('LOCAL_FORGE_PROJECT_ARGUMENT_INVALID');
+    }
+    if (args.search_query !== undefined
+        && (typeof args.search_query !== 'string' || args.search_query.length > 256)) {
+      throw Error('LOCAL_FORGE_PROJECT_ARGUMENT_INVALID');
+    }
+    if (args.detail_level !== undefined && !['summary','detail'].includes(args.detail_level)) {
+      throw Error('LOCAL_FORGE_PROJECT_ARGUMENT_INVALID');
+    }
+  }
+
+  if (input.tool === 'forge_context') {
+    if (args.operation !== undefined && !['list','get'].includes(args.operation)) {
+      throw Error('LOCAL_FORGE_CONTEXT_OPERATION_INVALID');
+    }
+    if (args.query !== undefined
+        && (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 256)) {
+      throw Error('LOCAL_FORGE_CONTEXT_ARGUMENT_INVALID');
+    }
+    if (args.capability_id !== undefined
+        && (typeof args.capability_id !== 'string' || !args.capability_id.trim()
+          || args.capability_id.length > 512)) {
+      throw Error('LOCAL_FORGE_CONTEXT_ARGUMENT_INVALID');
+    }
+    if (args.requested_check_ids !== undefined
+        && (!Array.isArray(args.requested_check_ids) || args.requested_check_ids.length > 16
+          || args.requested_check_ids.some((value) =>
+            typeof value !== 'string' || !value.trim() || value.length > 160))) {
+      throw Error('LOCAL_FORGE_CONTEXT_ARGUMENT_INVALID');
+    }
+    if (args.detail_level !== undefined && !['summary','detail'].includes(args.detail_level)) {
+      throw Error('LOCAL_FORGE_CONTEXT_ARGUMENT_INVALID');
+    }
+  }
+
+  if (input.tool === 'forge_status') {
+    if (args.detail_level !== undefined && !['summary','detail'].includes(args.detail_level)) {
+      throw Error('LOCAL_FORGE_STATUS_ARGUMENT_INVALID');
+    }
   }
 
   if (input.tool === 'git_commit') {
@@ -158,6 +227,34 @@ async function execute(raw) {
       stdoutTail: String(handle.stdoutTail ?? '').slice(-2000),
       stderrTail: String(handle.stderrTail ?? '').slice(-2000),
     }};
+  }
+
+  if (input.tool === 'forge_project' || input.tool === 'forge_context' || input.tool === 'forge_status') {
+    const contextEntry = join(sourceRoot, 'adapters/mcp/multi-repository.ts');
+    const { createMcpToolContext } = await import(pathToFileURL(contextEntry).href);
+    const runtimeEntry = join(sourceRoot, 'adapters/mcp/runtime-gateway/runtime-tools.ts');
+    const { callRuntimeTool, currentCallableTools } =
+      await import(pathToFileURL(runtimeEntry).href);
+    const context = createMcpToolContext({
+      controllerHome,
+      profile: 'controller',
+      principalId: 'forge-desktop-local-harness',
+      sessionId: 'desktop-agent:' + conversationId,
+      runtimeSourceRoot: sourceRoot,
+    });
+    context.publishedToolNames = [...currentCallableTools];
+    const scopedArgs = input.tool === 'forge_status'
+      ? { ...args, repo_id: repoId }
+      : { ...args, repo_id: repoId, ...(checkoutId ? { checkout_id: checkoutId } : {}) };
+    const toolResult = await callRuntimeTool(context, tool.name, scopedArgs);
+    if (!toolResult) throw Error('LOCAL_FORGE_RUNTIME_TOOL_NOT_SUPPORTED');
+    const value = toolResult.structuredContent ?? {
+      content: toolResult.content?.filter((part) => part.type === 'text').map((part) => part.text).join('\n') ?? '',
+    };
+    if (toolResult.isError && input.tool !== 'forge_status') {
+      throw Error(value.summary ?? value.error?.message ?? 'LOCAL_FORGE_RUNTIME_TOOL_FAILED');
+    }
+    return { ok: true, result: value };
   }
 
   if (input.tool === 'recall_knowledge') {
