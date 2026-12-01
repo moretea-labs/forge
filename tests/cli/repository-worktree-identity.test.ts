@@ -13,6 +13,7 @@ import {
 } from '../../src/runtime/repositories/registry';
 import { ensureForgeInstanceIdentity } from '../../packages/kernel/identity/infrastructure/identity-store';
 import {
+  effectiveRepositorySourcePolicy,
   repositorySourceGroups,
   resolveRepositorySourcePinnedTarget,
   writeRepositorySourcePolicy,
@@ -536,6 +537,187 @@ test('adaptive source policy stays canonical unless isolation is explicitly requ
     const checkout = record.checkouts.find((candidate) => candidate.checkoutId === isolatedCheckoutId);
     expect(checkout?.worktree).toBe(true);
     expect(checkout ? existsSync(join(checkout.canonicalRoot, 'adaptive-isolated.txt')) : false).toBe(true);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('one-time isolation grant escalates a single call on an unpersisted-default source without persisting a policy', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'forge-source-policy-one-time-unpersisted-'));
+  const controllerHome = join(sandbox, 'controller');
+  const primary = join(sandbox, 'primary');
+  try {
+    mkdirSync(controllerHome, { recursive: true });
+    mkdirSync(primary);
+    git(primary, 'init', '-q', '-b', 'main');
+    git(primary, 'config', 'user.email', 'forge@example.invalid');
+    git(primary, 'config', 'user.name', 'Forge Test');
+    git(primary, 'remote', 'add', 'origin', 'https://github.com/moretea-labs/source-policy-one-time-unpersisted-fixture.git');
+    writeFileSync(join(primary, 'README.md'), 'fixture\n');
+    git(primary, 'add', 'README.md');
+    git(primary, 'commit', '-qm', 'initial');
+
+    ensureForgeInstanceIdentity({ controllerHome });
+    const repository = registerRepository({ path: primary, controllerHome });
+
+    // No persisted SourcePolicy at all: isolate=true alone is rejected.
+    const rejected = await callRepositoryTool(
+      controllerHome,
+      'execute_command',
+      {
+        repo_id: repository.repoId,
+        command: ['touch', 'one-time-rejected.txt'],
+        mutation_paths: ['one-time-rejected.txt'],
+        request_id: 'issue-one-time-unpersisted-rejected',
+        isolate: true,
+        interactive_wait_ms: 5000,
+      },
+      { sessionId: 'issue-one-time-unpersisted-rejected' },
+    );
+    expect(String((rejected?.structuredContent as any)?.error?.message ?? '')).toContain(
+      'SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY',
+    );
+    expect(existsSync(join(primary, 'one-time-rejected.txt'))).toBe(false);
+
+    // Same unpersisted default, but with the one-time grant: this call escalates...
+    const granted = await callRepositoryTool(
+      controllerHome,
+      'execute_command',
+      {
+        repo_id: repository.repoId,
+        command: ['touch', 'one-time-unpersisted.txt'],
+        mutation_paths: ['one-time-unpersisted.txt'],
+        request_id: 'issue-one-time-unpersisted-granted',
+        isolate: true,
+        confirm_one_time_isolation: true,
+        interactive_wait_ms: 5000,
+      },
+      { sessionId: 'issue-one-time-unpersisted-granted' },
+    );
+    const grantedCheckoutId = String(granted?.structuredContent?.checkoutId ?? '');
+    expect(grantedCheckoutId).not.toBe('');
+    expect(grantedCheckoutId).not.toBe(repository.activeCheckoutId);
+    const afterGrant = getRepository(repository.repoId, controllerHome);
+    const grantedCheckout = afterGrant.checkouts.find((candidate) => candidate.checkoutId === grantedCheckoutId);
+    expect(grantedCheckout?.worktree).toBe(true);
+    expect(grantedCheckout ? existsSync(join(grantedCheckout.canonicalRoot, 'one-time-unpersisted.txt')) : false).toBe(
+      true,
+    );
+    // ...but it never persisted a SourcePolicy: the source is still unpersisted/default afterwards.
+    expect(effectiveRepositorySourcePolicy(controllerHome, repository).persisted).toBe(false);
+
+    // And a follow-up call without the flag is rejected again, exactly as before the grant.
+    const rejectedAgain = await callRepositoryTool(
+      controllerHome,
+      'execute_command',
+      {
+        repo_id: repository.repoId,
+        command: ['touch', 'one-time-rejected-again.txt'],
+        mutation_paths: ['one-time-rejected-again.txt'],
+        request_id: 'issue-one-time-unpersisted-rejected-again',
+        isolate: true,
+        interactive_wait_ms: 5000,
+      },
+      { sessionId: 'issue-one-time-unpersisted-rejected-again' },
+    );
+    expect(String((rejectedAgain?.structuredContent as any)?.error?.message ?? '')).toContain(
+      'SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY',
+    );
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('one-time isolation grant escalates a single call on a persisted current policy without rewriting it', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'forge-source-policy-one-time-current-'));
+  const controllerHome = join(sandbox, 'controller');
+  const primary = join(sandbox, 'primary');
+  try {
+    mkdirSync(controllerHome, { recursive: true });
+    mkdirSync(primary);
+    git(primary, 'init', '-q', '-b', 'main');
+    git(primary, 'config', 'user.email', 'forge@example.invalid');
+    git(primary, 'config', 'user.name', 'Forge Test');
+    git(primary, 'remote', 'add', 'origin', 'https://github.com/moretea-labs/source-policy-one-time-current-fixture.git');
+    writeFileSync(join(primary, 'README.md'), 'fixture\n');
+    git(primary, 'add', 'README.md');
+    git(primary, 'commit', '-qm', 'initial');
+
+    ensureForgeInstanceIdentity({ controllerHome });
+    const repository = registerRepository({ path: primary, controllerHome });
+    writeRepositorySourcePolicy({
+      controllerHome,
+      repository,
+      checkoutId: repository.activeCheckoutId,
+      mode: 'current',
+      developmentBranch: 'main',
+    });
+
+    // Persisted 'current' policy: isolate=true alone is rejected.
+    const rejected = await callRepositoryTool(
+      controllerHome,
+      'execute_command',
+      {
+        repo_id: repository.repoId,
+        command: ['touch', 'one-time-current-rejected.txt'],
+        mutation_paths: ['one-time-current-rejected.txt'],
+        request_id: 'issue-one-time-current-rejected',
+        isolate: true,
+        interactive_wait_ms: 5000,
+      },
+      { sessionId: 'issue-one-time-current-rejected' },
+    );
+    expect(String((rejected?.structuredContent as any)?.error?.message ?? '')).toContain(
+      'SOURCE_POLICY_ISOLATION_REQUIRES_EXPLICIT_MODE',
+    );
+    expect(existsSync(join(primary, 'one-time-current-rejected.txt'))).toBe(false);
+
+    // Same persisted 'current' policy, but with the one-time grant: this call escalates...
+    const granted = await callRepositoryTool(
+      controllerHome,
+      'execute_command',
+      {
+        repo_id: repository.repoId,
+        command: ['touch', 'one-time-current.txt'],
+        mutation_paths: ['one-time-current.txt'],
+        request_id: 'issue-one-time-current-granted',
+        isolate: true,
+        confirm_one_time_isolation: true,
+        interactive_wait_ms: 5000,
+      },
+      { sessionId: 'issue-one-time-current-granted' },
+    );
+    const grantedCheckoutId = String(granted?.structuredContent?.checkoutId ?? '');
+    expect(grantedCheckoutId).not.toBe('');
+    expect(grantedCheckoutId).not.toBe(repository.activeCheckoutId);
+    const afterGrant = getRepository(repository.repoId, controllerHome);
+    const grantedCheckout = afterGrant.checkouts.find((candidate) => candidate.checkoutId === grantedCheckoutId);
+    expect(grantedCheckout?.worktree).toBe(true);
+    expect(grantedCheckout ? existsSync(join(grantedCheckout.canonicalRoot, 'one-time-current.txt')) : false).toBe(
+      true,
+    );
+    // The persisted policy is still exactly 'current' -- the one-time grant never rewrote it.
+    const policyAfterGrant = effectiveRepositorySourcePolicy(controllerHome, repository);
+    expect(policyAfterGrant.persisted).toBe(true);
+    expect(policyAfterGrant.mode).toBe('current');
+
+    // And a follow-up call without the flag is rejected again, exactly as before the grant.
+    const rejectedAgain = await callRepositoryTool(
+      controllerHome,
+      'execute_command',
+      {
+        repo_id: repository.repoId,
+        command: ['touch', 'one-time-current-rejected-again.txt'],
+        mutation_paths: ['one-time-current-rejected-again.txt'],
+        request_id: 'issue-one-time-current-rejected-again',
+        isolate: true,
+        interactive_wait_ms: 5000,
+      },
+      { sessionId: 'issue-one-time-current-rejected-again' },
+    );
+    expect(String((rejectedAgain?.structuredContent as any)?.error?.message ?? '')).toContain(
+      'SOURCE_POLICY_ISOLATION_REQUIRES_EXPLICIT_MODE',
+    );
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }

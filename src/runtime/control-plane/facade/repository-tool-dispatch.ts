@@ -196,21 +196,35 @@ function resolveRepositoryCommandTarget(
       'readonly' ||
       mutationPaths.length > 0);
   const isolationRequested = args.isolate === true;
+  // A one-time isolation grant lets a caller escalate for exactly this call,
+  // on a 'current' (or unpersisted-default) source, without writing to the
+  // persisted SourcePolicy. It reuses the same ensureManagedWorkspace path as
+  // 'adaptive'/'isolated' below -- that path was already non-persistent by
+  // construction (it never calls writeRepositorySourcePolicy) -- so the only
+  // thing this adds is an explicit, named escape hatch instead of forcing
+  // every one-off escalation through a permanent policy rewrite. The next
+  // call without this flag is rejected again, exactly like before.
+  const oneTimeIsolationConfirmed = args.confirm_one_time_isolation === true;
 
   if (writeIntent && sourcePolicy.persisted) {
     if (sourcePolicy.mode === 'canonical' && isolationRequested) {
       throw new Error('SOURCE_POLICY_ISOLATION_FORBIDDEN:' + repository.sourceId);
     }
-    if (sourcePolicy.mode === 'current' && isolationRequested) {
+    if (sourcePolicy.mode === 'current' && isolationRequested && !oneTimeIsolationConfirmed) {
       throw new Error(
         'SOURCE_POLICY_ISOLATION_REQUIRES_EXPLICIT_MODE:' +
           repository.sourceId +
-          ': current-checkout policy forbids isolate=true; ask the user, then call repository_manage ' +
-          'with checkout_policy="adaptive" or "isolated" (plus a target checkout) to allow it for this source',
+          ': current-checkout policy forbids isolate=true; ask the user, then either (a) retry this call with ' +
+          'confirm_one_time_isolation=true for a one-time escalation that does not change the persisted policy, or ' +
+          '(b) call repository_manage with checkout_policy="adaptive" or "isolated" (plus a target checkout) to ' +
+          'allow it for this source going forward',
       );
     }
     const selectedIsManaged = isRepositoryManagedIsolation(controllerHome, repository);
-    const shouldIsolate = sourcePolicy.mode === 'isolated' || (sourcePolicy.mode === 'adaptive' && isolationRequested);
+    const shouldIsolate =
+      sourcePolicy.mode === 'isolated' ||
+      (sourcePolicy.mode === 'adaptive' && isolationRequested) ||
+      (sourcePolicy.mode === 'current' && isolationRequested && oneTimeIsolationConfirmed);
     if (shouldIsolate && !selectedIsManaged) {
       if (args.dry_run === true) {
         throw new Error(
@@ -234,13 +248,39 @@ function resolveRepositoryCommandTarget(
       repository = selectRepositoryCheckout(getRepository(canonical.repoId, controllerHome), managed.checkoutId);
     }
   } else if (writeIntent && isolationRequested) {
-    throw new Error(
-      'SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY:' +
-        (repository.sourceId ?? '') +
-        ': this source has no persisted checkout policy and defaults to current-checkout-only; ask the user, ' +
-        'then call repository_manage with checkout_policy="adaptive" or "isolated" (plus a target checkout) ' +
-        'to allow isolate=true',
-    );
+    if (!oneTimeIsolationConfirmed) {
+      throw new Error(
+        'SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY:' +
+          (repository.sourceId ?? '') +
+          ': this source has no persisted checkout policy and defaults to current-checkout-only; ask the user, ' +
+          'then either (a) retry this call with confirm_one_time_isolation=true for a one-time escalation that ' +
+          'does not change the persisted policy, or (b) call repository_manage with checkout_policy="adaptive" ' +
+          'or "isolated" (plus a target checkout) to allow isolate=true for this source going forward',
+      );
+    }
+    if (args.dry_run === true) {
+      throw new Error(
+        'SOURCE_POLICY_ISOLATION_PREVIEW_REQUIRES_PREPARED_CHECKOUT: run the isolated command with a stable request_id first or target an existing managed checkout',
+      );
+    }
+    const isolationIdentity =
+      callerSessionId?.trim() || (typeof args.request_id === 'string' ? args.request_id.trim() : '') || '';
+    if (!isolationIdentity) {
+      throw new Error(
+        'SOURCE_POLICY_ISOLATION_IDENTITY_REQUIRED: provide request_id for deterministic managed-workspace reuse',
+      );
+    }
+    // No persisted SourcePolicy exists yet, so there is no pinned canonical
+    // target to clone the managed workspace from. One-time isolation on an
+    // unpersisted source instead isolates from the repository's own current
+    // checkout -- the caller's starting point -- exactly as an explicit
+    // pinned target would if one existed.
+    const managed = ensureManagedWorkspace(controllerHome, repository, {
+      requestId: 'source-policy:' + isolationIdentity,
+      title: 'source-policy-isolation-one-time',
+    });
+    if (!managed.checkoutId) throw new Error('SOURCE_POLICY_MANAGED_CHECKOUT_MISSING');
+    repository = selectRepositoryCheckout(getRepository(repository.repoId, controllerHome), managed.checkoutId);
   }
 
   return {

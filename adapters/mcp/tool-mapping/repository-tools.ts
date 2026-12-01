@@ -286,6 +286,14 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
         description:
           'Request a Forge-managed isolated checkout under adaptive source policy. Isolated policy implies this for source writes; canonical policy rejects it.',
       },
+      confirm_one_time_isolation: {
+        type: 'boolean',
+        description:
+          'Escalate isolate=true for exactly this call only, on a source whose checkout policy is "current" (the ' +
+          'default) or has no persisted policy. Ask the user before setting this. Does not change the persisted ' +
+          'source policy -- the next call without this flag is rejected again. For a lasting change instead, call ' +
+          'repository_manage with checkout_policy="adaptive" or "isolated".',
+      },
       cwd: { type: 'string', description: 'Optional root-relative working directory.' },
       mutation_paths: {
         type: 'array',
