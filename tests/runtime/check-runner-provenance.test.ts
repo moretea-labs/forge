@@ -115,6 +115,45 @@ describe('controller check provenance and failure classification', () => {
     expect(existsSync(join(repoRoot, '.ai/harness/design-system-audit.json'))).toBe(true);
   });
 
+  test('scoped check evidence ignores unrelated edits but stales on declared input changes (#725)', async () => {
+    const delayCommand = [process.execPath, '-e', 'setTimeout(() => process.exit(0), 700)'];
+    const repoRoot = fixture({
+      scoped_unrelated: { command: delayCommand, effects: { reads: ['src/input.txt'] }, timeoutMs: 5_000 },
+      scoped_related: { command: delayCommand, effects: { reads: ['src/input.txt'] }, timeoutMs: 5_000 },
+    });
+    mkdirSync(join(repoRoot, 'src'), { recursive: true });
+    writeFileSync(join(repoRoot, 'src/input.txt'), 'input-v1\n');
+    writeFileSync(join(repoRoot, 'src/unrelated.txt'), 'other-v1\n');
+
+    let unrelatedSpawned!: () => void;
+    const unrelatedStarted = new Promise<void>((resolve) => {
+      unrelatedSpawned = resolve;
+    });
+    const unrelatedResultPromise = runControllerCheckAsync(repoRoot, 'scoped_unrelated', {
+      onSpawn: unrelatedSpawned,
+    });
+    await unrelatedStarted;
+    writeFileSync(join(repoRoot, 'src/unrelated.txt'), 'other-v2\n');
+    const unrelatedResult = await unrelatedResultPromise;
+    expect(unrelatedResult.ok).toBe(true);
+    expect(unrelatedResult.failureClass).toBeUndefined();
+    expect(unrelatedResult.stderr).not.toContain('evidence is stale');
+
+    let relatedSpawned!: () => void;
+    const relatedStarted = new Promise<void>((resolve) => {
+      relatedSpawned = resolve;
+    });
+    const relatedResultPromise = runControllerCheckAsync(repoRoot, 'scoped_related', {
+      onSpawn: relatedSpawned,
+    });
+    await relatedStarted;
+    writeFileSync(join(repoRoot, 'src/input.txt'), 'input-v2\n');
+    const relatedResult = await relatedResultPromise;
+    expect(relatedResult.ok).toBe(false);
+    expect(relatedResult.failureClass).toBe('infrastructure_failure');
+    expect(relatedResult.stderr).toContain('repository revision changed while the check was running');
+  });
+
   test('fails closed when a check adds repository source content', () => {
     const repoRoot = fixture({
       source_drift: {
