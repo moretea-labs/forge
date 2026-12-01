@@ -231,6 +231,7 @@ describe('handoff and facade contracts', () => {
     expect(guidance).toContain('controller.project_semantics');
     expect(guidance).not.toContain('Use rh_project');
     expect(guidance).not.toContain('rh_project(plan_list)');
+    expect(guidance).toContain('client or host can issue independent MCP calls concurrently in the same model turn');
     expect(guidance).toContain('three or more independent repository reads/searches/status/diff operations');
     expect(guidance).toContain('capability_execute(repository.parallel_read, lanes_execute)');
     const parallelRead = listCapabilityDescriptors().find((entry) => entry.capabilityId === 'repository.parallel_read');

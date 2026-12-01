@@ -56,6 +56,15 @@ describe('execution-speed test governance', () => {
     expect(selection.files.every((file) => manifest.tests[file]?.smoke)).toBe(true);
   });
 
+  test('routes MCP adapter changes through controller and workflow regressions', () => {
+    const manifest = loadTestManifest(ROOT);
+    const selection = selectTests(manifest, 'affected', ['adapters/mcp/runtime-gateway/cognition-settlement.ts']);
+    expect(selection.modules).toEqual(['controller', 'workflow']);
+    expect(selection.files).toContain('tests/cli/mcp-runtime-proxy-routing.test.ts');
+    expect(selection.files).toContain('tests/runtime/facade-contracts.test.ts');
+    expect(selection.files).toHaveLength(33);
+  });
+
   test('keys a test to recursive local inputs instead of unrelated repository content', () => {
     const repo = temporaryRepository();
     try {

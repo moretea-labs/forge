@@ -44,6 +44,10 @@
       "modules": ["controller"]
     },
     {
+      "prefix": "adapters/mcp/",
+      "modules": ["controller", "workflow"]
+    },
+    {
       "prefix": "src/cli/commands/computer.ts",
       "modules": ["core"]
     },
