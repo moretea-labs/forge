@@ -44,6 +44,15 @@ test('Mac ChatGPT generation detection ignores generic media or voice stop contr
   expect(target).not.toContain('button[aria-label=\"停止\"]');
 });
 
+test('Mac ChatGPT dispatch confirms only the exact submitted user turn after Send', () => {
+  const target = read('src/runtime/plugins/browser-chatgpt-target.ts');
+  expect(target).toContain('const supervisorMarker = supervisor');
+  expect(target).toContain('confirmAttempt <= 6');
+  expect(target).toContain('return marker ? observed.includes(marker) : observed === exact(expected);');
+  expect(target).toContain("return { mutation: 'attempted', confirmed: true };");
+  expect(target).toContain("return { mutation: 'attempted', confirmed: false };");
+});
+
 test('optional native browser absence does not poison exact-target inventory completeness', () => {
   const target = read('src/runtime/plugins/browser-chatgpt-target.ts');
   expect(target).toContain("error.code === 'PLUGIN_BROWSER_NATIVE_APP_NOT_RUNNING'");

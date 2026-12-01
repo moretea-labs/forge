@@ -742,7 +742,46 @@ export async function dispatchMacOsChatgptPrompt(
       // possible provider mutation so callers reconcile instead of resending.
       return { mutation: 'attempted' };
     }
-    if (result.dispatched) return { mutation: 'attempted' };
+    if (result.dispatched) {
+      // A successful click is an effect attempt, not yet proof that ChatGPT
+      // accepted the turn. Before escalating to cross-layer reconciliation,
+      // observe only this same owned page for the exact submitted user turn.
+      // Fresh-root sends legitimately navigate from / to /c/<id>, so the
+      // immutable prompt (or its Forge effect marker) is the post-click proof.
+      const supervisorMarker = supervisor
+        ? /^<<<FORGE_WORKFLOW_EFFECT_V1:fx_[a-zA-Z0-9_-]+>>>/.exec(submittedPrompt)?.[0]
+        : undefined;
+      for (let confirmAttempt = 1; confirmAttempt <= 6; confirmAttempt += 1) {
+        await sleep(delayMs(confirmAttempt, 250, 1_000));
+        try {
+          const confirmed = await page.evaluate<boolean>(`(() => {
+            const visible = (element) => Boolean(element && element.getClientRects && element.getClientRects().length);
+            const root = Array.from(document.querySelectorAll('main')).filter(visible).pop() || document;
+            const text = (node) => String(node?.innerText ?? node?.textContent ?? '').trim();
+            const messageText = (node) => {
+              if (!node) return '';
+              const semanticContent = node.querySelector?.('[data-chatgpt-selection-message-id]');
+              return text(semanticContent) || text(node);
+            };
+            const userEntries = Array.from(root.querySelectorAll(
+              '[data-message-author-role="user"], [data-chatgpt-search-unit-key$=":user"], [data-content-search-unit-key$=":user"]'
+            ));
+            const latestUser = messageText(userEntries.length ? userEntries[userEntries.length - 1] : undefined);
+            const exact = (input) => String(input ?? '').replaceAll(String.fromCharCode(13,10), String.fromCharCode(10)).replaceAll(String.fromCharCode(13), String.fromCharCode(10));
+            const expected = ${JSON.stringify(submittedPrompt)};
+            const marker = ${JSON.stringify(supervisorMarker ?? null)};
+            const observed = exact(latestUser);
+            return marker ? observed.includes(marker) : observed === exact(expected);
+          })()`);
+          if (confirmed) return { mutation: 'attempted', confirmed: true };
+        } catch {
+          // The click already happened. Observation transport failure cannot
+          // prove non-delivery and must stay effect-unknown.
+          return { mutation: 'attempted' };
+        }
+      }
+      return { mutation: 'attempted', confirmed: false };
+    }
     if (result.reason !== 'send_button_missing' || attempt >= MAX_LOCAL_OBSERVATION_ATTEMPTS)
       return { mutation: 'not_attempted', reasonCode: result.reason ?? 'send_failed' };
     await sleep(delayMs(attempt, 250, 1_000));
