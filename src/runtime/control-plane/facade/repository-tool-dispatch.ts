@@ -201,6 +201,14 @@ function resolveRepositoryCommandTarget(
     if (sourcePolicy.mode === 'canonical' && isolationRequested) {
       throw new Error('SOURCE_POLICY_ISOLATION_FORBIDDEN:' + repository.sourceId);
     }
+    if (sourcePolicy.mode === 'current' && isolationRequested) {
+      throw new Error(
+        'SOURCE_POLICY_ISOLATION_REQUIRES_EXPLICIT_MODE:' +
+          repository.sourceId +
+          ': current-checkout policy forbids isolate=true; ask the user, then call repository_manage ' +
+          'with checkout_policy="adaptive" or "isolated" (plus a target checkout) to allow it for this source',
+      );
+    }
     const selectedIsManaged = isRepositoryManagedIsolation(controllerHome, repository);
     const shouldIsolate = sourcePolicy.mode === 'isolated' || (sourcePolicy.mode === 'adaptive' && isolationRequested);
     if (shouldIsolate && !selectedIsManaged) {
@@ -226,7 +234,13 @@ function resolveRepositoryCommandTarget(
       repository = selectRepositoryCheckout(getRepository(canonical.repoId, controllerHome), managed.checkoutId);
     }
   } else if (writeIntent && isolationRequested) {
-    throw new Error('SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY');
+    throw new Error(
+      'SOURCE_POLICY_ISOLATION_REQUIRES_PERSISTED_POLICY:' +
+        (repository.sourceId ?? '') +
+        ': this source has no persisted checkout policy and defaults to current-checkout-only; ask the user, ' +
+        'then call repository_manage with checkout_policy="adaptive" or "isolated" (plus a target checkout) ' +
+        'to allow isolate=true',
+    );
   }
 
   return {
@@ -674,7 +688,7 @@ export async function callRepositoryTool(
           const requestedMode = typeof args.checkout_policy === 'string' ? args.checkout_policy.trim() : '';
           let sourcePolicy;
           if (requestedMode) {
-            if (!['canonical', 'adaptive', 'isolated'].includes(requestedMode)) {
+            if (!['canonical', 'adaptive', 'isolated', 'current'].includes(requestedMode)) {
               throw new Error('SOURCE_POLICY_MODE_INVALID:' + requestedMode);
             }
             const checkoutId = typeof args.checkout_id === 'string' ? args.checkout_id.trim() : '';

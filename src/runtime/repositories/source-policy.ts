@@ -9,7 +9,7 @@ import {
 } from '../control-plane/persistence/sqlite-store';
 import { getRepository, listRepositories, selectRepositoryCheckout } from './registry';
 
-export type RepositoryCheckoutPolicyMode = 'canonical' | 'adaptive' | 'isolated';
+export type RepositoryCheckoutPolicyMode = 'canonical' | 'adaptive' | 'isolated' | 'current';
 
 export interface SourcePinnedTarget {
   repoId: string;
@@ -145,10 +145,10 @@ export function effectiveRepositorySourcePolicy(
 ): EffectiveRepositorySourcePolicy {
   const sourceId = repository.sourceId?.trim();
   if (!sourceId || !controllerHome) {
-    return { sourceId: sourceId || '', mode: 'adaptive', persisted: false };
+    return { sourceId: sourceId || '', mode: 'current', persisted: false };
   }
   const record = readRepositorySourcePolicy(controllerHome, sourceId);
-  if (!record) return { sourceId, mode: 'adaptive', persisted: false };
+  if (!record) return { sourceId, mode: 'current', persisted: false };
   const instance = readForgeInstanceIdentity(controllerHome);
   if (!instance) {
     throw new Error('SOURCE_POLICY_FORGE_INSTANCE_IDENTITY_REQUIRED:' + sourceId);
@@ -327,7 +327,11 @@ export function assertRepositorySourcePolicyCommandTarget(input: {
           targets.map(targetIdentity).join(','),
       );
     }
-  } else {
+  } else if (effective.mode !== 'current') {
+    // 'current' intentionally has no fixed pinned target: the active checkout
+    // IS authoritative by definition, so there is nothing to compare it against
+    // here. The isolation gate in repository-tool-dispatch.ts is what keeps
+    // 'current' from silently escaping to a new worktree.
     const isolated = isRepositoryManagedIsolation(input.controllerHome, physical);
     if (effective.mode === 'isolated' && !isolated) {
       throw new Error('SOURCE_POLICY_ISOLATED_CHECKOUT_REQUIRED:' + physical.sourceId);
