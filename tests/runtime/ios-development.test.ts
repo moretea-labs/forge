@@ -677,6 +677,24 @@ describe('iOS development simulator reliability', () => {
     expect(discovered.projects.some((entry) => entry.includes('/Pods/'))).toBe(false);
   });
 
+  test('prefers the configured app over hidden reference checkouts during project discovery', () => {
+    const repo = repository();
+    const preferredWorkspace = 'ios/Real.xcodeproj/project.xcworkspace';
+    mkdirSync(join(repo.root, preferredWorkspace), { recursive: true });
+    mkdirSync(join(repo.root, '.repo-harness', 'old.xcodeproj', 'project.xcworkspace'), { recursive: true });
+    mkdirSync(join(repo.root, '.forge'), { recursive: true });
+    writeFileSync(
+      join(repo.root, '.forge', 'ios-workflow.json'),
+      JSON.stringify({ schemaVersion: 1, project: { workspace: preferredWorkspace, project: 'ios/Real.xcodeproj' } }),
+    );
+
+    const discovered = iosProjectDiscover(repo.record, { forceRefresh: true });
+    expect(discovered.workspace).toBe(preferredWorkspace);
+    expect(discovered.project).toBe('ios/Real.xcodeproj');
+    expect(discovered.defaultContainer).toEqual({ type: 'workspace', path: preferredWorkspace });
+    expect(discovered.projects).not.toContain('.repo-harness/old.xcodeproj');
+  });
+
   test('caches xcodebuild scheme inventory on the hot path', () => {
     const repo = repository();
     let listCalls = 0;

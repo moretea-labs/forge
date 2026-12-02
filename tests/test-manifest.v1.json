@@ -815,10 +815,6 @@
       "module": "process-runtime",
       "resource": "temp-isolated"
     },
-    "tests/runtime/mcp-tool-naming.test.ts": {
-      "module": "controller",
-      "resource": "pure"
-    },
     "tests/runtime/mcp-transport-benchmark.test.ts": {
       "module": "process-runtime",
       "resource": "pure"

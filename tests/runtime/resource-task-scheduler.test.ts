@@ -6,7 +6,11 @@ import { ensureControllerHome } from '../../src/effects/controller-home';
 import { readRuntimeEvents } from '../../src/runtime/evidence/event-ledger';
 import { GlobalScheduler } from '../../src/runtime/control-plane/global-scheduler/scheduler';
 import { setHostBuildCpuProbeForTest } from '../../src/runtime/resources/leases/host-build-admission';
-import { acquireExecutionLeases, listActiveLeases, releaseExecutionLeases } from '../../src/runtime/resources/leases/store';
+import {
+  acquireExecutionLeases,
+  listActiveLeases,
+  releaseExecutionLeases,
+} from '../../src/runtime/resources/leases/store';
 import {
   assertHostWorkCapacity,
   cancelResourceTask,
@@ -281,7 +285,13 @@ describe('Resource task scheduler, preemption, cancellation, and telemetry', () 
       leaseOptions: EPHEMERAL_OPTIONS,
     });
     expect(staleRunner.admitted).toBe(true);
-    releaseExecutionLeases(home, 'repo-stale', staleRunner.task.ownerJobId, staleRunner.task.leaseRefs, EPHEMERAL_OPTIONS);
+    releaseExecutionLeases(
+      home,
+      'repo-stale',
+      staleRunner.task.ownerJobId,
+      staleRunner.task.leaseRefs,
+      EPHEMERAL_OPTIONS,
+    );
 
     const cleanup = cleanupExpiredResourceTasks(home, baseMs + 10_000, { leaseOptions: EPHEMERAL_OPTIONS });
     expect(cleanup.expiredQueued).toBe(1);

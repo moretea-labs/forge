@@ -29,10 +29,7 @@ import type {
 } from './types';
 import { AssistantPluginError } from './errors';
 import { resolveAppStoreConnectXcodeAuthenticationReference } from './app-store-connect-adapter';
-import {
-  inspectRepositoryForgeConfigGitPolicy,
-  readIosWorkflowConfig,
-} from '../safe-tooling/ios-workflow-config';
+import { inspectRepositoryForgeConfigGitPolicy, readIosWorkflowConfig } from '../safe-tooling/ios-workflow-config';
 import { recordIosTestEvidenceOwner } from '../control-plane/generated-cache-retention';
 import {
   executeIosAgentDeviceAction,
@@ -223,9 +220,17 @@ function capabilities(): AssistantPluginCapability[] {
     {
       capabilityId: 'ios-discovery',
       title: 'iOS Project Discovery',
-      description: 'Discover workspaces, projects, schemes, workflow config, preflight checks, and simulator readiness.',
+      description:
+        'Discover workspaces, projects, schemes, workflow config, preflight checks, and simulator readiness.',
       scopes: ['ios.discover'],
-      actions: ['discover_project', 'list_schemes', 'xcode_status', 'list_simulators', 'workflow_config', 'preflight_app'],
+      actions: [
+        'discover_project',
+        'list_schemes',
+        'xcode_status',
+        'list_simulators',
+        'workflow_config',
+        'preflight_app',
+      ],
     },
     {
       capabilityId: 'ios-smoke-review',

@@ -4,11 +4,7 @@ import { controllerSystemRoot } from '../../../effects/controller-home';
 import { withControllerLock } from '../../../effects/controller-locks';
 import type { ResourceClaimSpec } from '../../execution/jobs/types';
 import { readJsonFile, writeJsonAtomic } from '../../shared/json-files';
-import {
-  assertHostWorkCapacity,
-  checkHostBuildCpu,
-  hostBuildParallelism,
-} from './host-build-admission';
+import { assertHostWorkCapacity, checkHostBuildCpu, hostBuildParallelism } from './host-build-admission';
 import {
   acquireExecutionLeases,
   listAllActiveExecutionLeases,
@@ -247,9 +243,7 @@ function tryAdmitTask(
   const preemptedTasks: ResourceScheduledTask[] = [];
 
   if (!acquisition.acquired && options.allowPreemption && acquisition.blockers.length > 0) {
-    const hasSystemBlocker = acquisition.blockers.some((blocker) =>
-      isNonPreemptibleSystemBlocker(blocker.resourceKey),
-    );
+    const hasSystemBlocker = acquisition.blockers.some((blocker) => isNonPreemptibleSystemBlocker(blocker.resourceKey));
     if (!hasSystemBlocker) {
       const candidateTargets = new Map<string, ResourceScheduledTask>();
       let allBlockersPreemptible = true;
@@ -257,11 +251,7 @@ function tryAdmitTask(
         const runningBlocker = state.tasks.find(
           (entry) => entry.status === 'running' && entry.ownerJobId === blocker.ownerJobId,
         );
-        if (
-          !runningBlocker ||
-          !runningBlocker.preemptible ||
-          runningBlocker.priorityScore >= task.priorityScore
-        ) {
+        if (!runningBlocker || !runningBlocker.preemptible || runningBlocker.priorityScore >= task.priorityScore) {
           allBlockersPreemptible = false;
           break;
         }
@@ -353,8 +343,7 @@ function expireAndReconcileUnlocked(
       task.completedAt = nowIso;
       expiredQueued += 1;
     } else if (task.status === 'running') {
-      const stillHoldsLease =
-        task.claims.length === 0 || activeOwnerSet.has(`${task.repoId}::${task.ownerJobId}`);
+      const stillHoldsLease = task.claims.length === 0 || activeOwnerSet.has(`${task.repoId}::${task.ownerJobId}`);
       if (!stillHoldsLease) {
         task.status = 'expired';
         task.updatedAt = nowIso;
@@ -391,10 +380,7 @@ function dispatchQueuedUnlocked(
   return dispatched;
 }
 
-export function submitResourceTask(
-  controllerHome: string,
-  input: SubmitResourceTaskInput,
-): SubmitResourceTaskResult {
+export function submitResourceTask(controllerHome: string, input: SubmitResourceTaskInput): SubmitResourceTaskResult {
   const nowMs = input.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const priority: ResourceTaskPriority = input.priority ?? 'normal';
@@ -673,7 +659,12 @@ export function cleanupExpiredResourceTasks(
     const prunedTerminal = Math.max(0, terminalTasks.length - retainedTerminal.length);
     state.tasks = [...activeTasks, ...retainedTerminal];
 
-    if (expiredQueued > 0 || staleRunningCleaned > 0 || dispatchedTaskIds.length > 0 || beforeCount !== state.tasks.length) {
+    if (
+      expiredQueued > 0 ||
+      staleRunningCleaned > 0 ||
+      dispatchedTaskIds.length > 0 ||
+      beforeCount !== state.tasks.length
+    ) {
       writeQueueState(controllerHome, state, nowIso);
     }
 
@@ -689,10 +680,7 @@ export function cleanupExpiredResourceTasks(
   });
 }
 
-export function getResourceSchedulerTelemetry(
-  controllerHome: string,
-  nowMs = Date.now(),
-): ResourceSchedulerTelemetry {
+export function getResourceSchedulerTelemetry(controllerHome: string, nowMs = Date.now()): ResourceSchedulerTelemetry {
   const nowIso = new Date(nowMs).toISOString();
   const state = withQueueLock(controllerHome, 'task-telemetry', () => readQueueState(controllerHome, nowIso));
   const activeLeases = listAllActiveExecutionLeases(controllerHome);

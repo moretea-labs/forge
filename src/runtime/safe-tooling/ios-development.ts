@@ -5,6 +5,7 @@ import { spawnSync } from 'child_process';
 import { runBoundedChild } from '../shared/bounded-child-supervisor';
 import { runtimeAuthorityFreeEnvironment } from '../shared/process-environment';
 import { hostBuildParallelism } from '../resources/leases/host-build-admission';
+import { readIosWorkflowConfig } from './ios-workflow-config';
 import type { RepositoryRecord } from '../../core/repository/types';
 
 const IOS_BUILD_POLLUTION_ENV_KEYS = [
@@ -413,7 +414,7 @@ function findFiles(root: string, suffix: string, maxDepth = 6): string[] {
     }
     for (const entry of entries) {
       const entryName = String(entry.name);
-      if (skippedDirectories.has(entryName)) continue;
+      if (entryName.startsWith('.') || skippedDirectories.has(entryName)) continue;
       const path = join(dir, entryName);
       if (entry.isDirectory() && entryName.endsWith(suffix)) results.push(path);
       else if (entry.isDirectory()) visit(path, depth + 1);
@@ -426,8 +427,20 @@ function findFiles(root: string, suffix: string, maxDepth = 6): string[] {
 
 function probeIosProjectDiscover(repository: RepositoryRecord) {
   const root = repository.canonicalRoot;
-  const workspaces = findFiles(root, '.xcworkspace').map((path) => relative(root, path));
-  const projects = findFiles(root, '.xcodeproj').map((path) => relative(root, path));
+  const workflow = readIosWorkflowConfig(root);
+  const configuredProject = workflow.ready ? workflow.config.project : undefined;
+  const preferExistingConfiguredPath = (discovered: string[], preferred: string | undefined) =>
+    preferred && existsSync(join(root, preferred))
+      ? [preferred, ...discovered.filter((path) => path !== preferred)]
+      : discovered;
+  const workspaces = preferExistingConfiguredPath(
+    findFiles(root, '.xcworkspace').map((path) => relative(root, path)),
+    configuredProject?.workspace,
+  );
+  const projects = preferExistingConfiguredPath(
+    findFiles(root, '.xcodeproj').map((path) => relative(root, path)),
+    configuredProject?.project,
+  );
   const packageSwift = existsSync(join(root, 'Package.swift')) ? 'Package.swift' : undefined;
   const infoPlists = findFiles(root, '.plist', 4)
     .filter((path) => basename(path) === 'Info.plist')
@@ -1944,9 +1957,11 @@ function parseXmlPlistDict(xml: string): Record<string, IosEntitlementValue> {
   if (dictStart < 0 || dictEnd <= dictStart) return {};
   const body = xml.slice(dictStart + '<dict>'.length, dictEnd);
   const result: Record<string, IosEntitlementValue> = {};
-  const tokenPattern = /<key>([\s\S]*?)<\/key>\s*(<true\s*\/>|<false\s*\/>|<string>([\s\S]*?)<\/string>|<integer>([\s\S]*?)<\/integer>|<array>([\s\S]*?)<\/array>|<array\s*\/>)/g;
-  let match: RegExpExecArray | null;
-  while ((match = tokenPattern.exec(body)) !== null) {
+  const tokenPattern =
+    /<key>([\s\S]*?)<\/key>\s*(<true\s*\/>|<false\s*\/>|<string>([\s\S]*?)<\/string>|<integer>([\s\S]*?)<\/integer>|<array>([\s\S]*?)<\/array>|<array\s*\/>)/g;
+  for (;;) {
+    const match = tokenPattern.exec(body);
+    if (match === null) break;
     const key = decodeXmlEntities(match[1] ?? '').trim();
     const rawValue = match[2] ?? '';
     if (!key) continue;
@@ -1962,8 +1977,9 @@ function parseXmlPlistDict(xml: string): Record<string, IosEntitlementValue> {
     } else if (match[5] !== undefined) {
       const items: string[] = [];
       const itemPattern = /<string>([\s\S]*?)<\/string>/g;
-      let itemMatch: RegExpExecArray | null;
-      while ((itemMatch = itemPattern.exec(match[5])) !== null) {
+      for (;;) {
+        const itemMatch = itemPattern.exec(match[5]);
+        if (itemMatch === null) break;
         items.push(decodeXmlEntities(itemMatch[1] ?? '').trim());
       }
       result[key] = items;
@@ -1974,7 +1990,10 @@ function parseXmlPlistDict(xml: string): Record<string, IosEntitlementValue> {
   return result;
 }
 
-function entitlementValuesEqual(actual: IosEntitlementValue | undefined, expected: string | boolean | string[]): boolean {
+function entitlementValuesEqual(
+  actual: IosEntitlementValue | undefined,
+  expected: string | boolean | string[],
+): boolean {
   if (actual === undefined) return false;
   if (typeof expected === 'boolean' || typeof expected === 'string') return actual === expected;
   if (!Array.isArray(actual)) return false;

@@ -191,9 +191,9 @@ describe('Forge shared iOS workflow config', () => {
     expect(FORGE_CONFIG_GIT_POLICY.trackInGit.map((entry) => entry.path)).toContain('.forge/checks.json');
     expect(report.trackedRecommended.find((entry) => entry.path === '.forge/ios-workflow.json')?.exists).toBe(true);
     expect(report.trackedRecommended.find((entry) => entry.path === '.forge/checks.json')?.exists).toBe(true);
-    expect(report.ignoredRecommended.find((entry) => entry.path === '.forge/external-filesystem-grants.json')?.exists).toBe(
-      true,
-    );
+    expect(
+      report.ignoredRecommended.find((entry) => entry.path === '.forge/external-filesystem-grants.json')?.exists,
+    ).toBe(true);
     expect(report.ignoredRecommended.find((entry) => entry.path === '.forge/ios/')?.exists).toBe(true);
     expect(report.ignoredRecommended.find((entry) => entry.path === '.forge/review-artifacts/')?.exists).toBe(true);
     const interactionRule = report.ignoredRecommended.find((entry) => entry.path === '.forge/interactions');

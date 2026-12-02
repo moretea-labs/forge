@@ -63,7 +63,8 @@ export function applyFirstPartyPluginStateOverride(
 ): AssistantPluginManifest {
   const override = getFirstPartyPluginOverride(controllerHome, manifest.pluginId);
   if (!override || override.enabled !== false) return manifest;
-  const reason = override.reason?.trim() || `First-party plugin "${manifest.pluginId}" was disabled via plugin_management.`;
+  const reason =
+    override.reason?.trim() || `First-party plugin "${manifest.pluginId}" was disabled via plugin_management.`;
   return {
     ...manifest,
     enabled: false,
@@ -103,11 +104,9 @@ export function setFirstPartyPluginEnabled(
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'plugin_id is required.', { retryable: false });
   }
   if (options.knownPluginIds && !options.knownPluginIds.includes(normalizedId)) {
-    throw new AssistantPluginError(
-      'PLUGIN_NOT_FOUND',
-      `First-party plugin "${normalizedId}" is not registered.`,
-      { retryable: false },
-    );
+    throw new AssistantPluginError('PLUGIN_NOT_FOUND', `First-party plugin "${normalizedId}" is not registered.`, {
+      retryable: false,
+    });
   }
   if (!enabled && NON_DISABLEABLE_FIRST_PARTY_PLUGINS.has(normalizedId)) {
     throw new AssistantPluginError(

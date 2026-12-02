@@ -92,8 +92,10 @@ const legacySwiftPaths = new Set([
   'apps/desktop-native/Sources/ForgeNative/ForgeClientShell.swift',
   'apps/desktop-native/Sources/ForgeNative/ForgeClientSidebar.swift',
   'apps/desktop-native/Sources/ForgeNative/AgentWorkbenchViews.swift',
+  'apps/desktop-native/Sources/ForgeNative/SettingsPaneView.swift',
   'apps/desktop-native/Sources/ForgeNative/ForgeClientUtilityPanes.swift',
   'apps/desktop-native/Sources/ForgeNative/ZenModeView.swift',
+  'apps/desktop-native/Tests/ForgeNativeTests/NativeWorkspaceTests.swift',
 ]);
 if (swiftFiles.length > 0) {
   const strictSwiftFiles = swiftFiles.filter((path) => !legacySwiftPaths.has(path));

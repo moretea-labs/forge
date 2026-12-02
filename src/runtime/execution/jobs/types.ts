@@ -1,5 +1,5 @@
 type ExecutionJobPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'P4';
-import type { ManagedResource } from '../../resources';
+import type { ManagedResource } from '../../resources/ownership';
 
 type ExecutionJobType =
   | 'mcp-tool'

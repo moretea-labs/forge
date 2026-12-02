@@ -3687,7 +3687,7 @@ for (const path of sourceFiles('packages/workflow-runtime')) {
     'Workflow Runtime package contracts must remain independent from Runtime/adapters implementation authority',
   );
 }
-requireText('src/runtime/plugins/first-party-registry.ts', "from './computer-registration'");
+requireText('src/runtime/plugins/first-party-core.ts', "from './computer-registration'");
 requireText(
   'src/runtime/plugins/computer-registration.ts',
   'buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true)',
@@ -3699,9 +3699,10 @@ requireTextIgnoringWhitespace(
 );
 requireText('src/runtime/plugins/browser-adapter.ts', 'if (computerNativeOnly) {');
 requireText('src/runtime/plugins/browser-registration.ts', 'export const browserPluginAdapter');
-requireText('src/runtime/plugins/first-party-registry.ts', "from './browser-registration'");
+requireText('src/runtime/plugins/first-party-core.ts', "from './browser-registration'");
+requireText('src/runtime/plugins/first-party-registry.ts', "from './first-party-core'");
 forbid(
-  'src/runtime/plugins/first-party-registry.ts',
+  'src/runtime/plugins/first-party-core.ts',
   /from\s+['"]\.\/browser-adapter['"]/,
   'first-party registry must depend on the thin Browser registration entrypoint, not the action implementation',
 );

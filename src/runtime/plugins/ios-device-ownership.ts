@@ -99,13 +99,10 @@ export function ensureIosDeviceOwnership(
     return { acquired: false, blocker: blockerFromLease(conflicting[0]!) };
   }
 
-  const acquisition = acquireExecutionLeases(
-    controllerHome,
-    repoId,
-    owner,
-    [{ resourceKey, mode: 'exclusive' }],
-    { ...EPHEMERAL_LEASE_OPTIONS, ttlMs: IOS_DEVICE_LOCK_TTL_MS },
-  );
+  const acquisition = acquireExecutionLeases(controllerHome, repoId, owner, [{ resourceKey, mode: 'exclusive' }], {
+    ...EPHEMERAL_LEASE_OPTIONS,
+    ttlMs: IOS_DEVICE_LOCK_TTL_MS,
+  });
   if (acquisition.acquired && acquisition.leases[0]) {
     return { acquired: true, lock: leaseToLockRecord(controllerHome, acquisition.leases[0]) };
   }
@@ -161,13 +158,10 @@ export async function withIosDeviceTransientOwnership<T>(
 ): Promise<T> {
   const resourceKey = deviceResourceKey(deviceIdentifier);
   const owner = `ios-device-transient:${repoId}:${requestId}:${randomUUID().slice(0, 8)}`;
-  const acquisition = acquireExecutionLeases(
-    controllerHome,
-    repoId,
-    owner,
-    [{ resourceKey, mode: 'exclusive' }],
-    { ...EPHEMERAL_LEASE_OPTIONS, ttlMs: IOS_DEVICE_LOCK_TTL_MS },
-  );
+  const acquisition = acquireExecutionLeases(controllerHome, repoId, owner, [{ resourceKey, mode: 'exclusive' }], {
+    ...EPHEMERAL_LEASE_OPTIONS,
+    ttlMs: IOS_DEVICE_LOCK_TTL_MS,
+  });
   if (!acquisition.acquired) {
     const blocker = acquisition.blockers[0];
     throw new Error(

@@ -3,7 +3,15 @@ import { join } from 'path';
 
 export interface ForgeConfigGitPolicyRule {
   path: string;
-  category: 'declarative_config' | 'validation_gate' | 'mobile_contract' | 'local_grant' | 'runtime_cache' | 'review_artifact' | 'controller_symlink' | 'local_credentials';
+  category:
+    | 'declarative_config'
+    | 'validation_gate'
+    | 'mobile_contract'
+    | 'local_grant'
+    | 'runtime_cache'
+    | 'review_artifact'
+    | 'controller_symlink'
+    | 'local_credentials';
   reason: string;
 }
 

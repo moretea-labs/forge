@@ -2,6 +2,7 @@ import { controllerSystemRoot } from '../../effects/controller-home';
 import type {
   AssistantPluginActionDescriptor,
   AssistantPluginActionExecutionInput,
+  AssistantPluginAdapter,
   AssistantPluginCapability,
   AssistantPluginManifest,
   AssistantPluginPermissionScope,
@@ -22,7 +23,7 @@ import {
   type ExternalPluginRegistrationInput,
 } from './external-registration';
 import { getExternalPluginAdapter } from './external-adapter';
-import { getFirstPartyPluginAdapter, listFirstPartyPluginAdapters } from './first-party-registry';
+import { FIRST_PARTY_CORE_ADAPTERS } from './first-party-core';
 import {
   applyFirstPartyPluginStateOverride,
   getFirstPartyPluginOverride,
@@ -33,12 +34,19 @@ import { iosAgentDeviceStatus } from './ios-agent-device';
 import { iosPhysicalDeviceStatus } from './ios-physical-device';
 import { listAllActiveExecutionLeases } from '../resources/leases/store';
 import { getResourceSchedulerTelemetry } from '../resources/leases/task-scheduler';
-import {
-  inspectRepositoryForgeConfigGitPolicy,
-  readIosWorkflowConfig,
-} from '../safe-tooling/ios-workflow-config';
+import { inspectRepositoryForgeConfigGitPolicy, readIosWorkflowConfig } from '../safe-tooling/ios-workflow-config';
 
 const PLUGIN_ID = 'plugin_management';
+
+function listFirstPartyPluginAdapters(): readonly AssistantPluginAdapter[] {
+  return [...FIRST_PARTY_CORE_ADAPTERS, pluginManagementAdapter];
+}
+
+function getFirstPartyPluginAdapter(pluginId: string): AssistantPluginAdapter | undefined {
+  return pluginId === PLUGIN_ID
+    ? pluginManagementAdapter
+    : FIRST_PARTY_CORE_ADAPTERS.find((adapter) => adapter.pluginId === pluginId);
+}
 const CONTROLLER_PLUGIN_GRANT_SCOPE = 'controller:global';
 
 function now(): string {
@@ -414,8 +422,7 @@ function actions(): AssistantPluginActionDescriptor[] {
     {
       actionId: 'revoke_capability_authorization',
       title: 'Revoke plugin capability authorization',
-      description:
-        'Revoke one persistent exact-target plugin capability authorization owned by the current principal.',
+      description: 'Revoke one persistent exact-target plugin capability authorization owned by the current principal.',
       readOnly: false,
       risk: 'workspace_write',
       confirmation: 'authorization',
@@ -434,7 +441,10 @@ function actions(): AssistantPluginActionDescriptor[] {
   ];
 }
 
-export function buildPluginManagementManifest(previousRevision = 0, previousUpdatedAt?: string): AssistantPluginManifest {
+export function buildPluginManagementManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+): AssistantPluginManifest {
   return {
     schemaVersion: 1,
     manifestVersion: 1,
@@ -493,10 +503,7 @@ export async function executePluginManagementAction(
     case 'list_plugins': {
       const kind = optionalString(input.args.kind) ?? 'all';
       if (!['all', 'first_party', 'external'].includes(kind)) {
-        throw new AssistantPluginError(
-          'PLUGIN_ACTION_ARGUMENT_INVALID',
-          'kind must be all, first_party, or external.',
-        );
+        throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'kind must be all, first_party, or external.');
       }
       const pluginIdFilter = optionalString(input.args.plugin_id);
       const includeInternal = input.args.include_internal === true;
@@ -741,9 +748,13 @@ export async function executePluginManagementAction(
         }),
       };
     default:
-      throw new AssistantPluginError('PLUGIN_ACTION_NOT_SUPPORTED', `${PLUGIN_ID}/${input.actionId} is not supported.`, {
-        retryable: false,
-      });
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_NOT_SUPPORTED',
+        `${PLUGIN_ID}/${input.actionId} is not supported.`,
+        {
+          retryable: false,
+        },
+      );
   }
 }
 

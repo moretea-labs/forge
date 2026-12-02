@@ -181,10 +181,7 @@ export function resourceKeysOverlap(leftRaw: string, rightRaw: string): boolean 
   }
   if (right === 'repo-content:*') {
     return (
-      left.startsWith('path:') ||
-      isGitRefKey(left) ||
-      left.startsWith('git-index:') ||
-      left.startsWith('git-head:')
+      left.startsWith('path:') || isGitRefKey(left) || left.startsWith('git-index:') || left.startsWith('git-head:')
     );
   }
 

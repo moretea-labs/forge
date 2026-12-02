@@ -165,7 +165,10 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // 2026-11-30 #730: model-facing tools/list omits advanced admission/queue/execution timeout
 // controls everywhere and keeps cognition settlement only on terminal process/result reads;
 // the internal call contract continues to accept all hidden advanced fields.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '96c97d8135586eb6';
+// 2026-12-02: unified first-party plugin/iOS workflow exposure refreshed the published
+// preferred schema while preserving the frozen preferred tool-name set. Refresh the
+// exact fingerprint so stale Connector snapshots invalidate rather than silently drift.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '444941fe1ce958f4';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',

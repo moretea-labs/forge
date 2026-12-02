@@ -339,9 +339,7 @@ function computeControllerManifest(
     repoRoot: root,
     controllerScoped: true,
   });
-  const built = PLUGIN_ADAPTERS.has(pluginId)
-    ? applyFirstPartyPluginStateOverride(controllerHome, builtRaw)
-    : builtRaw;
+  const built = PLUGIN_ADAPTERS.has(pluginId) ? applyFirstPartyPluginStateOverride(controllerHome, builtRaw) : builtRaw;
   const changed = !previous || fingerprintManifest(previous) !== fingerprintManifest(built);
   return {
     ...built,
@@ -726,9 +724,7 @@ function computeManifest(
     repoRoot: repository.canonicalRoot,
     controllerScoped: false,
   });
-  const built = PLUGIN_ADAPTERS.has(pluginId)
-    ? applyFirstPartyPluginStateOverride(controllerHome, builtRaw)
-    : builtRaw;
+  const built = PLUGIN_ADAPTERS.has(pluginId) ? applyFirstPartyPluginStateOverride(controllerHome, builtRaw) : builtRaw;
   const changed = !previous || fingerprintManifest(previous) !== fingerprintManifest(built);
   return {
     ...built,
