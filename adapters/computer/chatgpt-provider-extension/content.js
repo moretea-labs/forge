@@ -274,9 +274,7 @@
     const label = String(picker?.innerText ?? picker?.textContent ?? '').trim();
     return Boolean(picker
       && picker.getAttribute?.('aria-expanded') !== 'true'
-      && /(?:^|\s)5\.6(?:\s|$)/i.test(label)
-      && /(?:^|\s)(?:高|High)$/i.test(label)
-      && !/(?:Extra\s+High|极高|超高)/i.test(label));
+      && /^(?:GPT-)?5\.6(?:\s+Sol)?\s+(?:高|High)$/i.test(label));
   };
   const modelLockMenu = () => {
     const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
@@ -318,6 +316,16 @@
     return { ready: false, reason: 'provider_model_lock_menu_unavailable' };
   };
   const ensureGpt56High = async () => {
+    // The collapsed picker already supplies the same final model/reasoning
+    // proof used below. Avoid reopening a provider menu whose layout may change.
+    if (modelLockPickerConfirmsTarget()) {
+      return {
+        ready: true,
+        model: CHATGPT_MODEL_LOCK_NAME,
+        reasoning: 'high',
+        capability: CHATGPT_MODEL_LOCK_CAPABILITY,
+      };
+    }
     const opened = await openModelLockMenu();
     if (!opened.ready) {
       await closeModelLockMenu();

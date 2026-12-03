@@ -30,12 +30,13 @@ class FakeKeyboardEvent {
   }
 }
 
-function fixture(options: { picker?: boolean; model?: boolean; reasoning?: number; modelText?: string; radio?: boolean; max?: string; label?: string; missingSliderValue?: boolean } = {}) {
+function fixture(options: { picker?: boolean; model?: boolean; reasoning?: number; modelText?: string; radio?: boolean; max?: string; label?: string; missingSliderValue?: boolean; legacyMenu?: boolean } = {}) {
   const state = {
     picker: options.picker ?? true,
     menuOpen: false,
     model: options.model ?? false,
     reasoning: options.reasoning ?? 0,
+    pickerClicks: 0,
   };
 
   const slider = {
@@ -122,6 +123,7 @@ function fixture(options: { picker?: boolean; model?: boolean; reasoning?: numbe
       return this.innerText;
     },
     click() {
+      state.pickerClicks += 1;
       state.menuOpen = true;
     },
   };
@@ -138,7 +140,7 @@ function fixture(options: { picker?: boolean; model?: boolean; reasoning?: numbe
     body,
     querySelectorAll(selector: string) {
       if (selector === 'button') return state.picker ? [picker] : [];
-      if (selector === '[role="menu"]') return state.menuOpen ? [menu] : [];
+      if (selector === '[role="menu"]') return state.menuOpen && options.legacyMenu !== false ? [menu] : [];
       return [];
     },
   };
@@ -240,4 +242,18 @@ test('ordinary ChatGPT Web pages leave an already locked picker untouched', asyn
   expect(state.reasoning).toBe(2);
   expect(state.menuOpen).toBe(false);
   expect(content).toContain('scheduleWebModelLock();');
+});
+
+test('automatic dispatch accepts the exact collapsed model proof without depending on the menu layout', async () => {
+  const { state, ensure } = fixture({ model: true, reasoning: 2, legacyMenu: false });
+  expect(await ensure()).toMatchObject({ ready: true, model: 'GPT-5.6 Sol', reasoning: 'high' });
+  expect(state.pickerClicks).toBe(0);
+  expect(state.menuOpen).toBe(false);
+});
+
+test('a changed menu cannot authorize an incorrect or ambiguous collapsed model proof', async () => {
+  for (const label of ['6.2 高', '5.6 中', '5.6 Extra High', '5.6 Sol Plus 高']) {
+    const { ensure } = fixture({ label, legacyMenu: false });
+    expect(await ensure()).toMatchObject({ ready: false });
+  }
 });
