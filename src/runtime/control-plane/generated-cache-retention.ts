@@ -249,7 +249,7 @@ function directChildDirectories(root: string, predicate: (name: string) => boole
 function directChildValidCacheRoots(root: string, predicate: (name: string) => boolean, budget: { remaining: number }, round = 0): string[] {
   const found: string[] = [];
   if (budget.remaining <= 0) return found;
-  let entries;
+  let entries: import('fs').Dirent[];
   try { entries = readdirSync(root, { withFileTypes: true }); } catch { return found; }
   const valid = entries
     .filter((entry) => entry.isDirectory() && predicate(String(entry.name)))
@@ -638,7 +638,11 @@ export function cleanupGeneratedRepositoryCaches(
     return report;
   }
   for (const candidate of discovered.candidates) {
-    const classReport = report.byClass[candidate.kind] ??= { scanned: 0, eligible: 0, retained: 0, removed: 0, reclaimedBytes: 0 };
+    let classReport = report.byClass[candidate.kind];
+    if (!classReport) {
+      classReport = { scanned: 0, eligible: 0, retained: 0, removed: 0, reclaimedBytes: 0 };
+      report.byClass[candidate.kind] = classReport;
+    }
     classReport.scanned += 1;
     classReport.retained += 1;
     const ownedRoot = candidateOwnedRoot(repoRoot, candidate);
@@ -834,7 +838,11 @@ export function cleanupGeneratedRepositoryCheckoutCaches(
     aggregate.inspected += report.inspected;
     aggregate.eligible += report.eligible;
     for (const [kind, classReport] of Object.entries(report.byClass)) {
-      const total = aggregate.byClass[kind] ??= { scanned: 0, eligible: 0, retained: 0, removed: 0, reclaimedBytes: 0 };
+      let total = aggregate.byClass[kind];
+      if (!total) {
+        total = { scanned: 0, eligible: 0, retained: 0, removed: 0, reclaimedBytes: 0 };
+        aggregate.byClass[kind] = total;
+      }
       total.scanned += classReport.scanned;
       total.eligible += classReport.eligible;
       total.retained += classReport.retained;
@@ -1451,7 +1459,7 @@ export function cleanupControllerHomeBrowserArtifacts(
     const maxBytes = Math.max(1, Math.floor(options.maxBytesPerClass ?? defaults.maxBytes));
     if (!existsSync(root) || remainingScan <= 0) continue;
 
-    let entries;
+    let entries: import('fs').Dirent[];
     try { entries = readdirSync(root, { withFileTypes: true }); } catch (error) {
       report.errors.push(`${kind}:scan: ${error instanceof Error ? error.message : String(error)}`);
       continue;
