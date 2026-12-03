@@ -2984,14 +2984,6 @@ export async function executeIosAgentDeviceAction(
       }));
     return { provider: 'agent-device', ...status, activeInteractions };
   }
-  if (input.actionId === 'agent_device_close') {
-    const interactionId = requireString(input.args.interaction_id, 'interaction_id');
-    const existing = readAgentDeviceInteraction(input.repoRoot, interactionId);
-    if (existing && !isInteractionSessionActive(existing.status)) {
-      releaseSimulatorInteractionLease(input, existing);
-      return { provider: 'agent-device', interaction: existing, alreadyClosed: true };
-    }
-  }
   const dependency = await requireDependencyAsync(input);
 
   if (input.actionId === 'agent_device_jd_search') return executeJdSearch(input);
