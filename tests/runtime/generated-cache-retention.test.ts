@@ -140,6 +140,60 @@ describe('generated repository cache retention', () => {
     expect(report.skippedByReason.tracked_content ?? 0).toBeGreaterThanOrEqual(2);
   });
 
+  test('reclaims idle Forge iOS DerivedData after one hour without shortening generic cache retention', () => {
+    const root = repository();
+    const iosCache = join(root, '.forge', 'ios', 'DerivedData', 'build-Avela-stable');
+    const genericCache = join(root, '.ai', 'harness', 'deriveddata-generic');
+    xcodeCache(iosCache);
+    xcodeCache(genericCache);
+
+    const lastUsed = new Date('2026-11-10T10:30:00.000Z');
+    for (const path of [iosCache, join(iosCache, 'Build'), genericCache, join(genericCache, 'Build')]) {
+      utimesSync(path, lastUsed, lastUsed);
+    }
+
+    const report = cleanupGeneratedRepositoryCaches(root, {
+      nowMs: Date.parse('2026-11-10T12:00:00.000Z'),
+      processCommands: [],
+      maxRemovals: 10,
+    });
+
+    expect(existsSync(join(iosCache, 'Build'))).toBe(false);
+    expect(existsSync(join(genericCache, 'Build'))).toBe(true);
+    expect(report.removedPaths).toContain('.forge/ios/DerivedData/build-Avela-stable/Build');
+    expect(report.skippedByReason.retention_grace ?? 0).toBeGreaterThanOrEqual(1);
+  });
+
+  test('keeps Forge iOS DerivedData when active or when an explicit longer grace is requested', () => {
+    const root = repository();
+    const active = join(root, '.forge', 'ios', 'DerivedData', 'build-active');
+    const overridden = join(root, '.forge', 'ios', 'DerivedData', 'build-explicit-grace');
+    xcodeCache(active);
+    xcodeCache(overridden);
+
+    const lastUsed = new Date('2026-11-10T10:30:00.000Z');
+    for (const path of [active, join(active, 'Build'), overridden, join(overridden, 'Build')]) {
+      utimesSync(path, lastUsed, lastUsed);
+    }
+
+    const activeReport = cleanupGeneratedRepositoryCaches(root, {
+      nowMs: Date.parse('2026-11-10T12:00:00.000Z'),
+      processCommands: [`xcodebuild -derivedDataPath ${active} build`],
+      maxRemovals: 10,
+    });
+    expect(existsSync(join(active, 'Build'))).toBe(true);
+    expect(activeReport.skippedByReason.active_process ?? 0).toBeGreaterThanOrEqual(1);
+
+    const explicitReport = cleanupGeneratedRepositoryCaches(root, {
+      nowMs: Date.parse('2026-11-10T12:00:00.000Z'),
+      graceMs: 2 * 60 * 60_000,
+      processCommands: [],
+      maxRemovals: 10,
+    });
+    expect(existsSync(join(overridden, 'Build'))).toBe(true);
+    expect(explicitReport.skippedByReason.retention_grace ?? 0).toBeGreaterThanOrEqual(1);
+  });
+
   test('reclaims aged build/DerivedData-* caches while preserving evidence, active builds and unknown content', () => {
     const root = repository();
     const stale = join(root, 'build', 'DerivedData-courses-old');

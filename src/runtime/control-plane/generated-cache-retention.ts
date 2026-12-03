@@ -19,6 +19,7 @@ import { assertOwnedResourceCleanupTarget, getOwnedResource, listOwnedResources,
 import { fixedShellWrapperCommand, shellSegments, shellWordsPreservingQuotes } from '../../core/shell-command';
 
 const DEFAULT_GENERATED_CACHE_GRACE_MS = 6 * 60 * 60_000;
+const DEFAULT_IOS_XCODE_CACHE_GRACE_MS = 60 * 60_000;
 const DEFAULT_BROWSER_UPLOAD_GRACE_MS = 24 * 60 * 60_000;
 const DEFAULT_BROWSER_SCREENSHOT_GRACE_MS = 7 * 24 * 60 * 60_000;
 const DEFAULT_BROWSER_ARTIFACT_ACTIVE_GRACE_MS = 60 * 60_000;
@@ -570,6 +571,9 @@ function discoverCandidates(repoRoot: string, maxEntries: number, scanRound: num
 
 function retentionGraceMs(candidate: Candidate, explicitGraceMs: number | undefined): number {
   if (explicitGraceMs !== undefined) return Math.max(60_000, Math.floor(explicitGraceMs));
+  if (candidate.kind === 'forge_ios_derived_data' || candidate.kind === 'forge_ios_derived_data_sibling') {
+    return DEFAULT_IOS_XCODE_CACHE_GRACE_MS;
+  }
   if (candidate.kind === 'forge_browser_upload') return DEFAULT_BROWSER_UPLOAD_GRACE_MS;
   if (candidate.kind === 'forge_browser_screenshot') return DEFAULT_BROWSER_SCREENSHOT_GRACE_MS;
   return DEFAULT_GENERATED_CACHE_GRACE_MS;
