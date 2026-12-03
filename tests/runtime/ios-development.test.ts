@@ -749,6 +749,7 @@ describe('iOS development simulator reliability', () => {
       '5',
     ]);
     expect(first.command).toContain('OTHER_SWIFT_FLAGS=$(inherited) -j 1');
+    expect(first.command).toContain('COMPILATION_CACHE_ENABLE_CACHING=NO');
     if (
       !(
         'derivedDataPath' in first &&
@@ -874,8 +875,10 @@ describe('iOS development simulator reliability', () => {
         testCommands[1]!.indexOf('-maximum-parallel-testing-workers') + 2,
       ),
     ).toEqual(['2']);
-    for (const command of testCommands)
+    for (const command of testCommands) {
       expect(command.slice(command.indexOf('-jobs'), command.indexOf('-jobs') + 2)).toEqual(['-jobs', '5']);
+      expect(command).toContain('COMPILATION_CACHE_ENABLE_CACHING=NO');
+    }
   });
 
   test('uses collision-resistant screenshot artifact names even with a fixed clock', () => {

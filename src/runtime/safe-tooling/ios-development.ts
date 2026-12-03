@@ -54,7 +54,15 @@ let hooks: IosDevelopmentHooks = {};
 let artifactSequence = 0;
 function xcodeResourceArgs(): string[] {
   // Xcode owns the outer worker pool; nested Swift worker pools must not multiply it.
-  return ['-jobs', String(hostBuildParallelism()), 'OTHER_SWIFT_FLAGS=$(inherited) -j 1'];
+  // Forge already reuses one stable DerivedData bucket for incremental builds.
+  // Disable Xcode's separate compilation CAS so automation cannot grow
+  // CompilationCache.noindex by many GiB alongside those normal incremental outputs.
+  return [
+    '-jobs',
+    String(hostBuildParallelism()),
+    'OTHER_SWIFT_FLAGS=$(inherited) -j 1',
+    'COMPILATION_CACHE_ENABLE_CACHING=NO',
+  ];
 }
 
 /** Host Xcode/simctl probes are expensive (spawnSync). Cache them for hot MCP reads. */
