@@ -1,21 +1,20 @@
 import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
-import {
-  existsSync,
-  lstatSync,
-  opendirSync,
-  readdirSync,
-  realpathSync,
-  readFileSync,
-  rmSync,
-  statfsSync,
-} from 'fs';
+import { existsSync, lstatSync, opendirSync, readdirSync, realpathSync, readFileSync, rmSync, statfsSync } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { repositoryControllerRoot } from '../../effects/controller-home';
 import { stableCheckoutId } from '../../core/repository/identity';
 import { measureReclaimablePath } from './lifecycle-retention-metrics';
-import { assertOwnedResourceCleanupTarget, getOwnedResource, listOwnedResources, markOwnedResourceCleaned, recordOwnedResource, ownedFilesystemIdentityFingerprint, type OwnedResource } from '../../../packages/kernel/identity/api/index';
+import {
+  assertOwnedResourceCleanupTarget,
+  getOwnedResource,
+  listOwnedResources,
+  markOwnedResourceCleaned,
+  recordOwnedResource,
+  ownedFilesystemIdentityFingerprint,
+  type OwnedResource,
+} from '../../../packages/kernel/identity/api/index';
 import { fixedShellWrapperCommand, shellSegments, shellWordsPreservingQuotes } from '../../core/shell-command';
 
 const DEFAULT_GENERATED_CACHE_GRACE_MS = 6 * 60 * 60_000;
@@ -40,7 +39,10 @@ export interface GeneratedCacheRetentionOptions {
 
 export interface GeneratedCacheRetentionReport {
   /** Bounded per-class accounting; retained = scanned - removed. Bytes are logical, not disk-free delta. */
-  byClass: Record<string, { scanned: number; eligible: number; retained: number; removed: number; reclaimedBytes: number }>;
+  byClass: Record<
+    string,
+    { scanned: number; eligible: number; retained: number; removed: number; reclaimedBytes: number }
+  >;
   /** Observed statfs available-byte delta on the report root's filesystem; concurrent I/O is not attributable to cleanup. */
   filesystemAvailableBytesDelta?: number | null;
   inspected: number;
@@ -152,7 +154,11 @@ function increment(counts: Record<string, number>, reason: string): void {
 }
 
 function canonical(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); }
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
 }
 
 function pathInside(root: string, path: string): boolean {
@@ -168,7 +174,10 @@ function collectProcessCommands(): string[] | undefined {
       encoding: 'utf8',
       timeout: 2_000,
       maxBuffer: 2 * 1024 * 1024,
-    }).split('\n').map((line) => line.trim()).filter(Boolean);
+    })
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
   } catch {
     // Missing process evidence is not proof that a cache is idle.
     return undefined;
@@ -180,10 +189,13 @@ function commandReferencesPath(commands: readonly string[], repoRoot: string, pa
   const canonicalAbsolute = canonical(path);
   const rawRelative = relative(resolve(repoRoot), rawAbsolute).replace(/\\/g, '/');
   const canonicalRelative = relative(canonical(repoRoot), canonicalAbsolute).replace(/\\/g, '/');
-  return commands.some((command) => command.includes(rawAbsolute)
-    || command.includes(canonicalAbsolute)
-    || (rawRelative && command.includes(rawRelative))
-    || (canonicalRelative && command.includes(canonicalRelative)));
+  return commands.some(
+    (command) =>
+      command.includes(rawAbsolute) ||
+      command.includes(canonicalAbsolute) ||
+      (rawRelative && command.includes(rawRelative)) ||
+      (canonicalRelative && command.includes(canonicalRelative)),
+  );
 }
 
 function hasSymlinkAncestor(root: string, path: string): boolean {
@@ -196,7 +208,9 @@ function hasSymlinkAncestor(root: string, path: string): boolean {
       if (lstatSync(current).isSymbolicLink()) return true;
     }
     return false;
-  } catch { return true; }
+  } catch {
+    return true;
+  }
 }
 
 function containsTrackedFiles(repoRoot: string, path: string): boolean {
@@ -216,22 +230,35 @@ function containsTrackedFiles(repoRoot: string, path: string): boolean {
 }
 
 const REBUILDABLE_XCODE_CHILDREN = [
-  'Build', 'ModuleCache.noindex', 'Index.noindex', 'CompilationCache.noindex',
-  'SDKExplicitPrecompiledModules', 'SDKStatCaches.noindex',
+  'Build',
+  'ModuleCache.noindex',
+  'Index.noindex',
+  'CompilationCache.noindex',
+  'SDKExplicitPrecompiledModules',
+  'SDKStatCaches.noindex',
 ] as const;
 
 function rotatedEntries(root: string, round: number) {
   try {
-    const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) =>
+      String(a.name).localeCompare(String(b.name)),
+    );
     if (entries.length > 1) {
       const offset = ((Math.trunc(round) % entries.length) + entries.length) % entries.length;
       entries.push(...entries.splice(0, offset));
     }
     return entries;
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
-function directChildDirectories(root: string, predicate: (name: string) => boolean, budget: { remaining: number }, round = 0): string[] {
+function directChildDirectories(
+  root: string,
+  predicate: (name: string) => boolean,
+  budget: { remaining: number },
+  round = 0,
+): string[] {
   const found: string[] = [];
   if (budget.remaining <= 0) return found;
   for (const entry of rotatedEntries(root, round)) {
@@ -246,11 +273,20 @@ function directChildDirectories(root: string, predicate: (name: string) => boole
 // `DerivedData` root, worktree scratch dirs). Rotate only entries that are valid
 // Xcode cache roots RIGHT NOW, so a cleaned or invalid bucket cannot consume the
 // bounded budget and pin the rotation.
-function directChildValidCacheRoots(root: string, predicate: (name: string) => boolean, budget: { remaining: number }, round = 0): string[] {
+function directChildValidCacheRoots(
+  root: string,
+  predicate: (name: string) => boolean,
+  budget: { remaining: number },
+  round = 0,
+): string[] {
   const found: string[] = [];
   if (budget.remaining <= 0) return found;
   let entries: import('fs').Dirent[];
-  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return found; }
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return found;
+  }
   const valid = entries
     .filter((entry) => entry.isDirectory() && predicate(String(entry.name)))
     .map((entry) => join(root, String(entry.name)))
@@ -282,13 +318,29 @@ function directChildFiles(root: string, budget: { remaining: number }): string[]
 function isXcodeCacheRoot(root: string): boolean {
   try {
     const info = lstatSync(join(root, 'info.plist'));
-    return info.isFile() && !info.isSymbolicLink() && REBUILDABLE_XCODE_CHILDREN.some((name) => {
-      try { const stat = lstatSync(join(root, name)); return stat.isDirectory() && !stat.isSymbolicLink(); } catch { return false; }
-    });
-  } catch { return false; }
+    return (
+      info.isFile() &&
+      !info.isSymbolicLink() &&
+      REBUILDABLE_XCODE_CHILDREN.some((name) => {
+        try {
+          const stat = lstatSync(join(root, name));
+          return stat.isDirectory() && !stat.isSymbolicLink();
+        } catch {
+          return false;
+        }
+      })
+    );
+  } catch {
+    return false;
+  }
 }
 
-function nestedDerivedDataDirectories(root: string, maxDepth: number, budget: { remaining: number }, round: number): string[] {
+function nestedDerivedDataDirectories(
+  root: string,
+  maxDepth: number,
+  budget: { remaining: number },
+  round: number,
+): string[] {
   const found: string[] = [];
   const visit = (dir: string, depth: number, visitRound: number): void => {
     if (depth > maxDepth || budget.remaining <= 0) return;
@@ -296,9 +348,11 @@ function nestedDerivedDataDirectories(root: string, maxDepth: number, budget: { 
     // consume the cache discovery budget or delay fair selection of siblings.
     const entries = rotatedEntries(dir, 0).filter((entry) => {
       const name = String(entry.name);
-      return entry.isDirectory()
-        && !['.git', 'node_modules', 'SourcePackages', 'Logs', ...REBUILDABLE_XCODE_CHILDREN].includes(name)
-        && !name.endsWith('.xcresult');
+      return (
+        entry.isDirectory() &&
+        !['.git', 'node_modules', 'SourcePackages', 'Logs', ...REBUILDABLE_XCODE_CHILDREN].includes(name) &&
+        !name.endsWith('.xcresult')
+      );
     });
     if (entries.length > 1) {
       const offset = ((Math.trunc(visitRound) % entries.length) + entries.length) % entries.length;
@@ -318,13 +372,21 @@ function nestedDerivedDataDirectories(root: string, maxDepth: number, budget: { 
 }
 
 function regularFile(path: string): boolean {
-  try { const stat = lstatSync(path); return stat.isFile() && !stat.isSymbolicLink(); }
-  catch { return false; }
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 function directoryNotSymlink(path: string): boolean {
-  try { const stat = lstatSync(path); return stat.isDirectory() && !stat.isSymbolicLink(); }
-  catch { return false; }
+  try {
+    const stat = lstatSync(path);
+    return stat.isDirectory() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 function filesystemAvailableBytes(path: string): number | null {
@@ -332,7 +394,9 @@ function filesystemAvailableBytes(path: string): number | null {
     const stats = statfsSync(path);
     const bytes = Number(stats.bavail) * Number(stats.bsize);
     return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function nextBuildManifestValid(project: string): boolean {
@@ -345,7 +409,9 @@ function nextBuildManifestValid(project: string): boolean {
       devDependencies?: Record<string, unknown>;
     };
     return typeof (manifest.dependencies?.next ?? manifest.devDependencies?.next) === 'string';
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 function verifiedToolchainCandidate(candidate: Candidate): boolean {
@@ -358,16 +424,20 @@ function verifiedToolchainCandidate(candidate: Candidate): boolean {
     return ['Modules', 'build.db', 'description.json'].some((name) => existsSync(join(candidate.path, name)));
   }
   if (candidate.kind === 'cargo_build') {
-    return regularFile(join(project, 'Cargo.toml'))
-      && regularFile(join(candidate.cacheRoot, 'CACHEDIR.TAG'))
-      && ['debug', 'release'].includes(basename(candidate.path))
-      && directoryNotSymlink(join(candidate.path, 'deps'))
-      && directoryNotSymlink(join(candidate.path, '.fingerprint'));
+    return (
+      regularFile(join(project, 'Cargo.toml')) &&
+      regularFile(join(candidate.cacheRoot, 'CACHEDIR.TAG')) &&
+      ['debug', 'release'].includes(basename(candidate.path)) &&
+      directoryNotSymlink(join(candidate.path, 'deps')) &&
+      directoryNotSymlink(join(candidate.path, '.fingerprint'))
+    );
   }
   if (candidate.kind === 'next_build') {
-    return nextBuildManifestValid(project)
-      && candidate.path === join(candidate.cacheRoot, 'cache')
-      && regularFile(join(candidate.cacheRoot, 'BUILD_ID'));
+    return (
+      nextBuildManifestValid(project) &&
+      candidate.path === join(candidate.cacheRoot, 'cache') &&
+      regularFile(join(candidate.cacheRoot, 'BUILD_ID'))
+    );
   }
   return false;
 }
@@ -379,22 +449,41 @@ function registeredCheckoutIdentityMatches(
   try {
     const root = resolve(checkout.localRoot);
     const canonicalRoot = realpathSync(root);
-    if (!checkout.checkoutId || checkout.worktree !== true
-        || canonicalRoot !== checkout.canonicalRoot
-        || checkout.checkoutId !== stableCheckoutId(repository.repoId, canonicalRoot)
-        || lstatSync(root).isSymbolicLink() || !lstatSync(root).isDirectory()) return false;
-    const topLevel = realpathSync(execFileSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8', timeout: 2_000, maxBuffer: 8 * 1024,
-    }).trim());
+    if (
+      !checkout.checkoutId ||
+      checkout.worktree !== true ||
+      canonicalRoot !== checkout.canonicalRoot ||
+      checkout.checkoutId !== stableCheckoutId(repository.repoId, canonicalRoot) ||
+      lstatSync(root).isSymbolicLink() ||
+      !lstatSync(root).isDirectory()
+    )
+      return false;
+    const topLevel = realpathSync(
+      execFileSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], {
+        encoding: 'utf8',
+        timeout: 2_000,
+        maxBuffer: 8 * 1024,
+      }).trim(),
+    );
     if (topLevel !== canonicalRoot) return false;
-    const checkoutCommon = realpathSync(execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      encoding: 'utf8', timeout: 2_000, maxBuffer: 8 * 1024,
-    }).trim());
-    const repositoryCommon = realpathSync(execFileSync('git', ['-C', repository.canonicalRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      encoding: 'utf8', timeout: 2_000, maxBuffer: 8 * 1024,
-    }).trim());
+    const checkoutCommon = realpathSync(
+      execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+        encoding: 'utf8',
+        timeout: 2_000,
+        maxBuffer: 8 * 1024,
+      }).trim(),
+    );
+    const repositoryCommon = realpathSync(
+      execFileSync('git', ['-C', repository.canonicalRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+        encoding: 'utf8',
+        timeout: 2_000,
+        maxBuffer: 8 * 1024,
+      }).trim(),
+    );
     return checkoutCommon === repositoryCommon;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 function ownedWorktreeIdentityMatches(
@@ -403,37 +492,55 @@ function ownedWorktreeIdentityMatches(
   resources: readonly OwnedResource[],
 ): boolean {
   const root = canonical(checkout.canonicalRoot);
-  const matches = resources.filter((resource) => resource.kind === 'worktree'
-    && (canonical(resource.targetRef) === root
-      || (resource.locator?.kind === 'filesystem_path' && canonical(resource.locator.value) === root)));
+  const matches = resources.filter(
+    (resource) =>
+      resource.kind === 'worktree' &&
+      (canonical(resource.targetRef) === root ||
+        (resource.locator?.kind === 'filesystem_path' && canonical(resource.locator.value) === root)),
+  );
   if (matches.length === 0) return true;
   if (matches.length !== 1) return false;
   const resource = matches[0]!;
-  if (resource.provenance.repoId !== repository.repoId
-      || resource.targetRef !== checkout.canonicalRoot
-      || resource.locator?.kind !== 'filesystem_path'
-      || resource.locator.value !== checkout.canonicalRoot
-      || !resource.ownerForgeInstanceId || !resource.identityFingerprint) return false;
+  if (
+    resource.provenance.repoId !== repository.repoId ||
+    resource.targetRef !== checkout.canonicalRoot ||
+    resource.locator?.kind !== 'filesystem_path' ||
+    resource.locator.value !== checkout.canonicalRoot ||
+    !resource.ownerForgeInstanceId ||
+    !resource.identityFingerprint
+  )
+    return false;
   try {
-    return ownedFilesystemIdentityFingerprint(resource.ownerForgeInstanceId, resource.locator.value)
-      === resource.identityFingerprint;
-  } catch { return false; }
+    return (
+      ownedFilesystemIdentityFingerprint(resource.ownerForgeInstanceId, resource.locator.value) ===
+      resource.identityFingerprint
+    );
+  } catch {
+    return false;
+  }
 }
 
 function cleanIntegratedWorktree(root: string, canonicalRoot: string): boolean {
   try {
     const status = execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=normal'], {
-      encoding: 'utf8', timeout: 2_000, maxBuffer: 128 * 1024,
+      encoding: 'utf8',
+      timeout: 2_000,
+      maxBuffer: 128 * 1024,
     });
     if (status.trim() !== '') return false;
     const head = execFileSync('git', ['-C', canonicalRoot, 'rev-parse', 'HEAD'], {
-      encoding: 'utf8', timeout: 2_000, stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+      timeout: 2_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
     execFileSync('git', ['-C', root, 'merge-base', '--is-ancestor', 'HEAD', head], {
-      stdio: 'ignore', timeout: 2_000,
+      stdio: 'ignore',
+      timeout: 2_000,
     });
     return true;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 function generatedToolchainCandidates(root: string, budget: { remaining: number }, round: number): Candidate[] {
@@ -445,9 +552,14 @@ function generatedToolchainCandidates(root: string, budget: { remaining: number 
     const parents = directChildDirectories(join(root, namespace), () => true, budget, round);
     for (const parent of parents) {
       projectRoots.push(parent);
-      projectRoots.push(...directChildDirectories(parent, (name) =>
-        !['.git', '.build', '.next', 'target', 'node_modules', 'build', 'dist'].includes(name),
-      budget, round));
+      projectRoots.push(
+        ...directChildDirectories(
+          parent,
+          (name) => !['.git', '.build', '.next', 'target', 'node_modules', 'build', 'dist'].includes(name),
+          budget,
+          round,
+        ),
+      );
     }
   }
   if (projectRoots.length > 1) {
@@ -457,25 +569,41 @@ function generatedToolchainCandidates(root: string, budget: { remaining: number 
   for (const project of projectRoots) {
     if (budget.remaining <= 0) break;
     const swiftRoot = join(project, '.build');
-    if (regularFile(join(project, 'Package.swift')) && !hasSymlinkAncestor(root, swiftRoot)
-        && existsSync(swiftRoot)) {
-      for (const variant of directChildDirectories(swiftRoot, (name) =>
-        name === 'debug' || name === 'release' || /^[a-z0-9_]+-apple-(macosx|ios[a-z]*)$/.test(name),
-      budget, round)) {
-        const configurations = basename(variant) === 'debug' || basename(variant) === 'release'
-          ? [variant] : directChildDirectories(variant, (name) => name === 'debug' || name === 'release', budget, round);
+    if (regularFile(join(project, 'Package.swift')) && !hasSymlinkAncestor(root, swiftRoot) && existsSync(swiftRoot)) {
+      for (const variant of directChildDirectories(
+        swiftRoot,
+        (name) => name === 'debug' || name === 'release' || /^[a-z0-9_]+-apple-(macosx|ios[a-z]*)$/.test(name),
+        budget,
+        round,
+      )) {
+        const configurations =
+          basename(variant) === 'debug' || basename(variant) === 'release'
+            ? [variant]
+            : directChildDirectories(variant, (name) => name === 'debug' || name === 'release', budget, round);
         for (const output of configurations) {
           if (!regularFile(join(project, 'Package.swift'))) continue;
-          if (!existsSync(join(output, 'Modules')) && !existsSync(join(output, 'build.db'))
-              && !existsSync(join(output, 'description.json'))) continue;
+          if (
+            !existsSync(join(output, 'Modules')) &&
+            !existsSync(join(output, 'build.db')) &&
+            !existsSync(join(output, 'description.json'))
+          )
+            continue;
           found.push({ kind: 'swiftpm_build', path: output, cacheRoot: swiftRoot });
         }
       }
     }
     const cargoRoot = join(project, 'target');
-    if (regularFile(join(project, 'Cargo.toml')) && regularFile(join(cargoRoot, 'CACHEDIR.TAG'))
-        && !hasSymlinkAncestor(root, cargoRoot)) {
-      for (const output of directChildDirectories(cargoRoot, (name) => name === 'debug' || name === 'release', budget, round)) {
+    if (
+      regularFile(join(project, 'Cargo.toml')) &&
+      regularFile(join(cargoRoot, 'CACHEDIR.TAG')) &&
+      !hasSymlinkAncestor(root, cargoRoot)
+    ) {
+      for (const output of directChildDirectories(
+        cargoRoot,
+        (name) => name === 'debug' || name === 'release',
+        budget,
+        round,
+      )) {
         if (existsSync(join(output, '.fingerprint')) && existsSync(join(output, 'deps'))) {
           found.push({ kind: 'cargo_build', path: output, cacheRoot: cargoRoot });
         }
@@ -485,9 +613,13 @@ function generatedToolchainCandidates(root: string, budget: { remaining: number 
     const nextCache = join(nextRoot, 'cache');
     // Server/chunk output in .next may serve a live deployment: only its
     // documented rebuildable cache subdirectory is disposable.
-    if (regularFile(join(nextRoot, 'BUILD_ID')) && nextBuildManifestValid(project)
-        && directoryNotSymlink(nextCache) && !hasSymlinkAncestor(root, nextCache)
-        && budget.remaining > 0) {
+    if (
+      regularFile(join(nextRoot, 'BUILD_ID')) &&
+      nextBuildManifestValid(project) &&
+      directoryNotSymlink(nextCache) &&
+      !hasSymlinkAncestor(root, nextCache) &&
+      budget.remaining > 0
+    ) {
       budget.remaining -= 1;
       found.push({ kind: 'next_build', path: nextCache, cacheRoot: nextRoot });
     }
@@ -496,25 +628,32 @@ function generatedToolchainCandidates(root: string, budget: { remaining: number 
 }
 
 function toolchainProcessActive(commands: readonly string[], candidate: Candidate): boolean {
-  const executable = candidate.kind === 'swiftpm_build'
-    ? /(?:^|[\s/])(?:swiftc|swift-frontend|swift|xcodebuild)(?:\s|$)/
-    : candidate.kind === 'cargo_build'
-      ? /(?:^|[\s/])(?:cargo|rustc|rustdoc)(?:\s|$)/
-      : /(?:^|[\s/])(?:next|next-server)(?:\s|$)/;
+  const executable =
+    candidate.kind === 'swiftpm_build'
+      ? /(?:^|[\s/])(?:swiftc|swift-frontend|swift|xcodebuild)(?:\s|$)/
+      : candidate.kind === 'cargo_build'
+        ? /(?:^|[\s/])(?:cargo|rustc|rustdoc)(?:\s|$)/
+        : /(?:^|[\s/])(?:next|next-server)(?:\s|$)/;
   // ps does not reliably expose cwd. A language compiler without an exact
   // checkout path is not proof that this particular build output is idle.
   return commands.some((command) => executable.test(command));
 }
 
-function discoverCandidates(repoRoot: string, maxEntries: number, scanRound: number): { candidates: Candidate[]; inspected: number; truncated: boolean } {
+function discoverCandidates(
+  repoRoot: string,
+  maxEntries: number,
+  scanRound: number,
+): { candidates: Candidate[]; inspected: number; truncated: boolean } {
   const root = resolve(repoRoot);
   const budget = { remaining: Math.max(1, maxEntries) };
   const initial = budget.remaining;
   const candidates: Candidate[] = [];
   // Preserve browser staging priority. Cache namespace and nested entry rotations
   // use independent visit ordinals, so protected early entries cannot starve peers.
-  for (const path of directChildFiles(join(root, '.forge', 'browser', 'uploads'), budget)) candidates.push({ path, kind: 'forge_browser_upload' });
-  for (const path of directChildFiles(join(root, '.forge', 'browser', 'screenshots'), budget)) candidates.push({ path, kind: 'forge_browser_screenshot' });
+  for (const path of directChildFiles(join(root, '.forge', 'browser', 'uploads'), budget))
+    candidates.push({ path, kind: 'forge_browser_upload' });
+  for (const path of directChildFiles(join(root, '.forge', 'browser', 'screenshots'), budget))
+    candidates.push({ path, kind: 'forge_browser_screenshot' });
   const namespaces: Array<{ root: string; kind: Candidate['kind']; depth?: number }> = [
     { root: join(root, '.forge', 'ios', 'DerivedData'), kind: 'forge_ios_derived_data' },
     { root: join(root, 'build'), kind: 'project_build_derived_data' },
@@ -533,17 +672,24 @@ function discoverCandidates(repoRoot: string, maxEntries: number, scanRound: num
     }
     const iosNamespace = namespace.kind === 'forge_ios_derived_data';
     const projectBuildNamespace = namespace.kind === 'project_build_derived_data';
-    const roots: Array<{ path: string; kind: Candidate['kind']; matches: (name: string) => boolean }> =
-      iosNamespace
+    const roots: Array<{ path: string; kind: Candidate['kind']; matches: (name: string) => boolean }> = iosNamespace
+      ? [
+          { path: namespace.root, kind: namespace.kind, matches: () => true },
+          {
+            path: join(root, '.forge', 'ios'),
+            kind: 'forge_ios_derived_data_sibling',
+            matches: (name) => name.startsWith('DerivedData-') && name.length > 'DerivedData-'.length,
+          },
+        ]
+      : projectBuildNamespace
         ? [
-            { path: namespace.root, kind: namespace.kind, matches: () => true },
-            { path: join(root, '.forge', 'ios'), kind: 'forge_ios_derived_data_sibling',
-              matches: (name) => name.startsWith('DerivedData-') && name.length > 'DerivedData-'.length },
+            {
+              path: namespace.root,
+              kind: namespace.kind,
+              matches: (name) => name === 'DerivedData' || name.startsWith('DerivedData-'),
+            },
           ]
-        : projectBuildNamespace
-          ? [{ path: namespace.root, kind: namespace.kind,
-              matches: (name) => name === 'DerivedData' || name.startsWith('DerivedData-') }]
-          : [{ path: namespace.root, kind: namespace.kind, matches: () => true }];
+        : [{ path: namespace.root, kind: namespace.kind, matches: () => true }];
     // Keep the existing namespace rotation stable; alternate iOS bucket priority
     // so a busy nested DerivedData directory cannot starve sibling caches. The
     // entry ordinal advances once per priority cycle, independently of the
@@ -551,11 +697,12 @@ function discoverCandidates(repoRoot: string, maxEntries: number, scanRound: num
     const groupRound = iosNamespace ? Math.floor(entryRound / 2) : entryRound;
     if (roots.length > 1 && entryRound % 2 === 1) roots.reverse();
     for (const group of roots) {
-      const cacheRoots = namespace.depth === undefined
-        ? (iosNamespace || projectBuildNamespace
-          ? directChildValidCacheRoots(group.path, group.matches, budget, groupRound)
-          : directChildDirectories(group.path, group.matches, budget, groupRound).filter(isXcodeCacheRoot))
-        : nestedDerivedDataDirectories(group.path, namespace.depth, budget, groupRound);
+      const cacheRoots =
+        namespace.depth === undefined
+          ? iosNamespace || projectBuildNamespace
+            ? directChildValidCacheRoots(group.path, group.matches, budget, groupRound)
+            : directChildDirectories(group.path, group.matches, budget, groupRound).filter(isXcodeCacheRoot)
+          : nestedDerivedDataDirectories(group.path, namespace.depth, budget, groupRound);
       for (const cacheRoot of cacheRoots) {
         // Never remove the bucket: Logs, results, SourcePackages and unknown files
         // are evidence/dependencies, not disposable build cache.
@@ -581,18 +728,27 @@ function retentionGraceMs(candidate: Candidate, explicitGraceMs: number | undefi
 
 function candidateOwnedRoot(repoRoot: string, candidate: Candidate): string {
   switch (candidate.kind) {
-    case 'forge_ios_derived_data': return join(repoRoot, '.forge', 'ios', 'DerivedData');
-    case 'forge_ios_derived_data_sibling': return join(repoRoot, '.forge', 'ios');
-    case 'project_build_derived_data': return join(repoRoot, 'build');
+    case 'forge_ios_derived_data':
+      return join(repoRoot, '.forge', 'ios', 'DerivedData');
+    case 'forge_ios_derived_data_sibling':
+      return join(repoRoot, '.forge', 'ios');
+    case 'project_build_derived_data':
+      return join(repoRoot, 'build');
     case 'toolchain_scan':
     case 'swiftpm_build':
     case 'cargo_build':
-    case 'next_build': return repoRoot;
-    case 'harness_derived_data': return join(repoRoot, '.ai', 'harness');
-    case 'repo_harness_derived_data': return join(repoRoot, '.repo-harness');
-    case 'tmp_derived_data': return join(repoRoot, '.tmp');
-    case 'forge_browser_upload': return join(repoRoot, '.forge', 'browser', 'uploads');
-    case 'forge_browser_screenshot': return join(repoRoot, '.forge', 'browser', 'screenshots');
+    case 'next_build':
+      return repoRoot;
+    case 'harness_derived_data':
+      return join(repoRoot, '.ai', 'harness');
+    case 'repo_harness_derived_data':
+      return join(repoRoot, '.repo-harness');
+    case 'tmp_derived_data':
+      return join(repoRoot, '.tmp');
+    case 'forge_browser_upload':
+      return join(repoRoot, '.forge', 'browser', 'uploads');
+    case 'forge_browser_screenshot':
+      return join(repoRoot, '.forge', 'browser', 'screenshots');
   }
 }
 
@@ -649,34 +805,51 @@ export function cleanupGeneratedRepositoryCaches(
     const fileCandidate = candidate.kind === 'forge_browser_upload' || candidate.kind === 'forge_browser_screenshot';
     try {
       const stat = lstatSync(candidate.path);
-      if ((fileCandidate ? !stat.isFile() : !stat.isDirectory()) || stat.isSymbolicLink() || hasSymlinkAncestor(repoRoot, candidate.path) || !pathInside(ownedRoot, candidate.path)) {
+      if (
+        (fileCandidate ? !stat.isFile() : !stat.isDirectory()) ||
+        stat.isSymbolicLink() ||
+        hasSymlinkAncestor(repoRoot, candidate.path) ||
+        !pathInside(ownedRoot, candidate.path)
+      ) {
         increment(report.skippedByReason, 'ownership_unproven');
         report.retainedPaths.push(relative(repoRoot, candidate.path));
         continue;
       }
       // Build tools rewrite files inside a stable output directory without
       // updating its parent mtime. Include bounded toolchain marker activity.
-      const marker = candidate.kind === 'swiftpm_build' ? 'Modules'
-        : candidate.kind === 'cargo_build' ? 'deps' : undefined;
-      const markerMtime = marker && directoryNotSymlink(join(candidate.path, marker))
-        ? lstatSync(join(candidate.path, marker)).mtimeMs : 0;
-      const usedAt = Math.max(stat.mtimeMs,
-        candidate.cacheRoot ? lstatSync(candidate.cacheRoot).mtimeMs : 0, markerMtime);
+      const marker =
+        candidate.kind === 'swiftpm_build' ? 'Modules' : candidate.kind === 'cargo_build' ? 'deps' : undefined;
+      const markerMtime =
+        marker && directoryNotSymlink(join(candidate.path, marker))
+          ? lstatSync(join(candidate.path, marker)).mtimeMs
+          : 0;
+      const usedAt = Math.max(
+        stat.mtimeMs,
+        candidate.cacheRoot ? lstatSync(candidate.cacheRoot).mtimeMs : 0,
+        markerMtime,
+      );
       if (nowMs - usedAt < retentionGraceMs(candidate, options.graceMs)) {
         increment(report.skippedByReason, 'retention_grace');
         continue;
       }
-      if (['swiftpm_build', 'cargo_build', 'next_build'].includes(candidate.kind)
-          && !verifiedToolchainCandidate(candidate)) {
+      if (
+        ['swiftpm_build', 'cargo_build', 'next_build'].includes(candidate.kind) &&
+        !verifiedToolchainCandidate(candidate)
+      ) {
         increment(report.skippedByReason, 'ownership_unproven');
         report.retainedPaths.push(relative(repoRoot, candidate.path));
         continue;
       }
-      if (commandReferencesPath(commands, repoRoot, candidate.cacheRoot ?? candidate.path)
-        || (['swiftpm_build', 'cargo_build', 'next_build'].includes(candidate.kind)
-          && toolchainProcessActive(commands, candidate))
-        || (candidate.cacheRoot && commands.some((command) => /(?:^|[/\s])xcodebuild(?:\s|$)/.test(command)
-          && !/(?:^|\s)-derivedDataPath(?:\s|=)/.test(command)))) {
+      if (
+        commandReferencesPath(commands, repoRoot, candidate.cacheRoot ?? candidate.path) ||
+        (['swiftpm_build', 'cargo_build', 'next_build'].includes(candidate.kind) &&
+          toolchainProcessActive(commands, candidate)) ||
+        (candidate.cacheRoot &&
+          commands.some(
+            (command) =>
+              /(?:^|[/\s])xcodebuild(?:\s|$)/.test(command) && !/(?:^|\s)-derivedDataPath(?:\s|=)/.test(command),
+          ))
+      ) {
         increment(report.skippedByReason, 'active_process');
         report.retainedPaths.push(relative(repoRoot, candidate.path));
         continue;
@@ -695,12 +868,18 @@ export function cleanupGeneratedRepositoryCaches(
       }
       // Recheck last-use immediately before removal: discovery and Git probes
       // may overlap a cache reuse that refreshed the bucket after our first stat.
-      if (candidate.cacheRoot && lstatSync(candidate.cacheRoot).mtimeMs !== usedAt && nowMs - lstatSync(candidate.cacheRoot).mtimeMs < retentionGraceMs(candidate, options.graceMs)) {
+      if (
+        candidate.cacheRoot &&
+        lstatSync(candidate.cacheRoot).mtimeMs !== usedAt &&
+        nowMs - lstatSync(candidate.cacheRoot).mtimeMs < retentionGraceMs(candidate, options.graceMs)
+      ) {
         increment(report.skippedByReason, 'retention_grace');
         continue;
       }
-      if (['swiftpm_build', 'cargo_build', 'next_build'].includes(candidate.kind)
-          && !verifiedToolchainCandidate(candidate)) {
+      if (
+        ['swiftpm_build', 'cargo_build', 'next_build'].includes(candidate.kind) &&
+        !verifiedToolchainCandidate(candidate)
+      ) {
         increment(report.skippedByReason, 'ownership_unproven');
         continue;
       }
@@ -716,7 +895,9 @@ export function cleanupGeneratedRepositoryCaches(
       if (measured.complete) report.reclaimedBytes += measured.bytes;
       else report.unknownReclaimedByteCount += 1;
     } catch (error) {
-      report.errors.push(`${candidate.kind}:${relative(repoRoot, candidate.path)}: ${error instanceof Error ? error.message : String(error)}`);
+      report.errors.push(
+        `${candidate.kind}:${relative(repoRoot, candidate.path)}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -738,12 +919,12 @@ export function cleanupGeneratedRepositoryCheckoutCaches(
   let remainingEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_SCAN_BUDGET));
   let remainingRemovals = Math.max(1, Math.floor(options.maxRemovals ?? DEFAULT_REMOVAL_BUDGET));
   const processCommands = options.processCommands ?? collectProcessCommands();
-  const activeCheckouts = repository.checkouts.filter((checkout) =>
-    checkout.worktree && (checkout.lifecycle ?? 'active') === 'active');
-  const roots = [
-    repository.canonicalRoot,
-    ...activeCheckouts.map((checkout) => checkout.localRoot),
-  ].filter((root, index, values) => values.findIndex((item) => canonical(item) === canonical(root)) === index);
+  const activeCheckouts = repository.checkouts.filter(
+    (checkout) => checkout.worktree && (checkout.lifecycle ?? 'active') === 'active',
+  );
+  const roots = [repository.canonicalRoot, ...activeCheckouts.map((checkout) => checkout.localRoot)].filter(
+    (root, index, values) => values.findIndex((item) => canonical(item) === canonical(root)) === index,
+  );
   if (roots.length > 1) {
     const offset = ((Math.trunc(options.rootStartIndex ?? 0) % roots.length) + roots.length) % roots.length;
     roots.push(...roots.splice(0, offset));
@@ -755,10 +936,14 @@ export function cleanupGeneratedRepositoryCheckoutCaches(
     const canonicalRoot = canonical(root);
     return processCommands?.filter((command) => {
       const referencedRootIndexes = rawRoots
-        .map((candidate, index) => command.includes(candidate) || command.includes(canonicalRoots[index]!) ? index : -1)
+        .map((candidate, index) =>
+          command.includes(candidate) || command.includes(canonicalRoots[index]!) ? index : -1,
+        )
         .filter((index) => index >= 0);
       if (referencedRootIndexes.length === 0) return true;
-      return referencedRootIndexes.some((index) => rawRoots[index] === rawRoot || canonicalRoots[index] === canonicalRoot);
+      return referencedRootIndexes.some(
+        (index) => rawRoots[index] === rawRoot || canonicalRoots[index] === canonicalRoot,
+      );
     });
   };
 
@@ -794,7 +979,9 @@ export function cleanupGeneratedRepositoryCheckoutCaches(
     ownedWorktreeResources = listOwnedResources(controllerHome, { kind: 'worktree' });
   } catch (error) {
     ownedWorktreeInventoryAvailable = false;
-    aggregate.errors.push(`owned_resource_inventory_unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    aggregate.errors.push(
+      `owned_resource_inventory_unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   const skipRoot = (root: string, reason: string): void => {
     aggregate.rootsInspected += 1;
@@ -899,11 +1086,14 @@ function nestedGitMarkerBetween(root: string, target: string): boolean {
 function trustedIosTestEvidenceTarget(repoRoot: string, target: string): boolean {
   const repositoryRoot = canonical(repoRoot);
   const resolvedTarget = canonical(target);
-  if (!basename(resolvedTarget).endsWith('.xcresult')
-      || !pathInside(repositoryRoot, resolvedTarget)
-      || !existsSync(resolvedTarget)
-      || hasSymlinkAncestor(repositoryRoot, resolvedTarget)
-      || containsTrackedFiles(repositoryRoot, resolvedTarget)) return false;
+  if (
+    !basename(resolvedTarget).endsWith('.xcresult') ||
+    !pathInside(repositoryRoot, resolvedTarget) ||
+    !existsSync(resolvedTarget) ||
+    hasSymlinkAncestor(repositoryRoot, resolvedTarget) ||
+    containsTrackedFiles(repositoryRoot, resolvedTarget)
+  )
+    return false;
   try {
     const stat = lstatSync(resolvedTarget);
     if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
@@ -915,8 +1105,7 @@ function trustedIosTestEvidenceTarget(repoRoot: string, target: string): boolean
   if (dirname(resolvedTarget) === canonicalResultRoot) return true;
 
   const repoHarnessRoot = resolve(repositoryRoot, '.repo-harness');
-  return pathInside(repoHarnessRoot, resolvedTarget)
-    && !nestedGitMarkerBetween(repositoryRoot, resolvedTarget);
+  return pathInside(repoHarnessRoot, resolvedTarget) && !nestedGitMarkerBetween(repositoryRoot, resolvedTarget);
 }
 
 function literalXcodeResultBundleTarget(command: XcodeEvidenceProcessCommand): string | undefined {
@@ -962,7 +1151,7 @@ function literalXcodeResultBundleTarget(command: XcodeEvidenceProcessCommand): s
   }
   if (basename(words[0] ?? '').toLowerCase() !== 'xcodebuild') return undefined;
 
-  const indexes = words.flatMap((word, index) => word === '-resultBundlePath' ? [index] : []);
+  const indexes = words.flatMap((word, index) => (word === '-resultBundlePath' ? [index] : []));
   if (indexes.length !== 1) return undefined;
   const raw = words[indexes[0]! + 1];
   if (!raw || raw.startsWith('-') || raw.startsWith('~') || /[\0\r\n]/.test(raw)) return undefined;
@@ -993,7 +1182,12 @@ export function recordProcessXcodeTestEvidenceOwner(input: {
 }
 
 export function iosTestEvidenceResourceId(repoId: string, resultPath: string): string {
-  return 'ios-xcresult-' + createHash('sha256').update(repoId + '\0' + canonical(resultPath)).digest('hex');
+  return (
+    'ios-xcresult-' +
+    createHash('sha256')
+      .update(repoId + '\0' + canonical(resultPath))
+      .digest('hex')
+  );
 }
 
 export function recordIosTestEvidenceOwner(input: {
@@ -1022,9 +1216,13 @@ export function recordIosTestEvidenceOwner(input: {
 function verifiedIosTestEvidenceOwner(controllerHome: string, repoId: string, path: string): OwnedResource | undefined {
   const target = canonical(path);
   const resource = getOwnedResource(controllerHome, iosTestEvidenceResourceId(repoId, target));
-  if (!resource || resource.provenance.repoId !== repoId
-      || !resource.provenance.creator.startsWith('forge:ios.xcode_test:')
-      || resource.retention.intent !== 'persistent_until_explicit_release') return undefined;
+  if (
+    !resource ||
+    resource.provenance.repoId !== repoId ||
+    !resource.provenance.creator.startsWith('forge:ios.xcode_test:') ||
+    resource.retention.intent !== 'persistent_until_explicit_release'
+  )
+    return undefined;
   try {
     return assertOwnedResourceCleanupTarget(controllerHome, {
       resourceId: resource.resourceId,
@@ -1066,7 +1264,9 @@ export interface IosTestEvidenceInventoryReport {
 
 export function inspectRepositoryIosTestEvidence(
   repository: GeneratedCacheRepositoryRootSet,
-  options: Pick<GeneratedCacheRetentionOptions, 'nowMs' | 'maxEntries' | 'rootStartIndex'> & { owner?: { controllerHome: string; repoId: string } } = {},
+  options: Pick<GeneratedCacheRetentionOptions, 'nowMs' | 'maxEntries' | 'rootStartIndex'> & {
+    owner?: { controllerHome: string; repoId: string };
+  } = {},
 ): IosTestEvidenceInventoryReport {
   const nowMs = options.nowMs ?? Date.now();
   let budget = Math.max(1, Math.floor(options.maxEntries ?? 4_096));
@@ -1098,7 +1298,10 @@ export function inspectRepositoryIosTestEvidence(
   }
 
   for (const root of roots) {
-    if (budget <= 0) { report.budgetExhausted = true; break; }
+    if (budget <= 0) {
+      report.budgetExhausted = true;
+      break;
+    }
     const evidenceRoot = join(root, '.forge', 'ios', 'test-results');
     if (!existsSync(evidenceRoot)) continue;
     if (hasSymlinkAncestor(root, evidenceRoot) || !pathInside(root, evidenceRoot)) {
@@ -1115,7 +1318,10 @@ export function inspectRepositoryIosTestEvidence(
     report.rootsInspected += 1;
     try {
       for (;;) {
-        if (budget <= 0) { report.budgetExhausted = true; break; }
+        if (budget <= 0) {
+          report.budgetExhausted = true;
+          break;
+        }
         const entry = directory.readSync();
         if (!entry) break;
         budget -= 1;
@@ -1129,14 +1335,20 @@ export function inspectRepositoryIosTestEvidence(
             continue;
           }
           report.bundlesObserved += 1;
-          const verifiedOwner = Boolean(options.owner && hasVerifiedIosTestEvidenceOwner(options.owner.controllerHome, options.owner.repoId, path));
+          const verifiedOwner = Boolean(
+            options.owner && hasVerifiedIosTestEvidenceOwner(options.owner.controllerHome, options.owner.repoId, path),
+          );
           if (verifiedOwner) report.verifiedOwnerCount += 1;
           else report.ownershipUnverified += 1;
           // A name matching iosXcodeTest's artifactStamp is not an
           // authenticated producer identity or retention grant.
           if (/^\d{8}T\d{6}Z-\d+-\d+-[A-Za-z0-9._-]+\.xcresult$/.test(name)) report.producerNamedBundles += 1;
           report.oldestObservedAgeMs = Math.max(report.oldestObservedAgeMs, Math.max(0, nowMs - stat.mtimeMs));
-          if (budget <= 0) { report.budgetExhausted = true; report.incompleteSizeCount += 1; break; }
+          if (budget <= 0) {
+            report.budgetExhausted = true;
+            report.incompleteSizeCount += 1;
+            break;
+          }
           const size = measureReclaimablePath(path, budget);
           budget = Math.max(0, budget - size.entries);
           report.observedBytesLowerBound += size.bytes;
@@ -1145,7 +1357,9 @@ export function inspectRepositoryIosTestEvidence(
           if (!size.complete) report.incompleteSizeCount += 1;
         } catch (error) {
           report.ownershipUnverified += 1;
-          report.errors.push('ios_test_evidence_entry_failed:' + (error instanceof Error ? error.message : String(error)));
+          report.errors.push(
+            'ios_test_evidence_entry_failed:' + (error instanceof Error ? error.message : String(error)),
+          );
         }
       }
     } finally {
@@ -1223,7 +1437,10 @@ export function cleanupReleasableIosTestEvidence(
   };
 
   for (const root of roots) {
-    if (budget <= 0) { report.budgetExhausted = true; break; }
+    if (budget <= 0) {
+      report.budgetExhausted = true;
+      break;
+    }
     const evidenceRoot = join(root, '.forge', 'ios', 'test-results');
     if (!existsSync(evidenceRoot)) continue;
     if (hasSymlinkAncestor(root, evidenceRoot) || !pathInside(root, evidenceRoot)) {
@@ -1240,7 +1457,10 @@ export function cleanupReleasableIosTestEvidence(
     report.rootsInspected += 1;
     try {
       for (;;) {
-        if (budget <= 0) { report.budgetExhausted = true; break; }
+        if (budget <= 0) {
+          report.budgetExhausted = true;
+          break;
+        }
         const entry = directory.readSync();
         if (!entry) break;
         budget -= 1;
@@ -1283,7 +1503,9 @@ export function cleanupReleasableIosTestEvidence(
           candidates.push({ path, ageMs, bytes: size.bytes, resource });
         } catch (error) {
           skip('entry_error');
-          report.errors.push('ios_test_evidence_entry_failed:' + (error instanceof Error ? error.message : String(error)));
+          report.errors.push(
+            'ios_test_evidence_entry_failed:' + (error instanceof Error ? error.message : String(error)),
+          );
           report.retainedPaths.push(path);
         }
       }
@@ -1303,14 +1525,22 @@ export function cleanupReleasableIosTestEvidence(
       repoId: options.owner.repoId,
     });
   } catch (error) {
-    report.errors.push('ios_test_evidence_owner_scan_failed:' + (error instanceof Error ? error.message : String(error)));
+    report.errors.push(
+      'ios_test_evidence_owner_scan_failed:' + (error instanceof Error ? error.message : String(error)),
+    );
   }
   for (const resource of ownedEvidenceResources) {
-    if (budget <= 0) { report.budgetExhausted = true; break; }
-    if (resource.status === 'released'
-        || !resource.provenance.creator.startsWith('forge:ios.xcode_test:')
-        || resource.retention.intent !== 'persistent_until_explicit_release'
-        || !resource.targetRef.endsWith('.xcresult')) continue;
+    if (budget <= 0) {
+      report.budgetExhausted = true;
+      break;
+    }
+    if (
+      resource.status === 'released' ||
+      !resource.provenance.creator.startsWith('forge:ios.xcode_test:') ||
+      resource.retention.intent !== 'persistent_until_explicit_release' ||
+      !resource.targetRef.endsWith('.xcresult')
+    )
+      continue;
     const path = canonical(resource.targetRef);
     const root = roots
       .filter((candidateRoot) => pathInside(candidateRoot, path))
@@ -1354,7 +1584,9 @@ export function cleanupReleasableIosTestEvidence(
       candidates.push({ path, ageMs, bytes: size.bytes, resource: verified });
     } catch (error) {
       skip('entry_error');
-      report.errors.push('ios_test_evidence_owned_entry_failed:' + (error instanceof Error ? error.message : String(error)));
+      report.errors.push(
+        'ios_test_evidence_owned_entry_failed:' + (error instanceof Error ? error.message : String(error)),
+      );
       report.retainedPaths.push(path);
     }
   }
@@ -1389,7 +1621,9 @@ export function cleanupReleasableIosTestEvidence(
       report.retainedOwnedBytesLowerBound = Math.max(0, report.retainedOwnedBytesLowerBound - candidate.bytes);
       removals -= 1;
     } catch (error) {
-      report.errors.push('ios_test_evidence_cleanup_failed:' + (error instanceof Error ? error.message : String(error)));
+      report.errors.push(
+        'ios_test_evidence_cleanup_failed:' + (error instanceof Error ? error.message : String(error)),
+      );
       report.retainedPaths.push(candidate.path);
     }
   }
@@ -1411,11 +1645,18 @@ function emptyBrowserArtifactClassReport(): BrowserArtifactClassRetentionReport 
   };
 }
 
-function browserArtifactPolicy(kind: BrowserDisposableArtifactKind): { graceMs: number; maxCount: number; maxBytes: number } {
+function browserArtifactPolicy(kind: BrowserDisposableArtifactKind): {
+  graceMs: number;
+  maxCount: number;
+  maxBytes: number;
+} {
   switch (kind) {
-    case 'screenshots': return { graceMs: 7 * 24 * 60 * 60_000, maxCount: 500, maxBytes: 512 * 1024 * 1024 };
-    case 'downloads': return { graceMs: 7 * 24 * 60 * 60_000, maxCount: 200, maxBytes: 2 * 1024 * 1024 * 1024 };
-    case 'diagnostics': return { graceMs: 24 * 60 * 60_000, maxCount: 200, maxBytes: 256 * 1024 * 1024 };
+    case 'screenshots':
+      return { graceMs: 7 * 24 * 60 * 60_000, maxCount: 500, maxBytes: 512 * 1024 * 1024 };
+    case 'downloads':
+      return { graceMs: 7 * 24 * 60 * 60_000, maxCount: 200, maxBytes: 2 * 1024 * 1024 * 1024 };
+    case 'diagnostics':
+      return { graceMs: 24 * 60 * 60_000, maxCount: 200, maxBytes: 256 * 1024 * 1024 };
   }
 }
 
@@ -1460,7 +1701,9 @@ export function cleanupControllerHomeBrowserArtifacts(
     if (!existsSync(root) || remainingScan <= 0) continue;
 
     let entries: import('fs').Dirent[];
-    try { entries = readdirSync(root, { withFileTypes: true }); } catch (error) {
+    try {
+      entries = readdirSync(root, { withFileTypes: true });
+    } catch (error) {
       report.errors.push(`${kind}:scan: ${error instanceof Error ? error.message : String(error)}`);
       continue;
     }
@@ -1519,7 +1762,9 @@ export function cleanupControllerHomeBrowserArtifacts(
         report.removedBytes += candidate.size;
         report.removedPaths.push(relative(browserRoot, candidate.path).replace(/\\/g, '/'));
       } catch (error) {
-        report.errors.push(`${kind}:${basename(candidate.path)}: ${error instanceof Error ? error.message : String(error)}`);
+        report.errors.push(
+          `${kind}:${basename(candidate.path)}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     classReport.retainedCount = projectedCount;
@@ -1553,7 +1798,8 @@ export function cleanupIdleXCTestDevices(controllerHome: string): XCTestDeviceCl
   if (deviceDirectories <= 4) return { attempted: false, removedDevices: 0, skippedReason: 'below_cleanup_threshold' };
 
   const commands = collectProcessCommands();
-  if (commands === undefined) return { attempted: false, removedDevices: 0, skippedReason: 'process_inventory_unavailable' };
+  if (commands === undefined)
+    return { attempted: false, removedDevices: 0, skippedReason: 'process_inventory_unavailable' };
   if (commands.some((command) => /(?:^|\/)(?:xcodebuild|xctest|swiftc)(?:\s|$)/.test(command))) {
     return { attempted: false, removedDevices: 0, skippedReason: 'active_xcode_process' };
   }

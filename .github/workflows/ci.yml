@@ -45,27 +45,6 @@ jobs:
       - name: Install dependencies from the committed Bun lockfile
         run: bun install --frozen-lockfile
 
-      - name: Format generated-cache retention for diagnostic artifact
-        run: bun x biome format --write src/runtime/control-plane/generated-cache-retention.ts
-
-      - name: Upload formatted generated-cache retention
-        uses: actions/upload-artifact@v4
-        with:
-          name: biome-formatted-generated-cache-retention
-          path: src/runtime/control-plane/generated-cache-retention.ts
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Emit formatted generated-cache retention content
-        run: |
-          echo FORGE_CACHE_RETENTION_B64_BEGIN
-          base64 -w0 src/runtime/control-plane/generated-cache-retention.ts
-          echo
-          echo FORGE_CACHE_RETENTION_B64_END
-
-      - name: Restore committed generated-cache retention
-        run: git checkout -- src/runtime/control-plane/generated-cache-retention.ts
-
       - name: Run one content-addressed main gate
         env:
           TEST_BASE_REF: ${{ github.event.before || format('origin/{0}', github.base_ref || 'main') }}
