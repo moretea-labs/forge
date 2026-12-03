@@ -31,7 +31,7 @@ forge computer update
 forge computer doctor
 ~~~
 
-Computer 原生实现是 [Forge Desktop Operator](https://github.com/moretea-labs/forge-desktop-operator)，Forge v1.8.1 官方目录固定版本为 **v0.4.5**。使用桌面观察、截图、点击、输入时，macOS 可能需要手动授予**辅助功能**和**屏幕录制**权限。
+Computer 原生实现是 [Forge Desktop Operator](https://github.com/moretea-labs/forge-desktop-operator)，Forge v1.9.0 官方目录固定版本为 **v0.4.5**。使用桌面观察、截图、点击、输入时，macOS 可能需要手动授予**辅助功能**和**屏幕录制**权限。
 
 **Linux/Windows 没有这款 macOS 原生 Computer Provider**；不要把内置的文件/浏览器能力误认作跨平台原生桌面控制。Browser 使用独立的浏览器会话和权限边界。
 
@@ -44,7 +44,7 @@ forge plugin catalog
 forge plugin list --refresh
 ~~~
 
-| 插件 | v1.8.1 固定版本 | 用途 | 平台 |
+| 插件 | v1.9.0 固定版本 | 用途 | 平台 |
 | --- | --- | --- | --- |
 | Computer / Desktop Operator | v0.4.5 | 原生桌面观察与交互 | macOS |
 | Forge Design | v0.3.0 | 仓库设计工作区与设计产物 | macOS / Linux / Windows |

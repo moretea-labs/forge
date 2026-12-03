@@ -128,6 +128,19 @@ export function writeWorkflowRunCheckpoint(input: {
   now?: Date;
 }): ControlPlaneRecord<WorkflowRunRecord> {
   if (input.checkpoint.receipts.length > MAX_RECEIPTS) throw new Error('WORKFLOW_RUN_RECEIPT_BUDGET_EXCEEDED');
+  const existing =
+    input.execution === undefined
+      ? readWorkflowRun(input.controllerHome, input.checkpoint.binding.scopeId, input.checkpoint.binding.runId)
+      : undefined;
+  const execution =
+    input.execution ??
+    (existing &&
+    existing.value.workflowId === input.checkpoint.workflowId &&
+    existing.value.version === input.checkpoint.version &&
+    existing.value.contentDigest === input.checkpoint.contentDigest &&
+    existing.value.inputDigest === workflowInputDigest(input.inputs)
+      ? existing.value.execution
+      : undefined);
   const content: Omit<WorkflowRunRecord, 'evidenceRef'> = {
     schemaVersion: SCHEMA_VERSION,
     scopeId: input.checkpoint.binding.scopeId,
@@ -136,7 +149,7 @@ export function writeWorkflowRunCheckpoint(input: {
     version: input.checkpoint.version,
     contentDigest: input.checkpoint.contentDigest,
     inputDigest: workflowInputDigest(input.inputs),
-    ...(input.execution === undefined ? {} : { execution: structuredClone(input.execution) }),
+    ...(execution === undefined ? {} : { execution: structuredClone(execution) }),
     status: input.checkpoint.status,
     nextStepIndex: input.checkpoint.nextStepIndex,
     receipts: input.checkpoint.receipts.map((receipt) => ({ ...receipt })),

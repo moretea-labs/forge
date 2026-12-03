@@ -12,9 +12,9 @@ describe('Runtime release build resource claims', () => {
       'service',
       'install',
       '--controller-home',
-      '/home/greyson/.forge/controller',
+      '/tmp/forge-test/.forge/controller',
       '--repo',
-      '/home/greyson/src/forge-wsl-parity-20261117',
+      '/tmp/forge-test/src/forge-wsl-parity',
       '--stage-only',
     ];
     const claims = claimsForRepositoryCommand(command, 'repo1', 'co1');

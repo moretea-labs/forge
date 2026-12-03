@@ -23,4 +23,4 @@ Supported hosts: macOS and modern Linux; use WSL2 for the recommended Windows pa
 - [Connect ChatGPT over MCP](https://moretea-labs.github.io/forge/Connecting-ChatGPT.html)
 - [Features and providers](https://moretea-labs.github.io/forge/Core-Concepts.html)
 - [Documentation](https://moretea-labs.github.io/forge/)
-- [Latest stable release (v1.8.1)](https://github.com/moretea-labs/forge/releases/tag/v1.8.1) · [npm package](https://www.npmjs.com/package/@moretea-labs/forge)
+- [Latest stable release (v1.9.0)](https://github.com/moretea-labs/forge/releases/tag/v1.9.0) · [npm package](https://www.npmjs.com/package/@moretea-labs/forge)

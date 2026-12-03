@@ -4,6 +4,24 @@ All notable public Forge changes are recorded here. Release entries are tied to 
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-03
+
+### Controllers, MCP, and the desktop client
+
+- Add an explicit Forge-only Claude controller mode and persist controller naming configuration while sanitizing child-process environments.
+- Support environment-configured MCP tool prefixes and keep startup probes aligned with the versioned tool surface.
+- Discover and invoke real Agent profiles and Commands from the desktop composer, with explicit session-scoped Skills support.
+- Confirm the exact submitted ChatGPT turn after Send and narrow generation-stop detection to avoid false terminal states.
+
+### Runtime and repository execution
+
+- Unify iOS plugin execution, plugin management, and resource scheduling around the shared Runtime.
+- Refine repository resource claims, selected-path operations, and stale-state detection while narrowing Git atomic windows and avoiding unnecessary checkout-wide serialization.
+- Add a one-time isolation grant for current, unpersisted sources and make the current-checkout policy the safe default.
+- Harden the unified iOS build workflow and plugin Runtime integration.
+- Preserve pinned Workflow execution snapshots across checkpoint-only updates so crash recovery and event replay retain the original asset and capability bindings.
+
+
 ## 1.8.2 - 2026-10-19
 - Retire Forge-owned host Skill distribution and independent Skill version authority, retaining CLI/MCP and project templates.
 

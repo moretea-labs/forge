@@ -56,4 +56,4 @@ forge setup next
 forge doctor
 ```
 
-Read [Releases and Upgrades](Releases-and-Upgrades), [Troubleshooting](Troubleshooting), and the [full documentation](Home). Current stable: [v1.8.1](https://github.com/moretea-labs/forge/releases/tag/v1.8.1).
+Read [Releases and Upgrades](Releases-and-Upgrades), [Troubleshooting](Troubleshooting), and the [full documentation](Home). Current stable: [v1.9.0](https://github.com/moretea-labs/forge/releases/tag/v1.9.0).

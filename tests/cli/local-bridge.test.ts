@@ -13,7 +13,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { createHmac } from 'crypto';
+import { createHash, createHmac } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
 import {
   loadMcpServiceRuntimeState,
@@ -518,14 +518,15 @@ describe('Local Execution Bridge', () => {
       (entry) => entry.canonicalRoot === realpathSync(root),
     );
     expect(repository).toBeTruthy();
-    const lockPath = join(controllerHome, 'repositories', repository!.repoId, 'checks', 'locks', 'heavy-check.lock');
+    const lockName = `heavy-check-${createHash('sha256').update('check:release').digest('hex').slice(0, 24)}.lock`;
+    const lockPath = join(controllerHome, 'repositories', repository!.repoId, 'checks', 'locks', lockName);
     mkdirSync(join(controllerHome, 'repositories', repository!.repoId, 'checks', 'locks'), { recursive: true });
     writeFileSync(
       lockPath,
       `${JSON.stringify({
         lockId: 'external-controller',
         controllerPid: process.pid,
-        checkId: 'package:test',
+        checkId: 'check:release',
         createdAt: new Date().toISOString(),
       })}\n`,
     );

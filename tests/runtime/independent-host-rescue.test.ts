@@ -108,8 +108,8 @@ describe('independent Windows/WSL host rescue', () => {
       join(rescueRoot, 'config/rescue.env'),
       [
         "WSL_DISTRO='UbuntuDev'",
-        "CONTROLLER_HOME='/home/forge-test/.forge/controller'",
-        "SOURCE_ROOT='/home/forge-test/src/forge'",
+        `CONTROLLER_HOME='${TEST_LINUX_HOME}/.forge/controller'`,
+        `SOURCE_ROOT='${TEST_LINUX_HOME}/src/forge'`,
         "RUNTIME_UNIT='runtime.service'",
         "CONNECTOR_UNIT='connector.service'",
         "RECOVERY_UNIT='recovery.service'",

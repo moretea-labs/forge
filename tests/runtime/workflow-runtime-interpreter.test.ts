@@ -212,22 +212,30 @@ describe('thin Workflow Runtime interpreter', () => {
       bindings: structuredClone(registryV1.value.bindings),
       capabilityGrantRefs: [...registryV1.value.capabilityGrantRefs],
     };
-    writeWorkflowRunCheckpoint({
+    const checkpoint = {
+      schemaVersion: 1 as const,
+      binding: { scopeId: workflowScopeId(), runId: 'run-old' },
+      workflowId: 'runtime-proof',
+      version: '1.0.0',
+      contentDigest: registryV1.value.contentDigest,
+      status: 'running' as const,
+      nextStepIndex: 0,
+      receipts: [],
+      outputs: {},
+    };
+    const initialRun = writeWorkflowRunCheckpoint({
       controllerHome,
       inputs,
       execution: executionV1,
-      checkpoint: {
-        schemaVersion: 1,
-        binding: { scopeId: workflowScopeId(), runId: 'run-old' },
-        workflowId: 'runtime-proof',
-        version: '1.0.0',
-        contentDigest: registryV1.value.contentDigest,
-        status: 'running',
-        nextStepIndex: 0,
-        receipts: [],
-        outputs: {},
-      },
+      checkpoint,
     });
+    writeWorkflowRunCheckpoint({
+      controllerHome,
+      inputs,
+      expectedRevision: initialRun.revision,
+      checkpoint,
+    });
+    expect(readWorkflowRun(controllerHome, workflowScopeId(), 'run-old')?.value.execution).toEqual(executionV1);
 
     const v2 = structuredClone(v1);
     v2.version = '2.0.0';

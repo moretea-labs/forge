@@ -22,6 +22,6 @@
 **Project**
 
 - [Repository](https://github.com/moretea-labs/forge)
-- [Latest stable v1.8.1](https://github.com/moretea-labs/forge/releases/tag/v1.8.1)
+- [Latest stable v1.9.0](https://github.com/moretea-labs/forge/releases/tag/v1.9.0)
 - [npm package](https://www.npmjs.com/package/@moretea-labs/forge)
 - [Support](https://github.com/moretea-labs/forge/blob/main/SUPPORT.md)

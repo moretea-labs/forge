@@ -2,7 +2,7 @@
 
 ## Published stable release
 
-**Forge v1.8.2** was released on October 19, 2026. The canonical package is [`@moretea-labs/forge` on npm](https://www.npmjs.com/package/@moretea-labs/forge), and the matching [GitHub Release](https://github.com/moretea-labs/forge/releases/tag/v1.8.2) provides an immutable `v1.8.1` tag. npm `latest` is the stable channel; `next` is reserved for release candidates.
+**Forge v1.9.0** was released on December 3, 2026. The canonical package is [`@moretea-labs/forge` on npm](https://www.npmjs.com/package/@moretea-labs/forge), and the matching [GitHub Release](https://github.com/moretea-labs/forge/releases/tag/v1.9.0) provides the immutable `v1.9.0` tag. npm `latest` is the stable channel; `next` is reserved for release candidates.
 
 ## Install or upgrade to the latest stable
 

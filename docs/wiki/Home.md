@@ -4,7 +4,7 @@ Forge is a local-first, permission-scoped MCP action runtime for ChatGPT and oth
 
 ## Get started with the latest stable version
 
-Install [Forge v1.8.1](https://github.com/moretea-labs/forge/releases/tag/v1.8.1) from [npm](https://www.npmjs.com/package/@moretea-labs/forge):
+Install [Forge v1.9.0](https://github.com/moretea-labs/forge/releases/tag/v1.9.0) from [npm](https://www.npmjs.com/package/@moretea-labs/forge):
 
 ```bash
 npm install -g @moretea-labs/forge@latest

@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const root = resolve(import.meta.dirname, "..");
-const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-const lock = JSON.parse(readFileSync(resolve(root, "package-lock.json"), "utf8"));
-const notices = readFileSync(resolve(root, "THIRD_PARTY_NOTICES.md"), "utf8").replace(/\r\n/g, "\n");
+const root = resolve(import.meta.dirname, '..');
+const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+const lock = JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8'));
+const notices = readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.md'), 'utf8').replace(/\r\n/g, '\n');
 
 const fallbackLicenses = new Map([
-  ["commander@14.0.3", "MIT"],
-  ["express@5.2.1", "MIT"],
-  ["playwright@1.61.1", "Apache-2.0"],
-  ["typescript@6.0.3", "Apache-2.0"],
+  ['commander@14.0.3', 'MIT'],
+  ['@biomejs/biome@2.6.8', 'MIT OR Apache-2.0'],
+  ['express@5.2.1', 'MIT'],
+  ['playwright@1.61.1', 'Apache-2.0'],
+  ['typescript@6.0.3', 'Apache-2.0'],
 ]);
 
 function fail(message) {
@@ -29,8 +30,10 @@ function validate(name, role) {
   if (!notices.includes(row)) fail(`THIRD_PARTY_NOTICES.md missing or stale for ${name}@${meta.version}`);
 }
 
-for (const name of Object.keys(pkg.dependencies ?? {})) validate(name, "runtime");
-for (const name of Object.keys(pkg.devDependencies ?? {})) validate(name, "development");
-if (!notices.includes(`\`${pkg.name}@${pkg.version}\``)) fail("notice package identity is stale");
+for (const name of Object.keys(pkg.dependencies ?? {})) validate(name, 'runtime');
+for (const name of Object.keys(pkg.devDependencies ?? {})) validate(name, 'development');
+if (!notices.includes(`\`${pkg.name}@${pkg.version}\``)) fail('notice package identity is stale');
 
-console.log(`[third-party-notices] OK: ${Object.keys(pkg.dependencies ?? {}).length + Object.keys(pkg.devDependencies ?? {}).length} direct dependencies inventoried`);
+console.log(
+  `[third-party-notices] OK: ${Object.keys(pkg.dependencies ?? {}).length + Object.keys(pkg.devDependencies ?? {}).length} direct dependencies inventoried`,
+);

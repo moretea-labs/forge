@@ -106,6 +106,13 @@ scan_content() {
     if is_allowlisted "$path"; then
       continue
     fi
+    # These two absolute paths are deliberately synthetic fixtures in the
+    # NativeWorkspaceTests path-redaction tests, not maintainer home paths.
+    if [[ "$class" == "personal-macos-path" && "$path" == "apps/desktop-native/Tests/ForgeNativeTests/NativeWorkspaceTests.swift" ]]; then
+      case "$match" in
+        *'"/Users/example/secret/diagram.png"'*|*'file:///Users/test/private.png'*) continue ;;
+      esac
+    fi
     # Skip binary-ish / lock noise.
     case "$path" in
       bun.lock|package-lock.json|*.png|*.svg|*.jpg|*.jpeg|*.gif|*.webp|*.pdf) continue ;;
