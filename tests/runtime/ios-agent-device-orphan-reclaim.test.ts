@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { repositoryControllerRoot } from '../../src/effects/controller-home';
 import {
   executeIosAgentDeviceAction,
   resetIosAgentDeviceRuntimeHooksForTest,
@@ -72,6 +73,23 @@ function installMock(
     runCommandAsync: async (command, args) => runCommand(command, args),
   });
   return calls;
+}
+
+function simulatorStatePath(f: ReturnType<typeof fixture>, interactionId = oldId): string {
+  return join(
+    repositoryControllerRoot(f.controllerHome, 'repo-ios-192'),
+    'interactions',
+    'ios-agent-device',
+    interactionId,
+    'state',
+  );
+}
+
+function seedSimulatorState(f: ReturnType<typeof fixture>, interactionId = oldId): string {
+  const path = simulatorStatePath(f, interactionId);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'runner-cache.bin'), 'rebuildable agent-device state');
+  return path;
 }
 
 async function open(f: ReturnType<typeof fixture>) {
@@ -436,6 +454,7 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
 
   it('does not claim close succeeded while the provider still owns the Simulator session', async () => {
     const f = fixture();
+    const statePath = seedSimulatorState(f);
     const calls = installMock([{ session: oldSession }], 'success');
     const close = () => executeIosAgentDeviceAction({
       controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
@@ -447,6 +466,7 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)?.status).toBe('closing');
     expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
       .filter((lease) => lease.resourceKey === simulatorResource)).toHaveLength(1);
+    expect(existsSync(statePath)).toBe(true);
     expect(calls).toContain('close');
     expect(calls).toContain('session');
     await expect(open(f)).rejects.toMatchObject({ code: 'PLUGIN_RESOURCE_BUSY' });
@@ -459,6 +479,31 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     expect((retried.interaction as { status: string }).status).toBe('closed');
     expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)?.status).toBe('closed');
     expect(listActiveLeases(f.controllerHome, 'repo-ios-192')).toEqual([]);
+    expect(existsSync(statePath)).toBe(false);
+  });
+
+  it('reconciles a terminal failed interaction before reporting explicit close complete (#735)', async () => {
+    const f = fixture();
+    patchInteractionSession(f.repoRoot, 'ios-simulator', oldId, {
+      status: 'failed',
+      error: { code: 'ELEMENT_NOT_FOUND', message: 'selector miss' },
+    });
+    const statePath = seedSimulatorState(f);
+    const calls = installMock([], 'success');
+
+    const closed = await executeIosAgentDeviceAction({
+      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
+      pluginId: 'ios', actionId: 'agent_device_close', requestId: 'close-terminal-failed',
+      args: { interaction_id: oldId },
+      origin: { surface: 'local-ui', actor: 'test' },
+    });
+
+    expect(calls).toContain('close');
+    expect(calls).toContain('session');
+    expect((closed.interaction as { status: string }).status).toBe('closed');
+    expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)?.status).toBe('closed');
+    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')).toEqual([]);
+    expect(existsSync(statePath)).toBe(false);
   });
 
   it('retains ownership when an expired interaction has an unconfirmed successful close', async () => {

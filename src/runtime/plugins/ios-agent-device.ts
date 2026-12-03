@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { existsSync, mkdirSync, realpathSync } from 'fs';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'fs';
 import { delimiter, dirname, isAbsolute, join } from 'path';
 import { spawnSync } from 'child_process';
 import { performance } from 'perf_hooks';
@@ -529,6 +529,22 @@ function artifactDir(input: AssistantPluginActionExecutionInput, interactionId: 
   return path;
 }
 
+function reclaimClosedSimulatorInteractionState(
+  input: AssistantPluginActionExecutionInput,
+  record: InteractionSessionRecord,
+): void {
+  if (record.provider !== SIMULATOR_PROVIDER) return;
+  // The provider session must already be proven absent before calling this.
+  // Remove only Forge's per-interaction Simulator state; screenshots live in
+  // the separate artifacts namespace and retain their existing evidence policy.
+  try {
+    rmSync(join(interactionRoot(input, record.interactionId), 'state'), { recursive: true, force: true });
+  } catch {
+    // Provider/lease cleanup is authoritative. A filesystem cleanup failure must
+    // not resurrect the closed session; later maintenance may reclaim leftovers.
+  }
+}
+
 function sessionEnv(input: AssistantPluginActionExecutionInput, record: InteractionSessionRecord): NodeJS.ProcessEnv {
   const config = readSigningConfig(input, record.interactionId);
   return withTrustedNodePath({
@@ -1032,7 +1048,10 @@ function bestEffortClose(input: AssistantPluginActionExecutionInput, record: Int
     timeoutMs: 30_000,
     env: sessionEnv(input, record),
   });
-  if (providerSessionAlreadyAbsent(result)) return true;
+  if (providerSessionAlreadyAbsent(result)) {
+    reclaimClosedSimulatorInteractionState(input, record);
+    return true;
+  }
   if (!result.ok) return false;
   try {
     const parsed = JSON.parse(result.stdout.trim()) as { success?: unknown };
@@ -1048,7 +1067,9 @@ function bestEffortClose(input: AssistantPluginActionExecutionInput, record: Int
     timeoutMs: 10_000,
     env: sessionEnv(input, record),
   });
-  return providerSessionAbsentFromInventory(inventory, record.sessionId);
+  const absent = providerSessionAbsentFromInventory(inventory, record.sessionId);
+  if (absent) reclaimClosedSimulatorInteractionState(input, record);
+  return absent;
 }
 
 /** A Forge interaction is not live authority after its provider session is gone.
@@ -2822,13 +2843,10 @@ export async function executeIosAgentDeviceAction(input: AssistantPluginActionEx
       return { provider: 'agent-device', interaction: record, result: bounded(redactEventEvidence(result)) };
     }
     case 'agent_device_close': {
-      if (!isInteractionSessionActive(record.status)) {
-        return { provider: 'agent-device', interaction: record, alreadyClosed: true };
-      }
+      // A terminal Forge record is not proof that the provider daemon/Runner is
+      // gone. Reconcile the exact provider session even for failed/unknown/closed
+      // records so explicit close cannot strand XCTest resources (#735).
       return await serializeInteractionCommand(input, record, async (current) => {
-        if (!isInteractionSessionActive(current.status)) {
-          return { provider: 'agent-device', interaction: current, alreadyClosed: true };
-        }
         const args = ['close'];
         if (current.provider === SIMULATOR_PROVIDER && input.args.shutdown_simulator === true) args.push('--shutdown');
         patchInteractionSession(input.repoRoot, current.provider, current.interactionId, { status: 'closing' });
@@ -2843,6 +2861,7 @@ export async function executeIosAgentDeviceAction(input: AssistantPluginActionEx
           const closed = patchInteractionSession(input.repoRoot, current.provider, current.interactionId, { status: 'closed' }) ?? current;
           if (current.provider === DEVICE_PROVIDER) releaseIosDeviceOwnership(input.controllerHome, current.owner.repoId, current.interactionId, current.targetId);
           releaseSimulatorInteractionLease(input, current);
+          reclaimClosedSimulatorInteractionState(input, current);
           return {
             provider: 'agent-device',
             interaction: closed,
