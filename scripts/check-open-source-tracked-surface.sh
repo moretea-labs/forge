@@ -34,6 +34,7 @@ is_allowlisted() {
   local path="$1"
   local entry
   for entry in "${ALLOWLIST[@]:-}"; do
+    # shellcheck disable=SC2053 # Allowlist entries may intentionally contain glob patterns.
     if [[ "$path" == "$entry" || "$path" == $entry ]]; then
       return 0
     fi
@@ -82,6 +83,7 @@ declare -a FORBIDDEN_PATH_GLOBS=(
 path_forbidden=0
 for path in "${TRACKED[@]}"; do
   for glob in "${FORBIDDEN_PATH_GLOBS[@]}"; do
+    # shellcheck disable=SC2053 # Match the configured forbidden path globs.
     if [[ "$path" == $glob ]]; then
       if is_allowlisted "$path"; then
         continue
@@ -110,12 +112,12 @@ scan_content() {
     # NativeWorkspaceTests path-redaction tests, not maintainer home paths.
     if [[ "$class" == "personal-macos-path" && "$path" == "apps/desktop-native/Tests/ForgeNativeTests/NativeWorkspaceTests.swift" ]]; then
       case "$match" in
-        *'"/Users/example/secret/diagram.png"'*|*'file:///Users/test/private.png'*) continue ;;
+      *'"/Users/example/secret/diagram.png"'* | *'file:///Users/test/private.png'*) continue ;;
       esac
     fi
     # Skip binary-ish / lock noise.
     case "$path" in
-      bun.lock|package-lock.json|*.png|*.svg|*.jpg|*.jpeg|*.gif|*.webp|*.pdf) continue ;;
+    bun.lock | package-lock.json | *.png | *.svg | *.jpg | *.jpeg | *.gif | *.webp | *.pdf) continue ;;
     esac
     echo "BLOCK content-${class}: ${path}:${line_no}"
     content_hits=$((content_hits + 1))
