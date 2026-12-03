@@ -60,17 +60,25 @@ function installMock(
     const action = args[0] ?? '';
     calls.push(action);
     onAction?.(action);
-    const data = action === '--version' ? '0.19.3'
-      : action === 'devices' ? JSON.stringify({ success: true, data: { devices: [
-        { platform: 'ios', id: targetId, name: 'OCR QA', kind: 'simulator', booted: true },
-      ] } })
-      : action === 'session' ? JSON.stringify({ success: true, data: { sessions } })
-      : action === 'open' ? JSON.stringify({ success: true, data: { session: 'new-session' } })
-      : action === 'events' ? JSON.stringify({ success: true, data: { events: [] } })
-      : action === 'close' ? (closeResponse === 'success'
-        ? JSON.stringify({ success: true, data: { closed: true } })
-        : JSON.stringify({ success: false, error: { code: 'SESSION_NOT_FOUND' } }))
-      : '';
+    const data =
+      action === '--version'
+        ? '0.19.3'
+        : action === 'devices'
+          ? JSON.stringify({
+              success: true,
+              data: { devices: [{ platform: 'ios', id: targetId, name: 'OCR QA', kind: 'simulator', booted: true }] },
+            })
+          : action === 'session'
+            ? JSON.stringify({ success: true, data: { sessions } })
+            : action === 'open'
+              ? JSON.stringify({ success: true, data: { session: 'new-session' } })
+              : action === 'events'
+                ? JSON.stringify({ success: true, data: { events: [] } })
+                : action === 'close'
+                  ? closeResponse === 'success'
+                    ? JSON.stringify({ success: true, data: { closed: true } })
+                    : JSON.stringify({ success: false, error: { code: 'SESSION_NOT_FOUND' } })
+                  : '';
     const ok = action !== 'help' && (action !== 'close' || closeResponse === 'success');
     return { ok, status: ok ? 0 : 1, stdout: data, stderr: '', command: [command, ...args] };
   };
@@ -102,8 +110,12 @@ function seedSimulatorState(f: ReturnType<typeof fixture>, interactionId = oldId
 
 async function open(f: ReturnType<typeof fixture>) {
   return executeIosAgentDeviceAction({
-    controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-    pluginId: 'ios', actionId: 'agent_device_open', requestId: 'open-new',
+    controllerHome: f.controllerHome,
+    repoId: 'repo-ios-192',
+    repoRoot: f.repoRoot,
+    pluginId: 'ios',
+    actionId: 'agent_device_open',
+    requestId: 'open-new',
     args: { app: 'com.example.medication', device: 'OCR QA' },
     origin: { surface: 'local-ui', actor: 'test' },
   });
@@ -118,17 +130,28 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
   it('reports one scoped active Simulator owner without mutating the provider or leaking app instructions', async () => {
     const f = fixture();
     const calls = installMock([{ session: oldSession }]);
-    const status = () => executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_status', requestId: 'observe-owner',
-      args: {}, origin: { surface: 'local-ui', actor: 'test' },
-    });
+    const status = () =>
+      executeIosAgentDeviceAction({
+        controllerHome: f.controllerHome,
+        repoId: 'repo-ios-192',
+        repoRoot: f.repoRoot,
+        pluginId: 'ios',
+        actionId: 'agent_device_status',
+        requestId: 'observe-owner',
+        args: {},
+        origin: { surface: 'local-ui', actor: 'test' },
+      });
     const observed = await status();
-    expect(observed.activeInteractions).toEqual([{
-      interactionId: oldId, provider: 'ios-simulator', targetId,
-      status: 'waiting_for_user', owner: { repoId: 'repo-ios-192' },
-      expiresAt: '2026-11-02T09:19:11.000Z',
-    }]);
+    expect(observed.activeInteractions).toEqual([
+      {
+        interactionId: oldId,
+        provider: 'ios-simulator',
+        targetId,
+        status: 'waiting_for_user',
+        owner: { repoId: 'repo-ios-192' },
+        expiresAt: '2026-11-02T09:19:11.000Z',
+      },
+    ]);
     expect(JSON.stringify(observed.activeInteractions)).not.toContain('com.example.medication');
     expect(calls).not.toContain('session');
     expect(calls).not.toContain('close');
@@ -146,9 +169,11 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
 
     // Reverse ordering: a running XCTest/Simulator owner prevents AgentDevice
     // from starting its provider session. No second ownership path is consulted.
-    expect(acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'xctest-before-agent', claim, { visibility: 'ephemeral' },
-    ).acquired).toBe(true);
+    expect(
+      acquireExecutionLeases(f.controllerHome, 'repo-other-xctest', 'xctest-before-agent', claim, {
+        visibility: 'ephemeral',
+      }).acquired,
+    ).toBe(true);
     await expect(open(f)).rejects.toMatchObject({ code: 'PLUGIN_RESOURCE_BUSY' });
     expect(calls).not.toContain('open');
     releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'xctest-before-agent');
@@ -158,30 +183,44 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const interactionId = (opened.interaction as { interactionId: string }).interactionId;
     expect((opened.interaction as { status: string }).status).toBe('waiting_for_user');
     expect((opened.interaction as { expiresAt: string }).expiresAt).toBe('2026-11-02T08:48:00.000Z');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.resourceKey === simulatorResource)).toEqual([]);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource),
+    ).toEqual([]);
     // Device B does not wait for AgentDevice/XCTest on device A.
     const separate = acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'independent-device', [{
-        resourceKey: otherResource, mode: 'write',
-      }], { visibility: 'ephemeral' },
+      f.controllerHome,
+      'repo-other-xctest',
+      'independent-device',
+      [
+        {
+          resourceKey: otherResource,
+          mode: 'write',
+        },
+      ],
+      { visibility: 'ephemeral' },
     );
     expect(separate.acquired).toBe(true);
     releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'independent-device');
     // A waiting interaction leaves the legacy host-wide resource available.
     const legacy = acquireExecutionLeases(
-      f.controllerHome, 'repo-legacy-xctest', 'legacy-fence', [{
-        resourceKey: 'host-service:ios-simulator-test', mode: 'write',
-      }], { visibility: 'ephemeral' },
+      f.controllerHome,
+      'repo-legacy-xctest',
+      'legacy-fence',
+      [
+        {
+          resourceKey: 'host-service:ios-simulator-test',
+          mode: 'write',
+        },
+      ],
+      { visibility: 'ephemeral' },
     );
     expect(legacy.acquired).toBe(true);
     releaseExecutionLeases(f.controllerHome, 'repo-legacy-xctest', 'legacy-fence');
 
-
     // A waiting_for_user interaction is idle and does not fence another XCTest.
-    const blocked = acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'xctest-after-agent', claim, { visibility: 'ephemeral' },
-    );
+    const blocked = acquireExecutionLeases(f.controllerHome, 'repo-other-xctest', 'xctest-after-agent', claim, {
+      visibility: 'ephemeral',
+    });
     expect(blocked.acquired).toBe(true);
     releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'xctest-after-agent');
 
@@ -191,35 +230,51 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const closeLeaseCounts: number[] = [];
     installMock([{ session: sessionId }], 'success', undefined, (action) => {
       if (action === 'close' || action === 'session') {
-        closeLeaseCounts.push(listActiveLeases(f.controllerHome, 'repo-ios-192')
-          .filter((lease) => lease.resourceKey === simulatorResource).length);
+        closeLeaseCounts.push(
+          listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource)
+            .length,
+        );
       }
     });
-    await expect(executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_close', requestId: 'close-new-unverified',
-      args: { interaction_id: interactionId },
-      origin: { surface: 'local-ui', actor: 'test' },
-    })).rejects.toMatchObject({ code: 'AGENT_DEVICE_CLEANUP_UNVERIFIED' });
+    await expect(
+      executeIosAgentDeviceAction({
+        controllerHome: f.controllerHome,
+        repoId: 'repo-ios-192',
+        repoRoot: f.repoRoot,
+        pluginId: 'ios',
+        actionId: 'agent_device_close',
+        requestId: 'close-new-unverified',
+        args: { interaction_id: interactionId },
+        origin: { surface: 'local-ui', actor: 'test' },
+      }),
+    ).rejects.toMatchObject({ code: 'AGENT_DEVICE_CLEANUP_UNVERIFIED' });
     expect(closeLeaseCounts).toEqual([1, 1]);
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.resourceKey === simulatorResource)).toHaveLength(1);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource),
+    ).toHaveLength(1);
 
     // Provider-confirmed terminal close releases the exact lifetime owner.
     installMock([], 'already_absent');
     const closed = await executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_close', requestId: 'close-new-confirmed',
+      controllerHome: f.controllerHome,
+      repoId: 'repo-ios-192',
+      repoRoot: f.repoRoot,
+      pluginId: 'ios',
+      actionId: 'agent_device_close',
+      requestId: 'close-new-confirmed',
       args: { interaction_id: interactionId },
       origin: { surface: 'local-ui', actor: 'test' },
     });
     expect((closed.interaction as { status: string }).status).toBe('closed');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.resourceKey === simulatorResource)).toEqual([]);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource),
+    ).toEqual([]);
 
-    expect(acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'xctest-after-close', claim, { visibility: 'ephemeral' },
-    ).acquired).toBe(true);
+    expect(
+      acquireExecutionLeases(f.controllerHome, 'repo-other-xctest', 'xctest-after-close', claim, {
+        visibility: 'ephemeral',
+      }).acquired,
+    ).toBe(true);
     releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'xctest-after-close');
   });
 
@@ -234,30 +289,43 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     let legacyBlocked = false;
     const calls = installMock([], 'already_absent', new Date('2026-11-02T08:38:00.000Z'), (action) => {
       if (action === 'open') {
-        openLeaseCount = listActiveLeases(f.controllerHome, 'repo-ios-192')
-          .filter((lease) => lease.resourceKey === simulatorResource).length;
+        openLeaseCount = listActiveLeases(f.controllerHome, 'repo-ios-192').filter(
+          (lease) => lease.resourceKey === simulatorResource,
+        ).length;
       }
       if (action === 'events') {
-        commandLeaseCount = listActiveLeases(f.controllerHome, 'repo-ios-192')
-          .filter((lease) => lease.ownerJobId === 'ios-agent-device:' + interactionId).length;
+        commandLeaseCount = listActiveLeases(f.controllerHome, 'repo-ios-192').filter(
+          (lease) => lease.ownerJobId === 'ios-agent-device:' + interactionId,
+        ).length;
         const same = acquireExecutionLeases(
-          f.controllerHome, 'repo-other-xctest', 'same-udid-during-command',
-          [{ resourceKey: simulatorResource, mode: 'write' }], { visibility: 'ephemeral' },
+          f.controllerHome,
+          'repo-other-xctest',
+          'same-udid-during-command',
+          [{ resourceKey: simulatorResource, mode: 'write' }],
+          { visibility: 'ephemeral' },
         );
         sameDeviceBlocked = !same.acquired;
         if (same.acquired) releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'same-udid-during-command');
         const different = acquireExecutionLeases(
-          f.controllerHome, 'repo-other-xctest', 'different-udid-during-command',
-          [{ resourceKey: otherResource, mode: 'write' }], { visibility: 'ephemeral' },
+          f.controllerHome,
+          'repo-other-xctest',
+          'different-udid-during-command',
+          [{ resourceKey: otherResource, mode: 'write' }],
+          { visibility: 'ephemeral' },
         );
         differentDeviceAcquired = different.acquired;
-        if (different.acquired) releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'different-udid-during-command');
+        if (different.acquired)
+          releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'different-udid-during-command');
         const legacy = acquireExecutionLeases(
-          f.controllerHome, 'repo-other-xctest', 'legacy-global-during-command',
-          [{ resourceKey: 'host-service:ios-simulator-test', mode: 'write' }], { visibility: 'ephemeral' },
+          f.controllerHome,
+          'repo-other-xctest',
+          'legacy-global-during-command',
+          [{ resourceKey: 'host-service:ios-simulator-test', mode: 'write' }],
+          { visibility: 'ephemeral' },
         );
         legacyBlocked = !legacy.acquired;
-        if (legacy.acquired) releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'legacy-global-during-command');
+        if (legacy.acquired)
+          releaseExecutionLeases(f.controllerHome, 'repo-other-xctest', 'legacy-global-during-command');
       }
     });
     const opened = await open(f);
@@ -266,8 +334,12 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     expect(listActiveLeases(f.controllerHome, 'repo-ios-192')).toEqual([]);
 
     await executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_events', requestId: 'scoped-command-lease',
+      controllerHome: f.controllerHome,
+      repoId: 'repo-ios-192',
+      repoRoot: f.repoRoot,
+      pluginId: 'ios',
+      actionId: 'agent_device_events',
+      requestId: 'scoped-command-lease',
       args: { interaction_id: interactionId },
       origin: { surface: 'local-ui', actor: 'test' },
     });
@@ -283,27 +355,40 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const f = fixture();
     installMock([], 'already_absent');
     const legacyResource = 'host-service:ios-simulator-test';
-    expect(acquireExecutionLeases(
-      f.controllerHome, 'repo-ios-192', 'ios-agent-device:' + oldId, [
-        { resourceKey: legacyResource, mode: 'write' },
-      ], { visibility: 'durable' },
-    ).acquired).toBe(true);
+    expect(
+      acquireExecutionLeases(
+        f.controllerHome,
+        'repo-ios-192',
+        'ios-agent-device:' + oldId,
+        [{ resourceKey: legacyResource, mode: 'write' }],
+        { visibility: 'durable' },
+      ).acquired,
+    ).toBe(true);
 
     await executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_events', requestId: 'legacy-session-renew',
+      controllerHome: f.controllerHome,
+      repoId: 'repo-ios-192',
+      repoRoot: f.repoRoot,
+      pluginId: 'ios',
+      actionId: 'agent_device_events',
+      requestId: 'legacy-session-renew',
       args: { interaction_id: oldId },
       origin: { surface: 'local-ui', actor: 'test' },
     });
-    const held = listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.ownerJobId === 'ios-agent-device:' + oldId);
+    const held = listActiveLeases(f.controllerHome, 'repo-ios-192').filter(
+      (lease) => lease.ownerJobId === 'ios-agent-device:' + oldId,
+    );
     expect(held).toHaveLength(1);
     expect(held[0]?.resourceKey).toBe(legacyResource);
-    expect(acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'cannot-pass-old-global', [
-        { resourceKey: otherResource, mode: 'write' },
-      ], { visibility: 'ephemeral' },
-    ).acquired).toBe(false);
+    expect(
+      acquireExecutionLeases(
+        f.controllerHome,
+        'repo-other-xctest',
+        'cannot-pass-old-global',
+        [{ resourceKey: otherResource, mode: 'write' }],
+        { visibility: 'ephemeral' },
+      ).acquired,
+    ).toBe(false);
     releaseExecutionLeases(f.controllerHome, 'repo-ios-192', 'ios-agent-device:' + oldId);
   });
 
@@ -315,32 +400,47 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const interactionId = (opened.interaction as { interactionId: string }).interactionId;
     const ownerJobId = `ios-agent-device:${interactionId}`;
     expect((opened.interaction as { expiresAt: string }).expiresAt).toBe('2026-11-02T08:48:00.000Z');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.ownerJobId === ownerJobId)).toEqual([]);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.ownerJobId === ownerJobId),
+    ).toEqual([]);
 
     // Read-only status must not silently extend resource ownership.
     installMock([], 'already_absent', new Date('2026-11-02T08:43:00.000Z'));
     await executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_status', requestId: 'status-no-heartbeat',
-      args: {}, origin: { surface: 'local-ui', actor: 'test' },
+      controllerHome: f.controllerHome,
+      repoId: 'repo-ios-192',
+      repoRoot: f.repoRoot,
+      pluginId: 'ios',
+      actionId: 'agent_device_status',
+      requestId: 'status-no-heartbeat',
+      args: {},
+      origin: { surface: 'local-ui', actor: 'test' },
     });
-    expect(readInteractionSession(f.repoRoot, 'ios-simulator', interactionId)?.expiresAt)
-      .toBe('2026-11-02T08:48:00.000Z');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.ownerJobId === ownerJobId)).toEqual([]);
+    expect(readInteractionSession(f.repoRoot, 'ios-simulator', interactionId)?.expiresAt).toBe(
+      '2026-11-02T08:48:00.000Z',
+    );
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.ownerJobId === ownerJobId),
+    ).toEqual([]);
 
     // Real provider activity extends the interaction TTL and uses a scoped
     // lease only for the duration of the command.
     await executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_events', requestId: 'activity-renews-owner',
-      args: { interaction_id: interactionId }, origin: { surface: 'local-ui', actor: 'test' },
+      controllerHome: f.controllerHome,
+      repoId: 'repo-ios-192',
+      repoRoot: f.repoRoot,
+      pluginId: 'ios',
+      actionId: 'agent_device_events',
+      requestId: 'activity-renews-owner',
+      args: { interaction_id: interactionId },
+      origin: { surface: 'local-ui', actor: 'test' },
     });
-    expect(readInteractionSession(f.repoRoot, 'ios-simulator', interactionId)?.expiresAt)
-      .toBe('2026-11-02T08:53:00.000Z');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.ownerJobId === ownerJobId)).toEqual([]);
+    expect(readInteractionSession(f.repoRoot, 'ios-simulator', interactionId)?.expiresAt).toBe(
+      '2026-11-02T08:53:00.000Z',
+    );
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.ownerJobId === ownerJobId),
+    ).toEqual([]);
   });
 
   it('allows cross-repository XCTest admission immediately while waiting for user', async () => {
@@ -350,12 +450,18 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const opened = await open(f);
     const interactionId = (opened.interaction as { interactionId: string }).interactionId;
     expect((opened.interaction as { status: string }).status).toBe('waiting_for_user');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.ownerJobId === 'ios-agent-device:' + interactionId)).toEqual([]);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter(
+        (lease) => lease.ownerJobId === 'ios-agent-device:' + interactionId,
+      ),
+    ).toEqual([]);
 
     const claim = [{ resourceKey: simulatorResource, mode: 'write' as const }];
     const admission = acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'xctest-while-waiting-for-user', claim,
+      f.controllerHome,
+      'repo-other-xctest',
+      'xctest-while-waiting-for-user',
+      claim,
       { visibility: 'ephemeral' },
     );
     expect(admission.acquired).toBe(true);
@@ -368,22 +474,31 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     let interactionId = '';
     let releaseFirst!: () => void;
     let firstStarted!: () => void;
-    const firstStartedPromise = new Promise<void>((resolve) => { firstStarted = resolve; });
+    const firstStartedPromise = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
     const leaseCountsAtProvider: number[] = [];
     let eventsCalls = 0;
-    const scopedLeases = () => listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.ownerJobId === 'ios-agent-device:' + interactionId
-        && lease.resourceKey === simulatorResource).length;
+    const scopedLeases = () =>
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter(
+        (lease) => lease.ownerJobId === 'ios-agent-device:' + interactionId && lease.resourceKey === simulatorResource,
+      ).length;
 
     const runCommand = (command: string, args: string[]) => {
       const action = args[0] ?? '';
-      const data = action === '--version' ? '0.19.3'
-        : action === 'devices' ? JSON.stringify({ success: true, data: { devices: [
-          { platform: 'ios', id: targetId, name: 'OCR QA', kind: 'simulator', booted: true },
-        ] } })
-        : action === 'open' ? JSON.stringify({ success: true, data: { session: 'new-session' } })
-        : action === 'events' ? JSON.stringify({ success: true, data: { events: [] } })
-        : '';
+      const data =
+        action === '--version'
+          ? '0.19.3'
+          : action === 'devices'
+            ? JSON.stringify({
+                success: true,
+                data: { devices: [{ platform: 'ios', id: targetId, name: 'OCR QA', kind: 'simulator', booted: true }] },
+              })
+            : action === 'open'
+              ? JSON.stringify({ success: true, data: { session: 'new-session' } })
+              : action === 'events'
+                ? JSON.stringify({ success: true, data: { events: [] } })
+                : '';
       const ok = ['--version', 'devices', 'open', 'events'].includes(action);
       return { ok, status: ok ? 0 : 1, stdout: data, stderr: '', command: [command, ...args] };
     };
@@ -393,7 +508,9 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
       leaseCountsAtProvider.push(scopedLeases());
       if (eventsCalls === 1) {
         firstStarted();
-        await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
       }
       return runCommand(command, args);
     };
@@ -406,12 +523,17 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
 
     const opened = await open(f);
     interactionId = (opened.interaction as { interactionId: string }).interactionId;
-    const events = (requestId: string) => executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_events', requestId,
-      args: { interaction_id: interactionId },
-      origin: { surface: 'local-ui', actor: 'test' },
-    });
+    const events = (requestId: string) =>
+      executeIosAgentDeviceAction({
+        controllerHome: f.controllerHome,
+        repoId: 'repo-ios-192',
+        repoRoot: f.repoRoot,
+        pluginId: 'ios',
+        actionId: 'agent_device_events',
+        requestId,
+        args: { interaction_id: interactionId },
+        origin: { surface: 'local-ui', actor: 'test' },
+      });
 
     const first = events('queued-lease-first');
     await firstStartedPromise;
@@ -432,17 +554,26 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const f = fixture();
     const calls = installMock([{ session: oldSession }], 'success', new Date('2026-11-02T10:38:00.000Z'));
     const owner = acquireExecutionLeases(
-      f.controllerHome, 'repo-other-xctest', 'active-xctest-during-expiry',
-      [{ resourceKey: simulatorResource, mode: 'write' }], { visibility: 'ephemeral' },
+      f.controllerHome,
+      'repo-other-xctest',
+      'active-xctest-during-expiry',
+      [{ resourceKey: simulatorResource, mode: 'write' }],
+      { visibility: 'ephemeral' },
     );
     expect(owner.acquired).toBe(true);
 
-    await expect(executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_events', requestId: 'expired-session-protected',
-      args: { interaction_id: oldId },
-      origin: { surface: 'local-ui', actor: 'test' },
-    })).rejects.toMatchObject({ code: 'PLUGIN_RESOURCE_BUSY' });
+    await expect(
+      executeIosAgentDeviceAction({
+        controllerHome: f.controllerHome,
+        repoId: 'repo-ios-192',
+        repoRoot: f.repoRoot,
+        pluginId: 'ios',
+        actionId: 'agent_device_events',
+        requestId: 'expired-session-protected',
+        args: { interaction_id: oldId },
+        origin: { surface: 'local-ui', actor: 'test' },
+      }),
+    ).rejects.toMatchObject({ code: 'PLUGIN_RESOURCE_BUSY' });
     expect(calls).not.toContain('close');
     expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)?.status).toBe('waiting_for_user');
     expect(listActiveLeases(f.controllerHome, 'repo-other-xctest')).toHaveLength(1);
@@ -464,16 +595,22 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const f = fixture();
     const statePath = seedSimulatorState(f);
     const calls = installMock([{ session: oldSession }], 'success');
-    const close = () => executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_close', requestId: 'close-old',
-      args: { interaction_id: oldId },
-      origin: { surface: 'local-ui', actor: 'test' },
-    });
+    const close = () =>
+      executeIosAgentDeviceAction({
+        controllerHome: f.controllerHome,
+        repoId: 'repo-ios-192',
+        repoRoot: f.repoRoot,
+        pluginId: 'ios',
+        actionId: 'agent_device_close',
+        requestId: 'close-old',
+        args: { interaction_id: oldId },
+        origin: { surface: 'local-ui', actor: 'test' },
+      });
     await expect(close()).rejects.toMatchObject({ code: 'AGENT_DEVICE_CLEANUP_UNVERIFIED' });
     expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)?.status).toBe('closing');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.resourceKey === simulatorResource)).toHaveLength(1);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource),
+    ).toHaveLength(1);
     expect(existsSync(statePath)).toBe(true);
     expect(calls).toContain('close');
     expect(calls).toContain('session');
@@ -500,8 +637,12 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     const calls = installMock([], 'success');
 
     const closed = await executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_close', requestId: 'close-terminal-failed',
+      controllerHome: f.controllerHome,
+      repoId: 'repo-ios-192',
+      repoRoot: f.repoRoot,
+      pluginId: 'ios',
+      actionId: 'agent_device_close',
+      requestId: 'close-terminal-failed',
       args: { interaction_id: oldId },
       origin: { surface: 'local-ui', actor: 'test' },
     });
@@ -519,24 +660,33 @@ describe('iOS agent-device abandoned interaction recovery (Issue #192)', () => {
     installMock([{ session: oldSession }], 'success', new Date('2026-11-02T10:38:00.000Z'));
     await expect(open(f)).rejects.toMatchObject({ code: 'PLUGIN_RESOURCE_BUSY' });
     expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)).toMatchObject({
-      status: 'closing', error: { code: 'AGENT_DEVICE_CLEANUP_FAILED' },
+      status: 'closing',
+      error: { code: 'AGENT_DEVICE_CLEANUP_FAILED' },
     });
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.resourceKey === simulatorResource)).toHaveLength(1);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource),
+    ).toHaveLength(1);
   });
 
   it('fails closed when the provider claims close success but inventory is malformed', async () => {
     const f = fixture();
     installMock('unavailable', 'success');
-    await expect(executeIosAgentDeviceAction({
-      controllerHome: f.controllerHome, repoId: 'repo-ios-192', repoRoot: f.repoRoot,
-      pluginId: 'ios', actionId: 'agent_device_close', requestId: 'close-malformed',
-      args: { interaction_id: oldId },
-      origin: { surface: 'local-ui', actor: 'test' },
-    })).rejects.toMatchObject({ code: 'AGENT_DEVICE_CLEANUP_UNVERIFIED' });
+    await expect(
+      executeIosAgentDeviceAction({
+        controllerHome: f.controllerHome,
+        repoId: 'repo-ios-192',
+        repoRoot: f.repoRoot,
+        pluginId: 'ios',
+        actionId: 'agent_device_close',
+        requestId: 'close-malformed',
+        args: { interaction_id: oldId },
+        origin: { surface: 'local-ui', actor: 'test' },
+      }),
+    ).rejects.toMatchObject({ code: 'AGENT_DEVICE_CLEANUP_UNVERIFIED' });
     expect(readInteractionSession(f.repoRoot, 'ios-simulator', oldId)?.status).toBe('closing');
-    expect(listActiveLeases(f.controllerHome, 'repo-ios-192')
-      .filter((lease) => lease.resourceKey === simulatorResource)).toHaveLength(1);
+    expect(
+      listActiveLeases(f.controllerHome, 'repo-ios-192').filter((lease) => lease.resourceKey === simulatorResource),
+    ).toHaveLength(1);
   });
 
   it('never steals an existing provider session', async () => {

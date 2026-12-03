@@ -45,33 +45,6 @@ jobs:
       - name: Install dependencies from the committed Bun lockfile
         run: bun install --frozen-lockfile
 
-      - name: Format iOS cleanup files for diagnostic artifact
-        run: bun x biome format --write src/runtime/plugins/ios-agent-device.ts tests/runtime/ios-agent-device-orphan-reclaim.test.ts
-
-      - name: Upload formatted iOS cleanup files
-        uses: actions/upload-artifact@v4
-        with:
-          name: biome-formatted-ios-cleanup
-          path: |
-            src/runtime/plugins/ios-agent-device.ts
-            tests/runtime/ios-agent-device-orphan-reclaim.test.ts
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Emit formatted iOS cleanup content
-        run: |
-          echo FORGE_BIOME_AGENT_B64_BEGIN
-          base64 -w0 src/runtime/plugins/ios-agent-device.ts
-          echo
-          echo FORGE_BIOME_AGENT_B64_END
-          echo FORGE_BIOME_TEST_B64_BEGIN
-          base64 -w0 tests/runtime/ios-agent-device-orphan-reclaim.test.ts
-          echo
-          echo FORGE_BIOME_TEST_B64_END
-
-      - name: Restore committed iOS cleanup files
-        run: git checkout -- src/runtime/plugins/ios-agent-device.ts tests/runtime/ios-agent-device-orphan-reclaim.test.ts
-
       - name: Run one content-addressed main gate
         env:
           TEST_BASE_REF: ${{ github.event.before || format('origin/{0}', github.base_ref || 'main') }}
