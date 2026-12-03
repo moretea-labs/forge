@@ -1,17 +1,17 @@
 ---
 layout: default
-title: "Forge Wiki — ChatGPT MCP for local computer and software tasks"
+title: "Forge Documentation — ChatGPT MCP for local computer and software tasks"
 description: "Forge: local-first ChatGPT MCP for secure computer use, browser automation, coding, and developer workflows."
 permalink: /
 ---
 
-# Forge Wiki — ChatGPT MCP for local computer and software tasks
+# Forge Documentation — ChatGPT MCP for local computer and software tasks
 
-Forge is a local-first, permission-scoped MCP action runtime for ChatGPT and other explicitly selected external controllers. It gives ChatGPT durable execution tools for local files, Git repositories, browsers, and authorized services—**without putting an additional AI agent inside Forge**. The product is intentionally Direct-first: ordinary bounded work stays lightweight, while Process Runtime, Work, worktrees, scheduling, and Recovery exist for the cases that actually need lifecycle or isolation.
+Forge is a local-first, permission-scoped MCP action runtime for ChatGPT and other explicitly selected external controllers. It gives ChatGPT durable execution tools for local files, Git repositories, browsers, and authorized services—**without putting an additional AI agent inside Forge**. The product is intentionally Direct-first: ordinary bounded work stays lightweight, while Process Runtime, managed runs, worktrees, scheduling, and Recovery handle the cases that need durability or isolation.
 
 ## Get started with the latest stable version
 
-Install [Forge v1.8.1](https://github.com/moretea-labs/forge/releases/tag/v1.8.1) from [npm](https://www.npmjs.com/package/@moretea-labs/forge):
+Install [Forge v1.9.0](https://github.com/moretea-labs/forge/releases/tag/v1.9.0) from [npm](https://www.npmjs.com/package/@moretea-labs/forge):
 
 ```bash
 npm install -g @moretea-labs/forge@latest
@@ -26,8 +26,9 @@ macOS and Linux are supported; WSL2 is the recommended Windows path. Native Wind
 
 - New user: [Quick Start](Quick-Start.html)
 - Installation choices: [Installation](Installation.html)
+- Connect ChatGPT: [English](Connecting-ChatGPT.html) · [中文](Connecting-ChatGPT.zh-CN.html)
 - Product model: [Core Concepts](Core-Concepts.html)
-- Request-to-evidence flow: [Work Lifecycle](Work-Lifecycle.html)
+- Request-to-evidence flow: [Execution Lifecycle](Execution-Lifecycle.html)
 - System boundaries: [Architecture](Architecture.html)
 - Runtime behavior: [Runtime Architecture](Runtime-Architecture.html)
 - Source implementation map: [Implementation](Implementation.html)
@@ -46,12 +47,12 @@ Plugin capability completeness is deliberately separate from the core Runtime ba
 
 ## What belongs where
 
-The Wiki explains stable concepts, architecture, implementation boundaries, and common operator decisions. Exact source contracts, compatibility matrices, tests, and incident procedures remain versioned in the [repository documentation](https://github.com/moretea-labs/forge/tree/main/docs). When Wiki content and repository source disagree, the versioned repository source is authoritative.
+The Pages site explains stable user concepts and operator decisions. Exact behavior is defined by current source and tests; product requirements, architecture decisions, progress, and acceptance evidence are maintained in GitHub Issues/Project instead of a second internal documentation tree.
 
 ## Project links
 
 - [Repository](https://github.com/moretea-labs/forge)
-- [Documentation hub](https://github.com/moretea-labs/forge/blob/main/docs/README.md)
+- [Documentation site](https://moretea-labs.github.io/forge/)
 - [Issues](https://github.com/moretea-labs/forge/issues)
 - [Support](https://github.com/moretea-labs/forge/blob/main/SUPPORT.md)
 - [Security policy](https://github.com/moretea-labs/forge/blob/main/SECURITY.md)

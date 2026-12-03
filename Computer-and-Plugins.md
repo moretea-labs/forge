@@ -60,7 +60,7 @@ Re-running a provider's `forge plugin install <id>` uses the version pinned by t
 
 ## How to use from ChatGPT
 
-After [connecting ChatGPT to Forge MCP](https://github.com/moretea-labs/forge/blob/main/docs/tutorials/02-connect-chatgpt.md), ask for a bounded goal:
+After [connecting ChatGPT to Forge MCP](Connecting-ChatGPT.html), ask for a bounded goal:
 
 - “Inspect the currently open Chrome page, check form fields, and report what is wrong.”
 - “Read the authorized Finder folder, organize the documents, and show me the result.”
@@ -82,4 +82,4 @@ forge doctor
 
 If Browser readiness mentions Playwright, ensure the selected Browser attach mode and its browser dependencies are configured; native Chrome/Vivaldi attachment and managed Playwright browsing have different requirements. If Computer is not ready, resolve the reported macOS permissions/native provider state; if Figma reports a missing socket, start/configure the Figma bridge rather than repeatedly reinstalling Forge.
 
-More detail: [Plugin Management](https://github.com/moretea-labs/forge/blob/main/docs/forge-plugin-management.md), [Browser runbook](https://github.com/moretea-labs/forge/blob/main/docs/operations/controller-browser-plugin.md), and [Security Model](Security-Model.html).
+More detail: [Integrations](Integrations.html), [Operations](Operations.html), and [Security Model](Security-Model.html).

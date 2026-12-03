@@ -21,7 +21,7 @@ forge setup configure --controller chatgpt --tunnel auto
 forge setup next
 ~~~
 
-按程序提示完成 Package Runtime 和 ChatGPT MCP 连接。详见[连接 ChatGPT 中文教程](https://github.com/moretea-labs/forge/blob/main/docs/tutorials/02-connect-chatgpt.zh-CN.md)。
+按程序提示完成 Package Runtime 和 ChatGPT MCP 连接。详见[连接 ChatGPT 中文教程](Connecting-ChatGPT.zh-CN.html)。
 
 ## 第二步：macOS 安装 Computer
 
@@ -38,7 +38,7 @@ forge computer update
 forge computer doctor
 ~~~
 
-Computer 原生实现是 [Forge Desktop Operator](https://github.com/moretea-labs/forge-desktop-operator)，Forge v1.8.1 官方目录固定版本为 **v0.4.5**。使用桌面观察、截图、点击、输入时，macOS 可能需要手动授予**辅助功能**和**屏幕录制**权限。
+Computer 原生实现是 [Forge Desktop Operator](https://github.com/moretea-labs/forge-desktop-operator)，Forge v1.9.0 官方目录固定版本为 **v0.4.5**。使用桌面观察、截图、点击、输入时，macOS 可能需要手动授予**辅助功能**和**屏幕录制**权限。
 
 **Linux/Windows 没有这款 macOS 原生 Computer Provider**；不要把内置的文件/浏览器能力误认作跨平台原生桌面控制。Browser 使用独立的浏览器会话和权限边界。
 
@@ -51,7 +51,7 @@ forge plugin catalog
 forge plugin list --refresh
 ~~~
 
-| 插件 | v1.8.1 固定版本 | 用途 | 平台 |
+| 插件 | v1.9.0 固定版本 | 用途 | 平台 |
 | --- | --- | --- | --- |
 | Computer / Desktop Operator | v0.4.5 | 原生桌面观察与交互 | macOS |
 | Forge Design | v0.3.0 | 仓库设计工作区与设计产物 | macOS / Linux / Windows |
@@ -92,4 +92,4 @@ forge plugin list --refresh
 forge doctor
 ~~~
 
-[English Computer Guide](Computer-and-Plugins.html) · [插件管理](https://github.com/moretea-labs/forge/blob/main/docs/forge-plugin-management.md) · [平台支持说明](https://github.com/moretea-labs/forge/blob/main/docs/operations/platform-support.zh-CN.md)
+[English Computer Guide](Computer-and-Plugins.html) · [集成](Integrations.html) · [运维](Operations.html) · [安全模型](Security-Model.html)

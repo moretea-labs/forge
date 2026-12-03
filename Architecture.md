@@ -27,10 +27,10 @@ Gateway + bounded 19-tool controller surface
         |            +---- Process record + output + completion receipt
         |            +---- Claims / Leases / exact process identity
         |
-        +---- Durable Work / Scheduler ---- long-lived or dependency-aware work
+        +---- Scheduler / WorkflowRun ---- long-lived or dependency-aware execution
         |            |
-        |            +---- repository/check-out ownership
-        |            +---- optional isolated worktrees / workers / agents
+        |            +---- Process/resource coordination
+        |            +---- optional isolated workers where a real boundary requires them
         |
         v
 Controller Home + repository state + evidence
@@ -46,15 +46,15 @@ One Canonical Forge Runtime
 
 ### Client and tool surface
 
-The default ChatGPT-facing surface is bounded rather than exposing every internal handler. The five preferred facades are `rh_status`, `rh_access`, `rh_inbox`, `rh_context`, and `rh_work`; repository, patch, check, Process, plugin-dispatch, and result tools complete the current 19-tool connector schema. The exhaustive compatibility profile remains an implementation detail for explicit diagnostic clients.
+The public controller `tools/list` is a bounded 19-tool surface. Atomic repository, Git, plugin, browser, iOS, artifact, recovery, credential, Autopilot, and maintenance handlers may remain registered internally, but model-facing access goes through the stable direct tools, `capability_execute`, `plugin_action_execute`, or the `rh_*` facades instead of adding top-level choices. Managed credential authorization is routed through `rh_access.credential_*`; Requirement Autopilot is routed through `rh_project.autopilot_*`. Truly obsolete aliases are still retired at their source definitions rather than merely hidden.
 
 ### Repository identity
 
 Every registered-repository execution is bound to a stable `repoId` and an explicit `checkoutId`. The current working directory cannot silently override that identity. Explicit unregistered workspace execution is a separate authority and does not create a repository registration behind the user's back.
 
-### Direct versus durable work
+### Direct versus scheduled execution
 
-Investigation is not itself a reason to create Work. A small, understood change can stay Direct. Durable Work, worktrees, or workers are introduced when recovery, dependency tracking, isolation, long-running execution, or real risk requires them.
+A small, understood action can stay Direct. Long-running or dependency-aware execution uses the Scheduler, WorkflowRun, and Process Runtime; isolated workers or worktrees are mechanisms for real execution or Git boundaries, never a second task/progress authority.
 
 ### Process Runtime
 
@@ -80,13 +80,6 @@ One Canonical Runtime owns the active local execution authority and one whole-re
 - Integration and Git-ref mutation stay exclusive even when worktree implementation is parallel.
 - Shared checks can single-flight and reuse evidence rather than repeat physical execution for each session.
 
-## Authoritative documents
+## Authority
 
-- [System overview](https://github.com/moretea-labs/forge/blob/main/docs/architecture/../architecture/CURRENT.md)
-- [Architecture invariants](https://github.com/moretea-labs/forge/blob/main/docs/architecture/../architecture/CURRENT.md)
-- [Multi-repository execution](https://github.com/moretea-labs/forge/blob/main/docs/architecture/../architecture/CURRENT.md)
-- [Verification and release gates](https://github.com/moretea-labs/forge/blob/main/docs/architecture/../architecture/CURRENT.md)
-- [Implementation status](https://github.com/moretea-labs/forge/blob/main/docs/architecture/../architecture/CURRENT.md)
-- [Runtime directory map](https://github.com/moretea-labs/forge/blob/main/docs/architecture/../architecture/CURRENT.md)
-
-Historical snapshots explain previous designs but are not current Runtime contracts.
+Current source, public Kernel/domain APIs, static architecture checks, and focused tests define executable behavior. Product requirements, architecture decisions, progress, and acceptance evidence live in GitHub Issues/Project. Git history is the archive; this public page is explanatory, not a second engineering authority.

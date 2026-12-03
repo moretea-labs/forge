@@ -17,7 +17,7 @@ Authenticated MCP requests enter the in-process transport and Gateway adapter. T
 
 - bounded read or eligible ephemeral action -> Direct completion;
 - repository command or check -> Unified Process Runtime;
-- genuinely long-lived/dependency-aware objective -> durable Work/Scheduler path;
+- genuinely long-lived/dependency-aware execution -> Scheduler/WorkflowRun/Process path;
 - hard external/destructive boundary -> explicit authorization or refusal.
 
 The HTTP request does not become the owner of long-running execution.
@@ -54,4 +54,4 @@ Standalone Recovery is independent from the primary MCP endpoint. It verifies Ru
 
 Cloudflare or Tailscale terminates outside the Runtime and points at the configured loopback endpoint. Tunnel health and local Runtime health are separate evidence classes. A tunnel outage alone cannot authorize Runtime rollback.
 
-Detailed code boundaries are in [Implementation](Implementation.html); normative contracts live in the [current architecture set](https://github.com/moretea-labs/forge/tree/main/docs/architecture/current).
+Detailed code boundaries are in [Implementation](Implementation.html). Normative behavior lives in current source, public APIs, static architecture checks, and focused tests; architecture decisions and acceptance evidence are tracked in GitHub Issues/Project.
