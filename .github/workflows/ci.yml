@@ -58,6 +58,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Emit formatted iOS cleanup content
+        run: |
+          echo FORGE_BIOME_AGENT_B64_BEGIN
+          base64 -w0 src/runtime/plugins/ios-agent-device.ts
+          echo
+          echo FORGE_BIOME_AGENT_B64_END
+          echo FORGE_BIOME_TEST_B64_BEGIN
+          base64 -w0 tests/runtime/ios-agent-device-orphan-reclaim.test.ts
+          echo
+          echo FORGE_BIOME_TEST_B64_END
+
       - name: Restore committed iOS cleanup files
         run: git checkout -- src/runtime/plugins/ios-agent-device.ts tests/runtime/ios-agent-device-orphan-reclaim.test.ts
 
