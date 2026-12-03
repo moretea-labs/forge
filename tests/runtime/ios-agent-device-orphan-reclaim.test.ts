@@ -8,8 +8,16 @@ import {
   resetIosAgentDeviceRuntimeHooksForTest,
   setIosAgentDeviceRuntimeHooksForTest,
 } from '../../src/runtime/plugins/ios-agent-device';
-import { patchInteractionSession, readInteractionSession, writeInteractionSession } from '../../src/runtime/plugins/interaction-session';
-import { acquireExecutionLeases, listActiveLeases, releaseExecutionLeases } from '../../src/runtime/resources/leases/store';
+import {
+  patchInteractionSession,
+  readInteractionSession,
+  writeInteractionSession,
+} from '../../src/runtime/plugins/interaction-session';
+import {
+  acquireExecutionLeases,
+  listActiveLeases,
+  releaseExecutionLeases,
+} from '../../src/runtime/resources/leases/store';
 
 const roots: string[] = [];
 const oldId = 'ios_agent_device_old_simulator';

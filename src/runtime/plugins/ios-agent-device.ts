@@ -538,7 +538,10 @@ function reclaimClosedSimulatorInteractionState(
   // Remove only Forge's per-interaction Simulator state; screenshots live in
   // the separate artifacts namespace and retain their existing evidence policy.
   try {
-    rmSync(join(interactionRoot(input, record.interactionId), 'state'), { recursive: true, force: true });
+    rmSync(join(interactionRoot(input, record.interactionId), 'state'), {
+      recursive: true,
+      force: true,
+    });
   } catch {
     // Provider/lease cleanup is authoritative. A filesystem cleanup failure must
     // not resurrect the closed session; later maintenance may reclaim leftovers.
@@ -1544,12 +1547,22 @@ function hasAccessibilityEvidence(value: unknown): boolean {
 }
 
 function stringEvidence(value: unknown, output: string[] = []): string[] {
-  if (typeof value === 'string') output.push(value);
-  else if (Array.isArray(value)) value.forEach((entry) => stringEvidence(entry, output));
-  else if (value && typeof value === 'object') {
-    Object.values(value as Record<string, unknown>).forEach((entry) => stringEvidence(entry, output));
+  if (typeof value === 'string') {
+    output.push(value);
+  } else if (Array.isArray(value)) {
+    for (const entry of value) stringEvidence(entry, output);
+  } else if (value && typeof value === 'object') {
+    for (const entry of Object.values(value as Record<string, unknown>)) stringEvidence(entry, output);
   }
   return output;
+}
+
+function containsControlCharacter(value: string): boolean {
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    if (codePoint !== undefined && (codePoint <= 0x1f || codePoint === 0x7f)) return true;
+  }
+  return false;
 }
 
 function interactiveRef(value: unknown, terms: RegExp): string | undefined {
@@ -1580,7 +1593,7 @@ function boundedVisibleText(value: unknown, query: string): string[] {
 
 function validateJdQuery(value: unknown): string {
   const query = requireString(value, 'query');
-  if (query.length > MAX_JD_QUERY_LENGTH || /[\u0000-\u001f\u007f]/.test(query)) {
+  if (query.length > MAX_JD_QUERY_LENGTH || containsControlCharacter(query)) {
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `query must be at most ${MAX_JD_QUERY_LENGTH} printable characters.`, { retryable: false });
   }
   if (SENSITIVE_SEMANTICS.test(query)) {
@@ -2848,18 +2861,35 @@ export async function executeIosAgentDeviceAction(input: AssistantPluginActionEx
       // records so explicit close cannot strand XCTest resources (#735).
       return await serializeInteractionCommand(input, record, async (current) => {
         const args = ['close'];
-        if (current.provider === SIMULATOR_PROVIDER && input.args.shutdown_simulator === true) args.push('--shutdown');
+        if (current.provider === SIMULATOR_PROVIDER && input.args.shutdown_simulator === true) {
+          args.push('--shutdown');
+        }
         patchInteractionSession(input.repoRoot, current.provider, current.interactionId, { status: 'closing' });
         try {
           const closedProvider = await closeProviderSession(input, current, args);
-          if (!closedProvider.providerAlreadyAbsent && !await providerSessionConfirmedAbsent(input, current)) {
-            throw new AssistantPluginError('AGENT_DEVICE_CLEANUP_UNVERIFIED',
-              'The provider accepted close but still reports the session or cannot verify its absence; ownership remains fenced.', {
-                retryable: true, details: { interactionId: current.interactionId, sessionId: current.sessionId },
-              });
+          const providerAbsent =
+            closedProvider.providerAlreadyAbsent || (await providerSessionConfirmedAbsent(input, current));
+          if (!providerAbsent) {
+            throw new AssistantPluginError(
+              'AGENT_DEVICE_CLEANUP_UNVERIFIED',
+              'The provider accepted close but still reports the session or cannot verify its absence; ownership remains fenced.',
+              {
+                retryable: true,
+                details: { interactionId: current.interactionId, sessionId: current.sessionId },
+              },
+            );
           }
-          const closed = patchInteractionSession(input.repoRoot, current.provider, current.interactionId, { status: 'closed' }) ?? current;
-          if (current.provider === DEVICE_PROVIDER) releaseIosDeviceOwnership(input.controllerHome, current.owner.repoId, current.interactionId, current.targetId);
+          const closed =
+            patchInteractionSession(input.repoRoot, current.provider, current.interactionId, { status: 'closed' }) ??
+            current;
+          if (current.provider === DEVICE_PROVIDER) {
+            releaseIosDeviceOwnership(
+              input.controllerHome,
+              current.owner.repoId,
+              current.interactionId,
+              current.targetId,
+            );
+          }
           releaseSimulatorInteractionLease(input, current);
           reclaimClosedSimulatorInteractionState(input, current);
           return {
