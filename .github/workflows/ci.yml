@@ -45,6 +45,12 @@ jobs:
       - name: Install dependencies from the committed Bun lockfile
         run: bun install --frozen-lockfile
 
+      - name: Print Biome formatting diff for iOS cleanup
+        run: |
+          bun x biome format --write src/runtime/plugins/ios-agent-device.ts tests/runtime/ios-agent-device-orphan-reclaim.test.ts
+          git diff --no-ext-diff -- src/runtime/plugins/ios-agent-device.ts tests/runtime/ios-agent-device-orphan-reclaim.test.ts
+          git checkout -- src/runtime/plugins/ios-agent-device.ts tests/runtime/ios-agent-device-orphan-reclaim.test.ts
+
       - name: Run one content-addressed main gate
         env:
           TEST_BASE_REF: ${{ github.event.before || format('origin/{0}', github.base_ref || 'main') }}
