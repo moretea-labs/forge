@@ -5,6 +5,7 @@ import { Command } from 'commander';
 import { CanonicalForgeRuntime } from '../../runtime/root/runtime';
 import { parseRuntimeDeploymentTopologyArgument } from '../../runtime/root/deployment-topology';
 import { startConfiguredRuntimeLocalBridge } from '../local-bridge/runtime-bridge';
+import { applyRuntimeOutboundProxyLaunchPolicy } from '../../runtime/shared/process-environment';
 
 interface CliOptions {
   controllerHome: string;
@@ -23,6 +24,7 @@ function readAuthToken(path: string): string {
 }
 
 export async function runCanonicalRuntimeCli(argv = process.argv): Promise<void> {
+  applyRuntimeOutboundProxyLaunchPolicy(process.env, process.platform);
   const command = new Command('forge-runtime')
     .description('Run the canonical single Forge Runtime root process')
     .requiredOption('--controller-home <path>', 'Explicit Controller Home')

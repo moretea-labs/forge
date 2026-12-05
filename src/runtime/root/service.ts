@@ -19,9 +19,8 @@ import { forgeRuntimePersistentServiceLabel } from '../platform/service-inventor
 import { loadRuntimeReleaseManifest } from './release-manifest';
 import { normalizeRuntimeDeploymentTopology, type RuntimeDeploymentTopology } from './deployment-topology';
 import {
-  allowlistedProxyEnvironment,
   normalizeRuntimeOutboundProxyPolicy,
-  resolveRuntimeOutboundProxyEnvironment,
+  runtimeOutboundProxyLaunchEnvironment,
   type RuntimeOutboundProxyPolicy,
 } from '../shared/process-environment';
 import type { RuntimeReleaseManifest } from './types';
@@ -368,9 +367,7 @@ export function activeRuntimeLaunchSpec(controllerHome: string): ActiveRuntimeLa
       ...manifestArguments,
     ],
     environment: {
-      ...allowlistedProxyEnvironment(
-        resolveRuntimeOutboundProxyEnvironment(config.outboundProxy, process.env, process.platform),
-      ),
+      ...runtimeOutboundProxyLaunchEnvironment(config.outboundProxy, process.env, process.platform),
       FORGE_CONTROLLER_HOME: home,
       FORGE_CONTROLLER_RUNTIME_SOURCE_ROOT: active.releaseRoot,
       ...(diagnosticEntrypoint ? { FORGE_CLI_EXECUTABLE: diagnosticEntrypoint } : {}),

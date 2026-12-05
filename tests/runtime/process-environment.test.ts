@@ -4,10 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  applyRuntimeOutboundProxyLaunchPolicy,
   normalizeRuntimeOutboundProxyPolicy,
   repositoryChildProcessEnvironment,
   resolveBunExecutable,
   resolveRuntimeOutboundProxyEnvironment,
+  RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY,
+  runtimeOutboundProxyLaunchEnvironment,
   runtimeAuthorityFreeEnvironment,
   systemdUserManagerProxyEnvironment,
 } from '../../src/runtime/shared/process-environment';
@@ -132,6 +135,51 @@ describe('repository child process environment', () => {
     expect(resolved.ALL_PROXY).toBeUndefined();
     expect(resolved.NO_PROXY).toContain('internal.local');
     expect(resolved.NO_PROXY).toContain('127.0.0.1');
+  });
+
+  test('macOS launch contracts persist network policy instead of a local proxy endpoint snapshot', () => {
+    const launch = runtimeOutboundProxyLaunchEnvironment(
+      undefined,
+      {
+        HTTP_PROXY: 'http://127.0.0.1:7890',
+        HTTPS_PROXY: 'http://127.0.0.1:7890',
+      },
+      'darwin',
+      'HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 17890\nHTTPSEnable : 1\nHTTPSProxy : 127.0.0.1\nHTTPSPort : 17890\n',
+    );
+    expect(launch.HTTP_PROXY).toBeUndefined();
+    expect(launch.HTTPS_PROXY).toBeUndefined();
+    expect(launch[RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY]).toBe('{"mode":"macos-network"}');
+  });
+
+  test('Runtime startup resolves the launch policy against fallback or TUN state', () => {
+    const fallback: NodeJS.ProcessEnv = {
+      [RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY]: '{"mode":"macos-network"}',
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+    };
+    applyRuntimeOutboundProxyLaunchPolicy(
+      fallback,
+      'darwin',
+      'HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 17890\nHTTPSEnable : 1\nHTTPSProxy : 127.0.0.1\nHTTPSPort : 17890\n',
+    );
+    expect(fallback.HTTP_PROXY).toBe('http://127.0.0.1:17890');
+    expect(fallback.HTTPS_PROXY).toBe('http://127.0.0.1:17890');
+
+    const tun: NodeJS.ProcessEnv = {
+      [RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY]: '{"mode":"macos-network"}',
+      HTTP_PROXY: 'http://127.0.0.1:17890',
+      HTTPS_PROXY: 'http://127.0.0.1:17890',
+    };
+    applyRuntimeOutboundProxyLaunchPolicy(
+      tun,
+      'darwin',
+      'HTTPEnable : 0\nHTTPSEnable : 0\nSOCKSEnable : 0\nProxyAutoConfigEnable : 0\n',
+    );
+    expect(tun.HTTP_PROXY).toBeUndefined();
+    expect(tun.HTTPS_PROXY).toBeUndefined();
+    expect(tun.ALL_PROXY).toBeUndefined();
+    expect(tun.NO_PROXY).toContain('127.0.0.1');
   });
 
   test('default non-macOS Runtime egress preserves the configured inherited proxy', () => {

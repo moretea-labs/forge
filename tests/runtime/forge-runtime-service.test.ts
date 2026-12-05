@@ -200,6 +200,12 @@ describe('Forge Runtime service', () => {
     expect(activeRuntimeEntrypoint(fx.home)).toBe(entry);
     expect(activeRuntimeLaunchSpec(fx.home)?.environment.FORGE_BUILD_VERSION).toBe('1.7.2-test');
     expect(activeRuntimeLaunchSpec(fx.home)?.environment.FORGE_RUNTIME_GATEWAY_JSON_RESPONSES).toBe('1');
+    if (process.platform === 'darwin') {
+      const environment = activeRuntimeLaunchSpec(fx.home)!.environment;
+      expect(environment.HTTP_PROXY).toBeUndefined();
+      expect(environment.HTTPS_PROXY).toBeUndefined();
+      expect(environment.FORGE_RUNTIME_OUTBOUND_PROXY_POLICY_JSON).toBe('{"mode":"direct"}');
+    }
     expect(resolveForgeRuntimeServiceCommand(fx.home, paths.configPath).env.FORGE_RUNTIME_GATEWAY_JSON_RESPONSES).toBe(
       '1',
     );

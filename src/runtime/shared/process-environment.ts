@@ -53,6 +53,7 @@ export type RuntimeOutboundProxyPolicy =
   | { mode: 'explicit'; httpProxy?: string; httpsProxy?: string; allProxy?: string; noProxy?: string };
 
 const PROXY_ENVIRONMENT_KEYS = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'] as const;
+export const RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY = 'FORGE_RUNTIME_OUTBOUND_PROXY_POLICY_JSON';
 
 function removeProxyEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next = { ...environment };
@@ -126,6 +127,66 @@ export function normalizeRuntimeOutboundProxyPolicy(
     ...(allProxy ? { allProxy } : {}),
     ...(policy.noProxy ? { noProxy: normalizedNoProxy(policy.noProxy) } : {}),
   };
+}
+
+function parseRuntimeOutboundProxyLaunchPolicy(raw: string): RuntimeOutboundProxyPolicy {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('FORGE_RUNTIME_OUTBOUND_PROXY_LAUNCH_POLICY_INVALID');
+  }
+  if (!parsed || typeof parsed !== 'object' || !('mode' in parsed)) {
+    throw new Error('FORGE_RUNTIME_OUTBOUND_PROXY_LAUNCH_POLICY_INVALID');
+  }
+  const normalized = normalizeRuntimeOutboundProxyPolicy(parsed as RuntimeOutboundProxyPolicy);
+  if (!normalized) throw new Error('FORGE_RUNTIME_OUTBOUND_PROXY_LAUNCH_POLICY_INVALID');
+  return normalized;
+}
+
+/**
+ * Persistent macOS service contracts carry only the outbound network policy,
+ * never a snapshot of the current System Settings proxy endpoint.
+ */
+export function runtimeOutboundProxyLaunchEnvironment(
+  policy: RuntimeOutboundProxyPolicy | undefined,
+  inherited: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  systemProxySnapshot?: string,
+): NodeJS.ProcessEnv {
+  if (platform === 'darwin') {
+    const selected = normalizeRuntimeOutboundProxyPolicy(policy ?? { mode: 'macos-network' })!;
+    resolveRuntimeOutboundProxyEnvironment(selected, inherited, platform, systemProxySnapshot);
+    return { [RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY]: JSON.stringify(selected) };
+  }
+  return allowlistedProxyEnvironment(
+    resolveRuntimeOutboundProxyEnvironment(policy, inherited, platform, systemProxySnapshot),
+  );
+}
+
+/** Resolve the live macOS network path when the Runtime process actually starts. */
+export function applyRuntimeOutboundProxyLaunchPolicy(
+  environment: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  systemProxySnapshot?: string,
+): void {
+  const raw = environment[RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY]?.trim();
+  if (!raw) return;
+  const resolved = allowlistedProxyEnvironment(
+    resolveRuntimeOutboundProxyEnvironment(
+      parseRuntimeOutboundProxyLaunchPolicy(raw),
+      environment,
+      platform,
+      systemProxySnapshot,
+    ),
+  );
+  const keys = new Set(PROXY_ENVIRONMENT_KEYS.flatMap((key) => [key, key.toLowerCase()]));
+  for (const key of Object.keys(environment)) {
+    if (keys.has(key.toUpperCase())) delete environment[key];
+  }
+  for (const [key, value] of Object.entries(resolved)) {
+    if (value) environment[key] = value;
+  }
 }
 
 export function allowlistedProxyEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
