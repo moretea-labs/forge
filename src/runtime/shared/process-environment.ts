@@ -48,6 +48,7 @@ export function runtimeAuthorityFreeEnvironment(env: NodeJS.ProcessEnv = process
 
 export type RuntimeOutboundProxyPolicy =
   | { mode: 'direct'; noProxy?: string }
+  | { mode: 'macos-network'; noProxy?: string }
   | { mode: 'macos-system'; noProxy?: string }
   | { mode: 'explicit'; httpProxy?: string; httpsProxy?: string; allProxy?: string; noProxy?: string };
 
@@ -107,7 +108,7 @@ export function normalizeRuntimeOutboundProxyPolicy(
   policy: RuntimeOutboundProxyPolicy | undefined,
 ): RuntimeOutboundProxyPolicy | undefined {
   if (!policy) return undefined;
-  if (policy.mode === 'direct' || policy.mode === 'macos-system') {
+  if (policy.mode === 'direct' || policy.mode === 'macos-network' || policy.mode === 'macos-system') {
     return {
       mode: policy.mode,
       ...(policy.noProxy ? { noProxy: normalizedNoProxy(policy.noProxy) } : {}),
@@ -212,10 +213,10 @@ function readMacSystemProxySnapshot(): string {
 }
 
 /**
- * Build the hosting Runtime environment. Both materialized service launches and
- * the package runner use the current macOS system proxy by default. Other hosts
- * retain allowlisted inherited settings; configured policies never silently
- * fall back to direct egress.
+ * Build the hosting Runtime environment. macOS defaults to the current system
+ * network path: an explicit System Settings proxy is exported when present,
+ * while TUN/system-route capture intentionally uses no per-process proxy URL.
+ * The strict macos-system policy retains fail-closed legacy behavior.
  */
 export function resolveRuntimeOutboundProxyEnvironment(
   policy: RuntimeOutboundProxyPolicy | undefined,
@@ -224,20 +225,20 @@ export function resolveRuntimeOutboundProxyEnvironment(
   systemProxySnapshot?: string,
 ): NodeJS.ProcessEnv {
   const base = removeProxyEnvironment(runtimeAuthorityFreeEnvironment(inherited));
-  const selected = policy ?? (platform === 'darwin' ? { mode: 'macos-system' as const } : undefined);
+  const selected = policy ?? (platform === 'darwin' ? { mode: 'macos-network' as const } : undefined);
   if (!selected) return { ...base, ...allowlistedProxyEnvironment(inherited) };
   const normalized = normalizeRuntimeOutboundProxyPolicy(selected)!;
   if (normalized.mode === 'direct') {
     return { ...base, NO_PROXY: normalizedNoProxy(normalized.noProxy) };
   }
-  if (normalized.mode === 'macos-system') {
+  if (normalized.mode === 'macos-network' || normalized.mode === 'macos-system') {
     if (platform !== 'darwin') throw new Error('FORGE_RUNTIME_OUTBOUND_PROXY_PLATFORM_UNSUPPORTED');
     const snapshot = systemProxySnapshot ?? readMacSystemProxySnapshot();
     const resolved = macSystemProxyEnvironment(snapshot, {
       ...base,
       NO_PROXY: normalizedNoProxy(normalized.noProxy, inherited.NO_PROXY, inherited.no_proxy),
     });
-    if (!resolved.HTTP_PROXY && !resolved.HTTPS_PROXY) {
+    if (normalized.mode === 'macos-system' && !resolved.HTTP_PROXY && !resolved.HTTPS_PROXY) {
       throw new Error('FORGE_RUNTIME_OUTBOUND_PROXY_SYSTEM_NOT_CONFIGURED');
     }
     return resolved;

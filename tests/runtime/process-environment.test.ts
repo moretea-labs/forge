@@ -115,6 +115,25 @@ describe('repository child process environment', () => {
     expect(resolved.FORGE_RELEASE_ID).toBeUndefined();
   });
 
+  test('default macOS Runtime egress supports TUN/system-route capture without pinning a local proxy port', () => {
+    const resolved = resolveRuntimeOutboundProxyEnvironment(
+      undefined,
+      {
+        HTTP_PROXY: 'http://127.0.0.1:17890',
+        HTTPS_PROXY: 'http://127.0.0.1:17890',
+        ALL_PROXY: 'socks5://127.0.0.1:17890',
+        NO_PROXY: 'internal.local',
+      },
+      'darwin',
+      'HTTPEnable : 0\nHTTPSEnable : 0\nSOCKSEnable : 0\nProxyAutoConfigEnable : 0\n',
+    );
+    expect(resolved.HTTP_PROXY).toBeUndefined();
+    expect(resolved.HTTPS_PROXY).toBeUndefined();
+    expect(resolved.ALL_PROXY).toBeUndefined();
+    expect(resolved.NO_PROXY).toContain('internal.local');
+    expect(resolved.NO_PROXY).toContain('127.0.0.1');
+  });
+
   test('default non-macOS Runtime egress preserves the configured inherited proxy', () => {
     const resolved = resolveRuntimeOutboundProxyEnvironment(
       undefined,
