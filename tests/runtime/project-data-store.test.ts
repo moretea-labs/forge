@@ -105,7 +105,15 @@ function seedController(
   });
   writeProjectIdentity({
     controllerHome: home,
-    value: { projectId, workspaceId: 'workspace-personal', displayName: 'Forge', sourceFingerprint },
+    value: {
+      projectId,
+      workspaceId: 'workspace-personal',
+      displayName: 'Forge',
+      aliases: ['Forge Runtime'],
+      tags: ['developer-tools'],
+      knowledgeLinks: [{ provider: 'pks', namespace: 'projects/forge' }],
+      sourceFingerprint,
+    },
     expectedRevision: null,
   });
   writeProjectPlacement({
@@ -200,6 +208,11 @@ describe('Git project-data store (refs #712)', () => {
       });
       expect(snapshot.requirements.map((entry) => entry.id).sort()).toEqual(['REQ-DATA-1', 'REQ-ORPHAN']);
       expect(snapshot.plans.map((entry) => entry.id)).toEqual(['PLAN-DATA-1']);
+      expect(snapshot.project.value).toMatchObject({
+        aliases: ['Forge Runtime'],
+        tags: ['developer-tools'],
+        knowledgeLinks: [{ provider: 'pks', namespace: 'projects/forge' }],
+      });
       expect(JSON.stringify(snapshot)).not.toContain('"state"');
       expect(JSON.stringify(snapshot)).not.toContain('"status"');
       expect(JSON.stringify(snapshot)).not.toContain('repo_mac_local');

@@ -1894,3 +1894,82 @@ describe('rh_project Project operations', () => {
     ]);
   });
 });
+
+describe('rh_project Project intelligence', () => {
+  test('persists aliases/tags/knowledge links and resolves Leafspan to its local repository placement', async () => {
+    const home = tempRoot('forge-project-intelligence-');
+    const repoRoot = tempRoot('forge-project-intelligence-repo-');
+    ensureControllerHome(home);
+    initRepo(repoRoot);
+    execFileSync(
+      'git',
+      ['remote', 'add', 'origin', 'https://github.com/moretea-labs/personal-knowledge-assistant.git'],
+      {
+        cwd: repoRoot,
+        stdio: 'ignore',
+      },
+    );
+    const repository = registerRepository({
+      path: repoRoot,
+      controllerHome: home,
+      displayName: 'personal-knowledge-assistant',
+    });
+
+    const created = structured(
+      await callRuntimeTool(context(home, repository), 'rh_project', {
+        operation: 'project_create',
+        project_id: 'leafspan',
+        project_display_name: 'Leafspan',
+        project_aliases: ['Leafspan', 'PKS', 'personal knowledge system'],
+        project_tags: ['knowledge-management', 'macOS', 'markdown'],
+        project_knowledge_links: [{ provider: 'PKS', namespace: 'projects/leafspan' }],
+      }),
+    );
+    expect(created.status).toBe('ok');
+    expect(created.data.project).toMatchObject({
+      projectId: 'leafspan',
+      aliases: ['Leafspan', 'PKS', 'personal knowledge system'],
+      tags: ['knowledge-management', 'macOS', 'markdown'],
+      knowledgeLinks: [{ provider: 'pks', namespace: 'projects/leafspan' }],
+    });
+
+    const resolved = structured(
+      await callRuntimeTool(context(home), 'rh_project', {
+        operation: 'project_resolve',
+        project_query: '继续优化 Leafspan 的 Markdown 编辑器',
+      }),
+    );
+    expect(resolved.status).toBe('ok');
+    expect(resolved.data).toMatchObject({
+      confidence: 'high',
+      ambiguous: false,
+      project: { projectId: 'leafspan' },
+      placement: { repositoryId: repository.repoId, checkoutId: repository.activeCheckoutId },
+      match: { projectId: 'leafspan', matchKind: 'project_id' },
+    });
+
+    const searched = structured(
+      await callRuntimeTool(context(home), 'rh_project', {
+        operation: 'project_list',
+        search_query: 'PKS',
+      }),
+    );
+    expect(searched.data.projects.map((entry: { projectId: string }) => entry.projectId)).toEqual(['leafspan']);
+
+    const revised = structured(
+      await callRuntimeTool(context(home), 'rh_project', {
+        operation: 'project_revise',
+        project_id: 'leafspan',
+        expected_revision: created.data.project.revision,
+        project_aliases: ['Leafspan', 'PKS', '笔记'],
+        project_tags: ['knowledge-management', 'macOS', 'markdown', 'mindmap'],
+        project_knowledge_links: [{ provider: 'pks', namespace: 'projects/leafspan' }],
+      }),
+    );
+    expect(revised.status).toBe('ok');
+    expect(revised.data.project).toMatchObject({
+      aliases: ['Leafspan', 'PKS', '笔记'],
+      tags: ['knowledge-management', 'macOS', 'markdown', 'mindmap'],
+    });
+  });
+});

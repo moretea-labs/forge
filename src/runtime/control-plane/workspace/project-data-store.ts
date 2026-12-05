@@ -310,6 +310,11 @@ export function buildProjectDataSnapshot(input: {
       projectId: project.value.projectId,
       workspaceId: project.value.workspaceId,
       displayName: project.value.displayName,
+      ...(project.value.aliases ? { aliases: [...project.value.aliases] } : {}),
+      ...(project.value.tags ? { tags: [...project.value.tags] } : {}),
+      ...(project.value.knowledgeLinks
+        ? { knowledgeLinks: project.value.knowledgeLinks.map((link) => ({ ...link })) }
+        : {}),
       ...(project.value.sourceFingerprint ? { sourceFingerprint: project.value.sourceFingerprint } : {}),
       ...(project.value.rootRequirementId ? { rootRequirementId: project.value.rootRequirementId } : {}),
     },

@@ -615,6 +615,9 @@ async fn semantic_project_operation(operation: &str, args: &Value) -> Result<Val
                 request["workspace_id"] = json!(value);
             }
         }
+        "project_resolve" => {
+            request["project_query"] = json!(required_project_text(args, "query", 2000)?);
+        }
         "project_get" => {
             request["project_id"] = json!(required_project_text(args, "projectId", 512)?);
             let detail = optional_project_text(args, "detailLevel", 16)?.unwrap_or_else(|| "summary".into());
@@ -664,6 +667,7 @@ async fn semantic_project_operation(operation: &str, args: &Value) -> Result<Val
         "project_list" => "project-list",
         "project_create" => "project-create",
         "project_get" => "project-get",
+        "project_resolve" => "project-resolve",
         "project_revise" => "project-revise",
         _ => "project-attach-requirement",
     }));

@@ -12,6 +12,7 @@ export const RH_PROJECT_OPERATIONS = [
   'project_create',
   'project_list',
   'project_get',
+  'project_resolve',
   'project_revise',
   'project_attach_requirement',
   'requirement_create',

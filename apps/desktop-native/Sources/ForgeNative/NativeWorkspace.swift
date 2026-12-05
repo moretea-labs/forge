@@ -1312,6 +1312,57 @@ final class NativeWorkspace: ObservableObject {
     return context.checkoutRoot
   }
 
+  /// Auto mode for a projectless first turn. Resolution is advisory until a unique high-confidence
+  /// semantic Project also has one usable local repository placement. It never changes access policy.
+  func autoResolveProjectContextIfNeeded(prompt: String, threadId: String) async {
+    guard selectedThreadId == threadId,
+      selectedProjectId == nil,
+      repoId == nil,
+      let index = threads.firstIndex(where: { $0.id == threadId }),
+      threads[index].projectId == nil,
+      threads[index].repoId == nil,
+      threads[index].messages.isEmpty
+    else { return }
+    do {
+      let result = try await ForgeBridge.request("project_resolve", ["query": prompt])
+      guard result["confidence"] as? String == "high",
+        result["ambiguous"] as? Bool != true,
+        let project = result["project"] as? [String: Any],
+        let projectId = project["projectId"] as? String,
+        !projectId.isEmpty,
+        let placement = result["placement"] as? [String: Any],
+        let resolvedRepoId = placement["repositoryId"] as? String,
+        !resolvedRepoId.isEmpty,
+        let resolvedCheckoutId = placement["checkoutId"] as? String,
+        !resolvedCheckoutId.isEmpty
+      else { return }
+      guard selectedThreadId == threadId,
+        let currentIndex = threads.firstIndex(where: { $0.id == threadId }),
+        threads[currentIndex].projectId == nil,
+        threads[currentIndex].repoId == nil,
+        threads[currentIndex].messages.isEmpty
+      else { return }
+      threads[currentIndex].projectId = projectId
+      threads[currentIndex].repoId = resolvedRepoId
+      threads[currentIndex].checkoutId = resolvedCheckoutId
+      threads[currentIndex].updatedAt = Date()
+      let rebound = threads[currentIndex]
+      activateThreadContext(rebound, refreshProjectContext: false)
+      await refreshProject()
+      guard selectedThreadId == threadId,
+        selectedProjectId == projectId,
+        repoId == resolvedRepoId,
+        let refreshedIndex = threads.firstIndex(where: { $0.id == threadId })
+      else { return }
+      threads[refreshedIndex].checkoutId = checkoutId
+      threads[refreshedIndex].updatedAt = Date()
+      persist()
+    } catch {
+      // Auto resolution is intentionally fail-open for conversation: no match/provider failure keeps
+      // the thread global and therefore cannot accidentally grant repository effects.
+    }
+  }
+
   func refreshProject() async {
     guard let repoId else {
       projectRepositoryRequestGeneration &+= 1
@@ -5712,6 +5763,7 @@ final class NativeWorkspace: ObservableObject {
       error = "自动精化进行中，请先停止当前精化再发送。"
       return
     }
+    await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
     let turnProvider = selectedProvider
     if let reason = agentSendBlockReason {
       self.error = reason

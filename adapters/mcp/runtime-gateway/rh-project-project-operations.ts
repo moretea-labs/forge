@@ -1,7 +1,11 @@
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { ensureForgeInstanceIdentity, readForgeInstanceIdentity } from '../../../packages/kernel/identity/api/index';
-import type { ProjectIdentity, ProjectPlacement } from '../../../packages/kernel/identity/api/index';
+import type {
+  ProjectIdentity,
+  ProjectKnowledgeLink,
+  ProjectPlacement,
+} from '../../../packages/kernel/identity/api/index';
 import {
   normalizeRemoteUrl,
   portableProjectSourceFingerprint,
@@ -35,12 +39,14 @@ import {
   readWorkspaceIdentity,
   writeProjectIdentity,
 } from '../../../src/runtime/control-plane/workspace/workspace-store';
+import { resolveProjectIntent } from '../../../src/runtime/control-plane/workspace/project-intelligence';
 import { result } from './result-adapter';
 
 const RH_PROJECT_PROJECT_OPERATIONS = new Set([
   'project_create',
   'project_list',
   'project_get',
+  'project_resolve',
   'project_revise',
   'project_attach_requirement',
 ]);
@@ -58,6 +64,30 @@ function text(value: unknown): string | undefined {
   return normalized || undefined;
 }
 
+function stringList(value: unknown, code: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error(code);
+  return value.map((entry) => {
+    if (typeof entry !== 'string') throw new Error(code);
+    return entry;
+  });
+}
+
+function knowledgeLinks(value: unknown): ProjectKnowledgeLink[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error('PROJECT_KNOWLEDGE_LINKS_INVALID');
+  return value.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('PROJECT_KNOWLEDGE_LINKS_INVALID');
+    }
+    const row = entry as Record<string, unknown>;
+    if (typeof row.provider !== 'string' || typeof row.namespace !== 'string') {
+      throw new Error('PROJECT_KNOWLEDGE_LINKS_INVALID');
+    }
+    return { provider: row.provider, namespace: row.namespace };
+  });
+}
+
 function currentPlacements(ctx: MultiRepositoryMcpToolContext, projectId: string): ProjectPlacement[] {
   const instance = readForgeInstanceIdentity(ctx.controllerHome);
   if (!instance) return [];
@@ -72,6 +102,9 @@ function projectView(ctx: MultiRepositoryMcpToolContext, record: ProjectRecord) 
     projectId: value.projectId,
     workspaceId: value.workspaceId,
     displayName: value.displayName,
+    aliases: value.aliases ?? [],
+    tags: value.tags ?? [],
+    knowledgeLinks: value.knowledgeLinks ?? [],
     status: value.status ?? 'active',
     ...(value.rootRequirementId ? { rootRequirementId: value.rootRequirementId } : {}),
     revision: record.revision,
@@ -276,7 +309,12 @@ export function callRhProjectProjectOperation(
             (!statusFilter || (value.status ?? 'active') === statusFilter) &&
             (!normalizedSearchQuery ||
               value.projectId.toLowerCase().includes(normalizedSearchQuery) ||
-              value.displayName.toLowerCase().includes(normalizedSearchQuery)),
+              value.displayName.toLowerCase().includes(normalizedSearchQuery) ||
+              (value.aliases ?? []).some((alias) => alias.toLowerCase().includes(normalizedSearchQuery)) ||
+              (value.tags ?? []).some((tag) => tag.toLowerCase().includes(normalizedSearchQuery)) ||
+              (value.knowledgeLinks ?? []).some((link) =>
+                link.namespace.toLowerCase().includes(normalizedSearchQuery),
+              )),
         )
         .sort((left, right) => {
           const compared =
@@ -315,12 +353,92 @@ export function callRhProjectProjectOperation(
       );
     }
 
+    if (operation === 'project_resolve') {
+      const projectQuery = text(args.project_query) ?? text(args.search_query);
+      if (!projectQuery) return blocked('PROJECT_QUERY_REQUIRED.');
+      const records = listAllProjectIdentities(ctx.controllerHome);
+      if (records.length >= 1_000) throw new Error('PROJECT_IDENTITY_LOOKUP_LIMIT');
+      const instance = readForgeInstanceIdentity(ctx.controllerHome);
+      const placements = instance ? listProjectPlacements(ctx.controllerHome, instance.instanceId) : [];
+      if (placements.length >= 1_000) throw new Error('PROJECT_PLACEMENT_LOOKUP_LIMIT');
+      const repositories = ctx.repositoryAccess.list(ctx.controllerHome, { includeRemoved: false });
+      const repositoryById = new Map(repositories.map((repository) => [repository.repoId, repository]));
+      const placementsByProject = new Map<string, ProjectPlacement[]>();
+      for (const { value } of placements) {
+        const current = placementsByProject.get(value.projectId) ?? [];
+        current.push(value);
+        placementsByProject.set(value.projectId, current);
+      }
+      const resolution = resolveProjectIntent(
+        projectQuery,
+        records.map(({ value }) => ({
+          project: value,
+          repositories: (placementsByProject.get(value.projectId) ?? []).map((placement) => {
+            const repository = repositoryById.get(placement.repositoryId);
+            const resolvedCheckoutId = placement.checkoutId ?? repository?.activeCheckoutId;
+            return {
+              repositoryId: placement.repositoryId,
+              ...(repository?.displayName ? { displayName: repository.displayName } : {}),
+              ...(repository?.remoteUrl ? { remoteUrl: repository.remoteUrl } : {}),
+              ...(resolvedCheckoutId ? { checkoutId: resolvedCheckoutId } : {}),
+            };
+          }),
+        })),
+      );
+      const recordByProjectId = new Map(records.map((record) => [record.value.projectId, record]));
+      const resolvedRecord = resolution.resolved ? recordByProjectId.get(resolution.resolved.projectId) : undefined;
+      const resolvedPlacements = resolution.resolved
+        ? (placementsByProject.get(resolution.resolved.projectId) ?? [])
+        : [];
+      const selectedPlacement = resolution.resolved
+        ? (resolvedPlacements.find((placement) => placement.repositoryId === resolution.resolved?.repositoryId) ??
+          (resolvedPlacements.length === 1 ? resolvedPlacements[0] : undefined))
+        : undefined;
+      const selectedRepository = selectedPlacement ? repositoryById.get(selectedPlacement.repositoryId) : undefined;
+      const resolvedPlacement = selectedPlacement
+        ? {
+            repositoryId: selectedPlacement.repositoryId,
+            checkoutId: selectedPlacement.checkoutId ?? selectedRepository?.activeCheckoutId,
+          }
+        : undefined;
+      const candidates = resolution.candidates.map((candidate) => {
+        const candidateRecord = recordByProjectId.get(candidate.projectId);
+        return {
+          ...candidate,
+          ...(candidateRecord ? { project: projectView(ctx, candidateRecord) } : {}),
+        };
+      });
+      return result(
+        buildFacadeResult({
+          summary:
+            resolution.resolved && resolvedRecord
+              ? `Resolved project intent to ${resolution.resolved.projectId} with ${resolution.resolved.confidence} confidence.`
+              : resolution.ambiguous
+                ? 'Project intent is ambiguous; no execution context was selected.'
+                : 'No high-confidence Project identity match was found; no execution context was selected.',
+          data: {
+            authority: 'project_semantic',
+            query: projectQuery,
+            confidence: resolution.resolved?.confidence ?? resolution.candidates[0]?.confidence ?? 'none',
+            ambiguous: resolution.ambiguous,
+            ...(resolution.resolved ? { match: resolution.resolved } : {}),
+            ...(resolvedRecord ? { project: projectView(ctx, resolvedRecord) } : {}),
+            ...(resolvedPlacement ? { placement: resolvedPlacement } : {}),
+            candidates,
+          },
+        }) as unknown as Record<string, unknown>,
+      );
+    }
+
     const projectId = text(args.project_id);
     if (operation !== 'project_create' && !projectId) return blocked('PROJECT_ID_REQUIRED.');
 
     if (operation === 'project_create') {
       const displayName = text(args.project_display_name);
       if (!displayName) return blocked('PROJECT_DISPLAY_NAME_REQUIRED.');
+      const aliases = stringList(args.project_aliases, 'PROJECT_ALIASES_INVALID');
+      const tags = stringList(args.project_tags, 'PROJECT_TAGS_INVALID');
+      const links = knowledgeLinks(args.project_knowledge_links);
       const requestedWorkspaceId = text(args.workspace_id);
       const workspaceId = requestedWorkspaceId ?? DEFAULT_PERSONAL_WORKSPACE_ID;
       if (repository) {
@@ -364,8 +482,20 @@ export function callRhProjectProjectOperation(
             workspaceId: binding.project.workspaceId,
           });
         }
-        const record = readProjectIdentity(ctx.controllerHome, binding.project.workspaceId, binding.project.projectId);
+        let record = readProjectIdentity(ctx.controllerHome, binding.project.workspaceId, binding.project.projectId);
         if (!record) throw new Error('PROJECT_IDENTITY_UNRESOLVED_AFTER_CREATE');
+        if (aliases !== undefined || tags !== undefined || links !== undefined) {
+          record = writeProjectIdentity({
+            controllerHome: ctx.controllerHome,
+            value: {
+              ...record.value,
+              ...(aliases !== undefined ? { aliases } : {}),
+              ...(tags !== undefined ? { tags } : {}),
+              ...(links !== undefined ? { knowledgeLinks: links } : {}),
+            },
+            expectedRevision: record.revision,
+          });
+        }
         return result(
           buildFacadeResult({
             summary: binding.createdProject
@@ -384,7 +514,14 @@ export function callRhProjectProjectOperation(
       if (!projectId) return blocked('PROJECT_ID_REQUIRED when creating a project without a selected repository.');
       const record = createProjectIdentity({
         controllerHome: ctx.controllerHome,
-        value: { projectId, workspaceId, displayName },
+        value: {
+          projectId,
+          workspaceId,
+          displayName,
+          ...(aliases !== undefined ? { aliases } : {}),
+          ...(tags !== undefined ? { tags } : {}),
+          ...(links !== undefined ? { knowledgeLinks: links } : {}),
+        },
       });
       return result(
         buildFacadeResult({
@@ -605,8 +742,11 @@ export function callRhProjectProjectOperation(
       return blocked('PROJECT_EXPECTED_REVISION_REQUIRED.');
     const displayName = text(args.project_display_name);
     const status = text(args.project_status);
-    if (!displayName && !status)
-      return blocked('PROJECT_REVISION_EMPTY. Supply project_display_name or project_status.');
+    const aliases = stringList(args.project_aliases, 'PROJECT_ALIASES_INVALID');
+    const tags = stringList(args.project_tags, 'PROJECT_TAGS_INVALID');
+    const links = knowledgeLinks(args.project_knowledge_links);
+    if (!displayName && !status && aliases === undefined && tags === undefined && links === undefined)
+      return blocked('PROJECT_REVISION_EMPTY. Supply project display/status/aliases/tags/knowledge links.');
     if (status && status !== 'active' && status !== 'archived') return blocked('PROJECT_STATUS_INVALID.');
     const updated = writeProjectIdentity({
       controllerHome: ctx.controllerHome,
@@ -614,6 +754,9 @@ export function callRhProjectProjectOperation(
         ...record.value,
         ...(displayName ? { displayName } : {}),
         ...(status ? { status: status as ProjectIdentity['status'] } : {}),
+        ...(aliases !== undefined ? { aliases } : {}),
+        ...(tags !== undefined ? { tags } : {}),
+        ...(links !== undefined ? { knowledgeLinks: links } : {}),
       },
       expectedRevision,
     });

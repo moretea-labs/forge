@@ -399,6 +399,41 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
         maxLength: 512,
         description: 'Project display name for project_create or project_revise.',
       },
+      project_query: {
+        type: 'string',
+        maxLength: 2000,
+        description:
+          'Natural-language intent for project_resolve. Resolution is deterministic over Project id/name/aliases/repository hints/knowledge namespaces/tags and never grants repository access.',
+      },
+      project_aliases: {
+        type: 'array',
+        maxItems: 64,
+        items: { type: 'string', minLength: 1, maxLength: 256 },
+        description:
+          'Complete Project alias set for project_create/project_revise. Aliases are identity-routing hints and never a second execution authority.',
+      },
+      project_tags: {
+        type: 'array',
+        maxItems: 64,
+        items: { type: 'string', minLength: 1, maxLength: 256 },
+        description:
+          'Complete Project discovery tag set for project_create/project_revise. Tags rank candidates but are intentionally insufficient for high-confidence auto-binding by themselves.',
+      },
+      project_knowledge_links: {
+        type: 'array',
+        maxItems: 32,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['provider', 'namespace'],
+          properties: {
+            provider: { type: 'string', minLength: 1, maxLength: 64 },
+            namespace: { type: 'string', minLength: 1, maxLength: 512 },
+          },
+        },
+        description:
+          'Optional external knowledge namespaces for project_create/project_revise (for example provider=pks). Forge project routing remains functional when the provider is unavailable.',
+      },
       project_status: {
         type: 'string',
         enum: ['active', 'archived'],

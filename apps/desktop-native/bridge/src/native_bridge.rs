@@ -231,6 +231,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "project_list"
         | "project_create"
         | "project_get"
+        | "project_resolve"
         | "project_revise"
         | "project_attach_requirement" => semantic_project_operation(operation, args).await,
         "runtime_cleanup_preview" => {

@@ -11,11 +11,22 @@ export type ProjectStatus = 'active' | 'archived';
 export const PROJECT_DEFAULT_REQUIREMENT_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
 export type ProjectDefaultRequirementPriority = (typeof PROJECT_DEFAULT_REQUIREMENT_PRIORITIES)[number];
 
+export interface ProjectKnowledgeLink {
+  provider: string;
+  namespace: string;
+}
+
 export interface ProjectIdentity {
   schemaVersion: 1;
   projectId: string;
   workspaceId: string;
   displayName: string;
+  /** User/model-maintained identity aliases used for deterministic project routing. */
+  aliases?: string[];
+  /** Descriptive discovery labels. Tags improve ranking but never grant execution authority. */
+  tags?: string[];
+  /** Optional external knowledge namespaces (for example PKS). Forge remains independently routable without them. */
+  knowledgeLinks?: ProjectKnowledgeLink[];
   /** Existing rows without status are interpreted as active. */
   status?: ProjectStatus;
   /** Stable digest of a portable source identity (for example a normalized Git remote), never a local path. */
@@ -51,11 +62,55 @@ export function workspaceIdentity(input: Omit<WorkspaceIdentity, 'schemaVersion'
   return { schemaVersion: 1, workspaceId, title };
 }
 
+function boundedProjectTerms(values: string[] | undefined, code: string, maxItems = 64): string[] | undefined {
+  if (values === undefined) return undefined;
+  if (!Array.isArray(values) || values.length > maxItems) throw new Error(code);
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== 'string') throw new Error(code);
+    const term = value.trim();
+    if (!term || term.length > 256) throw new Error(code);
+    const key = term.normalize('NFKC').toLocaleLowerCase('en-US');
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push(term);
+    }
+  }
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function boundedKnowledgeLinks(values: ProjectKnowledgeLink[] | undefined): ProjectKnowledgeLink[] | undefined {
+  if (values === undefined) return undefined;
+  if (!Array.isArray(values) || values.length > 32) throw new Error('PROJECT_KNOWLEDGE_LINKS_INVALID');
+  const normalized: ProjectKnowledgeLink[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (!value || typeof value.provider !== 'string' || typeof value.namespace !== 'string') {
+      throw new Error('PROJECT_KNOWLEDGE_LINKS_INVALID');
+    }
+    const provider = value.provider.trim().toLocaleLowerCase('en-US');
+    const namespace = value.namespace.trim();
+    if (!provider || provider.length > 64 || !namespace || namespace.length > 512) {
+      throw new Error('PROJECT_KNOWLEDGE_LINKS_INVALID');
+    }
+    const key = `${provider}\u0000${namespace}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push({ provider, namespace });
+    }
+  }
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 export function projectIdentity(input: Omit<ProjectIdentity, 'schemaVersion'>): ProjectIdentity {
   const projectId = boundedId(input.projectId, 'PROJECT_ID_INVALID');
   const workspaceId = boundedId(input.workspaceId, 'WORKSPACE_ID_INVALID');
   const displayName = input.displayName.trim();
   if (!displayName || displayName.length > 512) throw new Error('PROJECT_DISPLAY_NAME_INVALID');
+  const aliases = boundedProjectTerms(input.aliases, 'PROJECT_ALIASES_INVALID');
+  const tags = boundedProjectTerms(input.tags, 'PROJECT_TAGS_INVALID');
+  const knowledgeLinks = boundedKnowledgeLinks(input.knowledgeLinks);
   const status = input.status ?? 'active';
   if (status !== 'active' && status !== 'archived') throw new Error('PROJECT_STATUS_INVALID');
   const sourceFingerprint = input.sourceFingerprint?.trim();
@@ -77,6 +132,9 @@ export function projectIdentity(input: Omit<ProjectIdentity, 'schemaVersion'>): 
     projectId,
     workspaceId,
     displayName,
+    ...(aliases ? { aliases } : {}),
+    ...(tags ? { tags } : {}),
+    ...(knowledgeLinks ? { knowledgeLinks } : {}),
     status,
     ...(sourceFingerprint ? { sourceFingerprint: sourceFingerprint.toLowerCase() } : {}),
     ...(rootRequirementId ? { rootRequirementId } : {}),
