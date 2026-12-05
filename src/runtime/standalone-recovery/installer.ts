@@ -14,7 +14,10 @@ import {
 import { dirname, join, relative, resolve } from 'path';
 import { homedir } from 'os';
 import { runProcess, type ProcessRunResult } from '../../effects/process-runner';
-import { resolveBunExecutable } from '../shared/process-environment';
+import {
+  RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY,
+  resolveBunExecutable,
+} from '../shared/process-environment';
 import {
   installLaunchAgent,
   launchAgentPath,
@@ -541,7 +544,7 @@ export function recoveryPlist(
     '/usr/bin/env',
     '-i',
     `HOME=${env.HOME?.trim() || homedir()}`,
-    ...Object.entries(recoveryProxyEnvironment(env)).map(([key, value]) => `${key}=${value}`),
+    RUNTIME_OUTBOUND_PROXY_POLICY_ENV_KEY + '={\"mode\":\"macos-network\"}',
     'PATH=/usr/bin:/bin:/usr/sbin:/sbin',
     `FORGE_BUILD_VERSION=${input.productVersion}`,
     `FORGE_CONNECTOR_EXECUTABLE=${process.execPath}`,

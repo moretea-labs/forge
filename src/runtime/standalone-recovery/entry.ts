@@ -79,7 +79,10 @@ import {
 } from '../release/release-coordinator';
 import { runBoundedChild } from '../shared/bounded-child-supervisor';
 import { readRecoveryOperationLock, recoveryOperationLockOwnerAlive } from './operation-lock';
-import { runtimeAuthorityFreeEnvironment } from '../shared/process-environment';
+import {
+  applyRuntimeOutboundProxyLaunchPolicy,
+  runtimeAuthorityFreeEnvironment,
+} from '../shared/process-environment';
 
 function verifyLegacyRuntimeProcessOwnership(
   config: RecoveryConfig,
@@ -325,6 +328,7 @@ export function recoveryRuntimeRoleFromExecutable(executable = process.execPath)
 }
 
 async function cli(): Promise<void> {
+  applyRuntimeOutboundProxyLaunchPolicy(process.env, process.platform);
   const command =
     process.argv.find(
       (value, index) => index >= 2 && !value.startsWith('-') && process.argv[index - 1] !== '--controller-home',

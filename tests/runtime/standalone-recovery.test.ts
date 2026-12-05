@@ -780,7 +780,7 @@ test('verifyStableRuntime uses stabilized active gateway probing by default', as
   expect(verified.probes.active_gateway).toEqual({ ok: true, detail: 'HTTP 200', status: 200 });
 });
 
-test('standalone Recovery launchd preserves tunnel proxy connectivity in its isolated service environment', () => {
+test('standalone Recovery launchd persists macOS network policy instead of a fixed proxy endpoint', () => {
   const env = {
     HOME: '/Users/recovery-fixture',
     HTTP_PROXY: 'http://127.0.0.1:7890',
@@ -813,11 +813,11 @@ test('standalone Recovery launchd preserves tunnel proxy connectivity in its iso
   );
   expect(childEnvironment).toMatchObject({
     HOME: env.HOME,
-    HTTP_PROXY: env.HTTP_PROXY,
-    HTTPS_PROXY: env.HTTPS_PROXY,
-    NO_PROXY: env.NO_PROXY,
-    https_proxy: env.https_proxy,
+    FORGE_RUNTIME_OUTBOUND_PROXY_POLICY_JSON: '{\"mode\":\"macos-network\"}',
   });
+  expect(childEnvironment.HTTP_PROXY).toBeUndefined();
+  expect(childEnvironment.HTTPS_PROXY).toBeUndefined();
+  expect(childEnvironment.ALL_PROXY).toBeUndefined();
   expect(childEnvironment.FORGE_RUNTIME_ID).toBeUndefined();
   expect(childEnvironment.PRIVATE_TOKEN).toBeUndefined();
 });
