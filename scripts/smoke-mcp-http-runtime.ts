@@ -7,6 +7,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { registerRepository } from '../src/runtime/repositories/registry';
 import { readForgeRuntimeStatus } from '../src/runtime/control-plane/runtime-status-client';
+import { readRuntimeGeneration } from '../src/runtime/control-plane/runtime-generation';
 import { FORGE_TOOL_SURFACE } from '../src/runtime/shared/runtime-config';
 import { controllerExposureSnapshot } from '../adapters/mcp/toolset';
 import { writeMcpServiceLocalConfig } from '../adapters/mcp/auth';
@@ -50,10 +51,95 @@ async function freePort(): Promise<number> {
     });
   });
 }
+type RuntimeGenerationSmokeSummary = {
+  generation: string;
+  revision: number;
+  sourceKind: string;
+  sourceCommit: string | null;
+  releaseRevision: string | null;
+};
+
+function validateRuntimeGenerationProjection(
+  runtimeGeneration: Record<string, unknown>,
+  expectedGeneration: NonNullable<ReturnType<typeof readRuntimeGeneration>>,
+  forbiddenPaths: string[],
+): RuntimeGenerationSmokeSummary {
+  const expectedProjection: Record<string, unknown> = {
+    generation: expectedGeneration.generation,
+    revision: expectedGeneration.revision,
+    sourceKind: expectedGeneration.source.releaseRevision ? 'immutable_release' : 'source_checkout',
+    sourceCommit: expectedGeneration.source.commit ?? null,
+    releaseRevision: expectedGeneration.source.releaseRevision ?? null,
+    sourceRepositoryId: expectedGeneration.source.sourceRepositoryId ?? expectedGeneration.source.repoId,
+    branch: expectedGeneration.source.branch,
+    dirty: expectedGeneration.source.dirty,
+    observedAt: expectedGeneration.source.observedAt,
+  };
+  const observedKeys = Object.keys(runtimeGeneration).sort();
+  const expectedKeys = Object.keys(expectedProjection).sort();
+  if (JSON.stringify(observedKeys) !== JSON.stringify(expectedKeys)) {
+    throw new Error(`RUNTIME_GENERATION_STATUS_KEYS_CHANGED: ${JSON.stringify(observedKeys)}`);
+  }
+  for (const [key, value] of Object.entries(expectedProjection)) {
+    if (runtimeGeneration[key] !== value) {
+      throw new Error(
+        `RUNTIME_GENERATION_STATUS_CHANGED: key=${key} expected=${JSON.stringify(value)} observed=${JSON.stringify(runtimeGeneration[key])}`,
+      );
+    }
+  }
+  const generationJson = JSON.stringify(runtimeGeneration);
+  for (const forbiddenPath of forbiddenPaths) {
+    if (forbiddenPath && generationJson.includes(forbiddenPath)) {
+      throw new Error(`RUNTIME_GENERATION_STATUS_PATH_LEAK: ${forbiddenPath}`);
+    }
+  }
+  return {
+    generation: String(runtimeGeneration.generation),
+    revision: Number(runtimeGeneration.revision),
+    sourceKind: String(runtimeGeneration.sourceKind),
+    sourceCommit: typeof runtimeGeneration.sourceCommit === 'string' ? runtimeGeneration.sourceCommit : null,
+    releaseRevision: typeof runtimeGeneration.releaseRevision === 'string' ? runtimeGeneration.releaseRevision : null,
+  };
+}
+
+async function callRuntimeGenerationStatus(
+  client: Client,
+  expectedGeneration: NonNullable<ReturnType<typeof readRuntimeGeneration>>,
+  forbiddenPaths: string[],
+): Promise<RuntimeGenerationSmokeSummary> {
+  const result = await client.callTool({
+    name: 'rh_status',
+    arguments: {
+      operation: 'get',
+      detail_level: 'summary',
+      include_maintenance: false,
+      request_id: 'mcp-http-smoke-runtime-generation',
+    },
+  });
+  if (result.isError || !result.structuredContent) {
+    throw new Error(`RUNTIME_GENERATION_STATUS_FAILED: ${JSON.stringify(result.structuredContent ?? result.content)}`);
+  }
+  const payload = result.structuredContent as {
+    data?: { runtimeGeneration?: Record<string, unknown> | null };
+    error?: { code?: string; message?: string };
+  };
+  if (payload.error) throw new Error(`RUNTIME_GENERATION_STATUS_ERROR: ${JSON.stringify(payload.error)}`);
+  const runtimeGeneration = payload.data?.runtimeGeneration;
+  if (!runtimeGeneration) throw new Error('RUNTIME_GENERATION_STATUS_MISSING');
+  return validateRuntimeGenerationProjection(runtimeGeneration, expectedGeneration, forbiddenPaths);
+}
+
 async function callGlobalContextDiscovery(
   endpoint: string,
   token: string,
-): Promise<{ scope: string; topCapability: string; repositoryCount: number }> {
+  expectedGeneration: NonNullable<ReturnType<typeof readRuntimeGeneration>>,
+  forbiddenPaths: string[],
+): Promise<{
+  scope: string;
+  topCapability: string;
+  repositoryCount: number;
+  runtimeGeneration: RuntimeGenerationSmokeSummary;
+}> {
   const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
@@ -61,11 +147,10 @@ async function callGlobalContextDiscovery(
   try {
     await client.connect(transport);
     const listed = await client.listTools();
-    if (!listed.tools.some((tool) => tool.name === 'rh_context')) {
-      throw new Error('GLOBAL_DISCOVERY_TOOL_MISSING: rh_context');
-    }
-    if (!listed.tools.some((tool) => tool.name === 'repository_list')) {
-      throw new Error('GLOBAL_DISCOVERY_TOOL_MISSING: repository_list');
+    for (const name of ['rh_context', 'rh_status', 'repository_list']) {
+      if (!listed.tools.some((tool) => tool.name === name)) {
+        throw new Error(`GLOBAL_DISCOVERY_TOOL_MISSING: ${name}`);
+      }
     }
     const repositoryResult = await client.callTool({ name: 'repository_list', arguments: {} });
     if (repositoryResult.isError || !repositoryResult.structuredContent) {
@@ -111,10 +196,12 @@ async function callGlobalContextDiscovery(
     if (matches[0]?.capabilityId !== 'controller.status') {
       throw new Error(`GLOBAL_DISCOVERY_RANKING_CHANGED: ${JSON.stringify(matches.slice(0, 3))}`);
     }
+    const runtimeGeneration = await callRuntimeGenerationStatus(client, expectedGeneration, forbiddenPaths);
     return {
       scope: data.scope,
       topCapability: matches[0].capabilityId!,
       repositoryCount,
+      runtimeGeneration,
     };
   } finally {
     await client.close().catch(() => undefined);
@@ -346,7 +433,14 @@ try {
   const observedRuntimePid = readForgeRuntimeStatus(controllerHome).pid;
   if (!observedRuntimePid || observedRuntimePid !== runtimePid)
     throw new Error(`RUNTIME_PID_CHANGED: expected=${String(runtimePid)} observed=${String(observedRuntimePid)}`);
-  const globalDiscovery = await callGlobalContextDiscovery(`http://127.0.0.1:${runtimePort}/mcp`, runtimeToken);
+  const expectedRuntimeGeneration = readRuntimeGeneration(controllerHome);
+  if (!expectedRuntimeGeneration) throw new Error('RUNTIME_GENERATION_MISSING');
+  const globalDiscovery = await callGlobalContextDiscovery(
+    `http://127.0.0.1:${runtimePort}/mcp`,
+    runtimeToken,
+    expectedRuntimeGeneration,
+    [controllerHome, repoRoot, secondaryRepoRoot],
+  );
   if (globalDiscovery.repositoryCount < 2)
     throw new Error(`GLOBAL_DISCOVERY_REPOSITORY_COUNT_CHANGED: ${globalDiscovery.repositoryCount}`);
 
