@@ -1205,7 +1205,7 @@ function canonicalRuntimeSchemaMatchesGateway(ctx: MultiRepositoryMcpToolContext
   return !runtimeFingerprint || runtimeFingerprint === controllerToolSurfaceStatus(ctx).fingerprint;
 }
 
-function toolNotFoundResult(name: string): CallToolResult {
+function toolNotFoundResult(name: string, toolSurfaceFingerprint?: string): CallToolResult {
   const value = {
     error: {
       code: 'TOOL_NOT_FOUND',
@@ -1221,6 +1221,7 @@ function toolNotFoundResult(name: string): CallToolResult {
         operation: 'list',
       },
       compatibilityAliasCreated: false,
+      ...(toolSurfaceFingerprint ? { toolSurfaceFingerprint } : {}),
     },
   };
   return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: true };
@@ -1303,8 +1304,12 @@ export function createForgeMcpServerFromContext(
           if (!getRuntimeWriteClaim() && !runtimeSchema && !canonicalRuntimeSchemaMatchesGateway(ctx)) {
             return toolSurfaceMismatchResult();
           }
-          if (runtimeSchema && !runtimeSchema.toolNames.includes(name)) return toolNotFoundResult(name);
-          if (!runtimeSchema && !isControllerToolExposed(ctx, name)) return toolNotFoundResult(name);
+          const currentToolSurfaceFingerprint =
+            runtimeSchema?.fingerprint ?? controllerToolSurfaceStatus(ctx).fingerprint;
+          if (runtimeSchema && !runtimeSchema.toolNames.includes(name))
+            return toolNotFoundResult(name, currentToolSurfaceFingerprint);
+          if (!runtimeSchema && !isControllerToolExposed(ctx, name))
+            return toolNotFoundResult(name, currentToolSurfaceFingerprint);
           // The public OAuth Gateway is intentionally thin. If this process does
           // not own the Canonical Runtime write claim, forward the complete tool
           // call to the loopback Runtime MCP endpoint. This prevents source-checkout

@@ -576,6 +576,7 @@ describe('MCP canonical Runtime proxy routing', () => {
               retrySameTool: false,
               discoverCapabilitiesWith: { tool: 'rh_context', operation: 'list' },
               compatibilityAliasCreated: false,
+              toolSurfaceFingerprint: 'fixture-runtime-schema',
             },
           });
         }
