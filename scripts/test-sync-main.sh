@@ -182,6 +182,18 @@ fi
 if contains_arg push "$@" && is_main_ref_update "$@" && contains_arg http.version=HTTP/1.1 "$@"; then
   printf '%s\n' "$*" >"${FORGE_TEST_HTTP1_PUSH_MARKER:?missing HTTP/1.1 marker}"
 fi
+if contains_arg push "$@" && is_main_ref_update "$@" && [[ "${FORGE_TEST_MAIN_GATE_BYPASS_NOTICE:-}" == 1 ]]; then
+  set +e
+  "$FORGE_TEST_REAL_GIT" "$@"
+  status=$?
+  set -e
+  if [[ "$status" -eq 0 ]]; then
+    echo 'remote: Bypassed rule violations for refs/heads/main:' >&2
+    echo 'remote:' >&2
+    echo "remote: - Required status check \"${FORGE_TEST_MAIN_GATE_BYPASS_CHECK_NAME:-Main gate}\" is expected." >&2
+  fi
+  exit "$status"
+fi
 exec "$FORGE_TEST_REAL_GIT" "$@"
 GIT_WRAPPER
 chmod +x "$TMP/git-wrapper/git"
@@ -339,6 +351,8 @@ rm -f "$TMP/github-actions-marker" "$TMP/github-actions-dispatches" "$TMP/github
 # shellcheck disable=SC2016
 env PATH="$TMP/git-wrapper:$PATH" \
   FORGE_TEST_VALIDATION_LS_REMOTE_FAILURE=1 \
+  FORGE_TEST_MAIN_GATE_BYPASS_NOTICE=1 \
+  FORGE_TEST_MAIN_GATE_BYPASS_CHECK_NAME='Main gate' \
   FORGE_TEST_REAL_GIT="$(command -v git)" \
   FORGE_GH_BIN="$TMP/fake-gh" \
   FORGE_GITHUB_REPOSITORY=moretea-labs/forge \

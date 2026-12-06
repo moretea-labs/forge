@@ -848,7 +848,18 @@ if [[ "$ahead" -gt 0 ]]; then
     exit 1
   fi
   if grep -qi 'Bypassed rule violations' <<<"$push_output"; then
-    fail "GitHub accepted the push by bypassing a required branch rule; publication is not considered clean and the ruleset must be corrected"
+    REQUIRED_GATE_BYPASS="Required status check \"$(github_main_gate_check_name)\" is expected."
+    REPORTED_BYPASS_VIOLATIONS="$(
+      printf '%s\n' "$push_output" |
+        sed -n 's/^remote: - //p' |
+        tr -d '\r'
+    )"
+    if [[ "$MAIN_GATE_VALIDATED_SHA" == "$VALIDATED_HEAD" &&
+      "$REPORTED_BYPASS_VIOLATIONS" == "$REQUIRED_GATE_BYPASS" ]]; then
+      echo "[sync-main] GitHub admin bypass only repeated the already-verified '$REQUIRED_GATE_BYPASS'; exact SHA readback remains required" >&2
+    else
+      fail "GitHub accepted the push by bypassing an unverified branch rule; refusing to treat publication as clean"
+    fi
   fi
 fi
 
