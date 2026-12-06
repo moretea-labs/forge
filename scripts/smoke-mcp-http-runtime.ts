@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { createServer } from 'net';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { registerRepository } from '../src/runtime/repositories/registry';
@@ -16,6 +17,7 @@ import { createMcpToolContext, readCanonicalRuntimeToolSchema } from '../adapter
 
 const root = mkdtempSync(join(tmpdir(), 'forge-mcp-http-smoke-'));
 const repoRoot = join(root, 'repo');
+const secondaryRepoRoot = join(root, 'repo-secondary');
 const controllerHome = join(root, 'controller');
 const packageAssetsRoot = join(root, 'package', 'assets');
 mkdirSync(packageAssetsRoot, { recursive: true });
@@ -48,6 +50,77 @@ async function freePort(): Promise<number> {
     });
   });
 }
+async function callGlobalContextDiscovery(
+  endpoint: string,
+  token: string,
+): Promise<{ scope: string; topCapability: string; repositoryCount: number }> {
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const client = new Client({ name: 'forge-agent-agnostic-smoke', version: '1.0.0' });
+  try {
+    await client.connect(transport);
+    const listed = await client.listTools();
+    if (!listed.tools.some((tool) => tool.name === 'rh_context')) {
+      throw new Error('GLOBAL_DISCOVERY_TOOL_MISSING: rh_context');
+    }
+    if (!listed.tools.some((tool) => tool.name === 'repository_list')) {
+      throw new Error('GLOBAL_DISCOVERY_TOOL_MISSING: repository_list');
+    }
+    const repositoryResult = await client.callTool({ name: 'repository_list', arguments: {} });
+    if (repositoryResult.isError || !repositoryResult.structuredContent) {
+      throw new Error(
+        `GLOBAL_DISCOVERY_REPOSITORY_LIST_FAILED: ${JSON.stringify(repositoryResult.structuredContent ?? repositoryResult.content)}`,
+      );
+    }
+    const repositoryCount = Number(
+      (repositoryResult.structuredContent as { repositoryCount?: unknown }).repositoryCount ?? 0,
+    );
+    if (!Number.isFinite(repositoryCount) || repositoryCount < 2) {
+      throw new Error(`GLOBAL_DISCOVERY_REPOSITORY_COUNT_CHANGED: ${String(repositoryCount)}`);
+    }
+    const result = await client.callTool({
+      name: 'rh_context',
+      arguments: {
+        operation: 'list',
+        query: 'execution lifecycle durable jobs recovery',
+        detail_level: 'summary',
+        request_id: 'mcp-http-smoke-global-discovery',
+      },
+    });
+    if (result.isError || !result.structuredContent) {
+      throw new Error(`GLOBAL_DISCOVERY_CALL_FAILED: ${JSON.stringify(result.structuredContent ?? result.content)}`);
+    }
+    const payload = result.structuredContent as {
+      data?: {
+        scope?: string;
+        repoId?: string | null;
+        capabilitySearch?: {
+          readOnlyDiscovery?: boolean;
+          matches?: Array<{ capabilityId?: string }>;
+        };
+      };
+      error?: { code?: string; message?: string };
+    };
+    if (payload.error) throw new Error(`GLOBAL_DISCOVERY_ERROR: ${JSON.stringify(payload.error)}`);
+    const data = payload.data;
+    const matches = data?.capabilitySearch?.matches ?? [];
+    if (data?.scope !== 'instance' || data.repoId !== null || data.capabilitySearch?.readOnlyDiscovery !== true) {
+      throw new Error(`GLOBAL_DISCOVERY_SCOPE_CHANGED: ${JSON.stringify(payload)}`);
+    }
+    if (matches[0]?.capabilityId !== 'controller.status') {
+      throw new Error(`GLOBAL_DISCOVERY_RANKING_CHANGED: ${JSON.stringify(matches.slice(0, 3))}`);
+    }
+    return {
+      scope: data.scope,
+      topCapability: matches[0].capabilityId!,
+      repositoryCount,
+    };
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
 async function waitJson(url: string, timeoutMs: number): Promise<{ status: number; body: Record<string, unknown> }> {
   const deadline = Date.now() + timeoutMs;
   let lastError = '';
@@ -65,14 +138,23 @@ async function waitJson(url: string, timeoutMs: number): Promise<{ status: numbe
 }
 
 try {
-  execFileSync('mkdir', ['-p', repoRoot]);
+  execFileSync('mkdir', ['-p', repoRoot, secondaryRepoRoot]);
   git('init');
   git('config', 'user.email', 'mcp-smoke@example.invalid');
   git('config', 'user.name', 'MCP Smoke');
   writeFileSync(join(repoRoot, 'README.md'), '# MCP HTTP smoke\n', 'utf8');
   git('add', 'README.md');
   git('commit', '-m', 'initial');
+  execFileSync('git', ['-C', secondaryRepoRoot, 'init'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', secondaryRepoRoot, 'config', 'user.email', 'mcp-smoke@example.invalid'], {
+    stdio: 'ignore',
+  });
+  execFileSync('git', ['-C', secondaryRepoRoot, 'config', 'user.name', 'MCP Smoke'], { stdio: 'ignore' });
+  writeFileSync(join(secondaryRepoRoot, 'README.md'), '# MCP HTTP secondary smoke\n', 'utf8');
+  execFileSync('git', ['-C', secondaryRepoRoot, 'add', 'README.md'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', secondaryRepoRoot, 'commit', '-m', 'initial'], { stdio: 'ignore' });
   const repository = registerRepository({ path: repoRoot, controllerHome, displayName: 'mcp-http-smoke' });
+  registerRepository({ path: secondaryRepoRoot, controllerHome, displayName: 'mcp-http-smoke-secondary' });
   // This smoke validates the HTTP MCP Gateway and daemon readiness only. Keep
   // the optional Local Controller out of its readiness contract so the fixture
   // never depends on or collides with a host-level bridge at the default port.
@@ -264,6 +346,9 @@ try {
   const observedRuntimePid = readForgeRuntimeStatus(controllerHome).pid;
   if (!observedRuntimePid || observedRuntimePid !== runtimePid)
     throw new Error(`RUNTIME_PID_CHANGED: expected=${String(runtimePid)} observed=${String(observedRuntimePid)}`);
+  const globalDiscovery = await callGlobalContextDiscovery(`http://127.0.0.1:${runtimePort}/mcp`, runtimeToken);
+  if (globalDiscovery.repositoryCount < 2)
+    throw new Error(`GLOBAL_DISCOVERY_REPOSITORY_COUNT_CHANGED: ${globalDiscovery.repositoryCount}`);
 
   console.log(
     JSON.stringify(
@@ -278,6 +363,7 @@ try {
         fingerprint: health.body.toolSurfaceFingerprint,
         ready: ready.body.ready,
         repositoryHealth: repoHealth.body.status,
+        globalDiscovery,
       },
       null,
       2,
