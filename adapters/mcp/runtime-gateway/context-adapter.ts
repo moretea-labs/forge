@@ -119,6 +119,20 @@ function rhContextKnowledgeScopes(
   };
 }
 
+function rhContextContinuationProject(
+  ctx: MultiRepositoryMcpToolContext,
+  repository: ReturnType<typeof selected>,
+): { projectId?: string; gaps: string[] } {
+  try {
+    const resolved = rhContextKnowledgeScopes(ctx, repository);
+    return { ...(resolved.projectId ? { projectId: resolved.projectId } : {}), gaps: resolved.gaps };
+  } catch {
+    // Continuation must remain available even when semantic placement needs
+    // repair; execution identity still comes from the explicit checkout.
+    return { gaps: ['project_context_unresolved'] };
+  }
+}
+
 function rhContextKnowledgeAudit(
   ctx: MultiRepositoryMcpToolContext,
   repository: ReturnType<typeof selected>,
@@ -954,6 +968,7 @@ export async function callContextAdapter(
   const continuationSource = includeCapabilityInventory
     ? await freshGitIdentityAsync(repository.canonicalRoot)
     : undefined;
+  const continuationProject = includeCapabilityInventory ? rhContextContinuationProject(ctx, repository) : undefined;
   const continuationCandidates = includeCapabilityInventory
     ? [
         ...new Map(
@@ -966,7 +981,8 @@ export async function callContextAdapter(
   const continuationProcesses = continuationCandidates.filter(
     (process) => process.checkoutId === repository.activeCheckoutId,
   );
-  // Historical Job records are diagnostic only. Do not create or resume a Job here.
+  // Active Job records are native execution identities. This view is read-only:
+  // it never creates, resumes, retries, or cancels a Job.
   const diagnosticJobs = includeCapabilityInventory
     ? listActiveExecutionJobs(ctx.controllerHome, repository.repoId).filter(
         (job) => job.checkoutId === repository.activeCheckoutId,
@@ -1037,10 +1053,13 @@ export async function callContextAdapter(
               dirty: continuationSource.head === null ? null : continuationSource.dirty,
               sampledAt: new Date(continuationSource.sampledAt).toISOString(),
             },
+            projectId: continuationProject?.projectId,
+            projectContextGaps: continuationProject?.gaps ?? [],
+            progressAuthority: 'github_issue_project',
             processHandles: continuationHandles,
             diagnosticJobHandles: continuationJobHandles,
             diagnosticJobCount: diagnosticJobs.length,
-            jobAuthority: 'historical_diagnostics_only',
+            jobAuthority: 'native_execution_status_read_only',
             unscopedProcessCount: continuationCandidates.filter(
               (process) =>
                 !process.checkoutId &&

@@ -980,6 +980,31 @@ printf '{"ok":true}\\n'
     initGitRepo(business, 'context-continuation');
     ensureControllerHome(controllerHome);
     const repository = registerRepository({ path: business, controllerHome, displayName: 'Continuation' });
+    const instance = ensureForgeInstanceIdentity({
+      controllerHome,
+      preferredInstanceId: 'forge-context-continuation',
+    });
+    writeWorkspaceIdentity({
+      controllerHome,
+      value: { workspaceId: 'workspace-continuation', title: 'Continuation' },
+    });
+    writeProjectIdentity({
+      controllerHome,
+      value: {
+        projectId: 'project-continuation',
+        workspaceId: 'workspace-continuation',
+        displayName: 'Continuation Project',
+      },
+    });
+    writeProjectPlacement({
+      controllerHome,
+      value: {
+        projectId: 'project-continuation',
+        forgeInstanceId: instance.instanceId,
+        repositoryId: repository.repoId,
+        checkoutId: repository.activeCheckoutId,
+      },
+    });
     writeFileSync(join(business, 'src', 'index.ts'), 'export const ready = false;\n');
     const ctx = mcpContext(controllerHome, repository);
     const detail = structured(
@@ -993,6 +1018,9 @@ printf '{"ok":true}\\n'
       continuation: {
         authority: 'derived_read_only',
         checkoutId: repository.activeCheckoutId,
+        projectId: 'project-continuation',
+        projectContextGaps: [],
+        progressAuthority: 'github_issue_project',
         source: { head: git(business, 'rev-parse', 'HEAD'), branch: 'main', dirty: true },
         processHandles: [],
         processScanComplete: false,
@@ -1008,6 +1036,53 @@ printf '{"ok":true}\\n'
       }),
     );
     expect((summary.data as { continuation?: unknown }).continuation).toBeUndefined();
+  });
+
+  test('rh_context continuation remains readable when project placement is ambiguous', async () => {
+    const business = tempRoot('forge-context-continuation-ambiguous-');
+    const controllerHome = tempRoot('forge-home-context-continuation-ambiguous-');
+    initGitRepo(business, 'context-continuation-ambiguous');
+    ensureControllerHome(controllerHome);
+    const repository = registerRepository({ path: business, controllerHome, displayName: 'Continuation Ambiguous' });
+    const instance = ensureForgeInstanceIdentity({
+      controllerHome,
+      preferredInstanceId: 'forge-context-continuation-ambiguous',
+    });
+    writeWorkspaceIdentity({
+      controllerHome,
+      value: { workspaceId: 'workspace-continuation-ambiguous', title: 'Continuation' },
+    });
+    for (const projectId of ['project-continuation-a', 'project-continuation-b']) {
+      writeProjectIdentity({
+        controllerHome,
+        value: { projectId, workspaceId: 'workspace-continuation-ambiguous', displayName: projectId },
+      });
+      writeProjectPlacement({
+        controllerHome,
+        value: {
+          projectId,
+          forgeInstanceId: instance.instanceId,
+          repositoryId: repository.repoId,
+          checkoutId: repository.activeCheckoutId,
+        },
+      });
+    }
+    const detail = structured(
+      await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_context', {
+        repo_id: repository.repoId,
+        operation: 'get',
+        detail_level: 'detail',
+      }),
+    );
+    expect(detail.data).toMatchObject({
+      continuation: {
+        authority: 'derived_read_only',
+        checkoutId: repository.activeCheckoutId,
+        projectContextGaps: ['project_context_unresolved'],
+        replayAllowed: false,
+      },
+    });
+    expect((detail.data as { continuation?: { projectId?: string } }).continuation?.projectId).toBeUndefined();
   });
 
   test('rh_context requested-check detail defers unrelated capability inventory', async () => {
