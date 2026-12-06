@@ -949,6 +949,27 @@ export async function callContextAdapter(
     historicalExecutionJobsIncluded: false,
     bounded: true,
   };
+  // An explicit detail read can resume work without treating a client
+  // conversation or a cached summary as execution authority.
+  const continuationSource = includeCapabilityInventory
+    ? await freshGitIdentityAsync(repository.canonicalRoot)
+    : undefined;
+  const continuationProcesses = includeCapabilityInventory
+    ? processScan.filter((process) => process.checkoutId === repository.activeCheckoutId)
+    : [];
+  const continuationHandles = continuationProcesses
+    .filter(
+      (process) =>
+        isManagedProcessActive(process) || ['orphaned', 'unknown', 'completed_unknown'].includes(process.status),
+    )
+    .slice(0, 10)
+    .map((process) => ({
+      processId: process.processId,
+      status: process.status,
+      liveObserved: liveProcessIds.has(process.processId),
+      updatedAt: process.updatedAt,
+      next: 'inspect_existing_process_before_retry',
+    }));
   const detailCapabilities = capabilities.slice(0, 24);
   const detailData = {
     operation,
@@ -984,6 +1005,26 @@ export async function callContextAdapter(
     activeProcesses: activeProcesses.slice(0, 10),
     recentProcesses: relevantProcesses.slice(0, 20),
     recentExecutionJobs: recentJobs.map((job) => summarizeExecutionJob(job, repository.canonicalRoot)),
+    ...(continuationSource
+      ? {
+          continuation: {
+            authority: 'derived_read_only',
+            checkoutId: repository.activeCheckoutId,
+            source: {
+              head: continuationSource.head,
+              branch: continuationSource.branch,
+              dirty: continuationSource.head === null ? null : continuationSource.dirty,
+              sampledAt: new Date(continuationSource.sampledAt).toISOString(),
+            },
+            processHandles: continuationHandles,
+            processScanBound: 50,
+            processScanComplete: false,
+            issueProgress: 'read_current_github_issue',
+            replayAllowed: false,
+          },
+        }
+      : {}),
+
     activeAttention: attention,
     counts: {
       availableChecks: checks.length,

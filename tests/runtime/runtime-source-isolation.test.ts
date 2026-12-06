@@ -947,6 +947,42 @@ printf '{"ok":true}\\n'
     expect(payload.warnings).toContain('invalid_operation: rh_context does not support "search"');
   });
 
+  test('rh_context detail returns a checkout-bound read-only continuation source sample', async () => {
+    const business = tempRoot('forge-context-continuation-');
+    const controllerHome = tempRoot('forge-home-context-continuation-');
+    initGitRepo(business, 'context-continuation');
+    ensureControllerHome(controllerHome);
+    const repository = registerRepository({ path: business, controllerHome, displayName: 'Continuation' });
+    writeFileSync(join(business, 'src', 'index.ts'), 'export const ready = false;\n');
+    const ctx = mcpContext(controllerHome, repository);
+    const detail = structured(
+      await callRuntimeTool(ctx, 'rh_context', {
+        repo_id: repository.repoId,
+        operation: 'get',
+        detail_level: 'detail',
+      }),
+    );
+    expect(detail.data).toMatchObject({
+      continuation: {
+        authority: 'derived_read_only',
+        checkoutId: repository.activeCheckoutId,
+        source: { head: git(business, 'rev-parse', 'HEAD'), branch: 'main', dirty: true },
+        processHandles: [],
+        processScanComplete: false,
+        issueProgress: 'read_current_github_issue',
+        replayAllowed: false,
+      },
+    });
+    const summary = structured(
+      await callRuntimeTool(ctx, 'rh_context', {
+        repo_id: repository.repoId,
+        operation: 'get',
+        detail_level: 'summary',
+      }),
+    );
+    expect((summary.data as { continuation?: unknown }).continuation).toBeUndefined();
+  });
+
   test('rh_context requested-check detail defers unrelated capability inventory', async () => {
     const business = tempRoot('forge-context-check-detail-');
     const controllerHome = tempRoot('forge-home-context-check-detail-');
