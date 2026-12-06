@@ -583,15 +583,6 @@ describe('handoff and facade contracts', () => {
     expect(properties).not.toHaveProperty('capability_id');
   });
 
-  test('documents instance-scoped rh_context discovery without implying repository selection', () => {
-    const rhContext = runtimeToolDefinitions.find((definition) => definition.name === 'rh_context');
-    const properties = rhContext?.inputSchema.properties as Record<string, any> | undefined;
-    expect(rhContext?.description).toContain('instance-scoped capability discovery without a repository target');
-    expect(rhContext?.description).toContain('Discovery never selects an execution target');
-    expect(properties?.repo_id?.description).toContain('Optional for instance-scoped capability discovery');
-    expect(properties?.repo_id?.description).toContain('Required when reading repository context');
-  });
-
   test('keeps cognition cadence model-owned without adding another lifecycle', () => {
     const rhContext = runtimeToolDefinitions.find((definition) => definition.name === 'rh_context');
     const properties = rhContext?.inputSchema.properties as Record<string, any> | undefined;

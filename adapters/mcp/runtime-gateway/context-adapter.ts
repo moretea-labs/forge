@@ -59,6 +59,10 @@ import {
   auditCognitiveMemory,
 } from '../../../src/runtime/control-plane/persistence/cognition-store';
 import {
+  readRequirement,
+  requirementSemanticView,
+} from '../../../src/runtime/control-plane/persistence/requirement-store';
+import {
   cognitiveUsageFeedbackForContext,
   resolveCognitiveAttention,
 } from '../../../src/runtime/context/cognitive-attention';
@@ -122,10 +126,67 @@ function rhContextKnowledgeScopes(
 function rhContextContinuationProject(
   ctx: MultiRepositoryMcpToolContext,
   repository: ReturnType<typeof selected>,
-): { projectId?: string; gaps: string[] } {
+): {
+  projectId?: string;
+  workspaceId?: string;
+  rootRequirementId?: string;
+  semanticRequirement?: {
+    authority: 'semantic_context_only';
+    requirementId: string;
+    revision: number;
+    state: string;
+    progressSummary: string;
+    remainingWork: string[];
+    acceptedEvidenceRefs: string[];
+    requiredDeliveryReferences: string[];
+    updatedAt: string;
+  };
+  gaps: string[];
+} {
   try {
-    const resolved = rhContextKnowledgeScopes(ctx, repository);
-    return { ...(resolved.projectId ? { projectId: resolved.projectId } : {}), gaps: resolved.gaps };
+    const instance = readForgeInstanceIdentity(ctx.controllerHome);
+    if (!instance) return { gaps: ['forge_instance_identity_unavailable'] };
+    const project = resolveProjectForRepositoryPlacement({
+      controllerHome: ctx.controllerHome,
+      forgeInstanceId: instance.instanceId,
+      repositoryId: repository.repoId,
+      checkoutId: repository.activeCheckoutId,
+    });
+    if (!project) return { gaps: ['project_placement_unavailable'] };
+    if (!project.rootRequirementId) {
+      return {
+        projectId: project.projectId,
+        workspaceId: project.workspaceId,
+        gaps: ['project_root_requirement_unbound'],
+      };
+    }
+    const requirement = readRequirement({ controllerHome: ctx.controllerHome }, project.rootRequirementId);
+    if (!requirement) {
+      return {
+        projectId: project.projectId,
+        workspaceId: project.workspaceId,
+        rootRequirementId: project.rootRequirementId,
+        gaps: ['project_root_requirement_record_unavailable'],
+      };
+    }
+    const semantic = requirementSemanticView(requirement.value);
+    return {
+      projectId: project.projectId,
+      workspaceId: project.workspaceId,
+      rootRequirementId: project.rootRequirementId,
+      semanticRequirement: {
+        authority: 'semantic_context_only',
+        requirementId: semantic.requirementId,
+        revision: semantic.revision,
+        state: semantic.state,
+        progressSummary: semantic.progressSummary,
+        remainingWork: semantic.remainingWork.slice(0, 20),
+        acceptedEvidenceRefs: semantic.acceptedEvidenceRefs.slice(0, 20),
+        requiredDeliveryReferences: semantic.requiredDeliveryReferences.slice(0, 20),
+        updatedAt: semantic.updatedAt,
+      },
+      gaps: [],
+    };
   } catch {
     // Continuation must remain available even when semantic placement needs
     // repair; execution identity still comes from the explicit checkout.
@@ -1007,6 +1068,15 @@ export async function callContextAdapter(
       updatedAt: process.updatedAt,
       next: 'inspect_existing_process_before_retry',
     }));
+  const uncertainProcessHandles = continuationHandles.filter((process) =>
+    ['orphaned', 'unknown', 'completed_unknown'].includes(process.status),
+  );
+  const continuationNextDecision =
+    continuationHandles.length > 0
+      ? 'inspect_existing_process_before_retry'
+      : continuationJobHandles.length > 0
+        ? 'inspect_existing_job_evidence'
+        : 'read_current_github_issue_before_effect';
   const detailCapabilities = capabilities.slice(0, 24);
   const detailData = {
     operation,
@@ -1054,8 +1124,23 @@ export async function callContextAdapter(
               sampledAt: new Date(continuationSource.sampledAt).toISOString(),
             },
             projectId: continuationProject?.projectId,
+            workspaceId: continuationProject?.workspaceId,
+            rootRequirementId: continuationProject?.rootRequirementId,
+            semanticRequirement: continuationProject?.semanticRequirement,
             projectContextGaps: continuationProject?.gaps ?? [],
             progressAuthority: 'github_issue_project',
+            issueEvidence: {
+              authority: 'github_issue_project',
+              loaded: false,
+              requiredDeliveryReferences: continuationProject?.semanticRequirement?.requiredDeliveryReferences ?? [],
+              next: 'read_current_github_issue',
+            },
+            recoveryBlockers: uncertainProcessHandles.map((process) => ({
+              code: 'UNKNOWN_PROCESS_EFFECT_REQUIRES_RECONCILIATION',
+              processId: process.processId,
+              status: process.status,
+            })),
+            nextDecision: continuationNextDecision,
             processHandles: continuationHandles,
             diagnosticJobHandles: continuationJobHandles,
             diagnosticJobCount: diagnosticJobs.length,

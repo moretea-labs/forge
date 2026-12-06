@@ -78,13 +78,9 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
   ),
   definition(
     'rh_context',
-    'Read-only Forge context. operation=list supports instance-scoped capability discovery without a repository target; pass repo_id only when repository-local plugin capabilities matter. operation=get reads bounded repository context, continuation evidence, explicit Cognitive memory, or compiler/LSP symbol navigation and therefore requires a resolvable repository unless using exact instance-scoped capability lookup. Source-code discovery is intentionally not provided here: search current source with execute_command (for example rg/find/git) and read exact files with read_repository_file. Discovery never selects an execution target, authorizes execution, or imposes a workflow.',
+    'Read-only repository advisory context. Use operation=list for capability discovery and operation=get for bounded repository status, explicit Cognitive memory reads, or explicit compiler/LSP symbol navigation. Source-code discovery is intentionally not provided here: the model searches current source directly with execute_command (for example rg/find/git) and reads exact files with read_repository_file. This tool does not authorize execution or impose a workflow.',
     {
-      repo_id: {
-        ...repoId,
-        description:
-          'Optional for instance-scoped capability discovery/exact core capability lookup. Required when reading repository context or repository-local plugin capability contracts.',
-      },
+      repo_id: repoId,
       checkout_id: {
         type: 'string',
         description: 'Optional checkout identity for repositories with multiple worktrees.',

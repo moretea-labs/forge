@@ -50,7 +50,10 @@ import {
 } from '../../src/runtime/plugins/store';
 import { createHandoffItem, getHandoffItem } from '../../src/runtime/control-plane/facade/handoff-inbox-store';
 import { createPlanContract } from '../../src/runtime/control-plane/facade/plan-contract-store';
-import { createRequirement } from '../../src/runtime/control-plane/persistence/requirement-store';
+import {
+  createRequirement,
+  reviseRequirementSemantic,
+} from '../../src/runtime/control-plane/persistence/requirement-store';
 import { ensureForgeInstanceIdentity } from '../../packages/kernel/identity/api/index';
 import { recordCognitiveMemory, type CognitiveWriteAuthorityPort } from '../../packages/kernel/cognition/api/index';
 import { cognitionMemoryStore } from '../../src/runtime/control-plane/persistence/cognition-store';
@@ -868,6 +871,8 @@ printf '{"ok":true}\\n'
       expect(continuation.data).toMatchObject({
         continuation: {
           processHandles: [expect.objectContaining({ processId: handle.processId })],
+          recoveryBlockers: [],
+          nextDecision: 'inspect_existing_process_before_retry',
           unscopedProcessCount: 0,
           replayAllowed: false,
         },
@@ -896,6 +901,29 @@ printf '{"ok":true}\\n'
           unscopedProcessCount: 1,
         },
       });
+      updateProcessRecord(controllerHome, repository.repoId, handle.processId, { status: 'completed_unknown' });
+      const uncertainContinuation = structured(
+        await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_context', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          detail_level: 'detail',
+        }),
+      );
+      expect(uncertainContinuation.data).toMatchObject({
+        continuation: {
+          processHandles: [expect.objectContaining({ processId: handle.processId, status: 'completed_unknown' })],
+          recoveryBlockers: [
+            {
+              code: 'UNKNOWN_PROCESS_EFFECT_REQUIRES_RECONCILIATION',
+              processId: handle.processId,
+              status: 'completed_unknown',
+            },
+          ],
+          nextDecision: 'inspect_existing_process_before_retry',
+          replayAllowed: false,
+        },
+      });
+      updateProcessRecord(controllerHome, repository.repoId, handle.processId, { status: 'running' });
     } finally {
       await cancelProcess(controllerHome, repository.repoId, handle.processId);
       await cancelProcess(controllerHome, repository.repoId, otherHandle.processId);
@@ -996,6 +1024,23 @@ printf '{"ok":true}\\n'
         displayName: 'Continuation Project',
       },
     });
+    createRequirement(
+      { controllerHome },
+      {
+        requirementId: 'requirement-continuation',
+        projectId: 'project-continuation',
+        isProjectRoot: true,
+        title: 'Continue P0',
+        outcomeStatement: 'Resume from durable evidence without replaying unknown effects.',
+        requiredDeliveryReferences: ['https://github.com/moretea-labs/forge/issues/739'],
+      },
+    );
+    reviseRequirementSemantic({ controllerHome }, 'requirement-continuation', {
+      expectedRevision: 1,
+      progressSummary: 'Source delivery is partially complete.',
+      remainingWork: ['Read the current GitHub Issue before any new effect.'],
+      acceptedEvidenceRefs: ['git:continuation-fixture'],
+    });
     writeProjectPlacement({
       controllerHome,
       value: {
@@ -1019,8 +1064,28 @@ printf '{"ok":true}\\n'
         authority: 'derived_read_only',
         checkoutId: repository.activeCheckoutId,
         projectId: 'project-continuation',
+        workspaceId: 'workspace-continuation',
+        rootRequirementId: 'requirement-continuation',
+        semanticRequirement: {
+          authority: 'semantic_context_only',
+          requirementId: 'requirement-continuation',
+          revision: 2,
+          state: 'open',
+          progressSummary: 'Source delivery is partially complete.',
+          remainingWork: ['Read the current GitHub Issue before any new effect.'],
+          acceptedEvidenceRefs: ['git:continuation-fixture'],
+          requiredDeliveryReferences: ['https://github.com/moretea-labs/forge/issues/739'],
+        },
         projectContextGaps: [],
         progressAuthority: 'github_issue_project',
+        issueEvidence: {
+          authority: 'github_issue_project',
+          loaded: false,
+          requiredDeliveryReferences: ['https://github.com/moretea-labs/forge/issues/739'],
+          next: 'read_current_github_issue',
+        },
+        recoveryBlockers: [],
+        nextDecision: 'read_current_github_issue_before_effect',
         source: { head: git(business, 'rev-parse', 'HEAD'), branch: 'main', dirty: true },
         processHandles: [],
         processScanComplete: false,

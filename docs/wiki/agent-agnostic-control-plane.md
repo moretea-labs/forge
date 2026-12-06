@@ -6,18 +6,18 @@ Status: proposed / implementation in progress. Canonical progress: [#739](https:
 
 Any authorized agent (ChatGPT, Gemini, AWS Quick, Forge Client) can discover capabilities, resolve a project, resume unfinished work and deliver evidence without a mandatory repository picker or relying on its chat history. The model owns intent and planning; Forge owns deterministic execution, permission, resource coordination and recovery.
 
-Observed 2026-12-06: Controller reported ready and 18/18 tools (external discovery observed 19; reconcile access/version before drawing conclusions). Registry reported 31 sources/33 repositories. Unscoped capability discovery returned REPOSITORY_AMBIGUOUS; broad execution-intent search ranked unrelated phone/mail actions. One plugin reported degraded despite global readiness. External Quick calls to list_tasks/inspect_task failed; their exact endpoint/cache is not verified. No claim that all proposed subsystems are missing.
+Observed 2026-12-06: current source defines an 18-tool preferred public controller surface after moving `rh_project` semantics behind on-demand `controller.project_semantics` / `capability_execute`, while the connected installed Runtime still advertises 19 tools including `rh_project`. Treat this as source/runtime release drift, not a second schema authority, and do not activate a Runtime merely to make counts converge. Registry reported 31 sources/33 repositories. Unscoped capability discovery returned REPOSITORY_AMBIGUOUS; broad execution-intent search ranked unrelated phone/mail actions. One plugin reported degraded despite global readiness. External Quick calls to `list_tasks` / `inspect_task` failed; their exact endpoint/cache is not verified. No claim that all proposed subsystems are missing.
 
 ## Boundaries and authority
 
-| Layer | Ownership |
-|---|---|
-| Client/Agent | user goal, product judgement, code and review |
-| Gateway | authenticated transport, stable contract, discovery and target routing |
-| Semantic context | Project/Requirement/Plan optional context; GitHub Issue/Project sole development progress ledger |
-| Execution | native Process/Job, Scheduler/Workflow, resource claims, Git CAS and external-effect reconciliation |
-| Infrastructure | Mac current execution target; other nodes only by explicit routing decision; plugins, devices and storage |
-| Evidence | Git, actual check results, native execution receipts; derived views, no new authority |
+| Layer            | Ownership                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| Client/Agent     | user goal, product judgement, code and review                                                             |
+| Gateway          | authenticated transport, stable contract, discovery and target routing                                    |
+| Semantic context | Project/Requirement/Plan optional context; GitHub Issue/Project sole development progress ledger          |
+| Execution        | native Process/Job, Scheduler/Workflow, resource claims, Git CAS and external-effect reconciliation       |
+| Infrastructure   | Mac current execution target; other nodes only by explicit routing decision; plugins, devices and storage |
+| Evidence         | Git, actual check results, native execution receipts; derived views, no new authority                     |
 
 Retired Work/WorkHandle must not return. Do not add task tables, a second scheduler, mandatory Plan gates, or per-action progress receipts. Do not activate a new runtime merely because source is changed.
 
@@ -47,4 +47,4 @@ Client surfaces user tasks: Chat, Projects, Activity, Inbox, Settings; internal 
 
 ## Implementation order
 
-P0 global discovery/ranking and regression tests -> target resolution -> continuation projection -> actual cross-client acceptance. P1/P2 remain coordinated with existing specialist issues (#723 #725 #718 #313 #300 #732 #649). Work on independently deliverable slices; do not duplicate their specifications or progress. Record exact source commit and check results in owning Issue. 
+P0 global discovery/ranking and regression tests -> target resolution -> continuation projection -> actual cross-client acceptance. P1/P2 remain coordinated with existing specialist issues (#723 #725 #718 #313 #300 #732 #649). Work on independently deliverable slices; do not duplicate their specifications or progress. Record exact source commit and check results in owning Issue.
