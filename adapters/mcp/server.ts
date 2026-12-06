@@ -514,20 +514,16 @@ export function canonicalRuntimeReleaseHandoffFromStoredState(input: {
   nowMs: number;
   processExists?: (pid: number) => boolean;
 }): boolean {
-  const sameRelease = Boolean(
-    input.authorityReleaseId
-      && input.snapshot?.releaseId === input.authorityReleaseId
-  );
+  const sameRelease = Boolean(input.authorityReleaseId && input.snapshot?.releaseId === input.authorityReleaseId);
   const ownerMatchesSnapshot = Boolean(
-    sameRelease
-      && input.owner
-      && input.snapshot
-      && input.owner.runtimeInstanceId === input.snapshot.runtimeInstanceId
-      && input.owner.pid === input.snapshot.pid
+    sameRelease &&
+      input.owner &&
+      input.snapshot &&
+      input.owner.runtimeInstanceId === input.snapshot.runtimeInstanceId &&
+      input.owner.pid === input.snapshot.pid,
   );
   const runtimeRunning = Boolean(
-    ownerMatchesSnapshot
-      && (input.processExists ?? gatewayProcessExists)(input.owner!.pid)
+    ownerMatchesSnapshot && (input.processExists ?? gatewayProcessExists)(input.owner!.pid),
   );
   return canonicalRuntimeReleaseHandoffInProgress({
     authorityReleaseId: input.authorityReleaseId,
@@ -1216,6 +1212,15 @@ function toolNotFoundResult(name: string): CallToolResult {
       message: `${name} is not available in this session's tools/list. Refresh tool discovery before retrying.`,
       recoverable: true,
       action: 'refresh_tools_list',
+    },
+    recovery: {
+      action: 'refresh_tools_list',
+      retrySameTool: false,
+      discoverCapabilitiesWith: {
+        tool: 'rh_context',
+        operation: 'list',
+      },
+      compatibilityAliasCreated: false,
     },
   };
   return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: true };

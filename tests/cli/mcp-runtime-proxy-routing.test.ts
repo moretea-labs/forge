@@ -571,6 +571,12 @@ describe('MCP canonical Runtime proxy routing', () => {
           expect(staleTool.isError).toBe(true);
           expect(staleTool.structuredContent).toMatchObject({
             error: { code: 'TOOL_NOT_FOUND', action: 'refresh_tools_list' },
+            recovery: {
+              action: 'refresh_tools_list',
+              retrySameTool: false,
+              discoverCapabilitiesWith: { tool: 'rh_context', operation: 'list' },
+              compatibilityAliasCreated: false,
+            },
           });
         }
         const currentTool = await client.callTool({
