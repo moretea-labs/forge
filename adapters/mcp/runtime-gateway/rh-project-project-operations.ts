@@ -364,7 +364,17 @@ export function callRhProjectProjectOperation(
       const repositories = ctx.repositoryAccess.list(ctx.controllerHome, { includeRemoved: false });
       const repositoryById = new Map(repositories.map((repository) => [repository.repoId, repository]));
       const placementsByProject = new Map<string, ProjectPlacement[]>();
+      const unavailableProjects = new Set<string>();
       for (const { value } of placements) {
+        const repository = repositoryById.get(value.repositoryId);
+        const checkoutId = value.checkoutId ?? repository?.activeCheckoutId;
+        const checkout = repository?.checkouts.find((entry) => entry.checkoutId === checkoutId);
+        // A semantic project match is still useful, but a stale placement must
+        // never advertise a disabled repository or retired checkout as a target.
+        if (!repository?.enabled || !checkout || (checkout.lifecycle ?? 'active') !== 'active') {
+          unavailableProjects.add(value.projectId);
+          continue;
+        }
         const current = placementsByProject.get(value.projectId) ?? [];
         current.push(value);
         placementsByProject.set(value.projectId, current);
@@ -424,6 +434,13 @@ export function callRhProjectProjectOperation(
             ...(resolution.resolved ? { match: resolution.resolved } : {}),
             ...(resolvedRecord ? { project: projectView(ctx, resolvedRecord) } : {}),
             ...(resolvedPlacement ? { placement: resolvedPlacement } : {}),
+            placementStatus: resolvedPlacement
+              ? 'resolved'
+              : resolution.resolved && unavailableProjects.has(resolution.resolved.projectId)
+                ? 'unavailable'
+                : resolvedPlacements.length > 1
+                  ? 'ambiguous'
+                  : 'unresolved',
             candidates,
           },
         }) as unknown as Record<string, unknown>,

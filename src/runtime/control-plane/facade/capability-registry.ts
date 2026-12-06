@@ -285,8 +285,9 @@ function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ 
   // Strong execution/continuation intent routes to existing core owners, not
   // unrelated plugins that merely contain generic words such as "agent".
   const executionIntent =
-    /\b(execution lifecycle|durable jobs?|process status|job status|task status|task tracking|execution recovery|agent delegation|execution state|resume task|continuation)\b/.test(normalized) ||
-    /执行状态|任务状态|任务进度|执行恢复|任务续接|继续任务|持久化任务/.test(query);
+    /\b(execution lifecycle|durable jobs?|process status|job status|task status|task tracking|execution recovery|agent delegation|execution state|resume task|continuation)\b/.test(
+      normalized,
+    ) || /执行状态|任务状态|任务进度|执行恢复|任务续接|继续任务|持久化任务/.test(query);
   if (executionIntent) {
     if (capabilityId === 'controller.status') boosts.push({ label: 'execution-status', score: 105 });
     if (capabilityId === 'controller.self_healing') boosts.push({ label: 'execution-recovery', score: 90 });

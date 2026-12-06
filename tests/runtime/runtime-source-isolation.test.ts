@@ -1159,26 +1159,38 @@ printf '{"ok":true}\\n'
     const repository = registerRepository({ path: first, controllerHome, displayName: 'First' });
     registerRepository({ path: second, controllerHome, displayName: 'Second' });
     const unscoped = { ...mcpContext(controllerHome, repository), explicitRepository: undefined };
-    const search = structured(await callRuntimeTool(unscoped, 'rh_context', {
-      operation: 'list', query: 'execution lifecycle durable jobs recovery',
-    }));
+    const search = structured(
+      await callRuntimeTool(unscoped, 'rh_context', {
+        operation: 'list',
+        query: 'execution lifecycle durable jobs recovery',
+      }),
+    );
     expect(search.data).toMatchObject({
       repoId: null,
       scope: 'instance',
       capabilitySearch: { readOnlyDiscovery: true },
     });
-    const matches = (search.data as { capabilitySearch: { matches: Array<{ capabilityId: string }> } }).capabilitySearch.matches;
+    const matches = (search.data as { capabilitySearch: { matches: Array<{ capabilityId: string }> } }).capabilitySearch
+      .matches;
     expect(matches[0]?.capabilityId).toBe('controller.status');
-    const exact = structured(await callRuntimeTool(unscoped, 'rh_context', {
-      operation: 'get', capability_id: 'controller.status',
-    }));
+    const exact = structured(
+      await callRuntimeTool(unscoped, 'rh_context', {
+        operation: 'get',
+        capability_id: 'controller.status',
+      }),
+    );
     expect(exact.data).toMatchObject({
-      repoId: null, scope: 'instance',
+      repoId: null,
+      scope: 'instance',
       capabilityLookup: { requestedCapabilityId: 'controller.status', found: true },
     });
-    const scoped = structured(await callRuntimeTool(unscoped, 'rh_context', {
-      repo_id: repository.repoId, operation: 'get', capability_id: 'controller.status',
-    }));
+    const scoped = structured(
+      await callRuntimeTool(unscoped, 'rh_context', {
+        repo_id: repository.repoId,
+        operation: 'get',
+        capability_id: 'controller.status',
+      }),
+    );
     expect(scoped.data).toMatchObject({ repoId: repository.repoId, scope: 'repository' });
   });
 

@@ -44,14 +44,15 @@ function normalized(value: string): string {
 function contained(query: string, term: string): boolean {
   if (query === term) return true;
   if (term.length < 2) return false;
-  const index = query.indexOf(term);
-  if (index < 0) return false;
   const latinWord = /^[a-z0-9][a-z0-9._/-]*$/i.test(term);
-  if (!latinWord) return true;
-  const before = index === 0 ? '' : (query[index - 1] ?? '');
-  const after = index + term.length >= query.length ? '' : (query[index + term.length] ?? '');
+  if (!latinWord) return query.includes(term);
   const boundary = (char: string) => !char || !/[a-z0-9]/i.test(char);
-  return boundary(before) && boundary(after);
+  for (let index = query.indexOf(term); index >= 0; index = query.indexOf(term, index + 1)) {
+    const before = query[index - 1] ?? '';
+    const after = query[index + term.length] ?? '';
+    if (boundary(before) && boundary(after)) return true;
+  }
+  return false;
 }
 
 function repositoryTerms(repository: ProjectResolutionRepositoryHint): string[] {

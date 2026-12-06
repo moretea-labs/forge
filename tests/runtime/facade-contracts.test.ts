@@ -979,15 +979,30 @@ describe('handoff and facade contracts', () => {
   });
 
   test('ranks core execution and recovery intent ahead of unrelated plugin actions in English and Chinese', () => {
-    const manifests = [{
-      pluginId: 'agentmail',
-      displayName: 'AgentMail',
-      actions: [{ actionId: 'archive_message', title: 'Archive agent message', description: 'Agent lifecycle recovery metrics', readOnly: false, risk: 'remote_write' }],
-    }] as unknown as Parameters<typeof searchCapabilityDescriptors>[1];
-    for (const query of ['execution lifecycle durable jobs recovery agent delegation repository resolution metrics observability', '查询任务状态和执行恢复']) {
+    const manifests = [
+      {
+        pluginId: 'agentmail',
+        displayName: 'AgentMail',
+        actions: [
+          {
+            actionId: 'archive_message',
+            title: 'Archive agent message',
+            description: 'Agent lifecycle recovery metrics',
+            readOnly: false,
+            risk: 'remote_write',
+          },
+        ],
+      },
+    ] as unknown as Parameters<typeof searchCapabilityDescriptors>[1];
+    for (const query of [
+      'execution lifecycle durable jobs recovery agent delegation repository resolution metrics observability',
+      '查询任务状态和执行恢复',
+    ]) {
       const matches = searchCapabilityDescriptors(query, manifests, 3);
       expect(matches.map((entry) => entry.capabilityId)).toEqual([
-        'controller.status', 'controller.self_healing', 'controller.project_semantics',
+        'controller.status',
+        'controller.self_healing',
+        'controller.project_semantics',
       ]);
     }
     expect(searchCapabilityDescriptors('controller.status', manifests, 1)[0]?.capabilityId).toBe('controller.status');

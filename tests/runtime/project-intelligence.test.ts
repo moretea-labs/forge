@@ -46,6 +46,12 @@ describe('Project Intelligence resolver', () => {
     });
   });
 
+  test('finds a valid alias occurrence after an embedded non-match', () => {
+    const inputs = [{ project: project('leafspan', 'Leafspan', ['PKS']) }];
+    expect(resolveProjectIntent('pksnote', inputs).resolved).toBeUndefined();
+    expect(resolveProjectIntent('pksnote 与 PKS 的关联', inputs).resolved?.projectId).toBe('leafspan');
+  });
+
   test('generic tags rank candidates but cannot auto-bind a project', () => {
     const resolved = resolveProjectIntent('继续 iOS 优化', [
       { project: project('avela', 'Avela', ['药准时'], ['iOS', 'medication']) },

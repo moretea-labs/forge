@@ -14,6 +14,7 @@ import {
 } from '../../src/runtime/control-plane/persistence/requirement-store';
 import { ensureControllerHome } from '../../src/effects/controller-home';
 import {
+  disableRepository,
   listRepositories,
   registerRepository,
   resolveRepositorySelection,
@@ -1971,5 +1972,18 @@ describe('rh_project Project intelligence', () => {
       aliases: ['Leafspan', 'PKS', '笔记'],
       tags: ['knowledge-management', 'macOS', 'markdown', 'mindmap'],
     });
+    disableRepository(repository.repoId, home);
+    const unavailable = structured(
+      await callRuntimeTool(context(home), 'rh_project', {
+        operation: 'project_resolve',
+        project_query: '继续优化 Leafspan',
+      }),
+    );
+    expect(unavailable.status).toBe('ok');
+    expect(unavailable.data).toMatchObject({
+      project: { projectId: 'leafspan' },
+      placementStatus: 'unavailable',
+    });
+    expect(unavailable.data.placement).toBeUndefined();
   });
 });
