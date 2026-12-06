@@ -858,6 +858,20 @@ printf '{"ok":true}\\n'
         checkoutCounts: { [repository.activeCheckoutId!]: 1, [otherCheckout.checkoutId]: 1 },
         unscopedCount: 0,
       });
+      const continuation = structured(
+        await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_context', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          detail_level: 'detail',
+        }),
+      );
+      expect(continuation.data).toMatchObject({
+        continuation: {
+          processHandles: [expect.objectContaining({ processId: handle.processId })],
+          unscopedProcessCount: 0,
+          replayAllowed: false,
+        },
+      });
       updateProcessRecord(controllerHome, repository.repoId, otherHandle.processId, { checkoutId: undefined });
       const unknownPayload = structured(
         await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_status', {
@@ -868,6 +882,19 @@ printf '{"ok":true}\\n'
       expect((unknownPayload.data as Record<string, unknown>).activeProcessScopes).toEqual({
         checkoutCounts: { [repository.activeCheckoutId!]: 1 },
         unscopedCount: 1,
+      });
+      const unknownContinuation = structured(
+        await callRuntimeTool(mcpContext(controllerHome, repository), 'rh_context', {
+          repo_id: repository.repoId,
+          checkout_id: repository.activeCheckoutId,
+          detail_level: 'detail',
+        }),
+      );
+      expect(unknownContinuation.data).toMatchObject({
+        continuation: {
+          processHandles: [expect.objectContaining({ processId: handle.processId })],
+          unscopedProcessCount: 1,
+        },
       });
     } finally {
       await cancelProcess(controllerHome, repository.repoId, handle.processId);

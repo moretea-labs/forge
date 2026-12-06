@@ -20,7 +20,7 @@ import {
   type CachedGitIdentity,
 } from '../../../src/runtime/repositories/inspector';
 import { repositorySummary } from '../../../src/runtime/repositories/registry';
-import { listExecutionJobs } from '../../../src/runtime/execution/jobs/store';
+import { listActiveExecutionJobs, listExecutionJobs } from '../../../src/runtime/execution/jobs/store';
 import {
   isManagedProcessActive,
   listProcessRecords,
@@ -954,9 +954,30 @@ export async function callContextAdapter(
   const continuationSource = includeCapabilityInventory
     ? await freshGitIdentityAsync(repository.canonicalRoot)
     : undefined;
-  const continuationProcesses = includeCapabilityInventory
-    ? processScan.filter((process) => process.checkoutId === repository.activeCheckoutId)
+  const continuationCandidates = includeCapabilityInventory
+    ? [
+        ...new Map(
+          [...processScan, ...listRecoverableProcessRecords(ctx.controllerHome, repository.repoId)].map(
+            (process) => [process.processId, process] as const,
+          ),
+        ).values(),
+      ]
     : [];
+  const continuationProcesses = continuationCandidates.filter(
+    (process) => process.checkoutId === repository.activeCheckoutId,
+  );
+  // Historical Job records are diagnostic only. Do not create or resume a Job here.
+  const diagnosticJobs = includeCapabilityInventory
+    ? listActiveExecutionJobs(ctx.controllerHome, repository.repoId).filter(
+        (job) => job.checkoutId === repository.activeCheckoutId,
+      )
+    : [];
+  const continuationJobHandles = diagnosticJobs.slice(0, 10).map((job) => ({
+    jobId: job.jobId,
+    status: job.status,
+    updatedAt: job.updatedAt,
+    next: 'inspect_existing_job_evidence',
+  }));
   const continuationHandles = continuationProcesses
     .filter(
       (process) =>
@@ -1017,6 +1038,16 @@ export async function callContextAdapter(
               sampledAt: new Date(continuationSource.sampledAt).toISOString(),
             },
             processHandles: continuationHandles,
+            diagnosticJobHandles: continuationJobHandles,
+            diagnosticJobCount: diagnosticJobs.length,
+            jobAuthority: 'historical_diagnostics_only',
+            unscopedProcessCount: continuationCandidates.filter(
+              (process) =>
+                !process.checkoutId &&
+                (isManagedProcessActive(process) ||
+                  ['orphaned', 'unknown', 'completed_unknown'].includes(process.status)),
+            ).length,
+
             processScanBound: 50,
             processScanComplete: false,
             issueProgress: 'read_current_github_issue',

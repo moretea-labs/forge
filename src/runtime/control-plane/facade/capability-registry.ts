@@ -293,6 +293,13 @@ function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ 
     if (capabilityId === 'controller.self_healing') boosts.push({ label: 'execution-recovery', score: 90 });
     if (capabilityId === 'controller.project_semantics') boosts.push({ label: 'continuation-context', score: 80 });
   }
+  const projectResolutionIntent =
+    /\b(project resolv(e|er|ing)|project resolution|repository resolution|resolve project|identify project|project alias|repository tags?)\b/.test(
+      normalized,
+    ) || /项目识别|项目解析|识别项目|仓库识别|仓库标签|项目别名/.test(query);
+  if (projectResolutionIntent && capabilityId === 'controller.project_semantics') {
+    boosts.push({ label: 'project-resolution', score: executionIntent ? 10 : 130 });
+  }
   const appleDevelopmentIntent = /\b(xcode|provision|provisioning|signing|developer account|apple developer)\b/.test(
     normalized,
   );

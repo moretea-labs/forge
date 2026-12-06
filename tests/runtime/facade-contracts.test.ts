@@ -1006,6 +1006,9 @@ describe('handoff and facade contracts', () => {
       ]);
     }
     expect(searchCapabilityDescriptors('controller.status', manifests, 1)[0]?.capabilityId).toBe('controller.status');
+    for (const query of ['resolve project from alias', '识别项目和仓库标签']) {
+      expect(searchCapabilityDescriptors(query, manifests, 1)[0]?.capabilityId).toBe('controller.project_semantics');
+    }
   });
 
   test('ranks Apple development capabilities from natural-language intent without changing execution surfaces', () => {
