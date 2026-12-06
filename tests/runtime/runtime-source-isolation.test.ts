@@ -1330,6 +1330,31 @@ printf '{"ok":true}\\n'
       }),
     );
     expect(scoped.data).toMatchObject({ repoId: repository.repoId, scope: 'repository' });
+    const missingRepository = structured(
+      await callRuntimeTool(unscoped, 'rh_context', {
+        repo_id: 'repo_missing_explicit_target',
+        operation: 'get',
+        capability_id: 'controller.status',
+      }),
+    );
+    expect(missingRepository.status).toBeUndefined();
+    expect(missingRepository.error).toMatchObject({
+      code: 'REPOSITORY_NOT_FOUND',
+      message: expect.stringContaining('repository not found: repo_missing_explicit_target'),
+    });
+    const missingCheckout = structured(
+      await callRuntimeTool(unscoped, 'rh_context', {
+        repo_id: repository.repoId,
+        checkout_id: 'checkout_missing_explicit_target',
+        operation: 'get',
+        capability_id: 'controller.status',
+      }),
+    );
+    expect(missingCheckout.status).toBeUndefined();
+    expect(missingCheckout.error).toMatchObject({
+      code: 'CHECKOUT_NOT_FOUND',
+      message: expect.stringContaining('checkout not found'),
+    });
   });
 
   test('rh_context list query returns bounded read-only intent discovery and preserves plugin_action_execute authority', async () => {
