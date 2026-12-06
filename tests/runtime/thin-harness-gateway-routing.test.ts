@@ -1753,7 +1753,16 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
 
     const unknown = await routeDurableMcpCall(fx.ctx, 'definitely_not_a_tool', {});
     expect(unknown?.isError).toBe(true);
-    expect(((unknown?.structuredContent ?? {}) as { error?: { code?: string } }).error?.code).toBe('TOOL_NOT_FOUND');
+    expect(unknown?.structuredContent).toMatchObject({
+      rejectCode: 'TOOL_NOT_FOUND',
+      error: { code: 'TOOL_NOT_FOUND', recoverable: true, action: 'refresh_tools_list' },
+      recovery: {
+        action: 'refresh_tools_list',
+        retrySameTool: false,
+        discoverCapabilitiesWith: { tool: 'rh_context', operation: 'list' },
+        compatibilityAliasCreated: false,
+      },
+    });
 
     expect(listExecutionJobs(fx.controllerHome, fx.repository.repoId).length).toBe(jobsBefore);
     expect(listProcessRecords(fx.controllerHome, fx.repository.repoId).length).toBe(processesBefore);

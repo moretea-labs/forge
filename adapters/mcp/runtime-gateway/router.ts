@@ -29,6 +29,41 @@ function result(value: Record<string, unknown>, isError = false): CallToolResult
   };
 }
 
+function toolNotFoundResult(name: string, routingReasons?: string[]): CallToolResult {
+  return result(
+    {
+      accepted: false,
+      mode: 'reject',
+      path: 'reject',
+      ...(routingReasons
+        ? {
+            routing: {
+              path: 'reject',
+              reasons: routingReasons,
+            },
+          }
+        : {}),
+      rejectCode: 'TOOL_NOT_FOUND',
+      error: {
+        code: 'TOOL_NOT_FOUND',
+        message: `${name} is not registered by this forge build.`,
+        recoverable: true,
+        action: 'refresh_tools_list',
+      },
+      recovery: {
+        action: 'refresh_tools_list',
+        retrySameTool: false,
+        discoverCapabilitiesWith: {
+          tool: 'rh_context',
+          operation: 'list',
+        },
+        compatibilityAliasCreated: false,
+      },
+    },
+    true,
+  );
+}
+
 export function getMcpToolDefinition(ctx: MultiRepositoryMcpToolContext, name: string): McpToolDefinition | undefined {
   // Static tools already own their published schema. Do not rebuild the large
   // legacy policy-shaped inventory on every ordinary tools/call.
@@ -160,42 +195,12 @@ export async function routeDurableMcpCall(
   opts: { allowReadOnly?: boolean; forceDurable?: boolean } = {},
 ): Promise<CallToolResult | undefined> {
   const definition = getMcpToolDefinition(ctx, name);
-  if (!definition) {
-    return result(
-      {
-        accepted: false,
-        mode: 'reject',
-        path: 'reject',
-        rejectCode: 'TOOL_NOT_FOUND',
-        error: {
-          code: 'TOOL_NOT_FOUND',
-          message: `${name} is not registered by this forge build.`,
-        },
-      },
-      true,
-    );
-  }
+  if (!definition) return toolNotFoundResult(name);
 
   // Classify BEFORE creating any ExecutionJob / LocalJob / Worker.
   const classification = classifyGatewayExecutionPath(name, args, { ...opts, definition });
   if (classification.path === 'reject' && classification.reasons.includes('tool_not_found')) {
-    return result(
-      {
-        accepted: false,
-        mode: 'reject',
-        path: 'reject',
-        routing: {
-          path: 'reject',
-          reasons: classification.reasons,
-        },
-        rejectCode: 'TOOL_NOT_FOUND',
-        error: {
-          code: 'TOOL_NOT_FOUND',
-          message: `${name} is not registered by this forge build.`,
-        },
-      },
-      true,
-    );
+    return toolNotFoundResult(name, classification.reasons);
   }
   if (classification.path === 'reject' && classification.decision) {
     return result(
