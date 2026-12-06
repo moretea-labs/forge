@@ -35,9 +35,9 @@ export async function callAutopilotAdapter(
       : requestedOperation || 'status';
     const repository = selected(ctx, args);
     const reqId = requirementId(args);
-    const provider = autopilotProviderReadiness();
     switch (operation) {
       case 'status': {
+        const provider = autopilotProviderReadiness();
         const current = autopilotStatus(ctx.controllerHome, repository.repoId, reqId);
         const policy =
           current.grant?.constraints ??
@@ -73,6 +73,7 @@ export async function callAutopilotAdapter(
         });
       }
       case 'authorize': {
+        const provider = autopilotProviderReadiness();
         const expectedRequirementRevision = args.expected_requirement_revision;
         if (
           typeof expectedRequirementRevision !== 'number' ||

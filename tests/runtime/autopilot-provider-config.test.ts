@@ -32,7 +32,7 @@ test('reads the schema-v2 Desktop default API profile used by the current Client
       }),
     );
 
-    expect(readAutopilotProviderProfile(home)).toEqual({
+    expect(readAutopilotProviderProfile(home, {})).toEqual({
       provider: 'deepseek',
       endpoint: 'https://zro.moonmath.ai/v1',
       protocol: 'chat_completions',
@@ -77,12 +77,57 @@ test('uses the selected schema-v2 profile instead of the first API profile', () 
       }),
     );
 
-    expect(readAutopilotProviderProfile(home)).toMatchObject({
+    expect(readAutopilotProviderProfile(home, {})).toMatchObject({
       endpoint: 'https://zro.moonmath.ai/v1',
       protocol: 'chat_completions',
       model: 'selected-model',
       source: 'desktop-local-api',
     });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('headless Runtime selects an explicitly configured provider without Desktop settings', () => {
+  const home = fixtureHome();
+  try {
+    const env = {
+      FORGE_AUTOPILOT_API_ENDPOINT: 'https://example.invalid/v1/',
+      FORGE_AUTOPILOT_API_MODEL: 'fixture-model',
+      FORGE_AUTOPILOT_API_PROTOCOL: 'responses',
+      FORGE_AUTOPILOT_API_KEY: 'fixture-runtime-key',
+    };
+    expect(readAutopilotProviderProfile(home, env)).toMatchObject({
+      endpoint: 'https://example.invalid/v1',
+      model: 'fixture-model',
+      protocol: 'responses',
+      source: 'runtime-environment',
+    });
+    expect(readAutopilotProviderApiKey('https://example.invalid/v1', env, home)).toBe(env.FORGE_AUTOPILOT_API_KEY);
+    expect(readAutopilotProviderApiKey('https://other.invalid/v1', env, home)).toBeUndefined();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('invalid explicitly selected Runtime profile does not silently fall back to a model', () => {
+  const home = fixtureHome();
+  try {
+    expect(() =>
+      readAutopilotProviderProfile(home, {
+        FORGE_AUTOPILOT_API_ENDPOINT: 'https://example.invalid/v1',
+      }),
+    ).toThrow('AUTOPILOT_RUNTIME_API_PROFILE_INVALID');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('legacy model credentials cannot fall through to an unrelated endpoint', () => {
+  const home = fixtureHome();
+  try {
+    const env = { FORGE_DEEPSEEK_API_KEY: 'fixture-legacy-key' };
+    expect(readAutopilotProviderApiKey('https://unrelated.invalid/v1', env, home)).toBeUndefined();
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

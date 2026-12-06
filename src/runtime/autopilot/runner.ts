@@ -12,6 +12,7 @@ import {
 import type { ProcessHandle } from '../execution/process-runtime/types';
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelUsage, AutopilotRun } from './types';
+import { readAutopilotProviderApiKey } from './provider-config';
 
 const ALLOWED_REPOSITORY_TOOLS = new Set([
   'read_repository_file',
@@ -299,7 +300,7 @@ async function requestDeepSeek(
   signal: AbortSignal,
   dependencies: AutopilotRunnerDependencies,
 ): Promise<DeepSeekResponse> {
-  const apiKey = dependencies.apiKey ?? process.env.FORGE_DEEPSEEK_API_KEY ?? process.env.DEEPSEEK_API_KEY;
+  const apiKey = dependencies.apiKey ?? readAutopilotProviderApiKey(run.policy.endpoint);
   if (!apiKey?.trim()) throw new Error('AUTOPILOT_DEEPSEEK_API_KEY_MISSING');
   const fetchImpl = dependencies.fetchImpl ?? fetch;
   const requestController = new AbortController();

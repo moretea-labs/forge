@@ -12,7 +12,7 @@ export interface AutopilotProviderProfile {
   endpoint: string;
   protocol: AutopilotProviderProtocol;
   model: string;
-  source: 'desktop-local-api' | 'desktop-joycode' | 'default';
+  source: 'runtime-environment' | 'desktop-local-api' | 'desktop-joycode' | 'default';
 }
 
 const KEYCHAIN_SERVICE = 'com.moretea.forge.desktop.api';
@@ -94,7 +94,39 @@ function selectedSchemaV2ApiProfile(
   return { provider: 'deepseek', ...profile, source: 'desktop-local-api' };
 }
 
-export function readAutopilotProviderProfile(homeDir = homedir()): AutopilotProviderProfile {
+// A headless Runtime can select an API profile without a desktop install.
+function runtimeApiProfile(env: NodeJS.ProcessEnv): AutopilotProviderProfile | undefined {
+  const endpoint = env.FORGE_AUTOPILOT_API_ENDPOINT;
+  const model = env.FORGE_AUTOPILOT_API_MODEL;
+  const protocol = env.FORGE_AUTOPILOT_API_PROTOCOL;
+  if (endpoint === undefined && model === undefined && protocol === undefined) return undefined;
+  const normalized = validatedEndpoint(endpoint);
+  const normalizedModel = model?.trim();
+  if (
+    !normalized ||
+    !normalizedModel ||
+    normalizedModel.length > 120 ||
+    (protocol !== 'chat_completions' && protocol !== 'responses')
+  ) {
+    throw new Error('AUTOPILOT_RUNTIME_API_PROFILE_INVALID');
+  }
+  return {
+    // The persisted deepseek discriminator currently selects the generic HTTP API runner.
+    // It is not a model brand restriction; migrate it with the unified Provider registry.
+    provider: 'deepseek',
+    endpoint: normalized,
+    protocol,
+    model: normalizedModel,
+    source: 'runtime-environment',
+  };
+}
+
+export function readAutopilotProviderProfile(
+  homeDir = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): AutopilotProviderProfile {
+  const runtimeProfile = runtimeApiProfile(env);
+  if (runtimeProfile) return runtimeProfile;
   const path = profilePath(homeDir);
   if (!existsSync(path)) return { ...DEFAULT_PROFILE };
   try {
@@ -132,7 +164,14 @@ export function readAutopilotProviderApiKey(
   env: NodeJS.ProcessEnv = process.env,
   homeDir = homedir(),
 ): string | undefined {
-  if (endpoint === ZRO_ENDPOINT) {
+  const normalized = validatedEndpoint(endpoint);
+  if (!normalized) return undefined;
+  // A Runtime-supplied credential is scoped to its explicitly configured endpoint.
+  if (validatedEndpoint(env.FORGE_AUTOPILOT_API_ENDPOINT) === normalized) {
+    const runtimeKey = env.FORGE_AUTOPILOT_API_KEY?.trim();
+    if (runtimeKey) return runtimeKey;
+  }
+  if (normalized === ZRO_ENDPOINT) {
     const zroKey = readZroApiKey(homeDir);
     if (zroKey) return zroKey;
   }
@@ -140,7 +179,7 @@ export function readAutopilotProviderApiKey(
     try {
       const value = execFileSync(
         '/usr/bin/security',
-        ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', endpoint, '-w'],
+        ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', normalized, '-w'],
         {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
@@ -152,7 +191,10 @@ export function readAutopilotProviderApiKey(
       // Keychain is preferred; environment support remains for non-Desktop Runtime installs.
     }
   }
-  return env.FORGE_DEEPSEEK_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim() || undefined;
+  // Legacy DeepSeek environment credentials must not be sent to unrelated API endpoints.
+  return normalized === DEFAULT_PROFILE.endpoint
+    ? env.FORGE_DEEPSEEK_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim() || undefined
+    : undefined;
 }
 
 function joyCodeReady(homeDir = homedir()): boolean {
