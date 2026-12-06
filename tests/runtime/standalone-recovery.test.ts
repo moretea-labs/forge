@@ -10648,3 +10648,50 @@ test('ReleaseSession preparation no-ops only when the exact selected commit and 
     active: { releaseId: mismatched.baseline.path.split('/').at(-2) },
   });
 });
+
+test('__execute-recovery-tool reads bounded stdin without hanging on immediate EOF and rejects >64KiB payloads', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'forge-recovery-stdin-'));
+  try {
+    const entryPath = resolve(import.meta.dir, '../../src/runtime/standalone-recovery/entry.ts');
+    const okPayload = JSON.stringify({
+      name: 'runtime_status',
+      args: { padding: 'x'.repeat(512) },
+    });
+    const okResult = await runBoundedChild(
+      process.execPath,
+      ['run', entryPath, '__execute-recovery-tool', '--controller-home', home],
+      {
+        input: okPayload,
+        timeoutMs: 10_000,
+      },
+    );
+    expect(okResult.timedOut).toBe(false);
+    expect(okResult.status).toBe(0);
+    const parsedOk = JSON.parse(okResult.stdout);
+    expect(parsedOk.schemaVersion).toBe(1);
+    expect(parsedOk.ok).toBe(true);
+
+    const oversizedPayload = JSON.stringify({
+      name: 'runtime_status',
+      args: { padding: 'x'.repeat(65 * 1024) },
+    });
+    const oversizedResult = await runBoundedChild(
+      process.execPath,
+      ['run', entryPath, '__execute-recovery-tool', '--controller-home', home],
+      {
+        input: oversizedPayload,
+        timeoutMs: 10_000,
+      },
+    );
+    expect(oversizedResult.timedOut).toBe(false);
+    expect(oversizedResult.status).toBe(0);
+    const parsedOversized = JSON.parse(oversizedResult.stdout);
+    expect(parsedOversized).toEqual({
+      schemaVersion: 1,
+      ok: false,
+      error: 'RECOVERY_REQUEST_TOO_LARGE',
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

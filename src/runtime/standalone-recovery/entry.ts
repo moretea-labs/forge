@@ -1,6 +1,6 @@
 import { spawnSync } from 'child_process';
 import { createHash, randomUUID } from 'crypto';
-import { existsSync, readFileSync, realpathSync } from 'fs';
+import { existsSync, readFileSync, readSync, realpathSync } from 'fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { basename, join, resolve } from 'path';
 import { pathToFileURL } from 'url';
@@ -225,6 +225,31 @@ const RECOVERY_RUNTIME_RELEASE_PROVIDER: RuntimeReleaseProvider<RecoveryConfig> 
     promoteConfiguredRuntimeReleaseSessionKnownGood(config, sessionId, {}, requestId),
 };
 
+export async function readBoundedRecoveryToolStdin(maxBytes = 64 * 1024): Promise<string> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  const scratch = Buffer.allocUnsafe(8192);
+  while (true) {
+    let bytesRead = 0;
+    try {
+      bytesRead = readSync(0, scratch, 0, scratch.length, null);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EAGAIN') {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        continue;
+      }
+      if (code === 'EOF') break;
+      throw error;
+    }
+    if (bytesRead === 0) break;
+    totalBytes += bytesRead;
+    if (totalBytes > maxBytes) throw new Error('RECOVERY_REQUEST_TOO_LARGE');
+    chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+  }
+  return Buffer.concat(chunks, totalBytes).toString('utf8');
+}
+
 const RECOVERY_INTERNAL_TOOL_COMMAND = '__execute-recovery-tool';
 const RECOVERY_INTERNAL_RELEASE_RECONCILE_COMMAND = '__reconcile-runtime-release-step';
 const RECOVERY_AUTOMATIC_RELEASE_INTERVAL_MS = 15_000;
@@ -353,12 +378,7 @@ async function cli(): Promise<void> {
   }
   if (command === RECOVERY_INTERNAL_TOOL_COMMAND) {
     try {
-      let input = '';
-      process.stdin.setEncoding('utf8');
-      for await (const chunk of process.stdin) {
-        input += chunk.toString();
-        if (Buffer.byteLength(input) > 64 * 1024) throw new Error('RECOVERY_REQUEST_TOO_LARGE');
-      }
+      const input = await readBoundedRecoveryToolStdin();
       const request = JSON.parse(input);
       if (
         !request ||
