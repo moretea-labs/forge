@@ -852,7 +852,8 @@ if [[ "$ahead" -gt 0 ]]; then
     REPORTED_BYPASS_VIOLATIONS="$(
       printf '%s\n' "$push_output" |
         sed -n 's/^remote: - //p' |
-        tr -d '\r'
+        tr -d '\r' |
+        sed 's/[[:space:]]*$//'
     )"
     if [[ "$MAIN_GATE_VALIDATED_SHA" == "$VALIDATED_HEAD" &&
       "$REPORTED_BYPASS_VIOLATIONS" == "$REQUIRED_GATE_BYPASS" ]]; then

@@ -190,7 +190,7 @@ if contains_arg push "$@" && is_main_ref_update "$@" && [[ "${FORGE_TEST_MAIN_GA
   if [[ "$status" -eq 0 ]]; then
     echo 'remote: Bypassed rule violations for refs/heads/main:' >&2
     echo 'remote:' >&2
-    echo "remote: - Required status check \"${FORGE_TEST_MAIN_GATE_BYPASS_CHECK_NAME:-Main gate}\" is expected." >&2
+    echo "remote: - Required status check \"${FORGE_TEST_MAIN_GATE_BYPASS_CHECK_NAME:-Main gate}\" is expected.        " >&2
   fi
   exit "$status"
 fi
