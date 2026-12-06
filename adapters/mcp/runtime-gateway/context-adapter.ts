@@ -7,7 +7,7 @@ import {
 import { isIncidentalSemanticDependencyProbe } from '../../../src/runtime/context/semantic-navigation-contract';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import { result, serializeResultPayload } from './result-adapter';
-import { selected } from './shared-adapter';
+import { selected, selectedOptional } from './shared-adapter';
 import {
   PROJECT_SEMANTICS_CAPABILITY_ID,
   isProjectSemanticsCapabilityId,
@@ -603,6 +603,146 @@ function rhContextSemanticEvidence(semanticNavigation: RhContextSemanticNavigati
   };
 }
 
+function discoverCapabilities(
+  ctx: MultiRepositoryMcpToolContext,
+  args: Record<string, unknown>,
+  operation: string,
+  repository: ReturnType<typeof selectedOptional>,
+): CallToolResult | undefined {
+  const startedAt = performance.now();
+  const requestedCapabilityId = typeof args.capability_id === 'string' ? args.capability_id.trim() : '';
+  if (requestedCapabilityId) {
+    const pluginMatch = /^plugin\.([^.]+)\.(.+)$/.exec(requestedCapabilityId);
+    const manifests = pluginMatch
+      ? (() => {
+          const pluginId = pluginMatch[1];
+          const repositoryManifest = (
+            repository ? listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository) : []
+          ).find((manifest) => manifest.pluginId === pluginId);
+          if (repositoryManifest) return [repositoryManifest];
+          const controllerManifest = listControllerPluginDiscoveryManifests(ctx.controllerHome).find(
+            (manifest) => manifest.pluginId === pluginId,
+          );
+          return controllerManifest ? [controllerManifest] : [];
+        })()
+      : [];
+    const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests);
+    const coreCapability = isProjectSemanticsCapabilityId(requestedCapabilityId)
+      ? projectSemanticsCapabilityExecutionSchema(requestedCapabilityId)
+      : getCoreCapabilityExecutionSchema(requestedCapabilityId);
+    const pluginAction = getPluginActionCapabilitySchema(requestedCapabilityId, manifests);
+    const facade = buildFacadeResult({
+      status: 'ok',
+      summary: descriptor
+        ? `Exact capability ${requestedCapabilityId} is available.`
+        : `Capability ${requestedCapabilityId} was not found.`,
+      data: {
+        operation,
+        repoId: repository?.repoId ?? null,
+        scope: repository ? 'repository' : 'instance',
+        ...(repository
+          ? {
+              repository: {
+                repoId: repository.repoId,
+                displayName: repository.displayName,
+                defaultBranch: repository.defaultBranch,
+                repositoryType: repository.repositoryType,
+              },
+            }
+          : {}),
+        capabilityLookup: {
+          requestedCapabilityId,
+          found: Boolean(descriptor),
+          descriptor,
+          coreCapability,
+          pluginAction,
+        },
+        toolArchitecture: {
+          domainSchemaLoading: 'exact_capability_fast_path',
+        },
+        bounded: true,
+      },
+      warnings: [],
+      suggestedNextActions: [],
+      detailLevel: args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary',
+      rawAvailable: false,
+    });
+    const payload = facade as unknown as Record<string, unknown>;
+    payload.responseMeta = {
+      serverDurationMs: Number((performance.now() - startedAt).toFixed(2)),
+      structuredPayloadBytes: 0,
+    };
+    const serialized = serializeResultPayload(payload);
+    return result(payload, false, serialized.text);
+  }
+  const capabilityIntentQuery = operation === 'list' && typeof args.query === 'string' ? args.query.trim() : '';
+  if (capabilityIntentQuery) {
+    // Intent-ranked discovery needs the current adapter action contract, not a
+    // live provider health probe. Exact lookup/execution still resolves the
+    // live manifest and validates provider identity before any effect.
+    const repositoryManifests = repository ? listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository) : [];
+    const controllerManifests = listControllerPluginDiscoveryManifests(ctx.controllerHome);
+    const manifests = [
+      ...new Map(
+        [...controllerManifests, ...repositoryManifests].map((manifest) => [manifest.pluginId, manifest] as const),
+      ).values(),
+    ];
+    let executionSchemaAttached = false;
+    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => {
+      if (executionSchemaAttached) {
+        return { ...match, schemaLoading: 'exact_lookup' as const };
+      }
+      const coreCapability =
+        match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
+          ? {
+              capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
+              executeWith: 'capability_execute',
+              schemaLoading: 'exact_lookup',
+            }
+          : getCoreCapabilityExecutionSchema(match.capabilityId);
+      const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
+      if (!coreCapability && !pluginAction) {
+        return { ...match, schemaLoading: 'exact_lookup' as const };
+      }
+      executionSchemaAttached = true;
+      return {
+        ...match,
+        ...(coreCapability ? { coreCapability } : {}),
+        ...(pluginAction ? { pluginAction } : {}),
+      };
+    });
+    const facade = buildFacadeResult({
+      status: 'ok',
+      summary:
+        matches.length > 0
+          ? `Found ${matches.length} capability candidate(s) for intent: ${capabilityIntentQuery}`
+          : `No capability candidates matched intent: ${capabilityIntentQuery}`,
+      data: {
+        operation,
+        repoId: repository?.repoId ?? null,
+        scope: repository ? 'repository' : 'instance',
+        capabilitySearch: {
+          query: capabilityIntentQuery,
+          matches,
+          readOnlyDiscovery: true,
+          executeWith: 'capability-specific',
+        },
+        toolArchitecture: {
+          domainSchemaLoading: 'intent_ranked_capability_search',
+          exactCapabilityLookupStillAvailable: true,
+        },
+        bounded: true,
+      },
+      warnings: [],
+      suggestedNextActions: [],
+      detailLevel: args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary',
+      rawAvailable: false,
+    });
+    return result(facade as unknown as Record<string, unknown>);
+  }
+  return undefined;
+}
+
 export async function callContextAdapter(
   ctx: MultiRepositoryMcpToolContext,
   name: string,
@@ -610,7 +750,6 @@ export async function callContextAdapter(
 ): Promise<CallToolResult | undefined> {
   if (name !== 'rh_context') return undefined;
   const operation = String(args.operation ?? 'get');
-  const repository = selected(ctx, args);
   if (!allowedFacadeOperations('rh_context').includes(operation)) {
     return invalidFacadeOperation('rh_context', operation);
   }
@@ -626,6 +765,16 @@ export async function callContextAdapter(
     operation === 'get' && Array.isArray(args.semantic_navigation) ? args.semantic_navigation : [];
   const advisoryReadRequested =
     operation === 'get' && (knowledgeAuditRequested || Boolean(recallQuery) || explicitSemanticNavigation.length > 0);
+
+  if (
+    !advisoryReadRequested &&
+    ((typeof args.capability_id === 'string' && args.capability_id.trim()) ||
+      (operation === 'list' && typeof args.query === 'string' && args.query.trim()))
+  ) {
+    const discovery = discoverCapabilities(ctx, args, operation, selectedOptional(ctx, args));
+    if (discovery) return discovery;
+  }
+  const repository = selected(ctx, args);
 
   if (advisoryReadRequested) {
     const cognitionAudit = knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
@@ -682,130 +831,6 @@ export async function callContextAdapter(
   }
 
   const startedAt = performance.now();
-  const requestedCapabilityId = typeof args.capability_id === 'string' ? args.capability_id.trim() : '';
-  if (requestedCapabilityId) {
-    const pluginMatch = /^plugin\.([^.]+)\.(.+)$/.exec(requestedCapabilityId);
-    const manifests = pluginMatch
-      ? (() => {
-          const pluginId = pluginMatch[1];
-          const repositoryManifest = listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository).find(
-            (manifest) => manifest.pluginId === pluginId,
-          );
-          if (repositoryManifest) return [repositoryManifest];
-          const controllerManifest = listControllerPluginDiscoveryManifests(ctx.controllerHome).find(
-            (manifest) => manifest.pluginId === pluginId,
-          );
-          return controllerManifest ? [controllerManifest] : [];
-        })()
-      : [];
-    const descriptor = getCapabilityDescriptor(requestedCapabilityId, manifests);
-    const coreCapability = isProjectSemanticsCapabilityId(requestedCapabilityId)
-      ? projectSemanticsCapabilityExecutionSchema(requestedCapabilityId)
-      : getCoreCapabilityExecutionSchema(requestedCapabilityId);
-    const pluginAction = getPluginActionCapabilitySchema(requestedCapabilityId, manifests);
-    const facade = buildFacadeResult({
-      status: 'ok',
-      summary: descriptor
-        ? `Exact capability ${requestedCapabilityId} is available.`
-        : `Capability ${requestedCapabilityId} was not found.`,
-      data: {
-        operation,
-        repoId: repository.repoId,
-        repository: {
-          repoId: repository.repoId,
-          displayName: repository.displayName,
-          defaultBranch: repository.defaultBranch,
-          repositoryType: repository.repositoryType,
-        },
-        capabilityLookup: {
-          requestedCapabilityId,
-          found: Boolean(descriptor),
-          descriptor,
-          coreCapability,
-          pluginAction,
-        },
-        toolArchitecture: {
-          domainSchemaLoading: 'exact_capability_fast_path',
-        },
-        bounded: true,
-      },
-      warnings: [],
-      suggestedNextActions: [],
-      detailLevel: args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary',
-      rawAvailable: false,
-    });
-    const payload = facade as unknown as Record<string, unknown>;
-    payload.responseMeta = {
-      serverDurationMs: Number((performance.now() - startedAt).toFixed(2)),
-      structuredPayloadBytes: 0,
-    };
-    const serialized = serializeResultPayload(payload);
-    return result(payload, false, serialized.text);
-  }
-  const capabilityIntentQuery = operation === 'list' && typeof args.query === 'string' ? args.query.trim() : '';
-  if (capabilityIntentQuery) {
-    // Intent-ranked discovery needs the current adapter action contract, not a
-    // live provider health probe. Exact lookup/execution still resolves the
-    // live manifest and validates provider identity before any effect.
-    const repositoryManifests = listAssistantPluginDiscoveryManifests(ctx.controllerHome, repository);
-    const controllerManifests = listControllerPluginDiscoveryManifests(ctx.controllerHome);
-    const manifests = [
-      ...new Map(
-        [...controllerManifests, ...repositoryManifests].map((manifest) => [manifest.pluginId, manifest] as const),
-      ).values(),
-    ];
-    let executionSchemaAttached = false;
-    const matches = searchCapabilityDescriptors(capabilityIntentQuery, manifests, 12).map((match) => {
-      if (executionSchemaAttached) {
-        return { ...match, schemaLoading: 'exact_lookup' as const };
-      }
-      const coreCapability =
-        match.capabilityId === PROJECT_SEMANTICS_CAPABILITY_ID
-          ? {
-              capabilityId: PROJECT_SEMANTICS_CAPABILITY_ID,
-              executeWith: 'capability_execute',
-              schemaLoading: 'exact_lookup',
-            }
-          : getCoreCapabilityExecutionSchema(match.capabilityId);
-      const pluginAction = getPluginActionCapabilitySchema(match.capabilityId, manifests);
-      if (!coreCapability && !pluginAction) {
-        return { ...match, schemaLoading: 'exact_lookup' as const };
-      }
-      executionSchemaAttached = true;
-      return {
-        ...match,
-        ...(coreCapability ? { coreCapability } : {}),
-        ...(pluginAction ? { pluginAction } : {}),
-      };
-    });
-    const facade = buildFacadeResult({
-      status: 'ok',
-      summary:
-        matches.length > 0
-          ? `Found ${matches.length} capability candidate(s) for intent: ${capabilityIntentQuery}`
-          : `No capability candidates matched intent: ${capabilityIntentQuery}`,
-      data: {
-        operation,
-        repoId: repository.repoId,
-        capabilitySearch: {
-          query: capabilityIntentQuery,
-          matches,
-          readOnlyDiscovery: true,
-          executeWith: 'capability-specific',
-        },
-        toolArchitecture: {
-          domainSchemaLoading: 'intent_ranked_capability_search',
-          exactCapabilityLookupStillAvailable: true,
-        },
-        bounded: true,
-      },
-      warnings: [],
-      suggestedNextActions: [],
-      detailLevel: args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary',
-      rawAvailable: false,
-    });
-    return result(facade as unknown as Record<string, unknown>);
-  }
   const requested = Array.isArray(args.requested_check_ids) ? args.requested_check_ids.map(String) : [];
   const detailLevel = args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary';
   const isSummary = detailLevel === 'summary';

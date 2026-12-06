@@ -1149,6 +1149,39 @@ printf '{"ok":true}\\n'
     );
   });
 
+  test('rh_context discovers core capabilities with multiple repositories and no selected target', async () => {
+    const controllerHome = tempRoot('forge-home-global-discovery-');
+    const first = tempRoot('forge-global-discovery-first-');
+    const second = tempRoot('forge-global-discovery-second-');
+    initGitRepo(first, 'first');
+    initGitRepo(second, 'second');
+    ensureControllerHome(controllerHome);
+    const repository = registerRepository({ path: first, controllerHome, displayName: 'First' });
+    registerRepository({ path: second, controllerHome, displayName: 'Second' });
+    const unscoped = { ...mcpContext(controllerHome, repository), explicitRepository: undefined };
+    const search = structured(await callRuntimeTool(unscoped, 'rh_context', {
+      operation: 'list', query: 'execution lifecycle durable jobs recovery',
+    }));
+    expect(search.data).toMatchObject({
+      repoId: null,
+      scope: 'instance',
+      capabilitySearch: { readOnlyDiscovery: true },
+    });
+    const matches = (search.data as { capabilitySearch: { matches: Array<{ capabilityId: string }> } }).capabilitySearch.matches;
+    expect(matches[0]?.capabilityId).toBe('controller.status');
+    const exact = structured(await callRuntimeTool(unscoped, 'rh_context', {
+      operation: 'get', capability_id: 'controller.status',
+    }));
+    expect(exact.data).toMatchObject({
+      repoId: null, scope: 'instance',
+      capabilityLookup: { requestedCapabilityId: 'controller.status', found: true },
+    });
+    const scoped = structured(await callRuntimeTool(unscoped, 'rh_context', {
+      repo_id: repository.repoId, operation: 'get', capability_id: 'controller.status',
+    }));
+    expect(scoped.data).toMatchObject({ repoId: repository.repoId, scope: 'repository' });
+  });
+
   test('rh_context list query returns bounded read-only intent discovery and preserves plugin_action_execute authority', async () => {
     const business = tempRoot('forge-context-capability-search-');
     const controllerHome = tempRoot('forge-home-capability-search-');

@@ -282,6 +282,16 @@ function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ 
   const capabilityId = descriptor.capabilityId;
   const semanticCapabilities = new Set(descriptor.semanticCapabilities ?? []);
   const boosts: Array<{ label: string; score: number }> = [];
+  // Strong execution/continuation intent routes to existing core owners, not
+  // unrelated plugins that merely contain generic words such as "agent".
+  const executionIntent =
+    /\b(execution lifecycle|durable jobs?|process status|job status|task status|task tracking|execution recovery|agent delegation|execution state|resume task|continuation)\b/.test(normalized) ||
+    /执行状态|任务状态|任务进度|执行恢复|任务续接|继续任务|持久化任务/.test(query);
+  if (executionIntent) {
+    if (capabilityId === 'controller.status') boosts.push({ label: 'execution-status', score: 105 });
+    if (capabilityId === 'controller.self_healing') boosts.push({ label: 'execution-recovery', score: 90 });
+    if (capabilityId === 'controller.project_semantics') boosts.push({ label: 'continuation-context', score: 80 });
+  }
   const appleDevelopmentIntent = /\b(xcode|provision|provisioning|signing|developer account|apple developer)\b/.test(
     normalized,
   );
@@ -317,7 +327,7 @@ export function searchCapabilityDescriptors(
   limit = 12,
 ): CapabilitySearchMatch[] {
   const normalizedQuery = normalizedCapabilityText(query);
-  if (!normalizedQuery) return [];
+  if (!query.trim()) return [];
   const tokens = capabilityIntentTokens(query);
   const boundedLimit = Math.max(1, Math.min(24, Math.floor(limit)));
 
@@ -334,12 +344,15 @@ export function searchCapabilityDescriptors(
           ...(descriptor.semanticCapabilities ?? []),
         ].join(' '),
       );
-      let score = haystack.includes(normalizedQuery) ? 48 : 0;
+      const words = new Set(haystack.split(' '));
+      const idWords = new Set(normalizedCapabilityText(descriptor.capabilityId).split(' '));
+      let score = normalizedQuery && haystack.includes(normalizedQuery) ? 48 : 0;
+      if (normalizedQuery && normalizedCapabilityText(descriptor.capabilityId) === normalizedQuery) score += 200;
       const matchedTerms = new Set<string>();
       for (const token of tokens) {
-        if (!haystack.includes(token)) continue;
+        if (!words.has(token)) continue;
         matchedTerms.add(token);
-        score += descriptor.capabilityId.toLowerCase().includes(token) ? 12 : 5;
+        score += idWords.has(token) ? 12 : 5;
       }
       for (const boost of intentBoosts(query, descriptor)) {
         score += boost.score;
