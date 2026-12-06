@@ -344,12 +344,7 @@ function localRemoteRoot(repositoryRoot: string, remoteUrl: string | undefined):
     } catch {
       return undefined;
     }
-  } else if (
-    raw.startsWith('/') ||
-    raw.startsWith('./') ||
-    raw.startsWith('../') ||
-    /^[A-Za-z]:[\/]/.test(raw)
-  ) {
+  } else if (raw.startsWith('/') || raw.startsWith('./') || raw.startsWith('../') || /^[A-Za-z]:[\/]/.test(raw)) {
     candidate = resolve(repositoryRoot, raw);
   }
 
@@ -358,10 +353,9 @@ function localRemoteRoot(repositoryRoot: string, remoteUrl: string | undefined):
 }
 
 function repositoryPhysicalRoots(record: RepositoryRecord): string[] {
-  return [
-    record.canonicalRoot,
-    ...record.checkouts.map((checkout) => checkout.canonicalRoot),
-  ].map(comparableExistingPath);
+  return [record.canonicalRoot, ...record.checkouts.map((checkout) => checkout.canonicalRoot)].map(
+    comparableExistingPath,
+  );
 }
 
 function inheritLocalRemoteSourceIds(records: RepositoryRecord[]): RepositoryRecord[] {
@@ -377,8 +371,7 @@ function inheritLocalRemoteSourceIds(records: RepositoryRecord[]): RepositoryRec
     const cached = memo.get(record.repoId);
     if (cached) return cached;
     const fallback =
-      record.sourceId?.trim() ||
-      stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId);
+      record.sourceId?.trim() || stableRepositorySourceId(record.canonicalRemote ?? record.remoteUrl, record.repoId);
     if (visiting.has(record.repoId)) return fallback;
 
     const targetRoot = localRemoteRoot(record.canonicalRoot, record.remoteUrl);
@@ -778,6 +771,17 @@ export function listRepositories(
     .map(cloneRepositoryRecord);
 }
 
+export class RepositoryNotFoundError extends Error {
+  readonly code = 'REPOSITORY_NOT_FOUND' as const;
+  readonly repoId: string;
+
+  constructor(repoId: string) {
+    super(`repository not found: ${repoId}`);
+    this.name = 'RepositoryNotFoundError';
+    this.repoId = repoId;
+  }
+}
+
 export function getRepository(
   repoId: string,
   controllerHome?: string,
@@ -787,7 +791,7 @@ export function getRepository(
     (candidate) => candidate.repoId === repoId,
   );
   if (!record || (record.removedAt && options.includeRemoved !== true)) {
-    throw new Error(`repository not found: ${repoId}`);
+    throw new RepositoryNotFoundError(repoId);
   }
   return cloneRepositoryRecord(record);
 }

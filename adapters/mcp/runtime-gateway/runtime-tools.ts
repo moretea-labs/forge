@@ -66,11 +66,7 @@ async function callRuntimeToolUnchecked(
     const errorCode =
       error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
     const structuredCode =
-      errorCode && /^[A-Z][A-Z0-9_]+$/.test(errorCode)
-        ? errorCode
-        : message.startsWith('repository not found:')
-          ? 'REPOSITORY_NOT_FOUND'
-          : /^([A-Z][A-Z0-9_]+)(?::|$)/.exec(message)?.[1];
+      errorCode && /^[A-Z][A-Z0-9_]+$/.test(errorCode) ? errorCode : /^([A-Z][A-Z0-9_]+)(?::|$)/.exec(message)?.[1];
     return result({ error: { code: structuredCode ?? 'RUNTIME_TOOL_FAILED', message } }, true);
   }
 }
