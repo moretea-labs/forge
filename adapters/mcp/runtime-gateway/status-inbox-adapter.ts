@@ -55,6 +55,22 @@ export const GIT_IDENTITY_SAMPLE_TTL_MS = Math.max(
   Number(process.env.FORGE_GIT_IDENTITY_SAMPLE_TTL_MS ?? 3_000),
 );
 
+function boundedRuntimeGenerationIdentity(runtimeGeneration: ReturnType<typeof readRuntimeGeneration>) {
+  if (!runtimeGeneration) return null;
+  const source = runtimeGeneration.source;
+  return {
+    generation: runtimeGeneration.generation,
+    revision: runtimeGeneration.revision,
+    sourceKind: source.releaseRevision ? ('immutable_release' as const) : ('source_checkout' as const),
+    sourceCommit: source.commit ?? null,
+    releaseRevision: source.releaseRevision ?? null,
+    sourceRepositoryId: source.sourceRepositoryId ?? source.repoId,
+    branch: source.branch,
+    dirty: source.dirty,
+    observedAt: source.observedAt,
+  };
+}
+
 export function repositoryRevisionContains(
   repoRoot: string,
   ancestorRevision: string,
@@ -291,6 +307,7 @@ export async function callStatusInboxAdapter(
           ...(repository ? { repoId: repository.repoId } : {}),
           /** Null means this answer is ForgeInstance-scoped, not repository-scoped. */
           repositoryContext: repository ? { repoId: repository.repoId, checkoutId: repository.activeCheckoutId } : null,
+          runtimeGeneration: boundedRuntimeGenerationIdentity(runtimeGeneration),
           readiness: {
             ready,
             readyFor: 'bounded_execution',
@@ -390,6 +407,7 @@ export async function callStatusInboxAdapter(
     };
     const runtimeObservation = await observeRuntimeStatusAsync(ctx.controllerHome);
     const readiness = await controllerReadinessEvidence(ctx, repository, {}, { runtimeObservation });
+    const runtimeGeneration = readRuntimeGeneration(ctx.controllerHome);
     markDetailPhase('readiness');
     const repositoryReadSession =
       ctx.sessionId && ctx.repoId === repository.repoId && ctx.checkoutId === repository.activeCheckoutId
@@ -546,6 +564,7 @@ export async function callStatusInboxAdapter(
       data: {
         operation,
         repoId: repository.repoId,
+        runtimeGeneration: boundedRuntimeGenerationIdentity(runtimeGeneration),
         readiness: readinessWithToolSurface,
         repositoryState: {
           ...liveGit,

@@ -783,10 +783,30 @@ printf '{"ok":true}\\n'
     );
     const data = payload.data as {
       readiness: { ready: boolean; reasonCodes: string[] };
-      runtime?: { source?: { canonicalRoot?: string; branch?: string | null } };
+      runtimeGeneration?: {
+        generation?: string;
+        revision?: number;
+        sourceKind?: string;
+        sourceCommit?: string | null;
+        releaseRevision?: string | null;
+        sourceRepositoryId?: string;
+        branch?: string | null;
+        dirty?: boolean;
+      };
       controllerSnapshot?: { pendingHandoffs?: unknown[]; bounded?: boolean };
     };
     expect(data.readiness.reasonCodes.some((code) => code.startsWith('RUNTIME_SOURCE'))).toBe(false);
+    expect(data.runtimeGeneration).toMatchObject({
+      generation: generation.generation,
+      revision: generation.revision,
+      sourceKind: 'source_checkout',
+      sourceCommit: generation.source.commit,
+      releaseRevision: null,
+      sourceRepositoryId: generation.source.sourceRepositoryId ?? generation.source.repoId,
+      branch: generation.source.branch,
+      dirty: false,
+    });
+    expect(JSON.stringify(data.runtimeGeneration)).not.toContain(runtimeRoot);
     expect(JSON.stringify(payload)).not.toContain('runtime source root moved');
     expect(data.controllerSnapshot).toMatchObject({ bounded: true });
     expect(data.controllerSnapshot).not.toHaveProperty('activePlans');
