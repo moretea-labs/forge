@@ -11,7 +11,12 @@ const debt = JSON.parse(readFileSync(join(root, debtFile), 'utf8'));
 if (debt.version !== 1 || !Array.isArray(debt.edges)) throw new Error('invalid kernel legacy debt ledger');
 const runtimeCliDebtFile = 'scripts/testing/runtime-cli-edge-debt.json';
 const runtimeCliDebt = JSON.parse(readFileSync(join(root, runtimeCliDebtFile), 'utf8'));
-if (runtimeCliDebt.version !== 1 || !Array.isArray(runtimeCliDebt.edges)) throw new Error('invalid runtime->cli debt ledger');
+if (runtimeCliDebt.version !== 1 || !Array.isArray(runtimeCliDebt.edges))
+  throw new Error('invalid runtime->cli debt ledger');
+const adapterCliDebtFile = 'scripts/testing/adapter-cli-edge-debt.json';
+const adapterCliDebt = JSON.parse(readFileSync(join(root, adapterCliDebtFile), 'utf8'));
+if (adapterCliDebt.version !== 1 || !Array.isArray(adapterCliDebt.edges))
+  throw new Error('invalid adapter->cli debt ledger');
 const sorted = [...debt.edges].sort();
 if (new Set(sorted).size !== sorted.length || JSON.stringify(sorted) !== JSON.stringify(debt.edges)) {
   throw new Error(`${debtFile}: edges must be unique and sorted`);
@@ -19,14 +24,26 @@ if (new Set(sorted).size !== sorted.length || JSON.stringify(sorted) !== JSON.st
 const allowedDebt = new Set(debt.edges);
 const usedDebt = new Set();
 const runtimeCliSorted = [...runtimeCliDebt.edges].sort();
-if (new Set(runtimeCliSorted).size !== runtimeCliSorted.length || JSON.stringify(runtimeCliSorted) !== JSON.stringify(runtimeCliDebt.edges)) {
+if (
+  new Set(runtimeCliSorted).size !== runtimeCliSorted.length ||
+  JSON.stringify(runtimeCliSorted) !== JSON.stringify(runtimeCliDebt.edges)
+) {
   throw new Error(`${runtimeCliDebtFile}: edges must be unique and sorted`);
 }
 const allowedRuntimeCliDebt = new Set(runtimeCliDebt.edges);
 const usedRuntimeCliDebt = new Set();
+const adapterCliSorted = [...adapterCliDebt.edges].sort();
+if (
+  new Set(adapterCliSorted).size !== adapterCliSorted.length ||
+  JSON.stringify(adapterCliSorted) !== JSON.stringify(adapterCliDebt.edges)
+) {
+  throw new Error(adapterCliDebtFile + ': edges must be unique and sorted');
+}
+const allowedAdapterCliDebt = new Set(adapterCliDebt.edges);
+const usedAdapterCliDebt = new Set();
 const failures = [];
 const domainDependencies = new Map();
-const posix = path => path.split(sep).join('/');
+const posix = (path) => path.split(sep).join('/');
 
 function filesWithin(dir) {
   if (!existsSync(dir)) return [];
@@ -43,18 +60,24 @@ function filesWithin(dir) {
 function importsOf(source, filename) {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   const imports = [];
-  const take = expr => {
-    if (expr && ts.isStringLiteralLike(expr)) imports.push({
-      path: expr.text,
-      line: file.getLineAndCharacterOfPosition(expr.getStart(file)).line + 1,
-    });
+  const take = (expr) => {
+    if (expr && ts.isStringLiteralLike(expr))
+      imports.push({
+        path: expr.text,
+        line: file.getLineAndCharacterOfPosition(expr.getStart(file)).line + 1,
+      });
   };
-  const visit = node => {
+  const visit = (node) => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) take(node.moduleSpecifier);
-    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) take(node.moduleReference.expression);
-    if (ts.isCallExpression(node) && node.arguments.length === 1
-      && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-        || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) take(node.arguments[0]);
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference))
+      take(node.moduleReference.expression);
+    if (
+      ts.isCallExpression(node) &&
+      node.arguments.length === 1 &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+    )
+      take(node.arguments[0]);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -102,11 +125,42 @@ for (const absolute of filesWithin(join(root, 'src/runtime'))) {
     if (target !== '' && !target.startsWith('src/cli/')) continue;
     const key = `${source}|${item.path}`;
     if (allowedRuntimeCliDebt.has(key)) usedRuntimeCliDebt.add(key);
-    else failures.push(`${source}:${item.line}: unapproved src/runtime -> src/cli import ${target}; move the shared owner to a neutral module`);
+    else
+      failures.push(
+        `${source}:${item.line}: unapproved src/runtime -> src/cli import ${target}; move the shared owner to a neutral module`,
+      );
   }
 }
 for (const edge of allowedRuntimeCliDebt) {
-  if (!usedRuntimeCliDebt.has(edge)) failures.push(`${runtimeCliDebtFile}: stale exception ${edge}; remove retired debt`);
+  if (!usedRuntimeCliDebt.has(edge))
+    failures.push(`${runtimeCliDebtFile}: stale exception ${edge}; remove retired debt`);
+}
+
+// Adapters are entrypoints, not consumers of CLI command implementations.
+// Shared application/browser capabilities must move behind neutral owners.
+for (const absolute of filesWithin(join(root, 'adapters'))) {
+  const source = posix(relative(root, absolute));
+  if (source.endsWith('.test.ts')) continue;
+  for (const item of importsOf(readFileSync(absolute, 'utf8'), source)) {
+    if (!item.path.startsWith('.')) continue;
+    const target = posix(relative(root, resolve(dirname(absolute), item.path)));
+    if (target !== '' && !target.startsWith('src/cli/')) continue;
+    const key = source + '|' + item.path;
+    if (allowedAdapterCliDebt.has(key)) usedAdapterCliDebt.add(key);
+    else
+      failures.push(
+        source +
+          ':' +
+          item.line +
+          ': unapproved adapters -> src/cli import ' +
+          target +
+          '; move shared capability to a neutral owner',
+      );
+  }
+}
+for (const edge of allowedAdapterCliDebt) {
+  if (!usedAdapterCliDebt.has(edge))
+    failures.push(adapterCliDebtFile + ': stale exception ' + edge + '; remove retired debt');
 }
 
 const visited = new Set();
@@ -128,6 +182,15 @@ if (failures.length) {
   console.error(`Module boundaries failed (${failures.length}):\n${failures.join('\n')}`);
   process.exitCode = 1;
 } else {
-  console.log(`Module boundaries passed: ${allowedDebt.size} kernel legacy edges, ${allowedRuntimeCliDebt.size} runtime->cli legacy edges; no new edge permitted`);
-  for (const edge of runtimeCliSorted) console.log(`Remaining runtime->cli debt: ${edge}`);
+  console.log(
+    'Module boundaries passed: ' +
+      allowedDebt.size +
+      ' kernel legacy edges, ' +
+      allowedRuntimeCliDebt.size +
+      ' runtime->cli legacy edges, ' +
+      allowedAdapterCliDebt.size +
+      ' adapter->cli legacy edges; no new edge permitted',
+  );
+  for (const edge of runtimeCliSorted) console.log('Remaining runtime->cli debt: ' + edge);
+  for (const edge of adapterCliSorted) console.log('Remaining adapter->cli debt: ' + edge);
 }

@@ -138,6 +138,8 @@ if (process.argv.includes('--json')) {
         (mutationAuthority?.dependencyDebtLedgers.kernelLegacy.edgeCount ?? 'unavailable'),
       '  Runtime-to-CLI debt edges: ' +
         (mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edgeCount ?? 'unavailable'),
+      '  Adapter-to-CLI debt edges: ' +
+        (mutationAuthority?.dependencyDebtLedgers.adapterToCli.edgeCount ?? 'unavailable'),
       '  Coverage: ' + (mutationAuthority?.coverage ?? 'unavailable'),
       '',
       'Test governance',

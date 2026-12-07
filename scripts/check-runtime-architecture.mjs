@@ -424,43 +424,8 @@ function requireExactShrinkingInventory(label, actual, allowed) {
 }
 
 // Thin rh_project boundary: semantic Requirement/Plan/Work records and explicit
-// launcher/schedule/workflow intent only. Repository execution, checks and Git
-// delivery stay on their typed capability surfaces; old lifecycle verbs are gone.
-requireText(
-  'adapters/mcp/runtime-gateway/runtime-tools.ts',
-  "if (name === 'rh_project') return callRhProjectAdapter(ctx, args);",
-);
-requireText(
-  'adapters/mcp/runtime-gateway/rh-project-controller-operations.ts',
-  "const RH_PROJECT_CONTROLLER_OPERATIONS = new Set(['launcher_start']);",
-);
-requireText('adapters/mcp/runtime-gateway/rh-project-adapter.ts', "if (operation === 'launcher_start')");
-requireText(
-  'adapters/mcp/runtime-gateway/rh-project-requirement-operations.ts',
-  'export async function callRhProjectRequirementOperation',
-);
-requireText(
-  'adapters/mcp/runtime-gateway/rh-project-plan-operations.ts',
-  'export async function callRhProjectPlanOperation',
-);
-requireText(
-  'adapters/mcp/runtime-gateway/rh-project-plan-operations.ts',
-  'export async function callRhProjectPlanCreateOperation',
-);
-requireText(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  'callRhProjectRequirementOperation(ctx, repository, operation, args)',
-);
-requireText('adapters/mcp/runtime-gateway/rh-project-adapter.ts', 'callRhProjectPlanOperation(store, operation, args)');
-requireText(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  'callRhProjectPlanCreateOperation(store, operation, args',
-);
-forbid(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  /operation === ['"](?:continue|verify|review|finalize|stop|delegate|controller_get_owner|controller_claim|controller_disposition|controller_release)['"]/,
-  'thin rh_project must not route retired lifecycle/controller operations',
-);
+// launcher/schedule/workflow intent only. Operation routing and retired
+// lifecycle/controller rejection are verified by runtime behavior tests.
 requireThinRhProjectBoundary(
   'thin rh_project must preserve semantic authority and avoid mechanical execution or retired persistence',
   sourceRecords([

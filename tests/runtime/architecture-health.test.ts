@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { callRhProjectAdapter } from '../../adapters/mcp/runtime-gateway/rh-project-adapter';
+import { allowedFacadeOperations } from '../../src/runtime/control-plane/facade';
 import { uniqueExportedFunctionDeclarationViolationsFromSources } from '../../scripts/lib/durable-mutation-ownership.mjs';
 import { dependencyBoundaryViolationsFromSources } from '../../scripts/lib/dependency-boundary-guard.mjs';
 import {
@@ -342,6 +344,13 @@ describe('Architecture Health diagnostics', () => {
     expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edgeCount).toBe(
       report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edges.length,
     );
+    expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.adapterToCli.edgeCount).toBe(6);
+    expect(report.checkerInventory.moduleBoundaries?.debtLedgers).toContain(
+      'scripts/testing/adapter-cli-edge-debt.json',
+    );
+    expect(report.checkerInventory.moduleBoundaries?.observedMechanisms).toContain(
+      'Adapter-to-CLI exact shrinking-debt ledger',
+    );
     expect(report.checkerInventory.testGovernance?.registeredTestCount).toBe(
       report.checkerInventory.testGovernance?.onDiskTestFileCount,
     );
@@ -349,5 +358,41 @@ describe('Architecture Health diagnostics', () => {
     expect(report.checkerInventory.testGovernance?.missingRegisteredTestFileCount).toBe(0);
     expect(report.interpretation.unknowns).toContain('Semantic cohesion and responsibility alignment');
     expect(report.interpretation.unknowns).toContain('TypeScript path aliases and package export-map resolution');
+  });
+});
+
+describe('rh_project operation routing & retired lifecycle contracts (#745)', () => {
+  test('rejects retired lifecycle, controller-claim, and plan-approval operations at runtime', async () => {
+    const retiredOperations = [
+      'continue',
+      'verify',
+      'review',
+      'finalize',
+      'stop',
+      'delegate',
+      'controller_get_owner',
+      'controller_claim',
+      'controller_disposition',
+      'controller_release',
+      'plan_approve',
+      'plan_accept_step',
+      'plan_supersede',
+    ];
+    for (const operation of retiredOperations) {
+      expect(allowedFacadeOperations('rh_project')).not.toContain(operation);
+      const response = await callRhProjectAdapter({} as never, { operation });
+      expect(response.isError).toBe(true);
+      expect(JSON.stringify(response)).toContain(`Invalid rh_project operation: ${operation}`);
+    }
+  });
+
+  test('exposes launcher_start, requirement, plan, and repair operations in the canonical rh_project ABI', () => {
+    const allowed = allowedFacadeOperations('rh_project');
+    expect(allowed).toContain('launcher_start');
+    expect(allowed).toContain('repair');
+    expect(allowed).toContain('requirement_create');
+    expect(allowed).toContain('requirement_get');
+    expect(allowed).toContain('plan_create');
+    expect(allowed).toContain('plan_get');
   });
 });

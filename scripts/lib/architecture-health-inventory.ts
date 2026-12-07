@@ -160,8 +160,10 @@ export function inventoryDurableMutationAuthority(root: string) {
 
   const kernelDebtPath = 'scripts/testing/kernel-legacy-edge-debt.json';
   const runtimeCliDebtPath = 'scripts/testing/runtime-cli-edge-debt.json';
+  const adapterCliDebtPath = 'scripts/testing/adapter-cli-edge-debt.json';
   const kernelDebt = readJsonOptional(root, kernelDebtPath);
   const runtimeCliDebt = readJsonOptional(root, runtimeCliDebtPath);
+  const adapterCliDebt = readJsonOptional(root, adapterCliDebtPath);
 
   return {
     path: ownerPath,
@@ -195,6 +197,11 @@ export function inventoryDurableMutationAuthority(root: string) {
         path: runtimeCliDebtPath,
         edgeCount: runtimeCliDebt?.edges?.length ?? 0,
         edges: runtimeCliDebt?.edges ?? [],
+      },
+      adapterToCli: {
+        path: adapterCliDebtPath,
+        edgeCount: adapterCliDebt?.edges?.length ?? 0,
+        edges: adapterCliDebt?.edges ?? [],
       },
     },
     coverage:
@@ -480,6 +487,7 @@ export function inventoryModuleBoundaryChecker(source: string | undefined) {
     source.includes('ts.createSourceFile') && 'TypeScript AST import parsing',
     source.includes('kernel domain dependency cycle') && 'Kernel domain cycle detection',
     source.includes('runtimeCliDebtFile') && 'Runtime-to-CLI exact shrinking-debt ledger',
+    source.includes('adapterCliDebtFile') && 'Adapter-to-CLI exact shrinking-debt ledger',
     source.includes('allowedDebt') && 'Kernel legacy-edge exact shrinking-debt ledger',
   ].filter((value): value is string => Boolean(value));
 

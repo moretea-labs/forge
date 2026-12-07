@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "note": "Adapter entrypoints must not depend on CLI command implementations. These exact edges are temporary migration debt; move shared application/browser capabilities to neutral Runtime or Kernel owners and keep this list shrinking.",
+  "edges": [
+    "adapters/mcp/runtime-gateway/controller-connection.ts|../../../src/cli/commands/init-hook",
+    "adapters/mcp/runtime-gateway/controller-connection.ts|../../../src/cli/commands/setup-profile",
+    "adapters/mcp/runtime-gateway/controller-plugins.ts|../../../src/cli/commands/plugin",
+    "adapters/mcp/tool-mapping/legacy-tool-service.ts|../../../src/cli/chatgpt-browser/engine",
+    "adapters/mcp/tool-mapping/legacy-tool-service.ts|../../../src/cli/chatgpt-browser/types",
+    "adapters/mcp/tool-mapping/legacy-tool-service.ts|../../../src/cli/local-bridge/connector-freshness"
+  ]
+}
