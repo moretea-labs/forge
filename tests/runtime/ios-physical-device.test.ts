@@ -2827,4 +2827,14 @@ describe('CoreDevice-first physical iPhone provider', () => {
       universalHid: true,
     });
   });
+
+  it('requires strong confirmation for physical device document listing and export actions (#745)', () => {
+    const actions = iosPhysicalDeviceActions();
+    const listAction = actions.find((action) => action.actionId === 'physical_device_documents_list');
+    const exportAction = actions.find((action) => action.actionId === 'physical_device_document_export');
+    expect(listAction?.confirmation).toBe('strong_confirmation');
+    expect(listAction?.requiredConfirmationText).toBe('list-iphone-app-documents');
+    expect(exportAction?.confirmation).toBe('strong_confirmation');
+    expect(exportAction?.requiredConfirmationText).toBe('export-iphone-app-document');
+  });
 });

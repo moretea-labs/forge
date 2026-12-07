@@ -3282,27 +3282,8 @@ requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', "'--expected-version', 
 requireText('scripts/install-ios-hid-toolchain.sh', 'pymobiledevice3==$version');
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'return hidToolchainStatus(controllerHome, env, false);');
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'return hidToolchainStatus(controllerHome, env, true);');
-requireText(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'const confirmed = requireObservedPhysicalTargetForeground(state)',
-);
-requireText(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'const reusable = reusablePhysicalSession(input, selected, bundleId);',
-);
-requireText('src/runtime/plugins/ios-physical-device.ts', "appendEvent(input, reusable.interactionId, 'app_activated'");
-requireText('src/runtime/plugins/ios-physical-device.ts', "state: 'deferred_to_first_input'");
-requireText(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'input.args.prewarm_input === true && input.args.observe_after_open !== true',
-);
-requireText(
-  'tests/runtime/ios-physical-device.test.ts',
-  "it('reuses the same session but always reactivates its target app'",
-);
-requireText('src/runtime/plugins/ios-physical-device.ts', "'IOS_DEVICE_LOCK_STATE_UNVERIFIED'");
-requireText('src/runtime/plugins/ios-physical-device.ts', 'if (lockState.passcodeRequired === false) return;');
-requireText('src/runtime/plugins/ios-physical-device.ts', 'if (!selected.connected) {');
+// Physical iPhone foreground fence, session reactivation, deferred HID startup, and lock/connection checks
+// are verified by behavior tests in tests/runtime/ios-physical-device.test.ts.
 requireText('src/runtime/plugins/ios-physical-device.ts', "'IOS_DEVICE_SCREENSHOT_INVALID'");
 requireText('src/runtime/plugins/ios-physical-device.ts', 'chmodSync(path, 0o700);');
 requireText('src/runtime/plugins/ios-physical-device.ts', 'if (file.isFile()) chmodSync(path, 0o600);');
@@ -3314,13 +3295,11 @@ requireTextIgnoringWhitespace(
   'src/runtime/plugins/ios-physical-device.ts',
   'screenshotSha256, screenshotBytes: image.length',
 );
-requireText('src/runtime/plugins/ios-physical-device.ts', "requiredConfirmationText: 'list-iphone-app-documents'");
 requireText('src/runtime/plugins/ios-physical-device.ts', "'IOS_DEVICE_DOCUMENT_LIST_UNVERIFIED'");
 requireText(
   'src/runtime/plugins/ios-physical-device.ts',
   "listedNames.some((name) => typeof name !== 'string' || !name.trim())",
 );
-requireText('src/runtime/plugins/ios-physical-device.ts', "requiredConfirmationText: 'export-iphone-app-document'");
 requireText('src/runtime/plugins/ios-physical-device.ts', "const indexPath = join(dir, 'index.json')");
 requireText('src/runtime/plugins/ios-physical-device.ts', 'const MAX_DOCUMENT_INDEX_BYTES = 512 * 1024;');
 requireText(
