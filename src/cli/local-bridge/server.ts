@@ -107,15 +107,6 @@ import { controllerExposureSnapshot } from '../../../adapters/mcp/toolset';
 import { completeGoogleOAuthLogin } from '../../runtime/safe-tooling/google-oauth-broker';
 import { completeResendOAuthLogin } from '../../runtime/safe-tooling/resend-oauth';
 import { summarizePluginForLowInterception } from '../../runtime/safe-tooling';
-import {
-  buildModelClientSummary,
-  buildModelControlPlaneSummary,
-  deepSeekControllerManifest,
-  deepSeekFunctionToolManifest,
-  prepareDeepSeekControllerHandoff,
-  prepareDeepSeekControllerRequest,
-  prepareDeepSeekToolCall,
-} from '../../runtime/model-clients';
 import { previewRuntimeCleanup } from '../../runtime/maintenance/cleanup';
 import {
   assertRecoveryAuthorized,
@@ -2098,70 +2089,6 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
       response.json({ plugin: summarizePluginForLowInterception(manifest) });
     } catch (error) {
       response.status(404).json({ error: errorMessage(error) });
-    }
-  });
-  app.get('/api/toolchain/model-clients', (_request, response) => {
-    response.json({ clients: buildModelClientSummary(), policyOwner: 'forge' });
-  });
-  app.get('/api/toolchain/model-control-plane', (_request, response) => {
-    response.json({
-      controlPlane: buildModelControlPlaneSummary(),
-      transportEncryption: 'not-configured-by-this-tool',
-    });
-  });
-  app.get('/api/toolchain/deepseek/tools', (_request, response) => {
-    response.json({ provider: 'deepseek', tools: deepSeekFunctionToolManifest(), policyOwner: 'forge' });
-  });
-  app.get('/api/toolchain/deepseek/controller-manifest', (_request, response) => {
-    response.json({ manifest: deepSeekControllerManifest() });
-  });
-  app.post('/api/toolchain/deepseek/prepare', (request, response) => {
-    try {
-      const args =
-        request.body?.functionArguments &&
-        typeof request.body.functionArguments === 'object' &&
-        !Array.isArray(request.body.functionArguments)
-          ? (request.body.functionArguments as Record<string, unknown>)
-          : {};
-      response.json({ prepared: prepareDeepSeekToolCall(String(request.body?.functionName ?? '').trim(), args) });
-    } catch (error) {
-      response.status(400).json({ error: errorMessage(error) });
-    }
-  });
-  app.post('/api/toolchain/deepseek/handoff', (request, response) => {
-    try {
-      const repository = requestRepositorySelection(request, options, controllerHome);
-      response.json({
-        handoff: prepareDeepSeekControllerHandoff({
-          reason: request.body?.reason,
-          objective: request.body?.objective,
-          repoId: repository.repoId,
-          currentController: request.body?.currentController,
-          blockedToolName: request.body?.blockedToolName,
-          recentSafeError: request.body?.recentSafeError,
-        }),
-      });
-    } catch (error) {
-      response.status(400).json({ error: errorMessage(error) });
-    }
-  });
-  app.post('/api/toolchain/deepseek/controller-request', (request, response) => {
-    try {
-      const repository = requestRepositorySelection(request, options, controllerHome);
-      response.json({
-        preview: prepareDeepSeekControllerRequest({
-          reason: request.body?.reason,
-          objective: request.body?.objective,
-          userMessage: request.body?.userMessage,
-          repoId: repository.repoId,
-          currentController: request.body?.currentController,
-          blockedToolName: request.body?.blockedToolName,
-          recentSafeError: request.body?.recentSafeError,
-          model: request.body?.model,
-        }),
-      });
-    } catch (error) {
-      response.status(400).json({ error: errorMessage(error) });
     }
   });
   app.get('/api/plugins', (request, response) => {

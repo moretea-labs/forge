@@ -6,7 +6,6 @@ import { callPluginAdapter } from './plugin-adapter';
 import { callRecoveryAdapter } from './recovery-adapter';
 import { callArtifactAdapter } from './artifact-adapter';
 import { callFilesystemAdapter } from './filesystem-adapter';
-import { callModelAdapter } from './model-adapter';
 import { callSchedulerAdapter } from './scheduler-adapter';
 import { callRuntimeObservationAdapter } from './runtime-observation-adapter';
 import { callExecutionControlAdapter } from './execution-control-adapter';
@@ -45,8 +44,6 @@ async function callRuntimeToolUnchecked(
     if (artifact) return artifact;
     const filesystem = callFilesystemAdapter(ctx, name, args);
     if (filesystem) return filesystem;
-    const model = callModelAdapter(ctx, name, args);
-    if (model) return model;
     const scheduler = await callSchedulerAdapter(ctx, name, args);
     if (scheduler) return scheduler;
     const runtimeObservation = await callRuntimeObservationAdapter(ctx, name, args);
