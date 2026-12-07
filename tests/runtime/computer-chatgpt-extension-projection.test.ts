@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { spawnSync } from 'child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -7,6 +8,7 @@ import {
   computerChatgptExtensionIdFromManifestKey,
   inspectComputerChatgptExtensionProjection,
   projectComputerChatgptExtension,
+  renderComputerChatgptNativeHost,
 } from '../../src/runtime/root/computer-chatgpt-extension-projection';
 
 const roots: string[] = [];
@@ -108,5 +110,57 @@ describe('Computer ChatGPT extension projection', () => {
     const status = inspectComputerChatgptExtensionProjection(join(root, 'controller'));
     expect(status.state).toBe('runtime_release_incomplete');
     expect(status.projectionCurrent).toBe(false);
+  });
+
+  test('pins the native host shebang to an absolute Node so a minimal GUI PATH can launch it (#737)', () => {
+    const root = tempRoot('forge-computer-chatgpt-projection-interpreter-');
+    const controllerHome = join(root, 'controller');
+    const chromeHosts = join(root, 'home', 'NativeMessagingHosts');
+    const { extensionSource, nativeHostSource } = writeReleaseSources(root);
+    const release = () => ({ releaseId: 'release-test', extensionSourcePath: extensionSource, nativeHostSourcePath: nativeHostSource });
+    const browserInstallations = [{ browser: 'chrome' as const, nativeMessagingRoot: chromeHosts }];
+
+    // Simulate a historical projection that copied the env shebang verbatim.
+    const legacy = projectComputerChatgptExtension(controllerHome, {
+      browserInstallations, activeRelease: release, resolveNodeExecutable: () => undefined,
+    });
+    expect(readFileSync(legacy.nativeHostPath, 'utf8').split('\n')[0]).toBe('#!/usr/bin/env node');
+    expect(legacy.projectionCurrent).toBe(true);
+    expect(legacy.nativeHostInterpreter).toBeUndefined();
+
+    const pinned = { browserInstallations, activeRelease: release, resolveNodeExecutable: () => process.execPath };
+    const stale = inspectComputerChatgptExtensionProjection(controllerHome, pinned);
+    expect(stale.state).toBe('projection_stale');
+
+    const projected = projectComputerChatgptExtension(controllerHome, pinned);
+    expect(projected).toMatchObject({ state: 'ready', projectionCurrent: true, nativeHostInterpreter: process.execPath });
+    const lines = readFileSync(projected.nativeHostPath, 'utf8').split('\n');
+    expect(lines[0]).toBe(`#!${process.execPath}`);
+    expect(lines[1]).toBe('console.log("host");');
+    expect(statSync(projected.nativeHostPath).mode & 0o777).toBe(0o700);
+
+    // Launch exactly as Chrome does: execute the path directly with a minimal PATH lacking Node.
+    const launched = spawnSync(projected.nativeHostPath, [], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+    expect(launched.error).toBeUndefined();
+    expect(launched.status).toBe(0);
+    expect(launched.stdout).toBe('host\n');
+  });
+
+  test('renders native host bytes unchanged without a safe interpreter or env-node shebang', () => {
+    const source = Buffer.from('#!/usr/bin/env node\r\nrun();\n');
+    expect(renderComputerChatgptNativeHost(source, undefined).equals(source)).toBe(true);
+    expect(renderComputerChatgptNativeHost(source, '/opt/homebrew/bin/node').toString()).toBe('#!/opt/homebrew/bin/node\r\nrun();\n');
+    const custom = Buffer.from('#!/usr/bin/env bun\nrun();\n');
+    expect(renderComputerChatgptNativeHost(custom, '/opt/homebrew/bin/node').equals(custom)).toBe(true);
+
+    const root = tempRoot('forge-computer-chatgpt-projection-unsafe-');
+    const { extensionSource, nativeHostSource } = writeReleaseSources(root);
+    const projected = projectComputerChatgptExtension(join(root, 'controller'), {
+      browserInstallations: [{ browser: 'chrome', nativeMessagingRoot: join(root, 'hosts') }],
+      activeRelease: () => ({ releaseId: 'r', extensionSourcePath: extensionSource, nativeHostSourcePath: nativeHostSource }),
+      resolveNodeExecutable: () => '/Applications/My Node/bin/node',
+    });
+    expect(projected.nativeHostInterpreter).toBeUndefined();
+    expect(readFileSync(projected.nativeHostPath, 'utf8').split('\n')[0]).toBe('#!/usr/bin/env node');
   });
 });

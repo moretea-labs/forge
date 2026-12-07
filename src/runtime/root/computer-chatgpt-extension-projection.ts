@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { resolveControllerHome } from '../../effects/controller-home';
 import { loadRuntimeReleaseManifest } from './release-manifest';
 import { readRuntimeReleaseAuthority } from './release-store';
+import { resolveTrustedNodeExecutable } from '../shared/trusted-node-executable';
 
 export const COMPUTER_CHATGPT_NATIVE_HOST_NAME = 'com.moretea.forge.computer';
 const EXTENSION_FILES = ['manifest.json', 'background.js', 'content.js', 'core.js'] as const;
@@ -40,6 +41,12 @@ export interface ComputerChatgptExtensionProjectionDependencies {
   homeDir?: string;
   browserInstallations?: readonly ComputerChatgptBrowserInstallation[];
   activeRelease?: (controllerHome: string) => ComputerChatgptExtensionActiveRelease;
+  /**
+   * Absolute Node interpreter for the projected native host. Chrome launches
+   * native hosts with the minimal GUI PATH, where `/usr/bin/env node` can fail
+   * (#737), so the projection pins the shebang to a resolved interpreter.
+   */
+  resolveNodeExecutable?: () => string | undefined;
 }
 
 export interface ComputerChatgptExtensionProjectionStatus {
@@ -47,6 +54,7 @@ export interface ComputerChatgptExtensionProjectionStatus {
   extensionPath: string;
   extensionId?: string;
   nativeHostPath: string;
+  nativeHostInterpreter?: string;
   activeReleaseId?: string;
   nativeManifestPaths: string[];
   projectionCurrent: boolean;
@@ -150,11 +158,42 @@ function projectExtension(source: string, destination: string): void {
   }
 }
 
-function projectNativeHost(source: string, destination: string): void {
+const ENV_NODE_SHEBANG = /^#![ \t]*\/usr\/bin\/env[ \t]+node[ \t]*\r?\n/;
+
+function defaultNodeExecutable(): string | undefined {
+  return resolveTrustedNodeExecutable().executable;
+}
+
+function resolveNativeHostInterpreter(
+  dependencies: ComputerChatgptExtensionProjectionDependencies,
+): string | undefined {
+  const executable = (dependencies.resolveNodeExecutable ?? defaultNodeExecutable)();
+  // A shebang cannot carry whitespace in the interpreter path; leave such
+  // hosts on the env shebang rather than emitting a broken one.
+  if (!executable || !executable.startsWith('/') || /\s/.test(executable)) return undefined;
+  return executable;
+}
+
+/**
+ * Canonical projected bytes for the native host: the release source with an
+ * `#!/usr/bin/env node` shebang pinned to the resolved absolute interpreter.
+ * Sources without that exact shebang, or hosts without a resolvable Node, are
+ * projected unchanged.
+ */
+export function renderComputerChatgptNativeHost(source: Buffer, interpreter: string | undefined): Buffer {
+  if (!interpreter) return source;
+  const text = source.toString('utf8');
+  const match = ENV_NODE_SHEBANG.exec(text);
+  if (!match) return source;
+  const newline = match[0].endsWith('\r\n') ? '\r\n' : '\n';
+  return Buffer.from(`#!${interpreter}${newline}${text.slice(match[0].length)}`, 'utf8');
+}
+
+function projectNativeHost(source: string, destination: string, interpreter: string | undefined): void {
   assertRegularFile(source, 'COMPUTER_CHATGPT_NATIVE_HOST_SOURCE_INVALID');
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
   const temporary = `${destination}.${randomUUID().slice(0, 12)}.tmp`;
-  writeFileSync(temporary, readFileSync(source), { mode: 0o700 });
+  writeFileSync(temporary, renderComputerChatgptNativeHost(readFileSync(source), interpreter), { mode: 0o700 });
   chmodSync(temporary, 0o700);
   renameSync(temporary, destination);
 }
@@ -196,8 +235,12 @@ function inspectWithRelease(
 ): ComputerChatgptExtensionProjectionStatus {
   const paths = computerChatgptExtensionControllerPaths(controllerHome);
   const exactExtensionId = extensionIdFromPath(release.extensionSourcePath);
+  const interpreter = resolveNativeHostInterpreter(dependencies);
+  const expectedHostDigest = createHash('sha256')
+    .update(renderComputerChatgptNativeHost(readFileSync(release.nativeHostSourcePath), interpreter))
+    .digest('hex');
   const hostCurrent = existsSync(paths.nativeHostPath)
-    && sha256File(paths.nativeHostPath) === sha256File(release.nativeHostSourcePath);
+    && sha256File(paths.nativeHostPath) === expectedHostDigest;
   const declarationPath = join(paths.extensionPath, FORGE_NATIVE_MESSAGING_DECLARATION);
   const extensionCurrent = existsSync(paths.extensionPath)
     && extensionProjectionCurrent(release.extensionSourcePath, paths.extensionPath)
@@ -216,6 +259,7 @@ function inspectWithRelease(
     extensionPath: paths.extensionPath,
     extensionId: exactExtensionId,
     nativeHostPath: paths.nativeHostPath,
+    ...(interpreter ? { nativeHostInterpreter: interpreter } : {}),
     activeReleaseId: release.releaseId,
     nativeManifestPaths,
     projectionCurrent,
@@ -256,7 +300,7 @@ export function projectComputerChatgptExtension(
   const paths = computerChatgptExtensionControllerPaths(controllerHome);
   const exactExtensionId = extensionIdFromPath(release.extensionSourcePath);
   projectExtension(release.extensionSourcePath, paths.extensionPath);
-  projectNativeHost(release.nativeHostSourcePath, paths.nativeHostPath);
+  projectNativeHost(release.nativeHostSourcePath, paths.nativeHostPath, resolveNativeHostInterpreter(dependencies));
   writeFileSync(
     join(paths.extensionPath, FORGE_NATIVE_MESSAGING_DECLARATION),
     renderNativeManifest({ executablePath: paths.nativeHostPath, extensionId: exactExtensionId }),
