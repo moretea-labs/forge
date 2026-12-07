@@ -57,6 +57,7 @@ export function buildArchitectureHealthReport(options: {
     inventorySemanticCheckerModule(root, 'scripts/lib/durable-mutation-ownership.mjs'),
     inventorySemanticCheckerModule(root, 'scripts/lib/typescript-source-graph.mjs'),
     inventorySemanticCheckerModule(root, 'scripts/lib/dependency-boundary-guard.mjs'),
+    inventorySemanticCheckerModule(root, 'scripts/lib/semantic-symbol-guard.mjs'),
   ].filter((item) => item !== undefined);
   const report = {
     schemaVersion: 'forge-architecture-health/v1',

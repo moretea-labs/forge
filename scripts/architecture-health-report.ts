@@ -104,6 +104,11 @@ if (process.argv.includes('--json')) {
             (item.detail ?? 'no description'),
         ),
       '',
+      'Semantic invariants',
+      ...(checker?.callSites ?? [])
+        .filter((item) => item.classification === 'semantic-invariant')
+        .map((item) => '  ' + (item.detail ?? item.helper)),
+      '',
       'Source Quality classification',
       '  Scope: ' + (report.checkerInventory.sourceQuality?.scope ?? 'unavailable'),
       '  Classification: ' + (report.checkerInventory.sourceQuality?.classification ?? 'unavailable'),

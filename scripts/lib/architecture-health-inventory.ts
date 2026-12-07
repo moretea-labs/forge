@@ -16,6 +16,8 @@ const CHECK_HELPER_CLASSIFICATION: Record<string, string> = {
   requireExactShrinkingDebt: 'structural-invariant',
   requireExactShrinkingInventory: 'structural-invariant',
   requireImportBoundary: 'dependency-graph-invariant',
+  requireNoRetiredPlanExecutionAuthority: 'semantic-invariant',
+  requireHidStatusPassiveReadContract: 'semantic-invariant',
   requireText: 'source-shape-assertion',
   requireTextIgnoringWhitespace: 'source-shape-assertion',
   requireMatch: 'source-pattern-assertion',
@@ -318,19 +320,21 @@ function runtimeArchitectureCallSite(node: import('typescript').Node, sourceFile
   if (!classification) return undefined;
 
   const importBoundary = helper === 'requireImportBoundary';
+  const semanticContract =
+    helper === 'requireNoRetiredPlanExecutionAuthority' || helper === 'requireHidStatusPassiveReadContract';
   const ruleId = importBoundary ? stringArgument(node.arguments[0]) : undefined;
-  const targetNode = node.arguments[importBoundary ? 1 : 0];
+  const targetNode = semanticContract ? undefined : node.arguments[importBoundary ? 1 : 0];
   const target = stringArgument(targetNode);
   const targetExpression = targetNode && target === undefined ? targetNode.getText(sourceFile) : undefined;
   const iterationContext = targetExpression ? enclosingIterationContext(node, sourceFile) : undefined;
-  const patternNode = node.arguments[importBoundary ? 2 : 1];
+  const patternNode = semanticContract ? undefined : node.arguments[importBoundary ? 2 : 1];
   const pattern = patternNode && ts.isRegularExpressionLiteral(patternNode) ? patternNode.text : undefined;
   const targetPathPatternNode = importBoundary ? node.arguments[3] : undefined;
   const targetPathPattern =
     targetPathPatternNode && ts.isRegularExpressionLiteral(targetPathPatternNode)
       ? targetPathPatternNode.text
       : undefined;
-  const detail = stringArgument(node.arguments[importBoundary ? 4 : node.arguments.length - 1]);
+  const detail = stringArgument(node.arguments[semanticContract ? 0 : importBoundary ? 4 : node.arguments.length - 1]);
 
   return {
     callSite: {
@@ -345,7 +349,7 @@ function runtimeArchitectureCallSite(node: import('typescript').Node, sourceFile
       ...(targetExpression === undefined ? {} : { targetExpression }),
       ...(iterationContext === undefined ? {} : { iterationContext }),
     },
-    hasTarget: node.arguments.length > 0,
+    hasTarget: !semanticContract && node.arguments.length > 0,
     isLiteralTarget: target !== undefined,
     isLoopBoundTarget:
       iterationContext?.startsWith('for-of:') === true || iterationContext?.startsWith('for-in:') === true,

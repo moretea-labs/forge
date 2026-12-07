@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'child_process';
 import { resolve } from 'path';
+import {
+  conditionalCallAssignmentViolationsFromSources,
+  forbiddenIdentifierOrLiteralPatternViolationsFromSources,
+  forbiddenIdentifierReferenceViolationsFromSources,
+} from '../../scripts/lib/semantic-symbol-guard.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const script = resolve(root, 'scripts/check-runtime-architecture.mjs');
@@ -45,6 +50,132 @@ function ownerGraphFixture(sources: Array<{ path: string; source: string }>) {
     encoding: 'utf8',
   });
 }
+
+describe('Semantic symbol AST guard contract', () => {
+  test('finds retired declarations and executable property keys but ignores comments and plain strings', () => {
+    const violations = forbiddenIdentifierReferenceViolationsFromSources(
+      [
+        {
+          path: 'src/runtime/retired-plan.ts',
+          source: [
+            '// claimPlanStepForWork is historical documentation only',
+            "const note = 'claimPlanStepForWork';",
+            'function claimPlanStepForWork() {}',
+            'plan.claimPlanStepForWork();',
+            "plan['completePlanStepForWork']();",
+            "const handlers = { 'repairPlanStepForTechnicalRetry': retry };",
+            "const retiredKey = 'claimPlanStepForWork';",
+            'const aliasKey = retiredKey;',
+            'plan[aliasKey]();',
+            'const dynamicHandlers = { [aliasKey]: retry };',
+            'function runWithShadowedKey(retiredKey) { plan[retiredKey](); }',
+            'const claimPlanStepForWorkV2 = true;',
+          ].join('\n'),
+        },
+      ],
+      ['claimPlanStepForWork', 'completePlanStepForWork', 'repairPlanStepForTechnicalRetry'],
+    );
+
+    expect([...violations]).toHaveLength(6);
+    expect([...violations].some((item) => item.includes('identifier claimPlanStepForWork'))).toBe(true);
+    expect([...violations].some((item) => item.includes('property-key completePlanStepForWork'))).toBe(true);
+    expect([...violations].some((item) => item.includes('property-key repairPlanStepForTechnicalRetry'))).toBe(true);
+    expect(
+      [...violations].filter((item) => item.includes('computed-property-alias claimPlanStepForWork')),
+    ).toHaveLength(2);
+  });
+
+  test('finds retired gate identifiers and literals without matching comments', () => {
+    const violations = forbiddenIdentifierOrLiteralPatternViolationsFromSources(
+      [
+        {
+          path: 'src/runtime/retired-plan-gate.ts',
+          source: [
+            '// PLAN_STEP_SEMANTIC_ACCEPTANCE_REQUIRED',
+            "const message = 'PLAN_STEP_SEMANTIC_ACCEPTANCE_REQUIRED';",
+            'throw new Error(PLAN_STEP_TERMINAL_WORK_RECONCILIATION_REQUIRED);',
+            'const unrelated = "CURRENT_PLAN_READY";',
+          ].join('\n'),
+        },
+      ],
+      /PLAN_STEP_(?:SEMANTIC_ACCEPTANCE_REQUIRED|TERMINAL_WORK_RECONCILIATION_REQUIRED)/,
+    );
+
+    expect([...violations]).toHaveLength(2);
+    expect([...violations].some((item) => item.includes('literal PLAN_STEP_SEMANTIC_ACCEPTANCE_REQUIRED'))).toBe(true);
+    expect(
+      [...violations].some((item) => item.includes('identifier PLAN_STEP_TERMINAL_WORK_RECONCILIATION_REQUIRED')),
+    ).toBe(true);
+  });
+});
+
+describe('Conditional call semantic guard contract', () => {
+  const contract = {
+    variableName: 'hidStatus',
+    calleeName: 'remoteXpcHidCachedStatus',
+    requiredConditionFacts: ['!discoveryOnly', 'physicalReady', 'context'],
+    requiredArgumentPaths: ['context.controllerHome'],
+    fallbackIdentifier: 'undefined',
+  };
+
+  test('accepts equivalent guarded HID readiness expressions across formatting changes', () => {
+    const violations = conditionalCallAssignmentViolationsFromSources(
+      [
+        {
+          path: 'src/runtime/computer-registration.ts',
+          source: [
+            'const hidStatus = !discoveryOnly && physicalReady && context',
+            '  ? remoteXpcHidCachedStatus(context.controllerHome)',
+            '  : undefined;',
+          ].join('\n'),
+        },
+        {
+          path: 'src/runtime/computer-registration-secondary.ts',
+          source: [
+            'const hidStatus = (',
+            '  !discoveryOnly &&',
+            '  physicalReady &&',
+            '  context',
+            ') ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;',
+          ].join('\n'),
+        },
+      ],
+      contract,
+    );
+
+    expect([...violations]).toHaveLength(0);
+  });
+
+  test('rejects missing guards, wrong target arguments, eager calls and unsafe fallbacks', () => {
+    const invalidSources = [
+      [
+        'const hidStatus = !discoveryOnly && context',
+        '  ? remoteXpcHidCachedStatus(context.controllerHome)',
+        '  : undefined;',
+      ].join('\n'),
+      [
+        'const hidStatus = !discoveryOnly && physicalReady && context',
+        '  ? remoteXpcHidCachedStatus(context.home)',
+        '  : undefined;',
+      ].join('\n'),
+      'const hidStatus = remoteXpcHidCachedStatus(context.controllerHome);',
+      [
+        'const hidStatus = !discoveryOnly && physicalReady && context',
+        '  ? remoteXpcHidCachedStatus(context.controllerHome)',
+        '  : null;',
+      ].join('\n'),
+    ];
+    const violations = conditionalCallAssignmentViolationsFromSources(
+      invalidSources.map((source, index) => ({
+        path: 'src/runtime/invalid-computer-registration-' + index + '.ts',
+        source,
+      })),
+      contract,
+    );
+
+    expect([...violations]).toHaveLength(4);
+  });
+});
 
 describe('Semantic Authority Guardrail', () => {
   test('denies second durable mutation Owner declarations but permits callers', () => {

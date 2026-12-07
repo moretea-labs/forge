@@ -8,6 +8,11 @@ import {
 } from './lib/durable-mutation-ownership.mjs';
 import { analyzeSourceGraph, extractStaticImports } from './lib/typescript-source-graph.mjs';
 import { dependencyBoundaryViolationsFromSources } from './lib/dependency-boundary-guard.mjs';
+import {
+  conditionalCallAssignmentViolationsFromSources,
+  forbiddenIdentifierOrLiteralPatternViolationsFromSources,
+  forbiddenIdentifierReferenceViolationsFromSources,
+} from './lib/semantic-symbol-guard.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const failures = [];
@@ -178,6 +183,57 @@ function requireImportBoundary(
     { id: ruleId, fromPathPrefix, specifierPattern, targetPathPattern, description, excludedFromPaths },
   ]);
   failures.push(...violations);
+}
+
+function requireHidStatusPassiveReadContract(description) {
+  const violations = conditionalCallAssignmentViolationsFromSources(
+    sourceRecords(['src/runtime/plugins/computer-registration.ts']),
+    {
+      variableName: 'hidStatus',
+      calleeName: 'remoteXpcHidCachedStatus',
+      requiredConditionFacts: ['!discoveryOnly', 'physicalReady', 'context'],
+      requiredArgumentPaths: ['context.controllerHome'],
+      fallbackIdentifier: 'undefined',
+    },
+  );
+  for (const violation of violations) failures.push(violation + ' ' + description);
+}
+
+function requireNoRetiredPlanExecutionAuthority(description) {
+  const retiredPlanExecutionSymbols = [
+    'claimPlanStepForWork',
+    'completePlanStepForWork',
+    'acceptPlanStepEvidence',
+    'repairPlanStepForTechnicalRetry',
+    'repairDanglingPlanStepWorkBinding',
+    'replanActivePlanBoundWorkScope',
+    'retireTerminalPlanBoundWorkAuthorities',
+    'getPlanExecutionBaselineRevision',
+    'updatePlanContractWithExecutionBaseline',
+    'refreshPlanBoundWorkRevision',
+    'retirePlanBoundWorkContract',
+    'rebindPlanBoundWorkContract',
+  ];
+  const retiredPlanGateCodes =
+    /PLAN_STEP_(?:SEMANTIC_ACCEPTANCE_REQUIRED|TERMINAL_WORK_RECONCILIATION_REQUIRED|DEPENDENCIES_PENDING|ALREADY_ACTIVE|ALREADY_COMPLETED|MULTIPLE_PRIMARY_WORKS|BOUND_WORK_MISSING|REUSES_ACTIVE_WORK|WORK_CONTRACT_MISMATCH)|PLAN_NOT_EXECUTABLE|PLAN_EXECUTION_BASELINE_LOCKED|PLAN_OBLIGATION_CONTINUITY_REQUIRED|PLAN_STEP_SEMANTIC_ACCEPTANCE/;
+
+  const productionSources = sourceRecords(productionTypeScriptFiles());
+  for (const violation of forbiddenIdentifierReferenceViolationsFromSources(
+    productionSources,
+    retiredPlanExecutionSymbols,
+  )) {
+    failures.push(violation + ' must not reintroduce ' + description);
+  }
+
+  const gateSources = sourceRecords([
+    'src/runtime/control-plane/facade/plan-contract-store.ts',
+    'src/runtime/control-plane/facade/requirement-authority.ts',
+    'adapters/mcp/runtime-gateway/rh-project-plan-operations.ts',
+    'adapters/mcp/runtime-gateway/rh-project-repair-adapter.ts',
+  ]);
+  for (const violation of forbiddenIdentifierOrLiteralPatternViolationsFromSources(gateSources, retiredPlanGateCodes)) {
+    failures.push(violation + ' must not reintroduce ' + description);
+  }
 }
 
 // #483 terminal invariant: retired semantic Work APIs and identities cannot
@@ -2706,42 +2762,16 @@ for (const violation of uniqueExportedFunctionDeclarationViolationsFromSources(
 // Thin Plan authority: Plan items are authored working memory. Work execution,
 // Plan admission and Plan revision must never re-acquire PlanStep execution
 // writers, Plan approval/acceptance gates or Plan-derived Work progression.
-const retiredPlanExecutionSymbols = [
-  'claimPlanStepForWork',
-  'completePlanStepForWork',
-  'acceptPlanStepEvidence',
-  'repairPlanStepForTechnicalRetry',
-  'repairDanglingPlanStepWorkBinding',
-  'replanActivePlanBoundWorkScope',
-  'retireTerminalPlanBoundWorkAuthorities',
-  'getPlanExecutionBaselineRevision',
-  'updatePlanContractWithExecutionBaseline',
-  'refreshPlanBoundWorkRevision',
-  'retirePlanBoundWorkContract',
-  'rebindPlanBoundWorkContract',
-];
-for (const path of productionTypeScriptFiles()) {
-  const source = text(path);
-  for (const symbol of retiredPlanExecutionSymbols) {
-    if (new RegExp(`\\b${symbol}\\b`).test(source))
-      failures.push(`${path} must not reintroduce retired PlanStep execution writer ${symbol}`);
-  }
-}
-const retiredPlanGateCodes =
-  /PLAN_STEP_(?:SEMANTIC_ACCEPTANCE_REQUIRED|TERMINAL_WORK_RECONCILIATION_REQUIRED|DEPENDENCIES_PENDING|ALREADY_ACTIVE|ALREADY_COMPLETED|MULTIPLE_PRIMARY_WORKS|BOUND_WORK_MISSING|REUSES_ACTIVE_WORK|WORK_CONTRACT_MISMATCH)|PLAN_NOT_EXECUTABLE|PLAN_EXECUTION_BASELINE_LOCKED|PLAN_OBLIGATION_CONTINUITY_REQUIRED|PLAN_STEP_SEMANTIC_ACCEPTANCE/;
-for (const path of [
-  'src/runtime/control-plane/facade/plan-contract-store.ts',
-  'src/runtime/control-plane/facade/requirement-authority.ts',
-  'adapters/mcp/runtime-gateway/rh-project-plan-operations.ts',
-  'adapters/mcp/runtime-gateway/rh-project-repair-adapter.ts',
-]) {
-  if (retiredPlanGateCodes.test(text(path))) failures.push(`${path} must not reintroduce a PlanStep execution gate`);
-}
+requireNoRetiredPlanExecutionAuthority('retired PlanStep execution writers and approval/acceptance gate codes');
 for (const path of ['packages/kernel/progression/api/index.ts']) requireMissing(path);
-for (const path of productionTypeScriptFiles()) {
-  if (/packages\/kernel\/progression/.test(text(path)))
-    failures.push(`${path} must not depend on the retired PlanStep progression engine`);
-}
+requireImportBoundary(
+  'production-no-retired-kernel-progression-imports',
+  '',
+  /(?:^|\/)packages\/kernel\/progression(?:\/|$)/,
+  /^packages\/kernel\/progression\//,
+  'production source must not import the retired PlanStep progression engine',
+  sourceRecords(productionTypeScriptFiles()),
+);
 for (const retiredPath of [
   'src/runtime/control-plane/execution/work-finalization-service.ts',
   'src/runtime/control-plane/execution/direct-edit-work-completion.ts',
@@ -3243,9 +3273,8 @@ requireMatch(
   /observationReady:\s*physicalReady,\s*inputReady:\s*physicalInputReady/,
   'contain adjacent "observationReady: physicalReady" and "inputReady: physicalInputReady"',
 );
-requireText(
-  'src/runtime/plugins/computer-registration.ts',
-  'const hidStatus = !discoveryOnly && physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;',
+requireHidStatusPassiveReadContract(
+  'passive Computer manifest reads must not trigger HID toolchain probing without explicit readiness guards',
 );
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'probeHidToolchain(python)');
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', "'--expected-version', IOS_HID_TOOLCHAIN_VERSION");

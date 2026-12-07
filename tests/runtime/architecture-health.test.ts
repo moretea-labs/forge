@@ -277,7 +277,8 @@ describe('Architecture Health diagnostics', () => {
           item.exportedFunctions.includes('dependencyBoundaryViolationsFromSources'),
       ),
     ).toBe(true);
-    expect(report.checkerInventory.runtimeArchitecture?.callsByClassification['dependency-graph-invariant']).toBe(9);
+    expect(report.checkerInventory.runtimeArchitecture?.callsByClassification['dependency-graph-invariant']).toBe(10);
+    expect(report.checkerInventory.runtimeArchitecture?.callsByClassification['semantic-invariant']).toBe(2);
     expect(
       report.checkerInventory.runtimeArchitecture?.callSites
         .filter((item) => item.helper === 'requireImportBoundary')
@@ -287,6 +288,7 @@ describe('Architecture Health diagnostics', () => {
       'control-plane-no-gateway-transport',
       'kernel-scheduler-no-provider-adapters',
       'process-dispatch-no-mcp-transport',
+      'production-no-retired-kernel-progression-imports',
       'protocol-neutral-tool-authority-no-transport-adapters',
       'repository-dispatch-no-mcp-transport',
       'runtime-no-controller-session-store',
@@ -300,6 +302,23 @@ describe('Architecture Health diagnostics', () => {
     expect(schedulerBoundary?.target).toBe('packages/kernel/scheduler/');
     expect(schedulerBoundary?.targetPathPattern).toContain('adapters');
     expect(schedulerBoundary?.detail).toBe('Kernel Scheduler must not import provider adapters');
+    const planAuthority = report.checkerInventory.runtimeArchitecture?.callSites.find(
+      (item) => item.helper === 'requireNoRetiredPlanExecutionAuthority',
+    );
+    expect(planAuthority?.classification).toBe('semantic-invariant');
+    expect(planAuthority?.detail).toContain('retired PlanStep execution writers');
+    const hidReadiness = report.checkerInventory.runtimeArchitecture?.callSites.find(
+      (item) => item.helper === 'requireHidStatusPassiveReadContract',
+    );
+    expect(hidReadiness?.classification).toBe('semantic-invariant');
+    expect(hidReadiness?.detail).toContain('passive Computer manifest reads');
+    expect(
+      report.checkerInventory.semanticModules?.some(
+        (item) =>
+          item.path.endsWith('semantic-symbol-guard.mjs') &&
+          item.exportedFunctions.includes('forbiddenIdentifierReferenceViolationsFromSources'),
+      ),
+    ).toBe(true);
     expect(
       report.checkerInventory.runtimeArchitecture?.callSites.some(
         (item) => item.helper === 'requireImportBoundary' && item.ruleId === 'kernel-scheduler-no-provider-adapters',
