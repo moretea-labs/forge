@@ -366,13 +366,17 @@ export function dispatchAuthorizedCrossProjectRequirements(
   for (const candidate of selection.ready) {
     let activeBroadcastIds = broadcastIdsByProject.get(candidate.projectId);
     if (!activeBroadcastIds) {
-      activeBroadcastIds = queryProjectBroadcasts(input.controllerHome, {
-        projectId: candidate.projectId,
-        audienceKind: 'autopilot',
-        nowIso,
-        limit: 10,
-        maxBytes: 8_192,
-      }).items.map((item) => item.value.broadcastId);
+      try {
+        activeBroadcastIds = queryProjectBroadcasts(input.controllerHome, {
+          projectId: candidate.projectId,
+          audienceKind: 'autopilot',
+          nowIso,
+          limit: 10,
+          maxBytes: 8_192,
+        }).items.map((item) => item.value.broadcastId);
+      } catch {
+        activeBroadcastIds = [];
+      }
       broadcastIdsByProject.set(candidate.projectId, activeBroadcastIds);
     }
     const result = dispatchOneCandidate({

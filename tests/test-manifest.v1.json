@@ -25,107 +25,172 @@
   "pathModuleRules": [
     {
       "prefix": "src/runtime/repositories/",
-      "modules": ["repository"]
+      "modules": [
+        "repository"
+      ]
     },
     {
       "prefix": "src/core/repository/",
-      "modules": ["core", "repository"]
+      "modules": [
+        "core",
+        "repository"
+      ]
     },
     {
       "prefix": "packages/kernel/events/",
-      "modules": ["core"]
+      "modules": [
+        "core"
+      ]
     },
     {
       "prefix": "src/effects/controller-locks.ts",
-      "modules": ["controller", "process-runtime", "repository"]
+      "modules": [
+        "controller",
+        "process-runtime",
+        "repository"
+      ]
     },
     {
       "prefix": "src/cli/controller/",
-      "modules": ["controller"]
+      "modules": [
+        "controller"
+      ]
     },
     {
       "prefix": "adapters/mcp/",
-      "modules": ["controller", "workflow"]
+      "modules": [
+        "controller",
+        "workflow"
+      ]
     },
     {
       "prefix": "src/cli/commands/computer.ts",
-      "modules": ["core"]
+      "modules": [
+        "core"
+      ]
     },
     {
       "prefix": "src/cli/commands/plugin.ts",
-      "modules": ["core"]
+      "modules": [
+        "core"
+      ]
     },
     {
       "prefix": "src/runtime/plugins/ios",
-      "modules": ["ios"]
+      "modules": [
+        "ios"
+      ]
     },
     {
       "prefix": "src/runtime/plugins/browser",
-      "modules": ["browser"]
+      "modules": [
+        "browser"
+      ]
     },
     {
       "prefix": "src/runtime/process",
-      "modules": ["process-runtime"]
+      "modules": [
+        "process-runtime"
+      ]
     },
     {
       "prefix": "src/runtime/",
-      "modules": ["process-runtime", "controller"]
+      "modules": [
+        "process-runtime",
+        "controller"
+      ]
     },
     {
       "prefix": "src/cli/repositories/",
-      "modules": ["repository"]
+      "modules": [
+        "repository"
+      ]
     },
     {
       "prefix": "src/cli/repository",
-      "modules": ["repository"]
+      "modules": [
+        "repository"
+      ]
     },
     {
       "prefix": "scripts/run-bun-test-file.ts",
-      "modules": ["runner"]
+      "modules": [
+        "runner"
+      ]
     },
     {
       "prefix": "scripts/run-supervised-command.ts",
-      "modules": ["runner", "process-runtime"]
+      "modules": [
+        "runner",
+        "process-runtime"
+      ]
     },
     {
       "prefix": "scripts/test-governance.ts",
-      "modules": ["runner"]
+      "modules": [
+        "runner"
+      ]
     },
     {
       "prefix": "scripts/testing/",
-      "modules": ["runner"]
+      "modules": [
+        "runner"
+      ]
     },
     {
       "prefix": "src/runtime/shared/bounded-child-supervisor.ts",
-      "modules": ["runner", "process-runtime"]
+      "modules": [
+        "runner",
+        "process-runtime"
+      ]
     },
     {
       "prefix": "src/runtime/shared/process-tree.ts",
-      "modules": ["runner", "process-runtime"]
+      "modules": [
+        "runner",
+        "process-runtime"
+      ]
     },
     {
       "prefix": "scripts/",
-      "modules": ["workflow"]
+      "modules": [
+        "workflow"
+      ]
     },
     {
       "prefix": "assets/",
-      "modules": ["workflow"]
+      "modules": [
+        "workflow"
+      ]
     },
     {
       "prefix": ".github/",
-      "modules": ["workflow", "release"]
+      "modules": [
+        "workflow",
+        "release"
+      ]
     },
     {
       "prefix": "docs/",
-      "modules": ["workflow"]
+      "modules": [
+        "workflow"
+      ]
     },
     {
       "prefix": "package.json",
-      "modules": ["core", "workflow", "runner", "release"]
+      "modules": [
+        "core",
+        "workflow",
+        "runner",
+        "release"
+      ]
     },
     {
       "prefix": "bun.lock",
-      "modules": ["core", "runner"]
+      "modules": [
+        "core",
+        "runner"
+      ]
     }
   ],
   "tests": {
@@ -383,6 +448,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/autopilot-multi-scope-723.test.ts": {
+      "module": "runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/autopilot-plan-context.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -543,6 +612,10 @@
       "module": "browser",
       "resource": "pure"
     },
+    "tests/runtime/concurrency-arbitration-725.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/context-plane.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -561,6 +634,10 @@
     },
     "tests/runtime/credential-authorization.test.ts": {
       "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/credential-broker-288.test.ts": {
+      "module": "core",
       "resource": "temp-isolated"
     },
     "tests/runtime/cross-project-requirement-dispatch.test.ts": {
@@ -603,6 +680,14 @@
       "module": "core",
       "resource": "pure"
     },
+    "tests/runtime/event-ingress-pipeline-718.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/event-ingress-receipt.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/event-model-decision-request.test.ts": {
       "module": "core",
       "resource": "pure"
@@ -620,34 +705,6 @@
       "resource": "pure"
     },
     "tests/runtime/event-rule-authoring.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/event-ingress-receipt.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/project-broadcast.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/concurrency-arbitration-725.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/issue-governance-742.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/credential-broker-288.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/model-routing-743.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/event-ingress-pipeline-718.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
     },
@@ -803,6 +860,10 @@
       "module": "ios",
       "resource": "pure"
     },
+    "tests/runtime/issue-governance-742.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/launch-agent-idempotence.test.ts": {
       "module": "release",
       "resource": "temp-isolated"
@@ -839,12 +900,12 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
-    "tests/runtime/mcp-tool-naming.test.ts": {
-      "module": "controller",
-      "resource": "temp-isolated"
-    },
     "tests/runtime/mcp-timing.test.ts": {
       "module": "process-runtime",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/mcp-tool-naming.test.ts": {
+      "module": "controller",
       "resource": "temp-isolated"
     },
     "tests/runtime/mcp-transport-benchmark.test.ts": {
@@ -862,6 +923,10 @@
     "tests/runtime/model-profile.test.ts": {
       "module": "core",
       "resource": "pure"
+    },
+    "tests/runtime/model-routing-743.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
     },
     "tests/runtime/operational-prior-shadow.test.ts": {
       "module": "controller",
@@ -922,6 +987,10 @@
     "tests/runtime/process-tree-reclamation.test.ts": {
       "module": "process-runtime",
       "resource": "process-tree"
+    },
+    "tests/runtime/project-broadcast.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
     },
     "tests/runtime/project-data-store.test.ts": {
       "module": "controller",
