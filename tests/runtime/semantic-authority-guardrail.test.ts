@@ -53,6 +53,9 @@ describe('Semantic Authority Guardrail', () => {
       ['src/runtime/rogue.tsx', 'export const saveSchedule = () => null;', 'saveSchedule'],
       ['src/runtime/rogue.mts', 'export function recordCanonicalGrant() {}', 'recordCanonicalGrant'],
       ['src/runtime/rogue.cts', 'export function publishRuntimeRelease() {}', 'publishRuntimeRelease'],
+      ['src/runtime/rogue.ts', 'class Rogue { updateRequirement() {} }', 'updateRequirement'],
+      ['src/runtime/rogue.ts', 'const rogue = { saveSchedule() {} };', 'saveSchedule'],
+      ['src/runtime/rogue.ts', 'class Rogue { updateSchedule = () => null; }', 'updateSchedule'],
     ]) {
       const result = ownerGraphFixture([{ path, source }]);
       expect(result.status).toBe(1);
@@ -86,6 +89,154 @@ describe('Semantic Authority Guardrail', () => {
         },
       ]).status,
     ).toBe(0);
+  });
+
+  test('rejects aliased Requirement writers with computed namespace and record aliases', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/rogue-requirement-writer.ts',
+        source: [
+          "import { writeControlPlaneRecordWithinTransaction as persist } from './writer';",
+          "const baseNamespace = 'requirement';",
+          'const namespace = baseNamespace;',
+          "const record = { ['namespace']: namespace };",
+          'function persistRequirement() { return persist(db, record); }',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('direct requirement persistence writer');
+  });
+
+  test('rejects destructured writer aliases that receive a builder-produced Requirement record', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/rogue-requirement-wrapper.ts',
+        source: [
+          'const { writeControlPlaneRecord: persist } = writer;',
+          'function buildRequirementRecord() { return { namespace: "requirement" }; }',
+          'function persistRequirement() { return persist(db, buildRequirementRecord()); }',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('direct requirement persistence writer');
+  });
+
+  test('rejects Requirement writes through chained local writer aliases', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/chained-writer-alias.ts',
+        source: [
+          "import { writeControlPlaneRecord as baseWriter } from './writer';",
+          'const persist = baseWriter;',
+          'const persistAgain = persist;',
+          "persistAgain(db, { namespace: 'requirement' });",
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('direct requirement persistence writer');
+  });
+
+  test('allows imported writer aliases for non-Requirement namespaces', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/audit-writer.ts',
+        source: [
+          "import { writeControlPlaneRecord as persist } from './writer';",
+          "persist(db, { namespace: 'audit' });",
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain('direct requirement persistence writer');
+  });
+
+  test('does not confuse Requirement record locals across lexical scopes', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/audit-writer.ts',
+        source: [
+          'function persistAudit() {',
+          "  const namespace = 'audit';",
+          '  const record = { namespace };',
+          '  writeControlPlaneRecord(db, record);',
+          '}',
+          'function buildRequirementOnly() {',
+          "  const namespace = 'requirement';",
+          '  const record = { namespace };',
+          '  return record;',
+          '}',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain('direct requirement persistence writer');
+  });
+
+  test('does not treat a shadowing non-writer parameter as an imported writer alias', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/alias-shadow.ts',
+        source: [
+          "import { writeControlPlaneRecord as persist } from './writer';",
+          'function runAudit(persist) {',
+          "  persist(db, { namespace: 'requirement' });",
+          '}',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain('direct requirement persistence writer');
+  });
+
+  test('resolves Requirement records through object aliases, spreads and builder returns', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/rogue-requirement-builder.ts',
+        source: [
+          "const baseRecord = { namespace: 'requirement' };",
+          'const record = { ...baseRecord };',
+          'function buildRequirementRecord() {',
+          "  const namespace = 'requirement';",
+          '  const localRecord = { namespace };',
+          '  return localRecord;',
+          '}',
+          'writeControlPlaneRecord(db, record);',
+          'writeControlPlaneRecord(db, buildRequirementRecord());',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('direct requirement persistence writer');
+  });
+
+  test('does not inherit outer Requirement values through shadowing parameters', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'src/runtime/shadowed-requirement.ts',
+        source: [
+          "const namespace = 'requirement';",
+          'const record = { namespace };',
+          'function persistAudit(namespace, record, buildRequirementRecord) {',
+          '  writeControlPlaneRecord(db, { namespace });',
+          '  writeControlPlaneRecord(db, record);',
+          '  writeControlPlaneRecord(db, buildRequirementRecord());',
+          '}',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain('direct requirement persistence writer');
   });
 
   test('resolves TSX JSX and MTS/CTS runtime-suffix dependencies', () => {

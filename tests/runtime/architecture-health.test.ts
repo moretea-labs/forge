@@ -8,6 +8,7 @@ import {
   moduleForPath,
   stronglyConnectedComponents,
   summarizeDependencyGraph,
+  summarizeLayerDependencies,
 } from '../../scripts/lib/architecture-health.ts';
 
 describe('Durable mutation ownership AST contract', () => {
@@ -181,6 +182,32 @@ describe('Architecture Health diagnostics', () => {
     expect(moduleForPath('packages/kernel/index.ts')).toBe('packages/kernel');
   });
 
+  test('summarizes layer direction and Kernel public API crossings', () => {
+    const summary = summarizeLayerDependencies(
+      new Map([
+        [
+          'packages/kernel/scheduler/domain/schedule.ts',
+          new Set([
+            'packages/kernel/identity/api/index.ts',
+            'packages/kernel/identity/infrastructure/identity-store.ts',
+            'src/runtime/evidence/event-ledger.ts',
+          ]),
+        ],
+        ['adapters/mcp/runtime-gateway/controller.ts', new Set(['src/cli/commands/runtime.ts'])],
+        ['src/runtime/execution/worker.ts', new Set(['adapters/mcp/tool-mapping/tools.ts'])],
+      ]),
+    );
+
+    expect(summary.reviewCandidates.find((item) => item.from === 'kernel' && item.to === 'runtime')?.count).toBe(1);
+    expect(summary.reviewCandidates.find((item) => item.from === 'adapters' && item.to === 'cli')?.count).toBe(1);
+    expect(summary.reviewCandidates.find((item) => item.from === 'runtime' && item.to === 'adapters')?.count).toBe(1);
+    expect(summary.kernelCrossDomainApiEdges).toMatchObject({
+      total: 2,
+      throughPublicApi: 1,
+      bypassingPublicApi: 1,
+    });
+  });
+
   test('summarizes file and cross-module fan-in/fan-out', () => {
     const graph = new Map<string, Set<string>>([
       ['src/runtime/a/one.ts', new Set(['src/runtime/b/two.ts'])],
@@ -281,6 +308,19 @@ describe('Architecture Health diagnostics', () => {
     expect(report.dependencyGraph.layerEdges.length).toBeGreaterThan(0);
     expect(report.dependencyGraph.kernelCrossDomainApiEdges.total).toBeGreaterThan(0);
     expect(report.checkerInventory.mutationAuthority?.declaredOwnerCount).toBeGreaterThan(0);
+    expect(report.checkerInventory.mutationAuthority?.guards.duplicateNamedOwnerDefinitions).toBe(true);
+    expect(report.checkerInventory.mutationAuthority?.guards.requirementNamespaceDirectWriter).toBe(true);
+    expect(report.checkerInventory.mutationAuthority?.guards.guardedRequirementNamespace).toEqual(['requirement']);
+    expect(report.checkerInventory.mutationAuthority?.guards.uniqueExportedMutationOwner).toBe(true);
+    expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.kernelLegacy.edgeCount).toBe(
+      report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.kernelLegacy.edges.length,
+    );
+    expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edgeCount).toBe(
+      report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edges.length,
+    );
+    expect(report.checkerInventory.testGovernance?.registeredTestCount).toBe(
+      report.checkerInventory.testGovernance?.onDiskTestFileCount,
+    );
     expect(report.checkerInventory.testGovernance?.unregisteredTestFileCount).toBe(0);
     expect(report.checkerInventory.testGovernance?.missingRegisteredTestFileCount).toBe(0);
     expect(report.interpretation.unknowns).toContain('Semantic cohesion and responsibility alignment');

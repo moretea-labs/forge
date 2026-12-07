@@ -64,6 +64,48 @@ function stringMapEntries(source: string | undefined, variableName: string): Arr
   return entries.sort((left, right) => left.key.localeCompare(right.key));
 }
 
+function functionBodyEvidence(
+  source: string | undefined,
+  fileName: string,
+  functionName: string,
+): { identifiers: Set<string>; stringLiterals: Set<string> } {
+  const identifiers = new Set<string>();
+  const stringLiterals = new Set<string>();
+  if (source === undefined) return { identifiers, stringLiterals };
+
+  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  let body: import('typescript').Node | undefined;
+
+  function findFunction(node: import('typescript').Node): void {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === functionName && node.body) {
+      body = node.body;
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === functionName &&
+      node.initializer &&
+      (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+    ) {
+      body = node.initializer.body;
+    }
+    ts.forEachChild(node, findFunction);
+  }
+
+  findFunction(sourceFile);
+  if (body === undefined) return { identifiers, stringLiterals };
+
+  function collect(node: import('typescript').Node): void {
+    if (ts.isIdentifier(node)) identifiers.add(node.text);
+    if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      stringLiterals.add(node.text);
+    }
+    ts.forEachChild(node, collect);
+  }
+
+  collect(body);
+  return { identifiers, stringLiterals };
+}
+
 function readJsonOptional(
   root: string,
   path: string,
@@ -92,6 +134,20 @@ export function inventoryDurableMutationAuthority(root: string) {
     symbol: entry.key,
     purpose: entry.value,
   }));
+  const ownerGuard = functionBodyEvidence(ownerSource, ownerPath, 'durableMutationOwnerViolationsFromSources');
+  const namespaceResolver = functionBodyEvidence(ownerSource, ownerPath, 'objectHasRequirementNamespace');
+  const duplicateNamedOwnerGuard =
+    ownerGuard.identifiers.has('isSecondDurableMutationOwner') &&
+    [...ownerGuard.stringLiterals].some((value) => value.includes('second mutation owner'));
+  const requirementNamespaceDirectWriter =
+    ownerGuard.identifiers.has('isRequirementWriterCall') &&
+    ownerGuard.identifiers.has('expressionHasRequirementNamespace') &&
+    ownerGuard.identifiers.has('DURABLE_MUTATION_OWNER_PATHS') &&
+    [...ownerGuard.stringLiterals].some((value) => value.includes('direct requirement persistence writer')) &&
+    namespaceResolver.identifiers.has('resolveStringValue') &&
+    namespaceResolver.stringLiterals.has('namespace') &&
+    namespaceResolver.stringLiterals.has('requirement');
+
   const ownersByFile = new Map<string, string[]>();
   for (const owner of owners) {
     const symbols = ownersByFile.get(owner.path) ?? [];
@@ -117,15 +173,13 @@ export function inventoryDurableMutationAuthority(root: string) {
         .map(([path, symbols]) => [path, symbols.sort()]),
     ),
     guards: {
-      duplicateNamedOwnerDefinitions: ownerSource.includes('second mutation owner'),
-      requirementNamespaceDirectWriter:
-        ownerSource.includes("literal === 'requirement'") &&
-        ownerSource.includes('direct requirement persistence writer'),
+      duplicateNamedOwnerDefinitions: duplicateNamedOwnerGuard,
+      requirementNamespaceDirectWriter,
       uniqueExportedMutationOwner: Boolean(
         checkerSource?.includes('uniqueExportedFunctionDeclarationViolationsFromSources') &&
           checkerSource.includes('b7UniqueMutationSymbols'),
       ),
-      guardedRequirementNamespace: ownerSource.includes("literal === 'requirement'") ? ['requirement'] : [],
+      guardedRequirementNamespace: requirementNamespaceDirectWriter ? ['requirement'] : [],
     },
     uniqueExportedMutationSymbols: uniqueSymbols,
     dependencyDebtLedgers: {
@@ -141,8 +195,9 @@ export function inventoryDurableMutationAuthority(root: string) {
       },
     },
     coverage:
-      'Named owner symbols and requirement-namespace direct-write checks only; not an exhaustive filesystem or database mutation inventory.',
+      'AST-backed owner declaration checks and bounded intra-file Requirement write-flow checks: named/imported/destructured writer aliases, constant namespace values, object aliases/spreads, direct builder returns and lexical shadowing. This is not an exhaustive mutation inventory or whole-program dataflow analysis.',
     limitations: [
+      'Assignment-based aliasing, dynamic property names, cross-file builder/wrapper flow and indirect call/apply/Reflect invocations are not fully resolved.',
       'Generic filesystem, SQLite and external-service writes are not comprehensively enumerated by this owner map.',
       'A declared owner path does not by itself prove transaction isolation, idempotency or runtime authorization.',
     ],
