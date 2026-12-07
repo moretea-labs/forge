@@ -239,7 +239,8 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       },
       model: {
         type: 'string',
-        description: 'DeepSeek model. Defaults to deepseek-chat for the first Runtime-owned provider implementation.',
+        description:
+          'Optional model override for the configured protocol profile; Forge does not select a vendor-specific default.',
       },
       max_total_tokens: {
         type: 'number',
