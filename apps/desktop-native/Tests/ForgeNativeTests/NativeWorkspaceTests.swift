@@ -429,10 +429,6 @@ final class NativeWorkspaceTests: XCTestCase {
       "正在连接模型服务"
     )
     XCTAssertEqual(
-      NativeWorkspace.initialAgentActivityText(provider: "joycode", requiresKnowledgeRecall: false),
-      "正在连接 JoyCode"
-    )
-    XCTAssertEqual(
       NativeWorkspace.initialAgentActivityText(
         provider: "api:openai", requiresKnowledgeRecall: false),
       "正在连接模型服务"
@@ -802,8 +798,8 @@ final class NativeWorkspaceTests: XCTestCase {
       ), "api:review")
     XCTAssertEqual(
       NativeWorkspace.resolveReadOnlyAnalysisProvider(
-        preferred: "joycode", fallback: "api:review"
-      ), "joycode")
+        preferred: "legacy-vendor", fallback: "api:review"
+      ), "api:review")
     XCTAssertEqual(
       NativeWorkspace.resolveReadOnlyAnalysisProvider(
         preferred: nil, fallback: "api:review"
@@ -848,7 +844,7 @@ final class NativeWorkspaceTests: XCTestCase {
       ))
     XCTAssertTrue(
       NativeWorkspace.repositoryAccessAllowsEffects(
-        provider: "joycode", accessMode: "full_access", repoId: "repo", checkoutId: "checkout"
+        provider: "api:secondary", accessMode: "full_access", repoId: "repo", checkoutId: "checkout"
       ))
     XCTAssertFalse(
       NativeWorkspace.repositoryAccessAllowsEffects(
@@ -1734,14 +1730,14 @@ final class NativeWorkspaceTests: XCTestCase {
     let autopilot = NativeWorkspace.autopilotStatusDetail([
       "data": [
         "policy": [
-          "provider": "deepseek", "model": "deepseek-chat",
+          "provider": "legacy-vendor", "model": "model-a",
           "maxTotalTokens": 50000, "maxTurns": 12, "maxToolCalls": 32,
           "checkpointPlanIds": ["PLAN-a"],
         ],
         "grant": [
           "grantId": "grant-a",
           "constraints": [
-            "requirementRevision": 3, "model": "deepseek-chat",
+            "requirementRevision": 3, "model": "model-a",
             "maxTotalTokens": 50000, "maxTurns": 12, "maxToolCalls": 32,
           ],
         ],
@@ -1750,7 +1746,7 @@ final class NativeWorkspaceTests: XCTestCase {
           "currentPlanId": "PLAN-a", "lastSummary": "Checkpoint ready",
           "updatedAt": "2026-11-08T03:00:00Z",
           "policy": [
-            "model": "deepseek-chat", "maxTotalTokens": 50000, "maxTurns": 12, "maxToolCalls": 32,
+            "model": "model-a", "maxTotalTokens": 50000, "maxTurns": 12, "maxToolCalls": 32,
           ],
           "usage": [
             "promptTokens": 100, "completionTokens": 50, "totalTokens": 150, "turns": 2,
@@ -1762,7 +1758,6 @@ final class NativeWorkspaceTests: XCTestCase {
       ]
     ])
     XCTAssertEqual(autopilot?.authorized, true)
-    XCTAssertEqual(autopilot?.provider, "deepseek")
     XCTAssertEqual(autopilot?.checkpointPlanIds, ["PLAN-a"])
     XCTAssertEqual(autopilot?.providerReady, true)
     XCTAssertEqual(autopilot?.runStatus, "paused")
@@ -2717,11 +2712,11 @@ final class NativeWorkspaceTests: XCTestCase {
   func testSavedApiProfileProjectionAndBridgeBoundary() {
     let settings = NativeWorkspace.localApiSettingsDetail([
       "schemaVersion": 2,
-      "defaultProvider": "api:deepseek",
+      "defaultProvider": "api:primary",
       "profiles": [
         [
-          "id": "deepseek", "providerId": "api:deepseek", "label": "DeepSeek",
-          "endpoint": "https://api.deepseek.com", "model": "deepseek-flash",
+          "id": "primary", "providerId": "api:primary", "label": "Primary",
+          "endpoint": "https://api-one.example.invalid/v1", "model": "model-a",
           "apiProtocol": "openai", "credentialRef": "cred_fixture",
           "hasKey": true, "endpointReady": true,
         ],
@@ -2731,20 +2726,17 @@ final class NativeWorkspaceTests: XCTestCase {
           "apiProtocol": "responses", "hasKey": true, "endpointReady": true,
         ],
       ],
-      "joyCodeModel": "JoyAI-Code-1.6", "joyCodeReady": false,
     ])
     XCTAssertEqual(settings?.schemaVersion, 2)
-    XCTAssertEqual(settings?.defaultProvider, "api:deepseek")
+    XCTAssertEqual(settings?.defaultProvider, "api:primary")
     XCTAssertEqual(settings?.profiles.count, 2)
-    XCTAssertEqual(settings?.profile(providerId: "api:deepseek")?.model, "deepseek-flash")
+    XCTAssertEqual(settings?.profile(providerId: "api:primary")?.model, "model-a")
     XCTAssertEqual(settings?.profile(providerId: "api:openai")?.apiProtocol, "responses")
     XCTAssertEqual(settings?.provider, "api")
-    XCTAssertEqual(settings?.endpoint, "https://api.deepseek.com")
+    XCTAssertEqual(settings?.endpoint, "https://api-one.example.invalid/v1")
     XCTAssertEqual(settings?.credentialRef, "cred_fixture")
     XCTAssertEqual(settings?.hasKey, true)
     XCTAssertEqual(settings?.endpointReady, true)
-    XCTAssertEqual(settings?.joyCodeModel, "JoyAI-Code-1.6")
-    XCTAssertEqual(settings?.joyCodeReady, false)
     XCTAssertFalse(ForgeBridge.allowed.contains("send_local_api_conversation"))
 
     let credential = NativeWorkspace.managedCredentialDetail([
@@ -2763,24 +2755,23 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testJoyCodeThreadOwnsProviderAndSnapshotsConfiguredModel() {
+  func testApiProfileThreadOwnsProfileAndSnapshotsConfiguredModel() {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let model = NativeWorkspace(store: folder.appendingPathComponent("conversations.json"))
     model.localApiSettings = LocalApiSettingsDetail(
-      provider: "joycode", endpoint: "https://api.example.com/v1",
-      model: "api-model", apiProtocol: "openai", hasKey: true, endpointReady: true,
-      joyCodeModel: "JoyAI-Code-1.6", joyCodeReady: true
+      provider: "api", endpoint: "https://api.example.com/v1",
+      model: "api-model", apiProtocol: "openai", hasKey: true, endpointReady: true
     )
 
-    model.newThread(provider: "joycode")
-    XCTAssertEqual(model.thread?.provider, "joycode")
-    XCTAssertEqual(model.thread?.model, "JoyAI-Code-1.6")
-    XCTAssertEqual(model.selectedApiModel, "JoyAI-Code-1.6")
+    model.newThread(provider: "api:legacy-api")
+    XCTAssertEqual(model.thread?.provider, "api:legacy-api")
+    XCTAssertEqual(model.thread?.model, "api-model")
+    XCTAssertEqual(model.selectedApiModel, "api-model")
     XCTAssertTrue(model.selectedProviderReady)
     XCTAssertTrue(
       NativeWorkspace.repositoryAccessAllowsEffects(
-        provider: "joycode", accessMode: "full_access", repoId: "repo", checkoutId: "checkout"))
+        provider: "api:legacy-api", accessMode: "full_access", repoId: "repo", checkoutId: "checkout"))
   }
 
   func testApiProfileConnectionProbeHasNoRepositoryOrEffectAuthority() {
@@ -3568,8 +3559,8 @@ final class NativeWorkspaceTests: XCTestCase {
       runtimeActive: Bool
     ) -> [String: Any] {
       let policy: [String: Any] = [
-        "provider": "deepseek",
-        "model": "deepseek-v4.1-flash",
+        "provider": "legacy-vendor",
+        "model": "model-b",
         "maxTurns": 12,
         "maxToolCalls": 32,
         "checkpointPlanIds": [],
@@ -3597,7 +3588,7 @@ final class NativeWorkspaceTests: XCTestCase {
           "requirementRevision": 2,
           "approvedRevision": 1,
           "requiresReapproval": requiresReapproval,
-          "provider": "deepseek",
+          "provider": "legacy-vendor",
           "providerReady": true,
           "runtimeActive": runtimeActive,
           "policy": policy,
@@ -3694,8 +3685,8 @@ final class NativeWorkspaceTests: XCTestCase {
 
   func testAutopilotStatusReadbackPreservesCurrentCheckoutAuthority() throws {
     let policy: [String: Any] = [
-      "provider": "deepseek",
-      "model": "deepseek-v4.1-flash",
+      "provider": "legacy-vendor",
+      "model": "model-b",
       "maxTurns": 12,
       "maxToolCalls": 32,
       "checkpointPlanIds": [],
@@ -5557,14 +5548,14 @@ extension NativeWorkspaceTests {
       reportedRounds: 2, totalRounds: 2)
     let message = ChatMessage(
       role: "assistant", text: "done", usage: usage,
-      providerUsed: "api:deepseek", modelUsed: "deepseek-chat")
+      providerUsed: "api:primary", modelUsed: "model-a")
     let decoded = try JSONDecoder().decode(
       ChatMessage.self,
       from: JSONEncoder().encode(message)
     )
     XCTAssertEqual(decoded.usage?.totalTokens, 178)
-    XCTAssertEqual(decoded.providerUsed, "api:deepseek")
-    XCTAssertEqual(decoded.modelUsed, "deepseek-chat")
+    XCTAssertEqual(decoded.providerUsed, "api:primary")
+    XCTAssertEqual(decoded.modelUsed, "model-a")
   }
 
   func testUsageReceiptPersistsAndLegacyMessageRemainsUnknown() throws {

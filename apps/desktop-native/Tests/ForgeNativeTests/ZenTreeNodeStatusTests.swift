@@ -25,7 +25,7 @@ final class ZenTreeNodeStatusTests: XCTestCase {
         pendingCommandRequestId:String? = nil
     ) -> AutopilotStatusDetail {
         AutopilotStatusDetail(
-            authorized:authorized,provider:nil,providerReady:true,
+            authorized:authorized,providerReady:true,
             runtimeActive:runtimeActive,requiresReapproval:requiresReapproval,
             requirementRevision:nil,approvedRevision:nil,runStatus:runStatus,
             runId:nil,pendingProcessId:pendingProcessId,pendingCommandRequestId:pendingCommandRequestId,

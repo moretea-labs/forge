@@ -72,11 +72,6 @@ struct ZenReadOnlyReviewPane: View {
 
     static func reviewModelName(provider:String,settings:LocalApiSettingsDetail?) -> String? {
         guard let settings else { return nil }
-        if provider == "joycode" {
-            guard settings.joyCodeReady,
-                  !settings.joyCodeModel.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return nil }
-            return settings.joyCodeModel
-        }
         guard provider == "api" || provider.hasPrefix("api:"),
               let profile=settings.profile(providerId:provider),profile.endpointReady,
               !profile.model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return nil }

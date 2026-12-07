@@ -27,7 +27,6 @@ function constraints(requirementRevision: number, checkoutId: string, policy: Au
   return {
     requirementRevision,
     checkoutId,
-    provider: policy.provider,
     endpoint: policy.endpoint,
     protocol: policy.protocol,
     model: policy.model,
@@ -56,13 +55,14 @@ export function activeAutopilotLoopCount(): number {
 
 
 function policyFromGrant(constraints: Record<string, unknown>): AutopilotPolicy {
-  const provider = constraints.provider === 'joycode' ? 'joycode' : 'api';
+  const endpoint = String(constraints.endpoint ?? '').trim();
+  const model = String(constraints.model ?? '').trim();
+  if (!endpoint || !model) throw new Error('AUTOPILOT_API_PROFILE_REQUIRED');
   return defaultAutopilotPolicy({
-    provider,
-    endpoint: String(constraints.endpoint ?? (provider === 'joycode' ? 'https://api-ai.jd.com' : 'https://api.deepseek.com')),
-    protocol: provider === 'joycode' ? 'chat_completions' : (constraints.protocol === 'responses' ? 'responses' : 'chat_completions'),
-    model: String(constraints.model ?? (provider === 'joycode' ? 'JoyAI-Code-1.6' : 'deepseek-chat')),
-    maxTotalTokens: Number(constraints.maxTotalTokens),
+    endpoint,
+    protocol: constraints.protocol === 'responses' ? 'responses' : 'chat_completions',
+    model,
+    maxTotalTokens: typeof constraints.maxTotalTokens === 'number' ? constraints.maxTotalTokens : undefined,
     maxTurns: Number(constraints.maxTurns),
     maxToolCalls: Number(constraints.maxToolCalls),
     checkpointPlanIds: Array.isArray(constraints.checkpointPlanIds) ? constraints.checkpointPlanIds.map(String) : [],
@@ -70,7 +70,6 @@ function policyFromGrant(constraints: Record<string, unknown>): AutopilotPolicy 
 }
 
 function providerApiKey(policy: AutopilotPolicy, supplied?: string): string | undefined {
-  if (policy.provider === 'joycode') return undefined;
   const apiKey = supplied ?? readAutopilotProviderApiKey(policy.endpoint);
   if (!apiKey?.trim()) throw new Error('AUTOPILOT_API_KEY_MISSING');
   return apiKey;
@@ -83,8 +82,7 @@ function isBudgetPause(reason: string | undefined): boolean {
 }
 
 function sameExecutionPolicy(left: AutopilotPolicy, right: AutopilotPolicy): boolean {
-  return left.provider === right.provider
-    && left.endpoint === right.endpoint
+  return left.endpoint === right.endpoint
     && left.protocol === right.protocol
     && left.model === right.model
     && JSON.stringify(left.checkpointPlanIds) === JSON.stringify(right.checkpointPlanIds);
@@ -266,7 +264,7 @@ export function startAutopilot(input: {
   const policy = policyFromGrant(enrolled as Record<string, unknown>);
   const key = loopKey(input.controllerHome, input.repoId, input.requirementId);
   if (activeLoops.has(key)) throw new Error('AUTOPILOT_ALREADY_RUNNING');
-  const apiKey = providerApiKey(policy, input.dependencies?.apiKey);
+  const apiKey = input.dependencies?.modelRound ? input.dependencies.apiKey : providerApiKey(policy, input.dependencies?.apiKey);
   const run = createAutopilotRun(input.controllerHome, {
     repoId: input.repoId,
     checkoutId,
@@ -317,7 +315,7 @@ export function resumeAutopilot(input: {
   } else if (input.approvedCheckpointRunId || input.approvedCheckpointPlanId) {
     throw new Error('AUTOPILOT_CHECKPOINT_NOT_PENDING');
   }
-  const apiKey = providerApiKey(run.value.policy, input.dependencies?.apiKey);
+  const apiKey = input.dependencies?.modelRound ? input.dependencies.apiKey : providerApiKey(run.value.policy, input.dependencies?.apiKey);
   const requirementRecord = readRequirement({ controllerHome: input.controllerHome }, input.requirementId);
   if (!requirementRecord) throw new Error('AUTOPILOT_REQUIREMENT_NOT_FOUND');
   const requirement = requirementSemanticView(requirementRecord.value);

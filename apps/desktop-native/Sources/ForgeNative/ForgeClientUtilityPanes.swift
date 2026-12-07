@@ -12,7 +12,7 @@ struct RecordsPane: View {
     @State var draftTitle = ""
     @State var draftOutcome = ""
     @State var draftCriteria = ""
-    @State var autopilotModel = "deepseek-chat"
+    @State var autopilotModel = ""
     @State var autopilotTokenBudget = "50000"
     @State var autopilotTurnBudget = "12"
     @State var autopilotToolBudget = "32"

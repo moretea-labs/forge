@@ -42,12 +42,13 @@ export async function callAutopilotAdapter(
         const policy =
           current.grant?.constraints ??
           current.run?.policy ??
-          defaultAutopilotPolicy({
-            provider: provider.profile.provider,
-            endpoint: provider.profile.endpoint,
-            protocol: provider.profile.protocol,
-            model: provider.profile.model,
-          });
+          (provider.profile
+            ? defaultAutopilotPolicy({
+                endpoint: provider.profile.endpoint,
+                protocol: provider.profile.protocol,
+                model: provider.profile.model,
+              })
+            : undefined);
         const requiresReapproval =
           current.requiresReapproval ||
           Boolean(current.run && current.run.requirementRevision !== current.requirementRevision) ||
@@ -58,12 +59,11 @@ export async function callAutopilotAdapter(
           ...current,
           policy,
           requiresReapproval,
-          provider: provider.profile.provider,
           providerReady: provider.ready,
-          providerEndpoint: provider.profile.endpoint,
-          providerProtocol: provider.profile.protocol,
-          providerModel: provider.profile.model,
-          providerProfileSource: provider.profile.source,
+          providerEndpoint: provider.profile?.endpoint,
+          providerProtocol: provider.profile?.protocol,
+          providerModel: provider.profile?.model,
+          providerProfileSource: provider.profile?.source,
           authority: {
             approval: 'canonical-authorization-grant',
             execution: 'runtime-autopilot',
@@ -74,6 +74,7 @@ export async function callAutopilotAdapter(
       }
       case 'authorize': {
         const provider = autopilotProviderReadiness();
+        if (!provider.profile) throw new Error('AUTOPILOT_API_PROFILE_REQUIRED');
         const expectedRequirementRevision = args.expected_requirement_revision;
         if (
           typeof expectedRequirementRevision !== 'number' ||
@@ -92,7 +93,6 @@ export async function callAutopilotAdapter(
           expectedRequirementRevision,
           expiresInMinutes: typeof args.expires_in_minutes === 'number' ? args.expires_in_minutes : undefined,
           policy: {
-            provider: provider.profile.provider,
             endpoint: provider.profile.endpoint,
             protocol: provider.profile.protocol,
             model: typeof args.model === 'string' ? args.model : provider.profile.model,

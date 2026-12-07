@@ -256,7 +256,6 @@ struct AgentUsageDashboard: View {
         }
         switch provider {
         case "codex": return "Codex"
-        case "joycode": return "JoyCode"
         case "api": return "API"
         default:
             guard provider.hasPrefix("api:") else { return provider }

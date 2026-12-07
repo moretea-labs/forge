@@ -29,12 +29,10 @@ final class ZenReadOnlyReviewTests: XCTestCase {
     func testReviewModelResolutionSupportsDefaultApiAliasAndConfiguredProfiles() {
         let settings=LocalApiSettingsDetail(
             provider:"api",endpoint:"https://api.example.com/v1",model:"default-model",
-            apiProtocol:"openai",hasKey:true,endpointReady:true,
-            joyCodeModel:"joy-model",joyCodeReady:true
+            apiProtocol:"openai",hasKey:true,endpointReady:true
         )
         XCTAssertEqual(ZenReadOnlyReviewPane.reviewModelName(provider:"api",settings:settings),"default-model")
         XCTAssertEqual(ZenReadOnlyReviewPane.reviewModelName(provider:"api:legacy-api",settings:settings),"default-model")
-        XCTAssertEqual(ZenReadOnlyReviewPane.reviewModelName(provider:"joycode",settings:settings),"joy-model")
         XCTAssertNil(ZenReadOnlyReviewPane.reviewModelName(provider:"codex",settings:settings))
         let unavailable=LocalApiSettingsDetail(
             provider:"api",endpoint:"https://api.example.com/v1",model:"default-model",

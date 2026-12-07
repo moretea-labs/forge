@@ -5,15 +5,14 @@ import { join } from 'path';
 import { writeControlPlaneRecord } from '../../src/runtime/control-plane/persistence/sqlite-store';
 import { defaultAutopilotPolicy, listAutopilotRuns, readAutopilotRun } from '../../src/runtime/autopilot/store';
 
-test('uses provider-neutral API identity for new Autopilot policies', () => {
+test('uses protocol-neutral placeholders for policy-only test construction', () => {
   expect(defaultAutopilotPolicy()).toMatchObject({
-    provider: 'api',
-    endpoint: 'https://api.deepseek.com',
-    model: 'deepseek-chat',
+    endpoint: 'https://api.example.invalid/v1',
+    model: 'model',
   });
 });
 
-test('maps legacy persisted deepseek provider identity to api without rewriting the record', () => {
+test('strips a legacy persisted vendor identity without rewriting the record', () => {
   const home = mkdtempSync(join(tmpdir(), 'forge-autopilot-provider-compat-'));
   try {
     const now = new Date(0).toISOString();
@@ -33,10 +32,10 @@ test('maps legacy persisted deepseek provider identity to api without rewriting 
         grantId: 'grant-legacy',
         status: 'paused',
         policy: {
-          provider: 'deepseek',
-          endpoint: 'https://api.deepseek.com',
+          provider: 'legacy-vendor',
+          endpoint: 'https://legacy.example.invalid/v1',
           protocol: 'chat_completions',
-          model: 'deepseek-chat',
+          model: 'legacy-model',
           maxTotalTokens: 1000,
           maxTurns: 12,
           maxToolCalls: 32,
@@ -49,8 +48,8 @@ test('maps legacy persisted deepseek provider identity to api without rewriting 
       },
     });
 
-    expect(readAutopilotRun(home, 'repo-legacy', 'REQ-LEGACY')?.value.policy.provider).toBe('api');
-    expect(listAutopilotRuns(home, 'repo-legacy')[0]?.value.policy.provider).toBe('api');
+    expect(readAutopilotRun(home, 'repo-legacy', 'REQ-LEGACY')?.value.policy).not.toHaveProperty('provider');
+    expect(listAutopilotRuns(home, 'repo-legacy')[0]?.value.policy).not.toHaveProperty('provider');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

@@ -1741,168 +1741,6 @@ async fn repair_connection() -> Result<Value, String> {
 }
 
 
-const ZRO_API_ENDPOINT: &str = "https://zro.moonmath.ai/v1";
-const JOYCODE_DEFAULT_MODEL: &str = "JoyAI-Code-1.6";
-const JOYCODE_COLOR_GATEWAY_ORIGIN: &str = "https://api-ai.jd.com";
-const JOYCODE_COLOR_GATEWAY_APP_ID: &str = "joycode_ide";
-const JOYCODE_EXTENSION_PATH: &str = "/Applications/JoyCode.app/Contents/Resources/app/extensions/joycoder-editor/dist/extension.js";
-
-#[derive(Clone)]
-struct JoyCodeSession {
-    pt_key: String,
-    login_type: String,
-    tenant: String,
-    user_id: String,
-    org_full_name: String,
-    color_base_url: String,
-    signing_key: Vec<u8>,
-}
-
-fn parse_joycode_session(state: &Value) -> Result<JoyCodeSession, String> {
-    let info = state.get("jdhLoginInfo").and_then(Value::as_object)
-        .ok_or("FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE")?;
-    let text = |primary: &str, fallback: Option<&str>| -> String {
-        info.get(primary).and_then(Value::as_str)
-            .or_else(|| fallback.and_then(|key| info.get(key).and_then(Value::as_str)))
-            .unwrap_or("").trim().to_string()
-    };
-    let pt_key = text("ptKey", Some("pt_key"));
-    let login_type = text("loginType", None);
-    let tenant = text("tenant", None);
-    let user_id = text("userId", None);
-    if pt_key.is_empty() || pt_key.len() > 4096
-        || login_type.is_empty() || login_type.len() > 80
-        || tenant.is_empty() || tenant.len() > 240
-        || user_id.is_empty() || user_id.len() > 240 {
-        return Err("FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE".into());
-    }
-    let color_base_url = text("colorBaseUrl", None);
-    let color_url = reqwest::Url::parse(&color_base_url)
-        .map_err(|_| "FORGE_DESKTOP_JOYCODE_GATEWAY_INVALID")?;
-    if color_url.scheme() != "https" || color_url.host_str() != Some("api-ai.jd.com") {
-        return Err("FORGE_DESKTOP_JOYCODE_GATEWAY_INVALID".into());
-    }
-    Ok(JoyCodeSession {
-        pt_key,
-        login_type,
-        tenant,
-        user_id,
-        org_full_name:text("orgFullName", None),
-        color_base_url:color_url.origin().ascii_serialization(),
-        signing_key:Vec::new(),
-    })
-}
-
-fn parse_joycode_gateway_signing_key(source: &str) -> Result<Vec<u8>, String> {
-    const NEEDLE: &str = "HmacSHA256(e,\"";
-    let mut candidates: Vec<Vec<u8>> = Vec::new();
-    let mut offset = 0usize;
-    while let Some(relative) = source[offset..].find(NEEDLE) {
-        let value_start = offset + relative + NEEDLE.len();
-        let tail = &source[value_start..];
-        if let Some(value_end) = tail.find('"') {
-            let candidate = &tail[..value_end];
-            if candidate.len() == 32
-                && candidate.is_ascii()
-                && !candidate.contains('\\') {
-                let bytes = candidate.as_bytes().to_vec();
-                if !candidates.iter().any(|existing| existing == &bytes) {
-                    candidates.push(bytes);
-                }
-            }
-        }
-        offset = value_start;
-    }
-    if candidates.len() == 1 {
-        return Ok(candidates.remove(0));
-    }
-    Err("FORGE_DESKTOP_JOYCODE_SIGNER_UNAVAILABLE".into())
-}
-
-#[cfg(target_os = "macos")]
-fn read_joycode_gateway_signing_key() -> Result<Vec<u8>, String> {
-    let path = Path::new(JOYCODE_EXTENSION_PATH);
-    let metadata = fs::metadata(path).map_err(|_| "FORGE_DESKTOP_JOYCODE_SIGNER_UNAVAILABLE")?;
-    if metadata.len() > 128 * 1024 * 1024 {
-        return Err("FORGE_DESKTOP_JOYCODE_SIGNER_UNAVAILABLE".into());
-    }
-    let source = fs::read_to_string(path).map_err(|_| "FORGE_DESKTOP_JOYCODE_SIGNER_UNAVAILABLE")?;
-    parse_joycode_gateway_signing_key(&source)
-}
-
-fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
-    const BLOCK: usize = 64;
-    let mut normalized = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        let digest = Sha256::digest(key);
-        normalized[..digest.len()].copy_from_slice(&digest);
-    } else {
-        normalized[..key.len()].copy_from_slice(key);
-    }
-    let mut inner_key = [0x36u8; BLOCK];
-    let mut outer_key = [0x5cu8; BLOCK];
-    for index in 0..BLOCK {
-        inner_key[index] ^= normalized[index];
-        outer_key[index] ^= normalized[index];
-    }
-    let mut inner = Sha256::new();
-    inner.update(inner_key);
-    inner.update(message);
-    let inner_digest = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(outer_key);
-    outer.update(inner_digest);
-    hex::encode(outer.finalize())
-}
-
-fn joycode_gateway_url(session: &JoyCodeSession, function_id: &str, timestamp_ms: u128) -> Result<String, String> {
-    if function_id.is_empty() || function_id.len() > 120 {
-        return Err("FORGE_DESKTOP_JOYCODE_FUNCTION_INVALID".into());
-    }
-    let message = format!("{JOYCODE_COLOR_GATEWAY_APP_ID}&{function_id}&{timestamp_ms}");
-    if session.signing_key.is_empty() {
-        return Err("FORGE_DESKTOP_JOYCODE_SIGNER_UNAVAILABLE".into());
-    }
-    let sign = hmac_sha256_hex(&session.signing_key, message.as_bytes());
-    let mut url = reqwest::Url::parse(&format!("{}/api", session.color_base_url.trim_end_matches('/')))
-        .map_err(|_| "FORGE_DESKTOP_JOYCODE_GATEWAY_INVALID")?;
-    url.query_pairs_mut()
-        .append_pair("appid", JOYCODE_COLOR_GATEWAY_APP_ID)
-        .append_pair("functionId", function_id)
-        .append_pair("t", &timestamp_ms.to_string())
-        .append_pair("sign", &sign);
-    Ok(url.to_string())
-}
-
-#[cfg(target_os = "macos")]
-fn read_joycode_session() -> Result<JoyCodeSession, String> {
-    let home = dirs::home_dir().ok_or("FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE")?;
-    let database = home.join("Library/Application Support/JoyCode/User/globalStorage/state.vscdb");
-    if !database.is_file() { return Err("FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE".into()); }
-    let output = Command::new("/usr/bin/sqlite3")
-        .arg("-readonly")
-        .arg(&database)
-        .arg("SELECT value FROM ItemTable WHERE key='JoyCode.joycoder-editor' LIMIT 1;")
-        .output()
-        .map_err(|_| "FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE")?;
-    if !output.status.success() || output.stdout.len() > 2 * 1024 * 1024 {
-        return Err("FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE".into());
-    }
-    let raw = String::from_utf8(output.stdout)
-        .map_err(|_| "FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE")?;
-    let state: Value = serde_json::from_str(raw.trim())
-        .map_err(|_| "FORGE_DESKTOP_JOYCODE_LOGIN_UNAVAILABLE")?;
-    let mut session = parse_joycode_session(&state)?;
-    session.signing_key = read_joycode_gateway_signing_key()?;
-    Ok(session)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn read_joycode_session() -> Result<JoyCodeSession, String> {
-    Err("FORGE_DESKTOP_JOYCODE_UNSUPPORTED".into())
-}
-
 fn local_api_config_path() -> Result<PathBuf, String> {
     let root = dirs::config_dir().ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_DIR_UNAVAILABLE")?;
     Ok(root.join("com.moretea.forge.desktop").join("local-api.json"))
@@ -1915,8 +1753,7 @@ fn default_local_api_config() -> Value {
     json!({
         "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
         "defaultProvider": "api",
-        "apiProfiles": [],
-        "joyCodeModel": JOYCODE_DEFAULT_MODEL
+        "apiProfiles": []
     })
 }
 
@@ -1977,9 +1814,6 @@ fn normalize_api_profile(row: &Value) -> Result<Value, String> {
         if !valid_managed_credential_ref(credential_ref) {
             return Err("FORGE_DESKTOP_CREDENTIAL_REF_INVALID".into());
         }
-        if endpoint == ZRO_API_ENDPOINT {
-            return Err("FORGE_DESKTOP_CREDENTIAL_PROVIDER_OWNED".into());
-        }
         managed_credential_matches_endpoint(credential_ref, &endpoint)?;
     }
     Ok(json!({
@@ -2011,8 +1845,7 @@ fn normalize_local_api_config(value: Value) -> Result<Value, String> {
         }
         let configured_default = value.get("defaultProvider").and_then(Value::as_str).unwrap_or("api");
         let default_provider = if configured_default == "codex" { "api" } else { configured_default };
-        if default_provider != "api" && default_provider != "joycode"
-            && api_profile_id(default_provider).is_none() {
+        if default_provider != "api" && api_profile_id(default_provider).is_none() {
             return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
         }
         if let Some(id) = api_profile_id(default_provider) {
@@ -2020,16 +1853,10 @@ fn normalize_local_api_config(value: Value) -> Result<Value, String> {
                 return Err("FORGE_DESKTOP_API_PROFILE_NOT_FOUND".into());
             }
         }
-        let joycode_model = value.get("joyCodeModel").and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty()).unwrap_or(JOYCODE_DEFAULT_MODEL).trim();
-        if joycode_model.is_empty() || joycode_model.len() > 120 {
-            return Err("FORGE_DESKTOP_JOYCODE_MODEL_INVALID".into());
-        }
         return Ok(json!({
             "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
             "defaultProvider": default_provider,
-            "apiProfiles": profiles,
-            "joyCodeModel": joycode_model,
+            "apiProfiles": profiles
         }));
     }
 
@@ -2040,8 +1867,7 @@ fn normalize_local_api_config(value: Value) -> Result<Value, String> {
     let protocol = value.get("apiProtocol").and_then(Value::as_str).unwrap_or("openai");
     let credential_ref = value.get("credentialRef").and_then(Value::as_str)
         .map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
-    let preserve_legacy_profile = legacy_provider == "api" || !model.is_empty()
-        || credential_ref.is_some();
+    let preserve_legacy_profile = legacy_provider == "api" || !model.is_empty() || credential_ref.is_some();
     let mut profiles = Vec::new();
     if preserve_legacy_profile {
         let host_label = reqwest::Url::parse(endpoint).ok()
@@ -2053,21 +1879,18 @@ fn normalize_local_api_config(value: Value) -> Result<Value, String> {
             "endpoint": endpoint,
             "model": if model.is_empty() { "model" } else { model },
             "apiProtocol": protocol,
-            "credentialRef": credential_ref,
+            "credentialRef": credential_ref
         }))?);
     }
-    let default_provider = match legacy_provider {
-        "api" if !profiles.is_empty() => "api:legacy-api",
-        "joycode" => "joycode",
-        _ => "api",
+    let default_provider = if legacy_provider == "api" && !profiles.is_empty() {
+        "api:legacy-api"
+    } else {
+        "api"
     };
-    let joycode_model = value.get("joyCodeModel").and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty()).unwrap_or(JOYCODE_DEFAULT_MODEL);
     Ok(json!({
         "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
         "defaultProvider": default_provider,
-        "apiProfiles": profiles,
-        "joyCodeModel": joycode_model,
+        "apiProfiles": profiles
     }))
 }
 
@@ -2097,22 +1920,6 @@ fn validated_local_api_endpoint(endpoint: &str) -> Result<String, String> {
     Ok(url.to_string().trim_end_matches('/').to_string())
 }
 
-fn read_zro_api_key() -> Result<Option<String>, String> {
-    let home = dirs::home_dir().ok_or("FORGE_DESKTOP_ZRO_CREDENTIAL_UNAVAILABLE")?;
-    let path = home.join(".config/zro/credentials.json");
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("FORGE_DESKTOP_ZRO_CREDENTIAL_READ_FAILED".into()),
-    };
-    if text.len() > 64 * 1024 { return Err("FORGE_DESKTOP_ZRO_CREDENTIAL_INVALID".into()); }
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "FORGE_DESKTOP_ZRO_CREDENTIAL_INVALID")?;
-    let key = value.get("apiKey").and_then(Value::as_str).unwrap_or("").trim();
-    if key.is_empty() { return Ok(None); }
-    if key.len() > 4096 { return Err("FORGE_DESKTOP_ZRO_CREDENTIAL_INVALID".into()); }
-    Ok(Some(key.to_string()))
-}
 
 fn managed_api_credential_registry_path() -> Result<PathBuf, String> {
     let root = dirs::config_dir().ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_DIR_UNAVAILABLE")?;
@@ -2267,9 +2074,6 @@ fn managed_credential_metadata(row: &Value, has_secret: bool) -> Value {
 
 fn import_managed_api_credential(endpoint: String, label: Option<String>) -> Result<Value, String> {
     let endpoint = validated_local_api_endpoint(&endpoint)?;
-    if endpoint == ZRO_API_ENDPOINT {
-        return Err("FORGE_DESKTOP_CREDENTIAL_PROVIDER_OWNED".into());
-    }
     let label = label.unwrap_or_else(|| endpoint.clone()).trim().to_string();
     if label.is_empty() || label.len() > 120 { return Err("FORGE_DESKTOP_CREDENTIAL_LABEL_INVALID".into()); }
     let secret = credential_from_clipboard()?;
@@ -2471,9 +2275,6 @@ fn local_api_endpoint_ready(endpoint: &str, has_key: bool) -> bool {
 
 fn api_profile_secret_state(profile: &Value) -> Result<(bool, Value), String> {
     let endpoint = profile.get("endpoint").and_then(Value::as_str).unwrap_or("");
-    if endpoint == ZRO_API_ENDPOINT {
-        return Ok((read_zro_api_key()?.is_some(), Value::String("provider-owned".into())));
-    }
     if let Some(credential_ref) = profile.get("credentialRef").and_then(Value::as_str) {
         managed_credential_matches_endpoint(credential_ref, endpoint)?;
         let (has_secret, state) = managed_credential_secret_state(credential_ref)?;
@@ -2525,8 +2326,6 @@ fn read_local_api_settings() -> Result<Value, String> {
         "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
         "defaultProvider": default_provider,
         "profiles": projected,
-        "joyCodeModel": config.get("joyCodeModel").and_then(Value::as_str).unwrap_or(JOYCODE_DEFAULT_MODEL),
-        "joyCodeReady": read_joycode_session().is_ok(),
 
         // Compatibility projection for the retired React single-slot form.
         // save_local_api_settings itself accepts only schema-v2 arguments.
@@ -2569,25 +2368,16 @@ fn persist_local_api_config(_normalized: &Value) -> Result<(), String> {
 fn save_local_api_settings(
     default_provider: String,
     profiles: Value,
-    joy_code_model: Option<String>,
 ) -> Result<Value, String> {
     let rows = profiles.as_array().ok_or("FORGE_DESKTOP_API_PROFILES_INVALID")?;
     if rows.len() > LOCAL_API_PROFILE_LIMIT {
         return Err("FORGE_DESKTOP_API_PROFILE_LIMIT_EXCEEDED".into());
     }
-    let current = local_api_config()?;
-    let joycode_model = joy_code_model.as_deref()
-        .or_else(|| current.get("joyCodeModel").and_then(Value::as_str))
-        .unwrap_or(JOYCODE_DEFAULT_MODEL).trim();
     let normalized = normalize_local_api_config(json!({
         "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
         "defaultProvider": default_provider,
-        "apiProfiles": rows,
-        "joyCodeModel": joycode_model,
+        "apiProfiles": rows
     }))?;
-    if normalized.get("defaultProvider").and_then(Value::as_str) == Some("joycode") {
-        read_joycode_session()?;
-    }
     if let Some(profile_id) = normalized.get("defaultProvider").and_then(Value::as_str).and_then(api_profile_id) {
         let provider_id = api_provider_id(profile_id);
         let profile = api_profile_from_config(&normalized, &provider_id)?;
@@ -2598,7 +2388,6 @@ fn save_local_api_settings(
             return Err("FORGE_DESKTOP_API_KEY_MISSING".into());
         }
     }
-
     persist_local_api_config(&normalized)?;
     read_local_api_settings()
 }
@@ -3651,7 +3440,6 @@ fn build_local_api_request(
     endpoint: &str,
     protocol: &str,
     key: Option<&str>,
-    joycode: Option<&JoyCodeSession>,
     body: &Value,
 ) -> Result<reqwest::RequestBuilder, String> {
     let route = match protocol {
@@ -3660,35 +3448,12 @@ fn build_local_api_request(
         "responses" => "responses",
         _ => return Err("FORGE_DESKTOP_API_PROTOCOL_INVALID".into()),
     };
-    let mut payload = body.clone();
-    if let Some(session) = joycode {
-        let object = payload.as_object_mut().ok_or("FORGE_DESKTOP_API_MESSAGES_INVALID")?;
-        object.insert("tenant".into(), Value::String(session.tenant.clone()));
-        object.insert("userId".into(), Value::String(session.user_id.clone()));
-        object.insert("client".into(), Value::String("joycoder-ide".into()));
-        object.insert("language".into(), Value::String("UNKNOWN".into()));
-        if !session.org_full_name.is_empty() {
-            object.insert("orgFullName".into(), Value::String(session.org_full_name.clone()));
-        }
-    }
-    let request_url = if let Some(session) = joycode {
-        let timestamp_ms = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(|_| "FORGE_DESKTOP_CLOCK_INVALID")?.as_millis();
-        joycode_gateway_url(session, "chat_completions", timestamp_ms)?
-    } else {
-        format!("{}/{}", endpoint.trim_end_matches('/'), route)
-    };
-    let mut request = client.post(request_url).json(&payload);
+    let request_url = format!("{}/{}", endpoint.trim_end_matches('/'), route);
+    let mut request = client.post(request_url).json(body);
     if protocol == "anthropic" {
         request = request.header("anthropic-version", "2023-06-01");
     }
-    if let Some(session) = joycode {
-        request = request
-            .header("ptKey", &session.pt_key)
-            .header("loginType", &session.login_type)
-            .header("tenant", &session.tenant)
-            .header("x-ms-client-request-id", request_id("joycode-model"));
-    } else if let Some(key) = key.filter(|key| !key.trim().is_empty()) {
+    if let Some(key) = key.filter(|key| !key.trim().is_empty()) {
         request = if protocol == "anthropic" {
             request.header("x-api-key", key)
         } else {
@@ -3698,27 +3463,6 @@ fn build_local_api_request(
     Ok(request)
 }
 
-// Runtime Autopilot --native-model-round expects one complete JSON envelope
-// on stdout; the interactive Client uses SSE, without changing that contract.
-async fn request_local_api_round(
-    client: &reqwest::Client,
-    endpoint: &str,
-    protocol: &str,
-    key: Option<&str>,
-    joycode: Option<&JoyCodeSession>,
-    body: &Value,
-) -> Result<Value, String> {
-    let response = build_local_api_request(client, endpoint, protocol, key, joycode, body)?
-        .send().await.map_err(|_| "FORGE_DESKTOP_API_REQUEST_FAILED")?;
-    if !response.status().is_success() {
-        return Err(format!("FORGE_DESKTOP_API_HTTP_{}", response.status().as_u16()));
-    }
-    let bytes = response.bytes().await.map_err(|_| "FORGE_DESKTOP_API_RESPONSE_INVALID")?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("FORGE_DESKTOP_API_RESPONSE_TOO_LARGE".into());
-    }
-    serde_json::from_slice(&bytes).map_err(|_| "FORGE_DESKTOP_API_RESPONSE_INVALID".into())
-}
 
 // One stream reducer per model round. It reconstructs the provider's canonical
 // assistant/tool message; UI deltas are previews and never become tool authority.
@@ -4078,10 +3822,10 @@ impl StreamedModelRound {
 async fn request_local_api_round_stream<H: LocalApiHost + Sync>(
     host: &H, conversation_id: &str,
     client: &reqwest::Client, endpoint: &str, protocol: &str,
-    key: Option<&str>, joycode: Option<&JoyCodeSession>, body: &Value,
+    key: Option<&str>, body: &Value,
 ) -> Result<Value, String> {
     let round_started_at = tokio::time::Instant::now();
-    let mut response = build_local_api_request(client, endpoint, protocol, key, joycode, body)?
+    let mut response = build_local_api_request(client, endpoint, protocol, key, body)?
         .header("Accept", "text/event-stream")
         .send().await.map_err(|_| "FORGE_DESKTOP_API_REQUEST_FAILED")?;
     if !response.status().is_success() {
@@ -4134,7 +3878,7 @@ async fn request_local_api_round_stream<H: LocalApiHost + Sync>(
 async fn request_local_api_round_stream_cancellable<H: LocalApiHost + Sync>(
     host: &H, conversation_id: &str,
     client: &reqwest::Client, endpoint: &str, protocol: &str,
-    key: Option<&str>, joycode: Option<&JoyCodeSession>, body: &Value,
+    key: Option<&str>, body: &Value,
     cancellation: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<Value, String> {
     if *cancellation.borrow() { return Err("FORGE_DESKTOP_API_TURN_CANCELLED".into()); }
@@ -4148,7 +3892,7 @@ async fn request_local_api_round_stream_cancellable<H: LocalApiHost + Sync>(
             }
         }
         value = request_local_api_round_stream(
-            host, conversation_id, client, endpoint, protocol, key, joycode, body
+            host, conversation_id, client, endpoint, protocol, key, body
         ) => value,
     }
 }
@@ -4219,17 +3963,10 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         return Err("FORGE_DESKTOP_API_THREAD_PROFILE_UNPINNED".into());
     }
     let resolved_provider = requested_provider.to_string();
-    if resolved_provider != "joycode" && api_profile_id(&resolved_provider).is_none() {
+    if api_profile_id(&resolved_provider).is_none() {
         return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
     }
-
-    let (endpoint, protocol, key, joycode_session, configured_model) = if resolved_provider == "joycode" {
-        let session = read_joycode_session()?;
-        let model = config.get("joyCodeModel").and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty()).unwrap_or(JOYCODE_DEFAULT_MODEL);
-        (JOYCODE_COLOR_GATEWAY_ORIGIN.to_string(), "openai", None, Some(session), model.to_string())
-    } else {
-        let profile = api_profile_from_config(&config, &resolved_provider)?;
+    let profile = api_profile_from_config(&config, &resolved_provider)?;
         let endpoint = profile.get("endpoint").and_then(Value::as_str)
             .ok_or("FORGE_DESKTOP_API_ENDPOINT_INVALID")?.to_string();
         let protocol = profile.get("apiProtocol").and_then(Value::as_str).unwrap_or("openai");
@@ -4239,9 +3976,7 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
             endpoint_url.host_str().unwrap_or(""),
             "localhost" | "127.0.0.1" | "[::1]"
         );
-        let key = if endpoint == ZRO_API_ENDPOINT {
-            read_zro_api_key()?
-        } else if local {
+        let key = if local {
             None
         } else {
             let credential_ref = profile.get("credentialRef").and_then(Value::as_str)
@@ -4255,9 +3990,7 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
             read_managed_api_credential_secret(credential_ref)?
         };
         if key.is_none() && !local { return Err("FORGE_DESKTOP_API_KEY_MISSING".into()); }
-        let model = profile.get("model").and_then(Value::as_str).unwrap_or("").to_string();
-        (endpoint, protocol, key, None, model)
-    };
+        let configured_model = profile.get("model").and_then(Value::as_str).unwrap_or("").to_string();
     let model = model_override.as_deref().unwrap_or(&configured_model).trim();
     if model.is_empty() || model.len() > 120 {
         return Err("FORGE_DESKTOP_API_MODEL_INVALID".into());
@@ -4374,7 +4107,7 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         }));
         let output = request_local_api_round_stream_cancellable(
             host, &conversation_id, &client, &endpoint, protocol,
-            key.as_deref(), joycode_session.as_ref(), &provider_body, cancel_receiver,
+            key.as_deref(), &provider_body, cancel_receiver,
         ).await.map_err(|error| contextualize_api_turn_error(
             error, last_effect_request_id.as_deref()
         ))?;
@@ -4671,7 +4404,7 @@ async fn send_local_api_conversation(
     let terminal_conversation_id = conversation_id.clone();
     let result = async {
         let provider = provider.unwrap_or_else(|| "api".to_string());
-        if provider != "api" && provider != "joycode" && api_profile_id(&provider).is_none() {
+        if provider != "api" && api_profile_id(&provider).is_none() {
             return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
         }
         let repository_effect_access = resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref()).await?;
@@ -4689,9 +4422,6 @@ fn main() {
     let mode = std::env::args().nth(1);
     if mode.as_deref() == Some("--native-api-turn") {
         std::process::exit(native_bridge::run_api_turn());
-    }
-    if mode.as_deref() == Some("--native-model-round") {
-        std::process::exit(native_bridge::run_model_round());
     }
     if mode.as_deref() == Some("--native-bridge") {
         std::process::exit(native_bridge::run());
@@ -6338,43 +6068,6 @@ mod tests {
     }
 
     #[test]
-    fn joycode_session_parser_reads_only_required_login_fields() {
-        let session = parse_joycode_session(&json!({
-            "jdhLoginInfo": {
-                "ptKey": "fake-session-token",
-                "loginType": "PIN_JD_CLOUD",
-                "tenant": "tenant_test",
-                "userId": "user_test",
-                "orgFullName": "Test Org",
-                "colorBaseUrl": "https://api-ai.jd.com"
-            }
-        })).expect("fake JoyCode session");
-        assert_eq!(session.login_type, "PIN_JD_CLOUD");
-        assert_eq!(session.tenant, "tenant_test");
-        assert_eq!(session.user_id, "user_test");
-        assert_eq!(session.org_full_name, "Test Org");
-        assert_eq!(session.pt_key, "fake-session-token");
-        assert_eq!(session.color_base_url, "https://api-ai.jd.com");
-        assert_eq!(
-            hmac_sha256_hex(b"key", b"The quick brown fox jumps over the lazy dog"),
-            "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
-        );
-        let fake_source = r#"function g(e){return crypto.HmacSHA256(e,"0123456789abcdefghijklmnopqrstuv")}"#;
-        assert_eq!(
-            parse_joycode_gateway_signing_key(fake_source).expect("fake signer"),
-            b"0123456789abcdefghijklmnopqrstuv"
-        );
-
-        let mut session = session;
-        session.signing_key = b"key".to_vec();
-        let url = joycode_gateway_url(&session, "chat_completions", 123).expect("signed gateway URL");
-        assert!(url.starts_with("https://api-ai.jd.com/api?"));
-        assert!(url.contains("appid=joycode_ide"));
-        assert!(url.contains("functionId=chat_completions"));
-        assert!(url.contains("t=123"));
-        assert!(url.contains("sign=5f785c6166e27cfd3cde642443b02d57ece51ce47cc30482151722ce59a79dc5"));
-    }
-    #[test]
     fn native_progress_events_share_a_monotonic_per_turn_sequence() {
         let sequence = std::sync::atomic::AtomicU64::new(0);
         let first = sequence_local_api_event(json!({"kind":"text_delta","delta":"a"}), &sequence);
@@ -6645,7 +6338,7 @@ mod tests {
             let body = json!({"stream":true,"model":"test-model",
                 "messages":[{"role":"user","content":"test"}]});
             let result = request_local_api_round_stream_cancellable(
-                &host, "conv-cancel", &client, &endpoint, "openai", None, None,
+                &host, "conv-cancel", &client, &endpoint, "openai", None,
                 &body, &mut cancellation,
             ).await;
             cancel.await.expect("cancel delivered");
@@ -7474,8 +7167,7 @@ mod tests {
             "provider":"api",
             "endpoint":"https://api.example.com/v1",
             "model":"legacy-model",
-            "apiProtocol":"openai",
-            "joyCodeModel":"JoyAI-Code-1.6"
+            "apiProtocol":"openai"
         })).unwrap();
         assert_eq!(legacy["schemaVersion"], LOCAL_API_CONFIG_SCHEMA_VERSION);
         assert_eq!(legacy["defaultProvider"], "api:legacy-api");
@@ -7484,22 +7176,21 @@ mod tests {
 
         let multi = normalize_local_api_config(json!({
             "schemaVersion":2,
-            "defaultProvider":"api:deepseek",
+            "defaultProvider":"api:primary",
             "apiProfiles":[
                 {
-                    "id":"deepseek","label":"DeepSeek","endpoint":"https://api.deepseek.com",
-                    "model":"deepseek-flash","apiProtocol":"openai"
+                    "id":"primary","label":"Primary","endpoint":"https://api-one.example.com/v1",
+                    "model":"model-a","apiProtocol":"openai"
                 },
                 {
-                    "id":"openai","label":"OpenAI","endpoint":"https://api.openai.com/v1",
-                    "model":"gpt-test","apiProtocol":"responses"
+                    "id":"secondary","label":"Secondary","endpoint":"https://api-two.example.com/v1",
+                    "model":"model-b","apiProtocol":"responses"
                 }
-            ],
-            "joyCodeModel":"JoyAI-Code-1.6"
+            ]
         })).unwrap();
         assert_eq!(multi["apiProfiles"].as_array().unwrap().len(),2);
-        assert_eq!(api_profile_from_config(&multi,"api:deepseek").unwrap()["model"],"deepseek-flash");
-        assert_eq!(api_profile_from_config(&multi,"api:openai").unwrap()["apiProtocol"],"responses");
+        assert_eq!(api_profile_from_config(&multi,"api:primary").unwrap()["model"],"model-a");
+        assert_eq!(api_profile_from_config(&multi,"api:secondary").unwrap()["apiProtocol"],"responses");
         assert!(api_profile_from_config(&multi,"api:missing").is_err());
     }
 
@@ -7509,8 +7200,7 @@ mod tests {
         let migrated = normalize_local_api_config(json!({
             "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
             "defaultProvider": "codex",
-            "apiProfiles": [],
-            "joyCodeModel": JOYCODE_DEFAULT_MODEL
+            "apiProfiles": []
         })).unwrap();
         assert_eq!(migrated["defaultProvider"], "api");
     }
@@ -7518,9 +7208,9 @@ mod tests {
     #[test]
     fn deleting_managed_credential_clears_all_profile_references_and_default_provider() {
         let mut config = json!({
-            "defaultProvider": "api:deepseek",
+            "defaultProvider": "api:primary",
             "apiProfiles": [
-                { "id": "deepseek", "credentialRef": "cred_fixture" },
+                { "id": "primary", "credentialRef": "cred_fixture" },
                 { "id": "shared", "credentialRef": "cred_fixture" },
                 { "id": "openai", "credentialRef": "cred_other" }
             ]

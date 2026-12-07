@@ -106,7 +106,7 @@ describe('Requirement Autopilot',() => {
       requirementId: 'REQ-AUTO',
       requirementRevision: 1,
       grantId: 'grant-scheduler-test',
-      policy: defaultAutopilotPolicy({ provider: 'joycode' }),
+      policy: defaultAutopilotPolicy({ endpoint:'https://api.example.invalid/v1', model:'model' }),
       dispatchSource: 'global_scheduler',
     });
 
@@ -144,8 +144,7 @@ describe('Requirement Autopilot',() => {
   test('pauses on an accepted command with missing Process identity instead of treating it as completed',async() => {
     const fx=fixture('pending-without-identity');
     const enrolled=authorize({controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
-      requirementId:'REQ-AUTO',confirmAuthorization:true,policy:{
-        provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',model:'JoyAI-Code-1.6',
+      requirementId:'REQ-AUTO',confirmAuthorization:true,policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',model:'fixture-model',
         maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000,
       }});
     createAutopilotRun(fx.controllerHome,{
@@ -172,8 +171,7 @@ describe('Requirement Autopilot',() => {
   test('joins a real managed Process terminal before the model makes a completion decision',async() => {
     const fx=fixture('real-process-join');
     const enrolled=authorize({controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
-      requirementId:'REQ-AUTO',confirmAuthorization:true,policy:{
-        provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',model:'JoyAI-Code-1.6',
+      requirementId:'REQ-AUTO',confirmAuthorization:true,policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',model:'fixture-model',
         maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000,
       }});
     createAutopilotRun(fx.controllerHome,{
@@ -226,8 +224,8 @@ describe('Requirement Autopilot',() => {
     const enrolled=authorize({
       controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',confirmAuthorization:true,
-      policy:{provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
+      policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',
+        model:'fixture-model',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,checkoutId:enrolled.checkoutId,
@@ -291,8 +289,8 @@ describe('Requirement Autopilot',() => {
     const enrolled=authorize({
       controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',confirmAuthorization:true,
-      policy:{provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
+      policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',
+        model:'fixture-model',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,checkoutId:enrolled.checkoutId,
@@ -355,8 +353,8 @@ describe('Requirement Autopilot',() => {
     const enrolled=authorize({
       controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',confirmAuthorization:true,
-      policy:{provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
+      policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',
+        model:'fixture-model',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,checkoutId:enrolled.checkoutId,
@@ -387,8 +385,8 @@ describe('Requirement Autopilot',() => {
     const enrolled=authorize({
       controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',confirmAuthorization:true,
-      policy:{provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
+      policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',
+        model:'fixture-model',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,checkoutId:enrolled.checkoutId,
@@ -464,8 +462,8 @@ describe('Requirement Autopilot',() => {
     const enrolled=authorize({
       controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',confirmAuthorization:true,
-      policy:{provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
+      policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',
+        model:'fixture-model',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,checkoutId:enrolled.checkoutId,
@@ -514,8 +512,8 @@ describe('Requirement Autopilot',() => {
     const enrolled=authorize({
       controllerHome:fx.controllerHome,repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',confirmAuthorization:true,
-      policy:{provider:'joycode',endpoint:'https://api-ai.jd.com',protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
+      policy:{endpoint:'https://example.invalid/v1',protocol:'chat_completions',
+        model:'fixture-model',maxTurns:3,maxToolCalls:3,maxTotalTokens:20_000},
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,checkoutId:enrolled.checkoutId,
@@ -549,46 +547,38 @@ describe('Requirement Autopilot',() => {
     const profileDir=join(home,'Library','Application Support','com.moretea.forge.desktop');
     mkdirSync(profileDir,{recursive:true});
     writeFileSync(join(profileDir,'local-api.json'),JSON.stringify({
-      provider:'joycode',
-      endpoint:'https://zro.moonmath.ai/v1',
-      model:'deepseek-v4.1-flash',
+      endpoint:'https://responses.example.invalid/v1',
+      model:'responses-model',
       apiProtocol:'responses',
-      joyCodeModel:'JoyAI-Code-1.6',
     }));
     expect(readAutopilotProviderProfile(home)).toEqual({
-      provider:'joycode',
-      endpoint:'https://api-ai.jd.com',
-      protocol:'chat_completions',
-      model:'JoyAI-Code-1.6',
-      source:'desktop-joycode',
+      endpoint:'https://responses.example.invalid/v1',
+      protocol:'responses',
+      model:'responses-model',
+      source:'desktop-local-api',
     });
-    const zroDir=join(home,'.config','zro');
-    mkdirSync(zroDir,{recursive:true});
-    writeFileSync(join(zroDir,'credentials.json'),JSON.stringify({apiKey:'fixture-zro-key'}));
-    expect(readAutopilotProviderApiKey('https://zro.moonmath.ai/v1',{},home)).toBe('fixture-zro-key');
+    expect(readAutopilotProviderApiKey('https://responses.example.invalid/v1',{},home)).toBeUndefined();
   });
 
-  test('runs an authorized JoyCode policy through the Desktop model-round authority without an API key',async() => {
-    const fx=fixture('joycode');
+  test('runs an authorized injected model policy through the Desktop model-round authority without an API key',async() => {
+    const fx=fixture('model');
     const enrolled=authorize({
       controllerHome:fx.controllerHome,
       repoId:fx.repository.repoId,checkoutId:fx.repository.activeCheckoutId,
       requirementId:'REQ-AUTO',
       confirmAuthorization:true,
       policy:{
-        provider:'joycode',
-        endpoint:'https://api-ai.jd.com',
+        endpoint:'https://example.invalid/v1',
         protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',
+        model:'fixture-model',
         maxTurns:2,
         maxToolCalls:2,
         maxTotalTokens:4000,
       },
     });
     expect(enrolled.grant.constraints).toMatchObject({
-      provider:'joycode',
-      endpoint:'https://api-ai.jd.com',
-      model:'JoyAI-Code-1.6',
+      endpoint:'https://example.invalid/v1',
+      model:'fixture-model',
     });
     let observed:Record<string,unknown>|undefined;
     startAutopilot({
@@ -605,14 +595,14 @@ describe('Requirement Autopilot',() => {
               role:'assistant',
               content:null,
               tool_calls:[{
-                id:'joycode-decision',
+                id:'model-decision',
                 type:'function',
                 function:{
                   name:'forge_autopilot_decision',
                   arguments:JSON.stringify({
                     action:'complete',
-                    summary:'JoyCode completed the authorized slice.',
-                    evidence_refs:['commit:joycode'],
+                    summary:'injected model completed the authorized slice.',
+                    evidence_refs:['commit:model'],
                   }),
                 },
               }],
@@ -626,15 +616,14 @@ describe('Requirement Autopilot',() => {
       if (readAutopilotRun(fx.controllerHome,fx.repository.repoId,'REQ-AUTO')?.value.status === 'completed') break;
       await Bun.sleep(10);
     }
-    expect(observed?.model).toBe('JoyAI-Code-1.6');
+    expect(observed?.model).toBe('fixture-model');
     expect(Array.isArray(observed?.tools)).toBe(true);
     const run=readAutopilotRun(fx.controllerHome,fx.repository.repoId,'REQ-AUTO')!.value;
     expect(run.status).toBe('completed');
-    expect(run.policy.provider).toBe('joycode');
-    expect(run.evidenceRefs).toEqual(['commit:joycode']);
+    expect(run.evidenceRefs).toEqual(['commit:model']);
   });
 
-  test('bounds JoyCode context by projecting Requirement state and retaining only recent tool rounds',async() => {
+  test('bounds injected model context by projecting Requirement state and retaining only recent tool rounds',async() => {
     const fx=fixture('bounded-context');
     reviseRequirementSemantic({controllerHome:fx.controllerHome},'REQ-AUTO',{
       expectedRevision:1,
@@ -649,10 +638,9 @@ describe('Requirement Autopilot',() => {
       confirmAuthorization:true,
       expectedRequirementRevision:2,
       policy:{
-        provider:'joycode',
-        endpoint:'https://api-ai.jd.com',
+        endpoint:'https://example.invalid/v1',
         protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',
+        model:'fixture-model',
         maxTurns:8,
         maxToolCalls:12,
         maxTotalTokens:20_000,
@@ -709,7 +697,7 @@ describe('Requirement Autopilot',() => {
     expect(toolContents.every((content)=>content.length <= 6_000)).toBe(true);
   });
 
-  test('normalizes JoyCode argv strings and stops repeated read-only exploration after six calls',async() => {
+  test('normalizes injected model argv strings and stops repeated read-only exploration after six calls',async() => {
     const fx=fixture('inspection-guard');
     const enrolled=authorize({
       controllerHome:fx.controllerHome,
@@ -717,10 +705,9 @@ describe('Requirement Autopilot',() => {
       requirementId:'REQ-AUTO',
       confirmAuthorization:true,
       policy:{
-        provider:'joycode',
-        endpoint:'https://api-ai.jd.com',
+        endpoint:'https://example.invalid/v1',
         protocol:'chat_completions',
-        model:'JoyAI-Code-1.6',
+        model:'fixture-model',
         maxTurns:10,
         maxToolCalls:12,
         maxTotalTokens:20_000,
@@ -1201,18 +1188,18 @@ describe('Requirement Autopilot',() => {
       requirementId:'REQ-AUTO',
       confirmAuthorization:true,
       policy:{
-        endpoint:'https://zro.moonmath.ai/v1',
+        endpoint:'https://responses.example.invalid/v1',
         protocol:'responses',
-        model:'deepseek-v4.1-flash',
+        model:'responses-model',
         maxTurns:2,
         maxToolCalls:2,
         maxTotalTokens:1000,
       },
     });
     expect(enrolled.grant.constraints).toMatchObject({
-      endpoint:'https://zro.moonmath.ai/v1',
+      endpoint:'https://responses.example.invalid/v1',
       protocol:'responses',
-      model:'deepseek-v4.1-flash',
+      model:'responses-model',
     });
     createAutopilotRun(fx.controllerHome,{
       repoId:fx.repository.repoId,
@@ -1242,8 +1229,8 @@ describe('Requirement Autopilot',() => {
         },
       },
     );
-    expect(observedUrl).toBe('https://zro.moonmath.ai/v1/responses');
-    expect(observedBody.model).toBe('deepseek-v4.1-flash');
+    expect(observedUrl).toBe('https://responses.example.invalid/v1/responses');
+    expect(observedBody.model).toBe('responses-model');
     expect(typeof observedBody.instructions).toBe('string');
     expect(Array.isArray(observedBody.input)).toBe(true);
     expect((observedBody.input as Array<Record<string,unknown>>)[0]?.role).toBe('user');
