@@ -83,7 +83,26 @@ if (process.argv.includes('--json')) {
       '  By helper: ' + JSON.stringify(checker?.callsByHelper ?? {}),
       '  By classification: ' + JSON.stringify(checker?.callsByClassification ?? {}),
       '  Literal target arguments: ' + (checker?.literalTargetCallCount ?? 'unavailable'),
-      '  Dynamic target arguments: ' + (checker?.dynamicTargetCallCount ?? 'unavailable'),
+      '  Non-literal target arguments: ' + (checker?.dynamicTargetCallCount ?? 'unavailable'),
+      '  Loop-bound target arguments: ' + (checker?.loopBoundTargetCallCount ?? 'unavailable'),
+      '  Other dynamic target arguments: ' + (checker?.otherDynamicTargetCallCount ?? 'unavailable'),
+      '',
+      'Dependency graph contracts',
+      ...(checker?.callSites ?? [])
+        .filter((item) => item.helper === 'requireImportBoundary')
+        .map(
+          (item) =>
+            '  ' +
+            (item.ruleId ?? 'unnamed') +
+            ': ' +
+            (item.target ?? 'all sources') +
+            ' target=' +
+            (item.targetPathPattern ?? 'unresolved') +
+            ' specifier=' +
+            (item.pattern ?? 'none') +
+            ' — ' +
+            (item.detail ?? 'no description'),
+        ),
       '',
       'Source Quality classification',
       '  Scope: ' + (report.checkerInventory.sourceQuality?.scope ?? 'unavailable'),

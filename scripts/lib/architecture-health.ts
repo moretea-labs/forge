@@ -53,7 +53,11 @@ export function buildArchitectureHealthReport(options: {
   const packageSource = readOptional(root, 'package.json');
   const packageJson = packageSource ? JSON.parse(packageSource) : {};
   const scripts = packageJson.scripts ?? {};
-  const durableMutationModule = inventorySemanticCheckerModule(root, 'scripts/lib/durable-mutation-ownership.mjs');
+  const semanticModules = [
+    inventorySemanticCheckerModule(root, 'scripts/lib/durable-mutation-ownership.mjs'),
+    inventorySemanticCheckerModule(root, 'scripts/lib/typescript-source-graph.mjs'),
+    inventorySemanticCheckerModule(root, 'scripts/lib/dependency-boundary-guard.mjs'),
+  ].filter((item) => item !== undefined);
   const report = {
     schemaVersion: 'forge-architecture-health/v1',
     reportOnly: true,
@@ -105,7 +109,7 @@ export function buildArchitectureHealthReport(options: {
       sourceDuplication: inventorySourceDuplicationChecker(sourceDuplicationSource),
       sourceQuality: inventorySourceQualityChecker(sourceQualitySource),
       governedGateSteps: extractGateStepLabels(governedGateSource),
-      semanticModules: durableMutationModule ? [durableMutationModule] : [],
+      semanticModules,
       mutationAuthority,
       testGovernance,
       workflowScripts: {

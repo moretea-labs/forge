@@ -1,13 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, extname, join, normalize, relative, sep } from 'node:path';
-
-const require = createRequire(import.meta.url);
-const ts = require('typescript') as typeof import('typescript');
+import { extname, join, relative, sep } from 'node:path';
+export { analyzeSourceGraph, extractStaticImports } from './typescript-source-graph.mjs';
 
 export const SOURCE_ROOTS = ['src', 'packages', 'adapters', 'apps', 'plugins'] as const;
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts']);
-const IMPORTABLE_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.js', '.mjs', '.cjs']);
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'coverage', 'target', '.next']);
 
 export interface SourceRecord {
@@ -28,9 +24,15 @@ export interface UnresolvedImport {
   line: number;
 }
 
+export interface ResolvedImportRecord extends StaticImportRecord {
+  resolution: 'source' | 'asset' | 'unresolved' | 'non-relative';
+  target?: string;
+}
+
 export interface SourceGraphAnalysis {
   graph: Map<string, Set<string>>;
   imports: StaticImportRecord[];
+  resolvedImports: ResolvedImportRecord[];
   unresolvedRelativeImports: UnresolvedImport[];
   nonRelativeImportCount: number;
   nonLiteralImportCount: number;
@@ -80,140 +82,6 @@ export function collectProductionTypeScriptSources(root: string): SourceRecord[]
 
   for (const sourceRoot of SOURCE_ROOTS) visit(join(root, sourceRoot));
   return sources.sort((left, right) => left.path.localeCompare(right.path));
-}
-
-export function extractStaticImports(sources: SourceRecord[]): {
-  imports: StaticImportRecord[];
-  nonLiteralImportCount: number;
-} {
-  const imports: StaticImportRecord[] = [];
-  let nonLiteralImportCount = 0;
-
-  for (const { path, source } of [...sources].sort((a, b) => a.path.localeCompare(b.path))) {
-    const scriptKind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-    const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, scriptKind);
-
-    function visit(node: import('typescript').Node): void {
-      let specifier: string | undefined;
-      let kind: StaticImportRecord['kind'] | undefined;
-
-      if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-        specifier = node.moduleSpecifier.text;
-        kind = 'import';
-      } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-        specifier = node.moduleSpecifier.text;
-        kind = 'export';
-      } else if (
-        ts.isImportEqualsDeclaration(node) &&
-        ts.isExternalModuleReference(node.moduleReference) &&
-        node.moduleReference.expression &&
-        ts.isStringLiteralLike(node.moduleReference.expression)
-      ) {
-        specifier = node.moduleReference.expression.text;
-        kind = 'import-equals';
-      } else if (
-        ts.isCallExpression(node) &&
-        node.arguments.length > 0 &&
-        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-          (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
-      ) {
-        const argument = node.arguments[0];
-        if (ts.isStringLiteralLike(argument)) {
-          specifier = argument.text;
-          kind = node.expression.kind === ts.SyntaxKind.ImportKeyword ? 'dynamic-import' : 'require';
-        } else {
-          nonLiteralImportCount += 1;
-        }
-      }
-
-      if (specifier !== undefined && kind !== undefined) {
-        imports.push({
-          from: path,
-          specifier,
-          line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1,
-          kind,
-        });
-      }
-
-      ts.forEachChild(node, visit);
-    }
-
-    visit(sourceFile);
-  }
-
-  return { imports, nonLiteralImportCount };
-}
-
-type ImportResolution = { kind: 'source'; target: string } | { kind: 'asset' } | { kind: 'unresolved' };
-
-function resolveLocalImport(fromPath: string, specifier: string, knownFiles: Set<string>): ImportResolution {
-  if (!specifier.startsWith('.')) return { kind: 'asset' };
-
-  const requestedExtension = extname(specifier);
-  if (requestedExtension && !IMPORTABLE_EXTENSIONS.has(requestedExtension)) {
-    return { kind: 'asset' };
-  }
-
-  const base = posixPath(normalize(join(dirname(fromPath), specifier)));
-  const extension = extname(base);
-  const runtimeExtensionMap: Record<string, string[]> = {
-    '.js': ['.ts', '.tsx'],
-    '.mjs': ['.mts'],
-    '.cjs': ['.cts'],
-  };
-
-  let candidates: string[];
-  if (SOURCE_EXTENSIONS.has(extension)) {
-    candidates = [base];
-  } else if (runtimeExtensionMap[extension]) {
-    const stem = base.slice(0, -extension.length);
-    candidates = runtimeExtensionMap[extension].map((suffix) => stem + suffix);
-  } else {
-    candidates = [
-      base,
-      ...[...SOURCE_EXTENSIONS].map((suffix) => base + suffix),
-      ...[...SOURCE_EXTENSIONS].map((suffix) => base + '/index' + suffix),
-    ];
-  }
-
-  const target = candidates.find((candidate) => knownFiles.has(candidate));
-  return target ? { kind: 'source', target } : { kind: 'unresolved' };
-}
-
-export function analyzeSourceGraph(sources: SourceRecord[]): SourceGraphAnalysis {
-  const orderedSources = [...sources].sort((a, b) => a.path.localeCompare(b.path));
-  const knownFiles = new Set(orderedSources.map(({ path }) => path));
-  const graph = new Map(orderedSources.map(({ path }) => [path, new Set<string>()]));
-  const { imports, nonLiteralImportCount } = extractStaticImports(orderedSources);
-  const unresolvedRelativeImports: UnresolvedImport[] = [];
-  let nonRelativeImportCount = 0;
-
-  for (const item of imports) {
-    if (!item.specifier.startsWith('.')) {
-      nonRelativeImportCount += 1;
-      continue;
-    }
-
-    const resolution = resolveLocalImport(item.from, item.specifier, knownFiles);
-    if (resolution.kind === 'source') {
-      graph.get(item.from)?.add(resolution.target);
-    } else if (resolution.kind === 'unresolved') {
-      unresolvedRelativeImports.push({
-        from: item.from,
-        specifier: item.specifier,
-        line: item.line,
-      });
-    }
-  }
-
-  return {
-    graph,
-    imports,
-    unresolvedRelativeImports,
-    nonRelativeImportCount,
-    nonLiteralImportCount,
-    sourceFileCount: orderedSources.length,
-  };
 }
 
 export function stronglyConnectedComponents(graph: Map<string, Set<string>>): string[][] {

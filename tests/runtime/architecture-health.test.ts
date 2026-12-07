@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { uniqueExportedFunctionDeclarationViolationsFromSources } from '../../scripts/lib/durable-mutation-ownership.mjs';
+import { dependencyBoundaryViolationsFromSources } from '../../scripts/lib/dependency-boundary-guard.mjs';
 import {
   analyzeSourceGraph,
   buildArchitectureHealthReport,
@@ -51,7 +52,7 @@ describe('Durable mutation ownership AST contract', () => {
   });
 });
 
-describe('Architecture Health diagnostics', () => {
+describe('AST dependency contracts', () => {
   test('resolves TypeScript source imports including NodeNext JavaScript specifiers', () => {
     const result = analyzeSourceGraph([
       {
@@ -60,6 +61,9 @@ describe('Architecture Health diagnostics', () => {
           "import { value } from './b.js';",
           "export { lazy } from './lazy';",
           "const required = require('./required');",
+          "const dynamic = import('./dynamic.js');",
+          'const unknown = import(moduleName);',
+          "import requiredEquals = require('./required-equals');",
           "import settings from './settings.json';",
           "import external from 'some-package';",
         ].join('\n'),
@@ -67,15 +71,86 @@ describe('Architecture Health diagnostics', () => {
       { path: 'src/b.ts', source: 'export const value = 1;' },
       { path: 'src/lazy.ts', source: 'export const lazy = true;' },
       { path: 'src/required.ts', source: 'export const required = true;' },
+      { path: 'src/dynamic.ts', source: 'export const dynamic = true;' },
+      { path: 'src/required-equals.ts', source: 'export const requiredEquals = true;' },
     ]);
 
-    expect([...(result.graph.get('src/a.ts') ?? [])].sort()).toEqual(['src/b.ts', 'src/lazy.ts', 'src/required.ts']);
+    expect([...(result.graph.get('src/a.ts') ?? [])].sort()).toEqual([
+      'src/b.ts',
+      'src/dynamic.ts',
+      'src/lazy.ts',
+      'src/required-equals.ts',
+      'src/required.ts',
+    ]);
     expect(result.unresolvedRelativeImports).toEqual([]);
     expect(result.nonRelativeImportCount).toBe(1);
+    expect(result.nonLiteralImportCount).toBe(1);
     expect(result.imports.some((item) => item.kind === 'require')).toBe(true);
-    expect(result.imports.some((item) => item.kind === 'dynamic-import')).toBe(false);
+    expect(result.imports.some((item) => item.kind === 'import-equals')).toBe(true);
+    expect(result.imports.some((item) => item.kind === 'dynamic-import')).toBe(true);
   });
 
+  test('enforces dependency boundaries from AST imports, not comments or strings', () => {
+    const violations = dependencyBoundaryViolationsFromSources(
+      [
+        {
+          path: 'packages/kernel/scheduler/domain/rogue.ts',
+          source: [
+            "// import { fake } from '../../../../adapters/provider/comment.js';",
+            'const documentation = "from \'../../../../adapters/provider/string.js\'";',
+            "import { provider } from '../../../../adapters/provider/adapter.js';",
+            "const lazy = import('../../../../adapters/provider/dynamic.js');",
+            "const required = require('../../../../adapters/provider/required');",
+            'const unknown = import(adapterPath);',
+          ].join('\n'),
+        },
+        {
+          path: 'packages/kernel/scheduler/domain/valid.ts',
+          source: "import { schedule } from '../api/index.js';",
+        },
+        {
+          path: 'packages/kernel/scheduler/domain/alias.ts',
+          source: "import provider from '@forge/adapters/provider';",
+        },
+        { path: 'adapters/provider/adapter.ts', source: 'export const provider = true;' },
+        { path: 'adapters/provider/dynamic.ts', source: 'export const dynamic = true;' },
+        { path: 'adapters/provider/required.ts', source: 'export const required = true;' },
+      ],
+      [
+        {
+          id: 'kernel-scheduler-no-provider-adapters',
+          fromPathPrefix: 'packages/kernel/scheduler/',
+          specifierPattern: /adapters\//,
+          targetPathPattern: /^adapters\//,
+          description: 'Kernel Scheduler must not import provider adapters',
+        },
+      ],
+    );
+
+    expect(violations).toEqual([
+      'dependency-boundary[kernel-scheduler-no-provider-adapters]: Kernel Scheduler must not import provider adapters: packages/kernel/scheduler/domain/alias.ts:1 -> @forge/adapters/provider',
+      'dependency-boundary[kernel-scheduler-no-provider-adapters]: Kernel Scheduler must not import provider adapters: packages/kernel/scheduler/domain/rogue.ts:3 -> adapters/provider/adapter.ts',
+      'dependency-boundary[kernel-scheduler-no-provider-adapters]: Kernel Scheduler must not import provider adapters: packages/kernel/scheduler/domain/rogue.ts:4 -> adapters/provider/dynamic.ts',
+      'dependency-boundary[kernel-scheduler-no-provider-adapters]: Kernel Scheduler must not import provider adapters: packages/kernel/scheduler/domain/rogue.ts:5 -> adapters/provider/required.ts',
+    ]);
+  });
+
+  test('distinguishes loop-bound path expressions from other dynamic checker targets', () => {
+    const inventory = inventoryRuntimeArchitectureChecker(
+      "for (const path of sourceFiles('src')) { forbid(path, /legacy/, 'legacy path remains absent'); }",
+    );
+
+    expect(inventory.dynamicTargetCallCount).toBe(1);
+    expect(inventory.loopBoundTargetCallCount).toBe(1);
+    expect(inventory.otherDynamicTargetCallCount).toBe(0);
+    expect(inventory.callSites[0]).toMatchObject({
+      targetExpression: 'path',
+      iterationContext: "for-of: const path of sourceFiles('src')",
+    });
+  });
+});
+
+describe('Architecture Health diagnostics', () => {
   test('reports unresolved local source imports without treating assets as source files', () => {
     const result = analyzeSourceGraph([
       {
@@ -162,6 +237,47 @@ describe('Architecture Health diagnostics', () => {
     expect(report.checkerInventory.semanticModules?.[0]?.exportedFunctions).toContain(
       'durableMutationOwnerViolationsFromSources',
     );
+    expect(
+      report.checkerInventory.semanticModules?.some(
+        (item) =>
+          item.path.endsWith('typescript-source-graph.mjs') && item.exportedFunctions.includes('analyzeSourceGraph'),
+      ),
+    ).toBe(true);
+    expect(
+      report.checkerInventory.semanticModules?.some(
+        (item) =>
+          item.path.endsWith('dependency-boundary-guard.mjs') &&
+          item.exportedFunctions.includes('dependencyBoundaryViolationsFromSources'),
+      ),
+    ).toBe(true);
+    expect(report.checkerInventory.runtimeArchitecture?.callsByClassification['dependency-graph-invariant']).toBe(9);
+    expect(
+      report.checkerInventory.runtimeArchitecture?.callSites
+        .filter((item) => item.helper === 'requireImportBoundary')
+        .map((item) => item.ruleId)
+        .sort(),
+    ).toEqual([
+      'control-plane-no-gateway-transport',
+      'kernel-scheduler-no-provider-adapters',
+      'process-dispatch-no-mcp-transport',
+      'protocol-neutral-tool-authority-no-transport-adapters',
+      'repository-dispatch-no-mcp-transport',
+      'runtime-no-controller-session-store',
+      'runtime-no-kernel-internal-imports',
+      'runtime-no-legacy-schedule-store',
+      'workflow-runtime-no-runtime-or-adapter-imports',
+    ]);
+    const schedulerBoundary = report.checkerInventory.runtimeArchitecture?.callSites.find(
+      (item) => item.ruleId === 'kernel-scheduler-no-provider-adapters',
+    );
+    expect(schedulerBoundary?.target).toBe('packages/kernel/scheduler/');
+    expect(schedulerBoundary?.targetPathPattern).toContain('adapters');
+    expect(schedulerBoundary?.detail).toBe('Kernel Scheduler must not import provider adapters');
+    expect(
+      report.checkerInventory.runtimeArchitecture?.callSites.some(
+        (item) => item.helper === 'requireImportBoundary' && item.ruleId === 'kernel-scheduler-no-provider-adapters',
+      ),
+    ).toBe(true);
     expect(report.dependencyGraph.layerEdges.length).toBeGreaterThan(0);
     expect(report.dependencyGraph.kernelCrossDomainApiEdges.total).toBeGreaterThan(0);
     expect(report.checkerInventory.mutationAuthority?.declaredOwnerCount).toBeGreaterThan(0);

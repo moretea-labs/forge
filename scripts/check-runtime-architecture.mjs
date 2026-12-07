@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { readFileSync, existsSync, lstatSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, extname, normalize, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
   durableMutationOwnerViolationsFromSources,
   uniqueExportedFunctionDeclarationViolationsFromSources,
 } from './lib/durable-mutation-ownership.mjs';
+import { analyzeSourceGraph, extractStaticImports } from './lib/typescript-source-graph.mjs';
+import { dependencyBoundaryViolationsFromSources } from './lib/dependency-boundary-guard.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const failures = [];
@@ -74,25 +76,38 @@ forbid(
   /adapters\/mcp/,
   'local Agent harness must not import the MCP adapter execution owner',
 );
-forbid(
-  'src/runtime/control-plane/facade/repository-tool-dispatch.ts',
-  /from\s+['"][^'"]*(?:adapters\/mcp|packages\/protocols\/mcp)\//,
+requireImportBoundary(
+  'repository-dispatch-no-mcp-transport',
+  'src/runtime/',
+  /(?:adapters\/mcp|packages\/protocols\/mcp)\//,
+  /^(?:adapters\/mcp|packages\/protocols\/mcp)\//,
   'protocol-neutral Repository dispatch must not import MCP adapter or SDK types',
+  sourceRecords(['src/runtime/control-plane/facade/repository-tool-dispatch.ts']),
 );
-forbid(
-  'src/runtime/execution/process-runtime/tool-dispatch.ts',
-  /from\s+['"][^'"]*(?:adapters\/mcp|packages\/protocols\/mcp)\//,
+requireImportBoundary(
+  'process-dispatch-no-mcp-transport',
+  'src/runtime/',
+  /(?:adapters\/mcp|packages\/protocols\/mcp)\//,
+  /^(?:adapters\/mcp|packages\/protocols\/mcp)\//,
   'protocol-neutral Process dispatch must not import MCP adapter or SDK types',
+  sourceRecords(['src/runtime/execution/process-runtime/tool-dispatch.ts']),
 );
+
 // The neutral tool authority sits below every transport; it must never depend
 // back on a transport adapter.
-for (const path of [
-  'src/runtime/control-plane/facade/repository-tool-dispatch.ts',
-  'src/runtime/execution/process-runtime/tool-dispatch.ts',
-  'src/runtime/control-plane/tool-policy.ts',
-]) {
-  forbid(path, /from\s+['"][^'"]*adapters\//, 'protocol-neutral tool authority must not depend on transport adapters');
-}
+requireImportBoundary(
+  'protocol-neutral-tool-authority-no-transport-adapters',
+  'src/runtime/',
+  /adapters\//,
+  /^adapters\//,
+  'protocol-neutral tool authority must not depend on transport adapters',
+  sourceRecords([
+    'src/runtime/control-plane/facade/repository-tool-dispatch.ts',
+    'src/runtime/execution/process-runtime/tool-dispatch.ts',
+    'src/runtime/control-plane/tool-policy.ts',
+  ]),
+);
+
 // Exactly one dispatcher owns execution; the MCP surfaces keep schema
 // definitions only.
 forbid(
@@ -146,6 +161,25 @@ function productionTypeScriptFiles() {
   ].sort();
 }
 
+function sourceRecords(paths) {
+  return paths.map((path) => ({ path, source: text(path) }));
+}
+
+function requireImportBoundary(
+  ruleId,
+  fromPathPrefix,
+  specifierPattern,
+  targetPathPattern,
+  description,
+  sources,
+  excludedFromPaths = [],
+) {
+  const violations = dependencyBoundaryViolationsFromSources(sources, [
+    { id: ruleId, fromPathPrefix, specifierPattern, targetPathPattern, description, excludedFromPaths },
+  ]);
+  failures.push(...violations);
+}
+
 // #483 terminal invariant: retired semantic Work APIs and identities cannot
 // return anywhere in production TypeScript. The one-time migration path is gone.
 for (const path of productionTypeScriptFiles()) {
@@ -189,46 +223,7 @@ function loadTypeScriptCompiler() {
 }
 
 function staticTypeScriptImportRecordsFromSources(sources) {
-  const ts = loadTypeScriptCompiler();
-  if (!ts) return [];
-  const records = [];
-  for (const { path, source } of [...sources].sort((a, b) => a.path.localeCompare(b.path))) {
-    const sourceFile = ts.createSourceFile(
-      path,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
-    function visit(node) {
-      let specifier;
-      if (
-        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-        node.moduleSpecifier &&
-        ts.isStringLiteralLike(node.moduleSpecifier)
-      ) {
-        specifier = node.moduleSpecifier.text;
-      } else if (
-        ts.isImportEqualsDeclaration(node) &&
-        ts.isExternalModuleReference(node.moduleReference) &&
-        node.moduleReference.expression &&
-        ts.isStringLiteralLike(node.moduleReference.expression)
-      ) {
-        specifier = node.moduleReference.expression.text;
-      } else if (
-        ts.isCallExpression(node) &&
-        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        node.arguments.length === 1 &&
-        ts.isStringLiteralLike(node.arguments[0])
-      ) {
-        specifier = node.arguments[0].text;
-      }
-      if (specifier) records.push({ from: path, specifier });
-      ts.forEachChild(node, visit);
-    }
-    visit(sourceFile);
-  }
-  return records;
+  return extractStaticImports(sources).imports;
 }
 
 function staticTypeScriptImportRecords(files) {
@@ -236,35 +231,7 @@ function staticTypeScriptImportRecords(files) {
 }
 
 function staticTypeScriptDependencyGraphFromSources(sources) {
-  const orderedFiles = sources.map(({ path }) => path).sort();
-  const known = new Set(orderedFiles);
-  const graph = new Map(orderedFiles.map((path) => [path, new Set()]));
-
-  function resolveTypeScriptImport(fromPath, specifier) {
-    if (!specifier.startsWith('.')) return undefined;
-    const base = normalize(`${dirname(fromPath)}/${specifier}`).replaceAll('\\', '/');
-    const extension = extname(base);
-    const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts'];
-    const runtimeExtensions = { '.js': ['.ts', '.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
-    const mapped = runtimeExtensions[extension];
-    const stem = mapped ? base.slice(0, -extension.length) : base;
-    const candidates = sourceExtensions.includes(extension)
-      ? [base]
-      : mapped
-        ? mapped.map((suffix) => `${stem}${suffix}`)
-        : [
-            base,
-            ...sourceExtensions.map((suffix) => `${base}${suffix}`),
-            ...sourceExtensions.map((suffix) => `${base}/index${suffix}`),
-          ];
-    return candidates.find((candidate) => known.has(candidate));
-  }
-
-  for (const { from, specifier } of staticTypeScriptImportRecordsFromSources(sources)) {
-    const target = resolveTypeScriptImport(from, specifier);
-    if (target) graph.get(from).add(target);
-  }
-  return graph;
+  return analyzeSourceGraph(sources).graph;
 }
 
 function staticTypeScriptDependencyGraph(files) {
@@ -908,13 +875,15 @@ requireText(
 );
 requireText('src/runtime/control-plane/persistence/operational-prior-store.ts', 'resolveCheckCompletionGraceWaitMs');
 requireText('src/runtime/execution/process-runtime/check-facade.ts', 'resolveCheckCompletionGraceWaitMs');
-for (const path of sourceFiles('src/runtime/control-plane')) {
-  forbid(
-    path,
-    /(?:from\s+['"]|import\s*\(\s*['"])(?:\.\.\/)+gateway\//,
-    'control-plane domain/application code must not depend on Gateway transport',
-  );
-}
+requireImportBoundary(
+  'control-plane-no-gateway-transport',
+  'src/runtime/control-plane/',
+  /(?:^|\/)gateway\//,
+  /(?:^|\/)gateway\//,
+  'control-plane domain/application code must not depend on Gateway transport',
+  sourceRecords(sourceFiles('src/runtime/control-plane')),
+);
+
 for (const path of [
   'adapters/mcp/tool-mapping/repository-tools.ts',
   'adapters/mcp/tool-mapping/legacy-tool-service.ts',
@@ -1473,37 +1442,44 @@ forbid(
   /scheduler\/infrastructure\//,
   'legacy Schedule shim must route through the Kernel Scheduler public API',
 );
+requireImportBoundary(
+  'kernel-scheduler-no-provider-adapters',
+  'packages/kernel/scheduler/',
+  /adapters\//,
+  /^adapters\//,
+  'Kernel Scheduler must not import provider adapters',
+  sourceRecords(sourceFiles('packages/kernel/scheduler')),
+);
 for (const path of sourceFiles('packages/kernel/scheduler')) {
-  forbid(
-    path,
-    /(?:from\s+['"]|import\s*\(\s*['"])[^'"]*adapters\//,
-    'Kernel Scheduler must not import provider adapters',
-  );
   forbid(
     path,
     /\b(?:runWorkChatgptContinuation|launchSuperController|getChatgptWorkConversationBinding)\b|\bbrowser_session_id\b|\bconversation_url\b|\blaunch_args\b/,
     'Kernel Scheduler must not own provider transport or provider binding payload fields',
   );
 }
+
 forbid(
   'src/runtime/workflow/schedules/engine.ts',
   /\brunWorkChatgptContinuation\b|\blaunchSuperController\b/,
   'Schedule execution must dispatch Controller continuation through Kernel Scheduler + ControllerHost, never launch providers directly',
 );
-for (const path of sourceFiles('src')) {
-  forbid(
-    path,
-    /(?:from\s+['"]|import\s*\(\s*['"])[^'"]*workflow\/schedules\/(?:store|types|settlement)['"]/,
-    'production source must consume packages/kernel/scheduler instead of retired Schedule store/types/settlement authority',
-  );
-}
-for (const path of sourceFiles('src')) {
-  forbid(
-    path,
-    /(?:from\s+['"]|import\s*\(\s*['"])[^'"]*controller-session-store['"]/,
-    'production source must consume packages/kernel/controller instead of retired ControllerSession facade authority',
-  );
-}
+requireImportBoundary(
+  'runtime-no-legacy-schedule-store',
+  'src/',
+  /workflow\/schedules\/(?:store|types|settlement)(?:\.[^/]+)?$/,
+  /^src\/runtime\/workflow\/schedules\/(?:store|types|settlement)\.(?:ts|tsx|mts|cts)$/,
+  'production source must consume packages/kernel/scheduler instead of retired Schedule store/types/settlement authority',
+  sourceRecords(sourceFiles('src')),
+);
+requireImportBoundary(
+  'runtime-no-controller-session-store',
+  'src/',
+  /(?:^|\/)controller-session-store(?:\.[^/]+)?$/,
+  /(?:^|\/)controller-session-store\.(?:ts|tsx|mts|cts)$/,
+  'production source must consume packages/kernel/controller instead of retired ControllerSession facade authority',
+  sourceRecords(sourceFiles('src')),
+);
+
 requireMissing('src/runtime/control-plane/facade/work-contract-store.ts');
 const B7_KERNEL_INTERNAL_COMPATIBILITY_SHIMS = new Set(['src/runtime/control-plane/facade/types.ts']);
 // The compatibility-shim ledger may only shrink. A shim with no remaining
@@ -1525,14 +1501,16 @@ for (const shim of B7_KERNEL_INTERNAL_COMPATIBILITY_SHIMS) {
     );
   }
 }
-for (const path of sourceFiles('src')) {
-  if (B7_KERNEL_INTERNAL_COMPATIBILITY_SHIMS.has(path)) continue;
-  forbid(
-    path,
-    /packages\/kernel\/[^'"/]+\/(?:domain|application|infrastructure)\//,
-    'active legacy Runtime code must consume Kernel public api/index surfaces; direct internals are compatibility-boundary-only',
-  );
-}
+requireImportBoundary(
+  'runtime-no-kernel-internal-imports',
+  'src/',
+  /packages\/kernel\/[^/]+\/(?:domain|application|infrastructure)\//,
+  /^packages\/kernel\/[^/]+\/(?:domain|application|infrastructure)\//,
+  'active legacy Runtime code must consume Kernel public api/index surfaces; direct internals are compatibility-boundary-only',
+  sourceRecords(sourceFiles('src')),
+  [...B7_KERNEL_INTERNAL_COMPATIBILITY_SHIMS],
+);
+
 requireText('src/runtime/control-plane/facade/types.ts', 'packages/kernel/engineering/domain/types');
 forbid(
   'src/runtime/control-plane/facade/types.ts',
@@ -3592,12 +3570,16 @@ for (const path of sourceFiles('packages/workflow-runtime')) {
     /xiaohongshu|douyin|instagram|reddit|facebook/i,
     'generic Workflow Runtime contracts must not own site/business choreography',
   );
-  forbid(
-    path,
-    /from\s+['"][^'"]*(?:src\/runtime|adapters)\//,
-    'Workflow Runtime package contracts must remain independent from Runtime/adapters implementation authority',
-  );
 }
+requireImportBoundary(
+  'workflow-runtime-no-runtime-or-adapter-imports',
+  'packages/workflow-runtime/',
+  /(?:src\/runtime|adapters)\//,
+  /^(?:src\/runtime|adapters)\//,
+  'Workflow Runtime package contracts must remain independent from Runtime/adapters implementation authority',
+  sourceRecords(sourceFiles('packages/workflow-runtime')),
+);
+
 requireText('src/runtime/plugins/first-party-core.ts', "from './computer-registration'");
 requireText(
   'src/runtime/plugins/computer-registration.ts',

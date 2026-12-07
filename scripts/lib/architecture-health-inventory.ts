@@ -15,6 +15,7 @@ const CHECK_HELPER_CLASSIFICATION: Record<string, string> = {
   requireAcyclicProductionTypeScript: 'structural-invariant',
   requireExactShrinkingDebt: 'structural-invariant',
   requireExactShrinkingInventory: 'structural-invariant',
+  requireImportBoundary: 'dependency-graph-invariant',
   requireText: 'source-shape-assertion',
   requireTextIgnoringWhitespace: 'source-shape-assertion',
   requireMatch: 'source-pattern-assertion',
@@ -226,6 +227,76 @@ export function inventoryTestGovernance(root: string) {
   };
 }
 
+function stringArgument(node: import('typescript').Expression | undefined): string | undefined {
+  return node && ts.isStringLiteralLike(node) ? node.text : undefined;
+}
+
+function enclosingIterationContext(node: import('typescript').Node, sourceFile: import('typescript').SourceFile) {
+  let current = node.parent;
+  while (current) {
+    if (ts.isForOfStatement(current)) {
+      return 'for-of: ' + current.initializer.getText(sourceFile) + ' of ' + current.expression.getText(sourceFile);
+    }
+    if (ts.isForInStatement(current)) {
+      return 'for-in: ' + current.initializer.getText(sourceFile) + ' in ' + current.expression.getText(sourceFile);
+    }
+    if (ts.isForStatement(current)) {
+      return (
+        'for: ' +
+        (current.initializer?.getText(sourceFile) ?? '') +
+        '; ' +
+        (current.condition?.getText(sourceFile) ?? '') +
+        '; ' +
+        (current.incrementor?.getText(sourceFile) ?? '')
+      );
+    }
+    current = current.parent;
+  }
+  return undefined;
+}
+
+function runtimeArchitectureCallSite(node: import('typescript').Node, sourceFile: import('typescript').SourceFile) {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return undefined;
+
+  const helper = node.expression.text;
+  const classification = CHECK_HELPER_CLASSIFICATION[helper];
+  if (!classification) return undefined;
+
+  const importBoundary = helper === 'requireImportBoundary';
+  const ruleId = importBoundary ? stringArgument(node.arguments[0]) : undefined;
+  const targetNode = node.arguments[importBoundary ? 1 : 0];
+  const target = stringArgument(targetNode);
+  const targetExpression = targetNode && target === undefined ? targetNode.getText(sourceFile) : undefined;
+  const iterationContext = targetExpression ? enclosingIterationContext(node, sourceFile) : undefined;
+  const patternNode = node.arguments[importBoundary ? 2 : 1];
+  const pattern = patternNode && ts.isRegularExpressionLiteral(patternNode) ? patternNode.text : undefined;
+  const targetPathPatternNode = importBoundary ? node.arguments[3] : undefined;
+  const targetPathPattern =
+    targetPathPatternNode && ts.isRegularExpressionLiteral(targetPathPatternNode)
+      ? targetPathPatternNode.text
+      : undefined;
+  const detail = stringArgument(node.arguments[importBoundary ? 4 : node.arguments.length - 1]);
+
+  return {
+    callSite: {
+      helper,
+      classification,
+      line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1,
+      ...(target === undefined ? {} : { target }),
+      ...(pattern === undefined ? {} : { pattern }),
+      ...(detail === undefined ? {} : { detail }),
+      ...(ruleId === undefined ? {} : { ruleId }),
+      ...(targetPathPattern === undefined ? {} : { targetPathPattern }),
+      ...(targetExpression === undefined ? {} : { targetExpression }),
+      ...(iterationContext === undefined ? {} : { iterationContext }),
+    },
+    hasTarget: node.arguments.length > 0,
+    isLiteralTarget: target !== undefined,
+    isLoopBoundTarget:
+      iterationContext?.startsWith('for-of:') === true || iterationContext?.startsWith('for-in:') === true,
+  };
+}
+
 export function inventoryRuntimeArchitectureChecker(
   source: string,
   path = 'scripts/check-runtime-architecture.mjs',
@@ -238,6 +309,8 @@ export function inventoryRuntimeArchitectureChecker(
   callsByTarget: Record<string, number>;
   literalTargetCallCount: number;
   dynamicTargetCallCount: number;
+  loopBoundTargetCallCount: number;
+  otherDynamicTargetCallCount: number;
   callSites: Array<{
     helper: string;
     classification: string;
@@ -245,6 +318,10 @@ export function inventoryRuntimeArchitectureChecker(
     target?: string;
     pattern?: string;
     detail?: string;
+    ruleId?: string;
+    targetPathPattern?: string;
+    targetExpression?: string;
+    iterationContext?: string;
   }>;
   examples: Array<{
     helper: string;
@@ -253,6 +330,10 @@ export function inventoryRuntimeArchitectureChecker(
     target?: string;
     pattern?: string;
     detail?: string;
+    ruleId?: string;
+    targetPathPattern?: string;
+    targetExpression?: string;
+    iterationContext?: string;
   }>;
 } {
   const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -266,45 +347,35 @@ export function inventoryRuntimeArchitectureChecker(
     target?: string;
     pattern?: string;
     detail?: string;
+    ruleId?: string;
+    targetPathPattern?: string;
+    targetExpression?: string;
+    iterationContext?: string;
   }> = [];
   let helperCallCount = 0;
   let literalTargetCallCount = 0;
   let dynamicTargetCallCount = 0;
-
-  function stringArgument(node: import('typescript').Expression | undefined): string | undefined {
-    return node && ts.isStringLiteralLike(node) ? node.text : undefined;
-  }
+  let loopBoundTargetCallCount = 0;
+  let otherDynamicTargetCallCount = 0;
 
   function visit(node: import('typescript').Node): void {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const helper = node.expression.text;
-      const classification = CHECK_HELPER_CLASSIFICATION[helper];
-      if (classification) {
-        helperCallCount += 1;
-        callsByHelper[helper] = (callsByHelper[helper] ?? 0) + 1;
-        callsByClassification[classification] = (callsByClassification[classification] ?? 0) + 1;
+    const parsed = runtimeArchitectureCallSite(node, sourceFile);
+    if (parsed) {
+      const { callSite, hasTarget, isLiteralTarget, isLoopBoundTarget } = parsed;
+      helperCallCount += 1;
+      callsByHelper[callSite.helper] = (callsByHelper[callSite.helper] ?? 0) + 1;
+      callsByClassification[callSite.classification] = (callsByClassification[callSite.classification] ?? 0) + 1;
 
-        const target = stringArgument(node.arguments[0]);
-        if (node.arguments.length > 0) {
-          if (target === undefined) dynamicTargetCallCount += 1;
-          else {
-            literalTargetCallCount += 1;
-            callsByTarget[target] = (callsByTarget[target] ?? 0) + 1;
-          }
-        }
-
-        const patternNode = node.arguments[1];
-        const pattern = patternNode && ts.isRegularExpressionLiteral(patternNode) ? patternNode.text : undefined;
-        const detail = stringArgument(node.arguments[node.arguments.length - 1]);
-        callSites.push({
-          helper,
-          classification,
-          line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1,
-          ...(target === undefined ? {} : { target }),
-          ...(pattern === undefined ? {} : { pattern }),
-          ...(detail === undefined ? {} : { detail }),
-        });
+      if (hasTarget && isLiteralTarget && callSite.target !== undefined) {
+        literalTargetCallCount += 1;
+        callsByTarget[callSite.target] = (callsByTarget[callSite.target] ?? 0) + 1;
+      } else if (hasTarget) {
+        dynamicTargetCallCount += 1;
+        if (isLoopBoundTarget) loopBoundTargetCallCount += 1;
+        else otherDynamicTargetCallCount += 1;
       }
+
+      callSites.push(callSite);
     }
     ts.forEachChild(node, visit);
   }
@@ -326,6 +397,8 @@ export function inventoryRuntimeArchitectureChecker(
     ),
     literalTargetCallCount,
     dynamicTargetCallCount,
+    loopBoundTargetCallCount,
+    otherDynamicTargetCallCount,
     callSites,
     examples: callSites.slice(0, 40),
   };

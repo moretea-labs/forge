@@ -223,3 +223,19 @@ describe('Semantic Authority Guardrail', () => {
     expect(result.stderr).toContain(violation);
   });
 });
+
+describe('Shared AST import graph contract', () => {
+  test('rejects Kernel domain require() edges to legacy Runtime through the shared import graph', () => {
+    const result = ownerGraphFixture([
+      {
+        path: 'packages/kernel/sample/domain/rogue.ts',
+        source: "const legacy = require('../../../../src/runtime/sample/a');",
+      },
+      { path: 'src/runtime/sample/a.ts', source: 'export const value = 1;' },
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Kernel domain/application must depend only on Kernel/protocol ports');
+    expect(result.stderr).toContain('rogue.ts -> src/runtime/sample/a.ts');
+  });
+});
