@@ -1,0 +1,188 @@
+import { createHash } from 'node:crypto';
+import type { EventEnvelopeV1, EventSourceAdapter } from '../../../packages/kernel/events';
+import {
+  readControlPlaneRecord,
+  withControlPlaneTransaction,
+  readControlPlaneRecordWithinTransaction,
+  writeControlPlaneRecordWithinTransaction,
+  type ControlPlaneRecord,
+} from '../control-plane/persistence/sqlite-store';
+import {
+  recordEventIngress,
+  type EventIngressReceiptV1,
+} from '../events/event-ingress-receipt';
+
+export const PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION = 1 as const;
+export const PLUGIN_EVENT_CHECKPOINT_NAMESPACE = 'plugin_event_checkpoint' as const;
+const SCOPE = 'global';
+
+export interface PluginEventCheckpointV1 {
+  schemaVersion: typeof PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION;
+  checkpointKey: string;
+  source: string;
+  scopeKey: string;
+  cursor?: string;
+  lastEventId?: string;
+  lastObservedAt: string;
+  unchangedPollCount: number;
+}
+
+export interface IngestPluginEventObservationInput<TObservation> {
+  controllerHome: string;
+  adapter: EventSourceAdapter<TObservation>;
+  observation: TObservation;
+  receivedAt: string;
+  scopeKey: string;
+  cursor?: string;
+  requiredScopes?: readonly string[];
+  allowedScopes?: readonly string[];
+  filterEventTypes?: readonly string[];
+}
+
+export interface IngestPluginEventObservationResult {
+  ingested: Array<ControlPlaneRecord<EventIngressReceiptV1>>;
+  duplicates: Array<ControlPlaneRecord<EventIngressReceiptV1>>;
+  filteredCount: number;
+  skippedUnchanged: boolean;
+  requiresModelWakeup: boolean;
+  checkpoint: ControlPlaneRecord<PluginEventCheckpointV1>;
+}
+
+function checkpointStorageKey(source: string, scopeKey: string): string {
+  return 'plugin_evt_ckpt_' + createHash('sha256').update(`${source}|${scopeKey}`).digest('hex');
+}
+
+export function readPluginEventCheckpoint(
+  controllerHome: string,
+  source: string,
+  scopeKey: string,
+): ControlPlaneRecord<PluginEventCheckpointV1> | undefined {
+  const key = checkpointStorageKey(source, scopeKey);
+  const record = readControlPlaneRecord<PluginEventCheckpointV1>(
+    controllerHome,
+    PLUGIN_EVENT_CHECKPOINT_NAMESPACE,
+    SCOPE,
+    key,
+  );
+  return record ?? undefined;
+}
+
+export function writePluginEventCheckpoint(input: {
+  controllerHome: string;
+  source: string;
+  scopeKey: string;
+  observedAt: string;
+  cursor?: string;
+  lastEventId?: string;
+  unchanged: boolean;
+}): ControlPlaneRecord<PluginEventCheckpointV1> {
+  const key = checkpointStorageKey(input.source, input.scopeKey);
+  return withControlPlaneTransaction(input.controllerHome, (database) => {
+    const existing = readControlPlaneRecordWithinTransaction<PluginEventCheckpointV1>(
+      database,
+      PLUGIN_EVENT_CHECKPOINT_NAMESPACE,
+      SCOPE,
+      key,
+    );
+    const prev = existing?.value;
+    const nextValue: PluginEventCheckpointV1 = {
+      schemaVersion: PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION,
+      checkpointKey: key,
+      source: input.source,
+      scopeKey: input.scopeKey,
+      ...(input.cursor !== undefined ? { cursor: input.cursor } : prev?.cursor !== undefined ? { cursor: prev.cursor } : {}),
+      ...(input.lastEventId !== undefined
+        ? { lastEventId: input.lastEventId }
+        : prev?.lastEventId !== undefined
+          ? { lastEventId: prev.lastEventId }
+          : {}),
+      lastObservedAt: input.observedAt,
+      unchangedPollCount: input.unchanged ? (prev?.unchangedPollCount ?? 0) + 1 : 0,
+    };
+    return writeControlPlaneRecordWithinTransaction(database, {
+      namespace: PLUGIN_EVENT_CHECKPOINT_NAMESPACE,
+      scope: SCOPE,
+      key,
+      schemaVersion: PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION,
+      value: nextValue,
+      action: input.unchanged ? 'plugin_event_poll_unchanged' : 'plugin_event_checkpoint_advanced',
+      expectedRevision: existing?.revision ?? null,
+    });
+  });
+}
+
+function enforceRequiredScopes(
+  requiredScopes: readonly string[] = [],
+  allowedScopes?: readonly string[],
+): void {
+  if (requiredScopes.length === 0) return;
+  if (!allowedScopes) {
+    throw new Error(`PLUGIN_EVENT_SCOPE_DENIED: missing scopes [${requiredScopes.join(', ')}]`);
+  }
+  const granted = new Set(allowedScopes);
+  const missing = requiredScopes.filter((scope) => !granted.has(scope));
+  if (missing.length > 0) {
+    throw new Error(`PLUGIN_EVENT_SCOPE_DENIED: missing scopes [${missing.join(', ')}]`);
+  }
+}
+
+/**
+ * Canonical plugin event ingress pipeline (#744 P0-04, #718):
+ * 1. Enforce declared scope permissions before normalizing/persisting.
+ * 2. Normalize observation via EventSourceAdapter into EventEnvelopeV1.
+ * 3. Apply deterministic event-type filter.
+ * 4. Persist durable ingress receipts with idempotency/dedupe.
+ * 5. Advance checkpoint; unchanged polls never wake a model.
+ */
+export function ingestPluginEventObservation<TObservation>(
+  input: IngestPluginEventObservationInput<TObservation>,
+): IngestPluginEventObservationResult {
+  enforceRequiredScopes(input.requiredScopes, input.allowedScopes);
+
+  const normalized: readonly EventEnvelopeV1[] = input.adapter.normalize(input.observation, {
+    receivedAt: input.receivedAt,
+  });
+
+  const filterSet = input.filterEventTypes ? new Set(input.filterEventTypes) : undefined;
+  const accepted: EventEnvelopeV1[] = [];
+  let filteredCount = 0;
+  for (const envelope of normalized) {
+    if (filterSet && !filterSet.has(envelope.eventType)) {
+      filteredCount += 1;
+      continue;
+    }
+    accepted.push(envelope);
+  }
+
+  const ingested: Array<ControlPlaneRecord<EventIngressReceiptV1>> = [];
+  const duplicates: Array<ControlPlaneRecord<EventIngressReceiptV1>> = [];
+  for (const envelope of accepted) {
+    const receipt = recordEventIngress(input.controllerHome, envelope);
+    if (receipt.kind === 'received') {
+      ingested.push(receipt.record);
+    } else {
+      duplicates.push(receipt.record);
+    }
+  }
+
+  const unchanged = ingested.length === 0;
+  const lastEventId = accepted[accepted.length - 1]?.eventId;
+  const checkpoint = writePluginEventCheckpoint({
+    controllerHome: input.controllerHome,
+    source: input.adapter.descriptor.source,
+    scopeKey: input.scopeKey,
+    observedAt: input.receivedAt,
+    cursor: input.cursor,
+    lastEventId,
+    unchanged,
+  });
+
+  return {
+    ingested,
+    duplicates,
+    filteredCount,
+    skippedUnchanged: unchanged,
+    requiresModelWakeup: ingested.length > 0,
+    checkpoint,
+  };
+}

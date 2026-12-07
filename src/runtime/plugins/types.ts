@@ -119,6 +119,17 @@ export interface AssistantPluginHealth {
   details?: Record<string, unknown>;
 }
 
+export type AssistantPluginEventDeliveryMode = 'push' | 'webhook' | 'deterministic_poll' | 'internal_transition';
+
+export interface AssistantPluginEventSourceDescriptor {
+  source: string;
+  provider: string;
+  eventTypes: string[];
+  deliveryMode: AssistantPluginEventDeliveryMode;
+  requiredScopes: string[];
+  supportsCheckpoint: boolean;
+}
+
 export interface AssistantPluginManifest {
   schemaVersion: 1;
   manifestVersion: 1;
@@ -160,6 +171,7 @@ export interface AssistantPluginManifest {
   permissions: AssistantPluginPermissionScope[];
   capabilities: AssistantPluginCapability[];
   actions: AssistantPluginActionDescriptor[];
+  eventSources?: AssistantPluginEventSourceDescriptor[];
   updatedAt: string;
 }
 

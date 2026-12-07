@@ -11,6 +11,18 @@ import {
   readEventIngressReceipt,
   recordEventIngress,
 } from '../../src/runtime/events/event-ingress-receipt';
+import {
+  ingestPluginEventObservation,
+  readPluginEventCheckpoint,
+} from '../../src/runtime/plugins/plugin-event-contract';
+import {
+  bridgePluginReadinessEventsToIngress,
+  pluginReadinessEventAdapter,
+} from '../../src/runtime/events/adapters/plugin-readiness-watch';
+import {
+  recordPluginProbeObservation,
+  resetPluginReadinessStateForTests,
+} from '../../src/runtime/plugins/readiness';
 
 const roots: string[] = [];
 
@@ -140,5 +152,110 @@ describe('Event ingress receipt', () => {
     expect(() => acknowledgeEventIngress(controllerHome, first.record.key, quarantined.revision)).toThrow(
       'EVENT_INGRESS_RECEIPT_TERMINAL',
     );
+  });
+
+  test('ingests plugin readiness transitions with scope, filter, dedupe, and checkpointing (#744)', () => {
+    resetPluginReadinessStateForTests();
+    const controllerHome = home();
+
+    expect(() =>
+      ingestPluginEventObservation({
+        controllerHome,
+        adapter: pluginReadinessEventAdapter,
+        observation: {
+          pluginId: 'gmail',
+          previousProvider: 'ready',
+          nextProvider: 'degraded',
+          previousResource: 'online',
+          nextResource: 'n/a',
+          transition: 'degraded',
+          observedAt: '2026-12-07T07:00:00.000Z',
+          reason: 'Token refresh failed',
+        },
+        receivedAt: '2026-12-07T07:00:01.000Z',
+        scopeKey: 's1',
+        requiredScopes: ['plugin.events.read'],
+        allowedScopes: [],
+      }),
+    ).toThrow('PLUGIN_EVENT_SCOPE_DENIED');
+
+    const filtered = ingestPluginEventObservation({
+      controllerHome,
+      adapter: pluginReadinessEventAdapter,
+      observation: {
+        pluginId: 'gmail',
+        previousProvider: 'ready',
+        nextProvider: 'degraded',
+        previousResource: 'online',
+        nextResource: 'n/a',
+        transition: 'degraded',
+        observedAt: '2026-12-07T07:00:00.000Z',
+        reason: 'Token refresh failed',
+      },
+      receivedAt: '2026-12-07T07:00:01.000Z',
+      scopeKey: 's1',
+      cursor: 'c1',
+      filterEventTypes: ['plugin.readiness.recovered'],
+    });
+    expect(filtered.filteredCount).toBe(1);
+    expect(filtered.skippedUnchanged).toBe(true);
+    expect(filtered.requiresModelWakeup).toBe(false);
+    expect(filtered.checkpoint.value.unchangedPollCount).toBe(1);
+
+    const received: string[] = [];
+    const unbridge = bridgePluginReadinessEventsToIngress(controllerHome, {
+      onIngested: (res) => {
+        for (const item of res.ingested) received.push(item.value.eventType);
+      },
+    });
+    try {
+      const base = {
+        schemaVersion: 1 as const,
+        manifestVersion: 1 as const,
+        revision: 1,
+        pluginId: 'agentmail',
+        provider: 'agentmail',
+        displayName: 'AgentMail',
+        pluginVersion: '1.0.0',
+        authority: { strategy: 'derived' as const, duplicateStateAllowed: false as const, sourceOfTruth: ['test'] },
+        enabled: true,
+        lifecycle: { state: 'enabled' as const },
+        health: {
+          state: 'error' as const,
+          checkedAt: '2026-12-07T07:00:00.000Z',
+          ready: false,
+          probed: true,
+          errors: ['Provider 503'],
+          warnings: [],
+        },
+        permissions: [],
+        capabilities: [],
+        actions: [],
+        updatedAt: '2026-12-07T07:00:00.000Z',
+      };
+      const t0 = 1_700_000_000_000;
+      recordPluginProbeObservation({ scopeKey: 's1', manifest: base, nowMs: t0 });
+      recordPluginProbeObservation({
+        scopeKey: 's1',
+        manifest: {
+          ...base,
+          health: {
+            state: 'ready',
+            checkedAt: new Date(t0 + 5_000).toISOString(),
+            ready: true,
+            probed: true,
+            errors: [],
+            warnings: [],
+          },
+        },
+        nowMs: t0 + 5_000,
+      });
+      expect(received).toEqual(['plugin.readiness.degraded', 'plugin.readiness.recovered']);
+      const ckpt = readPluginEventCheckpoint(controllerHome, 'plugin.readiness', 'controller:plugin_readiness');
+      expect(ckpt?.value.unchangedPollCount).toBe(0);
+    } finally {
+      unbridge();
+      resetPluginReadinessStateForTests();
+    }
   });
 });
