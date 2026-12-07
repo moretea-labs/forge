@@ -556,6 +556,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/client-mainline-projection-649.test.ts": {
+      "module": "runtime",
+      "resource": "pure"
+    },
     "tests/runtime/cognitive-memory.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
