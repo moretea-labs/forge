@@ -182,7 +182,10 @@ function scoreCandidateForWorkType(
   if (optimizeFor === 'quality') return quality * 0.85 + speed * 0.08 + cost * 0.07 + quotaBonus;
   if (optimizeFor === 'cost') return cost * 0.55 + quality * 0.3 + speed * 0.15 + quotaBonus;
   if (optimizeFor === 'speed') return speed * 0.55 + quality * 0.3 + cost * 0.15 + quotaBonus;
-  return quality * 0.6 + speed * 0.2 + cost * 0.2 + quotaBonus;
+  if (workType === 'simple' || workType === 'triage') {
+    return quality * 0.4 + speed * 0.3 + cost * 0.3 + quotaBonus;
+  }
+  return quality * 0.8 + speed * 0.1 + cost * 0.1 + quotaBonus;
 }
 
 export function routeModelCandidate(request: ModelRoutingRequest): ModelRoutingDecision {
