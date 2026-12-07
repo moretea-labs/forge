@@ -138,7 +138,7 @@ function gmailActions(): AssistantPluginActionDescriptor[] {
       cancellable: true,
       idempotent: true,
       scopes: ['gmail.readonly', 'gmail.compose', 'gmail.send', 'gmail.modify'],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: {
         type: 'object',
         properties: {
@@ -332,7 +332,7 @@ function gmailActions(): AssistantPluginActionDescriptor[] {
       cancellable: false,
       idempotent: true,
       scopes: ['gmail.modify'],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
@@ -367,7 +367,7 @@ function gmailActions(): AssistantPluginActionDescriptor[] {
       cancellable: false,
       idempotent: true,
       scopes: ['gmail.send'],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
