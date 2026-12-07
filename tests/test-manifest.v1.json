@@ -387,6 +387,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/autopilot-provider-compat.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/autopilot-provider-config.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
@@ -1250,6 +1254,10 @@
     },
     "tests/runtime/xiaohongshu-publish.test.ts": {
       "module": "browser",
+      "resource": "pure"
+    },
+    "tests/scripts/quick-goal-worker.test.ts": {
+      "module": "controller",
       "resource": "pure"
     },
     "tests/sprint-backlog.test.ts": {
