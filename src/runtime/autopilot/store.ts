@@ -10,8 +10,20 @@ import type { AutopilotPolicy, AutopilotRun, AutopilotRunStatus } from './types'
 
 const NAMESPACE = 'requirement_autopilot_run';
 
+function normalizeLegacyAutopilotRun(record: ControlPlaneRecord<AutopilotRun>): ControlPlaneRecord<AutopilotRun> {
+  const provider = String((record.value.policy as { provider?: unknown }).provider ?? '');
+  if (provider !== 'deepseek') return record;
+  return {
+    ...record,
+    value: {
+      ...record.value,
+      policy: { ...record.value.policy, provider: 'api' },
+    },
+  };
+}
+
 export function defaultAutopilotPolicy(input: Partial<AutopilotPolicy> = {}): AutopilotPolicy {
-  const provider = input.provider === 'joycode' ? 'joycode' : 'deepseek';
+  const provider = input.provider === 'joycode' ? 'joycode' : 'api';
   return {
     provider,
     endpoint: input.endpoint?.trim() || (provider === 'joycode' ? 'https://api-ai.jd.com' : 'https://api.deepseek.com'),
@@ -29,7 +41,8 @@ export function readAutopilotRun(
   repoId: string,
   requirementId: string,
 ): ControlPlaneRecord<AutopilotRun> | undefined {
-  return readControlPlaneRecord<AutopilotRun>(controllerHome, NAMESPACE, repoId, requirementId);
+  const record = readControlPlaneRecord<AutopilotRun>(controllerHome, NAMESPACE, repoId, requirementId);
+  return record ? normalizeLegacyAutopilotRun(record) : undefined;
 }
 
 export function listAutopilotRuns(
@@ -39,7 +52,7 @@ export function listAutopilotRuns(
 ): ControlPlaneRecord<AutopilotRun>[] {
   return listControlPlaneRecords<AutopilotRun>(controllerHome, {
     namespace: NAMESPACE, scope: repoId, limit: Math.max(1, Math.min(Math.trunc(limit), 1_000)),
-  });
+  }).map(normalizeLegacyAutopilotRun);
 }
 
 export function listAutopilotRunActivityEvents(
