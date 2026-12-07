@@ -866,6 +866,36 @@ export async function executeIosPluginAction(
           : previewDefaults?.cleanupPolicy,
         artifactRoot,
       });
+      // A structured failure (e.g. IOS_SIMULATOR_CAPACITY_REACHED) must surface as
+      // a real error so the Process/effect layer records status=failed instead of
+      // treating a silent return as success. Evidence blobs (stage.evidence) are
+      // intentionally excluded from details to stay well under the 8 KiB details cap
+      // in store.ts; each stage's summary and repairHint are retained for diagnosis.
+      if (!review.ready) {
+        const stageSummaries = Array.isArray(review.stages)
+          ? (review.stages as Array<{ stage: string; status: string; summary?: string; repairHint?: string }>).map(
+              ({ stage, status, summary, repairHint }) => ({
+                stage,
+                status,
+                ...(summary ? { summary } : {}),
+                ...(repairHint ? { repairHint } : {}),
+              }),
+            )
+          : [];
+        const blockedCode = review.blockedStage ?? 'unknown';
+        throw new AssistantPluginError(
+          'IOS_SMOKE_REVIEW_FAILED',
+          `smoke_review failed at stage ${blockedCode}: ${review.overallStatus}`,
+          {
+            retryable: false,
+            details: {
+              overallStatus: review.overallStatus,
+              blockedStage: review.blockedStage ?? null,
+              stages: stageSummaries,
+            },
+          },
+        );
+      }
       const screenshotPath =
         review.screenshot && typeof review.screenshot === 'object' && 'absolutePath' in review.screenshot
           ? String((review.screenshot as { absolutePath?: string }).absolutePath ?? '')

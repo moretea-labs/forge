@@ -130,22 +130,29 @@ describe('iOS development simulator reliability', () => {
     expect(previewCapability?.actions).not.toContain('xcode_test');
     expect(testingCapability?.actions).toContain('xcode_test');
 
-    const review = await executeIosPluginAction({
-      controllerHome,
-      repoId: repo.record.repoId,
-      repoRoot: repo.root,
-      pluginId: 'ios',
-      actionId: 'smoke_review',
-      requestId: 'ios-preview-config-test',
-      args: { skip_build: true, app_path: repo.appPath, launch_wait_ms: 0 },
-      origin: { surface: 'cli' },
-    });
+    // A stage failure (screenshot unavailable) must now throw AssistantPluginError
+    // rather than silently returning a ready=false object (fix for #734).
+    let caughtError: { code?: string; details?: Record<string, unknown> } | undefined;
+    try {
+      await executeIosPluginAction({
+        controllerHome,
+        repoId: repo.record.repoId,
+        repoRoot: repo.root,
+        pluginId: 'ios',
+        actionId: 'smoke_review',
+        requestId: 'ios-preview-config-test',
+        args: { skip_build: true, app_path: repo.appPath, launch_wait_ms: 0 },
+        origin: { surface: 'cli' },
+      });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error) {
+        caughtError = error as { code?: string; details?: Record<string, unknown> };
+      }
+    }
 
-    expect(review.udid).toBe('D');
-    expect(review.overallStatus).toBe('failed');
-    expect(
-      (review.stages as Array<{ stage: string; status: string }>).find((stage) => stage.stage === 'screenshot')?.status,
-    ).toBe('failed');
+    expect(caughtError?.code).toBe('IOS_SMOKE_REVIEW_FAILED');
+    expect(caughtError?.details?.blockedStage).toBe('screenshot');
+    expect(caughtError?.details?.overallStatus).toBe('failed');
     expect(commands.some((argv) => argv[0] === 'xcodebuild' && argv[1] === 'test')).toBe(false);
   });
 
@@ -240,6 +247,56 @@ describe('iOS development simulator reliability', () => {
       }
     }
   }, 15_000);
+
+  test('wall timeout kills a child compiler that escaped its process group via setpgid (Refs #736)', async () => {
+    // Regression for #736: a swift-frontend descendant that calls setpgid(0,0) creates
+    // a new process group and is unreachable by kill(-pgid). The bounded child supervisor
+    // must snapshot PPID-lineage descendants BEFORE sending SIGTERM so it can signal them
+    // directly even after the parent exits and they re-parent to PID 1.
+    if (process.platform !== 'darwin') return; // setpgid escape is a macOS-specific scenario
+    const repo = repository();
+    const pidPath = join(repo.root, 'escaped.pid');
+    const executable = join(repo.root, 'xcodebuild');
+    setIosDevelopmentHooksForTest({ platform: () => 'darwin', xcodebuildExecutable: executable });
+    // xcodebuild spawns a child that immediately calls setpgid(0,0) to escape the group.
+    // The child ignores SIGTERM to simulate a stubborn swift-frontend.
+    writeFileSync(
+      executable,
+      `#!${process.execPath}
+      const fs = require('fs');
+      if (process.argv.includes('-list')) {
+        console.log(JSON.stringify({project:{schemes:['App']}})); process.exit(0);
+      }
+      const child = require('child_process').spawn(process.execPath, ['-e',
+        "process.setpgid(0, 0); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+        {stdio:'ignore', detached: true});
+      child.unref();
+      fs.writeFileSync(${JSON.stringify(pidPath)}, String(child.pid));
+      process.on('SIGTERM', () => {});
+      setInterval(() => {}, 1000);
+    `,
+    );
+    chmodSync(executable, 0o700);
+    const sentinel = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    try {
+      const built = await iosAppBuild(repo.record, { scheme: 'App', timeoutMs: 1_500 });
+      expect(built.ready).toBe(false);
+      // Give the escaped compiler a moment to receive and process SIGKILL.
+      await new Promise((r) => setTimeout(r, 300));
+      const escapedPid = existsSync(pidPath) ? Number(readFileSync(pidPath, 'utf8')) : 0;
+      expect(escapedPid).toBeGreaterThan(0);
+      expect(isProcessAlive(escapedPid)).toBe(false);
+      // The unrelated sentinel must never be touched.
+      expect(isProcessAlive(sentinel.pid)).toBe(true);
+    } finally {
+      sentinel.kill('SIGKILL');
+      if (existsSync(pidPath)) {
+        try {
+          process.kill(Number(readFileSync(pidPath, 'utf8')), 'SIGKILL');
+        } catch { /* already gone */ }
+      }
+    }
+  }, 20_000);
 
   test('does not treat generic simctl Unable failures as target-state success', () => {
     setIosDevelopmentHooksForTest({
@@ -1307,5 +1364,67 @@ describe('iOS development simulator reliability', () => {
     expect('ok' in failed ? failed.ok : false).toBe(false);
     expect('appPath' in failed ? failed.appPath : undefined).toBeUndefined();
     expect('error' in failed ? failed.error?.code : undefined).toBe('IOS_BUILD_FAILED');
+  });
+
+  test('executeIosPluginAction raises AssistantPluginError when smoke_review stage fails', async () => {
+    // Regression for #734: a ready=false iosSmokeReview result (e.g. simulator at
+    // capacity) must surface as a thrown AssistantPluginError, not a silent success.
+    const repo = repository();
+    const controllerHome = join(repo.root, 'controller-home');
+    mkdirSync(controllerHome, { recursive: true });
+    setIosDevelopmentHooksForTest({
+      platform: () => 'darwin',
+      runCommand: (command, args) => {
+        if (command === 'xcodebuild' && args.includes('-list')) {
+          return result(command, args, { stdout: JSON.stringify({ project: { schemes: ['App'] } }) });
+        }
+        // Two iOS Simulators already booted — third is blocked by capacity.
+        if (command === 'xcrun' && args[1] === 'list') {
+          return result(command, args, {
+            stdout: JSON.stringify({
+              devices: {
+                'com.apple.CoreSimulator.SimRuntime.iOS-27-0': [
+                  { name: 'First', udid: 'D1', state: 'Booted', isAvailable: true },
+                  { name: 'Second', udid: 'D2', state: 'Booted', isAvailable: true },
+                  { name: 'Third', udid: 'D3', state: 'Shutdown', isAvailable: true },
+                ],
+              },
+            }),
+          });
+        }
+        return result(command, args);
+      },
+    });
+
+    let threw = false;
+    let caughtCode: string | undefined;
+    let caughtDetails: Record<string, unknown> | undefined;
+    try {
+      await executeIosPluginAction({
+        controllerHome,
+        repoId: repo.record.repoId,
+        repoRoot: repo.root,
+        pluginId: 'ios',
+        actionId: 'smoke_review',
+        requestId: 'ios-smoke-review-stage-fail-734',
+        args: { skip_build: true, app_path: repo.appPath, udid: 'D3', launch_wait_ms: 0 },
+        origin: { surface: 'cli' },
+      });
+    } catch (error) {
+      threw = true;
+      if (error && typeof error === 'object' && 'code' in error) {
+        caughtCode = String((error as { code: unknown }).code);
+        const e = error as { details?: Record<string, unknown> };
+        caughtDetails = e.details;
+      }
+    }
+    expect(threw).toBe(true);
+    expect(caughtCode).toBe('IOS_SMOKE_REVIEW_FAILED');
+    expect(caughtDetails?.blockedStage).toBe('simulator_preparation');
+    expect(caughtDetails?.overallStatus).toBe('failed');
+    // Stages summary must be present and contain the blocked stage entry.
+    const stages = caughtDetails?.stages as Array<{ stage: string; status: string }> | undefined;
+    expect(Array.isArray(stages)).toBe(true);
+    expect(stages?.some((s) => s.stage === 'simulator_preparation' && s.status === 'failed')).toBe(true);
   });
 });

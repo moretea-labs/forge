@@ -145,6 +145,71 @@ export function listProcessTreeMembers(pid: number | undefined): number[] {
   return isProcessAlive(pid) ? [pid] : [];
 }
 
+/**
+ * Walk the PPID parent-child lineage from `rootPid` to find all descendants,
+ * including those that escaped their original process group via setpgid().
+ *
+ * This takes a single `ps -axo pid=,ppid=,stat=` snapshot before signalling
+ * the root so PPID chains are still intact (the root has not yet exited).
+ * It is safe against misclassification because we only include a PID when its
+ * PPID is already in our known descendant set, starting from a PID we spawned.
+ * Zombies and PIDs ≤ 1 are excluded. We never include our own process.pid.
+ *
+ * Returns the set of live descendants that are NOT already reachable via the
+ * process group, so callers can signal them in addition to signalProcessTree.
+ * Returns an empty array on any ps error or on non-macOS POSIX platforms
+ * (Linux builds typically stay in the same process group and do not need this).
+ */
+export function listEscapedDescendantsPosix(
+  rootPid: number,
+  knownGroupMembers: ReadonlySet<number>,
+): number[] {
+  // This scan is macOS-specific. On Linux, swift-frontend runs in the same
+  // process group and is already covered by listProcessGroupMembersPosix.
+  if (process.platform !== 'darwin') return [];
+  if (!rootPid || rootPid <= 0) return [];
+  let allRows: string;
+  try {
+    allRows = execFileSync('ps', ['-axo', 'pid=,ppid=,stat='], {
+      encoding: 'utf8',
+      timeout: 3_000,
+      maxBuffer: 512 * 1024,
+    });
+  } catch {
+    return [];
+  }
+
+  // Parse every row into {pid, ppid, stat}
+  const rows: Array<{ pid: number; ppid: number; alive: boolean }> = [];
+  for (const line of allRows.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(line);
+    if (!match) continue;
+    const pid = Number.parseInt(match[1], 10);
+    const ppid = Number.parseInt(match[2], 10);
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+    if (!Number.isInteger(ppid) || ppid < 0) continue;
+    rows.push({ pid, ppid, alive: isProcessStatAlive(match[3]) });
+  }
+
+  // BFS from rootPid through the PPID tree.
+  const descendants = new Set<number>([rootPid]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const row of rows) {
+      if (!descendants.has(row.ppid) || descendants.has(row.pid)) continue;
+      descendants.add(row.pid);
+      changed = true;
+    }
+  }
+  descendants.delete(rootPid);
+
+  // Return only live descendants that are not already tracked via process group.
+  return Array.from(descendants).filter(
+    (pid) => !knownGroupMembers.has(pid) && rows.find((r) => r.pid === pid)?.alive === true,
+  );
+}
+
 /** Cheap POSIX process-group existence probe; avoids spawning pgrep/ps for exited children. */
 export function isProcessGroupAlive(processGroupId: number | undefined): boolean {
   if (!processGroupId || processGroupId <= 1 || process.platform === 'win32') return false;

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess, type StdioOptions } from 'child_process';
 import {
   isProcessAlive,
   isProcessAliveAsync,
+  listEscapedDescendantsPosix,
   listProcessTreeMembers,
   listProcessTreeMembersAsync,
   signalProcessTree,
@@ -29,6 +30,12 @@ export interface BoundedChildSupervisorOperations {
     pid: number | undefined,
     options: { gracePeriodMs: number; killAfterMs: number; pollIntervalMs: number },
   ): Promise<ProcessTreeTerminationResult>;
+  /**
+   * Optional: scan for descendants that escaped the process group via setpgid.
+   * Called BEFORE signalling the root so PPID chains are still intact.
+   * Defaults to `listEscapedDescendantsPosix` on POSIX systems.
+   */
+  listEscapedDescendants?(rootPid: number, knownGroupMembers: ReadonlySet<number>): number[];
 }
 
 const defaultOperations: BoundedChildSupervisorOperations = {
@@ -38,6 +45,7 @@ const defaultOperations: BoundedChildSupervisorOperations = {
   listProcessTreeMembersAsync,
   signalProcessTree,
   terminateProcessTree,
+  listEscapedDescendants: listEscapedDescendantsPosix,
 };
 
 export interface BoundedChildRunOptions {
@@ -237,12 +245,44 @@ export async function runBoundedChild(
       if (requestedSignal) return;
       requestedSignal = signal;
       timedOut = timeout;
+      // Snapshot PPID-lineage descendants BEFORE signalling the root so chains
+      // are still intact (the root has not yet received SIGTERM and may not have
+      // exited yet). We collect PIDs that escaped the process group via setpgid
+      // (e.g. swift-frontend calling setpgid(0,0)) so we can signal them too.
+      const knownGroupMembers = new Set(operations.listProcessTreeMembers(pid));
+      const escapedPids = pid
+        ? (operations.listEscapedDescendants?.(pid, knownGroupMembers) ?? [])
+        : [];
       operations.signalProcessTree(pid, signal);
+      // Signal any escaped descendants directly with the same signal.
+      for (const escapedPid of escapedPids) {
+        try {
+          process.kill(escapedPid, signal);
+        } catch {
+          // Already exited; ignore.
+        }
+      }
       const gracePeriodMs = options.termination?.gracePeriodMs ?? DEFAULT_TERMINATION.gracePeriodMs;
       const killAfterMs = options.termination?.killAfterMs ?? DEFAULT_TERMINATION.killAfterMs;
-      escalationTimer = setTimeout(() => operations.signalProcessTree(pid, 'SIGKILL'), gracePeriodMs);
+      escalationTimer = setTimeout(() => {
+        operations.signalProcessTree(pid, 'SIGKILL');
+        for (const escapedPid of escapedPids) {
+          try {
+            process.kill(escapedPid, 'SIGKILL');
+          } catch {
+            // Already exited; ignore.
+          }
+        }
+      }, gracePeriodMs);
       convergenceTimer = setTimeout(() => {
         operations.signalProcessTree(pid, 'SIGKILL');
+        for (const escapedPid of escapedPids) {
+          try {
+            process.kill(escapedPid, 'SIGKILL');
+          } catch {
+            // Already exited; ignore.
+          }
+        }
         child.unref();
         void finish(
           1,
