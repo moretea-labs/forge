@@ -1256,10 +1256,6 @@
       "module": "browser",
       "resource": "pure"
     },
-    "tests/scripts/quick-goal-worker.test.ts": {
-      "module": "controller",
-      "resource": "pure"
-    },
     "tests/sprint-backlog.test.ts": {
       "module": "workflow",
       "resource": "temp-isolated"
