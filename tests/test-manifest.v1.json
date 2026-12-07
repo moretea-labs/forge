@@ -924,6 +924,10 @@
       "module": "process-runtime",
       "resource": "pure"
     },
+    "tests/runtime/mobile-client-protocol-651.test.ts": {
+      "module": "runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/model-decision-artifact-store.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
