@@ -391,6 +391,10 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
+    "tests/runtime/autopilot-provider-compat.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/autopilot-runtime.test.ts": {
       "module": "controller",
       "resource": "process-tree"
@@ -1255,6 +1259,10 @@
     "tests/sprint-backlog.test.ts": {
       "module": "workflow",
       "resource": "temp-isolated"
+    },
+    "tests/scripts/quick-goal-worker.test.ts": {
+      "module": "workflow",
+      "resource": "pure"
     },
     "tests/unit/benchmark-computer-hotpath.test.ts": {
       "module": "controller",
