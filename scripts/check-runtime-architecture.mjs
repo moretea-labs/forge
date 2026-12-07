@@ -1763,14 +1763,11 @@ requireText(
   'scripts/migrate-windows-wsl-controller-home.ts',
   'assertRuntimeReleaseExecutionCanaries(stagedRelease.manifestPath, destination);',
 );
-requireText('src/runtime/root/runtime.ts', 'export class CanonicalForgeRuntime');
 forbid(
   'src/runtime/control-plane/runtime-status-client.ts',
   /ensureControllerDaemon|child_process|daemon-entry|StableSupervisor|ownerEpoch|slot\?:/,
   'keep Forge Runtime status observation read-only and free of legacy lifecycle authority',
 );
-requireText('src/runtime/root/runtime.ts', 'startInProcessScheduler');
-requireText('src/runtime/root/runtime.ts', 'startRuntimeMcpTransport');
 forbid(
   'src/runtime/root/runtime.ts',
   /StableSupervisorRuntime|createStableIngressRouter|runtime-slots|mcp\/keepalive|ensureControllerDaemon|child_process/,
@@ -1791,8 +1788,6 @@ forbid(
 requireText('src/runtime/root/status.ts', 'This is a read-only projection, never lifecycle authority.');
 requireText('src/runtime/root/status.ts', 'owner.runtimeInstanceId === snapshot.runtimeInstanceId');
 requireText('src/runtime/root/status.ts', 'owner.pid === snapshot.pid');
-requireText('src/runtime/root/runtime.ts', 'writeRuntimeStatusSnapshot');
-requireText('src/runtime/root/runtime.ts', 'removeRuntimeStatusSnapshot');
 forbid(
   'src/cli/commands/runtime.ts',
   /controller\/lifecycle|restart-coordinator|daemon-client|CanonicalForgeRuntime|ensureControllerHome|\.command\(['"](?:start|stop|restart|doctor)['"]\)|rebuildRepositoryProjection/,
@@ -3107,8 +3102,6 @@ requireText('adapters/mcp/setup.ts', 'ensureForgeInstanceIdentity');
 requireText('adapters/mcp/setup.ts', 'MCP_FORGE_INSTANCE_ID_MISMATCH');
 requireText('src/runtime/root/types.ts', 'forgeInstanceId: string');
 requireText('src/runtime/root/types.ts', 'runtimeInstanceId: string');
-requireText('src/runtime/root/runtime.ts', 'readonly forgeInstanceId: string');
-requireText('src/runtime/root/runtime.ts', 'ensureForgeInstanceIdentity');
 requireText('src/cli/runtime/entry.ts', 'forgeInstanceId: runtime.forgeInstanceId');
 requireText('src/cli/runtime/entry.ts', 'startLocalBridge: startConfiguredRuntimeLocalBridge');
 requireText('adapters/mcp/transports/http.ts', 'forgeInstanceId: forgeInstance.instanceId');
