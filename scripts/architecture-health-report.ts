@@ -58,6 +58,11 @@ if (process.argv.includes('--json')) {
       '  Module-level cycles (directory heuristic): ' + graph.moduleCycleCount,
       '  Layer-level cycles (source-root heuristic): ' + graph.layerCycleCount,
       '  Kernel cross-domain API edges: ' + JSON.stringify(graph.kernelCrossDomainApiEdges),
+      '  Propagation cost: ' +
+        graph.propagationCost.propagationCost +
+        ' (avg transitive dependents=' +
+        graph.propagationCost.averageTransitiveDependents +
+        ')',
       '  Layer review candidates: ' + JSON.stringify(graph.layerReviewCandidates.filter((item) => item.count > 0)),
       '',
       'Top module coupling candidates',
@@ -154,6 +159,27 @@ if (process.argv.includes('--json')) {
       '  Modules: ' + JSON.stringify(testGovernance?.moduleCounts ?? {}),
       '  Resources: ' + JSON.stringify(testGovernance?.resourceCounts ?? {}),
       '  Path module rules: ' + (testGovernance?.pathModuleRuleCount ?? 'unavailable'),
+      '',
+      'Change coupling (last ' + report.changeCoupling.maxCommits + ' commits, diagnostic)',
+      '  Analyzed commits: ' +
+        report.changeCoupling.analyzedCommitCount +
+        ' (ignored bulk commits=' +
+        report.changeCoupling.ignoredBulkCommitCount +
+        ')',
+      ...report.changeCoupling.pairs
+        .slice(0, 8)
+        .map(
+          (pair) =>
+            '  ' +
+            pair.fileA +
+            ' <-> ' +
+            pair.fileB +
+            ' (coChanges=' +
+            pair.coChangeCount +
+            ', jaccard=' +
+            pair.jaccard +
+            ')',
+        ),
       '',
       'Limitations',
       ...report.interpretation.unknowns.map((item) => '  - ' + item),

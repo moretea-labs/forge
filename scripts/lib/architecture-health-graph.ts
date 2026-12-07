@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
 export { analyzeSourceGraph, extractStaticImports } from './typescript-source-graph.mjs';
@@ -342,4 +343,151 @@ export function summarizeModuleCycles(graph: Map<string, Set<string>>): string[]
     }
   }
   return stronglyConnectedComponents(moduleGraph);
+}
+
+export function summarizePropagationCost(graph: Map<string, Set<string>>) {
+  const nodes = [...graph.keys()].sort();
+  const dependents = new Map<string, string[]>();
+  for (const node of nodes) dependents.set(node, []);
+  for (const [from, targets] of graph) {
+    for (const target of targets) {
+      dependents.get(target)?.push(from);
+    }
+  }
+
+  let totalReachWithSelf = 0;
+  let totalTransitiveDependents = 0;
+  const impactRows: Array<{ path: string; directFanIn: number; transitiveDependents: number }> = [];
+
+  for (const node of nodes) {
+    const visited = new Set<string>([node]);
+    const queue = [node];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const dependent of dependents.get(current) ?? []) {
+        if (visited.has(dependent)) continue;
+        visited.add(dependent);
+        queue.push(dependent);
+      }
+    }
+    const transitiveDependents = visited.size - 1;
+    totalReachWithSelf += visited.size;
+    totalTransitiveDependents += transitiveDependents;
+    impactRows.push({
+      path: node,
+      directFanIn: dependents.get(node)?.length ?? 0,
+      transitiveDependents,
+    });
+  }
+
+  const nodeCount = nodes.length;
+  const propagationCost = nodeCount > 0 ? Number((totalReachWithSelf / (nodeCount * nodeCount)).toFixed(4)) : 0;
+  const averageTransitiveDependents = nodeCount > 0 ? Number((totalTransitiveDependents / nodeCount).toFixed(2)) : 0;
+
+  return {
+    nodeCount,
+    propagationCost,
+    averageTransitiveDependents,
+    topFilesByTransitiveImpact: impactRows
+      .sort(
+        (left, right) =>
+          right.transitiveDependents - left.transitiveDependents ||
+          right.directFanIn - left.directFanIn ||
+          left.path.localeCompare(right.path),
+      )
+      .slice(0, 15),
+  };
+}
+
+export function summarizeChangeCouplingFromCommits(
+  commits: string[][],
+  options: { maxFilesPerCommit?: number; minCoChanges?: number; limit?: number } = {},
+) {
+  const maxFilesPerCommit = options.maxFilesPerCommit ?? 40;
+  const minCoChanges = options.minCoChanges ?? 4;
+  const limit = options.limit ?? 15;
+  const fileCommitCounts = new Map<string, number>();
+  const pairCounts = new Map<string, number>();
+  let analyzedCommitCount = 0;
+  let ignoredBulkCommitCount = 0;
+
+  for (const rawFiles of commits) {
+    const files = [...new Set(rawFiles)].sort();
+    if (files.length > maxFilesPerCommit) {
+      ignoredBulkCommitCount += 1;
+      continue;
+    }
+    if (files.length === 0) continue;
+    analyzedCommitCount += 1;
+    for (const file of files) {
+      fileCommitCounts.set(file, (fileCommitCounts.get(file) ?? 0) + 1);
+    }
+    for (let i = 0; i < files.length; i += 1) {
+      for (let j = i + 1; j < files.length; j += 1) {
+        const key = files[i]! + '|' + files[j]!;
+        pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const pairs = [...pairCounts.entries()]
+    .filter(([, count]) => count >= minCoChanges)
+    .map(([key, coChangeCount]) => {
+      const [fileA, fileB] = key.split('|') as [string, string];
+      const countA = fileCommitCounts.get(fileA) ?? coChangeCount;
+      const countB = fileCommitCounts.get(fileB) ?? coChangeCount;
+      const union = countA + countB - coChangeCount;
+      const jaccard = union > 0 ? Number((coChangeCount / union).toFixed(3)) : 0;
+      return { fileA, fileB, coChangeCount, commitsA: countA, commitsB: countB, jaccard };
+    })
+    .sort(
+      (left, right) =>
+        right.coChangeCount - left.coChangeCount ||
+        right.jaccard - left.jaccard ||
+        left.fileA.localeCompare(right.fileA) ||
+        left.fileB.localeCompare(right.fileB),
+    )
+    .slice(0, limit);
+
+  return {
+    analyzedCommitCount,
+    ignoredBulkCommitCount,
+    minCoChanges,
+    maxFilesPerCommit,
+    pairs,
+  };
+}
+
+export function collectChangeCoupling(
+  root: string,
+  allowedPaths: Set<string>,
+  options: { maxCommits?: number; maxFilesPerCommit?: number; minCoChanges?: number; limit?: number } = {},
+) {
+  const maxCommits = options.maxCommits ?? 200;
+  try {
+    const raw = execFileSync('git', ['log', '-n', String(maxCommits), '--name-only', '--pretty=format:---COMMIT---'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    const commits = raw
+      .split('---COMMIT---')
+      .map((block) =>
+        block
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0 && allowedPaths.has(line)),
+      )
+      .filter((files) => files.length > 0);
+    return {
+      available: true,
+      maxCommits,
+      ...summarizeChangeCouplingFromCommits(commits, options),
+    };
+  } catch {
+    return {
+      available: false,
+      maxCommits,
+      ...summarizeChangeCouplingFromCommits([], options),
+    };
+  }
 }

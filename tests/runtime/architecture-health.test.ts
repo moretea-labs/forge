@@ -9,7 +9,9 @@ import {
   inventoryRuntimeArchitectureChecker,
   moduleForPath,
   stronglyConnectedComponents,
+  summarizeChangeCouplingFromCommits,
   summarizeDependencyGraph,
+  summarizePropagationCost,
   summarizeLayerDependencies,
 } from '../../scripts/lib/architecture-health.ts';
 
@@ -394,5 +396,57 @@ describe('rh_project operation routing & retired lifecycle contracts (#745)', ()
     expect(allowed).toContain('requirement_get');
     expect(allowed).toContain('plan_create');
     expect(allowed).toContain('plan_get');
+  });
+});
+
+describe('Propagation cost and change coupling diagnostics (#745)', () => {
+  test('computes transitive propagation cost and impact ranking on a directed graph', () => {
+    const graph = new Map<string, Set<string>>([
+      ['src/a.ts', new Set(['src/b.ts'])],
+      ['src/b.ts', new Set(['src/c.ts'])],
+      ['src/c.ts', new Set()],
+    ]);
+    const summary = summarizePropagationCost(graph);
+    expect(summary.nodeCount).toBe(3);
+    // Reach with self: c=3 (a,b,c), b=2 (a,b), a=1 (a) => 6 / 9 = 0.6667
+    expect(summary.propagationCost).toBe(0.6667);
+    expect(summary.averageTransitiveDependents).toBe(1);
+    expect(summary.topFilesByTransitiveImpact[0]).toEqual({
+      path: 'src/c.ts',
+      directFanIn: 1,
+      transitiveDependents: 2,
+    });
+  });
+
+  test('computes co-change coupling while ignoring bulk commits', () => {
+    const commits = [
+      ['src/a.ts', 'src/b.ts'],
+      ['src/a.ts', 'src/b.ts', 'src/c.ts'],
+      ['src/a.ts', 'src/b.ts'],
+      ['src/a.ts', 'src/b.ts'],
+      ['src/a.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts', 'src/f.ts'],
+    ];
+    const summary = summarizeChangeCouplingFromCommits(commits, { maxFilesPerCommit: 4, minCoChanges: 4 });
+    expect(summary.analyzedCommitCount).toBe(4);
+    expect(summary.ignoredBulkCommitCount).toBe(1);
+    expect(summary.pairs).toEqual([
+      {
+        fileA: 'src/a.ts',
+        fileB: 'src/b.ts',
+        coChangeCount: 4,
+        commitsA: 4,
+        commitsB: 4,
+        jaccard: 1,
+      },
+    ]);
+  });
+
+  test('includes propagation cost and change coupling in the repository baseline report', () => {
+    const report = buildArchitectureHealthReport({ root: process.cwd() });
+    expect(report.dependencyGraph.propagationCost.nodeCount).toBe(report.dependencyGraph.fileCount);
+    expect(report.dependencyGraph.propagationCost.propagationCost).toBeGreaterThan(0);
+    expect(report.dependencyGraph.propagationCost.propagationCost).toBeLessThanOrEqual(1);
+    expect(report.changeCoupling.available).toBe(true);
+    expect(report.changeCoupling.analyzedCommitCount).toBeGreaterThan(0);
   });
 });

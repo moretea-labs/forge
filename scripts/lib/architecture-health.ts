@@ -2,10 +2,12 @@ import { resolve } from 'node:path';
 import {
   SOURCE_ROOTS,
   analyzeSourceGraph,
+  collectChangeCoupling,
   collectProductionTypeScriptSources,
   stronglyConnectedComponents,
   summarizeDependencyGraph,
   summarizeLayerDependencies,
+  summarizePropagationCost,
   summarizeModuleCycles,
 } from './architecture-health-graph.ts';
 import {
@@ -36,6 +38,8 @@ export function buildArchitectureHealthReport(options: {
   const moduleCycles = summarizeModuleCycles(analysis.graph);
   const graphSummary = summarizeDependencyGraph(analysis.graph);
   const layerSummary = summarizeLayerDependencies(analysis.graph);
+  const propagationCost = summarizePropagationCost(analysis.graph);
+  const changeCoupling = collectChangeCoupling(root, new Set(sources.map((item) => item.path)));
   const sourceCountsByRoot: Record<string, number> = {};
 
   for (const source of sources) {
@@ -101,7 +105,9 @@ export function buildArchitectureHealthReport(options: {
       modules: graphSummary.modules.slice(0, 40),
       topFilesByFanOut: graphSummary.topFilesByFanOut,
       topFilesByFanIn: graphSummary.topFilesByFanIn,
+      propagationCost,
     },
+    changeCoupling,
     checkerInventory: {
       runtimeArchitecture: runtimeArchitectureSource
         ? inventoryRuntimeArchitectureChecker(runtimeArchitectureSource)
@@ -126,6 +132,7 @@ export function buildArchitectureHealthReport(options: {
         'Production TypeScript source-file and static relative-import counts',
         'Resolved file dependency edges and strongly connected components',
         'Directory-derived module fan-in, fan-out and cross-module edge counts',
+        'Static-graph propagation cost and transitive dependent counts',
         'Current Runtime Architecture checker helper-call inventory',
         'Current Module Boundaries checker roots and explicit debt-ledger paths',
         'Source-quality tools, changed-file scope and legacy formatting baselines',
@@ -138,6 +145,7 @@ export function buildArchitectureHealthReport(options: {
       heuristicSignals: [
         'Directory-derived module grouping is only a navigation heuristic',
         'High fan-in/fan-out identifies review candidates, not defects',
+        'Git co-change coupling may reflect normal feature/contract pairing rather than a defect',
         'Cross-module edge counts do not establish semantic coupling or poor cohesion',
         'Layer-direction candidates require ownership review; composition roots may legitimately depend on adapters',
         'Module-level and layer-level strongly connected components are coarse aggregations, not file-level import cycles',
