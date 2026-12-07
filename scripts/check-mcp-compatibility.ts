@@ -54,7 +54,10 @@ const MAX_PREFERRED_TOOL_SCHEMA_BYTES = 30_000;
 // 2026-11-30 #300: tools/list is now the bounded preferred surface. Managed credential
 // authorization is folded into rh_access credential_* and Requirement Autopilot into
 // rh_project autopilot_* so the model-facing name set stays small without dropping capability.
-const EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT = '6086e0b474adb297';
+// 2026-12-07 #639: intentionally retire the seven DeepSeek/model-client backup-control
+// tools after Native Agent Runtime became provider-neutral. Preferred tools/list is unchanged;
+// refresh only the complete internal registry fence for this deliberate contraction.
+const EXPECTED_INTERNAL_REGISTRY_NAME_FINGERPRINT = '28699eccc1af06e6';
 
 // #197 decomposition authority: the public/frozen Tool Contract is an explicit
 // baseline, independent from whichever internal adapter currently defines a
