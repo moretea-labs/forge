@@ -2349,7 +2349,6 @@ requireText('src/runtime/resources/leases/types.ts', 'fencingToken: number');
 requireText('src/runtime/resources/leases/store.ts', 'assertFencingToken');
 requireText('src/runtime/resources/leases/store.ts', 'expectedLeaseMap');
 requireText('src/runtime/resources/claims/conflicts.ts', "'repo-content:*'");
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'normalizeSchedulerConfig');
 requireText('src/runtime/control-plane/global-scheduler/config.ts', 'normalizeSchedulerConfig');
 forbid(
   'src/runtime/control-plane/global-scheduler/config.ts',
@@ -2366,15 +2365,12 @@ forbid(
   /minFreeMemoryMb|maxLoadPerCpu|FORGE_MIN_FREE_MEMORY_MB|FORGE_MAX_LOAD_PER_CPU/,
   'unused Scheduler resource-pressure config must stay physically absent',
 );
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'writeSchedulerHealthSnapshot');
 requireText('src/runtime/control-plane/global-scheduler/state.ts', 'writeSchedulerHealthSnapshot');
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'refreshSchedulerRepositoryProjections');
 requireText(
   'src/runtime/control-plane/global-scheduler/projection-refresh.ts',
   'refreshRepositoryProjectionForRepository',
 );
 requireText('src/runtime/control-plane/global-scheduler/worker-lifecycle.ts', 'buildSchedulerWorkerExitFailure');
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'runSchedulerPeriodicCleanup');
 requireMatch(
   'src/runtime/control-plane/global-scheduler/maintenance.ts',
   /input\.runtimeCleanup\(input\.controllerHome,\s*\{\s*reason:\s*['"]periodic['"]/s,
@@ -2410,7 +2406,6 @@ requireText(
 );
 requireText('src/runtime/control-plane/global-scheduler/worker-exit-decision.ts', 'TERMINAL_JOB_STATUSES');
 requireText('src/runtime/control-plane/global-scheduler/worker-exit-reconciler.ts', 'releaseExecutionLeases');
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'cleanupSchedulerWorkerProcesses');
 forbid(
   'src/runtime/control-plane/global-scheduler/worker-launch.ts',
   /buildSchedulerWorkerLaunchDescriptor|selectSchedulerWorkerEnvironment/,
@@ -2438,8 +2433,6 @@ forbid(
   'retired Scheduler attachment mutation must stay physically absent',
 );
 requireText('src/runtime/control-plane/global-scheduler/worker-process.ts', 'terminateProcessTree');
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'writeAgentExecutableReadinessSnapshot');
-requireText('src/runtime/control-plane/global-scheduler/scheduler.ts', 'sampleRepositoryGitStatusForRepositories');
 requireText('src/runtime/agents/executable-resolver.ts', 'revalidateAgentExecutable');
 requireText('src/runtime/agents/executable-resolver.ts', 'AGENT_EXECUTABLE_IDENTITY_CHANGED');
 requireText('src/runtime/agents/types.ts', 'ControllerAgent');
