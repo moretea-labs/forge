@@ -623,6 +623,10 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/event-ingress-receipt.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/event-rule-store.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
