@@ -259,22 +259,81 @@ export interface CapabilitySearchMatch {
   descriptor: CapabilityDescriptor;
 }
 
+interface IndexedCapabilityEntry {
+  descriptor: CapabilityDescriptor;
+  haystack: string;
+  words: Set<string>;
+  idWords: Set<string>;
+}
+
+const CAPABILITY_INDEX_CACHE_MAX = 32;
+const capabilitySearchIndexCache = new Map<string, IndexedCapabilityEntry[]>();
+
+function manifestIndexCacheKey(manifests: readonly AssistantPluginManifest[]): string {
+  if (manifests.length === 0) return 'core-only';
+  return manifests
+    .map(
+      (manifest) =>
+        `${manifest.pluginId}:${manifest.pluginVersion}:${manifest.revision}:${manifest.enabled ? 1 : 0}:${manifest.actions.length}`,
+    )
+    .sort()
+    .join('|');
+}
+
 function normalizedCapabilityText(value: string): string {
   return value
     .toLowerCase()
     .replace(/[_./:-]+/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
+function getIndexedCapabilities(manifests: readonly AssistantPluginManifest[]): IndexedCapabilityEntry[] {
+  const key = manifestIndexCacheKey(manifests);
+  const cached = capabilitySearchIndexCache.get(key);
+  if (cached) {
+    capabilitySearchIndexCache.delete(key);
+    capabilitySearchIndexCache.set(key, cached);
+    return cached;
+  }
+  const entries = listCapabilityDescriptors(manifests).map((descriptor) => {
+    const haystack = normalizedCapabilityText(
+      [
+        descriptor.capabilityId,
+        descriptor.summary,
+        descriptor.group,
+        descriptor.domain,
+        descriptor.operationClass,
+        descriptor.exposedVia,
+        ...(descriptor.semanticCapabilities ?? []),
+      ].join(' '),
+    );
+    const words = new Set(haystack.split(' ').filter(Boolean));
+    const idWords = new Set(normalizedCapabilityText(descriptor.capabilityId).split(' ').filter(Boolean));
+    return { descriptor, haystack, words, idWords };
+  });
+  if (capabilitySearchIndexCache.size >= CAPABILITY_INDEX_CACHE_MAX) {
+    const oldest = capabilitySearchIndexCache.keys().next().value;
+    if (oldest !== undefined) capabilitySearchIndexCache.delete(oldest);
+  }
+  capabilitySearchIndexCache.set(key, entries);
+  return entries;
+}
+
 function capabilityIntentTokens(query: string): string[] {
-  return [
-    ...new Set(
-      normalizedCapabilityText(query)
-        .split(' ')
-        .filter((token) => token.length >= 2),
-    ),
-  ];
+  const tokens = new Set<string>();
+  for (const part of normalizedCapabilityText(query).split(' ')) {
+    if (!part) continue;
+    if (part.length >= 2) tokens.add(part);
+    const cjkRuns = part.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+    for (const run of cjkRuns) {
+      tokens.add(run);
+      for (let i = 0; i <= run.length - 2; i += 1) {
+        tokens.add(run.slice(i, i + 2));
+      }
+    }
+  }
+  return [...tokens];
 }
 
 function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ label: string; score: number }> {
@@ -326,6 +385,57 @@ function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ 
     if (semanticCapabilities.has(COMPUTER_INPUT_CAPABILITY))
       boosts.push({ label: 'browser-computer-input', score: 82 });
   }
+
+  // Bilingual domain aliases for Chinese/English capability discovery.
+  if (/邮件|发信|收件|草稿|邮箱|\b(email|mail|inbox|smtp|imap)\b/.test(query.toLowerCase())) {
+    if (
+      capabilityId.startsWith('plugin.gmail.') ||
+      capabilityId.startsWith('plugin.resend.') ||
+      capabilityId.startsWith('plugin.agentmail.')
+    ) {
+      boosts.push({ label: 'email-domain', score: 56 });
+    }
+  }
+  if (/日历|日程|会议|预约|\b(calendar|schedule|meeting)\b/.test(query.toLowerCase())) {
+    if (capabilityId.startsWith('plugin.google_calendar.')) {
+      boosts.push({ label: 'calendar-domain', score: 60 });
+    }
+  }
+  if (/待办|任务清单|\b(todo|checklist|google tasks)\b/.test(query.toLowerCase())) {
+    if (capabilityId.startsWith('plugin.google_tasks.')) {
+      boosts.push({ label: 'tasks-domain', score: 60 });
+    }
+  }
+  if (/桌面|截图|截屏|屏幕|点击|鼠标|键盘|窗口|\b(desktop|screenshot|screen|click|mouse|keyboard)\b/.test(query.toLowerCase())) {
+    if (capabilityId.startsWith('plugin.computer.desktop_')) {
+      boosts.push({ label: 'desktop-domain', score: 58 });
+    }
+  }
+  if (/浏览器|网页|标签页|\b(browser|webpage|tab|playwright)\b/.test(query.toLowerCase())) {
+    if (capabilityId.startsWith('plugin.computer.') || capabilityId.startsWith('plugin.browser.')) {
+      boosts.push({ label: 'browser-domain', score: 44 });
+    }
+  }
+  if (/模拟器|真机|打包|编译|\b(simulator|iphone|ios)\b/.test(query.toLowerCase())) {
+    if (capabilityId === 'platform.ios' || capabilityId.startsWith('plugin.ios.')) {
+      boosts.push({ label: 'ios-domain', score: 56 });
+    }
+  }
+  if (/审核|上架|app store|testflight|\basc\b/.test(query.toLowerCase())) {
+    if (capabilityId.startsWith('plugin.app_store_connect.')) {
+      boosts.push({ label: 'asc-domain', score: 56 });
+    }
+  }
+  if (/插件|能力|诊断插件|\b(plugin|plugins)\b/.test(query.toLowerCase())) {
+    if (capabilityId === 'controller.plugins' || capabilityId.startsWith('plugin.plugin_management.')) {
+      boosts.push({ label: 'plugin-management-domain', score: 56 });
+    }
+  }
+  if (/本地文件|目录|文件夹|finder|\b(local file|finder)\b/.test(query.toLowerCase())) {
+    if (capabilityId.startsWith('plugin.local_system.')) {
+      boosts.push({ label: 'local-system-domain', score: 56 });
+    }
+  }
   return boosts;
 }
 
@@ -339,26 +449,14 @@ export function searchCapabilityDescriptors(
   const tokens = capabilityIntentTokens(query);
   const boundedLimit = Math.max(1, Math.min(24, Math.floor(limit)));
 
-  return listCapabilityDescriptors(manifests)
-    .map((descriptor): CapabilitySearchMatch | undefined => {
-      const haystack = normalizedCapabilityText(
-        [
-          descriptor.capabilityId,
-          descriptor.summary,
-          descriptor.group,
-          descriptor.domain,
-          descriptor.operationClass,
-          descriptor.exposedVia,
-          ...(descriptor.semanticCapabilities ?? []),
-        ].join(' '),
-      );
-      const words = new Set(haystack.split(' '));
-      const idWords = new Set(normalizedCapabilityText(descriptor.capabilityId).split(' '));
+  return getIndexedCapabilities(manifests)
+    .map(({ descriptor, haystack, words, idWords }): CapabilitySearchMatch | undefined => {
       let score = normalizedQuery && haystack.includes(normalizedQuery) ? 48 : 0;
       if (normalizedQuery && normalizedCapabilityText(descriptor.capabilityId) === normalizedQuery) score += 200;
       const matchedTerms = new Set<string>();
       for (const token of tokens) {
-        if (!words.has(token)) continue;
+        const isCjk = /[\u4e00-\u9fff]/.test(token);
+        if (!words.has(token) && !(isCjk && haystack.includes(token))) continue;
         matchedTerms.add(token);
         score += idWords.has(token) ? 12 : 5;
       }

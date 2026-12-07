@@ -1176,6 +1176,25 @@ function buildComputerManifest(
   repoRoot?: string,
   context?: AssistantPluginBuildContext,
 ): AssistantPluginManifest {
+  return buildComputerManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, false);
+}
+
+function buildComputerDiscoveryManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+): AssistantPluginManifest {
+  return buildComputerManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, true);
+}
+
+function buildComputerManifestInternal(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  discoveryOnly = false,
+): AssistantPluginManifest {
   const browser = buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true);
   const scriptedBrowserActions = new Set([
     'configure',
@@ -1202,20 +1221,21 @@ function buildComputerManifest(
         : {}),
     }))
     .filter((capability) => capability.actions.length > 0);
-  const desktop = desktopProviderManifest(context);
+  const desktop = discoveryOnly ? undefined : desktopProviderManifest(context);
   const platform = currentComputerPlatform();
   const desktopSupported = platform === 'darwin';
-  const windowsObservationTransport = platform === 'linux' && Boolean(resolveWindowsComputerPowerShell());
+  const windowsObservationTransport = !discoveryOnly && platform === 'linux' && Boolean(resolveWindowsComputerPowerShell());
   const browserReady = browser.enabled && browser.health.ready;
-  const chatgptProvider = context
-    ? runtimeComputerChatgptLiveProviderStatus(context.controllerHome)
-    : { observed: false, ready: false, providerCount: 0 };
+  const chatgptProvider =
+    !discoveryOnly && context
+      ? runtimeComputerChatgptLiveProviderStatus(context.controllerHome)
+      : { observed: false, ready: false, providerCount: 0 };
   const desktopReady = desktopSupported && desktop?.enabled === true && desktop.health.ready;
   const physicalRepository = desktopSupported && context?.controllerScoped === false;
-  const physicalReady = physicalRepository && iosPhysicalDeviceStatus().coreDeviceReady;
+  const physicalReady = !discoveryOnly && physicalRepository && iosPhysicalDeviceStatus().coreDeviceReady;
   // Passive manifest reads must never launch Python: input readiness is
   // published only after an explicit HID action verified the exact toolchain.
-  const hidStatus = physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;
+  const hidStatus = !discoveryOnly && physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;
   const physicalInputReady = physicalReady && hidStatus?.available === true;
   const ready = browserReady && desktopReady;
   const partial = browserReady || chatgptProvider.ready || desktopReady || windowsObservationTransport || physicalReady;
@@ -2726,6 +2746,7 @@ export const computerPluginAdapter: AssistantPluginAdapter = {
   // repository manifest surface reachable (see AssistantPluginAdapter.repositorySurface).
   repositorySurface: true,
   buildManifest: buildComputerManifest,
+  buildDiscoveryManifest: buildComputerDiscoveryManifest,
   async resolveAuthorizationContext(input) {
     if (isIosPhysicalDeviceAction(input.actionId)) return resolveIosPhysicalDeviceAuthorizationContext(input);
     if (isComputerChatgptTargetAction(input.actionId)) return resolveComputerChatgptAuthorizationContext(input);

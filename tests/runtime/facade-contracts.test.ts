@@ -39,6 +39,10 @@ import { repositoryToolDefinitions } from '../../adapters/mcp/tool-mapping/repos
 import { accessToolDefinitions, callAccessTool } from '../../adapters/mcp/tool-mapping/access-tools';
 import { callRuntimeTool } from '../../adapters/mcp/runtime-gateway/runtime-tools';
 import { callRhProjectAdapter } from '../../adapters/mcp/runtime-gateway/rh-project-adapter';
+import { callContextAdapter } from '../../adapters/mcp/runtime-gateway/context-adapter';
+import { executePluginManagementAction } from '../../src/runtime/plugins/plugin-management-adapter';
+import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
+import { resendPluginAdapter } from '../../src/runtime/plugins/resend-adapter';
 import { mcpServerInstructions } from '../../adapters/mcp/instructions';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1233,5 +1237,80 @@ describe('Thin Launcher external Controller invocation', () => {
         args: ['--mcp-config', '{}'],
       }),
     ).toThrow('LAUNCHER_CLAUDE_MCP_CONFIG_CONFLICT');
+  });
+
+  test('preserves complete nested action JSON Schema on exact rh_context capability lookup (#732)', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-exact-schema-'));
+    const ctx = {
+      controllerHome,
+      principalId: 'test-principal',
+      sessionId: 'test-session',
+      controllerInstanceId: 'test-controller',
+      repositoryAccess: {
+        resolve: () => ({ repoId: 'repo-test', activeCheckoutId: 'checkout-test' }),
+        list: () => [],
+      },
+    } as any;
+    try {
+      for (const detailLevel of ['summary', 'detail', 'raw'] as const) {
+        const res = await callContextAdapter(ctx, 'rh_context', {
+          operation: 'get',
+          capability_id: 'plugin.computer.desktop_element_action',
+          detail_level: detailLevel,
+        });
+        expect(res).toBeDefined();
+        const payload = res?.structuredContent as any;
+        expect(payload?.status).toBe('ok');
+        expect(payload?.rawAvailable).toBe(true);
+        const schema = payload?.data?.capabilityLookup?.pluginAction?.argumentsSchema;
+        expect(schema?.type).toBe('object');
+        expect(schema?.properties?.target_id).toMatchObject({ type: 'string' });
+        expect(schema?.properties?.action?.enum).toContain('click');
+        expect(JSON.stringify(schema)).not.toContain('[bounded-depth]');
+      }
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
+  });
+
+  test('supports Chinese/English/alias capability intent search and discovery-only list_plugins (#744)', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-discovery-v2-'));
+    try {
+      const computerDiscovery = computerPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+        controllerHome,
+        repoId: '__controller__',
+        repoRoot: controllerHome,
+        controllerScoped: true,
+      });
+      const resendDiscovery = resendPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+        controllerHome,
+        repoId: '__controller__',
+        repoRoot: controllerHome,
+        controllerScoped: true,
+      });
+      expect(computerDiscovery.health.probed).toBe(false);
+      expect(resendDiscovery.health.probed).toBe(false);
+
+      const desktopMatches = searchCapabilityDescriptors('桌面截图', [computerDiscovery, resendDiscovery], 5);
+      expect(desktopMatches[0]?.capabilityId).toMatch(/^plugin\.computer\.desktop_/);
+
+      const emailMatches = searchCapabilityDescriptors('发送邮件', [computerDiscovery, resendDiscovery], 5);
+      expect(emailMatches[0]?.capabilityId).toMatch(/^plugin\.resend\./);
+
+      const listRes = await executePluginManagementAction({
+        pluginId: 'plugin_management',
+        actionId: 'list_plugins',
+        args: { kind: 'first_party' },
+        controllerHome,
+        repoId: '__controller__',
+        repoRoot: controllerHome,
+        origin: 'local_cli',
+      } as any);
+      const plugins = (listRes as any).plugins as Array<{ pluginId: string; health: { probed: boolean } }>;
+      expect(plugins.find((entry) => entry.pluginId === 'computer')?.health.probed).toBe(false);
+      expect(plugins.find((entry) => entry.pluginId === 'resend')?.health.probed).toBe(false);
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
   });
 });

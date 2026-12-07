@@ -740,7 +740,8 @@ function discoverCapabilities(
       warnings: [],
       suggestedNextActions: [],
       detailLevel: args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary',
-      rawAvailable: false,
+      rawAvailable: true,
+      maxDepth: 16,
     });
     const payload = facade as unknown as Record<string, unknown>;
     payload.responseMeta = {
@@ -812,6 +813,7 @@ function discoverCapabilities(
       suggestedNextActions: [],
       detailLevel: args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary',
       rawAvailable: false,
+      maxDepth: 12,
     });
     return result(facade as unknown as Record<string, unknown>);
   }

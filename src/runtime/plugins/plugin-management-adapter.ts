@@ -82,12 +82,15 @@ function buildFirstPartyManifestView(
   input: AssistantPluginActionExecutionInput,
   pluginId: string,
   repoRoot: string,
+  options: { probe?: boolean } = {},
 ): AssistantPluginManifest | undefined {
   const adapter = getFirstPartyPluginAdapter(pluginId);
   if (!adapter) return undefined;
   const controllerScoped = (adapter.scope ?? 'repository') === 'controller';
   const manifestRoot = controllerScoped ? controllerSystemRoot(input.controllerHome) : repoRoot;
-  const built = adapter.buildManifest(0, undefined, manifestRoot, {
+  const builder =
+    options.probe === true ? adapter.buildManifest : (adapter.buildDiscoveryManifest ?? adapter.buildManifest);
+  const built = builder(0, undefined, manifestRoot, {
     controllerHome: input.controllerHome,
     repoId: controllerScoped ? CONTROLLER_PLUGIN_GRANT_SCOPE : input.repoId,
     repoRoot: manifestRoot,
@@ -212,6 +215,7 @@ function actions(): AssistantPluginActionDescriptor[] {
           kind: { type: 'string', enum: ['all', 'first_party', 'external'] },
           plugin_id: { type: 'string' },
           include_internal: { type: 'boolean' },
+          probe: { type: 'boolean' },
           repo_root: { type: 'string' },
         },
         additionalProperties: false,
@@ -507,6 +511,7 @@ export async function executePluginManagementAction(
       }
       const pluginIdFilter = optionalString(input.args.plugin_id);
       const includeInternal = input.args.include_internal === true;
+      const probe = input.args.probe === true;
       const repoRoot = optionalString(input.args.repo_root) ?? input.repoRoot;
       const firstPartyState = readFirstPartyPluginState(input.controllerHome);
 
@@ -520,7 +525,7 @@ export async function executePluginManagementAction(
                 return true;
               })
               .map((adapter) => {
-                const manifest = buildFirstPartyManifestView(input, adapter.pluginId, repoRoot)!;
+                const manifest = buildFirstPartyManifestView(input, adapter.pluginId, repoRoot, { probe })!;
                 const override = firstPartyState.plugins[adapter.pluginId];
                 return {
                   kind: 'first_party' as const,
@@ -550,7 +555,10 @@ export async function executePluginManagementAction(
               })
               .map((reg) => {
                 const externalAdapter = getExternalPluginAdapter(input.controllerHome, reg.pluginId);
-                const manifest = externalAdapter?.buildManifest(reg.revision, reg.updatedAt, repoRoot);
+                const manifest = probe
+                  ? externalAdapter?.buildManifest(reg.revision, reg.updatedAt, repoRoot)
+                  : (externalAdapter?.buildDiscoveryManifest?.(reg.revision, reg.updatedAt, repoRoot) ??
+                    externalAdapter?.buildManifest(reg.revision, reg.updatedAt, repoRoot));
                 const lifecycleState = reg.enabled ? 'enabled' : 'disabled';
                 return {
                   kind: 'external' as const,
@@ -602,7 +610,7 @@ export async function executePluginManagementAction(
 
       const firstPartyAdapter = getFirstPartyPluginAdapter(pluginId);
       if (firstPartyAdapter) {
-        const manifest = buildFirstPartyManifestView(input, pluginId, repoRoot)!;
+        const manifest = buildFirstPartyManifestView(input, pluginId, repoRoot, { probe: true })!;
         const override = getFirstPartyPluginOverride(input.controllerHome, pluginId);
         const includeApple = pluginId === 'ios' || pluginId === 'app_store_connect' || pluginId === 'computer';
         return {

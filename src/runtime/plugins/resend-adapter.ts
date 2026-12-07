@@ -602,6 +602,55 @@ export function buildResendPluginManifest(
   };
 }
 
+export function buildResendPluginDiscoveryManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+): AssistantPluginManifest {
+  const root = repoRoot ?? process.cwd();
+  const config = loadConfig(root, context);
+  return {
+    schemaVersion: 1,
+    manifestVersion: 1,
+    revision: Math.max(1, previousRevision || 1),
+    pluginId: RESEND_PLUGIN_ID,
+    provider: 'resend',
+    displayName: 'Resend Email Plugin',
+    pluginVersion: '1.0.0',
+    authority: {
+      strategy: 'derived',
+      duplicateStateAllowed: false,
+      sourceOfTruth: [
+        'controller-home:repositories/<repoId>/plugins/config/resend.json',
+        'macos-keychain:forge.resend-oauth|forge.resend-smtp',
+        'env:FORGE_RESEND_API_KEY|RESEND_API_KEY',
+      ],
+    },
+    enabled: config.enabled,
+    lifecycle: {
+      state: config.enabled ? 'enabled' : 'disabled',
+      reason: config.enabled
+        ? 'Discovery-only Resend manifest; credential readiness is verified on demand.'
+        : 'Resend plugin is disabled.',
+    },
+    health: {
+      state: config.enabled ? 'degraded' : 'disabled',
+      checkedAt: now(),
+      ready: false,
+      probed: false,
+      errors: [],
+      warnings: config.enabled
+        ? ['Discovery-only Resend manifest; live credential readiness is verified before execution.']
+        : ['Resend plugin is disabled.'],
+    },
+    permissions: permissions(false),
+    capabilities: capabilities(),
+    actions: actions(),
+    updatedAt: previousUpdatedAt ?? now(),
+  };
+}
+
 export async function executeResendPluginAction(
   input: AssistantPluginActionExecutionInput,
 ): Promise<Record<string, unknown>> {
@@ -772,5 +821,6 @@ export const resendPluginAdapter = {
   pluginId: RESEND_PLUGIN_ID,
   scope: 'controller' as const,
   buildManifest: buildResendPluginManifest,
+  buildDiscoveryManifest: buildResendPluginDiscoveryManifest,
   executeAction: executeResendPluginAction,
 };
