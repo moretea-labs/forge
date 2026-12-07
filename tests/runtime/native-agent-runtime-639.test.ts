@@ -1,0 +1,219 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { RoutableModelCandidate } from '../../src/runtime/autopilot/model-routing';
+import {
+  readNativeAgentRun,
+  resolveProviderCredentialBinding,
+  runNativeAgentLoop,
+  type DirectToolName,
+  type ProviderCredentialRecord,
+} from '../../src/runtime/model-clients/native-agent-runtime';
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+function tempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-639-native-'));
+  dirs.push(dir);
+  return dir;
+}
+
+const PROVIDER_A: RoutableModelCandidate = {
+  providerId: 'native_provider_a',
+  modelId: 'model-a',
+  protocol: 'chat_completions',
+  endpoint: 'https://provider-a.example.invalid/v1',
+  credentialBindingRef: 'cred_a',
+  quotaState: 'available',
+  availability: 'ready',
+  capabilities: { coding: { declared: 0.95 }, reliability: { declared: 0.95 } },
+};
+
+const PROVIDER_B: RoutableModelCandidate = {
+  providerId: 'native_provider_b',
+  modelId: 'model-b',
+  protocol: 'responses',
+  endpoint: 'https://provider-b.example.invalid/v1',
+  credentialBindingRef: 'cred_b',
+  quotaState: 'available',
+  availability: 'ready',
+  capabilities: { coding: { declared: 0.9 }, reliability: { declared: 0.9 } },
+};
+
+const CREDENTIALS: ProviderCredentialRecord[] = [
+  { credentialRef: 'cred_a', endpoint: 'https://provider-a.example.invalid/v1', kind: 'api_key', secretValue: 'sk-a' },
+  { credentialRef: 'cred_b', endpoint: 'https://provider-b.example.invalid/v1', kind: 'endpoint_scoped_keychain', secretValue: 'sk-b' },
+  { credentialRef: 'cred_session', endpoint: 'https://consumer.example.invalid/v1', kind: 'joycode_session', secretValue: 'cookie-123' },
+  { credentialRef: 'cred_codex', endpoint: 'https://codex.example.invalid/v1', kind: 'codex_cli', secretValue: 'tok-456' },
+];
+
+describe('Forge Native Agent Runtime (#639)', () => {
+  test('isolates credentials by endpoint and keeps unsupported auth Unsupported', () => {
+    const crossEndpoint = resolveProviderCredentialBinding({
+      endpoint: 'https://provider-b.example.invalid/v1',
+      credentialRef: 'cred_a',
+      records: CREDENTIALS,
+    });
+    expect(crossEndpoint.status).toBe('missing');
+
+    const joycode = resolveProviderCredentialBinding({
+      endpoint: 'https://consumer.example.invalid/v1',
+      credentialRef: 'cred_session',
+      records: CREDENTIALS,
+    });
+    expect(joycode.status).toBe('unsupported');
+    if (joycode.status === 'unsupported') {
+      expect(joycode.reason).toBe('UNSUPPORTED_CONSUMER_OR_SESSION_AUTH');
+    }
+
+    const codex = resolveProviderCredentialBinding({
+      endpoint: 'https://codex.example.invalid/v1',
+      credentialRef: 'cred_codex',
+      records: CREDENTIALS,
+    });
+    expect(codex.status).toBe('unsupported');
+  });
+
+  test('two native Providers complete the Forge-owned read -> edit -> command -> test loop with ordered events', async () => {
+    for (const candidate of [PROVIDER_A, PROVIDER_B]) {
+      const home = tempHome();
+      const dispatched: DirectToolName[] = [];
+      const sequence: Array<{ name: DirectToolName; args: Record<string, unknown> }> = [
+        { name: 'read_file', args: { path: 'src/a.ts' } },
+        { name: 'edit_file', args: { path: 'src/a.ts', content: 'export const x = 1;' } },
+        { name: 'run_command', args: { command: 'bunx tsc --noEmit' } },
+        { name: 'run_test', args: { target: 'tests/a.test.ts' } },
+      ];
+
+      const result = await runNativeAgentLoop({
+        controllerHome: home,
+        repoId: 'repo_639',
+        taskId: `task_${candidate.providerId}`,
+        candidates: [candidate],
+        credentials: CREDENTIALS,
+        directTools: {
+          read_file: async () => { dispatched.push('read_file'); return { ok: true, content: '' }; },
+          edit_file: async () => { dispatched.push('edit_file'); return { ok: true, sha256: 'abc' }; },
+          run_command: async () => { dispatched.push('run_command'); return { ok: true, exitCode: 0 }; },
+          run_test: async () => { dispatched.push('run_test'); return { ok: true, passed: 1, failed: 0 }; },
+        },
+        transport: async ({ completedTools }) => {
+          const next = sequence[completedTools.length];
+          if (next) {
+            return {
+              kind: 'tool_call',
+              toolCall: next,
+              usage: { promptTokens: 50, completionTokens: 20, totalTokens: 70 },
+            };
+          }
+          return {
+            kind: 'complete',
+            summary: 'All 4 direct tool steps completed',
+            evidenceRef: 'ev_complete',
+            usage: { promptTokens: 30, completionTokens: 10, totalTokens: 40 },
+          };
+        },
+      });
+
+      expect(result.value.status).toBe('completed');
+      expect(dispatched).toEqual(['read_file', 'edit_file', 'run_command', 'run_test']);
+      expect(result.value.events.map((e) => e.seq)).toEqual(result.value.events.map((_, idx) => idx + 1));
+      const key = `${candidate.providerId}:${candidate.modelId}`;
+      expect(result.value.usageByProviderModel[key]?.totalTokens).toBe(320);
+      expect(result.value.usageByProviderModel[key]?.turns).toBe(5);
+    }
+  });
+
+  test('handles quota exhaustion auto-switch, cancel, and restart continuation preserving run & usage attribution', async () => {
+    const home = tempHome();
+    const controller = new AbortController();
+    const runId = 'native_run_matrix_1';
+
+    const cancelled = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_matrix',
+      runId,
+      candidates: [PROVIDER_A, PROVIDER_B],
+      credentials: CREDENTIALS,
+      signal: controller.signal,
+      directTools: {
+        read_file: async () => ({ ok: true, content: 'x' }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ provider, completedTools }) => {
+        if (provider.providerId === 'native_provider_a' && completedTools.length === 0) {
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'read_file', args: { path: 'src/a.ts' } },
+            usage: { promptTokens: 40, completionTokens: 10, totalTokens: 50 },
+          };
+        }
+        if (provider.providerId === 'native_provider_a') {
+          return {
+            kind: 'quota_exhausted',
+            usage: { promptTokens: 10, completionTokens: 0, totalTokens: 10 },
+          };
+        }
+        // After switching to Provider B, simulate user cancel before finishing
+        controller.abort();
+        return {
+          kind: 'tool_call',
+          toolCall: { name: 'edit_file', args: { path: 'src/a.ts', content: 'y' } },
+          usage: { promptTokens: 20, completionTokens: 5, totalTokens: 25 },
+        };
+      },
+    });
+
+    expect(cancelled.value.status).toBe('cancelled');
+    expect(cancelled.value.completedTools).toEqual(['read_file']);
+    expect(cancelled.value.events.some((e) => e.type === 'quota_exhausted')).toBe(true);
+    expect(cancelled.value.events.some((e) => e.type === 'provider_switched')).toBe(true);
+
+    // Restart / automatic continuation on the same canonical runId
+    const resumed = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_matrix',
+      runId,
+      candidates: [PROVIDER_B],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ completedTools }) => {
+        if (!completedTools.includes('run_test')) {
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'run_test', args: { target: 'tests/a.test.ts' } },
+            usage: { promptTokens: 60, completionTokens: 20, totalTokens: 80 },
+          };
+        }
+        return {
+          kind: 'complete',
+          summary: 'Recovered and completed',
+          evidenceRef: 'ev_recovered',
+          usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+        };
+      },
+    });
+
+    expect(resumed.value.status).toBe('completed');
+    expect(resumed.value.runId).toBe(runId);
+    expect(resumed.value.taskId).toBe('task_matrix');
+    expect(resumed.value.events.some((e) => e.type === 'restarted_recovered')).toBe(true);
+    expect(resumed.value.usageByProviderModel['native_provider_a:model-a']?.totalTokens).toBe(60);
+    expect(resumed.value.usageByProviderModel['native_provider_b:model-b']?.totalTokens).toBe(110);
+    expect(readNativeAgentRun(home, 'repo_639', runId)?.value.status).toBe('completed');
+  });
+});

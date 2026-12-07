@@ -928,6 +928,10 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/native-agent-runtime-639.test.ts": {
+      "module": "runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/operational-prior-shadow.test.ts": {
       "module": "controller",
       "resource": "pure"
