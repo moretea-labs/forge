@@ -1426,17 +1426,6 @@ requireMissing('src/runtime/workflow/schedules/pending-activation.ts');
 requireMissing('tools/cleanup-works.ts');
 requireText('src/runtime/plugins/gmail-adapter.ts', 'actualEmail !== configuredEmail');
 requireText(
-  'src/runtime/plugins/gmail-adapter.ts',
-  "export const GMAIL_AUTOMATION_CAPABILITY_ID = 'scheduled-gmail-automation';",
-);
-requireText('src/runtime/plugins/gmail-adapter.ts', "actionId: 'authorize_scheduled_gmail_automation'");
-requireText('src/runtime/plugins/gmail-adapter.ts', "requiredConfirmationText: 'authorize-scheduled-gmail-automation'");
-requireText('src/runtime/plugins/gmail-adapter.ts', "actionId: 'archive_scheduled_message'");
-requireText('src/runtime/plugins/gmail-adapter.ts', "actionId: 'send_owner_notification'");
-requireText('src/runtime/plugins/gmail-adapter.ts', 'to: [gmailAutomationMailbox(current)]');
-requireText('src/runtime/plugins/gmail-adapter.ts', 'requiresExplicitCapabilityGrant: true');
-requireText('src/runtime/plugins/gmail-adapter.ts', 'expiresInMinutes: GMAIL_AUTOMATION_GRANT_MINUTES');
-requireText(
   'tests/runtime/thin-capability-substrate.test.ts',
   'Direct activity retains exact identity beyond a 200-item projection window',
 );

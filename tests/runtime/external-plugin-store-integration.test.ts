@@ -1037,6 +1037,10 @@ describe('scheduled Gmail automation capability', () => {
       (capability) => capability.capabilityId === GMAIL_AUTOMATION_CAPABILITY_ID,
     );
     expect(scheduledCapability?.actions).toEqual(['authorize_scheduled_gmail_automation', 'archive_scheduled_message']);
+    expect(
+      first.manifest.actions.find((action) => action.actionId === 'authorize_scheduled_gmail_automation')
+        ?.requiredConfirmationText,
+    ).toBe('authorize-scheduled-gmail-automation');
     const ownerCapability = first.manifest.capabilities.find(
       (capability) => capability.capabilityId === GMAIL_OWNER_NOTIFICATION_CAPABILITY_ID,
     );
