@@ -3282,54 +3282,9 @@ requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', "'--expected-version', 
 requireText('scripts/install-ios-hid-toolchain.sh', 'pymobiledevice3==$version');
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'return hidToolchainStatus(controllerHome, env, false);');
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'return hidToolchainStatus(controllerHome, env, true);');
-// Physical iPhone foreground fence, session reactivation, deferred HID startup, and lock/connection checks
-// are verified by behavior tests in tests/runtime/ios-physical-device.test.ts.
-requireText('src/runtime/plugins/ios-physical-device.ts', "'IOS_DEVICE_SCREENSHOT_INVALID'");
-requireText('src/runtime/plugins/ios-physical-device.ts', 'chmodSync(path, 0o700);');
-requireText('src/runtime/plugins/ios-physical-device.ts', 'if (file.isFile()) chmodSync(path, 0o600);');
-requireText('src/runtime/plugins/ios-physical-device.ts', 'state.lastScreenshot = undefined;');
-requireTextIgnoringWhitespace('src/runtime/plugins/ios-physical-device.ts', 'try { unlinkSync(path); } catch');
-requireText('src/runtime/plugins/ios-physical-device.ts', 'PNG_CRC_TABLE');
-requireText('src/runtime/plugins/ios-physical-device.ts', 'sawImageData && length === 0 && end + 4 === image.length');
-requireTextIgnoringWhitespace(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'screenshotSha256, screenshotBytes: image.length',
-);
-requireText('src/runtime/plugins/ios-physical-device.ts', "'IOS_DEVICE_DOCUMENT_LIST_UNVERIFIED'");
-requireText(
-  'src/runtime/plugins/ios-physical-device.ts',
-  "listedNames.some((name) => typeof name !== 'string' || !name.trim())",
-);
-requireText('src/runtime/plugins/ios-physical-device.ts', "const indexPath = join(dir, 'index.json')");
-requireText('src/runtime/plugins/ios-physical-device.ts', 'const MAX_DOCUMENT_INDEX_BYTES = 512 * 1024;');
-requireText(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'indexFile.size <= 0 || indexFile.size > MAX_DOCUMENT_INDEX_BYTES',
-);
-requireTextIgnoringWhitespace(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'index.interactionId !== record.interactionId || !validEntries',
-);
-requireText('src/runtime/plugins/ios-physical-device.ts', 'pngDisplayGeometry(bytes) !== undefined');
-requireText('src/runtime/plugins/ios-physical-device.ts', "bytes.subarray(-2).toString('hex') === 'ffd9'");
-requireTextIgnoringWhitespace(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'bytes.readUInt32BE(0) >= 16 && bytes.readUInt32BE(0) <= bytes.length',
-);
-requireMatch(
-  'src/runtime/plugins/ios-physical-device.ts',
-  /entries:\s*\[\.\.\.entries,\s*entry\],?\s*\},\s*\{\s*mode:\s*0o600\s*\},?\s*\);/,
-  'append the index entry with restrictive mode 0o600',
-);
-requireText(
-  'src/runtime/plugins/ios-physical-device.ts',
-  'organizedIndex: { localArtifact: indexPath, entryCount: entries.length + 1 }',
-);
-requireText('src/runtime/plugins/ios-physical-device.ts', 'requireBundleId(input.args.bundle_id) !== state.bundleId');
-requireTextIgnoringWhitespace(
-  'src/runtime/plugins/ios-physical-device.ts',
-  "'--domain-type', 'appDataContainer', '--domain-identifier', state.bundleId",
-);
+// Physical iPhone foreground fence, session reactivation, deferred HID startup, lock/connection,
+// screenshot integrity/permissions, and document list/export checks are verified by behavior tests
+// in tests/runtime/ios-physical-device.test.ts.
 forbid(
   'src/runtime/plugins/ios-physical-device.ts',
   /source:\s*'atomic_screenshot'/,

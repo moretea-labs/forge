@@ -2837,4 +2837,367 @@ describe('CoreDevice-first physical iPhone provider', () => {
     expect(exportAction?.confirmation).toBe('strong_confirmation');
     expect(exportAction?.requiredConfirmationText).toBe('export-iphone-app-document');
   });
+
+  it('rejects invalid PNG screenshots, deletes partial files, and enforces 0o700/0o600 permissions (#745)', async () => {
+    const value = fixture();
+    let corruptNextScreenshot = false;
+    let capturedDest = '';
+    setIosPhysicalDeviceRuntimeHooksForTest({
+      platform: () => 'darwin',
+      runCommand: (command, args) => {
+        const joined = args.join(' ');
+        if (joined.includes('device capture screenshot')) {
+          capturedDest = args[args.indexOf('--destination') + 1]!;
+          writeFileSync(
+            capturedDest,
+            corruptNextScreenshot
+              ? syntheticScreenshotPng.subarray(0, syntheticScreenshotPng.length - 8)
+              : syntheticScreenshotPng,
+          );
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ destination: capturedDest }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (args[0] === 'devicectl' && args[1] === '--version') {
+          return { ok: true, status: 0, stdout: '636.3\n', stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('list devices')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ devices: [deviceEntry()] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info details')) {
+          return { ok: true, status: 0, stdout: json(deviceEntry()), stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('device info lockState')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ passcodeRequired: false, unlockedSinceBoot: true }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info displays')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ displays: [{ nativeBounds: { width: 1206, height: 2622 }, pointScale: 3 }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info apps')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ apps: [{ bundleIdentifier: 'com.example.app', name: 'Example' }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device process launch')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ process: { processIdentifier: 123 } }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        throw new Error(`unexpected command: ${[command, ...args].join(' ')}`);
+      },
+    });
+
+    const opened = await executeIosPhysicalDeviceAction(
+      input(value, 'physical_device_open', {
+        device: 'CORE-DEVICE-1',
+        bundle_id: 'com.example.app',
+        observe_after_open: true,
+      }),
+    );
+    const interactionId = (opened.interaction as { interactionId: string }).interactionId;
+    const obs = opened.observation as { screenshotSha256: string; screenshotBytes: number };
+    expect(obs.screenshotSha256).toHaveLength(64);
+    expect(obs.screenshotBytes).toBe(syntheticScreenshotPng.length);
+    const screenshotDir = join(capturedDest, '..');
+    expect(statSync(screenshotDir).mode & 0o777).toBe(0o700);
+    expect(statSync(capturedDest).mode & 0o777).toBe(0o600);
+
+    corruptNextScreenshot = true;
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_screenshot', { interaction_id: interactionId, label: 'corrupt' }),
+      ),
+    ).rejects.toMatchObject({ code: 'IOS_DEVICE_SCREENSHOT_INVALID' });
+    expect(existsSync(capturedDest)).toBe(false);
+    const persisted = readInteractionSession(value.repoRoot, 'ios-device', interactionId);
+    expect((persisted as { state?: { lastScreenshot?: unknown } } | undefined)?.state?.lastScreenshot).toBeUndefined();
+  });
+
+  it('validates document listing bundle scope, CoreDevice error redaction, and entry names (#745)', async () => {
+    const value = fixture();
+    let listMode: 'fail' | 'bad_entry' | 'ok' = 'fail';
+    const seenArgs: string[][] = [];
+    setIosPhysicalDeviceRuntimeHooksForTest({
+      platform: () => 'darwin',
+      runCommand: (command, args) => {
+        const screenshotResult = maybeScreenshotCommand(command, args);
+        if (screenshotResult) return screenshotResult;
+        const joined = args.join(' ');
+        if (args[0] === 'devicectl' && args[1] === '--version') {
+          return { ok: true, status: 0, stdout: '636.3\n', stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('list devices')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ devices: [deviceEntry()] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info details')) {
+          return { ok: true, status: 0, stdout: json(deviceEntry()), stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('device info lockState')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ passcodeRequired: false, unlockedSinceBoot: true }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info displays')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ displays: [{ nativeBounds: { width: 1206, height: 2622 }, pointScale: 3 }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info apps')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ apps: [{ bundleIdentifier: 'com.example.app', name: 'Example' }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device process launch')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ process: { processIdentifier: 123 } }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info files')) {
+          seenArgs.push(args);
+          if (listMode === 'fail') {
+            return { ok: false, status: 1, stdout: '', stderr: 'secret-patient-file.pdf', command: [command, ...args] };
+          }
+          if (listMode === 'bad_entry') {
+            return { ok: true, status: 0, stdout: json({ files: ['   '] }), stderr: '', command: [command, ...args] };
+          }
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ files: ['report.pdf'] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        throw new Error(`unexpected command: ${[command, ...args].join(' ')}`);
+      },
+    });
+
+    const opened = await executeIosPhysicalDeviceAction(
+      input(value, 'physical_device_open', { device: 'CORE-DEVICE-1', bundle_id: 'com.example.app' }),
+    );
+    const interactionId = (opened.interaction as { interactionId: string }).interactionId;
+
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_documents_list', { interaction_id: interactionId, bundle_id: 'com.other.app' }),
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_documents_list', { interaction_id: interactionId, bundle_id: 'com.example.app' }),
+      ),
+    ).rejects.toMatchObject({ code: 'IOS_DEVICE_DOCUMENT_LIST_UNVERIFIED' });
+    expect(seenArgs[0]).toContain('--domain-type');
+    expect(seenArgs[0]).toContain('appDataContainer');
+    expect(seenArgs[0]).toContain('--domain-identifier');
+    expect(seenArgs[0]).toContain('com.example.app');
+
+    listMode = 'bad_entry';
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_documents_list', { interaction_id: interactionId, bundle_id: 'com.example.app' }),
+      ),
+    ).rejects.toThrow();
+
+    listMode = 'ok';
+    const listed = await executeIosPhysicalDeviceAction(
+      input(value, 'physical_device_documents_list', { interaction_id: interactionId, bundle_id: 'com.example.app' }),
+    );
+    expect(listed.names).toEqual(['report.pdf']);
+  });
+
+  it('validates exported document framing, index.json bounds/ownership, and 0o600 permissions (#745)', async () => {
+    const value = fixture();
+    let exportPayload: Buffer = syntheticScreenshotPng;
+    let lastDest = '';
+    setIosPhysicalDeviceRuntimeHooksForTest({
+      platform: () => 'darwin',
+      runCommand: (command, args) => {
+        const screenshotResult = maybeScreenshotCommand(command, args);
+        if (screenshotResult) return screenshotResult;
+        const joined = args.join(' ');
+        if (args[0] === 'devicectl' && args[1] === '--version') {
+          return { ok: true, status: 0, stdout: '636.3\n', stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('list devices')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ devices: [deviceEntry()] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info details')) {
+          return { ok: true, status: 0, stdout: json(deviceEntry()), stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('device info lockState')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ passcodeRequired: false, unlockedSinceBoot: true }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info displays')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ displays: [{ nativeBounds: { width: 1206, height: 2622 }, pointScale: 3 }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device info apps')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ apps: [{ bundleIdentifier: 'com.example.app', name: 'Example' }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device process launch')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ process: { processIdentifier: 123 } }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('device copy from')) {
+          lastDest = args[args.indexOf('--destination') + 1]!;
+          writeFileSync(lastDest, exportPayload);
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ destination: lastDest }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        throw new Error(`unexpected command: ${[command, ...args].join(' ')}`);
+      },
+    });
+
+    const opened = await executeIosPhysicalDeviceAction(
+      input(value, 'physical_device_open', { device: 'CORE-DEVICE-1', bundle_id: 'com.example.app' }),
+    );
+    const interactionId = (opened.interaction as { interactionId: string }).interactionId;
+
+    // 1. Truncated JPG rejected & partial file removed
+    exportPayload = Buffer.from('ffd8ffe00010', 'hex');
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_document_export', {
+          interaction_id: interactionId,
+          bundle_id: 'com.example.app',
+          path: 'Documents/scan.jpg',
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'IOS_DEVICE_DOCUMENT_EXPORT_UNVERIFIED',
+      details: { causeCode: 'IOS_DEVICE_DOCUMENT_FORMAT_INVALID', cleanup: 'partial_artifact_deleted' },
+    });
+    expect(existsSync(lastDest)).toBe(false);
+
+    // 2. Invalid HEIC box size rejected
+    const badHeic = Buffer.alloc(16);
+    badHeic.writeUInt32BE(8, 0);
+    badHeic.write('ftypheic', 4, 'ascii');
+    exportPayload = badHeic;
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_document_export', {
+          interaction_id: interactionId,
+          bundle_id: 'com.example.app',
+          path: 'Documents/photo.heic',
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'IOS_DEVICE_DOCUMENT_EXPORT_UNVERIFIED',
+      details: { causeCode: 'IOS_DEVICE_DOCUMENT_FORMAT_INVALID', cleanup: 'partial_artifact_deleted' },
+    });
+
+    // 3. Valid PNG export creates 0o600 index.json and returns organizedIndex
+    exportPayload = syntheticScreenshotPng;
+    const exported = await executeIosPhysicalDeviceAction(
+      input(value, 'physical_device_document_export', {
+        interaction_id: interactionId,
+        bundle_id: 'com.example.app',
+        path: 'Documents/scan.png',
+      }),
+    );
+    const organizedIndex = exported.organizedIndex as { localArtifact: string; entryCount: number };
+    expect(organizedIndex.entryCount).toBe(1);
+    expect(statSync(organizedIndex.localArtifact).mode & 0o777).toBe(0o600);
+    expect(statSync(lastDest).mode & 0o777).toBe(0o600);
+
+    // 4. Oversized index.json is rejected
+    writeFileSync(organizedIndex.localArtifact, Buffer.alloc(512 * 1024 + 1, ' '));
+    await expect(
+      executeIosPhysicalDeviceAction(
+        input(value, 'physical_device_document_export', {
+          interaction_id: interactionId,
+          bundle_id: 'com.example.app',
+          path: 'Documents/scan2.png',
+        }),
+      ),
+    ).rejects.toThrow();
+  });
 });
