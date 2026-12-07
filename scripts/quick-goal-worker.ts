@@ -33,6 +33,7 @@ interface QuickWorkerOptions {
   quickControlPath?: string;
   maxRounds: number;
   maxTransportFailures: number;
+  goalProgressTimeoutMs: number;
   model: 'Smart' | 'Balanced' | 'Fast';
   effort: 'High' | 'Med' | 'Low';
   keepChat: boolean;
@@ -108,7 +109,7 @@ export function readQuickWorkerRequirementState(
   };
 }
 
-function stateDigest(state: QuickWorkerRequirementState): string {
+export function stateDigest(state: QuickWorkerRequirementState): string {
   return JSON.stringify({
     revision: state.revision,
     status: state.status,
@@ -117,6 +118,29 @@ function stateDigest(state: QuickWorkerRequirementState): string {
     acceptedEvidenceRefs: state.acceptedEvidenceRefs,
     needsAttention: state.needsAttention,
   });
+}
+
+export function quickGoalStarted(output: string): boolean {
+  return output.includes('Goal underway:');
+}
+
+async function waitForForgeGoalProgress(
+  controllerHome: string,
+  options: QuickWorkerOptions,
+  round: number,
+  baseline: QuickWorkerRequirementState,
+): Promise<QuickWorkerRequirementState> {
+  const baselineDigest = stateDigest(baseline);
+  const deadline = Date.now() + options.goalProgressTimeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    const current = readQuickWorkerRequirementState(controllerHome, options.repoId, options.requirementId);
+    if (terminalDecisionCode(current.decision) !== undefined || stateDigest(current) !== baselineDigest) {
+      logState(round, current);
+      return current;
+    }
+  }
+  throw new Error(`QUICK_WORKER_GOAL_PROGRESS_TIMEOUT:${options.goalProgressTimeoutMs}`);
 }
 
 function requirementSnapshot(state: QuickWorkerRequirementState): string {
@@ -269,6 +293,15 @@ function processArgs(argv: string[]): QuickWorkerOptions {
       20,
       'QUICK_WORKER_MAX_TRANSPORT_FAILURES_INVALID',
     ),
+    goalProgressTimeoutMs:
+      boundedIntegerOption(
+        values,
+        '--goal-progress-timeout-minutes',
+        30,
+        1,
+        240,
+        'QUICK_WORKER_GOAL_PROGRESS_TIMEOUT_INVALID',
+      ) * 60_000,
     model: enumOption(values, '--model', 'Smart', ['Smart', 'Balanced', 'Fast'] as const, 'QUICK_WORKER_MODEL_INVALID'),
     effort: enumOption(values, '--effort', 'High', ['High', 'Med', 'Low'] as const, 'QUICK_WORKER_EFFORT_INVALID'),
     keepChat: flags.has('--keep-chat'),
@@ -327,14 +360,14 @@ function commandFailed(label: string, result: CommandResult): Error {
 async function prepareQuick(quickControlPath: string, options: QuickWorkerOptions): Promise<void> {
   const ensure = await runQuick(quickControlPath, ['ensure'], 90_000);
   if (ensure.exitCode !== 0) throw commandFailed('ENSURE', ensure);
+  if (!options.keepChat) {
+    const newChat = await runQuick(quickControlPath, ['new-chat'], 60_000);
+    if (newChat.exitCode !== 0) throw commandFailed('NEW_CHAT', newChat);
+  }
   const model = await runQuick(quickControlPath, ['set-model', options.model], 60_000);
   if (model.exitCode !== 0) throw commandFailed('MODEL', model);
   const effort = await runQuick(quickControlPath, ['set-effort', options.effort], 60_000);
   if (effort.exitCode !== 0) throw commandFailed('EFFORT', effort);
-  if (!options.keepChat && !options.prepareOnly) {
-    const newChat = await runQuick(quickControlPath, ['new-chat'], 60_000);
-    if (newChat.exitCode !== 0) throw commandFailed('NEW_CHAT', newChat);
-  }
 }
 
 function acquireLock(controllerHome: string, repoId: string, requirementId: string): () => void {
@@ -513,8 +546,11 @@ async function runWorkerLoop(
     }
 
     transportFailures = 0;
-    const after = readQuickWorkerRequirementState(controllerHome, options.repoId, options.requirementId);
-    logState(round, after);
+    const backgroundGoal = quickGoalStarted(ask.stdout);
+    const after = backgroundGoal
+      ? await waitForForgeGoalProgress(controllerHome, options, round, state)
+      : readQuickWorkerRequirementState(controllerHome, options.repoId, options.requirementId);
+    if (!backgroundGoal) logState(round, after);
     const afterCode = terminalDecisionCode(after.decision);
     if (afterCode !== undefined) return afterCode;
     previousState = after;
