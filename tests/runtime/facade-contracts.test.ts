@@ -43,6 +43,14 @@ import { callContextAdapter } from '../../adapters/mcp/runtime-gateway/context-a
 import { executePluginManagementAction } from '../../src/runtime/plugins/plugin-management-adapter';
 import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
 import { resendPluginAdapter } from '../../src/runtime/plugins/resend-adapter';
+import {
+  derivePluginReadiness,
+  getCachedPluginReadiness,
+  getPluginCircuitState,
+  onPluginReadinessTransition,
+  recordPluginProbeObservation,
+  resetPluginReadinessStateForTests,
+} from '../../src/runtime/plugins/readiness';
 import { mcpServerInstructions } from '../../adapters/mcp/instructions';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1309,6 +1317,130 @@ describe('Thin Launcher external Controller invocation', () => {
       const plugins = (listRes as any).plugins as Array<{ pluginId: string; health: { probed: boolean } }>;
       expect(plugins.find((entry) => entry.pluginId === 'computer')?.health.probed).toBe(false);
       expect(plugins.find((entry) => entry.pluginId === 'resend')?.health.probed).toBe(false);
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
+  });
+
+  test('separates plugin readiness dimensions, circuit breaker backoff, and recovery events (#744)', async () => {
+    resetPluginReadinessStateForTests();
+    const baseManifest = {
+      schemaVersion: 1 as const,
+      manifestVersion: 1 as const,
+      revision: 1,
+      pluginId: 'sample_plugin',
+      provider: 'sample',
+      displayName: 'Sample Plugin',
+      pluginVersion: '1.0.0',
+      authority: { strategy: 'derived' as const, duplicateStateAllowed: false as const, sourceOfTruth: ['test'] },
+      enabled: true,
+      lifecycle: { state: 'enabled' as const },
+      health: {
+        state: 'degraded' as const,
+        checkedAt: '2026-12-07T06:00:00.000Z',
+        ready: false,
+        probed: false,
+        errors: [],
+        warnings: ['Discovery-only manifest'],
+      },
+      permissions: [],
+      capabilities: [],
+      actions: [],
+      updatedAt: '2026-12-07T06:00:00.000Z',
+    };
+
+    const unprobed = derivePluginReadiness(baseManifest);
+    expect(unprobed.installation).toBe('enabled');
+    expect(unprobed.provider).toBe('unprobed');
+    expect(unprobed.failureKind).toBe('unprobed');
+
+    const offline = derivePluginReadiness({
+      ...baseManifest,
+      health: {
+        ...baseManifest.health,
+        probed: true,
+        errors: ['UU Remote Windows offline'],
+      },
+    });
+    expect(offline.resource).toBe('offline');
+    expect(offline.failureKind).toBe('resource_offline');
+
+    const authExpired = derivePluginReadiness({
+      ...baseManifest,
+      health: {
+        ...baseManifest.health,
+        probed: true,
+        errors: ['Gmail refresh token expired (invalid_grant)'],
+      },
+    });
+    expect(authExpired.authorization).toBe('expired');
+    expect(authExpired.failureKind).toBe('authorization_expired');
+
+    const transitions: string[] = [];
+    const unsubscribe = onPluginReadinessTransition((ev) => transitions.push(ev.transition));
+    try {
+      const failingManifest = {
+        ...baseManifest,
+        health: {
+          ...baseManifest.health,
+          state: 'error' as const,
+          probed: true,
+          errors: ['Provider HTTP 500 internal error'],
+          warnings: [],
+        },
+      };
+      const t0 = 1_700_000_000_000;
+      recordPluginProbeObservation({ scopeKey: 's1', manifest: failingManifest, nowMs: t0 });
+      recordPluginProbeObservation({ scopeKey: 's1', manifest: failingManifest, nowMs: t0 + 1_500 });
+      recordPluginProbeObservation({ scopeKey: 's1', manifest: failingManifest, nowMs: t0 + 4_000 });
+      expect(transitions).toContain('circuit_opened');
+
+      const blocked = getPluginCircuitState('s1', 'sample_plugin', undefined, t0 + 4_100);
+      expect(blocked.state).toBe('open');
+      expect(blocked.allowProbe).toBe(false);
+
+      const halfOpen = getPluginCircuitState('s1', 'sample_plugin', undefined, t0 + 10_000);
+      expect(halfOpen.state).toBe('half_open');
+      expect(halfOpen.allowProbe).toBe(true);
+
+      const healthyManifest = {
+        ...baseManifest,
+        health: {
+          state: 'ready' as const,
+          checkedAt: new Date(t0 + 10_000).toISOString(),
+          ready: true,
+          probed: true,
+          errors: [],
+          warnings: [],
+        },
+      };
+      const recovered = recordPluginProbeObservation({
+        scopeKey: 's1',
+        manifest: healthyManifest,
+        nowMs: t0 + 10_000,
+      });
+      expect(recovered.failureKind).toBe('none');
+      expect(recovered.circuitBreaker?.state).toBe('closed');
+      expect(transitions).toContain('circuit_closed');
+      expect(getCachedPluginReadiness('s1', 'sample_plugin', undefined, t0 + 11_000)?.freshness.source).toBe('cache');
+    } finally {
+      unsubscribe();
+      resetPluginReadinessStateForTests();
+    }
+
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-diagnose-readiness-'));
+    try {
+      const diag = (await executePluginManagementAction({
+        pluginId: 'plugin_management',
+        actionId: 'diagnose_plugin',
+        args: { plugin_id: 'resend', action_id: 'send_email', target_id: 'acct_1' },
+        controllerHome,
+        repoId: '__controller__',
+        repoRoot: controllerHome,
+        origin: 'local_cli',
+      } as any)) as any;
+      expect(diag.readiness.installation).toBe('disabled');
+      expect(diag.rootCause.failureKind).toBe('disabled');
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });
     }

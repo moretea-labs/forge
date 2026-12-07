@@ -32,6 +32,12 @@ import {
 } from './first-party-state';
 import { iosAgentDeviceStatus } from './ios-agent-device';
 import { iosPhysicalDeviceStatus } from './ios-physical-device';
+import {
+  derivePluginReadiness,
+  getCachedPluginReadiness,
+  getPluginCircuitState,
+  recordPluginProbeObservation,
+} from './readiness';
 import { listAllActiveExecutionLeases } from '../resources/leases/store';
 import { getResourceSchedulerTelemetry } from '../resources/leases/task-scheduler';
 import { inspectRepositoryForgeConfigGitPolicy, readIosWorkflowConfig } from '../safe-tooling/ios-workflow-config';
@@ -239,6 +245,8 @@ function actions(): AssistantPluginActionDescriptor[] {
         properties: {
           plugin_id: { type: 'string' },
           repo_root: { type: 'string' },
+          action_id: { type: 'string' },
+          target_id: { type: 'string' },
         },
         required: ['plugin_id'],
         additionalProperties: false,
@@ -527,6 +535,11 @@ export async function executePluginManagementAction(
               .map((adapter) => {
                 const manifest = buildFirstPartyManifestView(input, adapter.pluginId, repoRoot, { probe })!;
                 const override = firstPartyState.plugins[adapter.pluginId];
+                const readinessScope = `${input.controllerHome}:${input.repoId}`;
+                const readiness = probe
+                  ? recordPluginProbeObservation({ scopeKey: readinessScope, manifest })
+                  : (getCachedPluginReadiness(readinessScope, manifest.pluginId) ??
+                    derivePluginReadiness(manifest, { source: 'discovery' }));
                 return {
                   kind: 'first_party' as const,
                   pluginId: manifest.pluginId,
@@ -538,6 +551,7 @@ export async function executePluginManagementAction(
                   enabled: manifest.enabled,
                   lifecycle: manifest.lifecycle,
                   health: manifest.health,
+                  readiness,
                   capabilityIds: manifest.capabilities.map((cap) => cap.capabilityId),
                   actionCount: manifest.actions.length,
                   override: override ?? null,
@@ -560,6 +574,33 @@ export async function executePluginManagementAction(
                   : (externalAdapter?.buildDiscoveryManifest?.(reg.revision, reg.updatedAt, repoRoot) ??
                     externalAdapter?.buildManifest(reg.revision, reg.updatedAt, repoRoot));
                 const lifecycleState = reg.enabled ? 'enabled' : 'disabled';
+                const effectiveHealth = manifest?.health ?? {
+                  state: reg.enabled ? ('ready' as const) : ('disabled' as const),
+                  checkedAt: now(),
+                  ready: reg.enabled,
+                  probed: false,
+                  errors: [],
+                  warnings: [],
+                };
+                const readinessScope = `${input.controllerHome}:${input.repoId}`;
+                const readiness = manifest
+                  ? probe
+                    ? recordPluginProbeObservation({ scopeKey: readinessScope, manifest })
+                    : (getCachedPluginReadiness(readinessScope, reg.pluginId) ??
+                      derivePluginReadiness(manifest, { source: 'discovery' }))
+                  : {
+                      installation: reg.enabled ? ('enabled' as const) : ('disabled' as const),
+                      provider: 'unprobed' as const,
+                      authorization: 'unverified' as const,
+                      resource: 'unprobed' as const,
+                      failureKind: reg.enabled ? ('unprobed' as const) : ('disabled' as const),
+                      freshness: {
+                        checkedAt: effectiveHealth.checkedAt,
+                        ttlMs: 300_000,
+                        stale: false,
+                        source: 'discovery' as const,
+                      },
+                    };
                 return {
                   kind: 'external' as const,
                   pluginId: reg.pluginId,
@@ -570,14 +611,8 @@ export async function executePluginManagementAction(
                   exposure: reg.exposure === 'provider' ? 'internal' : 'product',
                   enabled: reg.enabled,
                   lifecycle: manifest?.lifecycle ?? { state: lifecycleState },
-                  health: manifest?.health ?? {
-                    state: reg.enabled ? 'ready' : 'disabled',
-                    checkedAt: now(),
-                    ready: reg.enabled,
-                    probed: false,
-                    errors: [],
-                    warnings: [],
-                  },
+                  health: effectiveHealth,
+                  readiness,
                   capabilityIds: reg.capabilities.map((cap) => cap.capabilityId),
                   actionCount: reg.actions.length,
                   revision: reg.revision,
@@ -596,6 +631,15 @@ export async function executePluginManagementAction(
           external: externalEntries.length,
           enabled: plugins.filter((item) => item.enabled).length,
           disabled: plugins.filter((item) => !item.enabled).length,
+          ready: plugins.filter((item) => item.readiness.failureKind === 'none').length,
+          unprobed: plugins.filter((item) => item.readiness.failureKind === 'unprobed').length,
+          resourceOffline: plugins.filter((item) => item.readiness.failureKind === 'resource_offline').length,
+          authorizationRequired: plugins.filter(
+            (item) =>
+              item.readiness.failureKind === 'authorization_required' ||
+              item.readiness.failureKind === 'authorization_expired',
+          ).length,
+          providerFailure: plugins.filter((item) => item.readiness.failureKind === 'provider_failure').length,
           degraded: plugins.filter((item) => item.health.state === 'degraded' || item.health.state === 'error').length,
         },
       };
@@ -603,6 +647,10 @@ export async function executePluginManagementAction(
     case 'diagnose_plugin': {
       const pluginId = requiredString(input.args.plugin_id, 'plugin_id');
       const repoRoot = optionalString(input.args.repo_root) ?? input.repoRoot;
+      const actionId = optionalString(input.args.action_id);
+      const targetId = optionalString(input.args.target_id);
+      const readinessScope = `${input.controllerHome}:${input.repoId}`;
+      const circuit = getPluginCircuitState(readinessScope, pluginId, targetId);
       const ownerScope = pluginCapabilityAuthorizationOwnerScope(input.origin);
       const authorizations = listPluginCapabilityAuthorizations(input.controllerHome, ownerScope).filter(
         (grant) => grant.pluginId === pluginId,
@@ -610,7 +658,21 @@ export async function executePluginManagementAction(
 
       const firstPartyAdapter = getFirstPartyPluginAdapter(pluginId);
       if (firstPartyAdapter) {
-        const manifest = buildFirstPartyManifestView(input, pluginId, repoRoot, { probe: true })!;
+        const manifest = buildFirstPartyManifestView(input, pluginId, repoRoot, { probe: circuit.allowProbe })!;
+        const readiness = circuit.allowProbe
+          ? recordPluginProbeObservation({ scopeKey: readinessScope, manifest, targetKey: targetId })
+          : (getCachedPluginReadiness(readinessScope, pluginId, targetId) ??
+            derivePluginReadiness(manifest, { targetId, actionId, circuitBreaker: circuit }));
+        const finalReadiness = actionId
+          ? {
+              ...readiness,
+              ...derivePluginReadiness(manifest, {
+                targetId,
+                actionId,
+                circuitBreaker: readiness.circuitBreaker ?? circuit,
+              }),
+            }
+          : readiness;
         const override = getFirstPartyPluginOverride(input.controllerHome, pluginId);
         const includeApple = pluginId === 'ios' || pluginId === 'app_store_connect' || pluginId === 'computer';
         return {
@@ -622,6 +684,12 @@ export async function executePluginManagementAction(
           exposure: firstPartyAdapter.exposure ?? 'product',
           override: override ?? null,
           manifest,
+          readiness: finalReadiness,
+          rootCause: {
+            failureKind: finalReadiness.failureKind,
+            reason: finalReadiness.summaryReason ?? null,
+            circuitBreaker: finalReadiness.circuitBreaker ?? circuit,
+          },
           authorizations,
           ...(includeApple ? { appleDiagnostics: appleDiagnosticsSummary(input.controllerHome, repoRoot) } : {}),
         };
@@ -634,7 +702,16 @@ export async function executePluginManagementAction(
         });
       }
       const externalAdapter = getExternalPluginAdapter(input.controllerHome, pluginId);
-      const manifest = externalAdapter?.buildManifest(registration.revision, registration.updatedAt, repoRoot);
+      const manifest = circuit.allowProbe
+        ? externalAdapter?.buildManifest(registration.revision, registration.updatedAt, repoRoot)
+        : (externalAdapter?.buildDiscoveryManifest?.(registration.revision, registration.updatedAt, repoRoot) ??
+          externalAdapter?.buildManifest(registration.revision, registration.updatedAt, repoRoot));
+      const readiness = manifest
+        ? circuit.allowProbe
+          ? recordPluginProbeObservation({ scopeKey: readinessScope, manifest, targetKey: targetId })
+          : (getCachedPluginReadiness(readinessScope, pluginId, targetId) ??
+            derivePluginReadiness(manifest, { targetId, actionId, circuitBreaker: circuit }))
+        : undefined;
       return {
         pluginId,
         kind: 'external',
@@ -643,6 +720,14 @@ export async function executePluginManagementAction(
         exposure: registration.exposure ?? 'product',
         registration,
         manifest: manifest ?? null,
+        readiness: readiness ?? null,
+        rootCause: readiness
+          ? {
+              failureKind: readiness.failureKind,
+              reason: readiness.summaryReason ?? null,
+              circuitBreaker: readiness.circuitBreaker ?? circuit,
+            }
+          : null,
         authorizations,
       };
     }

@@ -2,6 +2,46 @@ import type { ExecutionJobOrigin, ResourceClaimMode } from '../execution/jobs/ty
 
 export type AssistantPluginLifecycleState = 'enabled' | 'disabled' | 'degraded' | 'error';
 export type AssistantPluginHealthState = 'ready' | 'disabled' | 'degraded' | 'error';
+export type AssistantPluginInstallationReadiness = 'installed' | 'enabled' | 'disabled' | 'not_installed';
+export type AssistantPluginProviderReadiness = 'ready' | 'degraded' | 'unprobed' | 'error';
+export type AssistantPluginAuthorizationReadiness = 'ready' | 'expired' | 'required' | 'not_required' | 'unverified';
+export type AssistantPluginResourceReadiness = 'online' | 'offline' | 'n/a' | 'unprobed';
+export type AssistantPluginReadinessFailureKind =
+  | 'none'
+  | 'unprobed'
+  | 'disabled'
+  | 'authorization_required'
+  | 'authorization_expired'
+  | 'resource_offline'
+  | 'provider_failure';
+
+export interface AssistantPluginReadinessDimensions {
+  installation: AssistantPluginInstallationReadiness;
+  provider: AssistantPluginProviderReadiness;
+  authorization: AssistantPluginAuthorizationReadiness;
+  resource: AssistantPluginResourceReadiness;
+  failureKind: AssistantPluginReadinessFailureKind;
+  summaryReason?: string;
+  freshness: {
+    checkedAt: string;
+    ttlMs: number;
+    stale: boolean;
+    source: 'discovery' | 'cache' | 'live_probe';
+  };
+  circuitBreaker?: {
+    state: 'closed' | 'open' | 'half_open';
+    consecutiveFailures: number;
+    nextRetryAt?: string;
+  };
+  actionReadiness?: Record<
+    string,
+    {
+      state: 'ready' | 'degraded' | 'unprobed' | 'blocked';
+      reason?: string;
+      targetId?: string;
+    }
+  >;
+}
 export type AssistantPluginActionRisk = 'readonly' | 'workspace_write' | 'remote_write' | 'destructive';
 export type AssistantPluginActionConfirmation = 'none' | 'authorization' | 'strong_confirmation';
 export type AssistantPluginForegroundEffect = 'none' | 'possible' | 'required';
@@ -116,6 +156,7 @@ export interface AssistantPluginManifest {
     reason?: string;
   };
   health: AssistantPluginHealth;
+  readiness?: AssistantPluginReadinessDimensions;
   permissions: AssistantPluginPermissionScope[];
   capabilities: AssistantPluginCapability[];
   actions: AssistantPluginActionDescriptor[];

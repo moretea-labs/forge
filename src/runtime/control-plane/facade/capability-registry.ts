@@ -4,6 +4,7 @@ import {
   COMPUTER_OBSERVE_CAPABILITY,
 } from '../../../../packages/protocols/computer/index';
 import type { AssistantPluginManifest } from '../../plugins/types';
+import { derivePluginReadiness } from '../../plugins/readiness';
 import { EDIT_OPERATION_INPUT_SCHEMA } from '../../editing/edit-operation-contract';
 import {
   FACADE_TOOLS,
@@ -1063,6 +1064,7 @@ export function getPluginActionCapabilitySchema(
         pluginEnabled: manifest.enabled,
         lifecycleState: manifest.lifecycle.state,
         healthState: manifest.health.state,
+        readiness: derivePluginReadiness(manifest, { actionId: action.actionId }),
         actionId: action.actionId,
         title: action.title,
         description: action.description,
