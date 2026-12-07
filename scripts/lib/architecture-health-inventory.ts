@@ -17,6 +17,7 @@ const CHECK_HELPER_CLASSIFICATION: Record<string, string> = {
   requireExactShrinkingInventory: 'structural-invariant',
   requireImportBoundary: 'dependency-graph-invariant',
   requireNoRetiredPlanExecutionAuthority: 'semantic-invariant',
+  requireThinRhProjectBoundary: 'semantic-invariant',
   requireHidStatusPassiveReadContract: 'semantic-invariant',
   requireText: 'source-shape-assertion',
   requireTextIgnoringWhitespace: 'source-shape-assertion',
@@ -320,8 +321,7 @@ function runtimeArchitectureCallSite(node: import('typescript').Node, sourceFile
   if (!classification) return undefined;
 
   const importBoundary = helper === 'requireImportBoundary';
-  const semanticContract =
-    helper === 'requireNoRetiredPlanExecutionAuthority' || helper === 'requireHidStatusPassiveReadContract';
+  const semanticContract = classification === 'semantic-invariant';
   const ruleId = importBoundary ? stringArgument(node.arguments[0]) : undefined;
   const targetNode = semanticContract ? undefined : node.arguments[importBoundary ? 1 : 0];
   const target = stringArgument(targetNode);

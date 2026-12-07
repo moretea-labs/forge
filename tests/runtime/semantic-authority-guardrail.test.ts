@@ -51,6 +51,74 @@ function ownerGraphFixture(sources: Array<{ path: string; source: string }>) {
   });
 }
 
+describe('Thin rh_project authority boundary', () => {
+  const path = 'adapters/mcp/runtime-gateway/rh-project-adapter.ts';
+  function run(source: string, extraSources: Array<{ path: string; source: string }> = []) {
+    return spawnSync(process.execPath, [script], {
+      cwd: root,
+      env: {
+        ...process.env,
+        FORGE_THIN_RH_PROJECT_BOUNDARY_FIXTURE: JSON.stringify({
+          sources: [{ path, source }, ...extraSources],
+        }),
+      },
+      encoding: 'utf8',
+    });
+  }
+
+  test('allows documentation and canonical semantic API calls', () => {
+    const result = run(
+      [
+        '// repositoryGitCommit() and executeWorkVerification are not owned here',
+        "const explanation = 'recordWorkCheckEvidence is a retired API';",
+        "const pathHint = 'kernel/work/infrastructure/store';",
+        "import { readPlan } from './plan-api';",
+        'readPlan();',
+      ].join('\n'),
+    );
+    expect(result.status).toBe(0);
+  });
+
+  test('rejects mechanical authority including alias imports and computed property access', () => {
+    for (const source of [
+      "import { repositoryGitCommit as commit } from './git'; commit();",
+      "const key = 'repositoryGitMergeBranch'; git[key]();",
+      "execution['recordWorkCheckEvidence']();",
+      'requestWorkImplementationReview();',
+      'const verify = executeWorkVerification;',
+    ]) {
+      const result = run(source);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('thin rh_project must not own mechanical execution');
+    }
+  });
+
+  test('rejects direct imports, re-exports and dynamic loads of retired persistence', () => {
+    for (const source of [
+      "import { store } from '../../../src/runtime/control-plane/facade/work-contract-store';",
+      "export * from '../../../packages/kernel/work/infrastructure/store';",
+      "const store = import('../../../packages/kernel/work/infrastructure/store');",
+      "const store = require('../../../packages/kernel/work/infrastructure/store');",
+    ]) {
+      const result = run(source);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('thin-rh-project-no-work-persistence');
+    }
+  });
+
+  test('checks normalized resolved dependencies and does not impose the adapter contract on other modules', () => {
+    const result = run("import { store } from '../../../packages/kernel/work/other/../infrastructure/store.js';", [
+      { path: 'packages/kernel/work/infrastructure/store.ts', source: 'export const store = 1;' },
+    ]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('thin-rh-project-no-work-persistence');
+    const other = run('export const allowed = true;', [
+      { path: 'src/runtime/repositories/git.ts', source: 'export function repositoryGitCommit() {}' },
+    ]);
+    expect(other.status).toBe(0);
+  });
+});
+
 describe('Semantic symbol AST guard contract', () => {
   test('finds retired declarations and executable property keys but ignores comments and plain strings', () => {
     const violations = forbiddenIdentifierReferenceViolationsFromSources(

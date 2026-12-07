@@ -278,7 +278,6 @@ describe('Architecture Health diagnostics', () => {
       ),
     ).toBe(true);
     expect(report.checkerInventory.runtimeArchitecture?.callsByClassification['dependency-graph-invariant']).toBe(10);
-    expect(report.checkerInventory.runtimeArchitecture?.callsByClassification['semantic-invariant']).toBe(2);
     expect(
       report.checkerInventory.runtimeArchitecture?.callSites
         .filter((item) => item.helper === 'requireImportBoundary')
@@ -312,6 +311,12 @@ describe('Architecture Health diagnostics', () => {
     );
     expect(hidReadiness?.classification).toBe('semantic-invariant');
     expect(hidReadiness?.detail).toContain('passive Computer manifest reads');
+    const thinProject = report.checkerInventory.runtimeArchitecture?.callSites.find(
+      (item) => item.helper === 'requireThinRhProjectBoundary',
+    );
+    expect(thinProject?.classification).toBe('semantic-invariant');
+    expect(thinProject?.detail).toContain('preserve semantic authority');
+    expect(thinProject?.targetExpression).toBeUndefined();
     expect(
       report.checkerInventory.semanticModules?.some(
         (item) =>

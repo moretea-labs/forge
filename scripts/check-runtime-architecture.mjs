@@ -185,6 +185,53 @@ function requireImportBoundary(
   failures.push(...violations);
 }
 
+function thinRhProjectBoundaryViolations(sources) {
+  const adapterPath = 'adapters/mcp/runtime-gateway/rh-project-adapter.ts';
+  const adapterSources = sources.filter(({ path }) => path === adapterPath);
+  const forbiddenAuthorities = [
+    'transitionWorkHandle',
+    'writeWorkHandle',
+    'markWorkHandleFailed',
+    'executeWorkVerification',
+    'requestWorkImplementationReview',
+    'recordWorkCheckEvidence',
+    'repositoryGitCommit',
+    'repositoryGitFinishWorkflow',
+    'repositoryGitMergeBranch',
+    'repositoryGitDeleteBranch',
+    'repositoryGitRebaseOnto',
+  ];
+  return [
+    ...[...forbiddenIdentifierReferenceViolationsFromSources(adapterSources, forbiddenAuthorities)].map(
+      (violation) => 'thin rh_project must not own mechanical execution, checks, review or Git delivery: ' + violation,
+    ),
+    ...dependencyBoundaryViolationsFromSources(sources, [
+      {
+        id: 'thin-rh-project-no-work-persistence',
+        fromPaths: [adapterPath],
+        specifierPattern: /control-plane\/facade\/work-contract-store|kernel\/work\/infrastructure/,
+        targetPathPattern: /control-plane\/facade\/work-contract-store|kernel\/work\/infrastructure/,
+        description: 'rh_project must consume canonical semantic APIs instead of persistence infrastructure',
+      },
+    ]),
+  ];
+}
+
+function requireThinRhProjectBoundary(description, sources) {
+  for (const violation of thinRhProjectBoundaryViolations(sources)) failures.push(description + ': ' + violation);
+}
+
+const thinRhProjectBoundaryFixture = process.env.FORGE_THIN_RH_PROJECT_BOUNDARY_FIXTURE;
+if (thinRhProjectBoundaryFixture) {
+  const violations = thinRhProjectBoundaryViolations(JSON.parse(thinRhProjectBoundaryFixture).sources);
+  if (violations.length > 0) {
+    console.error(violations.join('\n'));
+    process.exit(1);
+  }
+  console.log('[thin-rh-project-boundary-fixture] OK');
+  process.exit(0);
+}
+
 function requireHidStatusPassiveReadContract(description) {
   const violations = conditionalCallAssignmentViolationsFromSources(
     sourceRecords(['src/runtime/plugins/computer-registration.ts']),
@@ -414,20 +461,14 @@ forbid(
   /operation === ['"](?:continue|verify|review|finalize|stop|delegate|controller_get_owner|controller_claim|controller_disposition|controller_release)['"]/,
   'thin rh_project must not route retired lifecycle/controller operations',
 );
-forbid(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  /\b(?:transitionWorkHandle|writeWorkHandle|markWorkHandleFailed|executeWorkVerification|requestWorkImplementationReview)\b/,
-  'rh_project must not own mechanical execution, verification or review authority',
-);
-forbid(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  /repositoryGit(?:Commit|FinishWorkflow|MergeBranch|DeleteBranch|RebaseOnto)\s*\(/,
-  'rh_project must not perform physical Git delivery',
-);
-forbid(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  /control-plane\/facade\/work-contract-store|kernel\/work\/infrastructure/,
-  'rh_project must consume canonical semantic APIs instead of persistence infrastructure',
+requireThinRhProjectBoundary(
+  'thin rh_project must preserve semantic authority and avoid mechanical execution or retired persistence',
+  sourceRecords([
+    'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
+    ...productionTypeScriptFiles().filter((path) =>
+      /control-plane\/facade\/work-contract-store|kernel\/work\/infrastructure/.test(path),
+    ),
+  ]),
 );
 forbid(
   'adapters/mcp/runtime-gateway/rh-project-plan-operations.ts',
@@ -1022,11 +1063,6 @@ for (const path of [...sourceFiles('src/runtime/control-plane'), ...sourceFiles(
   );
 }
 forbid(
-  'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  /executeWorkVerification|recordWorkCheckEvidence/,
-  'rh_project must not execute or attribute repository checks',
-);
-forbid(
   'src/cli/local-bridge/facade-api.ts',
   /runControllerCheck\s*\(/,
   'Local Bridge validation must use the canonical Process Runtime check path',
@@ -1108,7 +1144,7 @@ forbid(
 );
 forbid(
   'adapters/mcp/runtime-gateway/rh-project-adapter.ts',
-  /ImplementationReview|executeWorkVerification|work_finalize/,
+  /ImplementationReview|work_finalize/,
   'rh_project must not regain review, verification, or finalization behavior authority',
 );
 forbid(
