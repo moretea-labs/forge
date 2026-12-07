@@ -938,7 +938,10 @@ function additionalAscWriteRequest(actionId: string, args: Record<string, unknow
       throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Base territory must be an Apple three-letter territory code.', { retryable: false });
     if (date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(date))
       throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Invalid IAP price start date.', { retryable: false });
-    const inlineId = 'price-1';
+    // Apple JSON:API inline-create IDs must use the `${local-id}` marker in both the
+    // relationship reference and included[]; a bare ID is rejected with HTTP 409
+    // ENTITY_ERROR.INCLUDED.INVALID_ID (#733).
+    const inlineId = '${price-1}';
     return { method: 'POST', path: '/v1/inAppPurchasePriceSchedules', body: {
       data: { type: 'inAppPurchasePriceSchedules', relationships: {
         inAppPurchase: resource('inAppPurchases', purchaseId),

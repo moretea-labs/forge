@@ -798,10 +798,15 @@ describe('App Store Connect Xcode Cloud workflow actions', () => {
       body:{ data:{type:'inAppPurchasePriceSchedules',relationships:{
         baseTerritory:{data:{type:'territories',id:'USA'}},
         inAppPurchase:{data:{type:'inAppPurchases',id:'iap-pro'}},
-        manualPrices:{data:[{type:'inAppPurchasePrices',id:'price-1'}]},
-      }}, included:[{type:'inAppPurchasePrices',id:'price-1',attributes:{startDate:'2026-12-01'},
+        manualPrices:{data:[{type:'inAppPurchasePrices',id:'${price-1}'}]},
+      }}, included:[{type:'inAppPurchasePrices',id:'${price-1}',attributes:{startDate:'2026-12-01'},
         relationships:{inAppPurchasePricePoint:{data:{type:'inAppPurchasePricePoints',id:'point-USA'}}},
       }] } } });
+    // #733: Apple rejects bare inline IDs; reference and included[] must share one `${local-id}` marker.
+    const scheduleBody = (output as { request: { body: { data: { relationships: { manualPrices: { data: Array<{ id: string }> } } }; included: Array<{ id: string }> } } }).request.body;
+    const referenceId = scheduleBody.data.relationships.manualPrices.data[0]!.id;
+    expect(referenceId).toMatch(/^\$\{[A-Za-z0-9-]+\}$/);
+    expect(scheduleBody.included.map((entry) => entry.id)).toEqual([referenceId]);
     await expect(executeAppStoreConnectPluginAction(input(repoRoot, 'create_in_app_purchase_price_schedule', {
       purchase_id:'iap-pro',price_point_id:'p',base_territory:'US',dry_run:true,
     }))).rejects.toThrow('three-letter');
