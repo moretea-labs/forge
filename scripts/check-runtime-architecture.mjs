@@ -2,6 +2,10 @@
 import { readFileSync, existsSync, lstatSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, normalize, resolve } from 'node:path';
+import {
+  durableMutationOwnerViolationsFromSources,
+  uniqueExportedFunctionDeclarationViolationsFromSources,
+} from './lib/durable-mutation-ownership.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const failures = [];
@@ -265,98 +269,6 @@ function staticTypeScriptDependencyGraphFromSources(sources) {
 
 function staticTypeScriptDependencyGraph(files) {
   return staticTypeScriptDependencyGraphFromSources(files.map((path) => ({ path, source: text(path) })));
-}
-
-const DURABLE_MUTATION_OWNER_PATHS = new Map([
-  ['createRequirement', 'src/runtime/control-plane/persistence/requirement-store.ts'],
-  ['updateRequirement', 'src/runtime/control-plane/persistence/requirement-store.ts'],
-  ['saveSchedule', 'packages/kernel/scheduler/infrastructure/schedule-store.ts'],
-  ['updateSchedule', 'packages/kernel/scheduler/infrastructure/schedule-store.ts'],
-  ['persistScheduleRevision', 'packages/kernel/scheduler/infrastructure/schedule-store.ts'],
-  ['ensureForgeInstanceIdentity', 'packages/kernel/identity/infrastructure/identity-store.ts'],
-  ['recordCanonicalGrant', 'packages/kernel/identity/infrastructure/grant-store.ts'],
-  ['revokeCanonicalGrant', 'packages/kernel/identity/infrastructure/grant-store.ts'],
-  ['publishRuntimeRelease', 'src/runtime/root/release-store.ts'],
-  ['rollbackRuntimeRelease', 'src/runtime/root/release-store.ts'],
-  ['protectRuntimeReleaseAuthority', 'src/runtime/root/release-store.ts'],
-  ['ensureActiveRuntimeRelease', 'src/runtime/root/release-store.ts'],
-]);
-
-function durableMutationOwnerViolationsFromSources(sources) {
-  const ts = loadTypeScriptCompiler();
-  if (!ts) return new Set();
-  const violations = new Set();
-  for (const { path, source } of sources) {
-    const sourceFile = ts.createSourceFile(
-      path,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
-    const localStringConstants = new Map();
-    function visit(node) {
-      if (
-        ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.initializer &&
-        ts.isStringLiteralLike(node.initializer)
-      ) {
-        localStringConstants.set(node.name.text, node.initializer.text);
-      }
-      const declaredName =
-        ts.isFunctionDeclaration(node) && node.name
-          ? node.name.text
-          : ts.isVariableDeclaration(node) &&
-              ts.isIdentifier(node.name) &&
-              node.initializer &&
-              (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
-            ? node.name.text
-            : undefined;
-      if (
-        declaredName &&
-        DURABLE_MUTATION_OWNER_PATHS.has(declaredName) &&
-        path !== DURABLE_MUTATION_OWNER_PATHS.get(declaredName)
-      ) {
-        violations.add(`${path}::second mutation owner ${declaredName}`);
-      }
-      if (ts.isCallExpression(node)) {
-        const callName = ts.isIdentifier(node.expression)
-          ? node.expression.text
-          : ts.isPropertyAccessExpression(node.expression)
-            ? node.expression.name.text
-            : undefined;
-        if (
-          /^(?:writeControlPlaneRecord|writeControlPlaneRecordWithinTransaction|mutateControlPlaneRecord)$/.test(
-            callName ?? '',
-          ) &&
-          path !== DURABLE_MUTATION_OWNER_PATHS.get('createRequirement')
-        ) {
-          const record = node.arguments.find((argument) => ts.isObjectLiteralExpression(argument));
-          if (record) {
-            const namespace = record.properties.find(
-              (property) =>
-                ts.isPropertyAssignment(property) &&
-                (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) &&
-                property.name.text === 'namespace',
-            );
-            if (namespace && ts.isPropertyAssignment(namespace)) {
-              const value = namespace.initializer;
-              const literal = ts.isStringLiteralLike(value)
-                ? value.text
-                : ts.isIdentifier(value)
-                  ? localStringConstants.get(value.text)
-                  : undefined;
-              if (literal === 'requirement') violations.add(`${path}::direct requirement persistence writer`);
-            }
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(sourceFile);
-  }
-  return violations;
 }
 
 function kernelDomainSourceEdgeFailure(edge) {
@@ -2807,13 +2719,11 @@ for (const [label, owners] of b7LifecycleOwnerMarkers) {
   if (new Set(owners).size !== 1) failures.push(`${label} must have exactly one declared durable owner`);
 }
 const b7UniqueMutationSymbols = new Map([['ensureForgeInstanceIdentity', 'Forge instance identity creation']]);
-for (const [symbol, label] of b7UniqueMutationSymbols) {
-  let count = 0;
-  for (const path of productionTypeScriptFiles()) {
-    count += (text(path).match(new RegExp(`export\\s+(?:async\\s+)?function\\s+${symbol}\\s*\\(`, 'g')) ?? []).length;
-  }
-  if (count !== 1)
-    failures.push(`${label} must have exactly one exported production owner; found ${count} for ${symbol}`);
+for (const violation of uniqueExportedFunctionDeclarationViolationsFromSources(
+  b7ProductionFiles.map((path) => ({ path, source: text(path) })),
+  b7UniqueMutationSymbols,
+)) {
+  failures.push(violation);
 }
 // Thin Plan authority: Plan items are authored working memory. Work execution,
 // Plan admission and Plan revision must never re-acquire PlanStep execution

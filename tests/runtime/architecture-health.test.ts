@@ -1,0 +1,173 @@
+import { describe, expect, test } from 'bun:test';
+import { uniqueExportedFunctionDeclarationViolationsFromSources } from '../../scripts/lib/durable-mutation-ownership.mjs';
+import {
+  analyzeSourceGraph,
+  buildArchitectureHealthReport,
+  inventoryRuntimeArchitectureChecker,
+  moduleForPath,
+  stronglyConnectedComponents,
+  summarizeDependencyGraph,
+} from '../../scripts/lib/architecture-health.ts';
+
+describe('Durable mutation ownership AST contract', () => {
+  test('counts exported function declarations while ignoring comments, strings and private functions', () => {
+    const symbols = new Map([['ensureOwner', 'Owner creation']]);
+    const violations = uniqueExportedFunctionDeclarationViolationsFromSources(
+      [
+        {
+          path: 'src/owner.ts',
+          source: [
+            '// export function ensureOwner() {}',
+            "const example = 'export function ensureOwner() {}';",
+            'function ensureOwner() {}',
+            'export',
+            'async function ensureOwner',
+            '  () {}',
+            'export default function ensureOwner() {}',
+            'export function* ensureOwner() {}',
+            'export declare function ensureOwner(): void;',
+          ].join('\n'),
+        },
+      ],
+      symbols,
+    );
+
+    expect(violations.size).toBe(0);
+  });
+
+  test('rejects a second exported owner regardless of formatting', () => {
+    const symbols = new Map([['ensureOwner', 'Owner creation']]);
+    const violations = uniqueExportedFunctionDeclarationViolationsFromSources(
+      [
+        { path: 'src/owner.ts', source: 'export async function ensureOwner() {}' },
+        { path: 'src/legacy.ts', source: 'export\nfunction ensureOwner\n() {}' },
+      ],
+      symbols,
+    );
+
+    expect([...violations]).toEqual([
+      'Owner creation must have exactly one exported production owner; found 2 for ensureOwner',
+    ]);
+  });
+});
+
+describe('Architecture Health diagnostics', () => {
+  test('resolves TypeScript source imports including NodeNext JavaScript specifiers', () => {
+    const result = analyzeSourceGraph([
+      {
+        path: 'src/a.ts',
+        source: [
+          "import { value } from './b.js';",
+          "export { lazy } from './lazy';",
+          "const required = require('./required');",
+          "import settings from './settings.json';",
+          "import external from 'some-package';",
+        ].join('\n'),
+      },
+      { path: 'src/b.ts', source: 'export const value = 1;' },
+      { path: 'src/lazy.ts', source: 'export const lazy = true;' },
+      { path: 'src/required.ts', source: 'export const required = true;' },
+    ]);
+
+    expect([...(result.graph.get('src/a.ts') ?? [])].sort()).toEqual(['src/b.ts', 'src/lazy.ts', 'src/required.ts']);
+    expect(result.unresolvedRelativeImports).toEqual([]);
+    expect(result.nonRelativeImportCount).toBe(1);
+    expect(result.imports.some((item) => item.kind === 'require')).toBe(true);
+    expect(result.imports.some((item) => item.kind === 'dynamic-import')).toBe(false);
+  });
+
+  test('reports unresolved local source imports without treating assets as source files', () => {
+    const result = analyzeSourceGraph([
+      {
+        path: 'src/a.ts',
+        source: "import missing from './missing.js'; import settings from './settings.json';",
+      },
+    ]);
+
+    expect(result.unresolvedRelativeImports).toEqual([{ from: 'src/a.ts', specifier: './missing.js', line: 1 }]);
+  });
+
+  test('finds strongly connected components and ignores acyclic dependencies', () => {
+    const graph = new Map<string, Set<string>>([
+      ['a.ts', new Set(['b.ts'])],
+      ['b.ts', new Set(['a.ts', 'c.ts'])],
+      ['c.ts', new Set()],
+      ['d.ts', new Set(['d.ts'])],
+    ]);
+
+    expect(stronglyConnectedComponents(graph)).toEqual([['a.ts', 'b.ts'], ['d.ts']]);
+  });
+
+  test('uses path-derived module grouping only for diagnostic graph aggregation', () => {
+    expect(moduleForPath('packages/kernel/scheduler/domain/schedule.ts')).toBe('packages/kernel/scheduler');
+    expect(moduleForPath('src/runtime/plugins/gmail-adapter.ts')).toBe('src/runtime/plugins');
+    expect(moduleForPath('adapters/mcp/server.ts')).toBe('adapters/mcp');
+    expect(moduleForPath('src/effects/controller-home.ts')).toBe('src/effects');
+    expect(moduleForPath('packages/kernel/index.ts')).toBe('packages/kernel');
+  });
+
+  test('summarizes file and cross-module fan-in/fan-out', () => {
+    const graph = new Map<string, Set<string>>([
+      ['src/runtime/a/one.ts', new Set(['src/runtime/b/two.ts'])],
+      ['src/runtime/b/two.ts', new Set(['src/runtime/a/one.ts'])],
+      ['src/runtime/c/three.ts', new Set(['src/runtime/a/one.ts'])],
+    ]);
+
+    const summary = summarizeDependencyGraph(graph);
+    const moduleA = summary.modules.find((item) => item.module === 'src/runtime/a');
+    const moduleB = summary.modules.find((item) => item.module === 'src/runtime/b');
+
+    expect(summary.crossModuleEdgeCount).toBe(3);
+    expect(moduleA?.incomingModuleCount).toBe(2);
+    expect(moduleA?.outgoingModuleCount).toBe(1);
+    expect(moduleB?.incomingModuleCount).toBe(1);
+  });
+
+  test('classifies source-shape assertions separately from structural invariants', () => {
+    const inventory = inventoryRuntimeArchitectureChecker(
+      [
+        "requireText('src/a.ts', 'stable marker');",
+        "forbid('src/b.ts', /legacy/, 'legacy implementation remains absent');",
+        'requireAcyclicProductionTypeScript();',
+      ].join('\n'),
+    );
+
+    expect(inventory.helperCallCount).toBe(3);
+    expect(inventory.callSites).toHaveLength(3);
+    expect(inventory.callsByTarget['src/a.ts']).toBe(1);
+    expect(inventory.callsByClassification['source-shape-assertion']).toBe(1);
+    expect(inventory.callsByClassification['source-pattern-assertion']).toBe(1);
+    expect(inventory.callsByClassification['structural-invariant']).toBe(1);
+    expect(inventory.literalTargetCallCount).toBe(2);
+  });
+
+  test('builds a report-only baseline from the current repository', () => {
+    const report = buildArchitectureHealthReport({
+      root: process.cwd(),
+      revision: 'fixture-revision',
+      branch: 'fixture-branch',
+      workingTree: { changedPathCount: 0 },
+    });
+
+    expect(report.schemaVersion).toBe('forge-architecture-health/v1');
+    expect(report.reportOnly).toBe(true);
+    expect(report.policy.blocking).toBe(false);
+    expect(report.sourceCoverage.fileCount).toBeGreaterThan(0);
+    expect(report.dependencyGraph.fileCount).toBe(report.sourceCoverage.fileCount);
+    expect(report.checkerInventory.runtimeArchitecture?.helperCallCount).toBeGreaterThan(0);
+    expect(report.checkerInventory.sourceQuality?.scope).toBe('changed source files');
+    expect(report.checkerInventory.sourceQuality?.legacyBiomeFormatPathCount).toBeGreaterThan(0);
+    expect(report.checkerInventory.governedGateSteps?.task).toContain('source quality (format, lint, complexity)');
+    expect(report.checkerInventory.governedGateSteps?.main).toContain('task checks');
+    expect(report.checkerInventory.semanticModules?.[0]?.exportedFunctions).toContain(
+      'durableMutationOwnerViolationsFromSources',
+    );
+    expect(report.dependencyGraph.layerEdges.length).toBeGreaterThan(0);
+    expect(report.dependencyGraph.kernelCrossDomainApiEdges.total).toBeGreaterThan(0);
+    expect(report.checkerInventory.mutationAuthority?.declaredOwnerCount).toBeGreaterThan(0);
+    expect(report.checkerInventory.testGovernance?.unregisteredTestFileCount).toBe(0);
+    expect(report.checkerInventory.testGovernance?.missingRegisteredTestFileCount).toBe(0);
+    expect(report.interpretation.unknowns).toContain('Semantic cohesion and responsibility alignment');
+    expect(report.interpretation.unknowns).toContain('TypeScript path aliases and package export-map resolution');
+  });
+});

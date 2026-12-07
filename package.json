@@ -104,6 +104,7 @@
     "test:coverage": "bun test --coverage",
     "check:type": "bun x tsc --noEmit",
     "check:source-quality": "bun scripts/check-source-quality.mjs",
+    "architecture:health": "bun scripts/architecture-health-report.ts",
     "check:runtime-architecture": "bun scripts/check-candidate-architecture.ts",
     "check:repository-hygiene": "node scripts/check-repository-hygiene.mjs",
     "check:generated-authority": "node scripts/sync-generated-authority.mjs --check",

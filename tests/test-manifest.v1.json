@@ -138,6 +138,10 @@
       ]
     },
     {
+      "prefix": "scripts/lib/architecture-health.ts",
+      "modules": ["core"]
+    },
+    {
       "prefix": "src/runtime/shared/bounded-child-supervisor.ts",
       "modules": [
         "runner",
@@ -427,6 +431,10 @@
     "tests/runtime/agentmail-watch-adapter.test.ts": {
       "module": "core",
       "resource": "pure"
+    },
+    "tests/runtime/architecture-health.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
     },
     "tests/runtime/app-store-connect-plugin.test.ts": {
       "module": "ios",
