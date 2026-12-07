@@ -33,7 +33,7 @@ test('reads the schema-v2 Desktop default API profile used by the current Client
     );
 
     expect(readAutopilotProviderProfile(home, {})).toEqual({
-      provider: 'deepseek',
+      provider: 'api',
       endpoint: 'https://zro.moonmath.ai/v1',
       protocol: 'chat_completions',
       model: 'deepseek-v4.1-flash',

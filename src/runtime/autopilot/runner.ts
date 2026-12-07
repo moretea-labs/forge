@@ -294,14 +294,14 @@ function normalizeResponsesResponse(value: unknown): DeepSeekResponse {
   };
 }
 
-async function requestDeepSeek(
+async function requestApi(
   run: AutopilotRun,
   messages: DeepSeekMessage[],
   signal: AbortSignal,
   dependencies: AutopilotRunnerDependencies,
 ): Promise<DeepSeekResponse> {
   const apiKey = dependencies.apiKey ?? readAutopilotProviderApiKey(run.policy.endpoint);
-  if (!apiKey?.trim()) throw new Error('AUTOPILOT_DEEPSEEK_API_KEY_MISSING');
+  if (!apiKey?.trim()) throw new Error('AUTOPILOT_API_KEY_MISSING');
   const fetchImpl = dependencies.fetchImpl ?? fetch;
   const requestController = new AbortController();
   const forwardAbort = () => requestController.abort();
@@ -440,7 +440,7 @@ async function requestModel(
 ): Promise<DeepSeekResponse> {
   return run.policy.provider === 'joycode'
     ? requestJoyCode(run, messages, signal, dependencies)
-    : requestDeepSeek(run, messages, signal, dependencies);
+    : requestApi(run, messages, signal, dependencies);
 }
 
 function normalizeAutopilotCommand(value: unknown): string | string[] | undefined {

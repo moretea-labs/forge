@@ -56,7 +56,7 @@ export function activeAutopilotLoopCount(): number {
 
 
 function policyFromGrant(constraints: Record<string, unknown>): AutopilotPolicy {
-  const provider = constraints.provider === 'joycode' ? 'joycode' : 'deepseek';
+  const provider = constraints.provider === 'joycode' ? 'joycode' : 'api';
   return defaultAutopilotPolicy({
     provider,
     endpoint: String(constraints.endpoint ?? (provider === 'joycode' ? 'https://api-ai.jd.com' : 'https://api.deepseek.com')),
@@ -72,7 +72,7 @@ function policyFromGrant(constraints: Record<string, unknown>): AutopilotPolicy 
 function providerApiKey(policy: AutopilotPolicy, supplied?: string): string | undefined {
   if (policy.provider === 'joycode') return undefined;
   const apiKey = supplied ?? readAutopilotProviderApiKey(policy.endpoint);
-  if (!apiKey?.trim()) throw new Error('AUTOPILOT_DEEPSEEK_API_KEY_MISSING');
+  if (!apiKey?.trim()) throw new Error('AUTOPILOT_API_KEY_MISSING');
   return apiKey;
 }
 

@@ -5,7 +5,7 @@ import { join } from 'path';
 
 export type AutopilotProviderProtocol = 'chat_completions' | 'responses';
 
-export type AutopilotProvider = 'deepseek' | 'joycode';
+export type AutopilotProvider = 'api' | 'joycode';
 
 export interface AutopilotProviderProfile {
   provider: AutopilotProvider;
@@ -20,7 +20,7 @@ const ZRO_ENDPOINT = 'https://zro.moonmath.ai/v1';
 const JOYCODE_ENDPOINT = 'https://api-ai.jd.com';
 const JOYCODE_DEFAULT_MODEL = 'JoyAI-Code-1.6';
 const DEFAULT_PROFILE: AutopilotProviderProfile = {
-  provider: 'deepseek',
+  provider: 'api',
   endpoint: 'https://api.deepseek.com',
   protocol: 'chat_completions',
   model: 'deepseek-chat',
@@ -91,7 +91,7 @@ function selectedSchemaV2ApiProfile(
     : profiles[0];
   const profile = localApiProfile(selected);
   if (!profile) return undefined;
-  return { provider: 'deepseek', ...profile, source: 'desktop-local-api' };
+  return { provider: 'api', ...profile, source: 'desktop-local-api' };
 }
 
 // A headless Runtime can select an API profile without a desktop install.
@@ -111,9 +111,9 @@ function runtimeApiProfile(env: NodeJS.ProcessEnv): AutopilotProviderProfile | u
     throw new Error('AUTOPILOT_RUNTIME_API_PROFILE_INVALID');
   }
   return {
-    // The persisted deepseek discriminator currently selects the generic HTTP API runner.
-    // It is not a model brand restriction; migrate it with the unified Provider registry.
-    provider: 'deepseek',
+    // Runtime API profiles use the provider-neutral HTTP API runner.
+    // Endpoint, protocol, model and credential binding determine the concrete model service.
+    provider: 'api',
     endpoint: normalized,
     protocol,
     model: normalizedModel,
@@ -139,7 +139,7 @@ export function readAutopilotProviderProfile(
 
     // Schema v1 compatibility for older Desktop installations.
     const legacy = localApiProfile(parsed);
-    return legacy ? { provider: 'deepseek', ...legacy, source: 'desktop-local-api' } : { ...DEFAULT_PROFILE };
+    return legacy ? { provider: 'api', ...legacy, source: 'desktop-local-api' } : { ...DEFAULT_PROFILE };
   } catch {
     return { ...DEFAULT_PROFILE };
   }
