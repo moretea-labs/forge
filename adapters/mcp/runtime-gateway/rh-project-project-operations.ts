@@ -40,6 +40,7 @@ import {
   writeProjectIdentity,
 } from '../../../src/runtime/control-plane/workspace/workspace-store';
 import { resolveProjectIntent } from '../../../src/runtime/control-plane/workspace/project-intelligence';
+import { queryProjectBroadcasts } from '../../../src/runtime/control-plane/project-broadcast';
 import { result } from './result-adapter';
 
 const RH_PROJECT_PROJECT_OPERATIONS = new Set([
@@ -587,6 +588,11 @@ export function callRhProjectProjectOperation(
         detailLevel === 'detail'
           ? listProjectRevisionRecords(ctx.controllerHome, projectId!, record.revision, 50)
           : undefined;
+      const broadcastView = queryProjectBroadcasts(ctx.controllerHome, {
+        projectId: project.projectId,
+        limit: 10,
+        maxBytes: 8_192,
+      });
       return result(
         buildFacadeResult({
           summary: `Project ${projectId} retrieved at record revision ${record.revision}.`,
@@ -594,6 +600,23 @@ export function callRhProjectProjectOperation(
             authority: 'project_semantic',
             progressAuthority: 'github_issue_project',
             project,
+            activeBroadcasts: {
+              count: broadcastView.items.length,
+              totalCandidateCount: broadcastView.totalCandidateCount,
+              truncatedByBudget: broadcastView.truncatedByBudget,
+              items: broadcastView.items.map((entry) => ({
+                broadcastId: entry.value.broadcastId,
+                revision: entry.revision,
+                type: entry.value.type,
+                epistemicKind: entry.value.epistemicKind,
+                severity: entry.value.severity,
+                title: entry.value.title,
+                summary: entry.value.summary,
+                observedAt: entry.value.observedAt,
+                evidenceRefs: entry.value.evidenceRefs,
+                grantsExecutionPermission: false,
+              })),
+            },
             ...(!taskProjection ? projectTaskSummary(ctx, projectTasks(ctx, project.projectId)) : {}),
             ...(taskProjection ? taskProjection : {}),
             ...(revisionHistory ? { revisionHistory } : {}),

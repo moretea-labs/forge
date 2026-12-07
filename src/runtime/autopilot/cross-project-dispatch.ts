@@ -6,6 +6,7 @@ import {
   type CrossProjectRequirementDispatchSelection,
 } from '../control-plane/facade/cross-project-requirement-dispatch';
 import { listProjectPlacements } from '../control-plane/workspace/workspace-store';
+import { queryProjectBroadcasts } from '../control-plane/project-broadcast';
 import { repositoryCheckoutLifecycle } from '../repositories/registry';
 import { readAutopilotRun } from './store';
 import { activeAutopilotLoopCount, isAutopilotLoopActive, resumeAutopilot, startAutopilot } from './service';
@@ -79,6 +80,7 @@ export interface CrossProjectAutopilotDispatchDecision {
     | 'capacity'
     | 'dispatch_failed';
   detail?: string;
+  activeBroadcastIds?: string[];
 }
 
 export interface CrossProjectAutopilotDispatchResult {
@@ -358,8 +360,21 @@ export function dispatchAuthorizedCrossProjectRequirements(
   const startedRequirementIds: string[] = [];
   const resumedRequirementIds: string[] = [];
   const decisions: CrossProjectAutopilotDispatchDecision[] = [];
+  const broadcastIdsByProject = new Map<string, string[]>();
+  const nowIso = new Date(nowMs).toISOString();
 
   for (const candidate of selection.ready) {
+    let activeBroadcastIds = broadcastIdsByProject.get(candidate.projectId);
+    if (!activeBroadcastIds) {
+      activeBroadcastIds = queryProjectBroadcasts(input.controllerHome, {
+        projectId: candidate.projectId,
+        audienceKind: 'autopilot',
+        nowIso,
+        limit: 10,
+        maxBytes: 8_192,
+      }).items.map((item) => item.value.broadcastId);
+      broadcastIdsByProject.set(candidate.projectId, activeBroadcastIds);
+    }
     const result = dispatchOneCandidate({
       controllerHome: input.controllerHome,
       candidate,
@@ -372,7 +387,10 @@ export function dispatchAuthorizedCrossProjectRequirements(
       start,
       resume,
     });
-    decisions.push(result.decision);
+    decisions.push({
+      ...result.decision,
+      ...(activeBroadcastIds.length > 0 ? { activeBroadcastIds } : {}),
+    });
     if (result.started) {
       startedRequirementIds.push(candidate.requirementId);
       remainingSlots -= 1;
