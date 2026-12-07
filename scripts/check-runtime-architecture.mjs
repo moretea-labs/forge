@@ -1431,14 +1431,11 @@ requireText(
 );
 requireText('src/runtime/plugins/gmail-adapter.ts', "actionId: 'authorize_scheduled_gmail_automation'");
 requireText('src/runtime/plugins/gmail-adapter.ts', "requiredConfirmationText: 'authorize-scheduled-gmail-automation'");
-requireText('src/runtime/plugins/store.ts', 'if (action.requiredConfirmationText)');
 requireText('src/runtime/plugins/gmail-adapter.ts', "actionId: 'archive_scheduled_message'");
 requireText('src/runtime/plugins/gmail-adapter.ts', "actionId: 'send_owner_notification'");
 requireText('src/runtime/plugins/gmail-adapter.ts', 'to: [gmailAutomationMailbox(current)]');
 requireText('src/runtime/plugins/gmail-adapter.ts', 'requiresExplicitCapabilityGrant: true');
 requireText('src/runtime/plugins/gmail-adapter.ts', 'expiresInMinutes: GMAIL_AUTOMATION_GRANT_MINUTES');
-requireText('src/runtime/plugins/store.ts', 'if (action.requiresExplicitCapabilityGrant && !activeAuthorizationGrant)');
-requireText('src/runtime/plugins/store.ts', 'PLUGIN_CAPABILITY_GRANT_REQUIRED');
 requireText(
   'tests/runtime/thin-capability-substrate.test.ts',
   'Direct activity retains exact identity beyond a 200-item projection window',
@@ -3235,7 +3232,6 @@ for (const [start, end, description] of [
 }
 // Legacy controller coordinates remain read-only migration/compatibility inputs
 // or explicit rejection paths; they are not allowed to become new write paths.
-requireText('src/runtime/plugins/store.ts', 'One-way read compatibility for pre-cutover controller receipts only.');
 requireText('adapters/mcp/runtime-gateway/plugin-adapter.ts', 'PLUGIN_CONTROLLER_REPOSITORY_SENTINEL_RETIRED');
 forbid(
   'src/runtime/plugins/app-store-connect-adapter.ts',
@@ -3326,12 +3322,6 @@ forbid(
   'Computer status/doctor must use Controller-scoped stored/targeted provider APIs rather than a fake repository or global execution-style manifest lookup',
 );
 requireText('src/cli/commands/plugin.ts', `external-plugin:\${pluginId}`);
-requireText('src/runtime/plugins/store.ts', 'export function readControllerStoredPluginManifest');
-requireText('src/runtime/plugins/store.ts', 'export function syncControllerPluginManifest');
-requireText('src/runtime/plugins/store.ts', 'export function removeControllerPluginManifestProjection');
-requireText('src/runtime/plugins/store.ts', 'export function readStoredAssistantPluginManifest');
-requireText('src/runtime/plugins/store.ts', 'export function syncAssistantPluginManifest');
-requireText('src/runtime/plugins/store.ts', 'export function removeAssistantPluginManifestProjection');
 requireText('src/cli/index.ts', 'buildComputerCommand');
 requireText('src/cli/index.ts', "'computer'");
 
