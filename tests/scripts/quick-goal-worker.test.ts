@@ -3,6 +3,8 @@ import {
   buildQuickContinuationPrompt,
   buildQuickInitialGoalPrompt,
   classifyQuickWorkerRequirement,
+  quickGoalStarted,
+  stateDigest,
   type QuickWorkerRequirementState,
 } from '../../scripts/quick-goal-worker';
 
@@ -99,5 +101,15 @@ describe('Quick goal worker authority boundary', () => {
     });
     expect(prompt).toContain('不要重放上一轮未知副作用');
     expect(prompt).toContain('Forge MCP');
+  });
+  test('recognizes Quick background goal acknowledgment without treating prose completion as authority', () => {
+    expect(quickGoalStarted('Goal underway:\ncontinue this requirement')).toBe(true);
+    expect(quickGoalStarted('I think this requirement is done')).toBe(false);
+  });
+
+  test('canonical digest changes only when Forge progress state changes', () => {
+    expect(stateDigest(state)).toBe(stateDigest({ ...state }));
+    expect(stateDigest(state)).not.toBe(stateDigest({ ...state, revision: state.revision + 1 }));
+    expect(stateDigest(state)).not.toBe(stateDigest({ ...state, remainingWork: ['different'] }));
   });
 });
