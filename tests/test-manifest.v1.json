@@ -564,6 +564,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/composer-voice-approval-644.test.ts": {
+      "module": "runtime",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/computer-chatgpt-draft-cas.test.ts": {
       "module": "browser",
       "resource": "controller-home-isolated"

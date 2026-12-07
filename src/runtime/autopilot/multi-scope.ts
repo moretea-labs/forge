@@ -615,6 +615,9 @@ export function resumeScopedAutopilot(input: {
     }
   }
 
+  const clearedCheckpoints = checkpointPlanId
+    ? nextPolicy.checkpointPlanIds.filter((id) => id !== checkpointPlanId)
+    : nextPolicy.checkpointPlanIds;
   return updateScopedAutopilotRun(
     input.controllerHome,
     input.repoId,
@@ -622,7 +625,7 @@ export function resumeScopedAutopilot(input: {
     (latest) => ({
       ...latest,
       status: 'running',
-      policy: nextPolicy,
+      policy: { ...nextPolicy, checkpointPlanIds: clearedCheckpoints },
       ...(nextRouteDecision ? { routeDecision: nextRouteDecision } : {}),
       stopReason: undefined,
     }),
