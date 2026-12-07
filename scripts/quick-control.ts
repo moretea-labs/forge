@@ -134,7 +134,9 @@ async function withCdp<T>(run: (client: RawCdp) => Promise<T>): Promise<T> {
 }
 
 async function visibleText(client: RawCdp): Promise<string> {
-  return client.evaluate<string>(`document.querySelector('[data-automation-id=\"app-shell-ready\"]')?.innerText || document.body.innerText || ''`);
+  return client.evaluate<string>(
+    `document.querySelector('[data-automation-id=\"app-shell-ready\"]')?.innerText || document.body.innerText || ''`,
+  );
 }
 
 async function isGenerating(client: RawCdp): Promise<boolean> {
@@ -146,6 +148,16 @@ async function isGenerating(client: RawCdp): Promise<boolean> {
     const visible=r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none';
     return visible&&(text==='Stop'||aria==='Stop'||aria==='Stop generating');
   }))()`);
+}
+
+async function waitGoalStarted(client: RawCdp, beforeLength: number, timeoutMs = 90_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await sleep(1_000);
+    const current = await visibleText(client);
+    if (current.length > beforeLength && current.includes('Goal underway:')) return current;
+  }
+  throw new Error('QUICK_CONTROL_GOAL_START_TIMEOUT');
 }
 
 async function waitIdle(client: RawCdp, beforeLength: number, timeoutMs = 20 * 60_000): Promise<string> {
@@ -175,8 +187,8 @@ export async function quickStatus(): Promise<{
 }> {
   return withCdp(async (client) => {
     const state = await client.evaluate<{ url: string; model: string; effort?: string }>(`(()=>{
-      const mode=[...document.querySelectorAll('button')].find(b=>['Smart mode','Fast mode','Balanced mode'].includes(b.getAttribute('title')||''));
-      const model=mode?.getAttribute('title')?.replace(/ mode$/,'')||'?';
+      const mode=document.querySelector('[data-automation-id=\"chat-mode-selector\"]')||[...document.querySelectorAll('button')].find(b=>['Smart mode','Fast mode','Balanced mode'].includes(b.getAttribute('title')||''));
+      const model=(mode?.innerText||mode?.getAttribute('title')||'?').trim().replace(/ mode$/,'');
       const thinking=[...document.querySelectorAll('[role=menuitem]')].find(e=>(e.innerText||'').includes('Thinking'));
       const t=thinking ? (thinking.innerText||'') : '';
       const effort=t.includes('High')?'High':t.includes('Med')?'Med':t.includes('Low')?'Low':undefined;
@@ -199,12 +211,12 @@ function quoted(value: string): string {
 export async function setQuickModel(model: 'Smart' | 'Balanced' | 'Fast'): Promise<void> {
   await withCdp(async (client) => {
     const current = await client.evaluate<string>(`(()=>{
-      const b=[...document.querySelectorAll('button')].find(x=>['Smart mode','Fast mode','Balanced mode'].includes(x.getAttribute('title')||''));
+      const b=document.querySelector('[data-automation-id=\"chat-mode-selector\"]')||[...document.querySelectorAll('button')].find(x=>['Smart mode','Fast mode','Balanced mode'].includes(x.getAttribute('title')||''));
       return b ? (b.innerText||'').trim() : '';
     })()`);
     if (current === model) return;
     const opened = await client.evaluate<boolean>(`(()=>{
-      const b=[...document.querySelectorAll('button')].find(x=>['Smart mode','Fast mode','Balanced mode'].includes(x.getAttribute('title')||''));
+      const b=document.querySelector('[data-automation-id=\"chat-mode-selector\"]')||[...document.querySelectorAll('button')].find(x=>['Smart mode','Fast mode','Balanced mode'].includes(x.getAttribute('title')||''));
       if(!b)return false;b.click();return true;
     })()`);
     if (!opened) throw new Error('QUICK_CONTROL_MODEL_MENU_NOT_FOUND');
@@ -228,7 +240,7 @@ export async function setQuickEffort(effort: 'High' | 'Med' | 'Low'): Promise<vo
     })()`);
     if (!current) {
       const opened = await client.evaluate<boolean>(`(()=>{
-        const b=[...document.querySelectorAll('button')].find(x=>x.getAttribute('title')==='Smart mode');
+        const b=document.querySelector('[data-automation-id=\"chat-mode-selector\"]')||[...document.querySelectorAll('button')].find(x=>x.getAttribute('title')==='Smart mode');
         if(!b)return false;b.click();return true;
       })()`);
       if (!opened) throw new Error('QUICK_CONTROL_SMART_MODEL_REQUIRED');
@@ -301,7 +313,9 @@ export async function askQuick(text: string): Promise<string> {
       windowsVirtualKeyCode: 13,
       nativeVirtualKeyCode: 13,
     });
-    const result = await waitIdle(client, beforeLength);
+    const result = text.trimStart().startsWith('/goal')
+      ? await waitGoalStarted(client, beforeLength)
+      : await waitIdle(client, beforeLength);
     const tail = result
       .split('\n')
       .filter((line) => line.trim())
