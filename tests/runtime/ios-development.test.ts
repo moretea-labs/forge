@@ -1276,4 +1276,36 @@ describe('iOS development simulator reliability', () => {
       ),
     ).toBe(true);
   });
+
+  test('never returns a stale cached appPath when xcodebuild fails in reused DerivedData', async () => {
+    const repo = repository();
+    let call = 0;
+    setIosDevelopmentHooksForTest({
+      platform: () => 'darwin',
+      now: () => new Date('2026-08-22T00:00:00.000Z'),
+      runCommand: (command, args) => {
+        if (command === 'xcodebuild' && args.includes('-list')) {
+          return result(command, args, { stdout: JSON.stringify({ project: { schemes: ['Old'] } }) });
+        }
+        if (command === 'xcodebuild' && args[0] === 'build') {
+          call += 1;
+          const dd = args[args.indexOf('-derivedDataPath') + 1]!;
+          if (call === 1) {
+            mkdirSync(join(dd, 'Build', 'Products', 'Debug-iphoneos', 'Old.app'), { recursive: true });
+            return result(command, args, { stdout: 'BUILD SUCCEEDED' });
+          }
+          return result(command, args, { ok: false, status: 65, stderr: 'error: cannot find symbol in scope' });
+        }
+        return result(command, args);
+      },
+    });
+    const first = await iosAppBuild(repo.record, { scheme: 'Old', udid: 'P1', destinationPlatform: 'ios' });
+    expect('ok' in first ? first.ok : false).toBe(true);
+    expect('appPath' in first ? first.appPath : undefined).toBeTruthy();
+
+    const failed = await iosAppBuild(repo.record, { scheme: 'Old', udid: 'P1', destinationPlatform: 'ios' });
+    expect('ok' in failed ? failed.ok : false).toBe(false);
+    expect('appPath' in failed ? failed.appPath : undefined).toBeUndefined();
+    expect('error' in failed ? failed.error?.code : undefined).toBe('IOS_BUILD_FAILED');
+  });
 });

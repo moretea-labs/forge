@@ -1242,6 +1242,64 @@ describe('Requirement Autopilot',() => {
     expect(run.evidenceRefs).toEqual(['commit:responses']);
   });
 
+  test('does not execute a model response after the Requirement changes in flight', async () => {
+    const fx = fixture('revision-during-model');
+    const enrolled = authorize({
+      controllerHome: fx.controllerHome, repoId: fx.repository.repoId, checkoutId: fx.repository.activeCheckoutId,
+      requirementId: 'REQ-AUTO', confirmAuthorization: true,
+    });
+    createAutopilotRun(fx.controllerHome, {
+      repoId: fx.repository.repoId, checkoutId: enrolled.checkoutId, requirementId: 'REQ-AUTO',
+      requirementRevision: 1, grantId: enrolled.grant.grantId, policy: enrolled.policy,
+    });
+    let effects = 0;
+    await runAutopilotLoop(fx.controllerHome, fx.repository.repoId, 'REQ-AUTO', new AbortController().signal, {
+      apiKey: 'fixture-key',
+      toolDefinitions: executeCommandDefinition,
+      executeTool: async () => { effects++; return { ok: true }; },
+      validateAuthorization: () => ({ ok: true }),
+      fetchImpl: async () => {
+        reviseRequirementSemantic({ controllerHome: fx.controllerHome }, 'REQ-AUTO', {
+          expectedRevision: 1, outcomeStatement: 'A different approved goal.',
+        });
+        return response('execute_command', { command: ['touch', 'stale-effect'] });
+      },
+    });
+    expect(effects).toBe(0);
+    const run = readAutopilotRun(fx.controllerHome, fx.repository.repoId, 'REQ-AUTO')!.value;
+    expect(run.status).toBe('paused');
+    expect(run.stopReason).toContain('requirement_revision_changed');
+    expect(run.usage.turns).toBe(1);
+  });
+
+  test('does not execute a model response after its grant is revoked in flight', async () => {
+    const fx = fixture('revoked-during-model');
+    const enrolled = authorize({
+      controllerHome: fx.controllerHome, repoId: fx.repository.repoId, checkoutId: fx.repository.activeCheckoutId,
+      requirementId: 'REQ-AUTO', confirmAuthorization: true,
+    });
+    createAutopilotRun(fx.controllerHome, {
+      repoId: fx.repository.repoId, checkoutId: enrolled.checkoutId, requirementId: 'REQ-AUTO',
+      requirementRevision: 1, grantId: enrolled.grant.grantId, policy: enrolled.policy,
+    });
+    let valid = true;
+    let effects = 0;
+    await runAutopilotLoop(fx.controllerHome, fx.repository.repoId, 'REQ-AUTO', new AbortController().signal, {
+      apiKey: 'fixture-key',
+      toolDefinitions: executeCommandDefinition,
+      executeTool: async () => { effects++; return { ok: true }; },
+      validateAuthorization: () => ({ ok: valid, reason: 'authorization_expired_or_revoked' }),
+      fetchImpl: async () => {
+        valid = false;
+        return response('execute_command', { command: ['touch', 'revoked-effect'] });
+      },
+    });
+    expect(effects).toBe(0);
+    const run = readAutopilotRun(fx.controllerHome, fx.repository.repoId, 'REQ-AUTO')!.value;
+    expect(run.status).toBe('paused');
+    expect(run.stopReason).toBe('authorization_expired_or_revoked');
+  });
+
   test('rejects a remote-write command before the existing repository executor is invoked',async() => {
     const fx=fixture('risk');
     const enrolled=authorize({

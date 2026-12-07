@@ -717,23 +717,42 @@ export async function executeIosPluginAction(
         authenticationProvider === 'app_store_connect'
           ? resolveAppStoreConnectXcodeAuthenticationReference(input.repoRoot, input.controllerHome, input.repoId)
           : undefined;
-      return {
-        ...(await iosAppBuild(repository, {
-          scheme: stringValue(input.args.scheme) ?? projectDefaults?.scheme,
-          udid:
-            stringValue(input.args.udid) ??
-            (destinationPlatform === 'ios' ? previewDefaults?.physicalDevice?.udid : previewDefaults?.simulator?.udid),
-          simulatorName:
-            stringValue(input.args.simulator_name) ??
-            (destinationPlatform === 'ios_simulator' ? previewDefaults?.simulator?.name : undefined),
-          workspace: stringValue(input.args.workspace) ?? projectDefaults?.workspace,
-          project: stringValue(input.args.project) ?? projectDefaults?.project,
-          configuration: stringValue(input.args.configuration) ?? projectDefaults?.configuration,
-          destinationPlatform: destinationPlatform as 'ios' | 'ios_simulator' | undefined,
-          provisioning: allowProvisioningUpdates ? { allowUpdates: true, authentication } : undefined,
-          timeoutMs: typeof input.args.timeout_ms === 'number' ? input.args.timeout_ms : undefined,
-        })),
-      };
+      const buildResult = await iosAppBuild(repository, {
+        scheme: stringValue(input.args.scheme) ?? projectDefaults?.scheme,
+        udid:
+          stringValue(input.args.udid) ??
+          (destinationPlatform === 'ios' ? previewDefaults?.physicalDevice?.udid : previewDefaults?.simulator?.udid),
+        simulatorName:
+          stringValue(input.args.simulator_name) ??
+          (destinationPlatform === 'ios_simulator' ? previewDefaults?.simulator?.name : undefined),
+        workspace: stringValue(input.args.workspace) ?? projectDefaults?.workspace,
+        project: stringValue(input.args.project) ?? projectDefaults?.project,
+        configuration: stringValue(input.args.configuration) ?? projectDefaults?.configuration,
+        destinationPlatform: destinationPlatform as 'ios' | 'ios_simulator' | undefined,
+        provisioning: allowProvisioningUpdates ? { allowUpdates: true, authentication } : undefined,
+        timeoutMs: typeof input.args.timeout_ms === 'number' ? input.args.timeout_ms : undefined,
+      });
+      const buildSucceeded = 'ok' in buildResult ? Boolean(buildResult.ok) : Boolean(buildResult.ready);
+      if (!buildSucceeded) {
+        const errCode =
+          'error' in buildResult && buildResult.error && typeof buildResult.error === 'object' && 'code' in buildResult.error
+            ? String(buildResult.error.code)
+            : 'IOS_BUILD_FAILED';
+        const errMsg =
+          'error' in buildResult && buildResult.error && typeof buildResult.error === 'object' && 'message' in buildResult.error
+            ? String(buildResult.error.message)
+            : 'Xcode build failed.';
+        throw new AssistantPluginError(errCode, errMsg, {
+          retryable: false,
+          details: {
+            scheme: 'scheme' in buildResult ? buildResult.scheme : undefined,
+            configuration: 'configuration' in buildResult ? buildResult.configuration : undefined,
+            destination: 'destination' in buildResult ? buildResult.destination : undefined,
+            derivedDataPath: 'derivedDataPath' in buildResult ? buildResult.derivedDataPath : undefined,
+          },
+        });
+      }
+      return { ...buildResult };
     }
     case 'xcode_test': {
       const workflow = iosWorkflowConfigFor(input);

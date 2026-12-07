@@ -215,6 +215,7 @@ struct RuntimeSettingsSection: View {
     @ObservedObject var model: NativeWorkspace
     @State private var setupController = "chatgpt"
     @State private var copiedMcpCommand: String?
+  @State private var showControllerReconfigure = false
 
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -387,19 +388,26 @@ struct RuntimeSettingsSection: View {
                         .font(.system(size:11))
                         .foregroundStyle(ForgePalette.secondary)
                 }
-                if status.configured, !status.ready, let setup = status.setup, let summary = setup.summary {
+                if let guidance = ConnectionSetupGuidance.resolve( status:status) {
                     Divider()
                     VStack(alignment:.leading,spacing:6) {
                         HStack(spacing:8) {
-                            Text(setup.requiresUser ? "需要你的操作" : "下一步")
+                            Text(guidance.title)
                                 .font(.system(size:11.5,weight:.semibold))
                             Spacer()
+              Button(showControllerReconfigure ? "收起重新配置" : "更换连接方式") {
+                showControllerReconfigure.toggle()
+              }
+              .buttonStyle(.plain)
+              .foregroundStyle(ForgePalette.secondary)
+              .disabled(model.connectionLoading)
+              .accessibilityIdentifier("connection.setup.reconfigure")
                             Button("重新检测") { Task { await model.loadRuntimePage() } }
                                 .buttonStyle(.plain)
                                 .disabled(model.connectionLoading)
                         }
-                        Text(summary).font(.system(size:11.5)).foregroundStyle(ForgePalette.secondary)
-                        if let risk = setup.risk {
+                        Text(guidance.summary).font(.system(size:11.5)).foregroundStyle(ForgePalette.secondary)
+                        if let risk = guidance.risk {
                             let riskLabel: String? = switch risk {
                             case "readonly": "只读操作"
                             case "workspace_write": "将修改本机文件或配置"
@@ -415,10 +423,10 @@ struct RuntimeSettingsSection: View {
                     .padding(.top,2)
                     .accessibilityIdentifier("connection.setup.next")
                 }
-                if !status.configured {
+                if !status.configured || (showControllerReconfigure && !status.ready) {
                     Divider()
                     VStack(alignment:.leading,spacing:8) {
-                        Text("首次连接").font(.system(size:11.5,weight:.semibold))
+                        Text(status.configured ? "重新配置连接" :"首次连接").font(.system(size:11.5,weight:.semibold))
                         HStack(spacing:10) {
                             Menu {
                                 Button("ChatGPT") { setupController = "chatgpt" }
@@ -437,7 +445,8 @@ struct RuntimeSettingsSection: View {
                             .accessibilityIdentifier("connection.setup.controller")
                             Spacer()
                             Button(model.connectionLoading ? "配置中…" : "保存连接配置") {
-                                Task { await model.configureInitialControllerConnection(setupController) }
+                                Task { await model.configureInitialControllerConnection(setupController)
+                  if model.error == nil { showControllerReconfigure = false } }
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(model.connectionLoading)
@@ -539,11 +548,50 @@ struct SettingsPane: View {
     @State private var credentialToDelete: String?
     @State private var testingProfileId: String?
     @State private var connectionFeedback: (profileId:String,passed:Bool,message:String)?
+  @State private var hasUnsavedDraftChanges = false
+  @State private var lastSyncedSignature: String?
+  @State private var isSyncingDraft = false
 
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:ForgeClientDesign.Spacing.section + 6) {
                 Text("设置").font(ForgeClientDesign.Typography.sheetTitle)
+        if model.onboardingReturnToAgent || !model.selectedProviderReady {
+          HStack(spacing: 10) {
+            Image(systemName: model.selectedProviderReady ? "checkmark.circle.fill" : "sparkles")
+              .foregroundStyle(model.selectedProviderReady ? Color.green : ForgePalette.accent)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(model.selectedProviderReady ? "模型服务已就绪" : "引导设置 · 第 1 步：配置模型服务")
+                .font(.system(size: 12, weight: .semibold))
+              Text(
+                model.selectedProviderReady
+                  ? "已保存可用配置，可返回会话继续后续步骤。"
+                  : "选择或添加模型服务、导入 API Key 并点击「保存更改」，异步刷新不会清空你的草稿。"
+              )
+              .font(.system(size: 10.5))
+              .foregroundStyle(ForgePalette.secondary)
+            }
+            Spacer(minLength: 8)
+            Button(model.selectedProviderReady ? "返回会话继续" : "返回会话") {
+              model.onboardingReturnToAgent = false
+              model.show(.agent)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .accessibilityIdentifier("settings.onboarding.return")
+          }
+          .padding(12)
+          .background(
+            ForgePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+          )
+          .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .strokeBorder(
+                model.selectedProviderReady ? Color.green.opacity(0.35) : ForgePalette.hairline,
+                lineWidth: 1)
+          }
+          .accessibilityIdentifier("settings.onboarding.banner")
+        }
                 VStack(alignment:.leading,spacing:12) {
                     HStack(spacing:9) {
                         Circle().fill(model.selectedProviderReady ? Color.green : Color.orange)
@@ -713,10 +761,22 @@ struct SettingsPane: View {
             .frame(maxWidth:.infinity,alignment:.center)
         }
         .task(id:settingsSignature) {
+      if SettingsDraftSyncPolicy.shouldApplyServerSync(
+        hasUnsavedDraft: hasUnsavedDraftChanges,
+        force: false,
+        lastSyncedSignature: lastSyncedSignature,
+        incomingSignature: settingsSignature
+      ) {
             syncSettingsDraft()
             connectionFeedback=nil
+      }
         }
-        .onChange(of:profiles) { _ in connectionFeedback=nil }
+        .onChange(of:profiles) { _ in connectionFeedback=nil
+      if !isSyncingDraft { hasUnsavedDraftChanges = true }
+    }
+    .onChange(of: defaultProvider) { _ in
+      if !isSyncingDraft { hasUnsavedDraftChanges = true }
+    }
         .alert("删除 API Key？", isPresented: Binding(
             get: { credentialToDelete != nil },
             set: { if !$0 { credentialToDelete=nil } }
@@ -904,6 +964,12 @@ struct SettingsPane: View {
 
     private func syncSettingsDraft() {
         guard let settings=model.localApiSettings else { return }
+    isSyncingDraft = true
+    defer {
+      isSyncingDraft = false
+      lastSyncedSignature = settingsSignature
+      hasUnsavedDraftChanges = false
+    }
         profiles=settings.profiles.map(ProviderProfileDraft.init)
         defaultProvider = settings.defaultProvider == "api"
             ? (model.localApiSettings?.defaultApiProfile?.providerId ?? "api")
@@ -1004,10 +1070,13 @@ struct SettingsPane: View {
         saving=true
         let details=profiles.map { $0.detail(existing:existingProfile($0.id)) }
         Task {
-            _ = await model.saveLocalApiSettings(
+      let saved = await model.saveLocalApiSettings(
                 defaultProvider:defaultProvider,
                 profiles:details
             )
+      if saved {
+        syncSettingsDraft()
+      }
             saving=false
         }
     }

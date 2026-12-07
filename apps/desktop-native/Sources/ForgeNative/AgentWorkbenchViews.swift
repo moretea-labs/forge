@@ -186,6 +186,7 @@ struct AgentPane: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onChooseProject: () -> Void
+    let onAddLocalProject: () -> Void
     @Binding var selectedWorkSurfaceRaw: String
     @Binding var workSurfaceVisible: Bool
     @Binding var workSurfaceMaximized: Bool
@@ -193,6 +194,7 @@ struct AgentPane: View {
     init(
         model: NativeWorkspace,
         onChooseProject: @escaping () -> Void = {},
+        onAddLocalProject: @escaping () -> Void = {},
         selectedWorkSurfaceRaw: Binding<String>,
         workSurfaceVisible: Binding<Bool>,
         workSurfaceMaximized: Binding<Bool>
@@ -200,6 +202,7 @@ struct AgentPane: View {
         self.model = model
         self._streamState = ObservedObject(wrappedValue: model.streamState)
         self.onChooseProject = onChooseProject
+        self.onAddLocalProject = onAddLocalProject
         self._selectedWorkSurfaceRaw = selectedWorkSurfaceRaw
         self._workSurfaceVisible = workSurfaceVisible
         self._workSurfaceMaximized = workSurfaceMaximized
@@ -341,7 +344,8 @@ struct AgentPane: View {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:14) {
                         if model.thread?.messages.isEmpty != false {
-                            VStack(spacing:12) {
+                            let onboarding = model.agentOnboardingState
+                            VStack(spacing:14) {
                                 VStack(spacing:5) {
                                     Text("今天想完成什么？")
                                         .font(.system(size:18,weight:.semibold)).tracking(-0.25)
@@ -352,33 +356,118 @@ struct AgentPane: View {
                                         .lineSpacing(3)
                                         .frame(maxWidth:420)
                                 }
-                                if model.isProjectOnlyConversation {
-                                    if model.agentSendBlockReason == nil {
-                                        HStack(spacing:8) {
-                                            starterPromptButton("梳理项目需求",systemImage:"list.bullet.clipboard",
-                                                                prompt:"读取当前项目的 Requirement 与 Plan，整理目标、约束和待确认事项。",
-                                                                requiresCheckout:false)
-                                            starterPromptButton("制定下一步",systemImage:"arrow.turn.down.right",
-                                                                prompt:"基于当前项目的 Requirement 与 Plan，提出一个最小可验收的下一步；只分析，不执行代码操作。",
-                                                                requiresCheckout:false)
-                                        }
-                                    } else if !model.selectedProviderReady {
-                                        Button("设置模型") { model.show(.settings) }
-                                            .buttonStyle(.forgeText)
-                                            .accessibilityIdentifier("agent.onboarding.provider")
+                                if onboarding.isLoading {
+                                    HStack(spacing:8) {
+                                        ProgressView().controlSize(.small)
+                                        Text(onboarding.loadingLabel ?? "正在检查配置状态…")
+                                            .font(.system(size:12))
+                                            .foregroundStyle(ForgePalette.secondary)
                                     }
-                                } else if !model.checkoutIsAvailable || !model.selectedProviderReady {
-                                    HStack(spacing:12) {
-                                        if !model.checkoutIsAvailable {
-                                            Button(model.thread?.repoId == nil ? "选择或添加项目" : "选择工作区",action:onChooseProject)
+                                    .padding(.horizontal,14)
+                                    .padding(.vertical,10)
+                                    .background(ForgePalette.surface,in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                                    .accessibilityIdentifier("agent.onboarding.loading")
+                                } else if !onboarding.isReady {
+                                    VStack(alignment:.leading,spacing:10) {
+                                        HStack {
+                                            Text("开始前准备")
+                                                .font(.system(size:11.5,weight:.semibold))
+                                            Spacer()
+                                            Text("\(onboarding.completedStepCount)/\(onboarding.totalStepCount) 已就绪")
+                                                .font(.system(size:10.5))
+                                                .foregroundStyle(ForgePalette.secondary)
+                                                .monospacedDigit()
+                                        }
+                                        HStack(spacing:10) {
+                                            Image(systemName:onboarding.providerReady ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(onboarding.providerReady ? Color.green : Color.orange)
+                                            VStack(alignment:.leading,spacing:2) {
+                                                Text("1. 配置模型服务")
+                                                    .font(.system(size:12,weight:.medium))
+                                                Text(onboarding.providerReady ? "当前模型服务已就绪" : "添加 API Provider 或登录 JoyCode 后即可开始对话")
+                                                    .font(.system(size:10.5))
+                                                    .foregroundStyle(ForgePalette.secondary)
+                                            }
+                                            Spacer(minLength:8)
+                                            if !onboarding.providerReady {
+                                                Button("设置模型") {
+                                                    model.onboardingReturnToAgent = true
+                                                    model.show(.settings)
+                                                }
                                                 .buttonStyle(.borderedProminent)
-                                                .accessibilityIdentifier("agent.onboarding.project")
-                                        }
-                                        if !model.selectedProviderReady {
-                                            Button("设置模型") { model.show(.settings) }
-                                                .buttonStyle(.forgeText)
+                                                .controlSize(.small)
                                                 .accessibilityIdentifier("agent.onboarding.provider")
+                                            }
                                         }
+                                        if onboarding.requiresProject {
+                                            Divider()
+                                            HStack(spacing:10) {
+                                                Image(systemName:onboarding.projectReady ? "checkmark.circle.fill" : "circle")
+                                                    .foregroundStyle(onboarding.projectReady ? Color.green : Color.orange)
+                                                VStack(alignment:.leading,spacing:2) {
+                                                    Text("2. 绑定本地代码工作区")
+                                                        .font(.system(size:12,weight:.medium))
+                                                    Text(onboarding.projectReady
+                                                         ? "已绑定可用工作区"
+                                                         : (onboarding.hasRegisteredProjects
+                                                            ? "选择已有项目工作区，或添加新的本地 Git 目录"
+                                                            : "添加本地 Git 仓库后即可执行代码与验证操作"))
+                                                        .font(.system(size:10.5))
+                                                        .foregroundStyle(ForgePalette.secondary)
+                                                }
+                                                Spacer(minLength:8)
+                                                if !onboarding.projectReady {
+                                                    if onboarding.hasRegisteredProjects {
+                                                        Button(onboarding.hasBoundRepo ? "选择工作区" : "选择项目",action:onChooseProject)
+                                                            .buttonStyle(.borderedProminent)
+                                                            .controlSize(.small)
+                                                            .accessibilityIdentifier("agent.onboarding.project")
+                                                        Button("添加本地…",action:onAddLocalProject)
+                                                            .buttonStyle(.forgeText)
+                                                            .controlSize(.small)
+                                                            .accessibilityIdentifier("agent.onboarding.add-project")
+                                                    } else {
+                                                        Button("添加本地项目…",action:onAddLocalProject)
+                                                            .buttonStyle(.borderedProminent)
+                                                            .controlSize(.small)
+                                                            .accessibilityIdentifier("agent.onboarding.project")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let regError = onboarding.registrationError, !regError.isEmpty {
+                                            Divider()
+                                            HStack(alignment:.top,spacing:8) {
+                                                Image(systemName:"exclamationmark.triangle.fill")
+                                                    .foregroundStyle(.orange)
+                                                Text(regError)
+                                                    .font(.system(size:11))
+                                                    .foregroundStyle(.orange)
+                                                    .fixedSize(horizontal:false,vertical:true)
+                                                Spacer(minLength:6)
+                                                Button("重试",action:onAddLocalProject)
+                                                    .buttonStyle(.plain)
+                                                    .font(.system(size:11,weight:.medium))
+                                            }
+                                            .accessibilityIdentifier("agent.onboarding.error")
+                                        }
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth:480,alignment:.leading)
+                                    .background(ForgePalette.surface,in:RoundedRectangle(cornerRadius:12,style:.continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius:12,style:.continuous)
+                                            .strokeBorder(ForgePalette.hairline,lineWidth:1)
+                                    }
+                                    .accessibilityIdentifier("agent.onboarding.card")
+                                } else if model.isProjectOnlyConversation {
+                                    HStack(spacing:8) {
+                                        starterPromptButton("梳理项目需求",systemImage:"list.bullet.clipboard",
+                                                            prompt:"读取当前项目的 Requirement 与 Plan，整理目标、约束和待确认事项。",
+                                                            requiresCheckout:false)
+                                        starterPromptButton("制定下一步",systemImage:"arrow.turn.down.right",
+                                                            prompt:"基于当前项目的 Requirement 与 Plan，提出一个最小可验收的下一步；只分析，不执行代码操作。",
+                                                            requiresCheckout:false)
                                     }
                                 } else {
                                     HStack(spacing:8) {

@@ -11,7 +11,6 @@ struct ForgeWorkspaceView: View {
     @State private var deleteThreadId: String?
     @State private var projectPickerShown = false
     @State private var projectSearch = ""
-    @State private var registeringProject = false
     @State private var expandedProjectRepoId: String?
     @State private var expandedProjectCheckouts: [ProjectCheckoutChoice] = []
     @State private var projectCheckoutsLoading = false
@@ -1534,18 +1533,18 @@ struct ForgeWorkspaceView: View {
                 chooseProjectDirectory(keepZen:model.zenMode)
             } label: {
                 HStack(spacing:8) {
-                    if registeringProject {
+                    if model.registeringProject {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName:"folder.badge.plus")
                     }
-                    Text(registeringProject ? "正在添加…" : "添加本地项目…")
+                    Text(model.registeringProject ? "正在添加…" : "添加本地项目…")
                     Spacer()
                 }
                 .font(.system(size:11.5,weight:.medium))
             }
             .buttonStyle(.plain)
-            .disabled(registeringProject || model.busy)
+            .disabled(model.registeringProject || model.busy)
         }
         .padding(14).frame(width:380)
     }
@@ -1599,6 +1598,12 @@ struct ForgeWorkspaceView: View {
     }
 
     private func chooseProjectDirectory(keepZen: Bool = false) {
+        guard !model.registeringProject, !model.busy else { return }
+        // Dismiss the transient popover cleanly before opening a modal panel so
+        // AppKit focus shifts do not leave stale popover state behind. Progress
+        // and errors are surfaced persistently on NativeWorkspace.
+        projectPickerShown = false
+        projectSearch = ""
         let panel = NSOpenPanel()
         panel.title = "添加 Forge 项目"
         panel.prompt = "添加"
@@ -1607,14 +1612,8 @@ struct ForgeWorkspaceView: View {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        registeringProject = true
         Task {
-            let ok = await model.registerProject(path:url.path,openConversation: !keepZen)
-            registeringProject = false
-            if ok {
-                projectPickerShown = false
-                projectSearch = ""
-            }
+            _ = await model.registerProject(path:url.path,openConversation: !keepZen)
         }
     }
 
@@ -1625,6 +1624,7 @@ struct ForgeWorkspaceView: View {
                 AgentPane(
                     model:model,
                     onChooseProject:{ projectPickerShown = true },
+                    onAddLocalProject:{ chooseProjectDirectory(keepZen:false) },
                     selectedWorkSurfaceRaw:$selectedWorkSurfaceRaw,
                     workSurfaceVisible:$workSurfaceVisible,
                     workSurfaceMaximized:$workSurfaceMaximized

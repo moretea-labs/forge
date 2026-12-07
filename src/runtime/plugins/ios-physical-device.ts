@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'fs';
-import { join, relative, resolve, sep } from 'path';
+import { chmodSync, existsSync, lstatSync, readdirSync, statSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'fs';
+import { basename, join, relative, resolve, sep } from 'path';
 import { spawnSync } from 'child_process';
 import { performance } from 'perf_hooks';
 import { repositoryControllerRoot } from '../../effects/controller-home';
@@ -2108,11 +2108,28 @@ export async function executeIosPhysicalDeviceAction(
       3 * 60_000,
     );
     recordTiming(timingStages, 'appInstall', installStartedAt, false);
+    const binaryModifiedAt = (() => {
+      try {
+        let newestMs = statSync(appPath).mtimeMs;
+        for (const entry of readdirSync(appPath)) {
+          if (entry.endsWith('.debug.dylib') || entry === basename(appPath, '.app')) {
+            const entryStat = statSync(join(appPath, entry));
+            if (entryStat.mtimeMs > newestMs) newestMs = entryStat.mtimeMs;
+          }
+        }
+        return new Date(newestMs).toISOString();
+      } catch {
+        return undefined;
+      }
+    })();
     return finishTimedResult(actionStartedAt, timingStages, {
       provider: 'coredevice',
       device: selected,
       installed: true,
       appPath: relative(input.repoRoot, appPath),
+      bundleId: identity.bundleId,
+      cdHash: identity.cdHash,
+      binaryModifiedAt,
       result: objectValue(response.result),
     });
   }

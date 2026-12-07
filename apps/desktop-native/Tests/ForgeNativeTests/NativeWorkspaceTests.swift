@@ -578,10 +578,10 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertTrue(planningSnapshot?.contains("Critical controls are one tap away.") == true)
     XCTAssertTrue(planningSnapshot?.contains("Flatten secondary pages") == true)
     let frozenPacket = """
-    [Forge frozen delegation context — read-only evidence snapshot]
-    \(planningSnapshot ?? "")
-    [End frozen delegation context]
-    """
+      [Forge frozen delegation context — read-only evidence snapshot]
+      \(planningSnapshot ?? "")
+      [End frozen delegation context]
+      """
     let advisoryArguments = NativeWorkspace.agentProfileConsultationApiArguments(
       profile: advisoryProfile,
       task: "Improve the settings screen",
@@ -6811,4 +6811,148 @@ extension NativeWorkspaceTests {
         "firstTokenReportedRounds": 3,
       ]))
   }
+
+  func testAgentOnboardingStateAvoidsStartupAndCheckoutFlashes() {
+    let startup = AgentOnboardingState.resolve(
+      initialRefreshCompleted: false,
+      settingsLoading: false,
+      checkoutContextLoading: false,
+      registeringProject: false,
+      registrationError: nil,
+      providerReady: false,
+      checkoutIsAvailable: false,
+      isProjectOnlyConversation: false,
+      hasBoundRepo: false,
+      hasRegisteredProjects: false
+    )
+    XCTAssertTrue(startup.isLoading)
+    XCTAssertFalse(startup.isReady)
+
+    let registering = AgentOnboardingState.resolve(
+      initialRefreshCompleted: true,
+      settingsLoading: false,
+      checkoutContextLoading: false,
+      registeringProject: true,
+      registrationError: nil,
+      providerReady: true,
+      checkoutIsAvailable: false,
+      isProjectOnlyConversation: false,
+      hasBoundRepo: false,
+      hasRegisteredProjects: false
+    )
+    XCTAssertTrue(registering.isLoading)
+    XCTAssertEqual(registering.loadingLabel, "正在添加本地项目并初始化工作区…")
+
+    let checkoutValidating = AgentOnboardingState.resolve(
+      initialRefreshCompleted: true,
+      settingsLoading: false,
+      checkoutContextLoading: true,
+      registeringProject: false,
+      registrationError: nil,
+      providerReady: true,
+      checkoutIsAvailable: false,
+      isProjectOnlyConversation: false,
+      hasBoundRepo: true,
+      hasRegisteredProjects: true
+    )
+    XCTAssertTrue(checkoutValidating.isLoading)
+    XCTAssertEqual(checkoutValidating.loadingLabel, "正在验证当前工作区…")
+
+    let needsBoth = AgentOnboardingState.resolve(
+      initialRefreshCompleted: true,
+      settingsLoading: false,
+      checkoutContextLoading: false,
+      registeringProject: false,
+      registrationError: "目录不是有效的 Git 仓库",
+      providerReady: false,
+      checkoutIsAvailable: false,
+      isProjectOnlyConversation: false,
+      hasBoundRepo: false,
+      hasRegisteredProjects: false
+    )
+    XCTAssertFalse(needsBoth.isLoading)
+    XCTAssertFalse(needsBoth.isReady)
+    XCTAssertEqual(needsBoth.completedStepCount, 0)
+    XCTAssertEqual(needsBoth.totalStepCount, 2)
+    XCTAssertEqual(needsBoth.registrationError, "目录不是有效的 Git 仓库")
+
+    let ready = AgentOnboardingState.resolve(
+      initialRefreshCompleted: true,
+      settingsLoading: false,
+      checkoutContextLoading: false,
+      registeringProject: false,
+      registrationError: nil,
+      providerReady: true,
+      checkoutIsAvailable: true,
+      isProjectOnlyConversation: false,
+      hasBoundRepo: true,
+      hasRegisteredProjects: true
+    )
+    XCTAssertFalse(ready.isLoading)
+    XCTAssertTrue(ready.isReady)
+    XCTAssertEqual(ready.completedStepCount, 2)
+}
+
+  func testSettingsDraftSyncPolicyPreservesUnsavedDraftAcrossAsyncRefresh() {
+    XCTAssertTrue(
+      SettingsDraftSyncPolicy.shouldApplyServerSync(
+        hasUnsavedDraft: false,
+        force: false,
+        lastSyncedSignature: nil,
+        incomingSignature: "sig-1"
+      )
+    )
+    XCTAssertFalse(
+      SettingsDraftSyncPolicy.shouldApplyServerSync(
+        hasUnsavedDraft: true,
+        force: false,
+        lastSyncedSignature: "sig-1",
+        incomingSignature: "sig-2"
+      )
+    )
+    XCTAssertTrue(
+      SettingsDraftSyncPolicy.shouldApplyServerSync(
+        hasUnsavedDraft: true,
+        force: true,
+        lastSyncedSignature: "sig-1",
+        incomingSignature: "sig-2"
+      )
+    )
+    XCTAssertTrue(
+      SettingsDraftSyncPolicy.shouldApplyServerSync(
+        hasUnsavedDraft: false,
+        force: false,
+        lastSyncedSignature: "sig-1",
+        incomingSignature: "sig-2"
+      )
+    )
+  }
+
+  func testConnectionSetupGuidanceFallsBackWhenSetupSummaryMissing() {
+    let statusWithoutSetup = ControllerConnectionDetail(
+      configured: true,
+      ready: false,
+      controller: ConnectionComponentDetail(ready: true, title: "Controller", detail: "ok"),
+      tunnel: ConnectionComponentDetail(ready: false, title: "Tunnel", detail: "offline"),
+      repairAvailable: false,
+      repairLabel: "重新连接",
+      setup: nil
+    )
+    let fallback = ConnectionSetupGuidance.resolve(status: statusWithoutSetup)
+    XCTAssertNotNil(fallback)
+    XCTAssertEqual(fallback?.isFallback, true)
+    XCTAssertTrue(fallback?.summary.contains("远程连接") == true)
+
+    let readyStatus = ControllerConnectionDetail(
+      configured: true,
+      ready: true,
+      controller: ConnectionComponentDetail(ready: true, title: "Controller", detail: "ok"),
+      tunnel: ConnectionComponentDetail(ready: true, title: "Tunnel", detail: "ok"),
+      repairAvailable: false,
+      repairLabel: "重新连接",
+      setup: nil
+    )
+    XCTAssertNil(ConnectionSetupGuidance.resolve(status: readyStatus))
+  }
+
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, statSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'fs';
 import { basename, dirname, join, relative, resolve, sep } from 'path';
 import { spawnSync } from 'child_process';
 import { runBoundedChild } from '../shared/bounded-child-supervisor';
@@ -778,11 +778,29 @@ export async function iosAppBuild(
   );
   const safeStdout = redactBoundedText(result.stdout);
   const safeStderr = redactBoundedText(result.stderr);
-  const builtApps = findBuiltApps(repository, derivedDataPath);
+  const builtApps = result.ok ? findBuiltApps(repository, derivedDataPath) : [];
   const priorSet = new Set(priorBuiltApps);
   const newBuiltApps = builtApps.filter((candidate) => !priorSet.has(candidate));
-  const selected = selectBuiltAppProduct(scheme, newBuiltApps.length > 0 ? newBuiltApps : builtApps);
+  const selected = result.ok
+    ? selectBuiltAppProduct(scheme, newBuiltApps.length > 0 ? newBuiltApps : builtApps)
+    : { appPath: undefined, error: undefined };
   const productError = result.ok ? selected.error : undefined;
+  const binaryModifiedAt = (() => {
+    if (!result.ok || !selected.appPath) return undefined;
+    const absApp = resolve(repository.canonicalRoot, selected.appPath);
+    try {
+      let newestMs = statSync(absApp).mtimeMs;
+      for (const entry of readdirSync(absApp)) {
+        if (entry.endsWith('.debug.dylib') || entry === basename(absApp, '.app')) {
+          const entryStat = statSync(join(absApp, entry));
+          if (entryStat.mtimeMs > newestMs) newestMs = entryStat.mtimeMs;
+        }
+      }
+      return new Date(newestMs).toISOString();
+    } catch {
+      return undefined;
+    }
+  })();
   return {
     ready: result.ok && Boolean(selected.appPath),
     ok: result.ok && Boolean(selected.appPath),
@@ -791,7 +809,8 @@ export async function iosAppBuild(
     destination,
     derivedDataPath: relative(repository.canonicalRoot, derivedDataPath),
     derivedDataReused,
-    appPath: selected.appPath,
+    appPath: result.ok ? selected.appPath : undefined,
+    binaryModifiedAt,
     builtApps,
     newBuiltApps,
     command: safeCommand,
