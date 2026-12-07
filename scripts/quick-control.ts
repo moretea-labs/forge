@@ -134,7 +134,7 @@ async function withCdp<T>(run: (client: RawCdp) => Promise<T>): Promise<T> {
 }
 
 async function visibleText(client: RawCdp): Promise<string> {
-  return client.evaluate<string>(`document.body.innerText || ''`);
+  return client.evaluate<string>(`document.querySelector('[data-automation-id=\"app-shell-ready\"]')?.innerText || document.body.innerText || ''`);
 }
 
 async function isGenerating(client: RawCdp): Promise<boolean> {
