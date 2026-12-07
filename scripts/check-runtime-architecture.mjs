@@ -2606,10 +2606,11 @@ forbid(
   'Local Bridge must never recommend retired Work lifecycle as the migration path',
 );
 requireMissing('src/runtime/control-plane/execution/work-handle-history.ts');
+requireMissing('src/runtime/model-clients/deepseek-adapter.ts');
 for (const path of [
   'adapters/mcp/runtime-gateway/runtime-tool-definitions.ts',
   'adapters/mcp/runtime-gateway/routing-policy.ts',
-  'src/runtime/model-clients/deepseek-adapter.ts',
+  'src/runtime/model-clients/structured-decision-executor.ts',
 ]) {
   forbid(
     path,
