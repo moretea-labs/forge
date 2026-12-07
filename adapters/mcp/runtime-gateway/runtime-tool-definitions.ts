@@ -446,6 +446,84 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
         enum: ['updated_at', 'display_name', 'status'],
         description: 'Sort key for project_list; defaults to updated_at.',
       },
+      broadcast_key: {
+        type: 'string',
+        description: 'Storage key of a Project Broadcast record for project_broadcast_consume or project_broadcast_supersede.',
+      },
+      broadcast_id: {
+        type: 'string',
+        description: 'Optional caller-supplied broadcast identifier for project_broadcast_publish.',
+      },
+      broadcast_type: {
+        type: 'string',
+        enum: ['fact', 'recommendation', 'decision', 'priority', 'constraint', 'blocker', 'delivery', 'invalidation'],
+        description: 'Broadcast semantic category for project_broadcast_publish.',
+      },
+      epistemic_kind: {
+        type: 'string',
+        enum: ['fact', 'recommendation', 'user_authorized_decision'],
+        description: 'Distinguishes facts, recommendations, and user-authorized decisions; broadcasts never grant execution permission.',
+      },
+      severity: {
+        type: 'string',
+        enum: ['info', 'important', 'urgent', 'critical'],
+        description: 'Broadcast severity for project_broadcast_publish.',
+      },
+      title: {
+        type: 'string',
+        description: 'Short bounded title for project_broadcast_publish.',
+      },
+      summary: {
+        type: 'string',
+        description: 'Bounded summary for project_broadcast_publish.',
+      },
+      idempotency_key: {
+        type: 'string',
+        description: 'Idempotency key for project_broadcast_publish.',
+      },
+      consumer_id: {
+        type: 'string',
+        description: 'Agent or consumer identifier for project_broadcast_query / project_broadcast_consume.',
+      },
+      consumption_action: {
+        type: 'string',
+        enum: ['deliver', 'ack', 'apply', 'defer'],
+        description: 'Consumption lifecycle transition for project_broadcast_consume.',
+      },
+      supersedes: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional prior broadcast keys superseded by project_broadcast_publish.',
+      },
+      expires_at: {
+        type: 'string',
+        description: 'Optional ISO-8601 expiry timestamp for project_broadcast_publish.',
+      },
+      audience_kind: {
+        type: 'string',
+        enum: ['all_project_agents', 'agent', 'role', 'autopilot'],
+        description: 'Optional audience scope for project_broadcast_publish or project_broadcast_query.',
+      },
+      since_cursor_observed_at: {
+        type: 'string',
+        description: 'Optional reconnect cursor timestamp for project_broadcast_query.',
+      },
+      include_expired: {
+        type: 'boolean',
+        description: 'Include expired broadcasts in project_broadcast_query (defaults to false).',
+      },
+      include_superseded: {
+        type: 'boolean',
+        description: 'Include superseded broadcasts in project_broadcast_query (defaults to false).',
+      },
+      max_bytes: {
+        type: 'number',
+        description: 'Bounded payload byte budget for project_broadcast_query.',
+      },
+      note: {
+        type: 'string',
+        description: 'Optional consumption note for project_broadcast_consume.',
+      },
       requirement_id: {
         type: 'string',
         description:

@@ -40,7 +40,17 @@ import {
   writeProjectIdentity,
 } from '../../../src/runtime/control-plane/workspace/workspace-store';
 import { resolveProjectIntent } from '../../../src/runtime/control-plane/workspace/project-intelligence';
-import { queryProjectBroadcasts } from '../../../src/runtime/control-plane/project-broadcast';
+import {
+  publishProjectBroadcast,
+  queryProjectBroadcasts,
+  recordProjectBroadcastConsumption,
+  supersedeProjectBroadcast,
+  type ProjectBroadcastAudience,
+  type ProjectBroadcastConsumptionAction,
+  type ProjectBroadcastEpistemicKind,
+  type ProjectBroadcastSeverity,
+  type ProjectBroadcastType,
+} from '../../../src/runtime/control-plane/project-broadcast';
 import { result } from './result-adapter';
 
 const RH_PROJECT_PROJECT_OPERATIONS = new Set([
@@ -50,6 +60,10 @@ const RH_PROJECT_PROJECT_OPERATIONS = new Set([
   'project_resolve',
   'project_revise',
   'project_attach_requirement',
+  'project_broadcast_publish',
+  'project_broadcast_query',
+  'project_broadcast_consume',
+  'project_broadcast_supersede',
 ]);
 
 type ProjectRecord = ReturnType<typeof listProjectIdentities>[number];
@@ -771,6 +785,118 @@ export function callRhProjectProjectOperation(
             repositoryId: selectedRepositoryId,
             attachmentCreated,
             attachmentStatus: attachmentCreated ? 'attached' : 'already_attached',
+          },
+        }) as unknown as Record<string, unknown>,
+      );
+    }
+
+    if (operation === 'project_broadcast_publish') {
+      const idempotencyKey = text(args.idempotency_key);
+      const title = text(args.title);
+      const summary = text(args.summary);
+      if (!idempotencyKey || !title || !summary) {
+        return blocked('PROJECT_BROADCAST_FIELDS_REQUIRED: idempotency_key, title, and summary are required.');
+      }
+      const published = publishProjectBroadcast(ctx.controllerHome, {
+        projectId: projectId!,
+        broadcastId: text(args.broadcast_id),
+        idempotencyKey,
+        type: (text(args.broadcast_type) as ProjectBroadcastType) ?? 'fact',
+        epistemicKind: (text(args.epistemic_kind) as ProjectBroadcastEpistemicKind) ?? 'fact',
+        severity: (text(args.severity) as ProjectBroadcastSeverity) ?? 'info',
+        title,
+        summary,
+        author: { kind: 'agent', id: ctx.principalId || 'mcp-agent' },
+        provenance: { source: 'controller.project_semantics' },
+        ...(text(args.audience_kind)
+          ? { audience: { kind: text(args.audience_kind) as ProjectBroadcastAudience['kind'] } }
+          : {}),
+        ...(Array.isArray(args.supersedes)
+          ? { supersedes: args.supersedes.filter((item): item is string => typeof item === 'string') }
+          : {}),
+        ...(text(args.expires_at) ? { expiresAt: text(args.expires_at) } : {}),
+      });
+      return result(
+        buildFacadeResult({
+          summary:
+            published.kind === 'duplicate'
+              ? `Broadcast ${published.record.value.broadcastId} already recorded for Project ${projectId}.`
+              : `Broadcast ${published.record.value.broadcastId} published for Project ${projectId}.`,
+          data: {
+            authority: 'project_semantic',
+            ...published,
+          },
+        }) as unknown as Record<string, unknown>,
+      );
+    }
+
+    if (operation === 'project_broadcast_query') {
+      const queried = queryProjectBroadcasts(ctx.controllerHome, {
+        projectId: projectId!,
+        consumerId: text(args.consumer_id),
+        audienceKind: text(args.audience_kind) as ProjectBroadcastAudience['kind'] | undefined,
+        sinceCursorObservedAt: text(args.since_cursor_observed_at),
+        includeExpired: args.include_expired === true,
+        includeSuperseded: args.include_superseded === true,
+        limit: typeof args.limit === 'number' ? args.limit : undefined,
+        maxBytes: typeof args.max_bytes === 'number' ? args.max_bytes : undefined,
+      });
+      return result(
+        buildFacadeResult({
+          summary: `Retrieved ${queried.items.length} active broadcast(s) for Project ${projectId}.`,
+          data: {
+            authority: 'project_semantic',
+            ...queried,
+          },
+        }) as unknown as Record<string, unknown>,
+      );
+    }
+
+    if (operation === 'project_broadcast_consume') {
+      const consumerId = text(args.consumer_id);
+      const broadcastKey = text(args.broadcast_key);
+      const action = text(args.consumption_action) as ProjectBroadcastConsumptionAction | undefined;
+      if (!consumerId || !broadcastKey || !action) {
+        return blocked(
+          'PROJECT_BROADCAST_CONSUME_FIELDS_REQUIRED: consumer_id, broadcast_key, and consumption_action are required.',
+        );
+      }
+      const cursor = recordProjectBroadcastConsumption(ctx.controllerHome, {
+        projectId: projectId!,
+        consumerId,
+        broadcastKey,
+        action,
+        note: text(args.note),
+      });
+      return result(
+        buildFacadeResult({
+          summary: `Recorded ${action} for broadcast ${broadcastKey} by ${consumerId}.`,
+          data: {
+            authority: 'project_semantic',
+            cursor,
+          },
+        }) as unknown as Record<string, unknown>,
+      );
+    }
+
+    if (operation === 'project_broadcast_supersede') {
+      const broadcastKey = text(args.broadcast_key);
+      const supersededById = text(args.superseded_by);
+      if (!broadcastKey || !supersededById) {
+        return blocked('PROJECT_BROADCAST_SUPERSEDE_FIELDS_REQUIRED: broadcast_key and superseded_by are required.');
+      }
+      const updated = supersedeProjectBroadcast(ctx.controllerHome, {
+        projectId: projectId!,
+        broadcastKey,
+        supersededById,
+        expectedRevision: typeof args.expected_revision === 'number' ? Math.trunc(args.expected_revision) : undefined,
+      });
+      return result(
+        buildFacadeResult({
+          summary: `Superseded broadcast ${broadcastKey} with ${supersededById}.`,
+          data: {
+            authority: 'project_semantic',
+            broadcast: updated,
           },
         }) as unknown as Record<string, unknown>,
       );

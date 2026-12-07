@@ -25,6 +25,7 @@ const READ_ONLY_PROJECT_OPERATIONS = new Set<RhProjectOperation>([
   'project_list',
   'project_get',
   'project_resolve',
+  'project_broadcast_query',
   'requirement_list',
   'requirement_manifest',
   'requirement_get',
