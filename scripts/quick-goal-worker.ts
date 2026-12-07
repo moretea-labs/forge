@@ -2,7 +2,6 @@
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { homedir } from 'os';
 import { join, resolve } from 'path';
 import { ensureControllerHome } from '../src/effects/controller-home';
 import { readRequirement, requirementSemanticView } from '../src/runtime/control-plane/persistence/requirement-store';
@@ -195,22 +194,12 @@ export function buildQuickContinuationPrompt(input: {
 }
 
 export function resolveQuickControlPath(explicit?: string): string {
-  const candidates = [
-    explicit,
-    process.env.FORGE_QUICK_CONTROL,
-    process.env.QUICK_CTL,
-    join(homedir(), '.claude', 'skills', 'amazon-quick-control', 'scripts', 'quick_ctl.py'),
-    join(homedir(), 'Code', 'sample-quick-control', 'scripts', 'quick_ctl.py'),
-    join(homedir(), 'DevProjects', 'sample-quick-control', 'scripts', 'quick_ctl.py'),
-  ]
+  const builtIn = join(import.meta.dir, 'quick-control.ts');
+  const candidates = [explicit, process.env.FORGE_QUICK_CONTROL, process.env.QUICK_CTL, builtIn]
     .map((value) => value?.trim())
     .filter((value): value is string => Boolean(value));
   const found = candidates.find((candidate) => existsSync(resolve(candidate)));
-  if (!found) {
-    throw new Error(
-      'QUICK_WORKER_CONTROL_NOT_FOUND: set FORGE_QUICK_CONTROL to aws-samples/sample-quick-control scripts/quick_ctl.py',
-    );
-  }
+  if (!found) throw new Error('QUICK_WORKER_CONTROL_NOT_FOUND');
   return resolve(found);
 }
 
@@ -319,13 +308,15 @@ function runCommand(command: string, args: string[], timeoutMs: number): Promise
   });
 }
 
-function quickCommandArgs(quickControlPath: string, args: string[]): string[] {
-  return ['run', '--with', 'playwright', 'python', quickControlPath, ...args];
+function quickCommand(quickControlPath: string, args: string[]): { command: string; args: string[] } {
+  if (quickControlPath.endsWith('.ts')) return { command: process.execPath, args: [quickControlPath, ...args] };
+  const uv = process.env.FORGE_UV?.trim() || 'uv';
+  return { command: uv, args: ['run', '--with', 'playwright', 'python', quickControlPath, ...args] };
 }
 
 async function runQuick(quickControlPath: string, args: string[], timeoutMs: number): Promise<CommandResult> {
-  const uv = process.env.FORGE_UV?.trim() || 'uv';
-  return runCommand(uv, quickCommandArgs(quickControlPath, args), timeoutMs);
+  const invocation = quickCommand(quickControlPath, args);
+  return runCommand(invocation.command, invocation.args, timeoutMs);
 }
 
 function commandFailed(label: string, result: CommandResult): Error {
