@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ZenExecutionAuthorizationSnapshot: Equatable {
   let authorized: Bool
-  let provider: String?
   let providerReady: Bool
   let model: String?
   let runtimeActive: Bool
@@ -27,7 +26,6 @@ struct ZenExecutionAuthorizationSnapshot: Equatable {
 
   init(_ status: AutopilotStatusDetail) {
     authorized = status.authorized
-    provider = status.provider
     providerReady = status.providerReady
     model = status.model
     runtimeActive = status.runtimeActive
@@ -188,12 +186,7 @@ struct ZenExecutionApprovalSheet: View {
   }
 
   private var providerLabel: String {
-    switch approval.status.provider ?? "" {
-    case "deepseek": return "DeepSeek"
-    case "joycode": return "JoyCode"
-    case let value where !value.isEmpty: return value
-    default: return "Provider"
-    }
+    approval.status.model.flatMap { $0.isEmpty ? nil : $0 } ?? "模型服务"
   }
 
   private var actionTitle: String {

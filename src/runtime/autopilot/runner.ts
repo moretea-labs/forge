@@ -1,7 +1,4 @@
-import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
-import { homedir } from 'os';
-import { join } from 'path';
 import { classifyRepositoryCommand } from '../../core/repository-command/classification';
 import { readRequirement, requirementSemanticView } from '../control-plane/persistence/requirement-store';
 import { listPlanContracts, planSemanticView } from '../control-plane/facade/plan-contract-store';
@@ -28,19 +25,19 @@ const RECENT_ASSISTANT_ROUNDS = 2;
 const MAX_INSPECTION_STREAK = 6;
 const RECENT_TOOL_TRACE_LIMIT = 12;
 
-type DeepSeekToolCall = {
+type ModelToolCall = {
   id: string;
   type: 'function';
   function: { name: string; arguments: string };
 };
-type DeepSeekMessage = {
+type ModelMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content?: string | null;
-  tool_calls?: DeepSeekToolCall[];
+  tool_calls?: ModelToolCall[];
   tool_call_id?: string;
 };
-type DeepSeekResponse = {
-  choices?: Array<{ message?: DeepSeekMessage }>;
+type ModelResponse = {
+  choices?: Array<{ message?: ModelMessage }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
 };
 
@@ -51,14 +48,12 @@ export interface AutopilotToolDefinition {
 }
 
 export interface AutopilotModelRoundInput {
-  provider: 'joycode';
   body: Record<string, unknown>;
 }
 
 export interface AutopilotRunnerDependencies {
   fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
   apiKey?: string;
-  helperPath?: string;
   modelRound?: (input: AutopilotModelRoundInput, signal: AbortSignal) => Promise<unknown>;
   executeTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   toolDefinitions?: AutopilotToolDefinition[];
@@ -173,7 +168,7 @@ function budgetUsage(run: AutopilotRun): { totalTokens: number; turns: number; t
   };
 }
 
-function usageOf(response: DeepSeekResponse): AutopilotModelUsage {
+function usageOf(response: ModelResponse): AutopilotModelUsage {
   return {
     promptTokens: Math.max(0, Math.trunc(response.usage?.prompt_tokens ?? 0)),
     completionTokens: Math.max(0, Math.trunc(response.usage?.completion_tokens ?? 0)),
@@ -218,7 +213,7 @@ function responsesToolManifest(dependencies: AutopilotRunnerDependencies) {
   }));
 }
 
-function responsesInput(messages: DeepSeekMessage[]): { instructions?: string; input: Array<Record<string, unknown>> } {
+function responsesInput(messages: ModelMessage[]): { instructions?: string; input: Array<Record<string, unknown>> } {
   const instructions = messages
     .filter((message) => message.role === 'system' && message.content)
     .map((message) => message.content as string)
@@ -249,12 +244,12 @@ function responsesInput(messages: DeepSeekMessage[]): { instructions?: string; i
   return { ...(instructions ? { instructions } : {}), input };
 }
 
-function normalizeResponsesResponse(value: unknown): DeepSeekResponse {
+function normalizeResponsesResponse(value: unknown): ModelResponse {
   if (!value || typeof value !== 'object') throw new Error('AUTOPILOT_MODEL_RESPONSE_INVALID');
   const response = value as Record<string, unknown>;
   const output = Array.isArray(response.output) ? response.output : [];
   const text: string[] = [];
-  const toolCalls: DeepSeekToolCall[] = [];
+  const toolCalls: ModelToolCall[] = [];
   for (const raw of output) {
     if (!raw || typeof raw !== 'object') continue;
     const item = raw as Record<string, unknown>;
@@ -296,10 +291,10 @@ function normalizeResponsesResponse(value: unknown): DeepSeekResponse {
 
 async function requestApi(
   run: AutopilotRun,
-  messages: DeepSeekMessage[],
+  messages: ModelMessage[],
   signal: AbortSignal,
   dependencies: AutopilotRunnerDependencies,
-): Promise<DeepSeekResponse> {
+): Promise<ModelResponse> {
   const apiKey = dependencies.apiKey ?? readAutopilotProviderApiKey(run.policy.endpoint);
   if (!apiKey?.trim()) throw new Error('AUTOPILOT_API_KEY_MISSING');
   const fetchImpl = dependencies.fetchImpl ?? fetch;
@@ -340,27 +335,20 @@ async function requestApi(
       throw new Error(`AUTOPILOT_MODEL_HTTP_${response.status}: ${body}`);
     }
     const payload = await response.json();
-    return responses ? normalizeResponsesResponse(payload) : (payload as DeepSeekResponse);
+    return responses ? normalizeResponsesResponse(payload) : (payload as ModelResponse);
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', forwardAbort);
   }
 }
 
-function forgeDesktopHelperPath(dependencies: AutopilotRunnerDependencies): string {
-  return (
-    dependencies.helperPath?.trim() ||
-    process.env.FORGE_DESKTOP_HELPER_PATH?.trim() ||
-    join(homedir(), 'Applications', 'Forge.app', 'Contents', 'MacOS', 'forge-desktop')
-  );
-}
-
-async function requestJoyCode(
+async function requestInjectedModelRound(
   run: AutopilotRun,
-  messages: DeepSeekMessage[],
+  messages: ModelMessage[],
   signal: AbortSignal,
   dependencies: AutopilotRunnerDependencies,
-): Promise<DeepSeekResponse> {
+): Promise<ModelResponse> {
+  if (!dependencies.modelRound) throw new Error('AUTOPILOT_MODEL_ROUND_UNAVAILABLE');
   const remaining = Math.max(1, run.policy.maxTotalTokens - budgetUsage(run).totalTokens);
   const body: Record<string, unknown> = {
     model: run.policy.model,
@@ -368,78 +356,19 @@ async function requestJoyCode(
     tools: toolManifest(dependencies),
     tool_choice: 'auto',
     temperature: 0.1,
-    max_tokens: Math.min(16_384, remaining),
+    max_tokens: remaining,
   };
-  if (dependencies.modelRound) {
-    return (await dependencies.modelRound({ provider: 'joycode', body }, signal)) as DeepSeekResponse;
-  }
-  if (signal.aborted) throw new Error('AUTOPILOT_MODEL_ABORTED');
-  const helper = forgeDesktopHelperPath(dependencies);
-  return await new Promise<DeepSeekResponse>((resolve, reject) => {
-    const child = spawn(helper, ['--native-model-round'], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const finish = (error?: Error, value?: DeepSeekResponse) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      signal.removeEventListener('abort', abort);
-      if (error) reject(error);
-      else resolve(value as DeepSeekResponse);
-    };
-    const abort = () => {
-      child.kill('SIGTERM');
-      finish(new Error('AUTOPILOT_MODEL_ABORTED'));
-    };
-    const timeout = setTimeout(() => {
-      child.kill('SIGTERM');
-      finish(new Error('AUTOPILOT_JOYCODE_MODEL_TIMEOUT'));
-    }, 180_000);
-    signal.addEventListener('abort', abort, { once: true });
-    child.on('error', (error) => finish(new Error('AUTOPILOT_JOYCODE_HELPER_FAILED: ' + error.message)));
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
-      if (stdout.length > 8 * 1024 * 1024) {
-        child.kill('SIGTERM');
-        finish(new Error('AUTOPILOT_JOYCODE_RESPONSE_TOO_LARGE'));
-      }
-    });
-    child.stderr.on('data', (chunk: string) => {
-      if (stderr.length < 64 * 1024) stderr += chunk;
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      if (code !== 0) {
-        finish(new Error('AUTOPILOT_JOYCODE_HELPER_FAILED: ' + stderr.slice(-500)));
-        return;
-      }
-      try {
-        const envelope = JSON.parse(stdout) as { ok?: boolean; data?: unknown; error?: string };
-        if (envelope.ok !== true || !envelope.data) {
-          finish(new Error(envelope.error || 'AUTOPILOT_JOYCODE_MODEL_FAILED'));
-          return;
-        }
-        finish(undefined, envelope.data as DeepSeekResponse);
-      } catch {
-        finish(new Error('AUTOPILOT_JOYCODE_RESPONSE_INVALID'));
-      }
-    });
-    child.stdin.on('error', (error) => finish(new Error('AUTOPILOT_JOYCODE_HELPER_FAILED: ' + error.message)));
-    child.stdin.end(JSON.stringify({ provider: 'joycode', body }));
-  });
+  return (await dependencies.modelRound({ body }, signal)) as ModelResponse;
 }
 
 async function requestModel(
   run: AutopilotRun,
-  messages: DeepSeekMessage[],
+  messages: ModelMessage[],
   signal: AbortSignal,
   dependencies: AutopilotRunnerDependencies,
-): Promise<DeepSeekResponse> {
-  return run.policy.provider === 'joycode'
-    ? requestJoyCode(run, messages, signal, dependencies)
+): Promise<ModelResponse> {
+  return dependencies.modelRound
+    ? requestInjectedModelRound(run, messages, signal, dependencies)
     : requestApi(run, messages, signal, dependencies);
 }
 
@@ -536,7 +465,7 @@ function boundedToolResult(value: unknown): string {
   return text.length <= TOOL_RESULT_MAX_CHARS ? text : text.slice(0, TOOL_RESULT_MAX_CHARS - 100) + '...<truncated>';
 }
 
-function recentModelMessages(messages: DeepSeekMessage[]): DeepSeekMessage[] {
+function recentModelMessages(messages: ModelMessage[]): ModelMessage[] {
   if (messages.length <= 2) return messages;
   const assistantIndexes = messages
     .map((message, index) => (message.role === 'assistant' ? index : -1))
@@ -574,7 +503,7 @@ export async function runAutopilotLoop(
     );
   }
   const plans = listPlanContracts({ controllerHome, repoId, status: 'active', limit: 100 });
-  const messages: DeepSeekMessage[] = [
+  const messages: ModelMessage[] = [
     { role: 'system', content: systemPrompt(initialRecord.value, requirement, plans) },
     {
       role: 'user',

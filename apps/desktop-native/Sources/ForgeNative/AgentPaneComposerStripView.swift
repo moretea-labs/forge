@@ -50,8 +50,6 @@ extension AgentPane {
     var quickProviderCount: Int {
         let profiles = model.localApiSettings?.profiles ?? []
         var count = profiles.filter(\.endpointReady).count
-        if model.joyCodeProfileReady { count += 1 }
-        if model.selectedProvider == "joycode" && !model.joyCodeProfileReady { count += 1 }
         if let selectedProfile = profiles.first(where: { $0.providerId == model.selectedProvider }),
            !selectedProfile.endpointReady {
             count += 1
@@ -81,24 +79,10 @@ extension AgentPane {
                     .disabled(!profile.endpointReady && model.selectedProvider != profile.providerId)
                 }
             }
-
-            if model.joyCodeProfileReady || model.selectedProvider == "joycode" {
-                Button {
-                    model.selectThreadProvider("joycode")
-                } label: {
-                    if model.selectedProvider == "joycode" {
-                        Label("JoyCode",systemImage:"checkmark")
-                    } else {
-                        Text("JoyCode")
-                    }
-                }
-                .disabled(!model.joyCodeProfileReady)
-            }
         } label: {
             quickControlLabel(
                 quickProviderLabel,
-                systemImage:model.selectedProvider == "joycode" ? "sparkles" :
-                    (NativeWorkspace.matchesExternalProvider(model.selectedProvider) ? "server.rack" : "cpu")
+                systemImage:NativeWorkspace.matchesExternalProvider(model.selectedProvider) ? "server.rack" : "cpu"
             )
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
@@ -197,7 +181,6 @@ extension AgentPane {
     }
 
     var quickProviderLabel: String {
-        if model.selectedProvider == "joycode" { return "JoyCode" }
         return model.localApiSettings?.profiles.first(where: { $0.providerId == model.selectedProvider })?.label ?? "选择服务"
     }
 

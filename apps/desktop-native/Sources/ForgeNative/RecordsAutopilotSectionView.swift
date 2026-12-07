@@ -196,7 +196,7 @@ extension RecordsPane {
             model.error="请先选择有效的项目和 Checkout。"
             return
         }
-        autopilotModel=status.model ?? "deepseek-chat"
+        autopilotModel=status.model ?? ""
         autopilotTokenBudget=status.maxTotalTokens.map(String.init) ?? "50000"
         autopilotTurnBudget=status.maxTurns.map(String.init) ?? "12"
         autopilotToolBudget=status.maxToolCalls.map(String.init) ?? "32"
@@ -245,7 +245,7 @@ extension RecordsPane {
             Grid(alignment:.leading,horizontalSpacing:12,verticalSpacing:10) {
                 GridRow {
                     Text("模型")
-                    TextField("deepseek-chat",text:$autopilotModel)
+                    TextField("模型 ID",text:$autopilotModel)
                         .forgeInputSurface(cornerRadius:8)
                         .disabled(budgetRenewal)
                 }

@@ -14,7 +14,7 @@ final class AgentUsageDashboardPerformanceTests: XCTestCase {
         var otherProject = ChatThread()
         otherProject.projectId = "project-b"
         otherProject.messages = [
-            ChatMessage(role: "assistant", text: "other project", providerUsed: "joycode", createdAt: cutoff.addingTimeInterval(2))
+            ChatMessage(role: "assistant", text: "other project", providerUsed: "api:secondary", createdAt: cutoff.addingTimeInterval(2))
         ]
         let threads = [selectedProject, otherProject]
 
@@ -23,7 +23,7 @@ final class AgentUsageDashboardPerformanceTests: XCTestCase {
             projectFilter: "project-a", providerId: "api:openai"
         )
 
-        XCTAssertEqual(snapshot.providerIds, ["api:openai", "codex", "joycode"])
+        XCTAssertEqual(snapshot.providerIds, ["api:primary", "api:secondary", "codex"])
         XCTAssertEqual(snapshot.providerIds, AgentUsageDashboard.availableProviderIds(from: threads))
         XCTAssertEqual(snapshot.unreportedEntries.map(\.provider), ["api:openai"])
     }

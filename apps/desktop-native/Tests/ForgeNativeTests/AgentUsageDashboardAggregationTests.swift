@@ -24,7 +24,7 @@ final class AgentUsageDashboardAggregationTests: XCTestCase {
         let entries = [
             try entry("a", today.addingTimeInterval(3600), "codex", "gpt", "project:a", "Alpha", 30),
             try entry("b", today.addingTimeInterval(7200), "codex", "gpt", "project:a", "Alpha", 20),
-            try entry("c", yesterday, "joycode", "sonnet", "project:b", "Beta", 50),
+            try entry("c", yesterday, "api:secondary", "model-b", "project:b", "Beta", 50),
             try entry("d", older, "codex", "gpt", "project:b", "Beta", 10)
         ]
         let result = AgentUsageDashboard.makeUsageBreakdown(
@@ -32,7 +32,7 @@ final class AgentUsageDashboardAggregationTests: XCTestCase {
             providerNames: ["codex": "Codex"]
         )
         XCTAssertEqual(result.timeline.map(\.count), [50, 50])
-        XCTAssertEqual(result.byModel.map(\.0), ["Codex · gpt", "joycode · sonnet"])
+        XCTAssertEqual(result.byModel.map(\.0), ["Codex · gpt", "api:secondary · model-b"])
         XCTAssertEqual(result.byModel.map(\.1), [60, 50])
         XCTAssertEqual(result.byProject.map(\.0), ["Beta", "Alpha"])
         XCTAssertEqual(result.byProject.map(\.1), [60, 50])

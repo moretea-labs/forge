@@ -1,7 +1,6 @@
 export type AutopilotRunStatus = 'running' | 'paused' | 'completed' | 'blocked' | 'failed' | 'cancelled';
 
 export interface AutopilotPolicy {
-  provider: 'api' | 'joycode';
   endpoint: string;
   protocol: 'chat_completions' | 'responses';
   model: string;

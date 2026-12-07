@@ -319,17 +319,9 @@ final class NativeWorkspace: ObservableObject {
     return profile.endpointReady
       && !profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
-  var joyCodeProfileReady: Bool {
-    guard let settings = localApiSettings else { return false }
-    return settings.joyCodeReady
-      && !settings.joyCodeModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-  }
   var selectedProviderReady: Bool {
     if selectedProvider.hasPrefix("api:") || selectedProvider == "api" {
       return selectedApiProfile?.endpointReady == true && !selectedApiModel.isEmpty
-    }
-    if selectedProvider == "joycode" {
-      return localApiSettings?.joyCodeReady == true && !selectedApiModel.isEmpty
     }
     return selectedApiProfile?.endpointReady == true && !selectedApiModel.isEmpty
   }
@@ -343,7 +335,6 @@ final class NativeWorkspace: ObservableObject {
     {
       return profile.providerId
     }
-    if joyCodeProfileReady { return "joycode" }
     return nil
   }
   var isProjectOnlyConversation: Bool {
@@ -370,7 +361,6 @@ final class NativeWorkspace: ObservableObject {
     if busy { return "执行中" }
     if isProjectOnlyConversation { return "仅项目上下文" }
     if !selectedProviderReady {
-      if selectedProvider == "joycode" { return "JoyCode 未就绪" }
       return "模型服务未配置"
     }
     if thread?.repoId == nil { return "未绑定项目" }
@@ -389,9 +379,6 @@ final class NativeWorkspace: ObservableObject {
       return "当前会话绑定到项目，可继续需求与计划对话；尚未关联本地工作区，无法执行代码操作。"
     }
     if !selectedProviderReady {
-      if selectedProvider == "joycode" {
-        return "JoyCode 尚未就绪；请先在本机 JoyCode 登录并确认模型配置。"
-      }
       return "模型服务尚未就绪；请检查 Provider、Endpoint、API Key 与模型配置。"
     }
     if thread?.repoId == nil { return "当前会话可以对话，但没有项目工作区，无法执行代码操作。" }
@@ -445,7 +432,6 @@ final class NativeWorkspace: ObservableObject {
       return "项目文件已移动或不在当前 checkout，请移除后发送：\(URL(fileURLWithPath:missingFile).lastPathComponent)"
     }
     if !selectedProviderReady {
-      if selectedProvider == "joycode" { return "JoyCode 未就绪，请检查登录与模型配置。" }
       if Self.matchesExternalProvider(selectedProvider) {
         return "API Provider 未就绪，请检查 Profile、Endpoint、Key 和模型。"
       }
@@ -462,9 +448,6 @@ final class NativeWorkspace: ObservableObject {
       ? ""
       : (thread?.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     if Self.matchesExternalProvider(selectedProvider) && !threadModel.isEmpty { return threadModel }
-    if selectedProvider == "joycode" {
-      return localApiSettings?.joyCodeModel.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
     return selectedApiProfile?.model.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
   var selectedProviderSupportsImages: Bool { false }
@@ -529,7 +512,7 @@ final class NativeWorkspace: ObservableObject {
       readOnlyRepoId: readOnly ? repoId : nil,
       readOnlyCheckoutId: readOnly ? checkoutId : nil,
       provider: provider,
-      model: profile?.model ?? (provider == "joycode" ? localApiSettings?.joyCodeModel : nil)
+      model: profile?.model
     )
     threads.insert(item, at: 0)
     // A new conversation must be immediately visible, even when launched
@@ -664,10 +647,7 @@ final class NativeWorkspace: ObservableObject {
         ? (localApiSettings?.defaultApiProfile?.providerId ?? "api")
         : fallback
       copy.provider = migratedProvider
-      copy.model =
-        migratedProvider == "joycode"
-        ? localApiSettings?.joyCodeModel
-        : localApiSettings?.profile(providerId: migratedProvider)?.model
+      copy.model = localApiSettings?.profile(providerId: migratedProvider)?.model
     }
     copy.updatedAt = Date()
     threads.insert(copy, at: 0)
@@ -730,18 +710,12 @@ final class NativeWorkspace: ObservableObject {
       self.error = "只读分析会话只能使用 API Provider。"
       return
     }
-    if value == "joycode" && !joyCodeProfileReady {
-      self.error = "请先登录本机 JoyCode，并确认 JoyCode 模型配置可用。"
-      return
-    }
     if value.hasPrefix("api:") {
       guard let profile = localApiSettings?.profile(providerId: value), profile.endpointReady else {
         self.error = "请先在设置中完成这个 API Profile 的 Endpoint、Key 与模型配置。"
         return
       }
       threads[index].model = profile.model
-    } else if value == "joycode" {
-      threads[index].model = localApiSettings?.joyCodeModel
     } else {
       threads[index].model = nil
     }
@@ -753,19 +727,17 @@ final class NativeWorkspace: ObservableObject {
   }
 
   private func matchesProvider(_ value: String) -> Bool {
-    if value == "joycode" { return true }
     return value.hasPrefix("api:") && localApiSettings?.profile(providerId: value) != nil
   }
 
   nonisolated static func matchesExternalProvider(_ value: String) -> Bool {
-    value == "joycode" || value == "api" || value.hasPrefix("api:")
+    value == "api" || value.hasPrefix("api:")
   }
 
   nonisolated static func initialAgentActivityText(
     provider: String, requiresKnowledgeRecall: Bool
   ) -> String {
     if requiresKnowledgeRecall { return "正在读取项目上下文" }
-    if provider == "joycode" { return "正在连接 JoyCode" }
     return "正在连接模型服务"
   }
 
@@ -2843,9 +2815,7 @@ final class NativeWorkspace: ObservableObject {
     guard profiles.count == rows.count else { return nil }
     return LocalApiSettingsDetail(
       schemaVersion: (result["schemaVersion"] as? Int) ?? 2,
-      defaultProvider: defaultProvider, profiles: profiles,
-      joyCodeModel: (result["joyCodeModel"] as? String) ?? "JoyAI-Code-1.6",
-      joyCodeReady: result["joyCodeReady"] as? Bool == true
+      defaultProvider: defaultProvider, profiles: profiles
     )
   }
 
@@ -2903,8 +2873,7 @@ final class NativeWorkspace: ObservableObject {
 
   func saveLocalApiSettings(
     defaultProvider: String,
-    profiles: [ApiProviderProfileDetail],
-    joyCodeModel: String
+    profiles: [ApiProviderProfileDetail]
   ) async -> Bool {
     guard !settingsLoading else { return false }
     invalidateWorkspaceRefreshRequests()
@@ -2929,7 +2898,6 @@ final class NativeWorkspace: ObservableObject {
         [
           "defaultProvider": defaultProvider,
           "profiles": rows,
-          "joyCodeModel": joyCodeModel.trimmingCharacters(in: .whitespacesAndNewlines),
         ])
       guard let parsed = Self.localApiSettingsDetail(value) else {
         throw ForgeBridgeError.invalidResponse
@@ -3136,7 +3104,6 @@ final class NativeWorkspace: ObservableObject {
     let runtimeActive = scopeMismatch ? false : (data["runtimeActive"] as? Bool ?? false)
     return AutopilotStatusDetail(
       authorized: grant != nil && !scopeMismatch,
-      provider: policy["provider"] as? String ?? data["provider"] as? String,
       providerReady: data["providerReady"] as? Bool ?? false,
       runtimeActive: runtimeActive,
       requiresReapproval: requiresReapproval,
@@ -5771,19 +5738,13 @@ final class NativeWorkspace: ObservableObject {
     }
     if threads[index].provider == "codex" {
       threads[index].provider = turnProvider
-      threads[index].model =
-        turnProvider == "joycode"
-        ? localApiSettings?.joyCodeModel
-        : localApiSettings?.profile(providerId: turnProvider)?.model
+      threads[index].model = localApiSettings?.profile(providerId: turnProvider)?.model
       persist()
     }
     if Self.matchesExternalProvider(turnProvider) {
       let current = threads[index].model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let configured =
-        turnProvider == "joycode"
-        ? (localApiSettings?.joyCodeModel.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
-        : (localApiSettings?.profile(providerId: turnProvider)?.model.trimmingCharacters(
-          in: .whitespacesAndNewlines) ?? "")
+      let configured = localApiSettings?.profile(providerId: turnProvider)?.model.trimmingCharacters(
+        in: .whitespacesAndNewlines) ?? ""
       if current.isEmpty && !configured.isEmpty {
         threads[index].model = configured
         persist()
@@ -5935,10 +5896,7 @@ final class NativeWorkspace: ObservableObject {
           activityEvents: activityEvents.isEmpty ? nil : activityEvents,
           incomplete: response["incomplete"] as? Bool,
           usage: usage, providerTiming: providerTiming, providerUsed: turnProvider,
-          modelUsed: item.model
-            ?? (turnProvider == "joycode"
-              ? localApiSettings?.joyCodeModel
-              : localApiSettings?.profile(providerId: turnProvider)?.model)
+          modelUsed: item.model ?? localApiSettings?.profile(providerId: turnProvider)?.model
         ))
       threads[current].updatedAt = Date()
       persist()

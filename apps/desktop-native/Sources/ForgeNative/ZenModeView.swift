@@ -312,16 +312,9 @@ struct ZenWorkspacePane: View {
 
     static func executionProviderHint(_ status:AutopilotStatusDetail) -> String? {
         guard !status.providerReady else { return nil }
-        let provider = status.provider?.lowercased() == "deepseek" ? "DeepSeek"
-            : status.provider?.lowercased() == "joycode" ? "JoyCode"
-            : status.provider
         let model = status.model?.trimmingCharacters(in:.whitespacesAndNewlines)
-        let identity = [provider,model].compactMap { value in
-            guard let value,!value.isEmpty else { return nil }
-            return value
-        }.joined(separator:" · ")
-        let suffix = identity.isEmpty ? "" : "（\(identity)）"
-        return "当前模型服务未就绪\(suffix)。请先配置 Provider 凭据；未就绪前不会批准或启动 Agent Loop。"
+        let suffix = model?.isEmpty == false ? "（\(model!)）" : ""
+        return "当前模型服务未就绪\(suffix)。请先配置协议、Endpoint 与凭据；未就绪前不会批准或启动 Agent Loop。"
     }
 
     static func executionLoopSummary(_ status:AutopilotStatusDetail) -> String? {
@@ -1096,12 +1089,7 @@ private struct ZenReviewSheet: View {
             .menuIndicator(.hidden)
             Text(role.focus).font(.system(size:11)).foregroundStyle(.secondary)
             Menu {
-                Button("默认只读 Provider") { provider = "" }
-                if model.localApiSettings?.joyCodeReady == true {
-                    Button("JoyCode · \(model.localApiSettings?.joyCodeModel ?? "JoyCode")") {
-                        provider = "joycode"
-                    }
-                }
+                Button("默认只读配置") { provider = "" }
                 ForEach(model.localApiSettings?.profiles.filter(\.endpointReady) ?? []) { profile in
                     Button("\(profile.label) · \(profile.model)") {
                         provider = profile.providerId
@@ -1109,12 +1097,9 @@ private struct ZenReviewSheet: View {
                 }
             } label: {
                 let providerTitle: String = {
-                    if provider.isEmpty { return "默认只读 Provider" }
-                    if provider == "joycode" {
-                        return "JoyCode · \(model.localApiSettings?.joyCodeModel ?? "JoyCode")"
-                    }
+                    if provider.isEmpty { return "默认只读配置" }
                     return model.localApiSettings?.profiles.first(where:{ $0.providerId == provider })
-                        .map { "\($0.label) · \($0.model)" } ?? "只读 Provider"
+                        .map { "\($0.label) · \($0.model)" } ?? "只读配置"
                 }()
                 ForgeMenuTriggerLabel(title:providerTitle,systemImage:"eye")
             }
@@ -1122,9 +1107,6 @@ private struct ZenReviewSheet: View {
             .menuIndicator(.hidden)
             Menu {
                 Button("不启用") { secondProvider = "" }
-                if model.localApiSettings?.joyCodeReady == true,effectiveReviewProvider != "joycode" {
-                    Button("JoyCode") { secondProvider = "joycode" }
-                }
                 ForEach(model.localApiSettings?.profiles.filter({
                     $0.endpointReady && $0.providerId != effectiveReviewProvider
                 }) ?? []) { profile in
@@ -1135,7 +1117,6 @@ private struct ZenReviewSheet: View {
             } label: {
                 let secondProviderTitle: String = {
                     if secondProvider.isEmpty { return "不启用" }
-                    if secondProvider == "joycode" { return "JoyCode" }
                     return model.localApiSettings?.profiles.first(where:{ $0.providerId == secondProvider })
                         .map { "\($0.label) · \($0.model)" } ?? "第二模型"
                 }()
@@ -1144,7 +1125,7 @@ private struct ZenReviewSheet: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .disabled(model.zenRefinementActive)
-            Text("Agent Review 使用已配置的 API Provider / JoyCode，并以只读会话运行；需要执行修改时，请在普通 Agent 中单独发起。Zen 不自动应用审查建议。")
+            Text("Agent Review 使用已配置的 API Profile，并以只读会话运行；需要执行修改时，请在普通 Agent 中单独发起。Zen 不自动应用审查建议。")
                 .font(.system(size:11)).foregroundStyle(.secondary)
             HStack {
                 if let effectiveReviewProvider {
@@ -1177,11 +1158,9 @@ private struct ZenReviewSheet: View {
         .onAppear {
             role = ZenReviewRole(rawValue:preferredRole) ?? .staff
             let available = model.localApiSettings?.profiles.filter(\.endpointReady).map(\.providerId) ?? []
-            provider = preferredProvider == "joycode" && model.localApiSettings?.joyCodeReady == true
-                || available.contains(preferredProvider) ? preferredProvider : ""
+            provider = available.contains(preferredProvider) ? preferredProvider : ""
             if preferredProvider != provider { preferredProvider = provider }
-            secondProvider = preferredSecondProvider == "joycode" && model.localApiSettings?.joyCodeReady == true
-                || available.contains(preferredSecondProvider) ? preferredSecondProvider : ""
+            secondProvider = available.contains(preferredSecondProvider) ? preferredSecondProvider : ""
         }
         .onChange(of:secondProvider) { preferredSecondProvider = $0 }
         .onChange(of:role) { preferredRole = $0.rawValue }

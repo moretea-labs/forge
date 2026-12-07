@@ -433,7 +433,7 @@ final class ZenProposalTests: XCTestCase {
       var data: [String: Any] = [
         "run": run, "runtimeActive": active, "providerReady": ready,
         "requiresReapproval": needsReapproval,
-        "policy": ["provider": "deepseek", "model": "deepseek-chat"],
+        "policy": ["model": "model-a"],
       ]
       if authorized { data["grant"] = ["grantId": "grant-one"] }
       return try XCTUnwrap(NativeWorkspace.autopilotStatusDetail(["data": data]))
@@ -521,7 +521,7 @@ final class ZenProposalTests: XCTestCase {
     )
     XCTAssertEqual(
       ZenWorkspacePane.executionProviderHint(providerUnavailable),
-      "当前模型服务未就绪（DeepSeek · deepseek-chat）。请先配置 Provider 凭据；未就绪前不会批准或启动 Agent Loop。"
+      "当前模型服务未就绪（model-a）。请先配置协议、Endpoint 与凭据；未就绪前不会批准或启动 Agent Loop。"
     )
     XCTAssertNil(providerUnavailable.nextExecutionOperation())
     let checkpointWithoutProvider = try status(
@@ -641,7 +641,7 @@ final class ZenProposalTests: XCTestCase {
 
   func testZenExecutionApprovalAuthorizationSnapshotInvalidatesEveryDecisionInput() throws {
     func status(
-      providerReady: Bool = true, provider: String = "deepseek", model: String = "deepseek-chat",
+      providerReady: Bool = true, model: String = "model-a",
       runtimeActive: Bool = false, authorized: Bool = true, requiresReapproval: Bool = false,
       requirementRevision: Int = 3, approvedRevision: Int = 3,
       runStatus: String = "paused", runId: String = "run-one",
@@ -669,7 +669,7 @@ final class ZenProposalTests: XCTestCase {
         "requiresReapproval": requiresReapproval,
         "requirementRevision": requirementRevision, "approvedRevision": approvedRevision,
         "policy": [
-          "provider": provider, "model": model, "maxTotalTokens": maxTotalTokens,
+          "model": model, "maxTotalTokens": maxTotalTokens,
           "maxTurns": maxTurns, "maxToolCalls": maxToolCalls,
           "checkpointPlanIds": checkpointPlanIds,
         ],
@@ -699,7 +699,6 @@ final class ZenProposalTests: XCTestCase {
     XCTAssertTrue(approval.matchesAuthorizationStatus(baseline))
     let changed: [(String, AutopilotStatusDetail)] = [
       ("provider readiness", try status(providerReady: false)),
-      ("provider", try status(provider: "openai")),
       ("model", try status(model: "other-model")),
       ("runtime activity", try status(runtimeActive: true)),
       ("grant presence", try status(authorized: false)),

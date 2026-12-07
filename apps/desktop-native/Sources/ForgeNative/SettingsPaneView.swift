@@ -535,7 +535,6 @@ struct SettingsPane: View {
     @State private var defaultProvider = "api"
     @State private var profiles:[ProviderProfileDraft] = []
     @State private var selectedProfileId = ""
-    @State private var joyCodeModel = "JoyAI-Code-1.6"
     @State private var saving = false
     @State private var credentialToDelete: String?
     @State private var testingProfileId: String?
@@ -571,30 +570,23 @@ struct SettingsPane: View {
                 VStack(alignment:.leading,spacing:14) {
                     HStack {
                         VStack(alignment:.leading,spacing:4) {
-                            Text("原生 Agent 服务").font(.system(size:15,weight:.semibold))
-                            Text("配置模型服务并测试连接；本地 Agent 工具由 Direct Dispatcher 直接执行，不经过 MCP。")
+                            Text("模型协议").font(.system(size:15,weight:.semibold))
+                            Text("按协议配置 Endpoint、Model 与凭据；Forge Native Agent 不依赖具体模型厂商。")
                                 .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
                         }
                         Spacer()
                         Menu {
-                            Button("DeepSeek（官方 API）") {
-                                addProfile(label:"DeepSeek",endpoint:"https://api.deepseek.com",model:"deepseek-chat",apiProtocol:"openai")
+                            Button("OpenAI Chat Completions 协议") {
+                                addProfile(label:"OpenAI Compatible",endpoint:"https://api.example.com/v1",model:"",apiProtocol:"openai")
                             }
-                            Button("DeepSeek · Zro（第三方兼容）") {
-                                addProfile(label:"DeepSeek · Zro",endpoint:"https://zro.moonmath.ai/v1",model:"deepseek-v4.1-flash",apiProtocol:"openai")
+                            Button("Responses 协议") {
+                                addProfile(label:"Responses API",endpoint:"https://api.example.com/v1",model:"",apiProtocol:"responses")
                             }
-                            Button("OpenAI") {
-                                addProfile(label:"OpenAI",endpoint:"https://api.openai.com/v1",model:"",apiProtocol:"responses")
-                            }
-                            Button("Anthropic") {
-                                addProfile(label:"Anthropic",endpoint:"https://api.anthropic.com/v1",model:"",apiProtocol:"anthropic")
-                            }
-                            Divider()
-                            Button("自定义兼容 API") {
-                                addProfile(label:"自定义服务",endpoint:"https://api.example.com/v1",model:"",apiProtocol:"openai")
+                            Button("Anthropic Messages 协议") {
+                                addProfile(label:"Anthropic Compatible",endpoint:"https://api.example.com/v1",model:"",apiProtocol:"anthropic")
                             }
                         } label: {
-                            Label("添加模型服务",systemImage:"plus")
+                            Label("添加协议配置",systemImage:"plus")
                                 .font(.system(size:12,weight:.medium))
                                 .foregroundStyle(Color(nsColor:.controlAccentColor))
                         }
@@ -616,15 +608,6 @@ struct SettingsPane: View {
                                     } else {
                                         Text(profile.label)
                                     }
-                                }
-                            }
-                            Button {
-                                defaultProvider = "joycode"
-                            } label: {
-                                if defaultProvider == "joycode" {
-                                    Label("JoyCode",systemImage:"checkmark")
-                                } else {
-                                    Text("JoyCode")
                                 }
                             }
                         } label: {
@@ -705,25 +688,6 @@ struct SettingsPane: View {
                         }
                     }
 
-                    DisclosureGroup("JoyCode") {
-                        VStack(alignment:.leading,spacing:10) {
-                    settingsField("JoyCode 模型") {
-                        TextField("JoyAI-Code-1.6",text:$joyCodeModel)
-                            .textFieldStyle(.plain).font(.system(size:11.5,design:.monospaced))
-                            .accessibilityIdentifier("settings.joycode-model")
-                    }
-                    HStack(spacing:7) {
-                        Circle().fill(model.localApiSettings?.joyCodeReady == true ? Color.green : Color.orange)
-                            .frame(width:7,height:7)
-                        Text(model.localApiSettings?.joyCodeReady == true
-                             ? "已登录 JoyCode。"
-                             : "尚未登录 JoyCode。")
-                            .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
-                    }
-
-                        }
-                    }
-                    .font(.system(size:12))
 
                     HStack(spacing:10) {
                         Spacer()
@@ -807,10 +771,7 @@ struct SettingsPane: View {
             }
 
             let endpoint=profiles[index].endpoint.trimmingCharacters(in:.whitespacesAndNewlines)
-            if endpoint == "https://zro.moonmath.ai/v1" {
-                Text("此配置使用 Zro 自己的登录信息，无需在 Forge 重复输入 API Key。")
-                    .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
-            } else if endpoint.lowercased().hasPrefix("http://localhost")
+            if endpoint.lowercased().hasPrefix("http://localhost")
                         || endpoint.lowercased().hasPrefix("http://127.0.0.1") {
                 Text("本机服务不需要 API Key。")
                     .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
@@ -916,12 +877,10 @@ struct SettingsPane: View {
     }
 
     private var defaultProviderLabel:String {
-        if defaultProvider == "joycode" { return "JoyCode" }
         return profiles.first(where:{ $0.providerId == defaultProvider })?.label ?? "选择服务"
     }
 
     private var selectedProviderLabel:String {
-        if model.selectedProvider == "joycode" { return "JoyCode" }
         return model.selectedApiProfile?.label ?? "选择服务"
     }
 
@@ -930,19 +889,16 @@ struct SettingsPane: View {
         let rows=settings.profiles.map {
             [$0.id,$0.label,$0.endpoint,$0.model,$0.apiProtocol,$0.credentialRef ?? ""].joined(separator:"|")
         }.joined(separator:";")
-        return [settings.defaultProvider,rows,settings.joyCodeModel].joined(separator:"::")
+        return [settings.defaultProvider,rows].joined(separator:"::")
     }
 
     private var saveDisabled:Bool {
-        if saving || model.settingsLoading || joyCodeModel.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-            return true
-        }
+        if saving || model.settingsLoading { return true }
         if profiles.contains(where: {
             $0.label.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                 || $0.endpoint.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                 || $0.model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
         }) { return true }
-        if defaultProvider == "joycode" && model.localApiSettings?.joyCodeReady != true { return true }
         return false
     }
 
@@ -958,7 +914,6 @@ struct SettingsPane: View {
         } else if !profiles.contains(where:{$0.id == selectedProfileId}) {
             selectedProfileId=profiles.first?.id ?? ""
         }
-        joyCodeModel=settings.joyCodeModel
     }
 
     private func addProfile(label:String,endpoint:String,model:String,apiProtocol:String) {
@@ -976,8 +931,7 @@ struct SettingsPane: View {
         let providerId=profiles[index].providerId
         profiles.remove(at:index)
         if defaultProvider == providerId {
-            defaultProvider = profiles.first?.providerId
-                ?? (model.localApiSettings?.joyCodeReady == true ? "joycode" : "api")
+            defaultProvider = profiles.first?.providerId ?? "api"
         }
         selectedProfileId=profiles.first?.id ?? ""
     }
@@ -1052,8 +1006,7 @@ struct SettingsPane: View {
         Task {
             _ = await model.saveLocalApiSettings(
                 defaultProvider:defaultProvider,
-                profiles:details,
-                joyCodeModel:joyCodeModel
+                profiles:details
             )
             saving=false
         }

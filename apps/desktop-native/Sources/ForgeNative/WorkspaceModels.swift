@@ -632,7 +632,6 @@ enum NativeWorkspaceReadbackError: LocalizedError {
 
 struct AutopilotStatusDetail {
   let authorized: Bool
-  let provider: String?
   let providerReady: Bool
   let runtimeActive: Bool
   let requiresReapproval: Bool
@@ -1054,21 +1053,15 @@ struct LocalApiSettingsDetail {
   let schemaVersion: Int
   let defaultProvider: String
   let profiles: [ApiProviderProfileDetail]
-  let joyCodeModel: String
-  let joyCodeReady: Bool
 
   init(
     schemaVersion: Int = 2,
     defaultProvider: String,
-    profiles: [ApiProviderProfileDetail],
-    joyCodeModel: String = "JoyAI-Code-1.6",
-    joyCodeReady: Bool = false
+    profiles: [ApiProviderProfileDetail]
   ) {
     self.schemaVersion = schemaVersion
     self.defaultProvider = defaultProvider
     self.profiles = profiles
-    self.joyCodeModel = joyCodeModel
-    self.joyCodeReady = joyCodeReady
   }
 
   // Test/backward-construction compatibility only. Persisted settings use
@@ -1080,9 +1073,7 @@ struct LocalApiSettingsDetail {
     apiProtocol: String,
     credentialRef: String? = nil,
     hasKey: Bool,
-    endpointReady: Bool,
-    joyCodeModel: String = "JoyAI-Code-1.6",
-    joyCodeReady: Bool = false
+    endpointReady: Bool
   ) {
     let profile = ApiProviderProfileDetail(
       id: "legacy-api", providerId: "api:legacy-api", label: "Compatible API",
@@ -1091,7 +1082,7 @@ struct LocalApiSettingsDetail {
     )
     self.init(
       defaultProvider: provider == "api" || provider == "codex" ? profile.providerId : provider,
-      profiles: [profile], joyCodeModel: joyCodeModel, joyCodeReady: joyCodeReady
+      profiles: [profile]
     )
   }
 

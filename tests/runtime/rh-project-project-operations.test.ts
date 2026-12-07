@@ -578,7 +578,7 @@ describe('rh_project Project operations', () => {
       requirementId: 'REQ-PROJECT-A-TASK',
       requirementRevision: 2,
       grantId: 'grant-private-must-not-leak',
-      policy: defaultAutopilotPolicy({ endpoint: 'https://private-endpoint.example.invalid' }),
+      policy: defaultAutopilotPolicy({ endpoint: 'https://private-endpoint.example.invalid', model: 'private-model' }),
     });
     const updatedAutopilotRun = updateAutopilotRun(controllerHome, repositoryA.repoId, 'REQ-PROJECT-A-TASK', (run) => ({
       ...run,

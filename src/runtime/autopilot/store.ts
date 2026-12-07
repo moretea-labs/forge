@@ -11,24 +11,17 @@ import type { AutopilotPolicy, AutopilotRun, AutopilotRunStatus } from './types'
 const NAMESPACE = 'requirement_autopilot_run';
 
 function normalizeLegacyAutopilotRun(record: ControlPlaneRecord<AutopilotRun>): ControlPlaneRecord<AutopilotRun> {
-  const provider = String((record.value.policy as { provider?: unknown }).provider ?? '');
-  if (provider !== 'deepseek') return record;
-  return {
-    ...record,
-    value: {
-      ...record.value,
-      policy: { ...record.value.policy, provider: 'api' },
-    },
-  };
+  const persistedPolicy = record.value.policy as AutopilotPolicy & { provider?: unknown };
+  if (!("provider" in persistedPolicy)) return record;
+  const { provider: _legacyProvider, ...policy } = persistedPolicy;
+  return { ...record, value: { ...record.value, policy } };
 }
 
 export function defaultAutopilotPolicy(input: Partial<AutopilotPolicy> = {}): AutopilotPolicy {
-  const provider = input.provider === 'joycode' ? 'joycode' : 'api';
   return {
-    provider,
-    endpoint: input.endpoint?.trim() || (provider === 'joycode' ? 'https://api-ai.jd.com' : 'https://api.deepseek.com'),
-    protocol: provider === 'joycode' ? 'chat_completions' : (input.protocol === 'responses' ? 'responses' : 'chat_completions'),
-    model: input.model?.trim() || (provider === 'joycode' ? 'JoyAI-Code-1.6' : 'deepseek-chat'),
+    endpoint: input.endpoint?.trim() || 'https://api.example.invalid/v1',
+    protocol: input.protocol === 'responses' ? 'responses' : 'chat_completions',
+    model: input.model?.trim() || 'model',
     maxTotalTokens: Math.max(1_000, Math.min(Math.trunc(input.maxTotalTokens ?? 50_000), 500_000)),
     maxTurns: Math.max(1, Math.min(Math.trunc(input.maxTurns ?? 12), 48)),
     maxToolCalls: Math.max(1, Math.min(Math.trunc(input.maxToolCalls ?? 32), 128)),
