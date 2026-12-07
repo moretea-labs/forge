@@ -4,12 +4,7 @@ import type { BoundedDeliveryStatusView } from '../release/delivery-identity-cha
 export type PrimaryClientSurface = 'bot' | 'activity' | 'project' | 'inbox';
 export type ClientSurface = PrimaryClientSurface | 'settings';
 
-export const PRIMARY_CLIENT_SURFACES: readonly PrimaryClientSurface[] = [
-  'bot',
-  'activity',
-  'project',
-  'inbox',
-];
+export const PRIMARY_CLIENT_SURFACES: readonly PrimaryClientSurface[] = ['bot', 'activity', 'project', 'inbox'];
 
 export interface BotDelegationInput {
   taskId: string;
@@ -78,9 +73,7 @@ export function projectBotDelegation(input: BotDelegationInput): BotDelegationPr
     modelRouting: input.temporaryModelOverride
       ? {
           mode: 'temporary_override',
-          ...(input.temporaryModelOverride.providerId
-            ? { providerId: input.temporaryModelOverride.providerId }
-            : {}),
+          ...(input.temporaryModelOverride.providerId ? { providerId: input.temporaryModelOverride.providerId } : {}),
           modelId: input.temporaryModelOverride.modelId,
         }
       : { mode: 'auto' },
@@ -139,9 +132,7 @@ export interface ProjectProjectionItem {
   linkedRequirementIds: string[];
 }
 
-export function projectActivityAndProjects(
-  records: readonly CanonicalRequirementInput[],
-): {
+export function projectActivityAndProjects(records: readonly CanonicalRequirementInput[]): {
   activity: ActivityProjectionItem[];
   projects: ProjectProjectionItem[];
 } {
@@ -192,12 +183,7 @@ export function projectActivityAndProjects(
   };
 }
 
-export type ClientEventKind =
-  | 'delivery'
-  | 'decision_required'
-  | 'real_failure'
-  | 'tool_log'
-  | 'retry_trace';
+export type ClientEventKind = 'delivery' | 'decision_required' | 'real_failure' | 'tool_log' | 'retry_trace';
 
 export interface ClientInboxSourceEvent {
   eventId: string;
@@ -222,15 +208,9 @@ export interface ClientInboxItem {
   latestAt: string;
 }
 
-const INBOX_ELIGIBLE_KINDS = new Set<ClientEventKind>([
-  'delivery',
-  'decision_required',
-  'real_failure',
-]);
+const INBOX_ELIGIBLE_KINDS = new Set<ClientEventKind>(['delivery', 'decision_required', 'real_failure']);
 
-export function projectClientInbox(
-  events: readonly ClientInboxSourceEvent[],
-): ClientInboxItem[] {
+export function projectClientInbox(events: readonly ClientInboxSourceEvent[]): ClientInboxItem[] {
   const deduped = new Map<string, ClientInboxItem>();
   for (const evt of events) {
     if (!INBOX_ELIGIBLE_KINDS.has(evt.kind)) continue;

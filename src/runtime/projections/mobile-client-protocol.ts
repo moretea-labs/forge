@@ -106,12 +106,7 @@ export function revokeMobileDevice(
   deviceId: string,
   reason = 'revoked_by_user',
 ): ControlPlaneRecord<MobileDevicePairing> {
-  const existing = readControlPlaneRecord<MobileDevicePairing>(
-    controllerHome,
-    PAIRING_NAMESPACE,
-    'devices',
-    deviceId,
-  );
+  const existing = readControlPlaneRecord<MobileDevicePairing>(controllerHome, PAIRING_NAMESPACE, 'devices', deviceId);
   if (!existing) throw new Error(`MOBILE_DEVICE_NOT_FOUND: ${deviceId}`);
   const now = new Date().toISOString();
   return writeControlPlaneRecord(controllerHome, {
@@ -166,11 +161,7 @@ export function submitMobileCommand(input: {
   currentRevision: number;
 }): { receipt: MobileCommandReceipt; deduplicated: boolean } {
   const requiredScope: MobilePermissionScope =
-    input.action === 'delegate_bot'
-      ? 'delegate_bot'
-      : input.action === 'approve'
-        ? 'approve_execution'
-        : 'control_run';
+    input.action === 'delegate_bot' ? 'delegate_bot' : input.action === 'approve' ? 'approve_execution' : 'control_run';
   verifyMobileDeviceAccess({
     controllerHome: input.controllerHome,
     deviceId: input.deviceId,

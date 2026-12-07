@@ -20,6 +20,7 @@ import { buildResendPluginManifest, executeResendPluginAction } from '../../src/
 import { executeAssistantPluginActionApplication } from '../../src/runtime/plugins/action-application';
 import {
   buildMimeMessage,
+  encodeMimeHeaderValue,
   GMAIL_AUTOMATION_CAPABILITY_ID,
   GMAIL_OWNER_NOTIFICATION_CAPABILITY_ID,
   GMAIL_PLUGIN_ID,
@@ -891,6 +892,22 @@ describe('plugin action resource replay fencing', () => {
 });
 
 describe('scheduled Gmail automation capability', () => {
+  test('rejects Unicode control and line-separator characters in MIME subject headers', () => {
+    for (const value of [
+      'subject\u0000injected',
+      'subject\u001f',
+      'subject\u007f',
+      'subject\u0085',
+      'subject\u2028',
+      'subject\u2029',
+    ]) {
+      expect(() => encodeMimeHeaderValue(value)).toThrow('PLUGIN_ACTION_ARGUMENT_INVALID');
+    }
+
+    expect(encodeMimeHeaderValue('Plain subject')).toBe('Plain subject');
+    expect(encodeMimeHeaderValue('你好')).toMatch(/^=\?UTF-8\?B\?.+\?=$/);
+  });
+
   test('requires an explicit configured-mailbox grant and deduplicates owner notifications', async () => {
     clearAssistantPluginManifestCacheForTest();
     const controllerHome = mkdtempSync(join(tmpdir(), 'forge-gmail-automation-home-'));

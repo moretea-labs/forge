@@ -302,7 +302,11 @@ describe('Forge Native Autopilot multi-scope matrix (#723)', () => {
         controllerHome: home,
         repoId: target.repoId,
         scopeKey: started.value.scopeKey,
-        nextPolicy: { endpoint: PROVIDERS.provider_b.endpoint, protocol: 'responses', model: PROVIDERS.provider_b.modelId },
+        nextPolicy: {
+          endpoint: PROVIDERS.provider_b.endpoint,
+          protocol: 'responses',
+          model: PROVIDERS.provider_b.modelId,
+        },
       }),
     ).toThrow(/UNKNOWN_EXTERNAL_EFFECTS_RECONCILE_REQUIRED/);
 
@@ -318,7 +322,11 @@ describe('Forge Native Autopilot multi-scope matrix (#723)', () => {
       controllerHome: home,
       repoId: target.repoId,
       scopeKey: started.value.scopeKey,
-      nextPolicy: { endpoint: PROVIDERS.provider_b.endpoint, protocol: 'responses', model: PROVIDERS.provider_b.modelId },
+      nextPolicy: {
+        endpoint: PROVIDERS.provider_b.endpoint,
+        protocol: 'responses',
+        model: PROVIDERS.provider_b.modelId,
+      },
     });
     expect(switched.value.policy.protocol).toBe('responses');
     expect(switched.value.policy.model).toBe(PROVIDERS.provider_b.modelId);
@@ -330,11 +338,17 @@ describe('Forge Native Autopilot multi-scope matrix (#723)', () => {
       scopeKey: started.value.scopeKey,
       modelRound: async () => ({
         usage: { totalTokens: 100 },
-        decision: { action: 'continue', summary: 'Reached checkpoint', currentPlanId: target.kind === 'plan' ? target.planId : undefined },
+        decision: {
+          action: 'continue',
+          summary: 'Reached checkpoint',
+          currentPlanId: target.kind === 'plan' ? target.planId : undefined,
+        },
       }),
     });
     expect(checkpointTurn.record.value.status).toBe('paused');
-    expect(checkpointTurn.record.value.stopReason).toBe(`human_checkpoint:${target.kind === 'plan' ? target.planId : ''}`);
+    expect(checkpointTurn.record.value.stopReason).toBe(
+      `human_checkpoint:${target.kind === 'plan' ? target.planId : ''}`,
+    );
 
     expect(() =>
       resumeScopedAutopilot({ controllerHome: home, repoId: target.repoId, scopeKey: started.value.scopeKey }),

@@ -19,10 +19,7 @@ import {
   bridgePluginReadinessEventsToIngress,
   pluginReadinessEventAdapter,
 } from '../../src/runtime/events/adapters/plugin-readiness-watch';
-import {
-  recordPluginProbeObservation,
-  resetPluginReadinessStateForTests,
-} from '../../src/runtime/plugins/readiness';
+import { recordPluginProbeObservation, resetPluginReadinessStateForTests } from '../../src/runtime/plugins/readiness';
 
 const roots: string[] = [];
 
@@ -81,10 +78,7 @@ describe('Event ingress receipt', () => {
     const controllerHome = home();
     const event = envelope();
     const first = recordEventIngress(controllerHome, event);
-    const replay = recordEventIngress(
-      controllerHome,
-      envelope({ receivedAt: '2026-12-07T03:05:00.000Z' }),
-    );
+    const replay = recordEventIngress(controllerHome, envelope({ receivedAt: '2026-12-07T03:05:00.000Z' }));
 
     expect(replay.kind).toBe('duplicate');
     expect(replay.record.key).toBe(first.record.key);

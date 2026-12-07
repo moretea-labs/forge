@@ -76,12 +76,7 @@ function emitTransition(event: PluginReadinessTransitionEvent): void {
 
 function combinedDiagnosticText(manifest: AssistantPluginManifest): string {
   const details = manifest.health.details ? JSON.stringify(manifest.health.details) : '';
-  return [
-    manifest.lifecycle.reason ?? '',
-    ...manifest.health.errors,
-    ...manifest.health.warnings,
-    details,
-  ]
+  return [manifest.lifecycle.reason ?? '', ...manifest.health.errors, ...manifest.health.warnings, details]
     .join(' ')
     .toLowerCase();
 }
@@ -97,10 +92,8 @@ export function derivePluginReadiness(
   const nowMs = options.nowMs ?? Date.now();
   const checkedAtMs = Date.parse(manifest.health.checkedAt);
   const effectiveCheckedAtMs = Number.isFinite(checkedAtMs) ? checkedAtMs : nowMs;
-  const source =
-    options.source ?? (manifest.health.probed ? 'live_probe' : 'discovery');
-  const ttlMs =
-    options.ttlMs ?? (source === 'discovery' ? DEFAULT_DISCOVERY_TTL_MS : DEFAULT_LIVE_PROBE_TTL_MS);
+  const source = options.source ?? (manifest.health.probed ? 'live_probe' : 'discovery');
+  const ttlMs = options.ttlMs ?? (source === 'discovery' ? DEFAULT_DISCOVERY_TTL_MS : DEFAULT_LIVE_PROBE_TTL_MS);
   const stale = nowMs - effectiveCheckedAtMs > ttlMs;
 
   const installation: AssistantPluginInstallationReadiness = manifest.enabled ? 'enabled' : 'disabled';
@@ -128,8 +121,7 @@ export function derivePluginReadiness(
     diag.includes('live_token_unverified') ||
     diag.includes('unverified') ||
     (!manifest.health.probed && (diag.includes('not been probed') || diag.includes('discovery-only')));
-  const isAuthExpired =
-    /\b(expired|revoked|invalid_grant|token_expired|401|unauthorized)\b/.test(diag);
+  const isAuthExpired = /\b(expired|revoked|invalid_grant|token_expired|401|unauthorized)\b/.test(diag);
   const isAuthRequired =
     isAuthExpired ||
     hasRequiredMissingPermission(manifest) ||
@@ -179,7 +171,11 @@ export function derivePluginReadiness(
   }
 
   let failureKind: AssistantPluginReadinessFailureKind = 'none';
-  if (provider === 'ready' && (authorization === 'ready' || authorization === 'not_required') && resource !== 'offline') {
+  if (
+    provider === 'ready' &&
+    (authorization === 'ready' || authorization === 'not_required') &&
+    resource !== 'offline'
+  ) {
     failureKind = 'none';
   } else if (isAuthExpired) {
     failureKind = 'authorization_expired';
@@ -193,26 +189,24 @@ export function derivePluginReadiness(
     failureKind = 'provider_failure';
   }
 
-  const summaryReason =
-    manifest.health.errors[0] ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason;
+  const summaryReason = manifest.health.errors[0] ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason;
 
-  const actionReadiness: AssistantPluginReadinessDimensions['actionReadiness'] =
-    options.actionId
-      ? {
-          [options.actionId]: {
-            state:
-              failureKind === 'none'
-                ? 'ready'
-                : failureKind === 'unprobed'
-                  ? 'unprobed'
-                  : failureKind === 'authorization_required' || failureKind === 'authorization_expired'
-                    ? 'blocked'
-                    : 'degraded',
-            ...(summaryReason ? { reason: summaryReason } : {}),
-            ...(options.targetId ? { targetId: options.targetId } : {}),
-          },
-        }
-      : undefined;
+  const actionReadiness: AssistantPluginReadinessDimensions['actionReadiness'] = options.actionId
+    ? {
+        [options.actionId]: {
+          state:
+            failureKind === 'none'
+              ? 'ready'
+              : failureKind === 'unprobed'
+                ? 'unprobed'
+                : failureKind === 'authorization_required' || failureKind === 'authorization_expired'
+                  ? 'blocked'
+                  : 'degraded',
+          ...(summaryReason ? { reason: summaryReason } : {}),
+          ...(options.targetId ? { targetId: options.targetId } : {}),
+        },
+      }
+    : undefined;
 
   return {
     installation,

@@ -484,6 +484,72 @@ function recentModelMessages(messages: ModelMessage[]): ModelMessage[] {
   ];
 }
 
+function validateAutopilotRunBoundary(
+  controllerHome: string,
+  repoId: string,
+  requirementId: string,
+  dependencies: AutopilotRunnerDependencies,
+): AutopilotRun | undefined {
+  const currentRecord = readAutopilotRun(controllerHome, repoId, requirementId);
+  if (!currentRecord || currentRecord.value.status !== 'running') return undefined;
+
+  const latestRequirementRecord = readRequirement({ controllerHome }, requirementId);
+  if (!latestRequirementRecord) {
+    updateAutopilotRun(
+      controllerHome,
+      repoId,
+      requirementId,
+      (run) => (run.status === 'running' ? { ...run, status: 'blocked', stopReason: 'requirement_missing' } : run),
+      'autopilot_requirement_blocked',
+    );
+    return undefined;
+  }
+
+  const latestRequirement = requirementSemanticView(latestRequirementRecord.value);
+  if (latestRequirement.revision !== currentRecord.value.requirementRevision) {
+    updateAutopilotRun(
+      controllerHome,
+      repoId,
+      requirementId,
+      (run) =>
+        run.status === 'running'
+          ? {
+              ...run,
+              status: 'paused',
+              stopReason:
+                'requirement_revision_changed:approved=' +
+                run.requirementRevision +
+                ',current=' +
+                latestRequirement.revision,
+            }
+          : run,
+      'autopilot_reapproval_required',
+    );
+    return undefined;
+  }
+
+  const authorization = dependencies.validateAuthorization?.() ?? { ok: true };
+  if (!authorization.ok) {
+    updateAutopilotRun(
+      controllerHome,
+      repoId,
+      requirementId,
+      (run) =>
+        run.status === 'running'
+          ? {
+              ...run,
+              status: 'paused',
+              stopReason: authorization.reason?.slice(0, 1000) || 'authorization_invalid',
+            }
+          : run,
+      'autopilot_authorization_paused',
+    );
+    return undefined;
+  }
+
+  return currentRecord.value;
+}
+
 export async function runAutopilotLoop(
   controllerHome: string,
   repoId: string,
@@ -610,50 +676,8 @@ export async function runAutopilotLoop(
   }
 
   while (!signal.aborted) {
-    const currentRecord = readAutopilotRun(controllerHome, repoId, requirementId);
-    if (!currentRecord || currentRecord.value.status !== 'running') return;
-    const current = currentRecord.value;
-    const latestRequirementRecord = readRequirement({ controllerHome }, requirementId);
-    if (!latestRequirementRecord) {
-      updateAutopilotRun(
-        controllerHome,
-        repoId,
-        requirementId,
-        (run) => ({ ...run, status: 'blocked', stopReason: 'requirement_missing' }),
-        'autopilot_requirement_blocked',
-      );
-      return;
-    }
-    const latestRequirement = requirementSemanticView(latestRequirementRecord.value);
-    if (latestRequirement.revision !== current.requirementRevision) {
-      updateAutopilotRun(
-        controllerHome,
-        repoId,
-        requirementId,
-        (run) => ({
-          ...run,
-          status: 'paused',
-          stopReason: `requirement_revision_changed:approved=${run.requirementRevision},current=${latestRequirement.revision}`,
-        }),
-        'autopilot_reapproval_required',
-      );
-      return;
-    }
-    const authorization = dependencies.validateAuthorization?.() ?? { ok: true };
-    if (!authorization.ok) {
-      updateAutopilotRun(
-        controllerHome,
-        repoId,
-        requirementId,
-        (run) => ({
-          ...run,
-          status: 'paused',
-          stopReason: authorization.reason?.slice(0, 1000) || 'authorization_invalid',
-        }),
-        'autopilot_authorization_paused',
-      );
-      return;
-    }
+    const current = validateAutopilotRunBoundary(controllerHome, repoId, requirementId, dependencies);
+    if (!current) return;
     const windowUsage = budgetUsage(current);
     if (windowUsage.turns >= current.policy.maxTurns) {
       updateAutopilotRun(
@@ -709,6 +733,7 @@ export async function runAutopilotLoop(
       }),
       'autopilot_model_turn_recorded',
     );
+    if (signal.aborted || !validateAutopilotRunBoundary(controllerHome, repoId, requirementId, dependencies)) return;
     messages.push({ role: 'assistant', content: assistant.content ?? null, tool_calls: assistant.tool_calls });
 
     const toolCalls = assistant.tool_calls ?? [];
@@ -723,8 +748,8 @@ export async function runAutopilotLoop(
     let needsNextModelRound = false;
     for (const toolCall of toolCalls) {
       if (signal.aborted) return;
-      const latest = readAutopilotRun(controllerHome, repoId, requirementId)?.value;
-      if (!latest || latest.status !== 'running') return;
+      const latest = validateAutopilotRunBoundary(controllerHome, repoId, requirementId, dependencies);
+      if (!latest) return;
       // A long command's terminal result must be consumed by the model before
       // another tool from the same response can perform a second effect.
       if (needsNextModelRound) {

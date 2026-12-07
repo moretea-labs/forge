@@ -5,7 +5,10 @@ import {
   projectBotDelegation,
   projectClientInbox,
 } from '../../src/runtime/projections/client-mainline-projection';
-import { deriveDeliveryIdentityChain, summarizeDeliveryIdentityChain } from '../../src/runtime/release/delivery-identity-chain';
+import {
+  deriveDeliveryIdentityChain,
+  summarizeDeliveryIdentityChain,
+} from '../../src/runtime/release/delivery-identity-chain';
 
 describe('Forge Client Mainline Projection (#649)', () => {
   test('enforces Bot · Activity · Project · Inbox primary IA and Bot delegation without forced project/model', () => {

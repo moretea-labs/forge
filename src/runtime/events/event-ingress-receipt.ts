@@ -176,12 +176,7 @@ export function readEventIngressReceipt(
   controllerHome: string,
   receiptId: string,
 ): ControlPlaneRecord<EventIngressReceiptV1> | undefined {
-  const record = readControlPlaneRecord<unknown>(
-    controllerHome,
-    EVENT_INGRESS_RECEIPT_NAMESPACE,
-    SCOPE,
-    receiptId,
-  );
+  const record = readControlPlaneRecord<unknown>(controllerHome, EVENT_INGRESS_RECEIPT_NAMESPACE, SCOPE, receiptId);
   return record ? validateRecord(record, receiptId) : undefined;
 }
 

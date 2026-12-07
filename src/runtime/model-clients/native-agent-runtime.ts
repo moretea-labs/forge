@@ -67,9 +67,7 @@ export function resolveProviderCredentialBinding(input: {
     return { status: 'missing', endpoint: input.endpoint, reason: 'CREDENTIAL_NOT_FOUND' };
   }
   const match = input.records.find(
-    (rec) =>
-      rec.credentialRef === input.credentialRef &&
-      normalizeProviderEndpoint(rec.endpoint) === normalized,
+    (rec) => rec.credentialRef === input.credentialRef && normalizeProviderEndpoint(rec.endpoint) === normalized,
   );
   if (!match) {
     return { status: 'missing', endpoint: normalized, reason: 'CREDENTIAL_NOT_FOUND' };

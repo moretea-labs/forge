@@ -47,9 +47,24 @@ const PROVIDER_B: RoutableModelCandidate = {
 
 const CREDENTIALS: ProviderCredentialRecord[] = [
   { credentialRef: 'cred_a', endpoint: 'https://provider-a.example.invalid/v1', kind: 'api_key', secretValue: 'sk-a' },
-  { credentialRef: 'cred_b', endpoint: 'https://provider-b.example.invalid/v1', kind: 'endpoint_scoped_keychain', secretValue: 'sk-b' },
-  { credentialRef: 'cred_session', endpoint: 'https://consumer.example.invalid/v1', kind: 'joycode_session', secretValue: 'cookie-123' },
-  { credentialRef: 'cred_codex', endpoint: 'https://codex.example.invalid/v1', kind: 'codex_cli', secretValue: 'tok-456' },
+  {
+    credentialRef: 'cred_b',
+    endpoint: 'https://provider-b.example.invalid/v1',
+    kind: 'endpoint_scoped_keychain',
+    secretValue: 'sk-b',
+  },
+  {
+    credentialRef: 'cred_session',
+    endpoint: 'https://consumer.example.invalid/v1',
+    kind: 'joycode_session',
+    secretValue: 'cookie-123',
+  },
+  {
+    credentialRef: 'cred_codex',
+    endpoint: 'https://codex.example.invalid/v1',
+    kind: 'codex_cli',
+    secretValue: 'tok-456',
+  },
 ];
 
 describe('Forge Native Agent Runtime (#639)', () => {
@@ -97,10 +112,22 @@ describe('Forge Native Agent Runtime (#639)', () => {
         candidates: [candidate],
         credentials: CREDENTIALS,
         directTools: {
-          read_file: async () => { dispatched.push('read_file'); return { ok: true, content: '' }; },
-          edit_file: async () => { dispatched.push('edit_file'); return { ok: true, sha256: 'abc' }; },
-          run_command: async () => { dispatched.push('run_command'); return { ok: true, exitCode: 0 }; },
-          run_test: async () => { dispatched.push('run_test'); return { ok: true, passed: 1, failed: 0 }; },
+          read_file: async () => {
+            dispatched.push('read_file');
+            return { ok: true, content: '' };
+          },
+          edit_file: async () => {
+            dispatched.push('edit_file');
+            return { ok: true, sha256: 'abc' };
+          },
+          run_command: async () => {
+            dispatched.push('run_command');
+            return { ok: true, exitCode: 0 };
+          },
+          run_test: async () => {
+            dispatched.push('run_test');
+            return { ok: true, passed: 1, failed: 0 };
+          },
         },
         transport: async ({ completedTools }) => {
           const next = sequence[completedTools.length];

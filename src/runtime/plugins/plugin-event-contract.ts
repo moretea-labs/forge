@@ -7,10 +7,7 @@ import {
   writeControlPlaneRecordWithinTransaction,
   type ControlPlaneRecord,
 } from '../control-plane/persistence/sqlite-store';
-import {
-  recordEventIngress,
-  type EventIngressReceiptV1,
-} from '../events/event-ingress-receipt';
+import { recordEventIngress, type EventIngressReceiptV1 } from '../events/event-ingress-receipt';
 
 export const PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_EVENT_CHECKPOINT_NAMESPACE = 'plugin_event_checkpoint' as const;
@@ -90,7 +87,11 @@ export function writePluginEventCheckpoint(input: {
       checkpointKey: key,
       source: input.source,
       scopeKey: input.scopeKey,
-      ...(input.cursor !== undefined ? { cursor: input.cursor } : prev?.cursor !== undefined ? { cursor: prev.cursor } : {}),
+      ...(input.cursor !== undefined
+        ? { cursor: input.cursor }
+        : prev?.cursor !== undefined
+          ? { cursor: prev.cursor }
+          : {}),
       ...(input.lastEventId !== undefined
         ? { lastEventId: input.lastEventId }
         : prev?.lastEventId !== undefined
@@ -111,10 +112,7 @@ export function writePluginEventCheckpoint(input: {
   });
 }
 
-function enforceRequiredScopes(
-  requiredScopes: readonly string[] = [],
-  allowedScopes?: readonly string[],
-): void {
+function enforceRequiredScopes(requiredScopes: readonly string[] = [], allowedScopes?: readonly string[]): void {
   if (requiredScopes.length === 0) return;
   if (!allowedScopes) {
     throw new Error(`PLUGIN_EVENT_SCOPE_DENIED: missing scopes [${requiredScopes.join(', ')}]`);

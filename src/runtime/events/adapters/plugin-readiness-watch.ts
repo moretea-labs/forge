@@ -1,13 +1,6 @@
 import { createHash } from 'node:crypto';
-import {
-  createEventEnvelope,
-  type EventEnvelopeV1,
-  type EventSourceAdapter,
-} from '../../../../packages/kernel/events';
-import {
-  onPluginReadinessTransition,
-  type PluginReadinessTransitionEvent,
-} from '../../plugins/readiness';
+import { createEventEnvelope, type EventEnvelopeV1, type EventSourceAdapter } from '../../../../packages/kernel/events';
+import { onPluginReadinessTransition, type PluginReadinessTransitionEvent } from '../../plugins/readiness';
 import {
   ingestPluginEventObservation,
   type IngestPluginEventObservationResult,

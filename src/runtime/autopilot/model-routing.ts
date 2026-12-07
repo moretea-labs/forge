@@ -281,10 +281,10 @@ export function routeModelCandidate(request: ModelRoutingRequest): ModelRoutingD
   };
 }
 
-export function canSwitchModelSafely(input: {
-  atExecutionBoundary: boolean;
-  hasUnknownExternalEffects: boolean;
-}): { allowed: boolean; reason?: string } {
+export function canSwitchModelSafely(input: { atExecutionBoundary: boolean; hasUnknownExternalEffects: boolean }): {
+  allowed: boolean;
+  reason?: string;
+} {
   if (input.hasUnknownExternalEffects) {
     return { allowed: false, reason: 'UNKNOWN_EXTERNAL_EFFECTS_RECONCILE_REQUIRED' };
   }

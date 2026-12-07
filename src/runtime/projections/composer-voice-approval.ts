@@ -33,7 +33,11 @@ export type ComposerAction =
   | { type: 'set_error'; error?: string }
   | { type: 'clear_sent' };
 
-function computeComposerFlags(text: string, attachments: ComposerAttachment[], busy: boolean): Pick<ComposerState, 'canSend' | 'canStop'> {
+function computeComposerFlags(
+  text: string,
+  attachments: ComposerAttachment[],
+  busy: boolean,
+): Pick<ComposerState, 'canSend' | 'canStop'> {
   const hasPayload = text.trim().length > 0 || attachments.length > 0;
   return {
     canSend: !busy && hasPayload,
@@ -148,7 +152,13 @@ export function reduceComposerState(
 }
 
 export type MicrophonePermission = 'not_determined' | 'granted' | 'denied';
-export type VoiceSessionStatus = 'idle' | 'listening' | 'draft_ready' | 'interrupted' | 'cancelled' | 'permission_denied';
+export type VoiceSessionStatus =
+  | 'idle'
+  | 'listening'
+  | 'draft_ready'
+  | 'interrupted'
+  | 'cancelled'
+  | 'permission_denied';
 
 export interface VoiceInputState {
   permission: MicrophonePermission;

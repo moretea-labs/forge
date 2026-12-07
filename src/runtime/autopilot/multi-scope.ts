@@ -1,9 +1,5 @@
 import { randomUUID } from 'crypto';
-import {
-  listCanonicalGrants,
-  recordCanonicalGrant,
-  revokeCanonicalGrant,
-} from '../../../packages/kernel/identity/api';
+import { listCanonicalGrants, recordCanonicalGrant, revokeCanonicalGrant } from '../../../packages/kernel/identity/api';
 import {
   listControlPlaneRecords,
   readControlPlaneRecord,
@@ -185,10 +181,7 @@ export function detectOverlappingActiveScope(
   return undefined;
 }
 
-export function activeScopedAutopilotGrant(
-  controllerHome: string,
-  scope: AutopilotScopeTarget,
-) {
+export function activeScopedAutopilotGrant(controllerHome: string, scope: AutopilotScopeTarget) {
   const now = Date.now();
   return listCanonicalGrants(controllerHome, { ownerScope: ownerScopeForTarget(scope) })
     .filter((grant) => !grant.revokedAt && Date.parse(grant.expiresAt) > now && grant.capabilities.includes(CAPABILITY))
@@ -260,8 +253,7 @@ export function authorizeScopedAutopilot(input: {
       scopeKind: input.target.kind,
       scopeKey: key,
       targetRevision: expectedRevision,
-      requirementRevision:
-        input.target.kind === 'project' ? undefined : input.target.requirementRevision,
+      requirementRevision: input.target.kind === 'project' ? undefined : input.target.requirementRevision,
       planRevision: input.target.kind === 'plan' ? input.target.planRevision : undefined,
       checkoutId: input.target.checkoutId,
       endpoint: policy.endpoint,
@@ -406,10 +398,7 @@ export function startScopedAutopilot(input: {
     };
   }
 
-  const advisoryBroadcastIds = readAdvisoryBroadcastIds(
-    input.controllerHome,
-    input.target.projectId,
-  );
+  const advisoryBroadcastIds = readAdvisoryBroadcastIds(input.controllerHome, input.target.projectId);
   const at = (input.now ?? new Date()).toISOString();
   const value: ScopedAutopilotRun = {
     schemaVersion: 1,
@@ -584,10 +573,7 @@ export function resumeScopedAutopilot(input: {
       ? run.stopReason.slice('human_checkpoint:'.length)
       : undefined;
   if (checkpointPlanId) {
-    if (
-      input.approvedCheckpointRunId !== run.runId ||
-      input.approvedCheckpointPlanId !== checkpointPlanId
-    ) {
+    if (input.approvedCheckpointRunId !== run.runId || input.approvedCheckpointPlanId !== checkpointPlanId) {
       throw new Error('AUTOPILOT_CHECKPOINT_ACCEPTANCE_REQUIRED');
     }
   }

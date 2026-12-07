@@ -482,7 +482,7 @@ function gmailActions(): AssistantPluginActionDescriptor[] {
 }
 
 function assertMimeHeaderField(value: string, field: string): string {
-  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(value)) {
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) {
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `${field} contains invalid MIME header control characters.`);
   }
   return value;
@@ -490,7 +490,7 @@ function assertMimeHeaderField(value: string, field: string): string {
 
 export function encodeMimeHeaderValue(value: string): string {
   assertMimeHeaderField(value, 'Subject');
-  if (/^[\x00-\x7F]*$/.test(value)) return value;
+  if (/^\p{ASCII}*$/u.test(value)) return value;
 
   // RFC 2047 encoded-words are limited to 75 characters including wrappers.
   // 45 UTF-8 bytes encode to at most 60 Base64 characters, leaving room for

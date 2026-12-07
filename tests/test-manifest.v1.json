@@ -449,7 +449,7 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/autopilot-multi-scope-723.test.ts": {
-      "module": "runtime",
+      "module": "workflow",
       "resource": "temp-isolated"
     },
     "tests/runtime/autopilot-plan-context.test.ts": {
@@ -557,7 +557,7 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/client-mainline-projection-649.test.ts": {
-      "module": "runtime",
+      "module": "controller",
       "resource": "pure"
     },
     "tests/runtime/cognitive-memory.test.ts": {
@@ -565,7 +565,7 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/composer-voice-approval-644.test.ts": {
-      "module": "runtime",
+      "module": "controller",
       "resource": "temp-isolated"
     },
     "tests/runtime/computer-chatgpt-draft-cas.test.ts": {
@@ -653,7 +653,7 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/delivery-identity-chain-741.test.ts": {
-      "module": "runtime",
+      "module": "release",
       "resource": "pure"
     },
     "tests/runtime/deployment-topology.test.ts": {
@@ -925,7 +925,7 @@
       "resource": "pure"
     },
     "tests/runtime/mobile-client-protocol-651.test.ts": {
-      "module": "runtime",
+      "module": "controller",
       "resource": "temp-isolated"
     },
     "tests/runtime/model-decision-artifact-store.test.ts": {
@@ -945,7 +945,7 @@
       "resource": "temp-isolated"
     },
     "tests/runtime/native-agent-runtime-639.test.ts": {
-      "module": "runtime",
+      "module": "runner",
       "resource": "temp-isolated"
     },
     "tests/runtime/operational-prior-shadow.test.ts": {

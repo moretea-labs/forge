@@ -3357,7 +3357,7 @@ requireMatch(
 );
 requireText(
   'src/runtime/plugins/computer-registration.ts',
-  'const hidStatus = physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;',
+  'const hidStatus = !discoveryOnly && physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;',
 );
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'probeHidToolchain(python)');
 requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', "'--expected-version', IOS_HID_TOOLCHAIN_VERSION");

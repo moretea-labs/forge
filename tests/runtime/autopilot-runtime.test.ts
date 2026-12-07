@@ -1272,6 +1272,67 @@ describe('Requirement Autopilot',() => {
     expect(run.usage.turns).toBe(1);
   });
 
+  test('revalidates the Requirement between tools returned in one model response', async () => {
+    const fx = fixture('revision-between-tools');
+    const enrolled = authorize({
+      controllerHome: fx.controllerHome, repoId: fx.repository.repoId, checkoutId: fx.repository.activeCheckoutId,
+      requirementId: 'REQ-AUTO', confirmAuthorization: true,
+    });
+    createAutopilotRun(fx.controllerHome, {
+      repoId: fx.repository.repoId, checkoutId: enrolled.checkoutId, requirementId: 'REQ-AUTO',
+      requirementRevision: 1, grantId: enrolled.grant.grantId, policy: enrolled.policy,
+    });
+    let toolCalls = 0;
+    const multiToolResponse = new Response(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call-read',
+              type: 'function',
+              function: { name: 'read_repository_file', arguments: JSON.stringify({ path: 'README.md' }) },
+            },
+            {
+              id: 'call-write',
+              type: 'function',
+              function: { name: 'execute_command', arguments: JSON.stringify({ command: ['touch', 'stale-second-effect'] }) },
+            },
+          ],
+        },
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    await runAutopilotLoop(fx.controllerHome, fx.repository.repoId, 'REQ-AUTO', new AbortController().signal, {
+      apiKey: 'test-api-key',
+      toolDefinitions: [
+        {
+          name: 'read_repository_file',
+          description: 'Read one repository file.',
+          inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
+        },
+        ...executeCommandDefinition,
+      ],
+      executeTool: async () => {
+        toolCalls += 1;
+        reviseRequirementSemantic({ controllerHome: fx.controllerHome }, 'REQ-AUTO', {
+          expectedRevision: 1, outcomeStatement: 'A newer approved goal.',
+        });
+        return { ok: true };
+      },
+      validateAuthorization: () => ({ ok: true }),
+      fetchImpl: async () => multiToolResponse,
+    });
+
+    expect(toolCalls).toBe(1);
+    const run = readAutopilotRun(fx.controllerHome, fx.repository.repoId, 'REQ-AUTO')!.value;
+    expect(run.status).toBe('paused');
+    expect(run.stopReason).toContain('requirement_revision_changed');
+    expect(run.usage.toolCalls).toBe(1);
+  });
+
   test('does not execute a model response after its grant is revoked in flight', async () => {
     const fx = fixture('revoked-during-model');
     const enrolled = authorize({

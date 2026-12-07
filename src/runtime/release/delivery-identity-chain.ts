@@ -100,9 +100,30 @@ export interface DeliveryIdentityChainResult {
   links: {
     source: { observability: DeliveryLinkObservability; commitSha?: string; checkoutId?: string; dirty?: boolean };
     build: { observability: DeliveryLinkObservability; configuration?: string; sourceCommitSha?: string };
-    artifact: { observability: DeliveryLinkObservability; artifactId?: string; digest?: string; bundleId?: string; version?: string; buildNumber?: string };
-    install: { observability: DeliveryLinkObservability; deviceId?: string; bundleId?: string; version?: string; buildNumber?: string; artifactDigest?: string };
-    running: { observability: DeliveryLinkObservability; deviceId?: string; bundleId?: string; version?: string; buildNumber?: string; artifactDigest?: string };
+    artifact: {
+      observability: DeliveryLinkObservability;
+      artifactId?: string;
+      digest?: string;
+      bundleId?: string;
+      version?: string;
+      buildNumber?: string;
+    };
+    install: {
+      observability: DeliveryLinkObservability;
+      deviceId?: string;
+      bundleId?: string;
+      version?: string;
+      buildNumber?: string;
+      artifactDigest?: string;
+    };
+    running: {
+      observability: DeliveryLinkObservability;
+      deviceId?: string;
+      bundleId?: string;
+      version?: string;
+      buildNumber?: string;
+      artifactDigest?: string;
+    };
     acceptance: { observability: DeliveryLinkObservability; issueNumber?: number; acceptedByUser?: boolean };
   };
 }
@@ -111,9 +132,7 @@ function isObserved<T>(value: T | 'unknown' | undefined): value is T {
   return value !== undefined && value !== 'unknown';
 }
 
-export function deriveDeliveryIdentityChain(
-  input: DeliveryIdentityChainInput,
-): DeliveryIdentityChainResult {
+export function deriveDeliveryIdentityChain(input: DeliveryIdentityChainInput): DeliveryIdentityChainResult {
   const mismatches: DeliveryChainMismatch[] = [];
 
   const source = isObserved(input.source) ? input.source : undefined;
@@ -314,8 +333,7 @@ export function deriveDeliveryIdentityChain(
 
   let status: DeliveryChainClassification = 'verified_current';
   if (mismatches.length > 0) {
-    status =
-      priorityOrder.find((code) => mismatches.some((m) => m.code === code)) ?? 'not_verified';
+    status = priorityOrder.find((code) => mismatches.some((m) => m.code === code)) ?? 'not_verified';
   }
 
   return {
@@ -383,13 +401,14 @@ export interface BoundedDeliveryStatusView {
   summary: string;
 }
 
-export function summarizeDeliveryIdentityChain(
-  chain: DeliveryIdentityChainResult,
-): BoundedDeliveryStatusView {
+export function summarizeDeliveryIdentityChain(chain: DeliveryIdentityChainResult): BoundedDeliveryStatusView {
   const mismatchCodes = [...new Set(chain.mismatches.map((m) => m.code))].slice(0, 8);
   const summary = chain.isLatestCompleteCode
     ? `${chain.targetApp} (${chain.platform}) verified current: ${chain.links.running.version ?? 'unknown'} (${chain.links.running.buildNumber ?? 'unknown'}).`
-    : `${chain.targetApp} (${chain.platform}) status=${chain.status}: ${chain.mismatches[0]?.detail ?? 'unverified'}`.slice(0, 300);
+    : `${chain.targetApp} (${chain.platform}) status=${chain.status}: ${chain.mismatches[0]?.detail ?? 'unverified'}`.slice(
+        0,
+        300,
+      );
   return {
     targetApp: chain.targetApp,
     platform: chain.platform,

@@ -24,7 +24,11 @@ function tempRepo(): { root: string; repo: RepositoryRecord } {
   execFileSync('git', ['init', '-b', 'main'], { cwd: root });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
   execFileSync('git', ['config', 'user.name', 'Forge Test'], { cwd: root });
-  writeFileSync(join(root, 'shared.ts'), 'export const top = 1;\nexport const mid = 2;\nexport const bot = 3;\n', 'utf8');
+  writeFileSync(
+    join(root, 'shared.ts'),
+    'export const top = 1;\nexport const mid = 2;\nexport const bot = 3;\n',
+    'utf8',
+  );
   execFileSync('git', ['add', 'shared.ts'], { cwd: root });
   execFileSync('git', ['commit', '-m', 'init'], { cwd: root });
 

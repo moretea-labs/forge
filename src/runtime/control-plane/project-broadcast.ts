@@ -178,14 +178,7 @@ function computeContentFingerprint(input: {
   observedAt: string;
 }): string {
   return sha256(
-    JSON.stringify([
-      input.projectId,
-      input.type,
-      input.epistemicKind,
-      input.title,
-      input.summary,
-      input.observedAt,
-    ]),
+    JSON.stringify([input.projectId, input.type, input.epistemicKind, input.title, input.summary, input.observedAt]),
   );
 }
 
