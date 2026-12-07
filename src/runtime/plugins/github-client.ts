@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { runProcess } from '../../effects/process-runner';
 import { repositoryChildProcessEnvironment } from '../shared/process-environment';
 
@@ -346,78 +347,160 @@ export function parseGitHubProjectIssueUrl(issueUrl: string): { repository: stri
   return { repository: match[1] + '/' + match[2], number, url: 'https://github.com/' + match[1] + '/' + match[2] + '/issues/' + number };
 }
 
-export function buildGitHubProjectIssueDetailArgs(issueUrl: string): string[] {
-  const reference = parseGitHubProjectIssueUrl(issueUrl);
-  return [
-    'issue', 'view', String(reference.number), '--repo', reference.repository, '--json',
-    'number,title,body,url,state,stateReason,assignees,labels,createdAt,updatedAt,closedAt,comments',
-  ];
+export interface ReadGitHubProjectIssueOptions {
+  includeComments?: boolean;
+  commentLimit?: number;
 }
 
-export function parseGitHubProjectIssueDetail(payload: unknown, issueUrl: string) {
+export function buildGitHubProjectIssueDetailArgs(
+  issueUrl: string,
+  options: ReadGitHubProjectIssueOptions = {},
+): string[] {
+  const reference = parseGitHubProjectIssueUrl(issueUrl);
+  const fields = options.includeComments
+    ? 'number,title,body,url,state,stateReason,assignees,labels,createdAt,updatedAt,closedAt,comments'
+    : 'number,title,body,url,state,stateReason,assignees,labels,createdAt,updatedAt,closedAt';
+  return ['issue', 'view', String(reference.number), '--repo', reference.repository, '--json', fields];
+}
+
+export function parseGitHubProjectIssueDetail(
+  payload: unknown,
+  issueUrl: string,
+  options: ReadGitHubProjectIssueOptions = {},
+) {
   const expected = parseGitHubProjectIssueUrl(issueUrl);
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('GITHUB_PROJECT_ISSUE_DETAIL_SHAPE_INVALID');
   }
   const row = payload as Record<string, unknown>;
-  if (row.url !== expected.url || row.number !== expected.number
-    || typeof row.title !== 'string' || typeof row.body !== 'string'
-    || (row.state !== 'OPEN' && row.state !== 'CLOSED')
-    || typeof row.createdAt !== 'string' || typeof row.updatedAt !== 'string'
-    || !Array.isArray(row.assignees) || !Array.isArray(row.labels) || !Array.isArray(row.comments)) {
+  const rawComments = row.comments;
+  if (
+    row.url !== expected.url ||
+    row.number !== expected.number ||
+    typeof row.title !== 'string' ||
+    typeof row.body !== 'string' ||
+    (row.state !== 'OPEN' && row.state !== 'CLOSED') ||
+    typeof row.createdAt !== 'string' ||
+    typeof row.updatedAt !== 'string' ||
+    !Array.isArray(row.assignees) ||
+    !Array.isArray(row.labels) ||
+    (options.includeComments && !Array.isArray(rawComments))
+  ) {
     throw new Error('GITHUB_PROJECT_ISSUE_DETAIL_SHAPE_INVALID');
   }
   const assignees = row.assignees.map((candidate: unknown) => {
-    const login = candidate && typeof candidate === 'object' && !Array.isArray(candidate)
-      ? (candidate as Record<string, unknown>).login : undefined;
+    const login =
+      candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+        ? (candidate as Record<string, unknown>).login
+        : undefined;
     if (typeof login !== 'string' || !login.trim()) throw new Error('GITHUB_PROJECT_ISSUE_ASSIGNEE_INVALID');
     return login;
   });
   const labels = row.labels.map((candidate: unknown) => {
-    const name = candidate && typeof candidate === 'object' && !Array.isArray(candidate)
-      ? (candidate as Record<string, unknown>).name : undefined;
+    const name =
+      candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+        ? (candidate as Record<string, unknown>).name
+        : undefined;
     if (typeof name !== 'string' || !name.trim()) throw new Error('GITHUB_PROJECT_ISSUE_LABEL_INVALID');
     return name;
   });
-  const comments = row.comments.map((candidate: unknown) => {
-    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-      throw new Error('GITHUB_PROJECT_ISSUE_COMMENT_INVALID');
-    }
-    const comment = candidate as Record<string, unknown>;
-    if (typeof comment.body !== 'string' || typeof comment.createdAt !== 'string') {
-      throw new Error('GITHUB_PROJECT_ISSUE_COMMENT_INVALID');
-    }
-    const author = comment.author && typeof comment.author === 'object' && !Array.isArray(comment.author)
-      ? (comment.author as Record<string, unknown>).login : undefined;
-    return {
-      body: comment.body,
-      createdAt: comment.createdAt,
-      ...(typeof comment.url === 'string' ? { url: comment.url } : {}),
-      ...(typeof author === 'string' ? { author } : {}),
-    };
-  });
+  const allComments = Array.isArray(rawComments)
+    ? rawComments.map((candidate: unknown) => {
+        if (!candidate || typeof candidate === 'object' === false || Array.isArray(candidate)) {
+          throw new Error('GITHUB_PROJECT_ISSUE_COMMENT_INVALID');
+        }
+        const comment = candidate as Record<string, unknown>;
+        if (typeof comment.body !== 'string' || typeof comment.createdAt !== 'string') {
+          throw new Error('GITHUB_PROJECT_ISSUE_COMMENT_INVALID');
+        }
+        const author =
+          comment.author && typeof comment.author === 'object' && !Array.isArray(comment.author)
+            ? (comment.author as Record<string, unknown>).login
+            : undefined;
+        return {
+          body: comment.body,
+          createdAt: comment.createdAt,
+          ...(typeof comment.url === 'string' ? { url: comment.url } : {}),
+          ...(typeof author === 'string' ? { author } : {}),
+        };
+      })
+    : [];
+  const boundedLimit =
+    typeof options.commentLimit === 'number' && Number.isFinite(options.commentLimit) && options.commentLimit >= 1
+      ? Math.min(50, Math.floor(options.commentLimit))
+      : 10;
+  const comments = options.includeComments ? allComments.slice(-boundedLimit) : [];
+  const bodySha256 = createHash('sha256').update(row.body, 'utf8').digest('hex');
   return {
     repository: expected.repository,
     number: expected.number,
     url: expected.url,
     title: row.title,
     body: row.body,
+    bodySha256,
     state: row.state,
     ...(typeof row.stateReason === 'string' ? { stateReason: row.stateReason } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     ...(typeof row.closedAt === 'string' ? { closedAt: row.closedAt } : {}),
-    assignees, labels, comments,
+    assignees,
+    labels,
+    comments,
     commentsReturned: comments.length,
-    // gh issue view returns a comment snapshot, not complete edit/project event history.
-    historyCoverage: 'comments_snapshot_only' as const,
+    totalCommentsObserved: options.includeComments ? allComments.length : 0,
+    commentsTruncated: options.includeComments ? allComments.length > comments.length : false,
+    // Default reads omit historical comments so context stays compact; pass includeComments=true to load bounded history.
+    historyCoverage: options.includeComments
+      ? ('comments_snapshot_bounded' as const)
+      : ('current_contract_only' as const),
   };
 }
 
-export function readGitHubProjectIssue(repoRoot: string, issueUrl: string) {
-  const result = gh(repoRoot, buildGitHubProjectIssueDetailArgs(issueUrl), undefined, 4 * 1024 * 1024);
+export function readGitHubProjectIssue(
+  repoRoot: string,
+  issueUrl: string,
+  options: ReadGitHubProjectIssueOptions = {},
+) {
+  const result = gh(repoRoot, buildGitHubProjectIssueDetailArgs(issueUrl, options), undefined, 4 * 1024 * 1024);
   if (!result.ok) throw new Error('failed to read GitHub Project Issue: ' + (result.error || result.stderr));
-  return parseGitHubProjectIssueDetail(parseJson<unknown>(result.stdout, 'gh issue view'), issueUrl);
+  return parseGitHubProjectIssueDetail(parseJson<unknown>(result.stdout, 'gh issue view'), issueUrl, options);
+}
+
+export function updateGitHubIssueBodyWithCas(
+  repoRoot: string,
+  issueUrl: string,
+  input: {
+    nextBody: string;
+    expectedUpdatedAt?: string;
+    expectedBodySha256?: string;
+  },
+) {
+  const current = readGitHubProjectIssue(repoRoot, issueUrl, { includeComments: false });
+  if (input.expectedUpdatedAt && current.updatedAt !== input.expectedUpdatedAt) {
+    throw new Error(
+      `GITHUB_ISSUE_BODY_STALE: expected updatedAt ${input.expectedUpdatedAt}, got ${current.updatedAt}`,
+    );
+  }
+  if (input.expectedBodySha256 && current.bodySha256 !== input.expectedBodySha256) {
+    throw new Error(
+      `GITHUB_ISSUE_BODY_STALE: expected bodySha256 ${input.expectedBodySha256}, got ${current.bodySha256}`,
+    );
+  }
+  const reference = parseGitHubProjectIssueUrl(issueUrl);
+  const edit = gh(
+    repoRoot,
+    ['issue', 'edit', String(reference.number), '--repo', reference.repository, '--body-file', '-'],
+    input.nextBody,
+  );
+  if (!edit.ok) throw new Error('failed to update GitHub Issue body: ' + (edit.error || edit.stderr));
+  const readBack = readGitHubProjectIssue(repoRoot, issueUrl, { includeComments: false });
+  const expectedSha = createHash('sha256').update(input.nextBody, 'utf8').digest('hex');
+  if (readBack.bodySha256 !== expectedSha) {
+    throw new Error(
+      `GITHUB_ISSUE_BODY_READBACK_MISMATCH: expected ${expectedSha}, got ${readBack.bodySha256}`,
+    );
+  }
+  return readBack;
 }
 
 /** Read the paginated REST Issue timeline; no Project V2 field-change coverage is implied. */

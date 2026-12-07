@@ -635,6 +635,10 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/issue-governance-742.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/event-rule-store.test.ts": {
       "module": "core",
       "resource": "temp-isolated"

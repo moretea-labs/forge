@@ -225,7 +225,12 @@ function githubActions(_projectConfigured: boolean): AssistantPluginActionDescri
       resourceClaims: [{ resource: 'remote', mode: 'read' }],
       argumentsSchema: {
         type: 'object',
-        properties: { issue_url: { type: 'string', maxLength: 512 }, include_timeline: { type: 'boolean' } },
+        properties: {
+          issue_url: { type: 'string', maxLength: 512 },
+          include_comments: { type: 'boolean' },
+          comment_limit: { type: 'number', minimum: 1, maximum: 50 },
+          include_timeline: { type: 'boolean' },
+        },
         required: ['issue_url'],
         additionalProperties: false,
       },
@@ -487,7 +492,10 @@ export async function executeGitHubPluginAction(
     }
     case 'read_project_issue': {
       const issueUrl = typeof input.args.issue_url === 'string' ? input.args.issue_url : '';
-      const issue = readGitHubProjectIssue(input.repoRoot, issueUrl);
+      const issue = readGitHubProjectIssue(input.repoRoot, issueUrl, {
+        includeComments: input.args.include_comments === true,
+        commentLimit: typeof input.args.comment_limit === 'number' ? input.args.comment_limit : undefined,
+      });
       return {
         issue,
         ...(input.args.include_timeline === true
