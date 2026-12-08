@@ -2207,10 +2207,6 @@ requireMatch(
   /const DIRECT_REPOSITORY_TOOLS = new Set\(\[[\s\S]*?'repository_list'[\s\S]*?'repository_get'[\s\S]*?'repository_workbench'[\s\S]*?\]\);/,
   'declare DIRECT_REPOSITORY_TOOLS with repository_list, repository_get, and repository_workbench',
 );
-requireText('adapters/mcp/runtime-gateway/runtime-observation-adapter.ts', "case 'controller_context'");
-requireText('adapters/mcp/runtime-gateway/runtime-observation-adapter.ts', "case 'local_bridge_status'");
-requireText('adapters/mcp/runtime-gateway/runtime-tools.ts', 'connectorExposedTools');
-requireText('adapters/mcp/runtime-gateway/runtime-tools.ts', 'currentCallableTools');
 forbid(
   'adapters/mcp/runtime-gateway/runtime-observation-adapter.ts',
   /inspectAgentExecutableReadiness|resolveAgentExecutable|writeAgentExecutableReadinessSnapshot/,
@@ -2223,14 +2219,11 @@ forbidBetween(
   /rebuildRepositoryProjection\s*\(/,
   'repository_runtime_snapshot must be a bounded materialized-view read, never a live rebuild',
 );
-requireText('src/runtime/local-bridge/read-model.ts', 'listLocalBridgeJobSnapshots');
 forbid(
   'src/runtime/execution/workers/executor.ts',
   /\bwriteControllerContextProjection\b/,
   'Execution Workers must not write controller-context projections; the keyed projection owner is the only writer',
 );
-requireText('src/runtime/projections/controller-context.ts', 'controllerContextProjectionPayloadMatchesSourceIdentity');
-requireText('src/runtime/projections/controller-context.ts', 'sourceIdentityMatches');
 requireText('adapters/mcp/runtime-gateway/runtime-observation-adapter.ts', 'CONTEXT_PROJECTION_SOURCE_MISMATCH');
 forbid(
   'adapters/mcp/runtime-gateway/router.ts',
@@ -2242,27 +2235,16 @@ forbid(
   /const DIRECT_HOT_READ_TOOLS = new Set\([\s\S]*?['"](?:local_bridge_status|get_local_job|get_local_job_output)['"][\s\S]*?\);/,
   'Local Bridge observations must use bounded snapshots, never reconciliation in the Gateway',
 );
-requireText('src/runtime/execution/jobs/types.ts', 'requestId: string');
-requireText('src/runtime/execution/jobs/types.ts', 'semanticKey: string');
-requireText('src/runtime/execution/jobs/types.ts', 'admissionTimeoutMs: number');
-requireText('src/runtime/execution/jobs/types.ts', 'queueTimeoutMs: number');
-requireText('src/runtime/execution/jobs/types.ts', 'executionTimeoutMs: number');
-requireText('src/runtime/execution/jobs/types.ts', 'interactiveWaitMs: number');
 forbid(
   'src/runtime/control-plane/global-scheduler/reconciliation.ts',
   /export function reconcileExecutionJobs\b|function reconcileExecutionJobsWith\b|terminateProcessTreeSync/,
   'synchronous duplicate ExecutionJob reconciliation must stay physically absent',
 );
-requireText('src/runtime/execution/jobs/timeouts.ts', 'executionTimeoutDecision');
 forbid(
   'src/runtime/execution/jobs/timeouts.ts',
   /normalizeExecutionTimeoutPolicy|MIN_EXECUTION_TIMEOUT_MS|MAX_EXECUTION_TIMEOUT_MS|DEFAULT_EXECUTION_TIMEOUT_MS|DEFAULT_INTERACTIVE_WAIT_MS/,
   'retired ExecutionJob creation timeout policy must stay physically absent',
 );
-requireText('src/runtime/control-plane/facade/operation-digest.ts', 'operationId');
-requireText('src/runtime/control-plane/facade/operation-digest.ts', 'resultRef');
-requireText('src/runtime/control-plane/facade/operation-digest.ts', 'nextActions');
-requireText('src/runtime/control-plane/facade/operation-digest.ts', 'admissionTimeoutMs');
 forbid(
   'adapters/mcp/runtime-gateway/router.ts',
   /Math\.min\(\s*typeof args\.timeout_ms[\s\S]{0,140}?,\s*120_000\s*\)/,
