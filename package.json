@@ -1,7 +1,7 @@
 {
   "name": "@moretea-labs/forge",
   "version": "1.9.0",
-  "description": "Local-first action assistant for software work with resumable execution, bounded tools, and reviewable evidence",
+  "description": "Local-first, model-agnostic MCP execution runtime for AI assistants with permission-scoped computer, code, browser, and recoverable workflow capabilities.",
   "license": "MIT",
   "author": "Moretea Labs contributors",
   "keywords": [
@@ -13,9 +13,16 @@
     "automation",
     "agentic-workflow",
     "code-review",
-    "local-first"
+    "local-first",
+    "mcp-server",
+    "model-agnostic",
+    "ai-agent-runtime",
+    "computer-use",
+    "browser-automation",
+    "workflow-engine",
+    "local-execution"
   ],
-  "homepage": "https://github.com/moretea-labs/forge#readme",
+  "homepage": "https://moretea-lab.tech/forge/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/moretea-labs/forge.git"
