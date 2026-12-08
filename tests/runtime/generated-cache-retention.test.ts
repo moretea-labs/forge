@@ -165,18 +165,16 @@ describe('generated repository cache retention', () => {
   });
 
   test('keeps Forge iOS DerivedData when active or when an explicit longer grace is requested', () => {
-    const root = repository();
-    const active = join(root, '.forge', 'ios', 'DerivedData', 'build-active');
-    const overridden = join(root, '.forge', 'ios', 'DerivedData', 'build-explicit-grace');
+    const activeRoot = repository();
+    const active = join(activeRoot, '.forge', 'ios', 'DerivedData', 'build-active');
     xcodeCache(active);
-    xcodeCache(overridden);
 
     const lastUsed = new Date('2026-11-10T10:30:00.000Z');
-    for (const path of [active, join(active, 'Build'), overridden, join(overridden, 'Build')]) {
+    for (const path of [active, join(active, 'Build')]) {
       utimesSync(path, lastUsed, lastUsed);
     }
 
-    const activeReport = cleanupGeneratedRepositoryCaches(root, {
+    const activeReport = cleanupGeneratedRepositoryCaches(activeRoot, {
       nowMs: Date.parse('2026-11-10T12:00:00.000Z'),
       processCommands: [`xcodebuild -derivedDataPath ${active} build`],
       maxRemovals: 10,
@@ -184,7 +182,14 @@ describe('generated repository cache retention', () => {
     expect(existsSync(join(active, 'Build'))).toBe(true);
     expect(activeReport.skippedByReason.active_process ?? 0).toBeGreaterThanOrEqual(1);
 
-    const explicitReport = cleanupGeneratedRepositoryCaches(root, {
+    const explicitRoot = repository();
+    const overridden = join(explicitRoot, '.forge', 'ios', 'DerivedData', 'build-explicit-grace');
+    xcodeCache(overridden);
+    for (const path of [overridden, join(overridden, 'Build')]) {
+      utimesSync(path, lastUsed, lastUsed);
+    }
+
+    const explicitReport = cleanupGeneratedRepositoryCaches(explicitRoot, {
       nowMs: Date.parse('2026-11-10T12:00:00.000Z'),
       graceMs: 2 * 60 * 60_000,
       processCommands: [],
