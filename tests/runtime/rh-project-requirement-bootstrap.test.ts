@@ -164,6 +164,22 @@ test('rh_project exposes the single Project root and explicit child Requirement 
       }),
     ).status,
   ).toBe('ok');
+  const manifest = structured(
+    await callRuntimeTool(ctx, 'rh_project', {
+      operation: 'requirement_manifest',
+      project_id: 'tree-api',
+      requirement_id: 'REQ-TREE-CHILD',
+    }),
+  );
+  expect(manifest.status).toBe('ok');
+  expect(manifest.data.deliverySelection).toMatchObject({
+    status: 'available',
+    scope: 'explicit_requirement_subtree',
+    counts: { ready: 1, blocked: 1 },
+    eligibleCount: 1,
+    nextCandidate: { requirementId: 'REQ-TREE-GRANDCHILD' },
+    grantsExecutionPermission: false,
+  });
   const detail = structured(
     await callRuntimeTool(ctx, 'rh_project', {
       operation: 'project_get',

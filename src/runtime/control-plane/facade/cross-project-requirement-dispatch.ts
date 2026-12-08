@@ -132,6 +132,8 @@ export function selectCrossProjectRequirementCandidates(input: {
   controllerHome: string;
   now?: () => string;
   limit?: number;
+  /** Explicitly selected delivery Requirement; never infer a release from recency. */
+  deliveryTarget?: { projectId: string; requirementId: string };
 }): CrossProjectRequirementDispatchSelection {
   const limit = Math.max(1, Math.min(Math.trunc(input.limit ?? 500), 2_000));
   const projects = listControlPlaneRecords<ProjectIdentity>(input.controllerHome, {
@@ -146,8 +148,39 @@ export function selectCrossProjectRequirementCandidates(input: {
   const requirements = listRequirements({ controllerHome: input.controllerHome }, 5_000);
   if (requirements.length >= 5_000) throw new Error('REQUIREMENT_DISPATCH_LOOKUP_LIMIT');
 
+  // An explicit target is an existing Requirement subtree, not a new task ledger.
+  // Follow parent edges only; dependencies affect readiness, not scope membership.
+  const target = input.deliveryTarget;
+  let scopeIds: Set<string> | undefined;
+  let targetRequirement: Requirement | undefined;
+  if (target) {
+    const projectRequirements = requirements
+      .map(({ value }) => value)
+      .filter((requirement) => requirement.projectId === target.projectId);
+    targetRequirement = projectRequirements.find((requirement) => requirement.requirementId === target.requirementId);
+    if (!projectsById.has(target.projectId) || !targetRequirement) {
+      throw new Error('DELIVERY_TARGET_NOT_IN_ACTIVE_PROJECT');
+    }
+    const children = new Map<string, Requirement[]>();
+    for (const requirement of projectRequirements) {
+      if (!requirement.parentRequirementId) continue;
+      const siblings = children.get(requirement.parentRequirementId) ?? [];
+      siblings.push(requirement);
+      children.set(requirement.parentRequirementId, siblings);
+    }
+    scopeIds = new Set<string>();
+    const pending = [targetRequirement.requirementId];
+    while (pending.length > 0) {
+      const id = pending.pop()!;
+      if (scopeIds.has(id)) continue;
+      scopeIds.add(id);
+      pending.push(...(children.get(id) ?? []).map((child) => child.requirementId));
+    }
+  }
+
   const candidates: RequirementDispatchCandidate[] = [];
   for (const record of requirements) {
+    if (target && (record.value.projectId !== target.projectId || !scopeIds?.has(record.value.requirementId))) continue;
     const projectId = record.value.projectId?.trim();
     if (!projectId) continue;
     const project = projectsById.get(projectId);
@@ -178,7 +211,16 @@ export function selectCrossProjectRequirementCandidates(input: {
   // Keep the full runnable sequence for dispatch. Applying the diagnostic
   // page limit here would let hundreds of ungranted-but-ready candidates hide
   // a lower-ranked Requirement that already has an exact Autopilot grant.
-  const ready = candidates.filter((candidate) => candidate.readiness === 'ready');
+  const terminal = (state: RequirementState) => state === 'done' || state === 'cancelled';
+  const unfinishedDescendants = target
+    ? candidates.some((candidate) => candidate.requirementId !== target.requirementId && !terminal(candidate.persistedState))
+    : false;
+  const ready = candidates.filter((candidate) =>
+    candidate.readiness === 'ready'
+    && (!targetRequirement || !terminal(targetRequirement.state))
+    // Keep acceptance of the parent separate from executing its unfinished children.
+    && (!target || candidate.requirementId !== target.requirementId || !unfinishedDescendants),
+  );
   return {
     schemaVersion: 1,
     generatedAt: input.now?.() ?? new Date().toISOString(),

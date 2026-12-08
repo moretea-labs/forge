@@ -31,6 +31,63 @@ function requirement(overrides: Partial<Requirement>): Requirement {
 }
 
 describe('cross-project Requirement dispatch selection (refs #707)', () => {
+  test('explicit delivery scope excludes newer backlog and keeps acceptance separate from child work (refs #723)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-delivery-scope-'));
+    const controllerHome = join(root, 'controller');
+    try {
+      ensureForgeInstanceIdentity({ controllerHome, preferredInstanceId: 'delivery-forge' });
+      writeWorkspaceIdentity({ controllerHome, value: { workspaceId: 'workspace-personal', title: 'Personal' }, expectedRevision: null });
+      for (const projectId of ['project-a', 'project-b']) {
+        writeProjectIdentity({
+          controllerHome,
+          value: { projectId, workspaceId: 'workspace-personal', displayName: projectId },
+          expectedRevision: null,
+        });
+      }
+      function put(value: Requirement, expectedRevision: number | null = null) {
+        return writeControlPlaneRecord(controllerHome, {
+          namespace: 'requirement', scope: 'controller', key: value.requirementId,
+          schemaVersion: 1, value, expectedRevision,
+        });
+      }
+      const target = requirement({ requirementId: 'RELEASE', projectId: 'project-a', priority: 'urgent' });
+      const child = requirement({
+        requirementId: 'VERIFY', projectId: 'project-a', parentRequirementId: 'RELEASE',
+        state: 'active', priority: 'normal',
+      });
+      const blocked = requirement({
+        requirementId: 'BLOCKED', projectId: 'project-a', parentRequirementId: 'RELEASE',
+        dependsOnRequirementIds: ['VERIFY'],
+      });
+      put(target);
+      const childRecord = put(child);
+      const blockedRecord = put(blocked);
+      put(requirement({ requirementId: 'BACKLOG', projectId: 'project-a', priority: 'urgent', updatedAt: '2026-09-04T00:00:00.000Z' }));
+      put(requirement({ requirementId: 'OTHER', projectId: 'project-b', parentRequirementId: 'RELEASE', priority: 'urgent' }));
+      const select = () => selectCrossProjectRequirementCandidates({
+        controllerHome, deliveryTarget: { projectId: 'project-a', requirementId: 'RELEASE' }, limit: 1,
+      });
+      const first = select();
+      expect(first.ready.map((entry) => entry.requirementId)).toEqual(['VERIFY']);
+      expect(first.counts.blocked).toBe(1);
+      expect(first.counts.ready).toBe(2);
+      expect(() => selectCrossProjectRequirementCandidates({
+        controllerHome, deliveryTarget: { projectId: 'project-b', requirementId: 'RELEASE' },
+      })).toThrow('DELIVERY_TARGET_NOT_IN_ACTIVE_PROJECT');
+      put({ ...child, state: 'done' }, childRecord.revision);
+      expect(select().ready.map((entry) => entry.requirementId)).toEqual(['BLOCKED']);
+      put({ ...blocked, state: 'done' }, blockedRecord.revision);
+      expect(select().ready.map((entry) => entry.requirementId)).toEqual(['RELEASE']);
+      put({ ...target, state: 'done' }, 1);
+      expect(select().ready).toEqual([]);
+      // Explicit independent grants still use the existing global readiness view.
+      expect(selectCrossProjectRequirementCandidates({ controllerHome }).ready.map((entry) => entry.requirementId))
+        .toContain('BACKLOG');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('inherits Project default priority and classifies dependency blockers', () => {
     const root = mkdtempSync(join(tmpdir(), 'forge-cross-project-dispatch-'));
     const controllerHome = join(root, 'controller');

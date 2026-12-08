@@ -26,6 +26,7 @@ import {
   resolveProjectForRepositoryPlacement,
 } from '../../../src/runtime/control-plane/workspace/workspace-store';
 import { buildFacadeResult } from '../../../src/runtime/control-plane/facade';
+import { selectCrossProjectRequirementCandidates } from '../../../src/runtime/control-plane/facade/cross-project-requirement-dispatch';
 import { result } from './result-adapter';
 import {
   isCurrentPlanContract,
@@ -348,6 +349,33 @@ export async function callRhProjectRequirementOperation(
       );
 
     const semantic = requirementSemanticView(record.value);
+    // The caller explicitly selects this Requirement. Do not infer that it is
+    // the Project's current release or that readiness confers authorization.
+    const deliverySelection = semantic.projectId
+      ? (() => {
+          try {
+            const selection = selectCrossProjectRequirementCandidates({
+              controllerHome: ctx.controllerHome,
+              deliveryTarget: { projectId: semantic.projectId, requirementId: semantic.requirementId },
+              limit: 10,
+            });
+            return {
+              status: 'available' as const,
+              scope: 'explicit_requirement_subtree' as const,
+              counts: selection.counts,
+              eligibleCount: selection.ready.length,
+              nextCandidate: selection.ready[0] ?? null,
+              grantsExecutionPermission: false,
+            };
+          } catch (error) {
+            return {
+              status: 'unavailable' as const,
+              reason: error instanceof Error ? error.message.slice(0, 200) : 'DELIVERY_SELECTION_UNAVAILABLE',
+              grantsExecutionPermission: false,
+            };
+          }
+        })()
+      : undefined;
     const currentPlans = readPlanContractStore({
       controllerHome: ctx.controllerHome,
       ...(semantic.repoId ? { repoId: semantic.repoId } : { scopeKey: SEMANTIC_SCOPE_KEY }),
@@ -401,6 +429,7 @@ export async function callRhProjectRequirementOperation(
             requirement: semantic,
             plan: planSemanticView(selectedPlan),
             plans,
+            ...(deliverySelection ? { deliverySelection } : {}),
             bounded: true,
             authority: 'semantic_context_only',
           },
@@ -421,6 +450,7 @@ export async function callRhProjectRequirementOperation(
               : {}),
           },
           plans,
+          ...(deliverySelection ? { deliverySelection } : {}),
           bounded: true,
           authority: 'semantic_context_only',
           detailOperations: {
