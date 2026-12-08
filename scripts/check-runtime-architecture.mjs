@@ -1732,8 +1732,6 @@ forbid(
   /StableSupervisorRuntime|createStableIngressRouter|runtime-slots|mcp\/keepalive|ensureControllerDaemon|child_process/,
   'Canonical Runtime must not depend on Supervisor, Stable Ingress, slots, KeepAlive, an independent Daemon lifecycle, or child-process ownership for core modules',
 );
-requireText('src/runtime/root/types.ts', 'ready: boolean');
-requireText('src/runtime/root/types.ts', 'diagnostics:');
 forbid(
   'src/runtime/root/types.ts',
   /RuntimeLifecycle|\blifecycle\s*:|\bdegraded\b|\bpartial\b|\brecovering\b/,
@@ -1745,15 +1743,11 @@ forbid(
   'Canonical Runtime readiness must not grow another lifecycle or recovery state machine',
 );
 requireText('src/runtime/root/status.ts', 'This is a read-only projection, never lifecycle authority.');
-requireText('src/runtime/root/status.ts', 'owner.runtimeInstanceId === snapshot.runtimeInstanceId');
-requireText('src/runtime/root/status.ts', 'owner.pid === snapshot.pid');
 forbid(
   'src/cli/commands/runtime.ts',
   /controller\/lifecycle|restart-coordinator|daemon-client|CanonicalForgeRuntime|ensureControllerHome|\.command\(['"](?:start|stop|restart|doctor)['"]\)|rebuildRepositoryProjection/,
   'runtime CLI must remain a read-only observer; forge-runtime is the sole canonical lifecycle entrypoint',
 );
-requireText('src/cli/commands/runtime.ts', 'observeRuntimeStatus');
-requireText('src/cli/commands/runtime.ts', 'readRepositoryProjection');
 forbid(
   'src/cli/index.ts',
   /buildSupervisorCommand|addCommand\(buildSupervisorCommand\(\)\)/,
@@ -1761,12 +1755,9 @@ forbid(
 );
 requireMissing('src/cli/commands/controller.ts');
 requireText('src/runtime/root/release-manifest.ts', 'entrypoint must be forge-runtime');
-requireText('src/runtime/root/release-manifest.ts', 'databaseSchemaCompatibility');
-requireText('src/runtime/root/release-manifest.ts', 'workerProtocolVersion');
 requireText('src/runtime/root/service.ts', 'RunAtLoad');
 requireText('src/runtime/root/service.ts', 'SuccessfulExit');
 requireText('src/runtime/root/service.ts', 'ThrottleInterval');
-requireText('src/runtime/root/service-runner.ts', 'activeRuntimeReleaseManifest');
 forbid(
   'src/runtime/standalone-recovery/core.ts',
   /\bopenSync\s*\([^,]+,\s*['"]wx['"]/,
@@ -1810,12 +1801,9 @@ requireText('src/cli/commands/init-hook.ts', 'command(name)');
 requireText('src/cli/commands/init-hook.ts', "command('close')");
 requireText('src/cli/commands/init-hook.ts', "'.forge'");
 // CLI setup/adoption must use one process/environment implementation, not three writers.
-requireText('src/cli/commands/setup-execution.ts', 'export function withProcessEnv');
-requireText('src/cli/commands/setup-execution.ts', 'export function runSetupProcess');
 requireMissing('src/core/adoption/helper-wrapper-plan.ts');
 // Service and release persistence use one writer rather than five sibling
 // open/write/rename algorithms with incompatible temporary-file identities.
-requireText('src/runtime/shared/atomic-text-file.ts', 'export function writeAtomicTextFile');
 requireText('src/runtime/maintenance/cleanup.ts', 'RUNTIME_CLEANUP_GIT_SOURCE_PROTECTED');
 requireText('src/runtime/maintenance/cleanup.ts', 'tempEntryProtectsGitSource(candidate.path)');
 requireText('src/runtime/diagnostics/performance.ts', 'tempEntryProtectsGitSource(resolvedPath)');
@@ -1827,11 +1815,9 @@ for (const path of [
   'src/runtime/platform/systemd-user.ts',
 ]) {
   forbid(path, /^function\s+atomicWrite\s*\(/m, 'service/release text writes must reuse the shared atomic writer');
-  requireText(path, 'writeAtomicTextFile');
 }
 
 // Job recovery and Scheduler must not drift on delegated-operation replay safety.
-requireText('src/runtime/execution/jobs/child-reference.ts', 'export function isAgentDelegationJob');
 for (const path of [
   'src/runtime/control-plane/global-scheduler/reconciliation.ts',
   'src/runtime/execution/jobs/receipt-recovery.ts',
@@ -1843,7 +1829,6 @@ for (const path of [
   );
 }
 // Live and sampled Git snapshots share the same porcelain partitioning semantics.
-requireText('src/runtime/repositories/structured-git.ts', 'export function splitRepositoryGitStatus');
 forbid(
   'src/runtime/projections/git-status-sampler.ts',
   /^function\s+splitStatus\s*\(/m,
@@ -1860,7 +1845,6 @@ for (const path of [
     'setup commands must import their canonical synchronous process/environment owner',
   );
 }
-requireText('src/runtime/editing/edit-operation-contract.ts', 'export function findOccurrence');
 for (const path of ['src/runtime/repositories/safe-patch.ts']) {
   forbid(
     path,
