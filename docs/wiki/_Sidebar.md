@@ -10,6 +10,7 @@
 - [Architecture](Architecture)
 - [Runtime Architecture](Runtime-Architecture)
 - [Workflow Architecture](Workflow-Architecture)
+- [Agent-Agnostic Control Plane](agent-agnostic-control-plane)
 - [Implementation](Implementation)
 - [Operations](Operations)
 - [Integrations](Integrations)
