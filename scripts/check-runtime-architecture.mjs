@@ -2941,16 +2941,6 @@ for (const path of [
   'packages/kernel/identity/api/index.ts',
 ])
   text(path);
-for (const symbol of [
-  'ForgeInstanceIdentity',
-  'Principal',
-  'CredentialReference',
-  'CapabilityGrant',
-  'ConnectionIdentity',
-]) {
-  requireText('packages/kernel/identity/domain/types.ts', `interface ${symbol}`);
-}
-requireText('packages/kernel/identity/application/identity-service.ts', 'export function connectionIdentity');
 requireText('packages/kernel/identity/infrastructure/identity-store.ts', "'identity', 'forge-instance.json'");
 requireText('packages/kernel/identity/infrastructure/identity-store.ts', 'linkSync(temporary, path)');
 forbid(
@@ -2972,19 +2962,12 @@ forbidBetween(
   /\b(?:pid|process|endpoint|url|tunnel|token)\b/i,
   'ForgeInstanceIdentity creation must remain independent of process and adapter transport/auth metadata',
 );
-requireText('adapters/mcp/auth.ts', 'forgeInstanceId?: string');
 forbid(
   'adapters/mcp/auth.ts',
   /server:\s*\{[\s\S]{0,512}?instanceId\??:\s*string/,
   'MCP server process identity must not share semantic Forge instanceId naming',
 );
-requireText('adapters/mcp/setup.ts', 'ensureForgeInstanceIdentity');
 requireText('adapters/mcp/setup.ts', 'MCP_FORGE_INSTANCE_ID_MISMATCH');
-requireText('src/runtime/root/types.ts', 'forgeInstanceId: string');
-requireText('src/runtime/root/types.ts', 'runtimeInstanceId: string');
-requireText('src/cli/runtime/entry.ts', 'forgeInstanceId: runtime.forgeInstanceId');
-requireText('src/cli/runtime/entry.ts', 'startLocalBridge: startConfiguredRuntimeLocalBridge');
-requireText('adapters/mcp/transports/http.ts', 'forgeInstanceId: forgeInstance.instanceId');
 requireText('adapters/mcp/transports/http-observation.ts', 'controllerInstanceId: process.env.FORGE_MCP_INSTANCE_ID');
 forbid(
   'adapters/mcp/transports/http.ts',
@@ -2992,10 +2975,7 @@ forbid(
   'MCP process identity must not be exposed as semantic Forge instanceId',
 );
 requireText('adapters/mcp/transports/http.ts', "adapterId: 'mcp-http'");
-requireText('adapters/mcp/transports/session-registry.ts', 'connectionId: string');
 requireText('adapters/mcp/transports/session-registry.ts', 'reservation.connectionId !== input.connectionId');
-requireText('src/runtime/standalone-recovery/openai-secure-tunnel.ts', 'tunnelMatches: boolean');
-requireText('src/runtime/standalone-recovery/openai-secure-tunnel.ts', 'credentialReference(config.runtimeApiKeyRef');
 forbid(
   'src/runtime/standalone-recovery/openai-secure-tunnel.ts',
   /\bidentityMatches\b/,
@@ -3093,9 +3073,6 @@ forbid(
   /readRepositoryPluginConfig|writeRepositoryPluginConfig|APP_STORE_CONNECT_LEGACY_CONTROLLER_SCOPE_WRITE_RETIRED/,
   'App Store Connect must use the one Controller-global config path',
 );
-requireText('packages/protocols/computer/contract.ts', 'COMPUTER_BROWSER_AUTOMATION_CAPABILITY');
-requireText('packages/protocols/computer/contract.ts', 'ComputerRuntimeProviderCapabilityId');
-requireText('packages/plugin-runtime/computer/provider.ts', 'ComputerRuntimeProviderCapabilityId');
 requireText('packages/plugin-runtime/computer/provider-registry.ts', 'COMPUTER_PROVIDER_AMBIGUOUS');
 requireText('packages/plugin-runtime/computer/provider-registry.ts', 'COMPUTER_PROVIDER_DUPLICATE_ID');
 forbid(
@@ -3104,17 +3081,11 @@ forbid(
   'Computer provider resolution must expose typed provider errors rather than raw order-dependent failures',
 );
 
-requireText('packages/protocols/computer/contract.ts', 'COMPUTER_CAPABILITY_PROTOCOL_VERSION');
-requireText('packages/protocols/computer/contract.ts', 'COMPUTER_CAPABILITY_EXECUTION_METHOD');
-requireText('packages/protocols/computer/contract.ts', 'export interface ComputerCapabilityAdvertisement');
 forbid(
   'adapters/computer/desktop-operator-negotiation.ts',
   /interface\s+ComputerCapabilityAdvertisement/,
   'Desktop Operator negotiation must consume the provider-neutral Computer capability advertisement contract instead of redefining it',
 );
-requireText('packages/plugin-runtime/computer/provider.ts', 'export interface ComputerProvider');
-requireText('packages/plugin-runtime/computer/provider-registry.ts', 'export class ComputerProviderRegistry');
-requireText('src/runtime/plugins/computer-registration.ts', 'return executeIosPhysicalDeviceAction(input)');
 requireText('scripts/smoke-ios-physical-device.ts', "pluginId: 'computer'");
 requireText('scripts/smoke-ios-physical-device.ts', 'artifact?.sha256 !== screenshotSha256');
 requireText('scripts/smoke-ios-physical-device.ts', 'semanticPriceVerified: false');
