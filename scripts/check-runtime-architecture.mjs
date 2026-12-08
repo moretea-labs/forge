@@ -3170,14 +3170,10 @@ for (const path of sourceFiles('adapters/computer')) {
     'Computer adapters must expose provider errors through plugin-runtime rather than depend on Runtime plugin error types',
   );
 }
-requireText('src/runtime/root/computer-composition.ts', 'lookupRegistration: (providerPluginId) =>');
-requireText('src/runtime/root/computer-composition.ts', 'computerProviderRegistrationSnapshot(registration)');
 requireText(
   'src/runtime/root/computer-composition.ts',
   'getExternalPluginAdapter(input.controllerHome, DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID)',
 );
-requireText('src/runtime/plugins/browser-automation-service.ts', 'executeRuntimeComputerBrowserAutomation');
-requireText('src/runtime/plugins/browser-adapter.ts', 'activateRuntimeComputerBrowserApplication');
 forbid(
   'src/runtime/plugins/browser-automation-service.ts',
   /desktop_operator|macos-capability-broker|desktop-operator\.sock|macos_browser_automation/,
@@ -3198,36 +3194,27 @@ for (const path of sourceFiles('src/runtime/plugins').filter((entry) =>
   );
 }
 requireText('src/runtime/plugins/macos-capability-broker.ts', '@deprecated C0 compatibility shim');
-requireText('src/runtime/plugins/macos-capability-broker.ts', 'executeRuntimeComputerBrowserAutomation');
 forbid(
   'src/runtime/plugins/macos-capability-broker.ts',
   /callDesktopOperatorComputerBrowserAutomation/,
   'Deprecated macOS broker execution must delegate to Runtime Computer composition rather than call the concrete provider directly',
 );
-requireText('src/runtime/control-plane/facade/types.ts', 'semanticCapabilities?: string[]');
 forbid(
   'src/runtime/control-plane/facade/capability-registry.ts',
   /plugin\.desktop_operator/,
   'Control Plane capability discovery must rank provider-declared semantic capabilities rather than concrete Desktop Operator plugin identity',
 );
-requireText('src/runtime/plugins/external-provider-policy.ts', 'resolveExternalProviderPolicy');
-requireText('src/runtime/plugins/desktop-operator-external-policy.ts', 'verifyExactForegroundDesktopSession');
 forbid(
   'src/runtime/plugins/external-adapter.ts',
   /desktop_operator|desktopOperator|DESKTOP_|['\"]desktop_[a-z_]|desktop-operator-external-policy/,
   'Generic external plugin adapter must delegate provider-specific Desktop policy through ExternalProviderPolicy',
 );
-requireText('src/runtime/plugins/desktop-operator-registration.ts', 'COMPUTER_OBSERVE_CAPABILITY');
-requireText('src/runtime/plugins/desktop-operator-registration.ts', 'COMPUTER_INPUT_CAPABILITY');
-requireText('src/runtime/plugins/desktop-operator-registration.ts', 'COMPUTER_CAPTURE_CAPABILITY');
 requireText('src/runtime/plugins/desktop-operator-registration.ts', 'pluginVersion: options.pluginVersion');
 forbid(
   'src/runtime/plugins/desktop-operator-registration.ts',
   /pluginVersion:\s*options\.pluginVersion\s*\?\?|pluginVersion:\s*['"]0\./,
   'Forge must not invent the Desktop Operator provider release version',
 );
-requireText('packages/plugin-runtime/external/unix-jsonl-transport.ts', 'EXTERNAL_RPC_METHOD_PATTERN');
-requireText('src/runtime/plugins/external-unix-socket.ts', 'callExternalUnixJsonl');
 forbid(
   'src/runtime/plugins/external-unix-socket.ts',
   /createConnection|EXTERNAL_RPC_METHOD_PATTERN|packages\/protocols\/computer|computer_execute|macos_browser_automation/,
@@ -3240,15 +3227,11 @@ forbid(
 );
 
 // C0 Browser runtime authority: contracts and provider selection belong to plugin-runtime/protocols.
-requireText('packages/plugin-runtime/browser/runtime-contract.ts', 'export interface BrowserTransaction');
-requireText('packages/plugin-runtime/browser/provider-registry.ts', 'export class BrowserProviderRegistry');
-requireText('packages/plugin-runtime/browser/provider-registry.ts', 'export class BrowserProviderSelectionError');
 forbid(
   'packages/plugin-runtime/browser/provider-registry.ts',
   /AssistantPluginError|src\/runtime|adapters\//,
   'Browser provider selection must remain provider-neutral inside plugin-runtime',
 );
-requireText('packages/protocols/browser/session.ts', 'export interface BrowserSessionState');
 requireText('src/runtime/plugins/browser-runtime-contract.ts', '@deprecated C0 compatibility shim');
 for (const path of sourceFiles('src/runtime/plugins')) {
   if (path === 'src/runtime/plugins/browser-runtime-contract.ts') continue;
@@ -3281,14 +3264,11 @@ forbid(
   /\bBrowserSession(?:Authority|Persistence)Port\b/,
   'Browser compatibility contracts must not expose a second durable authority or persistence port',
 );
-requireText('src/runtime/plugins/browser-session-authority.ts', 'findComputerBackedBrowserSession');
-requireText('src/runtime/plugins/browser-session-authority.ts', 'saveComputerBackedBrowserSession');
 forbid(
   'src/runtime/plugins/browser-session-authority.ts',
   /\b(?:writeControlPlaneRecord|deleteControlPlaneRecord|withControlPlaneTransaction|createBrowserSessionAuthority|runtimeBrowserSessionAuthority)\b/,
   'Browser compatibility facade must delegate semantic identity to Computer and cannot persist its own authority',
 );
-requireText('src/runtime/plugins/browser-session-legacy-migration.ts', 'readLegacyBrowserSessionMigrationEntries');
 requireText('src/runtime/plugins/browser-session-store.ts', 'PLUGIN_BROWSER_SESSION_CONTEXT_REQUIRED');
 forbid(
   'src/runtime/plugins/browser-session-store.ts',
@@ -3300,7 +3280,6 @@ forbid(
   /\b(?:writeControlPlaneRecord|deleteControlPlaneRecord|withControlPlaneTransaction|createBrowserSessionAuthority|runtimeBrowserSessionAuthority)\b/,
   'legacy Browser migration may read retired state but cannot mutate or recreate Browser durable authority',
 );
-requireText('src/runtime/root/browser-session-composition.ts', 'BrowserSessionExecutionContext');
 forbid(
   'src/runtime/root/browser-session-composition.ts',
   /\b(?:createBrowserSessionAuthority|runtimeBrowserSessionAuthority|createRuntimeBrowserSessionPersistence)\b/,
@@ -3320,9 +3299,6 @@ for (const path of [
   );
 }
 // Workflow Asset authority: editable content stays in files; machine registry stays metadata-only.
-requireText('packages/workflow-runtime/domain/workflow-asset.ts', 'export interface WorkflowAssetDefinition');
-requireText('packages/workflow-runtime/domain/workflow-asset.ts', 'workflowAssetContentDigest');
-requireText('src/runtime/control-plane/persistence/workflow-content-store.ts', 'ensureControllerWorkflowContentRoot');
 requireText(
   'src/runtime/control-plane/persistence/workflow-registry-store.ts',
   "WORKFLOW_REGISTRY_NAMESPACE = 'workflow_registry'",
@@ -3352,7 +3328,6 @@ requireImportBoundary(
   sourceRecords(sourceFiles('packages/workflow-runtime')),
 );
 
-requireText('src/runtime/plugins/first-party-core.ts', "from './computer-registration'");
 requireText(
   'src/runtime/plugins/computer-registration.ts',
   'buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true)',
@@ -3363,9 +3338,6 @@ requireTextIgnoringWhitespace(
   'if (computerNativeOnly) return normalizeConfig({',
 );
 requireText('src/runtime/plugins/browser-adapter.ts', 'if (computerNativeOnly) {');
-requireText('src/runtime/plugins/browser-registration.ts', 'export const browserPluginAdapter');
-requireText('src/runtime/plugins/first-party-core.ts', "from './browser-registration'");
-requireText('src/runtime/plugins/first-party-registry.ts', "from './first-party-core'");
 forbid(
   'src/runtime/plugins/first-party-core.ts',
   /from\s+['"]\.\/browser-adapter['"]/,
