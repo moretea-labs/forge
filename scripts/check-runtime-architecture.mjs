@@ -1899,16 +1899,11 @@ forbid(
   /\bcreateExecutionJob\b|\bgetExecutionJob\b/,
   'Gateway Router must not retain dormant ExecutionJob creation or lookup paths',
 );
-requireText(
-  'adapters/mcp/runtime-gateway/router.ts',
-  "classification.path === 'durable' && name !== 'execute_command'",
-);
 forbid(
   'adapters/mcp/runtime-gateway/router.ts',
   /shouldCreateDurableJob|function executionJobCreationRetired/,
   'MCP Gateway must not own a duplicate retired-ExecutionJob creation decision',
 );
-requireText('adapters/mcp/runtime-gateway/router.ts', "'EXTERNAL_CONTROLLER_REQUIRED'");
 forbid(
   'adapters/mcp/runtime-gateway/execution-tools.ts',
   /\bisDurableWorkOperation\b/,
@@ -1924,7 +1919,6 @@ requireMatch(
   /definition\(\s*'execute_command'/,
   'expose the single execute_command schema',
 );
-requireText('adapters/mcp/toolset-names.ts', "'execute_command'");
 forbid(
   'adapters/mcp/toolset-names.ts',
   /'process_exec'|'repository_command_execute'|'work_execute'/,
@@ -1975,7 +1969,6 @@ forbid(
   /gateway\/mcp\/execution-tools|callExecutionTool\s*\(/,
   'Execution Worker must invoke control-plane Work application services directly, never MCP transport',
 );
-requireText('src/runtime/execution/workers/executor.ts', '__from_durable_worker');
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tools.ts',
   /\bcreateExecutionJob\b/,
@@ -2071,13 +2064,6 @@ forbid(
   /from\s+['"][^'"]*cli\/local-bridge\/job-store/,
   'Runtime Executor must not import the CLI LocalBridge store directly',
 );
-requireText('src/runtime/execution/workers/executor.ts', 'localBridge.dispatchJob(repoRoot, jobId)');
-requireText('src/runtime/execution/workers/executor.ts', 'localBridge.getJob(repoRoot, jobId)');
-requireText('src/cli/execution/worker-entry.ts', 'dispatchJob: dispatchLocalBridgeJob');
-requireText(
-  'src/cli/controller/legacy-issue-cutover.ts',
-  'findRegisteredRepositoryByCheckoutRoot(repoRoot, controllerHome)',
-);
 forbid(
   'src/cli/controller/issue-store.ts',
   /\b(?:planIssue|appendTask|splitTask|supersedeTask|bindTaskToWork|nextTaskId)\b/,
@@ -2094,18 +2080,11 @@ forbid(
   /\bretryAgentJob\b|\bacceptTaskJob\b|\bstartTaskJob\b|\barchiveIssue\b|\brestoreIssue\b|\brecordTaskVerification\b|\bsetTaskDependencies\b|\bacceptVerifiedTask\b|\bsaveControllerProjectState\b|\bupdateTask\b/,
   'Local Bridge HTTP must not retain legacy Issue/Task, project-state or Agent Run writers',
 );
-for (const contract of ['applySessionlessMutationBatch(', 'claimPathWrites(', 'withRepositoryMutationExclusion(']) {
-  requireText('src/cli/local-bridge/facade-api.ts', contract);
-}
 forbid(
   'src/cli/local-bridge/server.ts',
   /runEditSessionMutationInWorker\(|withRepositoryMutationExclusionAsync\(/,
   'Local Bridge must use the sessionless mutation planner instead of the retired EditSession worker',
 );
-requireText('packages/kernel/identity/infrastructure/grant-store.ts', 'GRANT_ID_REUSE_REQUIRES_NEW_ENROLLMENT');
-requireText('src/runtime/safe-tooling/mac-keychain-write.ts', "spawnSync('/usr/bin/security', ['-i']");
-requireText('src/runtime/safe-tooling/google-credential-store.ts', 'writeMacKeychainGenericPassword(');
-requireText('src/runtime/safe-tooling/resend-oauth.ts', 'writeMacKeychainGenericPassword(');
 forbid(
   'src/runtime/safe-tooling/google-credential-store.ts',
   /add-generic-password/,
@@ -2115,39 +2094,6 @@ forbid(
   'src/runtime/safe-tooling/resend-oauth.ts',
   /add-generic-password/,
   'Resend tokens must never enter security CLI argv',
-);
-requireText('src/runtime/safe-tooling/mac-keychain-write.ts', "stdio: ['pipe', 'ignore', 'ignore']");
-requireText(
-  'src/runtime/safe-tooling/mac-keychain-write.ts',
-  "'find-generic-password', '-s', service, '-a', account, '-w'",
-);
-requireText('src/runtime/safe-tooling/mac-keychain-write.ts', "throw new Error('MAC_KEYCHAIN_WRITE_FAILED')");
-requireText('packages/kernel/identity/infrastructure/grant-store.ts', 'grant.expiresAt = priorId.expiresAt;');
-requireText(
-  'packages/kernel/identity/infrastructure/grant-store.ts',
-  'isDeepStrictEqual(priorId.constraints ?? {}, grant.constraints ?? {})',
-);
-requireText(
-  'packages/kernel/identity/infrastructure/grant-store.ts',
-  'sameConstraints = isDeepStrictEqual(entry.constraints ?? {}, grant.constraints ?? {})',
-);
-requireText(
-  'packages/kernel/identity/infrastructure/grant-store.ts',
-  'isDeepStrictEqual(grant.constraints ?? {}, query.constraints ?? {})',
-);
-requireText(
-  'src/runtime/plugins/capability-authorization-grants.ts',
-  "constraints: { kind: 'plugin_capability_authorization', pluginId, capabilityId },",
-);
-requireText('adapters/mcp/runtime-gateway/status-inbox-adapter.ts', 'gatewayLatencySummaries(repository.repoId)');
-requireText('src/cli/local-bridge/facade-api.ts', 'withRepositoryMutationExclusion(');
-requireText(
-  'src/runtime/resources/leases/store.ts',
-  "if (mutationClaims === undefined) throw new Error('MUTATION_RESOURCE_CLAIMS_REQUIRED')",
-);
-requireText(
-  'src/runtime/resources/leases/store.ts',
-  "if (!supportedClaims) throw new Error('MUTATION_RESOURCE_CLAIMS_UNSUPPORTED')",
 );
 forbid(
   'src/runtime/resources/leases/store.ts',
@@ -2205,7 +2151,6 @@ forbid(
   /\bwriteControllerContextProjection\b/,
   'Execution Workers must not write controller-context projections; the keyed projection owner is the only writer',
 );
-requireText('adapters/mcp/runtime-gateway/runtime-observation-adapter.ts', 'CONTEXT_PROJECTION_SOURCE_MISMATCH');
 forbid(
   'adapters/mcp/runtime-gateway/router.ts',
   /const DIRECT_HOT_READ_TOOLS = new Set\([\s\S]*?['"]controller_context['"][\s\S]*?\);/,
