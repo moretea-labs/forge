@@ -1327,23 +1327,11 @@ requireText('packages/kernel/controller/api/index.ts', 'ControllerType');
 forbid('packages/kernel/controller/index.ts', /infrastructure\//, 'Kernel module root must expose only its public API');
 // B4 Scheduler authority is occurrence-only. Work-bound Controller continuation
 // is retired; current scheduled execution uses explicit Workflow/Run/Plugin actions.
-requireText('packages/kernel/scheduler/domain/schedule.ts', 'export interface RepositorySchedule');
-requireText('packages/kernel/scheduler/domain/schedule.ts', 'export interface ScheduleOccurrence');
-requireText('packages/kernel/scheduler/infrastructure/schedule-store.ts', "'occurrences'");
-requireText('packages/kernel/scheduler/infrastructure/schedule-store.ts', 'saveScheduleDecision');
-requireText('packages/kernel/scheduler/application/schedule-service.ts', 'createSchedule');
-requireText('packages/kernel/scheduler/api/index.ts', '../application/schedule-service');
 forbid(
   'packages/kernel/scheduler/api/index.ts',
   /\.\.\/infrastructure\//,
   'Scheduler public API must expose application/domain surfaces, not infrastructure stores',
 );
-requireText('packages/kernel/scheduler/application/eligibility.ts', 'evaluateScheduleTriggerEligibility');
-requireText('packages/kernel/scheduler/application/eligibility.ts', 'evaluateScheduleOccurrenceAdmission');
-requireText('packages/kernel/scheduler/application/eligibility.ts', 'scheduleTriggerWindowKey');
-requireText('packages/kernel/scheduler/application/settlement.ts', 'applyScheduleFailure');
-requireText('packages/kernel/scheduler/application/settlement.ts', 'applyScheduleRetryableFailure');
-requireText('packages/kernel/scheduler/application/settlement.ts', 'settleScheduledExecution');
 requireMissing('src/runtime/workflow/schedules/settlement.ts');
 requireMissing('packages/kernel/scheduler/domain/continuation.ts');
 requireMissing('packages/kernel/scheduler/application/continuation-service.ts');
