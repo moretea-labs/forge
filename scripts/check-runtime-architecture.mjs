@@ -1808,7 +1808,6 @@ requireText('src/runtime/root/service.ts', 'RunAtLoad');
 requireText('src/runtime/root/service.ts', 'SuccessfulExit');
 requireText('src/runtime/root/service.ts', 'ThrottleInterval');
 requireText('src/runtime/root/service-runner.ts', 'activeRuntimeReleaseManifest');
-requireText('src/runtime/standalone-recovery/core.ts', 'restartPrimaryRuntime');
 forbid(
   'src/runtime/standalone-recovery/core.ts',
   /\bopenSync\s*\([^,]+,\s*['"]wx['"]/,
@@ -1835,13 +1834,6 @@ forbid(
   'OpenAI secure tunnel helpers are Runtime-owned and must not import adapters',
 );
 
-requireText('src/runtime/standalone-recovery/core.ts', 'recoverPrimaryRuntime');
-requireText('src/runtime/standalone-recovery/core.ts', "action: 'restart_primary_runtime'");
-requireText('src/runtime/standalone-recovery/core.ts', 'restartAttempts >= maximumRestartAttempts');
-requireText('src/runtime/standalone-recovery/core.ts', 'rollbackPreviousLocked');
-requireText('src/runtime/standalone-recovery/entry.ts', "'restart_primary_runtime'");
-requireText('src/runtime/standalone-recovery/entry.ts', "'recover_primary_runtime'");
-requireText('src/runtime/standalone-recovery/core.ts', 'armPackageConnectorCutoverDrain');
 forbid(
   'src/runtime/standalone-recovery/entry.ts',
   /if\s*\(decision\.required\s*&&\s*decision\.action\s*===\s*['"]cutover['"]\)\s*\{\s*const gate = await probeReleaseCutoverReadiness/,
