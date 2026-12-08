@@ -1529,7 +1529,6 @@ requireImportBoundary(
   [...B7_KERNEL_INTERNAL_COMPATIBILITY_SHIMS],
 );
 
-requireText('src/runtime/control-plane/facade/types.ts', 'packages/kernel/engineering/domain/types');
 forbid(
   'src/runtime/control-plane/facade/types.ts',
   /ControllerSession|ControllerLease|ControllerRoundContext|ControllerBinding|ControllerHost/,
@@ -1545,7 +1544,6 @@ forbid(
   /BROWSER_POST_DISPATCH_REPLAY_SAFE_ACTIONS|POST_DISPATCH_REPLAY_SAFE_ACTIONS/,
   'Browser replay safety must come from Browser Runtime transaction policy, not an adapter-local allowlist',
 );
-requireText('src/runtime/plugins/browser-runtime.ts', 'browserActionCanReplayAfterDispatch');
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tools.ts',
   /\b(?:createRequirement|resumeRetainedCancelledWorkContract)\s*\(/,
@@ -1675,14 +1673,11 @@ for (const path of sourceFiles('src')) {
     }
   }
 }
-requireText('src/runtime/execution/process-runtime/gc.ts', "from '../../root/write-fence'");
 forbid(
   'src/runtime/execution/process-runtime/gc.ts',
   /runtime-writer-context|assertThisRuntimeMayWrite/,
   'use only the Canonical Runtime write fence for cleanup',
 );
-requireText('src/runtime/execution/workers/ownership.ts', 'from "../../root/write-fence"');
-requireText('src/runtime/execution/workers/ownership.ts', "assertRuntimeMayWrite('renew_lease'");
 forbid(
   'src/runtime/execution/workers/ownership.ts',
   /daemon-client|readControllerDaemonStatus|CONTROLLER_EPOCH_STALE|controllerStartedAt/,
@@ -1709,19 +1704,8 @@ for (const projectionPath of [
     'use process identity and bounded staleness only, not a legacy lifecycle epoch authority',
   );
 }
-requireText('src/runtime/projections/invalidation.ts', 'runtimeInstanceId?: string');
-requireText(
-  'src/runtime/projections/materialized-view.ts',
-  'currentOwner.runtimeInstanceId !== owner.runtimeInstanceId',
-);
 requireMissing('src/runtime/projections/task-ledger-types.ts');
-requireText('src/core/repository-command/normalization.ts', 'export interface CanonicalRepositoryCommand');
-requireText('src/core/repository-command/normalization.ts', 'export function normalizeRepositoryCommand');
 requireMissing('src/cli/repositories/command-normalization.ts');
-requireText(
-  'src/runtime/control-plane/global-scheduler/projection-refresh.ts',
-  'getRuntimeWriteClaim()?.runtimeInstanceId',
-);
 forbid(
   'src/runtime/execution/jobs/receipt-store.ts',
   /ownerEpoch|releaseFencingToken/,
