@@ -357,7 +357,7 @@ describe('runtime command surface', () => {
     const contextHandlerEnd = runtimeObservation.indexOf("case 'controller_ready':", contextHandlerStart);
     const contextHandlerBlock = runtimeObservation.slice(contextHandlerStart, contextHandlerEnd);
     expect(contextHandlerBlock).toContain('requestedSections');
-    expect(contextHandlerBlock).toContain("measureSection('git'");
+    expect(contextHandlerBlock).toContain("measureSectionAsync('git'");
     expect(contextHandlerBlock).not.toContain("measureSection('focus.source'");
     expect(contextHandlerBlock).not.toContain("measureSection('focus'");
     expect(contextHandlerBlock).not.toContain("measureSection('taskLedger'");
@@ -368,8 +368,8 @@ describe('runtime command surface', () => {
     expect(contextHandlerBlock).toContain("measureSection('checks'");
     expect(contextHandlerBlock).toContain("measureSection('plugins'");
     expect(contextHandlerBlock).toContain("markPhase('serialization', serializationStartedAt)");
-    expect(contextHandlerBlock.indexOf('if (usesSectionRead)')).toBeLessThan(
-      contextHandlerBlock.indexOf('cachedGitIdentity('),
+    expect(contextHandlerBlock.indexOf('if (usesSectionRead())')).toBeLessThan(
+      contextHandlerBlock.indexOf('cachedGitIdentityAsync('),
     );
     expect(contextHandlerBlock).toContain('CONTROLLER_CONTEXT_UNKNOWN_SECTION');
     expect(contextHandlerBlock).toContain(
@@ -401,8 +401,8 @@ describe('runtime command surface', () => {
     expect(statusHandlerBlock).toContain('fallbackToLive: false');
     expect(statusHandlerBlock).toContain("maintenanceObservation: 'not_requested'");
     expect(statusHandlerBlock).toContain('args.include_maintenance === true');
-    expect(statusHandlerBlock).toContain('new Date(repositoryIdentity.sampledAt).toISOString()');
-    expect(statusHandlerBlock).toContain("observationPolicy: 'bounded_sample_with_mutation_invalidation'");
+    expect(statusHandlerBlock).toContain('await gitSnapshotAsync(repository.canonicalRoot, repositoryReadSession)');
+    expect(statusHandlerBlock).toContain("markDetailPhase('git')");
     expect(contextHandlerBlock).toContain('sourceObservation: gitIdentityObservation');
     const runtimeIdentityStart = controllerAuthorityAdapter.indexOf('export function runtimeIdentitySnapshot');
     const runtimeIdentityEnd = controllerAuthorityAdapter.indexOf(
