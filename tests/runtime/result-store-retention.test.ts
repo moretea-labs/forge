@@ -5,6 +5,7 @@ import { join } from 'path';
 import {
   cleanupControllerResultStore,
   readControllerResult,
+  searchControllerResult,
   writeControllerResult,
 } from '../../src/runtime/evidence/result-store';
 
@@ -106,5 +107,131 @@ describe('controller result store retention', () => {
     expect(existsSync(join(controllerHome, 'system', 'outputs', 'results', 'records', `${result.resultId}.json`))).toBe(
       true,
     );
+  });
+
+  test('protects active result references from TTL eviction while reclaiming unreferenced expired results (#742)', () => {
+    const controllerHome = home();
+    const pinned = writeControllerResult({
+      controllerHome,
+      repoId: 'repo-p',
+      sessionId: 'session-p',
+      principalId: 'principal-p',
+      kind: 'validation',
+      value: { evidence: 'must-retain' },
+    });
+    const disposable = writeControllerResult({
+      controllerHome,
+      repoId: 'repo-p',
+      sessionId: 'session-p',
+      principalId: 'principal-p',
+      kind: 'command',
+      value: { evidence: 'can-evict' },
+    });
+
+    const report = cleanupControllerResultStore(controllerHome, {
+      nowMs: Date.now() + 10 * 24 * 60 * 60_000,
+      ttlMs: 7 * 24 * 60 * 60_000,
+      maxRemovals: 10,
+      protectedResultIds: [pinned.resultId],
+    });
+    expect(report.protectedSkipped).toBe(1);
+    expect(report.eligible).toBe(1);
+    expect(report.removed).toBe(1);
+    expect(report.removedResultIds).toEqual([disposable.resultId]);
+
+    expect(
+      readControllerResult({
+        controllerHome,
+        resultRef: pinned.resultRef,
+        sessionId: 'session-p',
+        principalId: 'principal-p',
+      }).items,
+    ).toContain('must-retain');
+    expect(() =>
+      readControllerResult({
+        controllerHome,
+        resultRef: disposable.resultRef,
+        sessionId: 'session-p',
+        principalId: 'principal-p',
+      }),
+    ).toThrow('RESULT_LOCATOR_NOT_FOUND');
+  });
+
+  test('preserves UTF-16 surrogate pairs across oversized pagination and search boundaries (#742)', () => {
+    const controllerHome = home();
+    // Place multi-byte emoji and CJK Ext-B surrogate pairs straddling exact 4096-code-unit page boundaries
+    const payload =
+      'a'.repeat(4095) +
+      '🚀' +
+      'b'.repeat(4094) +
+      '𠀀' +
+      'c'.repeat(200) +
+      '\nMATCH_TARGET_' +
+      'x'.repeat(1986) +
+      '🚀tail';
+    const record = writeControllerResult({
+      controllerHome,
+      sessionId: 'session-u',
+      principalId: 'principal-u',
+      kind: 'command',
+      value: payload,
+    });
+
+    const hasLoneSurrogate = (chunk: string): boolean => {
+      for (let i = 0; i < chunk.length; i += 1) {
+        const code = chunk.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = chunk.charCodeAt(i + 1);
+          if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+          i += 1;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let cursor: number | undefined = 0;
+    let reassembled = '';
+    let pages = 0;
+    while (cursor !== undefined) {
+      const page = readControllerResult({
+        controllerHome,
+        resultRef: record.resultRef,
+        sessionId: 'session-u',
+        principalId: 'principal-u',
+        cursor,
+        limit: 1,
+      });
+      const chunk = String(page.items);
+      expect(hasLoneSurrogate(chunk)).toBe(false);
+      reassembled += chunk;
+      cursor = page.nextCursor;
+      pages += 1;
+      expect(pages).toBeLessThan(10);
+    }
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(reassembled).toBe(payload);
+
+    // Search snippet truncation at 2000 code units must also never split a surrogate pair
+    const found = searchControllerResult({
+      controllerHome,
+      resultRef: record.resultRef,
+      sessionId: 'session-u',
+      principalId: 'principal-u',
+      query: 'MATCH_TARGET_',
+    });
+    expect(found.matches.length).toBe(1);
+    expect(hasLoneSurrogate(found.matches[0]!.text)).toBe(false);
+
+    // Cross-session / principal isolation remains fail-closed
+    expect(() =>
+      readControllerResult({
+        controllerHome,
+        resultRef: record.resultRef,
+        sessionId: 'other-session',
+        principalId: 'principal-u',
+      }),
+    ).toThrow('RESULT_ACCESS_DENIED');
   });
 });

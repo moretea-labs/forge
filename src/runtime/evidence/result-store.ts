@@ -231,6 +231,48 @@ export function writeControllerResult(input: {
   return record;
 }
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/**
+ * Slices a string without splitting UTF-16 surrogate pairs across page or
+ * snippet boundaries (#742 Result Runtime Unicode boundary integrity).
+ */
+function sliceUnicodeSafe(
+  text: string,
+  rawStart: number,
+  maxCodeUnits: number,
+): { chunk: string; start: number; end: number } {
+  let start = Math.max(0, Math.min(text.length, rawStart));
+  if (
+    start > 0 &&
+    start < text.length &&
+    isLowSurrogate(text.charCodeAt(start)) &&
+    isHighSurrogate(text.charCodeAt(start - 1))
+  ) {
+    start -= 1;
+  }
+  let end = Math.min(text.length, start + Math.max(1, maxCodeUnits));
+  if (
+    end > start &&
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    if (end - 1 > start) {
+      end -= 1;
+    } else {
+      end += 1;
+    }
+  }
+  return { chunk: text.slice(start, end), start, end };
+}
+
 function authorizeRecord(record: ControllerResultRecord, sessionId: string, principalId: string): void {
   if (record.sessionId !== sessionId || record.principalId !== principalId)
     throw new Error('RESULT_ACCESS_DENIED: result belongs to another session or principal');
@@ -262,13 +304,13 @@ export function readControllerResult(input: {
     };
   }
   if (typeof value === 'string') {
-    const items = value.slice(cursor, cursor + limit * 4_096);
+    const page = sliceUnicodeSafe(value, cursor, limit * 4_096);
     return {
       record: sanitized.record,
-      items,
-      cursor,
-      ...(cursor + items.length < value.length ? { nextCursor: cursor + items.length } : {}),
-      truncated: cursor + items.length < value.length,
+      items: page.chunk,
+      cursor: page.start,
+      ...(page.end < value.length ? { nextCursor: page.end } : {}),
+      truncated: page.end < value.length,
     };
   }
   if (value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>).items)) {
@@ -284,13 +326,13 @@ export function readControllerResult(input: {
   }
   if (value && typeof value === 'object') {
     const source = JSON.stringify(value, null, 2);
-    const items = source.slice(cursor, cursor + limit * 4_096);
+    const page = sliceUnicodeSafe(source, cursor, limit * 4_096);
     return {
       record: sanitized.record,
-      items,
-      cursor,
-      ...(cursor + items.length < source.length ? { nextCursor: cursor + items.length } : {}),
-      truncated: cursor + items.length < source.length,
+      items: page.chunk,
+      cursor: page.start,
+      ...(page.end < source.length ? { nextCursor: page.end } : {}),
+      truncated: page.end < source.length,
     };
   }
   return { record: sanitized.record, items: value, cursor, truncated: false };
@@ -315,7 +357,7 @@ export function searchControllerResult(input: {
   const limit = Math.max(1, Math.min(500, Math.trunc(input.limit ?? 100)));
   const matches = lines
     .flatMap((text, index) =>
-      text.toLowerCase().includes(query) ? [{ line: index + 1, text: text.slice(0, 2_000) }] : [],
+      text.toLowerCase().includes(query) ? [{ line: index + 1, text: sliceUnicodeSafe(text, 0, 2_000).chunk }] : [],
     )
     .slice(0, limit);
   return {
@@ -371,6 +413,7 @@ export interface ControllerResultStoreCleanupReport {
   inspected: number;
   eligible: number;
   removed: number;
+  protectedSkipped: number;
   reclaimedBytes: number;
   failed: number;
   scanTruncated: boolean;
@@ -385,6 +428,7 @@ export function cleanupControllerResultStore(
     ttlMs?: number;
     maxRemovals?: number;
     maxScan?: number;
+    protectedResultIds?: ReadonlySet<string> | readonly string[];
   } = {},
 ): ControllerResultStoreCleanupReport {
   const storage: OutputHandleStorage = { scope: 'instance' };
@@ -407,8 +451,11 @@ export function cleanupControllerResultStore(
     .sort((left, right) => left.mtimeMs - right.mtimeMs)
     .slice(0, maxScan);
 
+  const protectedIds =
+    options.protectedResultIds instanceof Set ? options.protectedResultIds : new Set(options.protectedResultIds ?? []);
   let eligible = 0;
   let removed = 0;
+  let protectedSkipped = 0;
   let reclaimedBytes = 0;
   let failed = 0;
   const removedResultIds: string[] = [];
@@ -428,6 +475,10 @@ export function cleanupControllerResultStore(
     }
     const createdAtMs = Date.parse(record.createdAt);
     if (!Number.isFinite(createdAtMs) || nowMs - createdAtMs < ttlMs) continue;
+    if (protectedIds.has(record.resultId)) {
+      protectedSkipped += 1;
+      continue;
+    }
     eligible += 1;
     if (removed >= maxRemovals) continue;
 
@@ -463,6 +514,7 @@ export function cleanupControllerResultStore(
     inspected: candidates.length,
     eligible,
     removed,
+    protectedSkipped,
     reclaimedBytes,
     failed,
     scanTruncated: recordEntries.length > candidates.length,
