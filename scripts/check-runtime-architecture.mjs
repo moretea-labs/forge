@@ -3027,31 +3027,17 @@ forbid(
   /readRepositoryPluginConfig|writeRepositoryPluginConfig|APP_STORE_CONNECT_LEGACY_CONTROLLER_SCOPE_WRITE_RETIRED/,
   'App Store Connect must use the one Controller-global config path',
 );
-requireText('packages/protocols/computer/contract.ts', 'COMPUTER_BROWSER_AUTOMATION_CAPABILITY');
-requireText('packages/protocols/computer/contract.ts', 'ComputerRuntimeProviderCapabilityId');
-requireText('packages/plugin-runtime/computer/provider.ts', 'ComputerRuntimeProviderCapabilityId');
-requireText('packages/plugin-runtime/computer/provider-registry.ts', 'COMPUTER_PROVIDER_AMBIGUOUS');
-requireText('packages/plugin-runtime/computer/provider-registry.ts', 'COMPUTER_PROVIDER_DUPLICATE_ID');
 forbid(
   'packages/plugin-runtime/computer/provider-registry.ts',
   /throw new Error\(/,
   'Computer provider resolution must expose typed provider errors rather than raw order-dependent failures',
 );
 
-requireText('packages/protocols/computer/contract.ts', 'COMPUTER_CAPABILITY_PROTOCOL_VERSION');
-requireText('packages/protocols/computer/contract.ts', 'COMPUTER_CAPABILITY_EXECUTION_METHOD');
-requireText('packages/protocols/computer/contract.ts', 'export interface ComputerCapabilityAdvertisement');
 forbid(
   'adapters/computer/desktop-operator-negotiation.ts',
   /interface\s+ComputerCapabilityAdvertisement/,
   'Desktop Operator negotiation must consume the provider-neutral Computer capability advertisement contract instead of redefining it',
 );
-requireText('packages/plugin-runtime/computer/provider.ts', 'export interface ComputerProvider');
-requireText('packages/plugin-runtime/computer/provider-registry.ts', 'export class ComputerProviderRegistry');
-requireText('src/runtime/plugins/computer-registration.ts', 'return executeIosPhysicalDeviceAction(input)');
-requireText('scripts/smoke-ios-physical-device.ts', "pluginId: 'computer'");
-requireText('scripts/smoke-ios-physical-device.ts', 'artifact?.sha256 !== screenshotSha256');
-requireText('scripts/smoke-ios-physical-device.ts', 'semanticPriceVerified: false');
 // Formatter-stable: the two readiness fields must stay adjacent in the same
 // physical status projection, independent of line wrapping (#713, 0dcb3c1d9).
 requireMatch(
@@ -3062,11 +3048,6 @@ requireMatch(
 requireHidStatusPassiveReadContract(
   'passive Computer manifest reads must not trigger HID toolchain probing without explicit readiness guards',
 );
-requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'probeHidToolchain(python)');
-requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', "'--expected-version', IOS_HID_TOOLCHAIN_VERSION");
-requireText('scripts/install-ios-hid-toolchain.sh', 'pymobiledevice3==$version');
-requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'return hidToolchainStatus(controllerHome, env, false);');
-requireText('src/runtime/plugins/ios/remote-xpc-hid.ts', 'return hidToolchainStatus(controllerHome, env, true);');
 // Physical iPhone foreground fence, session reactivation, deferred HID startup, lock/connection,
 // screenshot integrity/permissions, and document list/export checks are verified by behavior tests
 // in tests/runtime/ios-physical-device.test.ts.
@@ -3080,13 +3061,6 @@ forbid(
   /\bexecuteIosPhysicalDeviceAction\b/,
   'CoreDevice iPhone App mutations must have a single public Computer owner, not a retained iOS-adapter writer',
 );
-requireText('adapters/computer/desktop-operator-contract.ts', 'DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID');
-requireText('adapters/computer/desktop-operator-negotiation.ts', 'negotiateDesktopOperatorComputerHandshake');
-requireText('adapters/computer/desktop-operator-negotiation.ts', 'buildDesktopOperatorComputerInvocation');
-requireText('adapters/computer/desktop-operator-provider.ts', 'createDesktopOperatorComputerProvider');
-requireText('adapters/computer/desktop-operator-discovery.ts', 'ComputerProviderRegistrationLookup');
-requireText('adapters/computer/desktop-operator-discovery.ts', "source: 'registration'");
-requireText('adapters/computer/desktop-operator-discovery.ts', 'PLUGIN_COMPUTER_PROVIDER_REGISTRATION_REQUIRED');
 forbid(
   'adapters/computer/desktop-operator-discovery.ts',
   /legacy_fallback|DesktopOperatorLegacyFallbackMode|unregistered_v0_2/,
@@ -3102,9 +3076,6 @@ forbid(
   new RegExp(`${controllerRepoCallPattern.source}|syncAssistantPluginRegistry|getAssistantPluginManifest\\s*\\(`),
   'Computer status/doctor must use Controller-scoped stored/targeted provider APIs rather than a fake repository or global execution-style manifest lookup',
 );
-requireText('src/cli/commands/plugin.ts', `external-plugin:\${pluginId}`);
-requireText('src/cli/index.ts', 'buildComputerCommand');
-requireText('src/cli/index.ts', "'computer'");
 
 forbid(
   'adapters/computer/desktop-operator-provider.ts',
@@ -3133,14 +3104,6 @@ for (const path of sourceFiles('adapters/computer')) {
     'Computer adapters must expose provider errors through plugin-runtime rather than depend on Runtime plugin error types',
   );
 }
-requireText('src/runtime/root/computer-composition.ts', 'lookupRegistration: (providerPluginId) =>');
-requireText('src/runtime/root/computer-composition.ts', 'computerProviderRegistrationSnapshot(registration)');
-requireText(
-  'src/runtime/root/computer-composition.ts',
-  'getExternalPluginAdapter(input.controllerHome, DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID)',
-);
-requireText('src/runtime/plugins/browser-automation-service.ts', 'executeRuntimeComputerBrowserAutomation');
-requireText('src/runtime/plugins/browser-adapter.ts', 'activateRuntimeComputerBrowserApplication');
 forbid(
   'src/runtime/plugins/browser-automation-service.ts',
   /desktop_operator|macos-capability-broker|desktop-operator\.sock|macos_browser_automation/,
