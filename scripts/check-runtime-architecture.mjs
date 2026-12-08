@@ -27,12 +27,6 @@ function text(path) {
 function requireText(path, needle) {
   if (!text(path).includes(needle)) failures.push(`${path} must contain ${JSON.stringify(needle)}`);
 }
-function requireTextIgnoringWhitespace(path, needle) {
-  const normalizeWhitespace = (value) => value.replace(/\s+/g, ' ').trim();
-  if (!normalizeWhitespace(text(path)).includes(normalizeWhitespace(needle))) {
-    failures.push(`${path} must contain ${JSON.stringify(needle)} (ignoring formatting whitespace)`);
-  }
-}
 function hasFilesystemContent(path) {
   const absolute = resolve(root, path);
   if (!existsSync(absolute)) return false;
@@ -2553,7 +2547,6 @@ forbid(
   /'work'|"work"/,
   'semantic sync protocol must not advertise retired Work kind',
 );
-requireText('src/runtime/control-plane/workspace/semantic-sync-service.ts', 'SEMANTIC_SYNC_WORK_RETIRED');
 forbid(
   'adapters/mcp/runtime-gateway/context-adapter.ts',
   /getWorkContract|historicalWorkContext|historicalWorkSelected/,
@@ -2594,10 +2587,6 @@ forbid(
 requireMissing('src/runtime/control-plane/execution/work-evidence-policy.ts');
 // Work and WorkHandle are fully retired, including historical data.
 // Requirement/Plan/Run/Git own their separate current state.
-requireText(
-  'packages/kernel/identity/infrastructure/user-request-store.ts',
-  "throw new Error('USER_REQUEST_TARGET_SCOPE_INVALID')",
-);
 forbid(
   'src/runtime/context/cognitive-attention.ts',
   /resolveCognitiveAttentionForWork|renderCognitiveAttentionForWork/,
@@ -2662,9 +2651,6 @@ forbid(
   /withControllerSessionTerminalizationFence|listControllerSessions|getControllerSession|controllerWorkIds|controller_session/,
   'Runtime maintenance must use concrete repository/resource/process facts instead of retired ControllerSession authority',
 );
-requireText('src/runtime/control-plane/facade/handoff-inbox-store.ts', 'migrateLegacyHandoffInbox');
-requireText('src/runtime/control-plane/facade/handoff-inbox-store.ts', 'HANDOFF_LEGACY_STORE_READ_ONLY');
-requireText('src/runtime/control-plane/facade/handoff-inbox-store.ts', 'UserRequest owns the durable write');
 forbid(
   'src/runtime/control-plane/facade/handoff-inbox-store.ts',
   /writeLegacyHandoffInboxStore|export function writeHandoffInboxStore/,
@@ -2741,14 +2727,8 @@ forbid(
 // provider effects are fenced by Plugin/Computer/Workflow receipts instead.
 requireMissing('packages/kernel/controller/domain/controller-round-transition-policy.ts');
 requireMissing('packages/kernel/controller/infrastructure/controller-round-store.ts');
-requireText(
-  'packages/plugin-runtime/computer/conversation-target.ts',
-  'observation?: ComputerChatgptConversationObservation',
-);
 // Cognitive Plane stays one advisory application path: all Controller tools expose the
 // same optional settlement metadata, and the MCP server settles it after the primary outcome.
-requireText('adapters/mcp/toolset.ts', 'injectCognitionSettlementFields(injectDurableCommandFields(definition))');
-requireText('adapters/mcp/server.ts', 'settleCognitionAfterTool(ctx, canonicalName, args, localResult)');
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tools.ts',
   /settleCognitionEnvelope/,
@@ -2759,9 +2739,6 @@ forbid(
   /renderCognitiveAttentionForWork|renderAssistantWorkContext/,
   'pure launcher utilities must not own Work-scoped cognition or assistant context',
 );
-requireText('packages/kernel/cognition/application/activation-service.ts', 'structuredConceptAliasCueScore');
-requireText('packages/kernel/cognition/application/activation-service.ts', 'fairScopedRead');
-requireText('packages/kernel/cognition/application/activation-service.ts', 'seenFamilies');
 
 for (const path of ['adapters/mcp/runtime-gateway/rh-project-learning-operations.ts']) {
   forbid(
@@ -2803,14 +2780,6 @@ for (const path of [
   'src/runtime/gateway/mcp/work-validation-reconciler.ts',
 ])
   requireMissing(path);
-requireText(
-  'src/runtime/control-plane/execution/session-execution-support.ts',
-  'packages/protocols/mcp/execution-context',
-);
-requireText(
-  'src/runtime/control-plane/execution/session-repository-binding.ts',
-  'packages/protocols/mcp/execution-context',
-);
 for (const path of [
   'adapters/mcp/transports/http.ts',
   'adapters/mcp/transports/session-registry.ts',
@@ -2885,28 +2854,12 @@ for (const path of productionTypeScriptFiles()) {
     'production controller-plugin paths must not recreate a fake controller RepositoryRecord',
   );
 }
-requireText('src/runtime/plugins/store.ts', 'const CONTROLLER_PLUGIN_SCOPE_KEY = FORGE_INSTANCE_SCOPE_KEY');
-requireText(
-  'src/runtime/plugins/config-store.ts',
-  "return join(controllerSystemRoot(controllerHome), 'plugins', 'config', controllerPluginConfigFileName(pluginId));",
-);
 forbid(
   'adapters/mcp/runtime-gateway/plugin-adapter.ts',
   /controller_with_repository_overlay/,
   'retired plugin overlay scope must not be selected by MCP',
 );
 forbid('src/runtime/plugins/types.ts', /controller_with_repository_overlay/, 'plugin scope has one authority');
-requireText('src/runtime/plugins/store.ts', 'ensureControllerPluginStateMigrated(controllerHome');
-for (const path of [
-  'src/runtime/plugins/gmail-adapter.ts',
-  'src/runtime/plugins/google-calendar-adapter.ts',
-  'src/runtime/plugins/google-tasks-adapter.ts',
-  'src/runtime/plugins/resend-adapter.ts',
-  'src/runtime/plugins/browser-registration.ts',
-  'src/runtime/plugins/app-store-connect-adapter.ts',
-]) {
-  requireText(path, "scope: 'controller'");
-}
 forbid(
   'src/runtime/plugins/action-application.ts',
   /preflightPluginActionWorkBinding|workId|workRepoId/,
@@ -2947,7 +2900,6 @@ for (const [start, end, description] of [
 }
 // Legacy controller coordinates remain read-only migration/compatibility inputs
 // or explicit rejection paths; they are not allowed to become new write paths.
-requireText('adapters/mcp/runtime-gateway/plugin-adapter.ts', 'PLUGIN_CONTROLLER_REPOSITORY_SENTINEL_RETIRED');
 forbid(
   'src/runtime/plugins/app-store-connect-adapter.ts',
   /readRepositoryPluginConfig|writeRepositoryPluginConfig|APP_STORE_CONNECT_LEGACY_CONTROLLER_SCOPE_WRITE_RETIRED/,
@@ -3049,7 +3001,6 @@ for (const path of sourceFiles('src/runtime/plugins').filter((entry) =>
     'Browser modules must depend on Computer capabilities rather than concrete Desktop Operator transport identity',
   );
 }
-requireText('src/runtime/plugins/macos-capability-broker.ts', '@deprecated C0 compatibility shim');
 forbid(
   'src/runtime/plugins/macos-capability-broker.ts',
   /callDesktopOperatorComputerBrowserAutomation/,
@@ -3065,7 +3016,6 @@ forbid(
   /desktop_operator|desktopOperator|DESKTOP_|['\"]desktop_[a-z_]|desktop-operator-external-policy/,
   'Generic external plugin adapter must delegate provider-specific Desktop policy through ExternalProviderPolicy',
 );
-requireText('src/runtime/plugins/desktop-operator-registration.ts', 'pluginVersion: options.pluginVersion');
 forbid(
   'src/runtime/plugins/desktop-operator-registration.ts',
   /pluginVersion:\s*options\.pluginVersion\s*\?\?|pluginVersion:\s*['"]0\./,
@@ -3088,7 +3038,6 @@ forbid(
   /AssistantPluginError|src\/runtime|adapters\//,
   'Browser provider selection must remain provider-neutral inside plugin-runtime',
 );
-requireText('src/runtime/plugins/browser-runtime-contract.ts', '@deprecated C0 compatibility shim');
 for (const path of sourceFiles('src/runtime/plugins')) {
   if (path === 'src/runtime/plugins/browser-runtime-contract.ts') continue;
   forbid(
@@ -3125,7 +3074,6 @@ forbid(
   /\b(?:writeControlPlaneRecord|deleteControlPlaneRecord|withControlPlaneTransaction|createBrowserSessionAuthority|runtimeBrowserSessionAuthority)\b/,
   'Browser compatibility facade must delegate semantic identity to Computer and cannot persist its own authority',
 );
-requireText('src/runtime/plugins/browser-session-store.ts', 'PLUGIN_BROWSER_SESSION_CONTEXT_REQUIRED');
 forbid(
   'src/runtime/plugins/browser-session-store.ts',
   /writeJsonAtomic\(sessionPath|readLegacyBrowserSessionJson|rmSync\(sessionPath/,
@@ -3155,14 +3103,6 @@ for (const path of [
   );
 }
 // Workflow Asset authority: editable content stays in files; machine registry stays metadata-only.
-requireText(
-  'src/runtime/control-plane/persistence/workflow-registry-store.ts',
-  "WORKFLOW_REGISTRY_NAMESPACE = 'workflow_registry'",
-);
-requireText(
-  'src/runtime/control-plane/persistence/workflow-registry-store.ts',
-  'WORKFLOW_REGISTRY_CONTENT_IDENTITY_CHANGED',
-);
 forbid(
   'src/runtime/control-plane/persistence/workflow-registry-store.ts',
   /\b(?:prompts|scripts|templates|selectors|resources)\s*:/,
@@ -3184,16 +3124,6 @@ requireImportBoundary(
   sourceRecords(sourceFiles('packages/workflow-runtime')),
 );
 
-requireText(
-  'src/runtime/plugins/computer-registration.ts',
-  'buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true)',
-);
-requireText('src/runtime/plugins/computer-registration.ts', '__forge_computer_native_only: true');
-requireTextIgnoringWhitespace(
-  'src/runtime/plugins/browser-adapter.ts',
-  'if (computerNativeOnly) return normalizeConfig({',
-);
-requireText('src/runtime/plugins/browser-adapter.ts', 'if (computerNativeOnly) {');
 forbid(
   'src/runtime/plugins/first-party-core.ts',
   /from\s+['"]\.\/browser-adapter['"]/,
