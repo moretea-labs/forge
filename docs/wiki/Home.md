@@ -1,6 +1,6 @@
-# Forge Documentation — ChatGPT MCP for local computer and software tasks
+# Forge Documentation — local-first MCP execution runtime for AI assistants
 
-Forge is a local-first, permission-scoped MCP action runtime for ChatGPT and other explicitly selected external controllers. It gives ChatGPT durable execution tools for local files, Git repositories, browsers, and authorized services—**without putting an additional AI agent inside Forge**. The product is intentionally Direct-first: ordinary bounded work stays lightweight, while Process Runtime, managed runs, worktrees, scheduling, and Recovery handle the cases that need durability or isolation.
+Forge is a local-first, permission-scoped MCP execution runtime for ChatGPT, Codex, Claude, and other explicitly selected compatible controllers. It gives the selected assistant durable execution tools for local files, Git repositories, browsers, and authorized services—**without putting an additional AI agent inside Forge**. The product is intentionally Direct-first: ordinary bounded work stays lightweight, while Process Runtime, managed runs, worktrees, scheduling, and Recovery handle the cases that need durability or isolation.
 
 ## Get started with the latest stable version
 
