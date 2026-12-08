@@ -14,7 +14,7 @@ forge setup configure --controller chatgpt --tunnel auto
 forge setup next
 ```
 
-Supported hosts: macOS and modern Linux; use WSL2 for the recommended Windows path. Native Windows is a preview with a limited portable Runtime scope. Git is needed only for repository development features.
+Supported hosts: macOS and modern Linux; use WSL2 for the recommended Windows path. Native Windows is a preview with a limited portable Runtime scope. Git is needed only for repository development features. Forge is the execution layer, not the model: the selected external assistant remains responsible for reasoning and task decisions.
 
 ## Learn more
 
