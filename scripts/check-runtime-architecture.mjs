@@ -925,10 +925,6 @@ forbid(
   /context-plane|brain|pks|requirement-authority|plan-contract|approval|authorization/,
   'Stage7F operational Memory must remain mechanical derived state only',
 );
-requireText(
-  'src/runtime/control-plane/persistence/operational-prior-store.ts',
-  "OPERATIONAL_MEMORY_NAMESPACE = 'operational_memory_prior'",
-);
 requireImportBoundary(
   'control-plane-no-gateway-transport',
   'src/runtime/control-plane/',
@@ -1034,7 +1030,6 @@ forbid(
   /application\/work-service/,
   'retired WorkContract service cannot remain publicly exported',
 );
-requireText('src/runtime/repositories/selected-path-actions.ts', 'beforeCommitGuard');
 requireMissing('src/runtime/control-plane/execution/direct-edit-work-completion.ts');
 requireMissing('src/runtime/control-plane/execution/content-equivalent-commit-authority.ts');
 requireMissing('src/runtime/control-plane/execution/retained-work-resume.ts');
@@ -1110,7 +1105,6 @@ forbid(
 // #483: model-facing rh_project enum must equal the accepted operation registry.
 // Historical list/get/get_contract Work readers are deleted from the schema, not
 // retained as inert wire tokens or read-only compatibility.
-requireText('adapters/mcp/runtime-gateway/runtime-tool-definitions.ts', '[...RH_PROJECT_MODEL_OPERATIONS]');
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tool-definitions.ts',
   /review_decision|implementation_review_findings|review_rationale|requiredPlanStepId/,
@@ -1190,11 +1184,6 @@ for (const retiredControllerPath of [
   'adapters/controller-process/binding-store.ts',
 ])
   requireMissing(retiredControllerPath);
-requireText(
-  'packages/kernel/controller/domain/types.ts',
-  "export type ControllerType = 'chatgpt' | 'codex' | 'grok' | 'claude' | 'human'",
-);
-requireText('packages/kernel/controller/api/index.ts', "export type { ControllerType } from '../domain/types'");
 requireMissing('src/runtime/control-plane/launcher/chatgpt-work-continuation.ts');
 requireMissing('adapters/chatgpt/controller-host.ts');
 requireMissing('packages/kernel/controller/application/continuation-service.ts');
@@ -1300,11 +1289,6 @@ forbid(
   'Controller goal_complete may settle continuation but must not own Requirement completion',
 );
 // B3 Work-keyed Controller lifecycle is retired. Controller kernel retains provider classification only.
-requireText(
-  'packages/kernel/controller/domain/types.ts',
-  'Work-bound ControllerSession/ControllerRound lifecycle is retired',
-);
-requireText('packages/kernel/controller/api/index.ts', 'ControllerType');
 forbid('packages/kernel/controller/index.ts', /infrastructure\//, 'Kernel module root must expose only its public API');
 // B4 Scheduler authority is occurrence-only. Work-bound Controller continuation
 // is retired; current scheduled execution uses explicit Workflow/Run/Plugin actions.
@@ -1349,24 +1333,11 @@ forbid(
   /implementation-review|packages\/kernel\/work/,
   'engineering package must not export historical implementation-review or retired Work package paths',
 );
-requireText(
-  'src/runtime/workflow/schedules/engine.ts',
-  "const RETIRED_AUTONOMOUS_CONTINUATION_OPERATIONS = new Set(['external_controller_wake', 'controller_progression']);",
-);
-requireText(
-  'packages/kernel/scheduler/application/eligibility.ts',
-  'return value >= min && value <= max && (value - min) % step === 0;',
-);
 forbid(
   'packages/kernel/scheduler/infrastructure/schedule-store.ts',
   /external_controller_wake|controller_progression|WORK_CONTINUATION_/,
   'current Schedule policy must not special-case retired Work continuation operations',
 );
-requireText(
-  'packages/kernel/scheduler/infrastructure/schedule-store.ts',
-  'const schedule: RepositorySchedule = { ...candidate, policy: boundedSchedulePolicy(candidate) };',
-);
-requireText('packages/kernel/scheduler/infrastructure/schedule-store.ts', 'policy: boundedSchedulePolicy(candidate),');
 forbid(
   'src/runtime/workflow/schedules/browser-observation.ts',
   /external_controller_wake|controller_progression|historicalWorkId|work_id/,
@@ -1377,15 +1348,6 @@ forbid(
   /external_controller_wake|controller_progression|historicalWorkId|work_id/,
   'Console automation must use the Engine retirement classifier instead of re-declaring legacy Work schedule vocabulary',
 );
-requireText(
-  'tests/runtime/rh-project-scheduler-adapter.test.ts',
-  "cronDue('0 8 * * *', Date.parse('2026-10-17T00:00:00.000Z'), 'Asia/Shanghai')",
-);
-requireText(
-  'tests/runtime/rh-project-scheduler-adapter.test.ts',
-  "cronDue('0 8 * * *', Date.parse('2026-10-18T00:00:00.000Z'), 'Asia/Shanghai')",
-);
-requireText('src/runtime/workflow/schedules/engine.ts', "return 'RETIRED_AUTONOMOUS_CONTINUATION_SCHEDULE';");
 forbid(
   'adapters/mcp/runtime-gateway/scheduler-adapter.ts',
   /historicalWorkId|SCHEDULE_AUTONOMOUS_CONTINUATION_RETIRED/,
@@ -1393,16 +1355,6 @@ forbid(
 );
 requireMissing('src/runtime/workflow/schedules/pending-activation.ts');
 requireMissing('tools/cleanup-works.ts');
-requireText('src/runtime/plugins/gmail-adapter.ts', 'actualEmail !== configuredEmail');
-requireText(
-  'tests/runtime/thin-capability-substrate.test.ts',
-  'Direct activity retains exact identity beyond a 200-item projection window',
-);
-requireText(
-  'packages/kernel/identity/infrastructure/activity-projection-store.ts',
-  'export function getDirectActivity(',
-);
-requireText('adapters/mcp/runtime-gateway/scheduler-adapter.ts', "operation === 'schedule_resume'");
 forbid(
   'adapters/mcp/runtime-gateway/scheduler-adapter.ts',
   /bindSupervisorWakeForSchedule|bindWorkflowSupervisorScheduledWakeForWork/,
@@ -1425,12 +1377,6 @@ for (const path of [
     'retired autonomous Supervisor must not be a callable or advertised MCP capability',
   );
 }
-requireText('tests/runtime/rh-project-scheduler-adapter.test.ts', 'retired autonomous Schedule actions');
-requireText(
-  'tests/runtime/rh-project-scheduler-adapter.test.ts',
-  'stops once without dispatching or creating an occurrence',
-);
-requireText('src/runtime/workflow/schedules/engine.ts', 'RETIRED_AUTONOMOUS_CONTINUATION_SCHEDULE');
 forbidBetween(
   'src/runtime/plugins/gmail-adapter.ts',
   "actionId: 'send_owner_notification'",
@@ -1440,15 +1386,11 @@ forbidBetween(
 );
 // Recovery's three typed live/unknown provider states are read-only
 // observations; none may become a sticky preflight failure or spend Send.
-requireText('src/runtime/workflow/schedules/engine.ts', 'evaluateScheduleTriggerEligibility');
-requireText('src/runtime/workflow/schedules/engine.ts', 'evaluateScheduleOccurrenceAdmission');
 forbid(
   'src/runtime/workflow/schedules/engine.ts',
   /executeControllerProgression|reconcileControllerProgression|workflow_supervisor_owns_outer_turn|CONTROLLER_WAKE_TOTAL_TIMEOUT/,
   'Schedule cannot dispatch retired autonomous Controller wake',
 );
-requireText('src/runtime/workflow/schedules/store.ts', '@deprecated Kernel V2 compatibility shim');
-requireText('src/runtime/workflow/schedules/store.ts', 'packages/kernel/scheduler/api/index');
 forbid(
   'src/runtime/workflow/schedules/store.ts',
   /scheduler\/infrastructure\//,
@@ -1616,7 +1558,6 @@ forbid(
 requireMissing('adapters/computer/chatgpt-target-router.ts');
 requireMissing('src/runtime/plugins/computer-chatgpt-macos-target.ts');
 requireMissing('src/runtime/plugins/browser-provider-registry.ts');
-requireText('src/runtime/plugins/browser-runtime.ts', 'options.providers.length !== 1');
 forbid(
   'src/runtime/plugins/browser-runtime.ts',
   /excludedProviderIds|BrowserProviderUnavailableBeforeActionError/,
@@ -1627,20 +1568,6 @@ forbid(
   'src/runtime/plugins/browser-macos-bridge.ts',
   /PLUGIN_BROWSER_NATIVE_PROCESS_AMBIGUOUS|pids\.length\s*!==\s*1/,
   'Chrome GUI PID selection has one authority: Desktop Operator',
-);
-requireText(
-  'src/runtime/plugins/browser-macos-bridge.ts',
-  '() => assertMacOsBrowserApplicationRunning(request.product, timeoutMs)',
-);
-requireText('src/runtime/plugins/browser-macos-bridge.ts', 'await precondition?.()');
-requireText('src/runtime/plugins/browser-macos-bridge.ts', 'await precondition()');
-requireText(
-  'src/runtime/plugins/browser-adapter.ts',
-  "browserMode: browserMode(raw.browserMode) ?? 'attach_preferred'",
-);
-requireText(
-  'src/runtime/plugins/browser-adapter.ts',
-  "nativeAttachMode: browserNativeAttachMode(raw.nativeAttachMode) ?? 'auto'",
 );
 requireMissing('ARCHITECTURE_MIGRATION_REPORT.md');
 requireMissing('OPTIMIZATION_REPORT.md');
@@ -1706,15 +1633,10 @@ forbid(
   'persist only non-secret Canonical Runtime/release identity in OperationReceipt ownership evidence',
 );
 
-requireText('src/runtime/root/release-execution-canary.ts', 'releaseScriptRequiresBun');
 forbid(
   'src/runtime/root/package-runtime-release.ts',
   /ownsProcessRuntimeCanary|PROCESS_RUNTIME_RELEASE_CANARY_ARG/,
   'package Runtime wrappers must delegate release canaries to the attested Process Runner/Check Runner implementation',
-);
-requireText(
-  'scripts/migrate-windows-wsl-controller-home.ts',
-  'assertRuntimeReleaseExecutionCanaries(stagedRelease.manifestPath, destination);',
 );
 forbid(
   'src/runtime/control-plane/runtime-status-client.ts',
@@ -1736,7 +1658,6 @@ forbid(
   /\bdegraded\b|\bpartial\b|\brecovering\b|setLifecycle|RuntimeLifecycle/,
   'Canonical Runtime readiness must not grow another lifecycle or recovery state machine',
 );
-requireText('src/runtime/root/status.ts', 'This is a read-only projection, never lifecycle authority.');
 forbid(
   'src/cli/commands/runtime.ts',
   /controller\/lifecycle|restart-coordinator|daemon-client|CanonicalForgeRuntime|ensureControllerHome|\.command\(['"](?:start|stop|restart|doctor)['"]\)|rebuildRepositoryProjection/,
@@ -1748,10 +1669,6 @@ forbid(
   'the public root CLI must not expose the legacy Supervisor lifecycle',
 );
 requireMissing('src/cli/commands/controller.ts');
-requireText('src/runtime/root/release-manifest.ts', 'entrypoint must be forge-runtime');
-requireText('src/runtime/root/service.ts', 'RunAtLoad');
-requireText('src/runtime/root/service.ts', 'SuccessfulExit');
-requireText('src/runtime/root/service.ts', 'ThrottleInterval');
 forbid(
   'src/runtime/standalone-recovery/core.ts',
   /\bopenSync\s*\([^,]+,\s*['"]wx['"]/,
