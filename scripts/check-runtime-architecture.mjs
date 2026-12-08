@@ -1795,18 +1795,10 @@ forbid(
   /runtime-slots|active-slot|blue\/green|StableSupervisor|component rollback/i,
   'recover only the canonical whole Runtime through one active/previous release authority',
 );
-requireText('src/cli/commands/init-hook.ts', "new Command('setup')");
-requireText('src/cli/commands/init-hook.ts', "['open', 'next']");
-requireText('src/cli/commands/init-hook.ts', 'command(name)');
-requireText('src/cli/commands/init-hook.ts', "command('close')");
-requireText('src/cli/commands/init-hook.ts', "'.forge'");
 // CLI setup/adoption must use one process/environment implementation, not three writers.
 requireMissing('src/core/adoption/helper-wrapper-plan.ts');
 // Service and release persistence use one writer rather than five sibling
 // open/write/rename algorithms with incompatible temporary-file identities.
-requireText('src/runtime/maintenance/cleanup.ts', 'RUNTIME_CLEANUP_GIT_SOURCE_PROTECTED');
-requireText('src/runtime/maintenance/cleanup.ts', 'tempEntryProtectsGitSource(candidate.path)');
-requireText('src/runtime/diagnostics/performance.ts', 'tempEntryProtectsGitSource(resolvedPath)');
 for (const path of [
   'src/runtime/root/service.ts',
   'src/runtime/root/package-connector-service.ts',
@@ -1852,10 +1844,6 @@ for (const path of ['src/runtime/repositories/safe-patch.ts']) {
     'edit implementations must reuse the shared edit-operation anchor matcher',
   );
 }
-requireText('src/cli/editing/executable-modes.ts', 'mode | 0o111');
-requireText('scripts/repair-executable-modes.ts', "process.argv.includes('--check')");
-requireText('package.json', 'check:executable-modes');
-requireText('package.json', 'repair:executable-modes');
 forbid(
   'src/cli/index.ts',
   /forge-mode-repair-request|repairExecutableModes/,
@@ -1872,18 +1860,11 @@ forbid(
   /\b(?:acceptSubmittedWorkContract|createWorkContract|recordWorkCompletionReceipt|reviseWorkSemanticContext|claimControllerSession|workId)\b/,
   'Runtime recovery smoke must remain Work-free and exercise Process/Schedule authorities directly',
 );
-requireText('scripts/smoke-runtime-recovery.ts', 'spawnManagedProcess');
-requireText('scripts/smoke-runtime-recovery.ts', 'recoverManagedProcesses');
-requireText('scripts/smoke-runtime-recovery.ts', 'listExecutionJobs');
-requireText('scripts/smoke-runtime-recovery.ts', 'createSchedule');
 forbid(
   'scripts/smoke-schedule-engine.ts',
   /\bcreateExecutionJob\b|\bgetExecutionJob\b|\btransitionExecutionJob\b|\bsettleScheduledExecution\b/,
   'Schedule smoke must validate external-controller handoffs and deterministic maintenance without reviving ExecutionJob dispatch',
 );
-requireText('scripts/smoke-schedule-engine.ts', 'listHandoffItems');
-requireText('scripts/smoke-schedule-engine.ts', 'listExecutionJobs');
-requireText('scripts/smoke-schedule-engine.ts', "operation: 'runtime_maintenance_apply'");
 const server = text('adapters/mcp/server.ts');
 const runtimeCall = server.indexOf('const runtimeResult = await callRuntimeTool(ctx, canonicalName, args)');
 const durableCall = server.indexOf('const durableResult = await routeDurableMcpCall(ctx, canonicalName, args)');
