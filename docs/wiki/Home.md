@@ -2,6 +2,8 @@
 
 Forge is a local-first, permission-scoped MCP execution runtime for ChatGPT, Codex, Claude, and other explicitly selected compatible controllers. It gives the selected assistant durable execution tools for local files, Git repositories, browsers, and authorized services—**without putting an additional AI agent inside Forge**. The product is intentionally Direct-first: ordinary bounded work stays lightweight, while Process Runtime, managed runs, worktrees, scheduling, and Recovery handle the cases that need durability or isolation.
 
+**Product page:** [Forge at Moretea Lab](https://moretea-lab.tech/forge/) · [GitHub repository](https://github.com/moretea-labs/forge) · [npm package](https://www.npmjs.com/package/@moretea-labs/forge)
+
 ## Get started with the latest stable version
 
 Install [Forge v1.9.0](https://github.com/moretea-labs/forge/releases/tag/v1.9.0) from [npm](https://www.npmjs.com/package/@moretea-labs/forge):

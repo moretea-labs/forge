@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/images/forge-banner-cn.svg" alt="Forge——AI 决策，Forge 执行" width="1280"></p>
 <p align="center"><strong>让 AI 助手在明确权限边界内操作你的电脑、代码、浏览器和外部服务。</strong></p>
-<p align="center"><a href="https://github.com/moretea-labs/forge#english">English</a> · <a href="https://github.com/moretea-labs/forge#zh-cn">仓库首页中文</a> · <a href="https://moretea-labs.github.io/forge/">文档</a> · <a href="https://moretea-labs.github.io/forge/Core-Concepts.html">功能</a> · <a href="https://github.com/moretea-labs/forge/releases">版本发布</a></p>
+<p align="center"><a href="https://github.com/moretea-labs/forge#english">English</a> · <a href="https://github.com/moretea-labs/forge#zh-cn">仓库首页中文</a> · <a href="https://moretea-lab.tech/forge/">产品介绍</a> · <a href="https://moretea-labs.github.io/forge/">文档</a> · <a href="https://moretea-labs.github.io/forge/Core-Concepts.html">功能</a> · <a href="https://github.com/moretea-labs/forge/releases">版本发布</a></p>
 <p align="center"><img alt="CI" src="https://github.com/moretea-labs/forge/actions/workflows/ci.yml/badge.svg"> <img alt="Release" src="https://img.shields.io/github/v/release/moretea-labs/forge?include_prereleases&sort=semver"> <img alt="npm latest" src="https://img.shields.io/npm/v/%40moretea-labs%2Fforge?tag=latest&label=npm%20latest"> <img alt="License" src="https://img.shields.io/github/license/moretea-labs/forge"></p>
 
 **Forge 是本地优先、支持多种 AI 主控的 MCP 执行运行时**：通过权限受控的 Runtime，让 ChatGPT、Codex、Claude 或其他兼容 MCP 的 AI 助手操作电脑、Git 仓库、浏览器和已授权服务。

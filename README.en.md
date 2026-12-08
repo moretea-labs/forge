@@ -18,6 +18,8 @@ Supported hosts: macOS and modern Linux; use WSL2 for the recommended Windows pa
 
 ## Learn more
 
+- [Forge product page](https://moretea-lab.tech/forge/)
+
 - See [README.md](README.md) for the maintained English product overview, capability descriptions, and security model.
 - [Installation and setup](https://moretea-labs.github.io/forge/Installation.html)
 - [Connect ChatGPT over MCP](https://moretea-labs.github.io/forge/Connecting-ChatGPT.html)
