@@ -2339,4 +2339,18 @@ describe('P0 & P1 MCP tool surface consolidation contracts', () => {
     });
     expect(invalidOp?.isError).toBe(true);
   });
+
+  test('capability_execute routes controller.project_semantics autopilot_* actions through callAutopilotAdapter (#723)', async () => {
+    const fx = fixture();
+    roots.push(fx.root);
+    const response = await callCoreCapabilityAdapter(fx.ctx, 'capability_execute', {
+      repo_id: fx.repository.repoId,
+      capability_id: 'controller.project_semantics',
+      action: 'autopilot_status',
+      arguments: { requirement_id: 'REQ-MISSING-723' },
+    });
+    expect(response?.isError).not.toBe(true);
+    const payload = response?.structuredContent as Record<string, unknown>;
+    expect(JSON.stringify(payload)).not.toContain('Invalid rh_project operation');
+  });
 });

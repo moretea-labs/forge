@@ -54,6 +54,7 @@ import { currentPermissionSnapshotVersion } from '../../../src/runtime/control-p
 import { principalFor } from '../../../src/runtime/control-plane/execution/session-execution-support';
 import { startOrResumeSession } from './execution-tools';
 import { callRhProjectAdapter } from './rh-project-adapter';
+import { callAutopilotAdapter } from './autopilot-adapter';
 import { isProjectSemanticsCapabilityId, projectSemanticsInvocationArgs } from './project-capability';
 
 function object(value: unknown): Record<string, unknown> {
@@ -127,7 +128,10 @@ export async function callCoreCapabilityAdapter(
 
   try {
     if (isProjectSemanticsCapabilityId(capabilityId)) {
-      return await callRhProjectAdapter(ctx, projectSemanticsInvocationArgs(capabilityId, action, args, input));
+      const invocationArgs = projectSemanticsInvocationArgs(capabilityId, action, args, input);
+      const autopilot = await callAutopilotAdapter(ctx, 'rh_project', invocationArgs);
+      if (autopilot) return autopilot;
+      return await callRhProjectAdapter(ctx, invocationArgs);
     }
     if (capabilityId === 'controller.connection') {
       if (action === 'get') return result({ ...readControllerConnectionSnapshot(ctx.controllerHome) });
