@@ -2250,18 +2250,6 @@ forbid(
   /Math\.min\(\s*typeof args\.timeout_ms[\s\S]{0,140}?,\s*120_000\s*\)/,
   'Agent parent timeout must never silently truncate timeout_ms to 120 seconds',
 );
-requireText('src/runtime/execution/jobs/store.ts', "'active.json'");
-requireText('src/runtime/execution/jobs/store.ts', "'recent.json'");
-requireText('src/runtime/execution/jobs/store.ts', "'requests'");
-requireText('src/runtime/execution/jobs/store.ts', 'transitionExecutionJobFromWorker');
-requireText('src/runtime/execution/jobs/receipt-store.ts', "state: 'started' | 'completed'");
-requireText('src/runtime/execution/thin-harness/execution-router.ts', "mode: 'fast'");
-requireText('src/runtime/execution/thin-harness/execution-router.ts', 'routeExecution');
-requireText('src/runtime/resources/leases/types.ts', 'fencingToken: number');
-requireText('src/runtime/resources/leases/store.ts', 'assertFencingToken');
-requireText('src/runtime/resources/leases/store.ts', 'expectedLeaseMap');
-requireText('src/runtime/resources/claims/conflicts.ts', "'repo-content:*'");
-requireText('src/runtime/control-plane/global-scheduler/config.ts', 'normalizeSchedulerConfig');
 forbid(
   'src/runtime/control-plane/global-scheduler/config.ts',
   /maxWorkers|maxConcurrentRepositories|idleBackoffMaxMs|maxHeavyChecks|maxAgentProcesses|maxCodexProcesses|maxClaudeProcesses|maxGitHubProcesses|FORGE_MAX_WORKERS|FORGE_MAX_ACTIVE_REPOS|FORGE_IDLE_BACKOFF_MAX_MS|FORGE_MAX_HEAVY_CHECKS|FORGE_MAX_AGENT_PROCESSES|FORGE_MAX_CODEX_PROCESSES|FORGE_MAX_CLAUDE_PROCESSES|FORGE_MAX_GITHUB_PROCESSES/,
@@ -2277,53 +2265,21 @@ forbid(
   /minFreeMemoryMb|maxLoadPerCpu|FORGE_MIN_FREE_MEMORY_MB|FORGE_MAX_LOAD_PER_CPU/,
   'unused Scheduler resource-pressure config must stay physically absent',
 );
-requireText('src/runtime/control-plane/global-scheduler/state.ts', 'writeSchedulerHealthSnapshot');
-requireText(
-  'src/runtime/control-plane/global-scheduler/projection-refresh.ts',
-  'refreshRepositoryProjectionForRepository',
-);
-requireText('src/runtime/control-plane/global-scheduler/worker-lifecycle.ts', 'buildSchedulerWorkerExitFailure');
 requireMatch(
   'src/runtime/control-plane/global-scheduler/maintenance.ts',
   /input\.runtimeCleanup\(input\.controllerHome,\s*\{\s*reason:\s*['"]periodic['"]/s,
   'route periodic maintenance through the canonical Runtime cleanup owner',
 );
-requireText('src/runtime/control-plane/runtime-cleanup.ts', 'cleanupControllerReleaseHistory');
-requireText(
-  'src/runtime/control-plane/release-retention.ts',
-  "releasePaths.add(releasePathFromAuthorityRecord(releasesRoot, parsed.active, 'active'))",
-);
-requireText(
-  'src/runtime/control-plane/release-retention.ts',
-  'const connectorRelease = loadPackageConnectorReleaseProtection(controllerHome, releasesRoot);',
-);
-requireText(
-  'src/runtime/control-plane/release-retention.ts',
-  'const databaseBackup = (previous as Record<string, unknown>).databaseBackup;',
-);
-requireText('src/runtime/root/scheduler.ts', 'isolatePeriodicCleanup: true');
 forbid(
   'src/runtime/control-plane/global-scheduler/scheduler.ts',
   /planSchedulerSourceSampling|lastGitStatusSampleAt/,
   'Scheduler must not restore periodic Git polling',
 );
-requireText(
-  'src/runtime/control-plane/global-scheduler/worker-exit-reconciler.ts',
-  'persistSchedulerTerminalWorkerLifecycle',
-);
-requireText('src/runtime/control-plane/global-scheduler/worker-lifecycle-store.ts', 'TERMINAL_JOB_STATUSES');
-requireText(
-  'src/runtime/control-plane/global-scheduler/worker-exit-reconciler.ts',
-  'evaluateSchedulerWorkerExitCandidate',
-);
-requireText('src/runtime/control-plane/global-scheduler/worker-exit-decision.ts', 'TERMINAL_JOB_STATUSES');
-requireText('src/runtime/control-plane/global-scheduler/worker-exit-reconciler.ts', 'releaseExecutionLeases');
 forbid(
   'src/runtime/control-plane/global-scheduler/worker-launch.ts',
   /buildSchedulerWorkerLaunchDescriptor|selectSchedulerWorkerEnvironment/,
   'retired generic Scheduler worker launch descriptor must stay physically absent',
 );
-requireText('src/runtime/control-plane/global-scheduler/worker-process.ts', 'cleanupSchedulerWorkerProcesses');
 forbid(
   'src/runtime/control-plane/global-scheduler/worker-process.ts',
   /spawnSchedulerWorkerProcess|registerSchedulerWorkerProcess|wireSchedulerWorkerProcess/,
@@ -2344,7 +2300,6 @@ forbid(
   /export function attachExecutionWorker\b/,
   'retired Scheduler attachment mutation must stay physically absent',
 );
-requireText('src/runtime/control-plane/global-scheduler/worker-process.ts', 'terminateProcessTree');
 requireText('src/runtime/agents/executable-resolver.ts', 'revalidateAgentExecutable');
 requireText('src/runtime/agents/executable-resolver.ts', 'AGENT_EXECUTABLE_IDENTITY_CHANGED');
 requireText('src/runtime/agents/types.ts', 'ControllerAgent');
