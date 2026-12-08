@@ -41,6 +41,7 @@ export const TEST_MODULES = [
   'workflow',
   'runner',
   'release',
+  'architecture',
 ] as const;
 export const TEST_RESOURCES = [
   'pure',

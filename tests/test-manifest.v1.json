@@ -10,7 +10,8 @@
     "ios",
     "workflow",
     "runner",
-    "release"
+    "release",
+    "architecture"
   ],
   "resources": [
     "pure",
@@ -25,176 +26,147 @@
   "pathModuleRules": [
     {
       "prefix": "src/runtime/repositories/",
-      "modules": [
-        "repository"
-      ]
+      "modules": ["repository"]
     },
     {
       "prefix": "src/core/repository/",
-      "modules": [
-        "core",
-        "repository"
-      ]
+      "modules": ["core", "repository"]
     },
     {
       "prefix": "packages/kernel/events/",
-      "modules": [
-        "core"
-      ]
-    },
-    {
-      "prefix": "src/effects/controller-locks.ts",
-      "modules": [
-        "controller",
-        "process-runtime",
-        "repository"
-      ]
-    },
-    {
-      "prefix": "src/cli/controller/",
-      "modules": [
-        "controller"
-      ]
-    },
-    {
-      "prefix": "adapters/mcp/",
-      "modules": [
-        "controller",
-        "workflow"
-      ]
-    },
-    {
-      "prefix": "src/cli/commands/computer.ts",
-      "modules": [
-        "core"
-      ]
-    },
-    {
-      "prefix": "src/cli/commands/plugin.ts",
-      "modules": [
-        "core"
-      ]
-    },
-    {
-      "prefix": "src/runtime/plugins/ios",
-      "modules": [
-        "ios"
-      ]
-    },
-    {
-      "prefix": "src/runtime/plugins/browser",
-      "modules": [
-        "browser"
-      ]
-    },
-    {
-      "prefix": "src/runtime/process",
-      "modules": [
-        "process-runtime"
-      ]
-    },
-    {
-      "prefix": "src/runtime/",
-      "modules": [
-        "process-runtime",
-        "controller"
-      ]
-    },
-    {
-      "prefix": "src/cli/repositories/",
-      "modules": [
-        "repository"
-      ]
-    },
-    {
-      "prefix": "src/cli/repository",
-      "modules": [
-        "repository"
-      ]
-    },
-    {
-      "prefix": "scripts/run-bun-test-file.ts",
-      "modules": [
-        "runner"
-      ]
-    },
-    {
-      "prefix": "scripts/run-supervised-command.ts",
-      "modules": [
-        "runner",
-        "process-runtime"
-      ]
-    },
-    {
-      "prefix": "scripts/test-governance.ts",
-      "modules": [
-        "runner"
-      ]
-    },
-    {
-      "prefix": "scripts/testing/",
-      "modules": [
-        "runner"
-      ]
-    },
-    {
-      "prefix": "scripts/lib/architecture-health.ts",
       "modules": ["core"]
     },
     {
+      "prefix": "src/effects/controller-locks.ts",
+      "modules": ["controller", "process-runtime", "repository"]
+    },
+    {
+      "prefix": "src/cli/controller/",
+      "modules": ["controller"]
+    },
+    {
+      "prefix": "adapters/mcp/",
+      "modules": ["controller", "workflow"]
+    },
+    {
+      "prefix": "src/cli/commands/computer.ts",
+      "modules": ["core"]
+    },
+    {
+      "prefix": "src/cli/commands/plugin.ts",
+      "modules": ["core"]
+    },
+    {
+      "prefix": "src/runtime/plugins/ios",
+      "modules": ["ios"]
+    },
+    {
+      "prefix": "src/runtime/plugins/browser",
+      "modules": ["browser"]
+    },
+    {
+      "prefix": "src/runtime/process",
+      "modules": ["process-runtime"]
+    },
+    {
+      "prefix": "src/runtime/",
+      "modules": ["process-runtime", "controller"]
+    },
+    {
+      "prefix": "src/cli/repositories/",
+      "modules": ["repository"]
+    },
+    {
+      "prefix": "src/cli/repository",
+      "modules": ["repository"]
+    },
+    {
+      "prefix": "scripts/run-bun-test-file.ts",
+      "modules": ["runner"]
+    },
+    {
+      "prefix": "scripts/run-supervised-command.ts",
+      "modules": ["runner", "process-runtime"]
+    },
+    {
+      "prefix": "scripts/test-governance.ts",
+      "modules": ["runner"]
+    },
+    {
+      "prefix": "scripts/testing/",
+      "modules": ["runner"]
+    },
+    {
       "prefix": "src/runtime/shared/bounded-child-supervisor.ts",
-      "modules": [
-        "runner",
-        "process-runtime"
-      ]
+      "modules": ["runner", "process-runtime"]
     },
     {
       "prefix": "src/runtime/shared/process-tree.ts",
-      "modules": [
-        "runner",
-        "process-runtime"
-      ]
+      "modules": ["runner", "process-runtime"]
     },
     {
       "prefix": "scripts/",
-      "modules": [
-        "workflow"
-      ]
+      "modules": ["workflow"]
     },
     {
       "prefix": "assets/",
-      "modules": [
-        "workflow"
-      ]
+      "modules": ["workflow"]
     },
     {
       "prefix": ".github/",
-      "modules": [
-        "workflow",
-        "release"
-      ]
+      "modules": ["workflow", "release"]
     },
     {
       "prefix": "docs/",
-      "modules": [
-        "workflow"
-      ]
+      "modules": ["workflow"]
     },
     {
       "prefix": "package.json",
-      "modules": [
-        "core",
-        "workflow",
-        "runner",
-        "release"
-      ]
+      "modules": ["core", "workflow", "runner", "release"]
     },
     {
       "prefix": "bun.lock",
-      "modules": [
-        "core",
-        "runner"
-      ]
+      "modules": ["core", "runner"]
+    },
+    {
+      "prefix": "scripts/lib/architecture-health",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/lib/durable-mutation-ownership",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/lib/semantic-symbol-guard",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/lib/dependency-boundary-guard",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/lib/typescript-source-graph",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/check-runtime-architecture.mjs",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/check-module-boundaries.mjs",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/check-candidate-architecture.ts",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "scripts/architecture-health-report.ts",
+      "modules": ["architecture"]
+    },
+    {
+      "prefix": "tests/test-manifest.v1.json",
+      "modules": ["architecture"]
     }
   ],
   "tests": {
@@ -433,8 +405,9 @@
       "resource": "pure"
     },
     "tests/runtime/architecture-health.test.ts": {
-      "module": "core",
-      "resource": "temp-isolated"
+      "module": "architecture",
+      "resource": "temp-isolated",
+      "smoke": true
     },
     "tests/runtime/app-store-connect-plugin.test.ts": {
       "module": "ios",
@@ -1157,7 +1130,7 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/semantic-authority-guardrail.test.ts": {
-      "module": "controller",
+      "module": "architecture",
       "resource": "pure"
     },
     "tests/runtime/semantic-navigation-provider.test.ts": {

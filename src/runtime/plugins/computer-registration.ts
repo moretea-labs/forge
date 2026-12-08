@@ -1195,7 +1195,29 @@ function buildComputerManifestInternal(
   context?: AssistantPluginBuildContext,
   discoveryOnly = false,
 ): AssistantPluginManifest {
-  const browser = buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true);
+  const browserManifest = buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true);
+  const browser = discoveryOnly
+    ? {
+        ...browserManifest,
+        health: {
+          ...browserManifest.health,
+          state: browserManifest.enabled ? 'degraded' : 'disabled',
+          ready: false,
+          probed: false,
+          errors: [],
+          warnings: [
+            ...browserManifest.health.warnings,
+            'Discovery-only Computer manifest; live Browser readiness is verified on demand.',
+          ],
+          details: {
+            ...browserManifest.health.details,
+            discoveryOnly: true,
+            readinessDeferred: true,
+          },
+        },
+        permissions: browserManifest.permissions.map((permission) => ({ ...permission, granted: false })),
+      }
+    : browserManifest;
   const scriptedBrowserActions = new Set([
     'configure',
     'install_unpacked_extension',
@@ -1224,7 +1246,8 @@ function buildComputerManifestInternal(
   const desktop = discoveryOnly ? undefined : desktopProviderManifest(context);
   const platform = currentComputerPlatform();
   const desktopSupported = platform === 'darwin';
-  const windowsObservationTransport = !discoveryOnly && platform === 'linux' && Boolean(resolveWindowsComputerPowerShell());
+  const windowsObservationTransport =
+    !discoveryOnly && platform === 'linux' && Boolean(resolveWindowsComputerPowerShell());
   const browserReady = browser.enabled && browser.health.ready;
   const chatgptProvider =
     !discoveryOnly && context
@@ -1235,10 +1258,17 @@ function buildComputerManifestInternal(
   const physicalReady = !discoveryOnly && physicalRepository && iosPhysicalDeviceStatus().coreDeviceReady;
   // Passive manifest reads must never launch Python: input readiness is
   // published only after an explicit HID action verified the exact toolchain.
-  const hidStatus = !discoveryOnly && physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;
+  const hidStatus =
+    !discoveryOnly && physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;
   const physicalInputReady = physicalReady && hidStatus?.available === true;
   const ready = browserReady && desktopReady;
-  const partial = browserReady || chatgptProvider.ready || desktopReady || windowsObservationTransport || physicalReady;
+  const partial =
+    discoveryOnly ||
+    browserReady ||
+    chatgptProvider.ready ||
+    desktopReady ||
+    windowsObservationTransport ||
+    physicalReady;
   const checkedAt = new Date().toISOString();
   return {
     ...browser,
@@ -1264,32 +1294,37 @@ function buildComputerManifestInternal(
       windowsObservationTransport ||
       physicalReady,
     lifecycle: {
-      state: ready ? 'enabled' : partial ? 'degraded' : 'error',
-      reason: ready
-        ? 'Computer Browser and native Desktop semantic capabilities are ready.'
-        : desktopSupported
-          ? 'Computer is only partially ready; inspect Browser and native Desktop capability health.'
-          : chatgptProvider.ready
-            ? 'Exact ChatGPT targets are available through the Chrome extension; native Browser/Desktop are unavailable on ' +
-              platform +
-              '.'
-            : 'Computer native Browser/Desktop providers are unavailable on ' +
-              platform +
-              '; inspect exact ChatGPT provider heartbeat separately.',
+      state: discoveryOnly ? 'degraded' : ready ? 'enabled' : partial ? 'degraded' : 'error',
+      reason: discoveryOnly
+        ? 'Discovery-only Computer manifest; live Browser/Desktop readiness is verified on demand.'
+        : ready
+          ? 'Computer Browser and native Desktop semantic capabilities are ready.'
+          : desktopSupported
+            ? 'Computer is only partially ready; inspect Browser and native Desktop capability health.'
+            : chatgptProvider.ready
+              ? 'Exact ChatGPT targets are available through the Chrome extension; native Browser/Desktop are unavailable on ' +
+                platform +
+                '.'
+              : 'Computer native Browser/Desktop providers are unavailable on ' +
+                platform +
+                '; inspect exact ChatGPT provider heartbeat separately.',
     },
     health: {
-      state: ready ? 'ready' : partial ? 'degraded' : 'error',
+      state: discoveryOnly ? 'degraded' : ready ? 'ready' : partial ? 'degraded' : 'error',
       checkedAt,
       ready,
-      probed: browser.health.probed || desktop?.health.probed === true || chatgptProvider.observed,
-      errors: ready
-        ? []
-        : [
-            ...browser.health.errors,
-            ...(desktopSupported && !desktopReady
-              ? ['Native Computer capabilities are unavailable or not ready.']
-              : []),
-          ],
+      probed: discoveryOnly
+        ? false
+        : browser.health.probed || desktop?.health.probed === true || chatgptProvider.observed,
+      errors:
+        ready || discoveryOnly
+          ? []
+          : [
+              ...browser.health.errors,
+              ...(desktopSupported && !desktopReady
+                ? ['Native Computer capabilities are unavailable or not ready.']
+                : []),
+            ],
       warnings: [
         ...browser.health.warnings,
         ...(physicalReady && !physicalInputReady
@@ -1314,6 +1349,7 @@ function buildComputerManifestInternal(
       ],
       details: {
         partial: !ready && partial,
+        discoveryOnly,
         browser: { ready: browserReady, state: browser.health.state },
         chatgpt: {
           supported: true,

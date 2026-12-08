@@ -1296,6 +1296,8 @@ describe('Thin Launcher external Controller invocation', () => {
         repoRoot: controllerHome,
         controllerScoped: true,
       });
+      expect(computerDiscovery.health.state).toBe('degraded');
+      expect(computerDiscovery.health.ready).toBe(false);
       expect(computerDiscovery.health.probed).toBe(false);
       expect(resendDiscovery.health.probed).toBe(false);
 
