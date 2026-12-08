@@ -1,6 +1,6 @@
-# Forge — local-first ChatGPT MCP action runtime
+# Forge — local-first MCP execution runtime for AI assistants
 
-Forge connects ChatGPT (or another selected external MCP controller) to permission-scoped operations on your computer, code repositories, browser, and connected services. **ChatGPT decides; Forge executes, persists, and verifies.** Forge is not an internal AI coding model and does not require a separate OpenAI API key when using ChatGPT as the controller.
+Forge connects a selected AI assistant—ChatGPT, Codex, Claude, or another compatible MCP controller—to permission-scoped operations on your computer, code repositories, browser, and connected services. **Your AI assistant decides; Forge executes, persists, and verifies.** Forge is not an internal AI coding model or a hosted AI API. When ChatGPT is the controller, a separate OpenAI API key is not required.
 
 ## Install and connect
 
@@ -14,7 +14,7 @@ forge setup configure --controller chatgpt --tunnel auto
 forge setup next
 ```
 
-Supported hosts: macOS and modern Linux; use WSL2 for the recommended Windows path. Native Windows is a preview with a limited portable Runtime scope. Git is needed only for repository development features.
+Supported hosts: macOS and modern Linux; use WSL2 for the recommended Windows path. Native Windows is a preview with a limited portable Runtime scope. Git is needed only for repository development features. Forge is the execution layer, not the model: the selected external assistant remains responsible for reasoning and task decisions.
 
 ## Learn more
 

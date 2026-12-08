@@ -1,8 +1,8 @@
 # Core Concepts
 
-## Local-first controller
+## External AI controller
 
-Forge keeps execution and durable state on the operator-controlled machine. ChatGPT sends authenticated requests and receives bounded results; it does not become the process owner of the local runtime.
+Forge keeps execution and durable state on the operator-controlled machine. A selected AI assistant—ChatGPT, Codex, Claude, or another compatible MCP client—sends authenticated requests and receives bounded results; it does not become the process owner of the local runtime.
 
 ## Explicit repository scope
 
