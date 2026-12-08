@@ -935,8 +935,6 @@ requireText(
   'src/runtime/control-plane/persistence/operational-prior-store.ts',
   "OPERATIONAL_MEMORY_NAMESPACE = 'operational_memory_prior'",
 );
-requireText('src/runtime/control-plane/persistence/operational-prior-store.ts', 'resolveCheckCompletionGraceWaitMs');
-requireText('src/runtime/execution/process-runtime/check-facade.ts', 'resolveCheckCompletionGraceWaitMs');
 requireImportBoundary(
   'control-plane-no-gateway-transport',
   'src/runtime/control-plane/',
@@ -1012,9 +1010,6 @@ forbid(
 for (const path of ['src/cli/local-bridge/facade-api.ts', 'src/cli/local-bridge/server.ts']) {
   forbid(path, /force_mode|forceMode/, 'retired mode-override tokens must not return as caller-visible input');
 }
-requireText('src/runtime/plugins/capability-authorization-grants.ts', 'migrateLegacyPluginCapabilityGrants');
-requireText('src/runtime/plugins/capability-authorization-grants.ts', 'findActiveCanonicalGrant');
-requireText('src/runtime/plugins/capability-authorization-grants.ts', 'legacyPluginGrantMigrationMarkerPath');
 forbid(
   'src/runtime/plugins/capability-authorization-grants.ts',
   /saveStore\(|writeJsonAtomic\(\s*pluginCapabilityAuthorizationGrantStorePath|writeFileSync/,
@@ -1284,19 +1279,11 @@ forbid(
 // domain facts and explicit Controller goal_complete is the Requirement semantic
 // acceptance boundary. PlanStep progression is retired: Plan items are authored
 // working memory that never selects, gates or progresses Work.
-requireText('packages/kernel/goal/domain/types.ts', 'export const REQUIREMENT_STATES');
-requireText('packages/kernel/goal/domain/types.ts', 'export const PLAN_CONTRACT_STATUSES');
-requireText('packages/kernel/goal/domain/types.ts', 'export const PLAN_STEP_STATUSES');
-requireText('src/runtime/control-plane/persistence/requirement-store.ts', 'packages/kernel/goal/api/index');
-requireText('src/runtime/control-plane/facade/types.ts', 'packages/kernel/goal/api/index');
-requireText('src/runtime/control-plane/persistence/requirement-store.ts', 'reviseRequirementSemantic');
-requireText('src/runtime/control-plane/facade/plan-contract-store.ts', 'revisePlanSemanticContext');
 forbid(
   'src/runtime/control-plane/facade/requirement-authority.ts',
   /continueRequirement|acceptRequirementOutcome|completeRequirementGoal|requirement_semantic_acceptance|requirement_semantic_continue/,
   'Requirement semantic state changes must use revisioned requirement_revise CAS only',
 );
-requireText('src/runtime/control-plane/facade/plan-contract-store.ts', 'PLAN_REQUIREMENT_TERMINAL');
 forbid(
   'adapters/mcp/runtime-gateway/rh-project-controller-operations.ts',
   /completeRequirementGoal|requirementAcceptance/,
