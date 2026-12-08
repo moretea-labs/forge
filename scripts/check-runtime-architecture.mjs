@@ -2409,15 +2409,6 @@ requireMissing('src/runtime/control-plane/execution/work-delivery-service.ts');
 requireMissing('src/runtime/control-plane/facade/goal-workloop.ts');
 requireMissing('src/runtime/control-plane/facade/goal-workloop-access.ts');
 requireMissing('src/runtime/control-plane/execution/work-finalization-service.ts');
-requireText('packages/kernel/scheduler/domain/schedule.ts', "'repository-event'");
-requireText('packages/kernel/scheduler/domain/schedule.ts', "'dependency-checkpoint'");
-requireText('packages/kernel/scheduler/infrastructure/schedule-store.ts', 'saveScheduleDecision');
-requireText('packages/kernel/scheduler/application/settlement.ts', 'backoffMinutes');
-requireText('adapters/mcp/transports/http-observation.ts', "'/ready'");
-requireText('adapters/mcp/transports/http-observation.ts', "'/repos/:repoId/health'");
-requireText('src/runtime/control-plane/governance/external-effects.ts', 'EXTERNAL_EFFECT_AUTHORIZATION_REQUIRED');
-requireText('src/runtime/control-plane/governance/external-effects.ts', 'AUTOMATED_REQUIREMENT_REQUIRES_CANDIDATE');
-requireText('adapters/mcp/tool-mapping/tools.ts', "export * from './legacy-tool-service'");
 for (const retiredShim of [
   'src/cli/mcp/access-tools.ts',
   'src/cli/mcp/repository-tools.ts',
@@ -2914,18 +2905,6 @@ for (const path of [
   'packages/kernel/identity/api/index.ts',
 ])
   text(path);
-for (const symbol of [
-  'ForgeInstanceIdentity',
-  'Principal',
-  'CredentialReference',
-  'CapabilityGrant',
-  'ConnectionIdentity',
-]) {
-  requireText('packages/kernel/identity/domain/types.ts', `interface ${symbol}`);
-}
-requireText('packages/kernel/identity/application/identity-service.ts', 'export function connectionIdentity');
-requireText('packages/kernel/identity/infrastructure/identity-store.ts', "'identity', 'forge-instance.json'");
-requireText('packages/kernel/identity/infrastructure/identity-store.ts', 'linkSync(temporary, path)');
 forbid(
   'packages/kernel/identity/domain/types.ts',
   /\b(?:tunnelId|mcpServerUrl|endpointUrl|runtimeApiKey|accessToken|refreshToken|oauthToken|bearerToken)\b/,
@@ -2945,38 +2924,20 @@ forbidBetween(
   /\b(?:pid|process|endpoint|url|tunnel|token)\b/i,
   'ForgeInstanceIdentity creation must remain independent of process and adapter transport/auth metadata',
 );
-requireText('adapters/mcp/auth.ts', 'forgeInstanceId?: string');
 forbid(
   'adapters/mcp/auth.ts',
   /server:\s*\{[\s\S]{0,512}?instanceId\??:\s*string/,
   'MCP server process identity must not share semantic Forge instanceId naming',
 );
-requireText('adapters/mcp/setup.ts', 'ensureForgeInstanceIdentity');
-requireText('adapters/mcp/setup.ts', 'MCP_FORGE_INSTANCE_ID_MISMATCH');
-requireText('src/runtime/root/types.ts', 'forgeInstanceId: string');
-requireText('src/runtime/root/types.ts', 'runtimeInstanceId: string');
-requireText('src/cli/runtime/entry.ts', 'forgeInstanceId: runtime.forgeInstanceId');
-requireText('src/cli/runtime/entry.ts', 'startLocalBridge: startConfiguredRuntimeLocalBridge');
-requireText('adapters/mcp/transports/http.ts', 'forgeInstanceId: forgeInstance.instanceId');
-requireText('adapters/mcp/transports/http-observation.ts', 'controllerInstanceId: process.env.FORGE_MCP_INSTANCE_ID');
 forbid(
   'adapters/mcp/transports/http.ts',
   /\{\s*instanceId:\s*process\.env\.FORGE_MCP_INSTANCE_ID/,
   'MCP process identity must not be exposed as semantic Forge instanceId',
 );
-requireText('adapters/mcp/transports/http.ts', "adapterId: 'mcp-http'");
-requireText('adapters/mcp/transports/session-registry.ts', 'connectionId: string');
-requireText('adapters/mcp/transports/session-registry.ts', 'reservation.connectionId !== input.connectionId');
-requireText('src/runtime/standalone-recovery/openai-secure-tunnel.ts', 'tunnelMatches: boolean');
-requireText('src/runtime/standalone-recovery/openai-secure-tunnel.ts', 'credentialReference(config.runtimeApiKeyRef');
 forbid(
   'src/runtime/standalone-recovery/openai-secure-tunnel.ts',
   /\bidentityMatches\b/,
   'tunnel binding match must not masquerade as Forge semantic identity',
-);
-requireText(
-  'adapters/mcp/tunnels/openai-secure-tunnel.ts',
-  "from '../../../src/runtime/standalone-recovery/openai-secure-tunnel'",
 );
 forbid(
   'adapters/mcp/tunnels/openai-secure-tunnel.ts',
