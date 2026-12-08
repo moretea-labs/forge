@@ -184,6 +184,132 @@ export function assertRepositoryCommandNoPluginExecutionBypass(input: unknown): 
  * binaries become macOS TCC principals: GUI automation and screen capture must
  * be owned by the stable Forge Desktop Operator / typed browser provider.
  */
+const RECURSIVE_GREP_BINARIES = new Set(['grep', 'egrep', 'fgrep']);
+const REQUIRED_GREP_CACHE_EXCLUSIONS = ['deriveddata', 'compilationcache.noindex', 'build'] as const;
+
+function tokenizeSimpleShellSegment(segment: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '\x27' | '\x22' | undefined;
+  let escaped = false;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== '\x27') {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = undefined;
+      else current += ch;
+      continue;
+    }
+    if (ch === '\x27' || ch === '\x22') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function isUnboundedRecursiveGrepArgs(executable: string, args: readonly string[]): boolean {
+  const base = executable.split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
+  if (!RECURSIVE_GREP_BINARIES.has(base)) return false;
+  let recursive = false;
+  const excludedDirs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') break;
+    if (arg === '--recursive' || arg === '--dereference-recursive' || arg === '--directories=recurse') {
+      recursive = true;
+      continue;
+    }
+    if (arg === '-d' && args[i + 1] === 'recurse') {
+      recursive = true;
+      i++;
+      continue;
+    }
+    if (/^-[A-Za-z]*[rR][A-Za-z]*$/.test(arg)) {
+      recursive = true;
+      continue;
+    }
+    if (arg.startsWith('--exclude-dir=')) {
+      excludedDirs.push(arg.slice('--exclude-dir='.length).toLowerCase());
+      continue;
+    }
+    if (arg === '--exclude-dir' && typeof args[i + 1] === 'string') {
+      excludedDirs.push(args[i + 1]!.toLowerCase());
+      i++;
+    }
+  }
+  if (!recursive) return false;
+  return !REQUIRED_GREP_CACHE_EXCLUSIONS.every((required) =>
+    excludedDirs.some((entry) => entry === required || entry.includes(required)),
+  );
+}
+
+function shellContainsUnboundedRecursiveGrep(shellCommand: string): boolean {
+  for (const segment of shellSegments(shellCommand)) {
+    const tokens = tokenizeSimpleShellSegment(segment);
+    let idx = 0;
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]!)) idx++;
+    while (idx < tokens.length && ['command', 'exec', 'env', 'time', 'nohup'].includes(tokens[idx]!.toLowerCase())) {
+      idx++;
+    }
+    const executable = tokens[idx];
+    if (!executable) continue;
+    if (isUnboundedRecursiveGrepArgs(executable, tokens.slice(idx + 1))) return true;
+  }
+  return false;
+}
+
+/**
+ * Recursive grep ignores .gitignore and can scan multi-GiB Xcode DerivedData
+ * and CompilationCache.noindex directories for hours (#731). Require callers to
+ * use rg / git grep or explicitly exclude compilation caches via --exclude-dir.
+ */
+export function assertRepositoryCommandBoundedSourceSearch(input: unknown): CanonicalRepositoryCommand {
+  const command = normalizeRepositoryCommand(input);
+  let unbounded = false;
+  if (command.kind === 'shell') {
+    unbounded = shellContainsUnboundedRecursiveGrep(command.shellCommand ?? '');
+  } else {
+    const executable = command.executable ?? '';
+    const args = command.args ?? [];
+    if (isUnboundedRecursiveGrepArgs(executable, args)) {
+      unbounded = true;
+    } else {
+      const base = executable.split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
+      if (SHELL_INTERPRETERS.has(base)) {
+        const cIndex = args.findIndex((arg) => /^(?:-[^-]*c[^-]*)$/i.test(arg));
+        const payload = cIndex >= 0 ? args[cIndex + 1] : undefined;
+        if (typeof payload === 'string' && shellContainsUnboundedRecursiveGrep(payload)) {
+          unbounded = true;
+        }
+      }
+    }
+  }
+  if (unbounded) {
+    throw new Error(
+      'COMMAND_UNBOUNDED_RECURSIVE_GREP: recursive grep ignores .gitignore and can scan multi-GiB Xcode DerivedData/CompilationCache.noindex caches (#731); use rg or git grep instead, or explicitly exclude build, DerivedData, and CompilationCache.noindex via --exclude-dir',
+    );
+  }
+  return command;
+}
+
 export function assertRepositoryCommandStableHostIdentity(input: unknown): CanonicalRepositoryCommand {
   const command = normalizeRepositoryCommand(input);
   const tool =

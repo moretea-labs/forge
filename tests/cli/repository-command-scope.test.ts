@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   assertCommandPathOperandsStayInRepository,
+  assertRepositoryCommandBoundedSourceSearch,
   assertRepositoryCommandInputAllowed,
   assertRepositoryCommandNoPluginExecutionBypass,
   assertRepositoryCommandStableHostIdentity,
@@ -63,6 +64,44 @@ describe('repository command stable macOS host identity', () => {
         `const executeBrowserPluginAction = 'documentation string'; console.log(executeBrowserPluginAction)`,
       ]),
     ).not.toThrow();
+  });
+
+  test('rejects unbounded recursive grep that can scan Xcode DerivedData/CompilationCache (#731)', () => {
+    const denied: Array<string | string[]> = [
+      ['grep', '-rn', 'struct MedicationWithInventory', 'ios/'],
+      ['/usr/bin/grep', '-R', 'needle', '.'],
+      ['egrep', '--recursive', 'pattern', 'src/'],
+      'grep -rn -C 5 brandSelection.search.field ios/',
+      ['zsh', '-c', 'grep -rn foo docs/ scripts/ .forge/'],
+      'grep -rn --exclude-dir=DerivedData foo ios/',
+    ];
+    for (const command of denied) {
+      expect(() => assertRepositoryCommandBoundedSourceSearch(command)).toThrow('COMMAND_UNBOUNDED_RECURSIVE_GREP');
+    }
+
+    const allowed: Array<string | string[]> = [
+      ['rg', '-n', 'struct MedicationWithInventory', 'ios/'],
+      ['git', 'grep', 'struct MedicationWithInventory', 'ios/'],
+      ['grep', '-n', 'needle', 'src/index.ts'],
+      'cat README.md | grep forge',
+      'echo "grep -rn foo ios/"',
+      'grep -rn --exclude-dir=DerivedData --exclude-dir=CompilationCache.noindex --exclude-dir=build foo ios/',
+      [
+        'grep',
+        '-rn',
+        '--exclude-dir',
+        'DerivedData',
+        '--exclude-dir',
+        'CompilationCache.noindex',
+        '--exclude-dir',
+        'build',
+        'foo',
+        'ios/',
+      ],
+    ];
+    for (const command of allowed) {
+      expect(() => assertRepositoryCommandBoundedSourceSearch(command)).not.toThrow();
+    }
   });
 
   test('does not reject ordinary repository text searches that mention TCC tools', () => {

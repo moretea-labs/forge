@@ -21,6 +21,7 @@ import {
 import { normalizeRepositoryCommand } from '../../../core/repository-command/normalization';
 import { assertHostWorkCapacity } from '../../resources/leases/host-build-admission';
 import {
+  assertRepositoryCommandBoundedSourceSearch,
   assertRepositoryCommandNoPluginExecutionBypass,
   assertRepositoryCommandStableHostIdentity,
 } from '../../repositories/command-scope';
@@ -276,6 +277,7 @@ export async function executeRepositoryCommandViaProcessRuntime(
   // a release-specific forge-runtime executable must never own those grants.
   assertRepositoryCommandStableHostIdentity(input.command);
   assertRepositoryCommandNoPluginExecutionBypass(input.command);
+  assertRepositoryCommandBoundedSourceSearch(input.command);
   const decision = classifyRepositoryCommandRoute(input.command, {
     forceDurable: input.forceDurable,
     defaultBranch: input.repository.defaultBranch,
