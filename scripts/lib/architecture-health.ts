@@ -22,7 +22,13 @@ import {
   readOptional,
 } from './architecture-health-inventory.ts';
 
+import { summarizeSourceComplexityAndApi } from './architecture-health-signals.ts';
+
 export * from './architecture-health-graph.ts';
+export {
+  compareArchitectureHealthReports,
+  summarizeSourceComplexityAndApi,
+} from './architecture-health-signals.ts';
 export { inventoryRuntimeArchitectureChecker } from './architecture-health-inventory.ts';
 
 export function buildArchitectureHealthReport(options: {
@@ -40,6 +46,7 @@ export function buildArchitectureHealthReport(options: {
   const layerSummary = summarizeLayerDependencies(analysis.graph);
   const propagationCost = summarizePropagationCost(analysis.graph);
   const changeCoupling = collectChangeCoupling(root, new Set(sources.map((item) => item.path)));
+  const { complexityDistribution, publicApiSurface } = summarizeSourceComplexityAndApi(sources);
   const sourceCountsByRoot: Record<string, number> = {};
 
   for (const source of sources) {
@@ -108,6 +115,8 @@ export function buildArchitectureHealthReport(options: {
       propagationCost,
     },
     changeCoupling,
+    complexityDistribution,
+    publicApiSurface,
     checkerInventory: {
       runtimeArchitecture: runtimeArchitectureSource
         ? inventoryRuntimeArchitectureChecker(runtimeArchitectureSource)
@@ -141,6 +150,9 @@ export function buildArchitectureHealthReport(options: {
         'Declared durable mutation owner symbols and explicit dependency-debt ledgers',
         'Test manifest registration, module/resource classification and path-module rules',
         'Layer-direction candidates and Kernel cross-domain public API edges from the relative import graph',
+        'AST-based function cyclomatic complexity and line-length distributions',
+        'Exported symbol counts and re-exports per module (public API surface)',
+        'Git cross-module change surface and commit sample window dates',
       ],
       heuristicSignals: [
         'Directory-derived module grouping is only a navigation heuristic',
@@ -149,6 +161,7 @@ export function buildArchitectureHealthReport(options: {
         'Cross-module edge counts do not establish semantic coupling or poor cohesion',
         'Layer-direction candidates require ownership review; composition roots may legitimately depend on adapters',
         'Module-level and layer-level strongly connected components are coarse aggregations, not file-level import cycles',
+        'High cyclomatic complexity, long functions, or large module export counts are diagnostic signals, not universal blocking defects',
       ],
       unknowns: [
         'Semantic cohesion and responsibility alignment',

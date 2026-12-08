@@ -408,8 +408,12 @@ export function summarizeChangeCouplingFromCommits(
   const limit = options.limit ?? 15;
   const fileCommitCounts = new Map<string, number>();
   const pairCounts = new Map<string, number>();
+  const moduleCommitCounts = new Map<string, number>();
+  const modulePairCounts = new Map<string, number>();
+  const modulesPerCommit: number[] = [];
   let analyzedCommitCount = 0;
   let ignoredBulkCommitCount = 0;
+  let multiModuleCommitCount = 0;
 
   for (const rawFiles of commits) {
     const files = [...new Set(rawFiles)].sort();
@@ -426,6 +430,20 @@ export function summarizeChangeCouplingFromCommits(
       for (let j = i + 1; j < files.length; j += 1) {
         const key = files[i]! + '|' + files[j]!;
         pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+      }
+    }
+    const touchedModules = [...new Set(files.map((file) => moduleForPath(file)))].sort();
+    modulesPerCommit.push(touchedModules.length);
+    if (touchedModules.length >= 2) {
+      multiModuleCommitCount += 1;
+    }
+    for (const moduleName of touchedModules) {
+      moduleCommitCounts.set(moduleName, (moduleCommitCounts.get(moduleName) ?? 0) + 1);
+    }
+    for (let i = 0; i < touchedModules.length; i += 1) {
+      for (let j = i + 1; j < touchedModules.length; j += 1) {
+        const key = touchedModules[i]! + '|' + touchedModules[j]!;
+        modulePairCounts.set(key, (modulePairCounts.get(key) ?? 0) + 1);
       }
     }
   }
@@ -449,12 +467,47 @@ export function summarizeChangeCouplingFromCommits(
     )
     .slice(0, limit);
 
+  const sortedModulesPerCommit = [...modulesPerCommit].sort((left, right) => left - right);
+  const totalModulesTouched = sortedModulesPerCommit.reduce((acc, value) => acc + value, 0);
+  const p95Index =
+    sortedModulesPerCommit.length > 0
+      ? Math.min(sortedModulesPerCommit.length - 1, Math.max(0, Math.ceil(sortedModulesPerCommit.length * 0.95) - 1))
+      : 0;
+  const topModulePairs = [...modulePairCounts.entries()]
+    .filter(([, count]) => count >= minCoChanges)
+    .map(([key, coChangeCount]) => {
+      const [moduleA, moduleB] = key.split('|') as [string, string];
+      const countA = moduleCommitCounts.get(moduleA) ?? coChangeCount;
+      const countB = moduleCommitCounts.get(moduleB) ?? coChangeCount;
+      const union = countA + countB - coChangeCount;
+      const jaccard = union > 0 ? Number((coChangeCount / union).toFixed(3)) : 0;
+      return { moduleA, moduleB, coChangeCount, commitsA: countA, commitsB: countB, jaccard };
+    })
+    .sort(
+      (left, right) =>
+        right.coChangeCount - left.coChangeCount ||
+        right.jaccard - left.jaccard ||
+        left.moduleA.localeCompare(right.moduleA) ||
+        left.moduleB.localeCompare(right.moduleB),
+    )
+    .slice(0, limit);
+
   return {
     analyzedCommitCount,
     ignoredBulkCommitCount,
     minCoChanges,
     maxFilesPerCommit,
     pairs,
+    crossModuleChangeSurface: {
+      multiModuleCommitCount,
+      multiModuleCommitRatio:
+        analyzedCommitCount > 0 ? Number((multiModuleCommitCount / analyzedCommitCount).toFixed(4)) : 0,
+      averageModulesPerCommit:
+        analyzedCommitCount > 0 ? Number((totalModulesTouched / analyzedCommitCount).toFixed(2)) : 0,
+      p95ModulesPerCommit: sortedModulesPerCommit[p95Index] ?? 0,
+      maxModulesPerCommit: sortedModulesPerCommit[sortedModulesPerCommit.length - 1] ?? 0,
+      topModulePairs,
+    },
   };
 }
 
@@ -465,28 +518,47 @@ export function collectChangeCoupling(
 ) {
   const maxCommits = options.maxCommits ?? 200;
   try {
-    const raw = execFileSync('git', ['log', '-n', String(maxCommits), '--name-only', '--pretty=format:---COMMIT---'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    const raw = execFileSync(
+      'git',
+      ['log', '-n', String(maxCommits), '--name-only', '--pretty=format:---COMMIT---%cI'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+      },
+    );
+    const dates: string[] = [];
     const commits = raw
       .split('---COMMIT---')
-      .map((block) =>
-        block
+      .map((block) => {
+        const lines = block
           .split(/\r?\n/)
           .map((line) => line.trim())
-          .filter((line) => line.length > 0 && allowedPaths.has(line)),
-      )
+          .filter(Boolean);
+        const [commitDate, ...fileLines] = lines;
+        const matchedFiles = fileLines.filter((line) => allowedPaths.has(line));
+        if (matchedFiles.length > 0 && commitDate) {
+          dates.push(commitDate);
+        }
+        return matchedFiles;
+      })
       .filter((files) => files.length > 0);
     return {
       available: true,
       maxCommits,
+      sampleWindow: {
+        newestCommitDate: dates[0] ?? null,
+        oldestCommitDate: dates[dates.length - 1] ?? null,
+      },
       ...summarizeChangeCouplingFromCommits(commits, options),
     };
   } catch {
     return {
       available: false,
       maxCommits,
+      sampleWindow: {
+        newestCommitDate: null,
+        oldestCommitDate: null,
+      },
       ...summarizeChangeCouplingFromCommits([], options),
     };
   }

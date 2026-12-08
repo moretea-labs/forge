@@ -6,13 +6,15 @@ import { dependencyBoundaryViolationsFromSources } from '../../scripts/lib/depen
 import {
   analyzeSourceGraph,
   buildArchitectureHealthReport,
+  compareArchitectureHealthReports,
   inventoryRuntimeArchitectureChecker,
   moduleForPath,
   stronglyConnectedComponents,
   summarizeChangeCouplingFromCommits,
   summarizeDependencyGraph,
-  summarizePropagationCost,
   summarizeLayerDependencies,
+  summarizePropagationCost,
+  summarizeSourceComplexityAndApi,
 } from '../../scripts/lib/architecture-health.ts';
 
 describe('Durable mutation ownership AST contract', () => {
@@ -448,5 +450,157 @@ describe('Propagation cost and change coupling diagnostics (#745)', () => {
     expect(report.dependencyGraph.propagationCost.propagationCost).toBeLessThanOrEqual(1);
     expect(report.changeCoupling.available).toBe(true);
     expect(report.changeCoupling.analyzedCommitCount).toBeGreaterThan(0);
+    expect(report.changeCoupling.sampleWindow.newestCommitDate).toBeTruthy();
+    expect(report.changeCoupling.sampleWindow.oldestCommitDate).toBeTruthy();
+    expect(report.changeCoupling.crossModuleChangeSurface.averageModulesPerCommit).toBeGreaterThan(0);
+    expect(report.complexityDistribution.functionCount).toBeGreaterThan(0);
+    expect(report.complexityDistribution.cyclomatic.max).toBeGreaterThanOrEqual(
+      report.complexityDistribution.cyclomatic.p95,
+    );
+    expect(report.publicApiSurface.totalExportedSymbols).toBeGreaterThan(0);
+    expect(report.publicApiSurface.topModulesByExports.length).toBeGreaterThan(0);
+  });
+});
+
+describe('P1 architecture evolution signals (#745)', () => {
+  test('computes cross-module change surface and module-pair co-change coupling', () => {
+    const commits = [
+      ['src/runtime/a/one.ts', 'src/runtime/b/two.ts'],
+      ['src/runtime/a/one.ts', 'src/runtime/b/two.ts'],
+      ['src/runtime/a/one.ts', 'src/runtime/a/other.ts'],
+      ['src/runtime/a/one.ts', 'src/runtime/b/two.ts', 'src/runtime/c/three.ts'],
+    ];
+    const summary = summarizeChangeCouplingFromCommits(commits, { minCoChanges: 3 });
+    expect(summary.crossModuleChangeSurface.multiModuleCommitCount).toBe(3);
+    expect(summary.crossModuleChangeSurface.multiModuleCommitRatio).toBe(0.75);
+    expect(summary.crossModuleChangeSurface.averageModulesPerCommit).toBe(2);
+    expect(summary.crossModuleChangeSurface.maxModulesPerCommit).toBe(3);
+    expect(summary.crossModuleChangeSurface.topModulePairs).toEqual([
+      {
+        moduleA: 'src/runtime/a',
+        moduleB: 'src/runtime/b',
+        coChangeCount: 3,
+        commitsA: 4,
+        commitsB: 3,
+        jaccard: 0.75,
+      },
+    ]);
+  });
+
+  test('computes AST cyclomatic complexity distribution and public API surface without counting comments or strings', () => {
+    const result = summarizeSourceComplexityAndApi([
+      {
+        path: 'src/runtime/alpha/service.ts',
+        source: [
+          '// if (a && b || c) export function fake() {}',
+          "const text = 'if (x) { return y ? 1 : 2; }';",
+          'export const A = 1, B = 2;',
+          'export interface AlphaConfig { enabled: boolean }',
+          'export function evaluate(x: number, y?: number): number {',
+          '  const helper = (v: number) => (v > 0 ? v : 0);',
+          '  if (x > 0 && (y ?? 0) > 0) {',
+          '    return helper(x);',
+          '  }',
+          '  return x || 0;',
+          '}',
+        ].join('\n'),
+      },
+      {
+        path: 'src/runtime/alpha/index.ts',
+        source: ["export { evaluate, A } from './service.js';", "export * from './types.js';"].join('\n'),
+      },
+    ]);
+
+    expect(result.complexityDistribution.fileCount).toBe(2);
+    expect(result.complexityDistribution.functionCount).toBe(2);
+    const evaluateFn = result.complexityDistribution.topComplexFunctions.find((fn) => fn.name === 'evaluate');
+    const helperFn = result.complexityDistribution.topComplexFunctions.find((fn) => fn.name === 'helper');
+    // evaluate: base 1 + if + && + ?? + || = 5 (nested arrow's ?: belongs to helper)
+    expect(evaluateFn?.cyclomatic).toBe(5);
+    // helper: base 1 + ?: = 2
+    expect(helperFn?.cyclomatic).toBe(2);
+    // exports: service.ts has A, B, AlphaConfig, evaluate (4); index.ts has re-exports evaluate, A, * (3)
+    expect(result.publicApiSurface.totalExportedSymbols).toBe(7);
+    expect(result.publicApiSurface.exportedReExports).toBe(3);
+    expect(result.publicApiSurface.byRoot).toEqual({ src: 7 });
+    expect(result.publicApiSurface.topModulesByExports[0]).toEqual({
+      module: 'src/runtime/alpha',
+      fileCount: 2,
+      exportedSymbols: 7,
+      reExports: 3,
+    });
+  });
+
+  test('compares architecture health snapshots as non-blocking evolution trend deltas', () => {
+    const trend = compareArchitectureHealthReports(
+      {
+        repository: { revision: 'base123' },
+        sourceCoverage: { fileCount: 740 },
+        dependencyGraph: {
+          resolvedFileEdges: 2900,
+          cycleCount: 0,
+          crossModuleEdgeCount: 1700,
+          moduleCycleCount: 1,
+          layerCycleCount: 1,
+          kernelCrossDomainApiEdges: { bypassingPublicApi: 0 },
+          propagationCost: { propagationCost: 0.085, averageTransitiveDependents: 62.5 },
+          modules: [{ module: 'src/runtime/control-plane', crossModuleEdgeCount: 170 }],
+        },
+        changeCoupling: { crossModuleChangeSurface: { multiModuleCommitRatio: 0.4 } },
+        complexityDistribution: { cyclomatic: { p95: 12, max: 40 } },
+        publicApiSurface: {
+          totalExportedSymbols: 1000,
+          modules: [{ module: 'src/runtime/control-plane', exportedSymbols: 200 }],
+        },
+        checkerInventory: { runtimeArchitecture: { helperCallCount: 500 } },
+      },
+      {
+        repository: { revision: 'curr456' },
+        sourceCoverage: { fileCount: 751 },
+        dependencyGraph: {
+          resolvedFileEdges: 2976,
+          cycleCount: 0,
+          crossModuleEdgeCount: 1784,
+          moduleCycleCount: 1,
+          layerCycleCount: 1,
+          kernelCrossDomainApiEdges: { bypassingPublicApi: 0 },
+          propagationCost: { propagationCost: 0.0854, averageTransitiveDependents: 63.11 },
+          modules: [{ module: 'src/runtime/control-plane', crossModuleEdgeCount: 177 }],
+        },
+        changeCoupling: { crossModuleChangeSurface: { multiModuleCommitRatio: 0.35 } },
+        complexityDistribution: { cyclomatic: { p95: 11, max: 38 } },
+        publicApiSurface: {
+          totalExportedSymbols: 1025,
+          modules: [{ module: 'src/runtime/control-plane', exportedSymbols: 215 }],
+        },
+        checkerInventory: { runtimeArchitecture: { helperCallCount: 485 } },
+      },
+    );
+
+    expect(trend.baselineRevision).toBe('base123');
+    expect(trend.currentRevision).toBe('curr456');
+    expect(trend.policy.blocking).toBe(false);
+    expect(trend.deltas).toEqual({
+      fileCount: 11,
+      resolvedFileEdges: 76,
+      cycleCount: 0,
+      crossModuleEdgeCount: 84,
+      moduleCycleCount: 0,
+      layerCycleCount: 0,
+      propagationCost: 0.0004,
+      averageTransitiveDependents: 0.61,
+      kernelBypassingPublicApi: 0,
+      runtimeArchitectureHelperCalls: -15,
+      multiModuleCommitRatio: -0.05,
+      totalExportedSymbols: 25,
+      cyclomaticP95: -1,
+      cyclomaticMax: -2,
+    });
+    expect(trend.topModuleExportGrowth).toEqual([
+      { module: 'src/runtime/control-plane', baseline: 200, current: 215, delta: 15 },
+    ]);
+    expect(trend.topModuleCouplingShifts).toEqual([
+      { module: 'src/runtime/control-plane', baseline: 170, current: 177, delta: 7 },
+    ]);
   });
 });

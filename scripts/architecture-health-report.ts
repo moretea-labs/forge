@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildArchitectureHealthReport } from './lib/architecture-health.ts';
+import { buildArchitectureHealthReport, compareArchitectureHealthReports } from './lib/architecture-health.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -26,8 +27,17 @@ const report = buildArchitectureHealthReport({
   },
 });
 
+const baselineArgIndex = process.argv.indexOf('--baseline');
+const baselinePath =
+  baselineArgIndex >= 0 && process.argv[baselineArgIndex + 1]
+    ? resolve(process.argv[baselineArgIndex + 1]!)
+    : undefined;
+const baselineSnapshot = baselinePath ? JSON.parse(readFileSync(baselinePath, 'utf8')) : undefined;
+const trend = baselineSnapshot ? compareArchitectureHealthReports(baselineSnapshot, report) : undefined;
+
 if (process.argv.includes('--json')) {
-  process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  const output = trend ? { ...report, trend } : report;
+  process.stdout.write(JSON.stringify(output, null, 2) + '\n');
 } else {
   const graph = report.dependencyGraph;
   const checker = report.checkerInventory.runtimeArchitecture;
@@ -161,11 +171,25 @@ if (process.argv.includes('--json')) {
       '  Path module rules: ' + (testGovernance?.pathModuleRuleCount ?? 'unavailable'),
       '',
       'Change coupling (last ' + report.changeCoupling.maxCommits + ' commits, diagnostic)',
+      '  Sample window: ' +
+        (report.changeCoupling.sampleWindow.oldestCommitDate ?? 'unknown') +
+        ' .. ' +
+        (report.changeCoupling.sampleWindow.newestCommitDate ?? 'unknown'),
       '  Analyzed commits: ' +
         report.changeCoupling.analyzedCommitCount +
         ' (ignored bulk commits=' +
         report.changeCoupling.ignoredBulkCommitCount +
         ')',
+      '  Cross-module change surface: multiModuleCommits=' +
+        report.changeCoupling.crossModuleChangeSurface.multiModuleCommitCount +
+        ' (' +
+        Math.round(report.changeCoupling.crossModuleChangeSurface.multiModuleCommitRatio * 1000) / 10 +
+        '%), avgModules=' +
+        report.changeCoupling.crossModuleChangeSurface.averageModulesPerCommit +
+        ', p95=' +
+        report.changeCoupling.crossModuleChangeSurface.p95ModulesPerCommit +
+        ', max=' +
+        report.changeCoupling.crossModuleChangeSurface.maxModulesPerCommit,
       ...report.changeCoupling.pairs
         .slice(0, 8)
         .map(
@@ -180,6 +204,74 @@ if (process.argv.includes('--json')) {
             pair.jaccard +
             ')',
         ),
+      '',
+      'Complexity distribution (diagnostic)',
+      '  Functions: ' +
+        report.complexityDistribution.functionCount +
+        ' across ' +
+        report.complexityDistribution.fileCount +
+        ' files',
+      '  Cyclomatic: ' + JSON.stringify(report.complexityDistribution.cyclomatic),
+      '  Function lines: ' + JSON.stringify(report.complexityDistribution.functionLines),
+      ...report.complexityDistribution.topComplexFunctions
+        .slice(0, 6)
+        .map(
+          (fn) =>
+            '  ' +
+            fn.path +
+            ':' +
+            fn.line +
+            ' ' +
+            fn.name +
+            ' (cyclomatic=' +
+            fn.cyclomatic +
+            ', lines=' +
+            fn.lines +
+            ')',
+        ),
+      '',
+      'Public API surface (diagnostic)',
+      '  Exported symbols: ' +
+        report.publicApiSurface.totalExportedSymbols +
+        ' (re-exports=' +
+        report.publicApiSurface.exportedReExports +
+        ')',
+      '  By root: ' + JSON.stringify(report.publicApiSurface.byRoot),
+      ...report.publicApiSurface.topModulesByExports
+        .slice(0, 8)
+        .map(
+          (item) =>
+            '  ' +
+            item.module +
+            ' — exports=' +
+            item.exportedSymbols +
+            ', reExports=' +
+            item.reExports +
+            ', files=' +
+            item.fileCount,
+        ),
+      ...(trend
+        ? [
+            '',
+            'Trend vs baseline (' + trend.baselineRevision + ' -> ' + trend.currentRevision + ', diagnostic)',
+            '  Deltas: ' + JSON.stringify(trend.deltas),
+            ...trend.topModuleExportGrowth
+              .slice(0, 5)
+              .map(
+                (item) =>
+                  '  Export delta: ' +
+                  item.module +
+                  ' (' +
+                  item.baseline +
+                  ' -> ' +
+                  item.current +
+                  ', ' +
+                  (item.delta > 0 ? '+' : '') +
+                  item.delta +
+                  ')',
+              ),
+          ]
+        : []),
       '',
       'Limitations',
       ...report.interpretation.unknowns.map((item) => '  - ' + item),
