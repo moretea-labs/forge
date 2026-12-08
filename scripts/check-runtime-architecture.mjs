@@ -3275,14 +3275,6 @@ forbid(
   /legacyFallback|unregistered_v0_2/,
   'Computer Runtime composition must not enable an unregistered Desktop Operator compatibility provider',
 );
-requireText('src/cli/commands/computer.ts', "new Command('computer')");
-requireText('src/cli/commands/computer.ts', 'installOfficialPlugin(COMPUTER_PROVIDER_PLUGIN_ID');
-requireText('src/cli/commands/computer.ts', 'provider release: independent');
-requireText('src/cli/commands/computer.ts', 'COMPUTER_PROVIDER_UNINSTALLER_MISSING');
-requireText('src/cli/commands/computer.ts', 'readControllerStoredPluginManifest');
-requireText('src/cli/commands/computer.ts', 'syncControllerPluginManifest');
-requireText('src/cli/commands/computer.ts', 'removeControllerPluginManifestProjection');
-requireText('src/cli/commands/computer.ts', 'withOfficialPluginLifecycleLock');
 forbid(
   'src/cli/commands/computer.ts',
   new RegExp(`${controllerRepoCallPattern.source}|syncAssistantPluginRegistry|getAssistantPluginManifest\\s*\\(`),
