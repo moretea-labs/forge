@@ -4,7 +4,9 @@ import { allowedFacadeOperations } from '../../src/runtime/control-plane/facade'
 import { uniqueExportedFunctionDeclarationViolationsFromSources } from '../../scripts/lib/durable-mutation-ownership.mjs';
 import { dependencyBoundaryViolationsFromSources } from '../../scripts/lib/dependency-boundary-guard.mjs';
 import {
+  analyzeRustSources,
   analyzeSourceGraph,
+  analyzeSwiftSources,
   buildArchitectureHealthReport,
   compareArchitectureHealthReports,
   inventoryRuntimeArchitectureChecker,
@@ -602,5 +604,122 @@ describe('P1 architecture evolution signals (#745)', () => {
     expect(trend.topModuleCouplingShifts).toEqual([
       { module: 'src/runtime/control-plane', baseline: 170, current: 177, delta: 7 },
     ]);
+  });
+});
+
+describe('P2 multi-language architecture coverage (#745)', () => {
+  test('inventories Swift package manifests, declarations, and imports while ignoring comments', () => {
+    const summary = analyzeSwiftSources(
+      [
+        {
+          path: 'apps/desktop-native/Sources/ForgeNative/Sample.swift',
+          source: [
+            '// import FakeFramework',
+            '/* struct Ignored {} */',
+            'import SwiftUI',
+            'import Foundation',
+            'struct SampleView: View {}',
+            'final class Store {}',
+            'actor Coordinator {}',
+            'extension SampleView {}',
+          ].join('\n'),
+        },
+        {
+          path: 'apps/desktop-native/Tests/ForgeNativeTests/SampleTests.swift',
+          source: 'import XCTest\nfinal class SampleTests: XCTestCase {}',
+        },
+      ],
+      [
+        {
+          path: 'apps/desktop-native/Package.swift',
+          source: [
+            'let package = Package(',
+            '  name: "ForgeNative",',
+            '  targets: [',
+            '    .executableTarget(name: "ForgeNative"),',
+            '    .testTarget(name: "ForgeNativeTests", dependencies: ["ForgeNative"])',
+            '  ]',
+            ')',
+          ].join('\n'),
+        },
+      ],
+    );
+
+    expect(summary.manifests).toEqual([
+      {
+        path: 'apps/desktop-native/Package.swift',
+        name: 'ForgeNative',
+        targets: [
+          { kind: 'executableTarget', name: 'ForgeNative' },
+          { kind: 'testTarget', name: 'ForgeNativeTests' },
+        ],
+      },
+    ]);
+    expect(summary.productionFileCount).toBe(1);
+    expect(summary.testFileCount).toBe(1);
+    expect(summary.imports).toEqual({ Foundation: 1, SwiftUI: 1 });
+    expect(summary.declarations).toEqual({
+      structs: 1,
+      classes: 1,
+      enums: 0,
+      actors: 1,
+      protocols: 0,
+      extensions: 1,
+    });
+  });
+
+  test('inventories Rust Cargo manifests, internal modules, public items, and tauri commands', () => {
+    const summary = analyzeRustSources(
+      [
+        {
+          path: 'apps/desktop-native/bridge/src/main.rs',
+          source: [
+            '// mod commented_out;',
+            'mod native_bridge;',
+            '#[tauri::command]',
+            'pub async fn ping() -> String { "ok".into() }',
+            'pub struct BridgeState {}',
+          ].join('\n'),
+        },
+      ],
+      [
+        {
+          path: 'apps/desktop-native/bridge/Cargo.toml',
+          source: [
+            '[package]',
+            'name = "forge-desktop"',
+            'version = "0.1.0"',
+            'edition = "2021"',
+            '[dependencies]',
+            'tauri = { version = "2" }',
+            'serde = { version = "1", features = ["derive"] }',
+          ].join('\n'),
+        },
+      ],
+    );
+
+    expect(summary.manifests).toEqual([
+      {
+        path: 'apps/desktop-native/bridge/Cargo.toml',
+        name: 'forge-desktop',
+        version: '0.1.0',
+        edition: '2021',
+        dependencyCount: 2,
+        dependencies: ['serde', 'tauri'],
+      },
+    ]);
+    expect(summary.fileCount).toBe(1);
+    expect(summary.internalModules).toEqual(['native_bridge']);
+    expect(summary.publicItems).toBe(2);
+    expect(summary.tauriCommands).toBe(1);
+  });
+
+  test('includes Swift and Rust multi-language coverage in the repository baseline report', () => {
+    const report = buildArchitectureHealthReport({ root: process.cwd() });
+    expect(report.multiLanguageCoverage.swift.manifests.some((m) => m.name === 'ForgeNative')).toBe(true);
+    expect(report.multiLanguageCoverage.swift.productionFileCount).toBeGreaterThan(0);
+    expect(report.multiLanguageCoverage.rust.manifests.some((m) => m.name === 'forge-desktop')).toBe(true);
+    expect(report.multiLanguageCoverage.rust.fileCount).toBeGreaterThan(0);
+    expect(report.multiLanguageCoverage.limitations.length).toBeGreaterThan(0);
   });
 });

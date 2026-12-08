@@ -22,9 +22,17 @@ import {
   readOptional,
 } from './architecture-health-inventory.ts';
 
+import { collectMultiLanguageArchitectureCoverage } from './architecture-health-multilang.ts';
 import { summarizeSourceComplexityAndApi } from './architecture-health-signals.ts';
 
 export * from './architecture-health-graph.ts';
+export {
+  analyzeRustSources,
+  analyzeSwiftSources,
+  collectMultiLanguageArchitectureCoverage,
+  parseCargoManifest,
+  parseSwiftPackageManifest,
+} from './architecture-health-multilang.ts';
 export {
   compareArchitectureHealthReports,
   summarizeSourceComplexityAndApi,
@@ -47,6 +55,7 @@ export function buildArchitectureHealthReport(options: {
   const propagationCost = summarizePropagationCost(analysis.graph);
   const changeCoupling = collectChangeCoupling(root, new Set(sources.map((item) => item.path)));
   const { complexityDistribution, publicApiSurface } = summarizeSourceComplexityAndApi(sources);
+  const multiLanguageCoverage = collectMultiLanguageArchitectureCoverage(root);
   const sourceCountsByRoot: Record<string, number> = {};
 
   for (const source of sources) {
@@ -117,6 +126,7 @@ export function buildArchitectureHealthReport(options: {
     changeCoupling,
     complexityDistribution,
     publicApiSurface,
+    multiLanguageCoverage,
     checkerInventory: {
       runtimeArchitecture: runtimeArchitectureSource
         ? inventoryRuntimeArchitectureChecker(runtimeArchitectureSource)
@@ -153,6 +163,7 @@ export function buildArchitectureHealthReport(options: {
         'AST-based function cyclomatic complexity and line-length distributions',
         'Exported symbol counts and re-exports per module (public API surface)',
         'Git cross-module change surface and commit sample window dates',
+        'Swift Package and Rust Cargo manifest, target/dependency, and lexical source inventories',
       ],
       heuristicSignals: [
         'Directory-derived module grouping is only a navigation heuristic',

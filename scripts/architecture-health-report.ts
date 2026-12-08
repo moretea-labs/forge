@@ -250,6 +250,31 @@ if (process.argv.includes('--json')) {
             ', files=' +
             item.fileCount,
         ),
+      '',
+      'Multi-language coverage (Swift & Rust, diagnostic)',
+      '  Swift: manifests=' +
+        report.multiLanguageCoverage.swift.manifests.length +
+        ', productionFiles=' +
+        report.multiLanguageCoverage.swift.productionFileCount +
+        ', testFiles=' +
+        report.multiLanguageCoverage.swift.testFileCount +
+        ', lines=' +
+        report.multiLanguageCoverage.swift.totalLines,
+      '  Swift declarations: ' + JSON.stringify(report.multiLanguageCoverage.swift.declarations),
+      '  Rust: manifests=' +
+        report.multiLanguageCoverage.rust.manifests.length +
+        ', files=' +
+        report.multiLanguageCoverage.rust.fileCount +
+        ', lines=' +
+        report.multiLanguageCoverage.rust.totalLines +
+        ', publicItems=' +
+        report.multiLanguageCoverage.rust.publicItems +
+        ', tauriCommands=' +
+        report.multiLanguageCoverage.rust.tauriCommands,
+      ...report.multiLanguageCoverage.rust.manifests.map(
+        (crate) =>
+          '  Rust crate: ' + (crate.name ?? 'unnamed') + ' (' + crate.path + ', deps=' + crate.dependencyCount + ')',
+      ),
       ...(trend
         ? [
             '',
