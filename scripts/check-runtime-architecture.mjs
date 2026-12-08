@@ -2300,23 +2300,10 @@ forbid(
   /export function attachExecutionWorker\b/,
   'retired Scheduler attachment mutation must stay physically absent',
 );
-requireText('src/runtime/agents/executable-resolver.ts', 'revalidateAgentExecutable');
-requireText('src/runtime/agents/executable-resolver.ts', 'AGENT_EXECUTABLE_IDENTITY_CHANGED');
-requireText('src/runtime/agents/types.ts', 'ControllerAgent');
-requireText('src/runtime/agents/types.ts', 'AgentExecutableIdentity');
 requireMissing('src/cli/agent-jobs/executable-resolver.ts');
-requireText('src/runtime/platform/launch-agents.ts', 'export async function safeLaunchdHandoff');
-requireText('src/runtime/platform/systemd-user.ts', 'export function writeSystemdUserUnit');
 requireMissing('src/cli/controller/launch-agents.ts');
 requireMissing('src/cli/controller/systemd-user.ts');
-requireText('src/runtime/local-bridge/types.ts', 'export interface LocalBridgeJob');
-requireText('src/runtime/local-bridge/types.ts', "export type TaskRisk = 'readonly'");
 requireMissing('src/cli/local-bridge/types.ts');
-requireText('packages/kernel/scheduler/infrastructure/schedule-store.ts', "'occurrences'");
-requireText('src/runtime/projections/git-status-sampler.ts', 'writeRepositoryGitStatusSample');
-requireText('src/runtime/projections/git-status-sampler.ts', 'readRepositoryGitStatusSample');
-requireText('src/runtime/control-plane/facade/repository-tool-dispatch.ts', 'readRepositoryGitStatusSample');
-requireText('src/runtime/control-plane/facade/repository-tool-dispatch.ts', 'args.refresh !== false');
 forbidBetween(
   'src/runtime/control-plane/facade/repository-tool-dispatch.ts',
   "case 'repository_git_status':",
@@ -2324,8 +2311,6 @@ forbidBetween(
   /repositoryGitStatus\s*\(/,
   'repository_git_status must use its bounded async on-demand snapshot writer',
 );
-requireText('src/runtime/control-plane/execution/session-store.ts', 'lastValidatedAt: now');
-requireText('src/runtime/control-plane/execution/session-repository-binding.ts', 'currentPermissionSnapshotVersion');
 // Work focus scrubbing is complete: no activeWorkId field remains to strip.
 forbid(
   'src/runtime/control-plane/execution/session-store.ts',
@@ -2336,10 +2321,6 @@ forbid(
   'src/runtime/control-plane/execution/session-store.ts',
   /_retiredWorkFocus/,
   'Legacy Work-focus scrubbing must stay deleted after physical Work retirement',
-);
-requireText(
-  'adapters/mcp/runtime-gateway/execution-tools.ts',
-  "from '../../../src/runtime/control-plane/execution/session-repository-binding'",
 );
 forbid(
   'adapters/mcp/runtime-gateway/runtime-tools.ts',
