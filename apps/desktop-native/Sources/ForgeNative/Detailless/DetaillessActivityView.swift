@@ -2,6 +2,7 @@ import SwiftUI
 
 enum DetaillessActivityMode: String, CaseIterable, Identifiable {
   case live = "实时活动"
+  case workflows = "Workflows"
   case schedules = "定时任务"
   var id: String { rawValue }
 }
@@ -32,10 +33,25 @@ struct DetaillessActivityView: View {
   @ObservedObject var model: NativeWorkspace
   let onOpenProjectRequirement: (String) -> Void
   let onContinueInBot: (DetaillessActivityItem) -> Void
+  var onDraftInBot: ((String) -> Void)? = nil
+  @Binding var mode: DetaillessActivityMode
 
-  @State private var mode: DetaillessActivityMode = .live
   @State private var filter: DetaillessActivityFilter = .all
   @Environment(\.forgeTheme) private var theme
+
+  init(
+    model: NativeWorkspace,
+    mode: Binding<DetaillessActivityMode>? = nil,
+    onOpenProjectRequirement: @escaping (String) -> Void,
+    onContinueInBot: @escaping (DetaillessActivityItem) -> Void,
+    onDraftInBot: ((String) -> Void)? = nil
+  ) {
+    self.model = model
+    self._mode = mode ?? .constant(.live)
+    self.onOpenProjectRequirement = onOpenProjectRequirement
+    self.onContinueInBot = onContinueInBot
+    self.onDraftInBot = onDraftInBot
+  }
 
   private var allItems: [DetaillessActivityItem] {
     DetaillessActivityProjectionEngine.build(
@@ -70,22 +86,31 @@ struct DetaillessActivityView: View {
         )
 
         Button {
-          Task { await model.loadPage() }
+          Task { await reloadActiveMode() }
         } label: {
           Image(systemName: "arrow.clockwise")
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
             .frame(width: 28, height: 28)
-            .forgeHoverFill(cornerRadius: 7)
+            .forgeChromeSurface(cornerRadius: 7)
         }
         .buttonStyle(.plain)
         .help("刷新活动状态")
         .accessibilityLabel("刷新活动状态")
       }
     } content: {
-      if mode == .schedules {
+      switch mode {
+      case .schedules:
         SchedulePane(model: model)
-      } else {
+      case .workflows:
+        ForgeWorkflowsHubView(
+          model: model,
+          onOpenSchedules: { mode = .schedules },
+          onLaunchWorkflowInBot: { prompt in
+            onDraftInBot?(prompt)
+          }
+        )
+      case .live:
         ScrollView {
           VStack(alignment: .leading, spacing: theme.metrics.sectionGap) {
             summaryStrip
@@ -111,31 +136,71 @@ struct DetaillessActivityView: View {
         }
       }
     }
+    .task(id: "\(model.selectedProjectId ?? "")|\(model.repoId ?? "")|\(mode.rawValue)") {
+      await reloadActiveMode()
+    }
     .accessibilityIdentifier("forge.detailless.activity.pane")
+  }
+
+  private func reloadActiveMode() async {
+    switch mode {
+    case .schedules:
+      if model.page != .schedule {
+        model.page = .schedule
+      }
+      await model.loadSchedulePage()
+    case .workflows:
+      await model.loadWorkflowGovernance()
+    case .live:
+      if model.page != .requirement {
+        model.page = .requirement
+      }
+      await model.loadPage()
+      await model.refreshPlanningAutopilotStatuses()
+    }
   }
 
   private var summaryStrip: some View {
     HStack(spacing: 10) {
-      metricPill(label: "运行中", count: runningCount, status: .running)
-      metricPill(label: "待决策 / 异常", count: decisionCount, status: .waitingDecision)
-      metricPill(label: "活跃需求（未运行）", count: idleRequirementCount, status: .idleRequirement)
-      metricPill(label: "已交付", count: deliveredCount, status: .delivered)
+      metricPill(label: "运行中", count: runningCount, status: .running, targetFilter: .running)
+      metricPill(label: "待决策 / 异常", count: decisionCount, status: .waitingDecision, targetFilter: .decision)
+      metricPill(label: "活跃需求（未运行）", count: idleRequirementCount, status: .idleRequirement, targetFilter: .idle)
+      metricPill(label: "已交付", count: deliveredCount, status: .delivered, targetFilter: .delivered)
     }
   }
 
-  private func metricPill(label: String, count: Int, status: ForgeTaskStatus) -> some View {
-    ForgeSurfaceCard(padding: 12) {
-      HStack(spacing: 6) {
-        ForgeStatusDot(status: status, size: 7)
-        Text(label)
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
+  private func metricPill(
+    label: String,
+    count: Int,
+    status: ForgeTaskStatus,
+    targetFilter: DetaillessActivityFilter
+  ) -> some View {
+    let isSelected = filter == targetFilter
+    return Button {
+      filter = isSelected ? .all : targetFilter
+    } label: {
+      ForgeSurfaceCard(padding: 12) {
+        HStack(spacing: 6) {
+          ForgeStatusDot(status: status, size: 7)
+          Text(label)
+            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+            .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+            .lineLimit(1)
+        }
+        Text("\(count)")
+          .font(.system(size: 18, weight: .semibold).monospacedDigit())
+          .foregroundStyle(theme.ink.primary.color)
       }
-      Text("\(count)")
-        .font(.system(size: 18, weight: .semibold).monospacedDigit())
-        .foregroundStyle(theme.ink.primary.color)
+      .overlay {
+        if isSelected {
+          RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+            .strokeBorder(theme.semantic.accent.color.opacity(0.65), lineWidth: 1.25)
+        }
+      }
+      .contentShape(RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous))
     }
+    .buttonStyle(.plain)
+    .help(isSelected ? "点击显示全部活动" : "点击筛选「\(label)」")
   }
 
   private var emptyStateCard: some View {

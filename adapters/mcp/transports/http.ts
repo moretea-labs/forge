@@ -38,6 +38,7 @@ import { readRuntimeGeneration } from '../../../src/runtime/control-plane/runtim
 import { recordMcpHttpTransportSpan, recordMcpTransportEvent } from '../../../src/runtime/diagnostics/mcp-timing';
 import { readRuntimeStatusSnapshot, runtimeStatusPath } from '../../../src/runtime/root/status';
 import { mcpSessionLookupError } from '../../../src/runtime/shared/mcp-session-errors';
+import { registerForgeDispatchHttpRoutes } from './dispatch-http';
 export { mcpSessionLookupError };
 export type { McpSessionLookupErrorResponse } from '../../../src/runtime/shared/mcp-session-errors';
 import {
@@ -1120,6 +1121,11 @@ export async function startMcpHttp(opts: McpHttpOptions): Promise<void> {
     maxActivePosts: MAX_ACTIVE_POSTS,
     activePostStallMs: MCP_ACTIVE_POST_STALL_MS,
     streamLeaseMs: MCP_STREAM_LEASE_MS,
+  });
+
+  registerForgeDispatchHttpRoutes(app, {
+    controllerHome: runtimeControllerHome ?? controllerHome,
+    serverVersion: `forge-${String(forgeVersion)}`,
   });
 
   if (authMode === 'oauth' && oauthProvider) {

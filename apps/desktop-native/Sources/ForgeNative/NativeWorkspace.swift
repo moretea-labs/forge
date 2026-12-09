@@ -186,6 +186,17 @@ final class NativeWorkspace: ObservableObject {
   @Published var pluginAuthorizationRequestedPluginId: String?
   @Published var pluginAuthorizationLoading = false
   @Published var pluginAuthorizationError: String?
+  @Published var workflowCatalog: [WorkflowCatalogItem] = []
+  @Published var eventRules: [EventAutomationRuleItem] = []
+  @Published var workflowPolicies: [WorkflowExecutionPolicyItem] = []
+  @Published var workflowGovernanceLoading = false
+  @Published var workflowGovernanceError: String?
+  @Published var brokeredCredentials: [BrokeredCredentialConnectionItem] = []
+  @Published var brokeredCredentialsLoading = false
+  @Published var brokeredCredentialsError: String?
+  @Published var securityScanReport: LocalSecurityScanReport?
+  @Published var securityScanLoading = false
+  @Published var securityScanError: String?
   @Published var knowledgeQuery = ""
   @Published var knowledgeResult: KnowledgeAuditDetail?
   @Published var knowledgeLoading = false

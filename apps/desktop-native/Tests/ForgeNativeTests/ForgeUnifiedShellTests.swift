@@ -6,7 +6,14 @@ final class ForgeUnifiedShellTests: XCTestCase {
   func testUnifiedHubTabsFocusSettingsOnSystemAndKeepLibraryFirstClass() {
     XCTAssertEqual(
       ForgeSettingsHubTab.allCases,
-      [.appearanceAndPreferences, .routingAndRuntime]
+      [
+        .appearanceAndPreferences,
+        .routingAndModels,
+        .computerAndPermissions,
+        .credentials,
+        .authorizations,
+        .runtimeAndConnections,
+      ]
     )
     XCTAssertEqual(
       ForgeKnowledgeMode.allCases,
@@ -18,7 +25,7 @@ final class ForgeUnifiedShellTests: XCTestCase {
     )
     XCTAssertEqual(
       DetaillessActivityMode.allCases,
-      [.live, .schedules]
+      [.live, .workflows, .schedules]
     )
   }
 
@@ -41,5 +48,29 @@ final class ForgeUnifiedShellTests: XCTestCase {
     XCTAssertTrue(shellSource.contains("ForgeUnifiedSettingsHubView"))
     XCTAssertTrue(shellSource.contains("DetaillessActivityView"))
     XCTAssertTrue(shellSource.contains("DetaillessInboxView"))
+    XCTAssertTrue(shellSource.contains("ForgeCommandPaletteOverlay"))
+    XCTAssertTrue(shellSource.contains(".forgeOpenSettingsTab"))
+    XCTAssertTrue(shellSource.contains(".forgeOpenActivityMode"))
+  }
+
+  func testCommandPaletteEngineCoversNavigationSettingsAndKeywordSearch() {
+    let allItems = ForgeCommandPaletteEngine.buildItems(threads: [], projects: [], query: "")
+    XCTAssertTrue(allItems.contains(where: { $0.action == .newThread }))
+    XCTAssertTrue(allItems.contains(where: { $0.action == .openActivityMode(.workflows) }))
+    XCTAssertTrue(allItems.contains(where: { $0.action == .openSettingsTab(.credentials) }))
+    XCTAssertTrue(allItems.contains(where: { $0.action == .openSettingsTab(.authorizations) }))
+
+    let workflowMatches = ForgeCommandPaletteEngine.buildItems(threads: [], projects: [], query: "小红书")
+    XCTAssertTrue(workflowMatches.contains(where: { $0.action == .openActivityMode(.workflows) }))
+
+    let vaultMatches = ForgeCommandPaletteEngine.buildItems(threads: [], projects: [], query: "凭据")
+    XCTAssertTrue(vaultMatches.contains(where: { $0.action == .openSettingsTab(.credentials) }))
+
+    let permissionMatches = ForgeCommandPaletteEngine.buildItems(threads: [], projects: [], query: "权限")
+    XCTAssertTrue(permissionMatches.contains(where: { $0.action == .openSettingsTab(.computerAndPermissions) }))
+
+    let securityMatches = ForgeCommandPaletteEngine.buildItems(threads: [], projects: [], query: "安全")
+    XCTAssertTrue(securityMatches.contains(where: { $0.action == .runSecurityScan }))
+    XCTAssertTrue(securityMatches.contains(where: { $0.action == .openSettingsTab(.authorizations) }))
   }
 }

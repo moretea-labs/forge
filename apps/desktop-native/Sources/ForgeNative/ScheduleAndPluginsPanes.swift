@@ -196,19 +196,27 @@ struct PluginsPane: View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
                 PluginSettingsSection(model:model)
-                Divider()
+                Rectangle()
+                    .fill(theme.strokes.hairline.color)
+                    .frame(height:0.5)
                 HStack {
                     VStack(alignment:.leading,spacing:3) {
-                        Text("服务与能力分组").font(.system(size:13,weight:.semibold))
+                        Text("服务与能力分组")
+                            .font(.system(size:13,weight:.semibold))
+                            .foregroundStyle(theme.ink.primary.color)
                         Text("默认由模型按任务自动发现与路由，无需手动勾选插件；异常项可直接重新诊断。")
-                            .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
+                            .font(.system(size:10.5))
+                            .foregroundStyle(theme.ink.tertiary.color)
                     }
                     Spacer()
                     Button {
                         Task { await model.loadPluginsPage() }
                     } label: {
                         Image(systemName:"arrow.clockwise")
-                            .frame(width:ForgeClientDesign.Icon.hit,height:ForgeClientDesign.Icon.hit)
+                            .font(.system(size:11,weight:.medium))
+                            .foregroundStyle(theme.ink.secondary.color)
+                            .frame(width:28,height:28)
+                            .forgeChromeSurface(cornerRadius:7)
                     }
                     .buttonStyle(.plain)
                     .disabled(model.pluginsLoading)
@@ -220,7 +228,10 @@ struct PluginsPane: View {
                         else { searchFocused = true }
                     } label: {
                         Image(systemName:searchOpen ? "xmark" : "magnifyingglass")
-                            .frame(width:ForgeClientDesign.Icon.hit,height:ForgeClientDesign.Icon.hit)
+                            .font(.system(size:11,weight:.medium))
+                            .foregroundStyle(searchOpen ? theme.semantic.accent.color : theme.ink.secondary.color)
+                            .frame(width:28,height:28)
+                            .forgeChromeSurface(selected: searchOpen, cornerRadius:7)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(searchOpen ? "关闭插件搜索" : "搜索插件")
@@ -230,22 +241,34 @@ struct PluginsPane: View {
                 if searchOpen {
                     HStack(spacing:7) {
                         Image(systemName:"magnifyingglass")
-                            .foregroundStyle(ForgePalette.secondary)
+                            .font(.system(size:10.5))
+                            .foregroundStyle(theme.ink.tertiary.color)
                         TextField("搜索名称、服务或能力",text:$query)
                             .textFieldStyle(.plain)
                             .focused($searchFocused)
                             .font(.system(size:12))
+                            .foregroundStyle(theme.ink.primary.color)
                             .accessibilityIdentifier("plugins.search.field")
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName:"xmark.circle.fill")
+                                    .font(.system(size:10))
+                                    .foregroundStyle(theme.ink.tertiary.color)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("清除插件搜索")
                         }
                     }
-                    .padding(.vertical,8)
-                    
+                    .padding(.horizontal,11)
+                    .frame(height:32)
+                    .background(
+                        theme.surfaces.input.color,
+                        in:RoundedRectangle(cornerRadius:theme.radii.control,style:.continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius:theme.radii.control,style:.continuous)
+                            .strokeBorder(theme.strokes.hairline.color,lineWidth:0.8)
+                    }
                 }
                 if let error = model.error, model.repoId != nil {
                     HStack(alignment:.firstTextBaseline,spacing:9) {
@@ -412,9 +435,21 @@ struct PluginsPane: View {
     }
 
     private func emptyState(_ title:String,_ detail:String) -> some View {
-        VStack(alignment:.leading,spacing:5) {
-            Text(title).font(.system(size:13,weight:.medium))
-            Text(detail).font(.system(size:11.5)).foregroundStyle(ForgePalette.secondary)
-        }.padding(.vertical,16)
+        ForgeSurfaceCard(padding: 20) {
+            VStack(spacing:8) {
+                Image(systemName:"puzzlepiece.extension")
+                    .font(.system(size:20,weight:.light))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                Text(title)
+                    .font(.system(size:13,weight:.semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                Text(detail)
+                    .font(.system(size:11.5))
+                    .foregroundStyle(theme.ink.secondary.color)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth:.infinity)
+            .padding(.vertical,8)
+        }
     }
 }

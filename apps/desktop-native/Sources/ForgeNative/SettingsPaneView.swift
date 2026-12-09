@@ -3,22 +3,36 @@ import AppKit
 
 struct PluginSettingsSection: View {
     @ObservedObject var model: NativeWorkspace
+    @Environment(\.forgeTheme) private var theme
     @State private var pendingInstallation: PluginManagementItem?
     @State private var expandedAuthorizationPluginId: String?
     @State private var pendingAuthorizationRevocation: PluginAuthorizationItem?
 
     var body: some View {
-        VStack(alignment:.leading,spacing:12) {
+        VStack(alignment:.leading,spacing:10) {
             HStack {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("官方插件").font(.system(size:13,weight:.semibold))
+                VStack(alignment:.leading,spacing:3) {
+                    Text("官方插件")
+                        .font(.system(size:13,weight:.semibold))
+                        .foregroundStyle(theme.ink.primary.color)
                     Text("安装或更新不会自动授予操作权限。")
-                        .font(.system(size:10.5)).foregroundStyle(.tertiary)
+                        .font(.system(size:10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
                 }
                 Spacer()
                 Button { Task { await model.loadPluginManagement() } } label: {
-                    if model.pluginManagementLoading { ProgressView().controlSize(.small) }
-                    else { Image(systemName:"arrow.clockwise") }
+                    if model.pluginManagementLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width:28,height:28)
+                            .forgeChromeSurface(cornerRadius:7)
+                    } else {
+                        Image(systemName:"arrow.clockwise")
+                            .font(.system(size:11,weight:.medium))
+                            .foregroundStyle(theme.ink.secondary.color)
+                            .frame(width:28,height:28)
+                            .forgeChromeSurface(cornerRadius:7)
+                    }
                 }
                 .buttonStyle(.plain)
                 .disabled(model.pluginManagementLoading)
@@ -42,80 +56,109 @@ struct PluginSettingsSection: View {
                         .disabled(model.pluginManagementLoading)
                         .accessibilityIdentifier("settings.plugins.retry")
                 }
-                .foregroundStyle(.orange)
+                .foregroundStyle(theme.semantic.decision.color)
                 .accessibilityIdentifier("settings.plugins.error")
             }
             if model.pluginManagement.isEmpty {
                 if model.pluginManagementLoading {
-                    ProgressView("正在读取可安装插件…").controlSize(.small)
+                    ForgeSurfaceCard(padding: 16) {
+                        HStack(spacing:8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取可安装插件…")
+                                .font(.system(size:11.5))
+                                .foregroundStyle(theme.ink.secondary.color)
+                        }
+                    }
                 } else if model.pluginManagementError == nil {
-                    Text("暂无可安装的官方插件。")
-                        .font(.system(size:11)).foregroundStyle(ForgePalette.secondary)
+                    ForgeSurfaceCard(padding: 16) {
+                        Text("暂无可安装的官方插件。")
+                            .font(.system(size:11.5))
+                            .foregroundStyle(theme.ink.secondary.color)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }
                 }
             } else {
-                VStack(alignment:.leading,spacing:0) {
-                    ForEach(Array(model.pluginManagement.enumerated()),id:\.element.id) { index,item in
-                        VStack(alignment:.leading,spacing:8) {
-                            HStack(alignment:.top,spacing:11) {
-                                Circle()
-                                    .fill(item.installedVersion == nil ? Color.secondary : (item.enabled == false ? Color.orange : Color.green))
-                                    .frame(width:7,height:7).padding(.top,6)
-                                VStack(alignment:.leading,spacing:4) {
-                                    HStack(spacing:7) {
-                                        Text(item.name).font(.system(size:11.5,weight:.semibold))
-                                        Text(item.version).font(.system(size:9.5,design:.monospaced)).foregroundStyle(.tertiary)
-                                    }
-                                    Text(item.description).font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary).lineLimit(2)
-                                    HStack(spacing:10) {
-                                        Text(item.installedVersion.map { "已安装 \($0)" } ?? "未安装")
-                                        if item.enabled == false && item.installedVersion != nil { Text("已禁用") }
-                                        Button {
-                                            if expandedAuthorizationPluginId == item.pluginId {
-                                                expandedAuthorizationPluginId = nil
-                                            } else {
-                                                expandedAuthorizationPluginId = item.pluginId
-                                                Task { await model.loadPluginAuthorizations(for:item.pluginId) }
-                                            }
-                                        } label: {
-                                            HStack(spacing:3) {
-                                                Text("授权 \(item.authorizationCount)")
-                                                Image(systemName:expandedAuthorizationPluginId == item.pluginId ? "chevron.up" : "chevron.down")
-                                                    .font(.system(size:8,weight:.medium))
-                                            }
+                ForgeSurfaceCard(padding: 0) {
+                    VStack(alignment:.leading,spacing:0) {
+                        ForEach(Array(model.pluginManagement.enumerated()),id:\.element.id) { index,item in
+                            VStack(alignment:.leading,spacing:8) {
+                                HStack(alignment:.top,spacing:11) {
+                                    Circle()
+                                        .fill(item.installedVersion == nil ? theme.ink.tertiary.color : (item.enabled == false ? theme.semantic.decision.color : theme.semantic.delivered.color))
+                                        .frame(width:7,height:7).padding(.top,6)
+                                    VStack(alignment:.leading,spacing:4) {
+                                        HStack(spacing:7) {
+                                            Text(item.name)
+                                                .font(.system(size:12,weight:.semibold))
+                                                .foregroundStyle(theme.ink.primary.color)
+                                            Text(item.version)
+                                                .font(.system(size:9.5,design:.monospaced))
+                                                .foregroundStyle(theme.ink.tertiary.color)
+                                                .padding(.horizontal,6)
+                                                .padding(.vertical,1.5)
+                                                .background(theme.surfaces.controlSecondary.color,in:Capsule())
                                         }
-                                        .buttonStyle(.plain)
-                                        .foregroundStyle(ForgePalette.accent)
-                                        .disabled(model.pluginAuthorizationLoading)
-                                        .accessibilityIdentifier("settings.plugins.\(item.pluginId).authorizations")
+                                        Text(item.description)
+                                            .font(.system(size:11))
+                                            .foregroundStyle(theme.ink.secondary.color)
+                                            .lineLimit(2)
+                                        HStack(spacing:10) {
+                                            Text(item.installedVersion.map { "已安装 \($0)" } ?? "未安装")
+                                            if item.enabled == false && item.installedVersion != nil { Text("已禁用") }
+                                            Button {
+                                                if expandedAuthorizationPluginId == item.pluginId {
+                                                    expandedAuthorizationPluginId = nil
+                                                } else {
+                                                    expandedAuthorizationPluginId = item.pluginId
+                                                    Task { await model.loadPluginAuthorizations(for:item.pluginId) }
+                                                }
+                                            } label: {
+                                                HStack(spacing:3) {
+                                                    Text("授权 \(item.authorizationCount)")
+                                                    Image(systemName:expandedAuthorizationPluginId == item.pluginId ? "chevron.up" : "chevron.down")
+                                                        .font(.system(size:8,weight:.medium))
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+                                            .foregroundStyle(theme.semantic.accent.color)
+                                            .disabled(model.pluginAuthorizationLoading)
+                                            .accessibilityIdentifier("settings.plugins.\(item.pluginId).authorizations")
+                                        }
+                                        .font(.system(size:10)).foregroundStyle(theme.ink.tertiary.color)
+                                        if !item.compatible {
+                                            Text(item.compatibilityReason ?? "当前平台不兼容")
+                                                .font(.system(size:10.5)).foregroundStyle(theme.semantic.decision.color)
+                                                .fixedSize(horizontal:false,vertical:true)
+                                        }
                                     }
-                                    .font(.system(size:9.5)).foregroundStyle(.tertiary)
-                                    if !item.compatible {
-                                        Text(item.compatibilityReason ?? "当前平台不兼容")
-                                            .font(.system(size:10.5)).foregroundStyle(.orange)
-                                            .fixedSize(horizontal:false,vertical:true)
+                                    Spacer(minLength:8)
+                                    Button(item.installedVersion == item.version ? "已安装" : (item.installedVersion == nil ? "安装" : "更新")) {
+                                        pendingInstallation = item
                                     }
+                                    .buttonStyle(.forgeSecondary)
+                                    .controlSize(.small)
+                                    .disabled(model.pluginManagementLoading || !item.compatible || item.installedVersion == item.version)
+                                    .accessibilityIdentifier("settings.plugins.\(item.pluginId).install")
                                 }
-                                Spacer(minLength:8)
-                                Button(item.installedVersion == item.version ? "已安装" : (item.installedVersion == nil ? "安装" : "更新")) {
-                                    pendingInstallation = item
+                                if expandedAuthorizationPluginId == item.pluginId {
+                                    pluginAuthorizationDetails(for:item)
+                                        .padding(.leading,18)
                                 }
-                                .buttonStyle(.forgeText)
-                                .controlSize(.small)
-                                .disabled(model.pluginManagementLoading || !item.compatible || item.installedVersion == item.version)
-                                .accessibilityIdentifier("settings.plugins.\(item.pluginId).install")
                             }
-                            if expandedAuthorizationPluginId == item.pluginId {
-                                pluginAuthorizationDetails(for:item)
-                                    .padding(.leading,18)
+                            .padding(.horizontal,16)
+                            .padding(.vertical,12)
+                            if index < model.pluginManagement.count - 1 {
+                                Rectangle()
+                                    .fill(theme.strokes.hairline.color)
+                                    .frame(height:0.5)
+                                    .padding(.leading,34)
                             }
                         }
-                        .padding(.vertical,9)
-                        
                     }
                 }
             }
         }
-        .padding(.vertical,8)
+        .padding(.vertical,4)
         .confirmationDialog(
             pendingAuthorizationRevocation == nil ? "确认安装官方插件" : "撤销此项授权？",
             isPresented:Binding(

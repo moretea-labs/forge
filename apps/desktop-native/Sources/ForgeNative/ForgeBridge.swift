@@ -136,6 +136,11 @@ enum ForgeBridge {
     "read_agent_git_diff", "commit_agent_git_files", "restore_agent_git_files",
     "read_local_api_settings", "save_local_api_settings", "managed_api_credential_control",
     "runtime_cleanup_preview", "runtime_cleanup_apply", "runtime_process_wait",
+    "read_workflow_catalog", "set_workflow_lifecycle", "read_event_rules",
+    "read_workflow_policies", "save_workflow_policy",
+    "read_brokered_credentials", "enroll_brokered_credential",
+    "refresh_brokered_credential", "revoke_brokered_credential",
+    "run_local_security_scan",
   ]
 
   static func startApiTurn(_ arguments: [String: Any]) throws -> ForgeApiTurn {

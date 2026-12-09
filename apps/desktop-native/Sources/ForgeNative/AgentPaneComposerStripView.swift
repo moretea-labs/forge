@@ -96,16 +96,41 @@ extension AgentPane {
     }
 
     var quickModelControl: some View {
-        Button {
-            model.show(.settings)
+        Menu {
+            if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
+                ForEach(profiles) { profile in
+                    let isSelected = model.selectedProvider == profile.providerId
+                    let subtitle = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let title = subtitle.isEmpty ? profile.label : "\(profile.label) · \(subtitle)"
+                    Button {
+                        model.selectThreadProvider(profile.providerId)
+                    } label: {
+                        if isSelected {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                    .disabled(!profile.endpointReady && !isSelected)
+                }
+                Divider()
+            }
+            Button {
+                NotificationCenter.default.post(
+                    name: .forgeOpenSettingsTab,
+                    object: ForgeSettingsHubTab.routingAndModels
+                )
+            } label: {
+                Label("管理模型服务…", systemImage: "gearshape")
+            }
         } label: {
             quickControlLabel(quickModelLabel, systemImage: "cube")
         }
-        .buttonStyle(.plain)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .tint(ForgePalette.secondary)
         .fixedSize()
         .disabled(model.busy)
-        .help("打开设置管理当前模型服务")
+        .help("就地切换当前会话的模型服务，或打开设置管理模型")
         .accessibilityLabel("模型")
         .accessibilityValue(quickModelLabel)
         .accessibilityIdentifier("agent.model.quick")
@@ -142,6 +167,23 @@ extension AgentPane {
             .accessibilityLabel("重新读取项目权限")
             .accessibilityHint("重新读取当前项目的权限状态；读取期间暂停发送")
             .accessibilityIdentifier("agent.repository-access.retry")
+            Divider()
+            Button {
+                NotificationCenter.default.post(
+                    name: .forgeOpenSettingsTab,
+                    object: ForgeSettingsHubTab.authorizations
+                )
+            } label: {
+                Label("工作流授权与安全策略…", systemImage: "checkmark.shield")
+            }
+            Button {
+                NotificationCenter.default.post(
+                    name: .forgeOpenSettingsTab,
+                    object: ForgeSettingsHubTab.credentials
+                )
+            } label: {
+                Label("托管凭据库…", systemImage: "key.horizontal")
+            }
         } label: {
             quickControlLabel(
                 model.repositoryAccessMode == "full_access" ? "完全访问" : "请求权限",

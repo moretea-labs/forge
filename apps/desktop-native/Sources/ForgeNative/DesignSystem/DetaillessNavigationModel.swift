@@ -89,7 +89,7 @@ struct DetaillessSidebarRow: View {
       HStack(spacing: 9) {
         Image(systemName: destination.systemSymbol)
           .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-          .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
+          .foregroundStyle(selected ? theme.semantic.accent.color : theme.ink.secondary.color)
           .frame(width: 18)
         Text(destination.title)
           .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
@@ -116,14 +116,26 @@ struct DetaillessSidebarRow: View {
           : (hovering ? theme.surfaces.sidebarHover.color : .clear),
         in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
       )
+      .overlay {
+        if selected {
+          RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+            .strokeBorder(theme.semantic.accent.color.opacity(0.14), lineWidth: 0.75)
+        }
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
+    .animation(.easeOut(duration: 0.14), value: hovering)
     .accessibilityIdentifier(destination.accessibilityIdentifier)
   }
 }
 
 extension Notification.Name {
   static let forgeNavigateDestination = Notification.Name("forge.navigate.destination")
+  static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
+  static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
+  static let forgeToggleCommandPalette = Notification.Name("forge.toggle.command.palette")
+  static let forgeToggleSidebar = Notification.Name("forge.toggle.sidebar")
+  static let forgeToggleInspector = Notification.Name("forge.toggle.inspector")
 }

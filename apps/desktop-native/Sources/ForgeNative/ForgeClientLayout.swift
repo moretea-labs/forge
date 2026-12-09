@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Geometry shared by the shell and conversation; visual tokens remain in ForgeClientDesign.
@@ -48,6 +49,72 @@ extension ForgeClientDesign.Shell {
   static func sidebarWidth(windowWidth: CGFloat, showsListColumn: Bool = true) -> CGFloat {
     guard showsListColumn else { return iconRailWidth }
     return min(sidebarIdeal, max(sidebarMin, windowWidth * 0.21))
+  }
+
+  /// Clamps a user-dragged sidebar width to readable bounds while allowing reset (<= 0).
+  static func resolvedSidebarWidth(
+    preferredWidth: Double,
+    windowWidth: CGFloat,
+    showsListColumn: Bool = true
+  ) -> CGFloat {
+    guard showsListColumn else { return iconRailWidth }
+    let upperBound = min(360, max(sidebarMin, windowWidth * 0.34))
+    if preferredWidth > 0 {
+      return min(upperBound, max(sidebarMin, CGFloat(preferredWidth)))
+    }
+    return sidebarWidth(windowWidth: windowWidth, showsListColumn: true)
+  }
+}
+
+/// Subtle, Leafspan-style vertical resize handle between peer-level glass/canvas panes.
+/// Drag horizontally to resize; double-click to reset to the default responsive width.
+struct ForgePaneResizeHandle: View {
+  let onDragChanged: (CGFloat) -> Void
+  let onDragEnded: () -> Void
+  let onReset: () -> Void
+
+  @Environment(\.forgeTheme) private var theme
+  @State private var hovering = false
+  @State private var dragging = false
+
+  var body: some View {
+    ZStack {
+      Color.clear
+      Capsule()
+        .fill(
+          dragging
+            ? theme.semantic.accent.color.opacity(0.65)
+            : (hovering ? theme.ink.tertiary.color.opacity(0.45) : Color.clear)
+        )
+        .frame(width: dragging ? 3 : 2.5, height: dragging ? 42 : 28)
+    }
+    .frame(width: 8)
+    .frame(maxHeight: .infinity)
+    .contentShape(Rectangle())
+    .onHover { inside in
+      hovering = inside
+      if inside {
+        NSCursor.resizeLeftRight.push()
+      } else {
+        NSCursor.pop()
+      }
+    }
+    .gesture(
+      DragGesture(minimumDistance: 2, coordinateSpace: .global)
+        .onChanged { value in
+          dragging = true
+          onDragChanged(value.translation.width)
+        }
+        .onEnded { _ in
+          dragging = false
+          onDragEnded()
+        }
+    )
+    .onTapGesture(count: 2) {
+      onReset()
+    }
+    .help("拖拽调整栏宽，双击恢复默认宽度")
+    .accessibilityHidden(true)
   }
 }
 

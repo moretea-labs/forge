@@ -120,6 +120,17 @@ enum AgentWorkSurfaceLayout {
     static func overlayWidth(availableWidth: CGFloat) -> CGFloat {
         min(workSurfaceMaximumWidth, max(workSurfaceMinimumWidth, availableWidth * 0.38))
     }
+
+    static func resolvedInspectorWidth(preferredWidth: Double, availableWidth: CGFloat) -> CGFloat {
+        let maxAllowed = max(
+            workSurfaceMinimumWidth,
+            min(560, availableWidth - conversationMinimumWidth - 8)
+        )
+        if preferredWidth > 0 {
+            return min(maxAllowed, max(workSurfaceMinimumWidth, CGFloat(preferredWidth)))
+        }
+        return overlayWidth(availableWidth: availableWidth)
+    }
 }
 
 struct AgentScrollMetrics: Equatable {
@@ -222,6 +233,8 @@ struct AgentPane: View {
     @State var restoreComposerFocusAfterWorkSurface = false
     @State var fileSearchQuery = ""
     @State var fileSelectedResourceID: String?
+    @AppStorage("forge.agent.inspectorWidth") private var preferredInspectorWidth: Double = 0
+    @State private var inspectorDragStartWidth: CGFloat? = nil
     @FocusState private var composerFocused: Bool
 
     var selectedWorkSurface: AgentWorkSurface {
@@ -286,24 +299,49 @@ struct AgentPane: View {
         .accessibilityIdentifier(AgentConversationHeaderContract.inspectorIdentifier)
     }
 
+    private func inspectorBadgeCount(for surface: AgentWorkSurface) -> Int {
+        switch surface {
+        case .changes:
+            return model.agentChanges?.reviewScopeFileCount ?? 0
+        case .files:
+            return model.pendingContextPaths.count + model.pendingImageURLs.count
+        default:
+            return 0
+        }
+    }
+
     var inspectorHeader: some View {
         VStack(spacing:0) {
             HStack(spacing:4) {
                 ForEach(AgentWorkSurface.allCases) { surface in
                     let selected = selectedWorkSurface == surface
+                    let badge = inspectorBadgeCount(for: surface)
                     Button { openWorkSurface(surface) } label: {
-                        Text(surface.title)
-                            .font(.system(size:11.5,weight:selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
-                            .lineLimit(1)
-                            .padding(.horizontal,8)
-                            .frame(height:26)
-                            .background(
-                                selected ? theme.surfaces.sidebarSelection.color : .clear,
-                                in:RoundedRectangle(cornerRadius:7,style:.continuous)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius:7,style:.continuous))
-                            .forgeHoverFill(cornerRadius:7)
+                        HStack(spacing:4) {
+                            Text(surface.title)
+                                .font(.system(size:11.5,weight:selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
+                                .lineLimit(1)
+                            if badge > 0 {
+                                Text("\(badge)")
+                                    .font(.system(size:9.5,weight:.semibold).monospacedDigit())
+                                    .foregroundStyle(selected ? theme.semantic.accent.color : theme.ink.secondary.color)
+                                    .padding(.horizontal,4.5)
+                                    .padding(.vertical,1)
+                                    .background(
+                                        selected ? theme.semantic.accentSoft.color : theme.surfaces.cardElevated.color,
+                                        in:Capsule()
+                                    )
+                            }
+                        }
+                        .padding(.horizontal,8)
+                        .frame(height:26)
+                        .background(
+                            selected ? theme.surfaces.sidebarSelection.color : .clear,
+                            in:RoundedRectangle(cornerRadius:7,style:.continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius:7,style:.continuous))
+                        .forgeHoverFill(cornerRadius:7)
                     }
                     .buttonStyle(.plain)
                     .disabled(!availableWorkSurfaces.contains(surface))
@@ -339,7 +377,10 @@ struct AgentPane: View {
             isVisible:workSurfaceVisible,
             isMaximized:workSurfaceMaximized)
         let inspectorWidth = workSurfacePresentation == .overlay
-            ? AgentWorkSurfaceLayout.overlayWidth(availableWidth:availableWidth)
+            ? AgentWorkSurfaceLayout.resolvedInspectorWidth(
+                preferredWidth: preferredInspectorWidth,
+                availableWidth: availableWidth
+            )
             : 0
         let conversationWidth = workSurfacePresentation == .overlay
             ? max(AgentWorkSurfaceLayout.conversationMinimumWidth, availableWidth - inspectorWidth - 8)
@@ -404,7 +445,10 @@ struct AgentPane: View {
                                             if !onboarding.providerReady {
                                                 Button("设置模型") {
                                                     model.onboardingReturnToAgent = true
-                                                    model.show(.settings)
+                                                    NotificationCenter.default.post(
+                                                        name: .forgeOpenSettingsTab,
+                                                        object: ForgeSettingsHubTab.routingAndModels
+                                                    )
                                                 }
                                                 .buttonStyle(.forgePrimary)
                                                 .controlSize(.small)
@@ -691,13 +735,37 @@ struct AgentPane: View {
                                             Spacer(minLength:0)
                                             Button {
                                                 copyAgentText(message.text)
+                                                let id = message.id
+                                                copiedMessageId = id
+                                                Task {
+                                                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                                    if copiedMessageId == id {
+                                                        copiedMessageId = nil
+                                                    }
+                                                }
                                             } label: {
-                                                ForgeGlyph(.copy)
-                                                    .forgeChromeSurface(cornerRadius:7)
+                                                if copiedMessageId == message.id {
+                                                    HStack(spacing:4) {
+                                                        Image(systemName:"checkmark")
+                                                            .font(.system(size:9.5,weight:.semibold))
+                                                        Text("已复制")
+                                                            .font(.system(size:10,weight:.medium))
+                                                    }
+                                                    .foregroundStyle(theme.semantic.delivered.color)
+                                                    .padding(.horizontal,6)
+                                                    .frame(height:24)
+                                                    .background(
+                                                        theme.semantic.delivered.color.opacity(0.12),
+                                                        in:RoundedRectangle(cornerRadius:7,style:.continuous)
+                                                    )
+                                                } else {
+                                                    ForgeGlyph(.copy)
+                                                        .forgeChromeSurface(cornerRadius:7)
+                                                }
                                             }
                                             .buttonStyle(.plain)
                                             .help("复制完整回复")
-                                            .accessibilityLabel("复制完整回复")
+                                            .accessibilityLabel(copiedMessageId == message.id ? "已复制完整回复" : "复制完整回复")
                                         }
                                         .font(.system(size:10,weight:.medium))
                                         .foregroundStyle(ForgePalette.secondary.opacity(0.78))
@@ -935,18 +1003,31 @@ struct AgentPane: View {
                     }
                 }
                 .overlay(alignment:.bottomTrailing) {
-                    if (model.busy || model.zenRefinementActive) && !followsLatestConversation {
+                    let isRunning = model.busy || model.zenRefinementActive
+                    let hasMessages = !(model.thread?.messages.isEmpty ?? true)
+                    if !followsLatestConversation && (isRunning || hasMessages) {
                         Button {
                             followsLatestConversation = true
                             withAnimation(reduceMotion ? nil : .easeOut(duration:0.18)) {
-                                reader.scrollTo("pending",anchor:.bottom)
+                                if isRunning {
+                                    reader.scrollTo("pending",anchor:.bottom)
+                                } else if let last = model.thread?.messages.last {
+                                    reader.scrollTo(last.id,anchor:.bottom)
+                                }
                             }
                         } label: {
-                            Label("最新进度",systemImage:"arrow.down.to.line")
+                            Label(isRunning ? "最新进度" : "回到底部",systemImage:"arrow.down.to.line")
                                 .font(.system(size:10.5,weight:.medium))
+                                .foregroundStyle(theme.ink.primary.color)
+                                .padding(.horizontal,10)
+                                .frame(height:28)
+                                .background(theme.surfaces.canvasOpaque.color,in:Capsule())
+                                .overlay {
+                                    Capsule().strokeBorder(theme.strokes.cardBorder.color,lineWidth:0.75)
+                                }
+                                .shadow(color:Color.black.opacity(0.08),radius:8,x:0,y:2)
                         }
-                        .buttonStyle(.forgeText)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                         .padding(.trailing,16).padding(.bottom,12)
                         .accessibilityIdentifier("agent.scroll-to-progress")
                     }
@@ -1249,7 +1330,10 @@ struct AgentPane: View {
                         Spacer(minLength:6)
                         if !model.selectedProviderReady {
                             Button("打开设置") {
-                                model.show(.settings)
+                                NotificationCenter.default.post(
+                                    name: .forgeOpenSettingsTab,
+                                    object: ForgeSettingsHubTab.routingAndModels
+                                )
                             }
                             .buttonStyle(.plain)
                             .fontWeight(.semibold)
@@ -1300,6 +1384,23 @@ struct AgentPane: View {
 
             // Peer-level right inspector card (Leafspan-style side-by-side canvas).
             if workSurfacePresentation == .overlay {
+                ForgePaneResizeHandle(
+                    onDragChanged: { delta in
+                        if inspectorDragStartWidth == nil {
+                            inspectorDragStartWidth = inspectorWidth
+                        }
+                        let base = inspectorDragStartWidth ?? inspectorWidth
+                        let clamped = AgentWorkSurfaceLayout.resolvedInspectorWidth(
+                            preferredWidth: Double(base - delta),
+                            availableWidth: availableWidth
+                        )
+                        preferredInspectorWidth = Double(clamped)
+                    },
+                    onDragEnded: { inspectorDragStartWidth = nil },
+                    onReset: { preferredInspectorWidth = 0 }
+                )
+                .padding(.horizontal, -8)
+
                 workSurfaceContent()
                     .frame(width:inspectorWidth)
                     .frame(maxHeight:.infinity)
@@ -1465,7 +1566,10 @@ struct AgentPane: View {
 
                 AgentCapabilitiesInspector(model:model,isActive:isActive(.capabilities)) {
                     closeWorkSurface()
-                    model.show(.plugins)
+                    NotificationCenter.default.post(
+                        name: .forgeNavigateDestination,
+                        object: DetaillessDestination.plugins
+                    )
                 }
                 .opacity(isActive(.capabilities) ? 1 : 0)
                 .allowsHitTesting(isActive(.capabilities))
@@ -1508,6 +1612,7 @@ struct AgentPane: View {
 
     @State var expandedActivityEventIDs: Set<String> = []
     @State var copiedActivityEventID: String?
+    @State var copiedMessageId: String?
 
 
 

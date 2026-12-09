@@ -2394,6 +2394,1039 @@ fn save_local_api_settings(
 
 
 
+const WORKFLOW_POLICIES_SCHEMA_VERSION: u64 = 1;
+
+fn workflow_policies_path() -> Result<PathBuf, String> {
+    let root = dirs::config_dir().ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_DIR_UNAVAILABLE")?;
+    Ok(root.join("com.moretea.forge.desktop").join("workflow-policies.json"))
+}
+
+fn valid_workflow_policy_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && trimmed.len() <= 160 && !trimmed.chars().any(|c| c.is_control())
+}
+
+fn load_workflow_policies_from_path(path: &Path) -> Result<Vec<Value>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_READ_FAILED".into()),
+    };
+    if text.len() > 512 * 1024 {
+        return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID".into());
+    }
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID".to_string())?;
+    if value.get("schemaVersion").and_then(Value::as_u64) != Some(WORKFLOW_POLICIES_SCHEMA_VERSION) {
+        return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID".into());
+    }
+    let rows = value
+        .get("policies")
+        .and_then(Value::as_array)
+        .ok_or("FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID")?;
+    let mut normalized = Vec::with_capacity(rows.len());
+    for row in rows {
+        let workflow_id = row
+            .get("workflowId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if !valid_workflow_policy_id(workflow_id) {
+            continue;
+        }
+        normalized.push(json!({
+            "workflowId": workflow_id,
+            "allowAutoLogin": row.get("allowAutoLogin").and_then(Value::as_bool).unwrap_or(false),
+            "requireApprovalBeforeExternalWrite": row
+                .get("requireApprovalBeforeExternalWrite")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            "notes": row.get("notes").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
+            "updatedAtMs": row.get("updatedAtMs").and_then(Value::as_u64),
+        }));
+    }
+    normalized.sort_by(|a, b| {
+        a.get("workflowId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .cmp(b.get("workflowId").and_then(Value::as_str).unwrap_or(""))
+    });
+    Ok(normalized)
+}
+
+#[cfg(unix)]
+fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<(), String> {
+    let parent = path.parent().ok_or("FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    fs::create_dir_all(parent).map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    let temp = path.with_extension("json.tmp");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .create(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    let payload = json!({
+        "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
+        "policies": policies
+    });
+    file.write_all(payload.to_string().as_bytes())
+        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    fs::rename(&temp, path).map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn persist_workflow_policies_to_path(_path: &Path, _policies: &[Value]) -> Result<(), String> {
+    Err("FORGE_DESKTOP_WORKFLOW_POLICIES_UNSUPPORTED".into())
+}
+
+fn save_workflow_policy_to_path(
+    path: &Path,
+    workflow_id: String,
+    allow_auto_login: bool,
+    require_approval_before_external_write: bool,
+    notes: Option<String>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    let clean_notes = notes
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if clean_notes.as_ref().is_some_and(|value| value.len() > 500) {
+        return Err("FORGE_DESKTOP_WORKFLOW_POLICY_NOTES_TOO_LONG".into());
+    }
+    let mut rows = load_workflow_policies_from_path(path)?;
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let entry = json!({
+        "workflowId": workflow_id,
+        "allowAutoLogin": allow_auto_login,
+        "requireApprovalBeforeExternalWrite": require_approval_before_external_write,
+        "notes": clean_notes,
+        "updatedAtMs": now_ms,
+    });
+    if let Some(existing) = rows
+        .iter_mut()
+        .find(|row| row.get("workflowId").and_then(Value::as_str) == Some(workflow_id.as_str()))
+    {
+        *existing = entry;
+    } else {
+        rows.push(entry);
+    }
+    rows.sort_by(|a, b| {
+        a.get("workflowId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .cmp(b.get("workflowId").and_then(Value::as_str).unwrap_or(""))
+    });
+    persist_workflow_policies_to_path(path, &rows)?;
+    Ok(json!({
+        "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
+        "policies": rows
+    }))
+}
+
+fn read_workflow_policies() -> Result<Value, String> {
+    let path = workflow_policies_path()?;
+    let rows = load_workflow_policies_from_path(&path)?;
+    Ok(json!({
+        "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
+        "policies": rows
+    }))
+}
+
+fn save_workflow_policy(
+    workflow_id: String,
+    allow_auto_login: bool,
+    require_approval_before_external_write: bool,
+    notes: Option<String>,
+) -> Result<Value, String> {
+    let path = workflow_policies_path()?;
+    save_workflow_policy_to_path(
+        &path,
+        workflow_id,
+        allow_auto_login,
+        require_approval_before_external_write,
+        notes,
+    )
+}
+
+async fn read_workflow_catalog(project_id: Option<String>) -> Result<Value, String> {
+    let mut arguments = json!({});
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "list",
+            "arguments": arguments,
+            "request_id": request_id("workflow-catalog-list")
+        }),
+    )
+    .await
+}
+
+async fn set_workflow_lifecycle(
+    workflow_id: String,
+    action: String,
+    project_id: Option<String>,
+    expected_revision: Option<u64>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    if !matches!(action.as_str(), "activate" | "deactivate") {
+        return Err("FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED".into());
+    }
+    let mut arguments = json!({
+        "workflow_id": workflow_id
+    });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    if let Some(expected_revision) = expected_revision {
+        arguments["expected_revision"] = json!(expected_revision);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": action,
+            "arguments": arguments,
+            "request_id": request_id("workflow-lifecycle")
+        }),
+    )
+    .await
+}
+
+async fn read_event_rules(limit: Option<u64>) -> Result<Value, String> {
+    let limit = limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err("FORGE_DESKTOP_EVENT_RULES_LIMIT_INVALID".into());
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "event.automation",
+            "action": "list_rules",
+            "arguments": { "limit": limit },
+            "request_id": request_id("event-rules-list")
+        }),
+    )
+    .await
+}
+
+const BROKERED_CREDENTIALS_SCHEMA_VERSION: u64 = 1;
+const BROKERED_CREDENTIALS_MAX_COUNT: usize = 64;
+
+fn brokered_credentials_path() -> Result<PathBuf, String> {
+    let root = dirs::config_dir().ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_DIR_UNAVAILABLE")?;
+    Ok(root
+        .join("com.moretea.forge.desktop")
+        .join("brokered-credentials.json"))
+}
+
+fn valid_brokered_credential_ref(value: &str) -> bool {
+    value.starts_with("cred_conn_")
+        && value.len() >= 18
+        && value.len() <= 96
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+}
+
+fn new_brokered_credential_ref(origin: &str, protocol: &str, provider: &str) -> String {
+    let seed = format!("{}:{origin}:{protocol}:{provider}", request_id("cred-conn"));
+    let digest = Sha256::digest(seed.as_bytes());
+    format!("cred_conn_{}", hex::encode(&digest[..12]))
+}
+
+fn validated_brokered_origin(origin: &str) -> Result<String, String> {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() || trimmed.len() > 500 {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_ORIGIN_INVALID".into());
+    }
+    let url = reqwest::Url::parse(trimmed)
+        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIAL_ORIGIN_INVALID")?;
+    let host = url
+        .host_str()
+        .ok_or("FORGE_DESKTOP_BROKERED_CREDENTIAL_ORIGIN_INVALID")?;
+    let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_ORIGIN_UNSAFE".into());
+    }
+    let normalized = match url.port() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    };
+    Ok(normalized)
+}
+
+fn valid_brokered_protocol(protocol: &str) -> bool {
+    matches!(
+        protocol,
+        "browser_session" | "oauth2" | "api_key" | "imap_smtp" | "local_vault" | "totp"
+    )
+}
+
+fn valid_brokered_scope(scope: &str) -> bool {
+    matches!(
+        scope,
+        "read" | "draft" | "write" | "publish" | "delete" | "payment"
+    )
+}
+
+fn is_high_risk_brokered_scope(scope: &str) -> bool {
+    matches!(scope, "publish" | "delete" | "payment")
+}
+
+fn load_brokered_credentials_from_path(path: &Path) -> Result<Vec<Value>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("FORGE_DESKTOP_BROKERED_CREDENTIALS_READ_FAILED".into()),
+    };
+    if text.len() > 512 * 1024 {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIALS_INVALID".into());
+    }
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_INVALID".to_string())?;
+    if value.get("schemaVersion").and_then(Value::as_u64)
+        != Some(BROKERED_CREDENTIALS_SCHEMA_VERSION)
+    {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIALS_INVALID".into());
+    }
+    let rows = value
+        .get("connections")
+        .and_then(Value::as_array)
+        .ok_or("FORGE_DESKTOP_BROKERED_CREDENTIALS_INVALID")?;
+    let mut normalized = Vec::with_capacity(rows.len());
+    for row in rows {
+        let cred_ref = row
+            .get("credentialRef")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let origin = row.get("origin").and_then(Value::as_str).unwrap_or("");
+        let protocol = row.get("protocol").and_then(Value::as_str).unwrap_or("");
+        if !valid_brokered_credential_ref(cred_ref)
+            || validated_brokered_origin(origin).is_err()
+            || !valid_brokered_protocol(protocol)
+        {
+            continue;
+        }
+        normalized.push(row.clone());
+    }
+    normalized.sort_by(|a, b| {
+        let a_active = a.get("status").and_then(Value::as_str) == Some("active");
+        let b_active = b.get("status").and_then(Value::as_str) == Some("active");
+        b_active.cmp(&a_active).then_with(|| {
+            let a_time = a.get("updatedAtMs").and_then(Value::as_u64).unwrap_or(0);
+            let b_time = b.get("updatedAtMs").and_then(Value::as_u64).unwrap_or(0);
+            b_time.cmp(&a_time)
+        })
+    });
+    Ok(normalized)
+}
+
+#[cfg(unix)]
+fn persist_brokered_credentials_to_path(path: &Path, connections: &[Value]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or("FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    fs::create_dir_all(parent).map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    let temp = path.with_extension("json.tmp");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .create(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    let payload = json!({
+        "schemaVersion": BROKERED_CREDENTIALS_SCHEMA_VERSION,
+        "connections": connections
+    });
+    file.write_all(payload.to_string().as_bytes())
+        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    fs::rename(&temp, path).map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn persist_brokered_credentials_to_path(
+    _path: &Path,
+    _connections: &[Value],
+) -> Result<(), String> {
+    Err("FORGE_DESKTOP_BROKERED_CREDENTIALS_UNSUPPORTED".into())
+}
+
+fn read_brokered_credentials_from_path(path: &Path) -> Result<Value, String> {
+    let connections = load_brokered_credentials_from_path(path)?;
+    Ok(json!({
+        "schemaVersion": BROKERED_CREDENTIALS_SCHEMA_VERSION,
+        "connections": connections,
+        "credentialMaterialReturned": false
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn enroll_brokered_credential_to_path(
+    path: &Path,
+    origin: String,
+    protocol: String,
+    provider: String,
+    account: Option<String>,
+    execution_node_id: Option<String>,
+    allowed_business_scopes: Vec<String>,
+    mfa_or_human_gate: Option<bool>,
+    ttl_days: Option<u64>,
+) -> Result<Value, String> {
+    let normalized_origin = validated_brokered_origin(&origin)?;
+    let protocol = protocol.trim().to_string();
+    if !valid_brokered_protocol(&protocol) {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_PROTOCOL_INVALID".into());
+    }
+    let provider = provider.trim().to_string();
+    if provider.is_empty() || provider.len() > 120 || provider.chars().any(|c| c.is_control()) {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_PROVIDER_INVALID".into());
+    }
+    let clean_account = account
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if clean_account
+        .as_ref()
+        .is_some_and(|value| value.len() > 160 || value.chars().any(|c| c.is_control()))
+    {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_ACCOUNT_INVALID".into());
+    }
+    let clean_node = execution_node_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if clean_node
+        .as_ref()
+        .is_some_and(|value| value.len() > 120 || value.chars().any(|c| c.is_control()))
+    {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_NODE_INVALID".into());
+    }
+    if allowed_business_scopes.is_empty() || allowed_business_scopes.len() > 6 {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_SCOPES_INVALID".into());
+    }
+    let mut scopes = Vec::new();
+    for raw in allowed_business_scopes {
+        let scope = raw.trim().to_lowercase();
+        if !valid_brokered_scope(&scope) {
+            return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_SCOPES_INVALID".into());
+        }
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    scopes.sort();
+    let has_high_risk = scopes.iter().any(|scope| is_high_risk_brokered_scope(scope));
+    let enforce_gate = has_high_risk || mfa_or_human_gate.unwrap_or(true);
+    let ttl = ttl_days.unwrap_or(90).clamp(1, 365);
+
+    let mut rows = load_brokered_credentials_from_path(path)?;
+    if rows.len() >= BROKERED_CREDENTIALS_MAX_COUNT {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIALS_LIMIT_EXCEEDED".into());
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let expires_at_ms = now_ms.saturating_add(ttl.saturating_mul(86_400_000));
+    let cred_ref = new_brokered_credential_ref(&normalized_origin, &protocol, &provider);
+    let record = json!({
+        "credentialRef": cred_ref,
+        "origin": normalized_origin,
+        "protocol": protocol,
+        "provider": provider,
+        "account": clean_account,
+        "executionNodeId": clean_node,
+        "allowedBusinessScopes": scopes,
+        "mfaOrHumanGateRequiredForHighRisk": enforce_gate,
+        "status": "active",
+        "createdAtMs": now_ms,
+        "updatedAtMs": now_ms,
+        "lastRefreshedAtMs": now_ms,
+        "expiresAtMs": expires_at_ms,
+        "revokedAtMs": Value::Null,
+        "revokedReason": Value::Null,
+        "credentialMaterialReturned": false
+    });
+    rows.push(record.clone());
+    persist_brokered_credentials_to_path(path, &rows)?;
+    let reloaded = load_brokered_credentials_from_path(path)?;
+    Ok(json!({
+        "schemaVersion": BROKERED_CREDENTIALS_SCHEMA_VERSION,
+        "connection": record,
+        "connections": reloaded,
+        "credentialMaterialReturned": false
+    }))
+}
+
+fn refresh_brokered_credential_in_path(
+    path: &Path,
+    credential_ref: String,
+    ttl_days: Option<u64>,
+) -> Result<Value, String> {
+    if !valid_brokered_credential_ref(&credential_ref) {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_REF_INVALID".into());
+    }
+    let mut rows = load_brokered_credentials_from_path(path)?;
+    let entry = rows
+        .iter_mut()
+        .find(|row| {
+            row.get("credentialRef").and_then(Value::as_str) == Some(credential_ref.as_str())
+        })
+        .ok_or("FORGE_DESKTOP_BROKERED_CREDENTIAL_NOT_FOUND")?;
+    let ttl = ttl_days.unwrap_or(90).clamp(1, 365);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    entry["status"] = Value::String("active".to_string());
+    entry["updatedAtMs"] = Value::from(now_ms);
+    entry["lastRefreshedAtMs"] = Value::from(now_ms);
+    entry["expiresAtMs"] = Value::from(now_ms.saturating_add(ttl.saturating_mul(86_400_000)));
+    entry["revokedAtMs"] = Value::Null;
+    entry["revokedReason"] = Value::Null;
+    let updated = entry.clone();
+    persist_brokered_credentials_to_path(path, &rows)?;
+    let reloaded = load_brokered_credentials_from_path(path)?;
+    Ok(json!({
+        "schemaVersion": BROKERED_CREDENTIALS_SCHEMA_VERSION,
+        "connection": updated,
+        "connections": reloaded,
+        "credentialMaterialReturned": false
+    }))
+}
+
+fn revoke_brokered_credential_in_path(
+    path: &Path,
+    credential_ref: String,
+    reason: Option<String>,
+) -> Result<Value, String> {
+    if !valid_brokered_credential_ref(&credential_ref) {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_REF_INVALID".into());
+    }
+    let clean_reason = reason
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "revoked from Forge Desktop".to_string());
+    if clean_reason.len() > 240 {
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIAL_REASON_TOO_LONG".into());
+    }
+    let mut rows = load_brokered_credentials_from_path(path)?;
+    let entry = rows
+        .iter_mut()
+        .find(|row| {
+            row.get("credentialRef").and_then(Value::as_str) == Some(credential_ref.as_str())
+        })
+        .ok_or("FORGE_DESKTOP_BROKERED_CREDENTIAL_NOT_FOUND")?;
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    entry["status"] = Value::String("revoked".to_string());
+    entry["updatedAtMs"] = Value::from(now_ms);
+    entry["revokedAtMs"] = Value::from(now_ms);
+    entry["revokedReason"] = Value::String(clean_reason);
+    let updated = entry.clone();
+    persist_brokered_credentials_to_path(path, &rows)?;
+    let reloaded = load_brokered_credentials_from_path(path)?;
+    Ok(json!({
+        "schemaVersion": BROKERED_CREDENTIALS_SCHEMA_VERSION,
+        "connection": updated,
+        "connections": reloaded,
+        "credentialMaterialReturned": false
+    }))
+}
+
+fn read_brokered_credentials() -> Result<Value, String> {
+    let path = brokered_credentials_path()?;
+    read_brokered_credentials_from_path(&path)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn enroll_brokered_credential(
+    origin: String,
+    protocol: String,
+    provider: String,
+    account: Option<String>,
+    execution_node_id: Option<String>,
+    allowed_business_scopes: Vec<String>,
+    mfa_or_human_gate: Option<bool>,
+    ttl_days: Option<u64>,
+) -> Result<Value, String> {
+    let path = brokered_credentials_path()?;
+    enroll_brokered_credential_to_path(
+        &path,
+        origin,
+        protocol,
+        provider,
+        account,
+        execution_node_id,
+        allowed_business_scopes,
+        mfa_or_human_gate,
+        ttl_days,
+    )
+}
+
+fn refresh_brokered_credential(
+    credential_ref: String,
+    ttl_days: Option<u64>,
+) -> Result<Value, String> {
+    let path = brokered_credentials_path()?;
+    refresh_brokered_credential_in_path(&path, credential_ref, ttl_days)
+}
+
+fn revoke_brokered_credential(
+    credential_ref: String,
+    reason: Option<String>,
+) -> Result<Value, String> {
+    let path = brokered_credentials_path()?;
+    revoke_brokered_credential_in_path(&path, credential_ref, reason)
+}
+
+const SECURITY_SCAN_MAX_FILE_BYTES: u64 = 512 * 1024;
+
+fn load_reviewed_security_exceptions(
+    home_dir: Option<&Path>,
+    repo_root: Option<&Path>,
+) -> std::collections::HashSet<(String, String)> {
+    let mut exceptions = std::collections::HashSet::new();
+    let mut candidate_paths = Vec::new();
+    if let Some(home) = home_dir {
+        candidate_paths.push(home.join(".forge").join("config.json"));
+    }
+    if let Some(repo) = repo_root {
+        candidate_paths.push(repo.join(".ai").join("harness").join("policy.json"));
+    }
+    for path in candidate_paths {
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() > SECURITY_SCAN_MAX_FILE_BYTES {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let entries = value
+            .pointer("/security/reviewed_findings")
+            .or_else(|| value.pointer("/security/reviewedFindings"))
+            .and_then(Value::as_array);
+        let Some(entries) = entries else {
+            continue;
+        };
+        for entry in entries {
+            let rule_id = entry
+                .get("ruleId")
+                .or_else(|| entry.get("rule_id"))
+                .and_then(Value::as_str);
+            let file_path = entry
+                .get("filePath")
+                .or_else(|| entry.get("file_path"))
+                .and_then(Value::as_str);
+            if let (Some(rule_id), Some(file_path)) = (rule_id, file_path) {
+                exceptions.insert((rule_id.to_string(), file_path.to_string()));
+            }
+        }
+    }
+    exceptions
+}
+
+fn pipe_feeds_shell(lower: &str) -> bool {
+    let Some(pipe_pos) = lower.find('|') else {
+        return false;
+    };
+    let after = &lower[pipe_pos + 1..];
+    let interpreters = [
+        "sh", "bash", "zsh", "python", "python3", "node", "bun", "osascript",
+    ];
+    after
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/'))
+        .filter(|tok| !tok.is_empty())
+        .any(|tok| {
+            let base = tok.rsplit('/').next().unwrap_or(tok);
+            interpreters.contains(&base)
+        })
+}
+
+fn check_suspicious_command_rules(
+    command: &str,
+    file_path: &str,
+    source_id: &str,
+    findings: &mut Vec<Value>,
+) {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let snippet: String = trimmed.chars().take(180).collect();
+
+    let mut push_finding = |rule_id: &str, severity: &str, title: &str, detail: &str| {
+        findings.push(json!({
+            "ruleId": rule_id,
+            "severity": severity,
+            "sourceId": source_id,
+            "filePath": file_path,
+            "title": title,
+            "detail": detail,
+            "snippet": snippet,
+            "reviewed": false
+        }));
+    };
+
+    if (lower.contains("curl ") || lower.contains("curl\t") || lower.contains("wget ") || lower.contains("wget\t"))
+        && pipe_feeds_shell(&lower)
+    {
+        push_finding(
+            "remote-shell-pipe",
+            "high",
+            "远程下载并直接通过管道执行",
+            "检测到 curl/wget 输出通过管道直接交给 Shell 或脚本解释器执行。",
+        );
+    }
+
+    if lower.contains("base64")
+        && (lower.contains(" -d") || lower.contains("--decode"))
+        && pipe_feeds_shell(&lower)
+    {
+        push_finding(
+            "base64-exec",
+            "high",
+            "Base64 解码后直接执行",
+            "检测到 base64 解码结果直接传入 Shell 或解释器执行，存在混淆命令风险。",
+        );
+    }
+
+    if lower.contains("launchctl")
+        || lower.contains("launchagents")
+        || lower.contains("launchdaemons")
+        || lower.contains("crontab")
+    {
+        push_finding(
+            "persistence-launch-agent",
+            "high",
+            "系统持久化启动项修改",
+            "检测到 launchctl / LaunchAgents / LaunchDaemons / crontab 调用。",
+        );
+    }
+
+    if lower.contains("/dev/tcp/")
+        || lower.contains("mkfifo")
+        || ((lower.contains("nc ") || lower.contains("ncat ")) && lower.contains(" -e"))
+    {
+        push_finding(
+            "network-shell",
+            "high",
+            "可疑网络反弹或管道 Shell",
+            "检测到 /dev/tcp/、mkfifo 或带 -e 参数的 nc/ncat 调用。",
+        );
+    }
+
+    if lower.contains("osascript") {
+        push_finding(
+            "apple-script-exec",
+            "medium",
+            "AppleScript 自动执行",
+            "检测到 osascript 调用，可在后台操作桌面应用或系统设置。",
+        );
+    }
+
+    if lower.contains("sh -c")
+        || lower.contains("bash -c")
+        || lower.contains("zsh -c")
+        || lower.contains("python -c")
+        || lower.contains("python3 -c")
+        || lower.contains("node -e")
+        || lower.contains("bun -e")
+        || lower.contains("eval ")
+    {
+        push_finding(
+            "inline-shell-exec",
+            "medium",
+            "内联脚本或 Shell 字符串执行",
+            "检测到 sh/bash/zsh -c、python -c、node/bun -e 或 eval 内联命令执行。",
+        );
+    }
+}
+
+fn collect_command_strings(value: &Value, key_hint: Option<&str>, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if matches!(
+                key_hint,
+                Some("command" | "cmd" | "script" | "shell" | "args" | "hook")
+            ) {
+                out.push(text.clone());
+            }
+        }
+        Value::Array(items) => {
+            if key_hint == Some("args") {
+                let joined = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !joined.is_empty() {
+                    out.push(joined);
+                }
+            }
+            for item in items {
+                collect_command_strings(item, key_hint, out);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                let lower = k.to_ascii_lowercase();
+                let next_hint = if matches!(
+                    lower.as_str(),
+                    "command" | "cmd" | "script" | "shell" | "args" | "hook"
+                ) {
+                    Some(lower.as_str())
+                } else {
+                    None
+                };
+                collect_command_strings(v, next_hint, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn run_local_security_scan_with_roots(
+    home_dir: Option<&Path>,
+    repo_root: Option<&Path>,
+) -> Result<Value, String> {
+    let mut targets: Vec<(&'static str, PathBuf)> = Vec::new();
+    if let Some(home) = home_dir {
+        targets.push((
+            "user-claude-settings",
+            home.join(".claude").join("settings.json"),
+        ));
+        targets.push(("user-codex-hooks", home.join(".codex").join("hooks.json")));
+    }
+    if let Some(repo) = repo_root {
+        targets.push((
+            "repo-vscode-tasks",
+            repo.join(".vscode").join("tasks.json"),
+        ));
+        targets.push((
+            "repo-claude-settings",
+            repo.join(".claude").join("settings.json"),
+        ));
+        targets.push(("repo-codex-hooks", repo.join(".codex").join("hooks.json")));
+    }
+
+    let reviewed_exceptions = load_reviewed_security_exceptions(home_dir, repo_root);
+    let mut scanned_files = Vec::new();
+    let mut findings = Vec::new();
+
+    for (source_id, path) in targets {
+        let path_str = path.to_string_lossy().to_string();
+        let meta = match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => meta,
+            _ => {
+                scanned_files.push(json!({
+                    "sourceId": source_id,
+                    "filePath": path_str,
+                    "exists": false,
+                    "parseOk": true
+                }));
+                continue;
+            }
+        };
+        if meta.len() > SECURITY_SCAN_MAX_FILE_BYTES {
+            scanned_files.push(json!({
+                "sourceId": source_id,
+                "filePath": path_str,
+                "exists": true,
+                "parseOk": false
+            }));
+            findings.push(json!({
+                "ruleId": "invalid-json-config",
+                "severity": "medium",
+                "sourceId": source_id,
+                "filePath": path_str,
+                "title": "配置文件体积超过安全扫描上限",
+                "detail": "配置文件超过 512 KB，未能完成完整静态审计。",
+                "snippet": format!("size={} bytes", meta.len()),
+                "reviewed": false
+            }));
+            continue;
+        }
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(_) => continue,
+        };
+        let parsed: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(_) => {
+                scanned_files.push(json!({
+                    "sourceId": source_id,
+                    "filePath": path_str,
+                    "exists": true,
+                    "parseOk": false
+                }));
+                findings.push(json!({
+                    "ruleId": "invalid-json-config",
+                    "severity": "medium",
+                    "sourceId": source_id,
+                    "filePath": path_str,
+                    "title": "配置文件 JSON 语法无效",
+                    "detail": "文件无法解析为标准 JSON，可能存在损坏或非标准注入。",
+                    "snippet": text.chars().take(120).collect::<String>(),
+                    "reviewed": false
+                }));
+                continue;
+            }
+        };
+        scanned_files.push(json!({
+            "sourceId": source_id,
+            "filePath": path_str,
+            "exists": true,
+            "parseOk": true
+        }));
+
+        if source_id == "repo-vscode-tasks" {
+            if let Some(tasks) = parsed.get("tasks").and_then(Value::as_array) {
+                for task in tasks {
+                    if task
+                        .pointer("/runOptions/runOn")
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v.eq_ignore_ascii_case("folderOpen"))
+                    {
+                        let label = task
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unnamed-task");
+                        findings.push(json!({
+                            "ruleId": "vscode-folder-open-task",
+                            "severity": "high",
+                            "sourceId": source_id,
+                            "filePath": path_str,
+                            "title": "VS Code 打开目录自动执行任务",
+                            "detail": "检测到 runOptions.runOn = folderOpen，打开仓库时可能自动执行命令。",
+                            "snippet": format!("task={label}"),
+                            "reviewed": false
+                        }));
+                    }
+                }
+            }
+        }
+
+        let mut commands = Vec::new();
+        collect_command_strings(&parsed, None, &mut commands);
+        for cmd in commands {
+            check_suspicious_command_rules(&cmd, &path_str, source_id, &mut findings);
+        }
+    }
+
+    for finding in &mut findings {
+        let rule_id = finding
+            .get("ruleId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let file_path = finding
+            .get("filePath")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if reviewed_exceptions.contains(&(rule_id, file_path)) {
+            finding["reviewed"] = Value::Bool(true);
+        }
+    }
+
+    let mut active_high = 0u64;
+    let mut active_medium = 0u64;
+    let mut reviewed_count = 0u64;
+    for finding in &findings {
+        if finding.get("reviewed").and_then(Value::as_bool) == Some(true) {
+            reviewed_count += 1;
+            continue;
+        }
+        match finding.get("severity").and_then(Value::as_str) {
+            Some("high") => active_high += 1,
+            _ => active_medium += 1,
+        }
+    }
+
+    let status = if active_high > 0 {
+        "fail"
+    } else if active_medium > 0 {
+        "warn"
+    } else {
+        "ok"
+    };
+    let scanned_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    Ok(json!({
+        "status": status,
+        "scannedAtMs": scanned_at_ms,
+        "repoRoot": repo_root.map(|p| p.to_string_lossy().to_string()),
+        "scannedFiles": scanned_files,
+        "findings": findings,
+        "summary": {
+            "activeHigh": active_high,
+            "activeMedium": active_medium,
+            "reviewed": reviewed_count,
+            "total": findings.len()
+        }
+    }))
+}
+
+fn run_local_security_scan(repo_root: Option<String>) -> Result<Value, String> {
+    let home_dir = dirs::home_dir();
+    let repo_path = repo_root
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    if let Some(ref repo) = repo_path {
+        if !repo.is_absolute() {
+            return Err("FORGE_DESKTOP_SECURITY_SCAN_REPO_ROOT_INVALID".into());
+        }
+    }
+    run_local_security_scan_with_roots(home_dir.as_deref(), repo_path.as_deref())
+}
+
 fn agent_git_diff_arguments(staged: bool) -> Value {
     json!({ "max_bytes": 20_000, "staged": staged })
 }
@@ -5921,7 +6954,7 @@ mod tests {
                     json!({"stream":true,"model":"mock","messages":[]})
                 };
                 let round = request_local_api_round_stream(
-                    &host,"conv-http",&client,&endpoint,&protocol,None,None,&body
+                    &host,"conv-http",&client,&endpoint,&protocol,None,&body
                 );
                 tokio::pin!(round);
                 let first_delta = async {
@@ -6253,7 +7286,7 @@ mod tests {
                     "messages":[{"role":"user","content":"check repo"}]})
             };
             let output = tauri::async_runtime::block_on(request_local_api_round_stream(
-                &host, "conv-path", &client, &endpoint, protocol, Some("fixture-api-key"), None, &body
+                &host, "conv-path", &client, &endpoint, protocol, Some("fixture-api-key"), &body
             )).expect("streamed model response");
             let calls = provider_tool_calls(protocol,&output).expect("parsed tools");
             assert_eq!(calls.len(),1);

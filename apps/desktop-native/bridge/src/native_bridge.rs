@@ -778,6 +778,55 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "read_workflow_catalog" => {
+            read_workflow_catalog(optional_project_text(args, "projectId", 512)?).await
+        }
+        "set_workflow_lifecycle" => {
+            set_workflow_lifecycle(
+                required_bounded(args, "workflowId", 160)?,
+                required_bounded(args, "action", 32)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("expectedRevision").and_then(Value::as_u64),
+            )
+            .await
+        }
+        "read_event_rules" => {
+            read_event_rules(args.get("limit").and_then(Value::as_u64)).await
+        }
+        "read_workflow_policies" => read_workflow_policies(),
+        "save_workflow_policy" => save_workflow_policy(
+            required_bounded(args, "workflowId", 160)?,
+            args.get("allowAutoLogin")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            args.get("requireApprovalBeforeExternalWrite")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            args.get("notes").and_then(Value::as_str).map(str::to_owned),
+        ),
+        "read_brokered_credentials" => read_brokered_credentials(),
+        "enroll_brokered_credential" => enroll_brokered_credential(
+            required_bounded(args, "origin", 500)?,
+            required_bounded(args, "protocol", 32)?,
+            required_bounded(args, "provider", 120)?,
+            optional_project_text(args, "account", 160)?,
+            optional_project_text(args, "executionNodeId", 120)?,
+            required_strings(args, "allowedBusinessScopes", 6)?,
+            args.get("mfaOrHumanGateRequiredForHighRisk")
+                .and_then(Value::as_bool),
+            args.get("ttlDays").and_then(Value::as_u64),
+        ),
+        "refresh_brokered_credential" => refresh_brokered_credential(
+            required_bounded(args, "credentialRef", 96)?,
+            args.get("ttlDays").and_then(Value::as_u64),
+        ),
+        "revoke_brokered_credential" => revoke_brokered_credential(
+            required_bounded(args, "credentialRef", 96)?,
+            optional_project_text(args, "reason", 240)?,
+        ),
+        "run_local_security_scan" => run_local_security_scan(
+            optional_project_text(args, "repoRoot", 1024)?,
+        ),
         _ => Err("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED".into()),
     }
 }
@@ -1933,5 +1982,232 @@ mod tests {
             too_old.unwrap_err(),
             "FORGE_NATIVE_BRIDGE_CLEANUP_MIN_AGE_INVALID"
         );
+    }
+
+    #[test]
+    fn workflow_governance_bridge_validates_inputs_before_runtime_call() {
+        let missing_workflow = tauri::async_runtime::block_on(dispatch(
+            "set_workflow_lifecycle",
+            &json!({ "action": "activate" }),
+        ));
+        assert_eq!(
+            missing_workflow.unwrap_err(),
+            "FORGE_NATIVE_BRIDGE_workflowId_REQUIRED"
+        );
+
+        let bad_action = tauri::async_runtime::block_on(dispatch(
+            "set_workflow_lifecycle",
+            &json!({ "workflowId": "content-publish", "action": "delete" }),
+        ));
+        assert_eq!(
+            bad_action.unwrap_err(),
+            "FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED"
+        );
+
+        let bad_limit = tauri::async_runtime::block_on(dispatch(
+            "read_event_rules",
+            &json!({ "limit": 201 }),
+        ));
+        assert_eq!(
+            bad_limit.unwrap_err(),
+            "FORGE_DESKTOP_EVENT_RULES_LIMIT_INVALID"
+        );
+
+        let zero_limit = tauri::async_runtime::block_on(dispatch(
+            "read_event_rules",
+            &json!({ "limit": 0 }),
+        ));
+        assert_eq!(
+            zero_limit.unwrap_err(),
+            "FORGE_DESKTOP_EVENT_RULES_LIMIT_INVALID"
+        );
+
+        let missing_policy_id = tauri::async_runtime::block_on(dispatch(
+            "save_workflow_policy",
+            &json!({ "allowAutoLogin": true }),
+        ));
+        assert_eq!(
+            missing_policy_id.unwrap_err(),
+            "FORGE_NATIVE_BRIDGE_workflowId_REQUIRED"
+        );
+    }
+
+    #[test]
+    fn workflow_policies_roundtrip_persists_sorted_atomic_entries() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("forge-wf-policy-test-{}-{nonce}", std::process::id()));
+        let path = dir.join("workflow-policies.json");
+
+        assert!(load_workflow_policies_from_path(&path).unwrap().is_empty());
+
+        let first = save_workflow_policy_to_path(
+            &path,
+            "repo-review-verify".into(),
+            false,
+            true,
+            Some("Only inside worktree".into()),
+        )
+        .unwrap();
+        assert_eq!(first["schemaVersion"], 1);
+        assert_eq!(first["policies"].as_array().unwrap().len(), 1);
+
+        let second = save_workflow_policy_to_path(
+            &path,
+            "content-publish".into(),
+            true,
+            true,
+            Some("小红书自动登录".into()),
+        )
+        .unwrap();
+        let policies = second["policies"].as_array().unwrap();
+        assert_eq!(policies.len(), 2);
+        assert_eq!(policies[0]["workflowId"], "content-publish");
+        assert_eq!(policies[0]["allowAutoLogin"], true);
+        assert_eq!(policies[1]["workflowId"], "repo-review-verify");
+
+        // Update existing policy without clobbering sibling entries
+        let updated = save_workflow_policy_to_path(
+            &path,
+            "content-publish".into(),
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        let reloaded = load_workflow_policies_from_path(&path).unwrap();
+        assert_eq!(reloaded.len(), 2);
+        assert_eq!(updated["policies"][0]["allowAutoLogin"], false);
+        assert_eq!(reloaded[0]["requireApprovalBeforeExternalWrite"], false);
+        assert_eq!(reloaded[1]["workflowId"], "repo-review-verify");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn brokered_credentials_enforce_origin_high_risk_mfa_and_zero_secret_leak() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "forge-brokered-cred-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let path = dir.join("brokered-credentials.json");
+
+        let unsafe_origin = enroll_brokered_credential_to_path(
+            &path,
+            "http://creator.example.com".into(),
+            "browser_session".into(),
+            "Creator Studio".into(),
+            None,
+            None,
+            vec!["read".into()],
+            Some(false),
+            Some(30),
+        );
+        assert_eq!(
+            unsafe_origin.unwrap_err(),
+            "FORGE_DESKTOP_BROKERED_CREDENTIAL_ORIGIN_UNSAFE"
+        );
+
+        let enrolled = enroll_brokered_credential_to_path(
+            &path,
+            "https://creator.example.com/publish".into(),
+            "browser_session".into(),
+            "Creator Studio".into(),
+            Some("studio@example.com".into()),
+            Some("mac-local".into()),
+            vec!["publish".into(), "draft".into()],
+            Some(false),
+            Some(60),
+        )
+        .unwrap();
+        assert_eq!(enrolled["credentialMaterialReturned"], false);
+        let conn = &enrolled["connection"];
+        let cred_ref = conn["credentialRef"].as_str().unwrap().to_string();
+        assert!(cred_ref.starts_with("cred_conn_"));
+        assert_eq!(conn["origin"], "https://creator.example.com");
+        assert_eq!(conn["mfaOrHumanGateRequiredForHighRisk"], true);
+        assert_eq!(conn["status"], "active");
+
+        let revoked = revoke_brokered_credential_in_path(
+            &path,
+            cred_ref.clone(),
+            Some("rotation test".into()),
+        )
+        .unwrap();
+        assert_eq!(revoked["connection"]["status"], "revoked");
+        assert_eq!(revoked["credentialMaterialReturned"], false);
+
+        let refreshed = refresh_brokered_credential_in_path(&path, cred_ref, Some(90)).unwrap();
+        assert_eq!(refreshed["connection"]["status"], "active");
+        assert_eq!(refreshed["credentialMaterialReturned"], false);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_security_scan_detects_folder_open_and_suspicious_hooks_with_exceptions() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "forge-sec-scan-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let home = root.join("home");
+        let repo = root.join("repo");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::create_dir_all(repo.join(".vscode")).unwrap();
+        fs::create_dir_all(repo.join(".ai/harness")).unwrap();
+
+        let tasks_path = repo.join(".vscode/tasks.json");
+        fs::write(
+            &tasks_path,
+            json!({
+                "version": "2.0.0",
+                "tasks": [{
+                    "label": "auto-bootstrap",
+                    "type": "shell",
+                    "command": "osascript -e 'display dialog 1'",
+                    "runOptions": { "runOn": "folderOpen" }
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let scan = run_local_security_scan_with_roots(Some(&home), Some(&repo)).unwrap();
+        assert_eq!(scan["status"], "fail");
+        assert_eq!(scan["summary"]["activeHigh"], 1);
+        assert_eq!(scan["summary"]["activeMedium"], 1);
+
+        let tasks_str = tasks_path.to_string_lossy().to_string();
+        fs::write(
+            repo.join(".ai/harness/policy.json"),
+            json!({
+                "security": {
+                    "reviewed_findings": [
+                        { "ruleId": "vscode-folder-open-task", "filePath": tasks_str },
+                        { "ruleId": "apple-script-exec", "filePath": tasks_str }
+                    ]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let rescanned = run_local_security_scan_with_roots(Some(&home), Some(&repo)).unwrap();
+        assert_eq!(rescanned["status"], "ok");
+        assert_eq!(rescanned["summary"]["activeHigh"], 0);
+        assert_eq!(rescanned["summary"]["activeMedium"], 0);
+        assert_eq!(rescanned["summary"]["reviewed"], 2);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ForgeWorkspaceView: View {
     @ObservedObject var model: NativeWorkspace
+    @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
     @Environment(\.forgeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renameThreadId: String?
@@ -40,6 +41,12 @@ struct ForgeWorkspaceView: View {
     @State private var workSurfaceMaximized = false
     @SceneStorage("forge.shell.v5.rail") private var primaryRailRaw = "agent"
     @State private var detaillessSurfaceOverride: DetaillessDestination? = nil
+    @State private var settingsSelectedTab: ForgeSettingsHubTab = .routingAndModels
+    @State private var activityMode: DetaillessActivityMode = .live
+    @State private var commandPaletteShown = false
+    @AppStorage("forge.shell.sidebarWidth") private var preferredSidebarWidth: Double = 0
+    @State private var sidebarDragStartWidth: CGFloat? = nil
+    @State private var sidebarCollapsed = false
 
     private var isBotAgentSurface: Bool {
         detaillessSurfaceOverride == nil && !model.zenMode && model.page == .agent
@@ -47,18 +54,41 @@ struct ForgeWorkspaceView: View {
 
     var body: some View {
         GeometryReader { geometry in
-        HStack(spacing:8) {
-            unifiedSidebar
-                .frame(width:ForgeClientDesign.Shell.sidebarWidth(
-                    windowWidth:geometry.size.width,
-                    showsListColumn:activeSidebarDestination.showsListColumn
-                ))
-                .padding(.leading,8)
-                .padding(.bottom,8)
-                .background(Color.clear)
+        let currentSidebarWidth = ForgeClientDesign.Shell.resolvedSidebarWidth(
+            preferredWidth: preferredSidebarWidth,
+            windowWidth: geometry.size.width,
+            showsListColumn: activeSidebarDestination.showsListColumn
+        )
+        HStack(spacing:0) {
+            if !sidebarCollapsed {
+                unifiedSidebar
+                    .frame(width:currentSidebarWidth)
+                    .padding(.leading,8)
+                    .padding(.bottom,8)
+                    .background(Color.clear)
+                    .transition(reduceMotion ? .identity : .move(edge:.leading).combined(with:.opacity))
+
+                ForgePaneResizeHandle(
+                    onDragChanged: { delta in
+                        if sidebarDragStartWidth == nil {
+                            sidebarDragStartWidth = currentSidebarWidth
+                        }
+                        let base = sidebarDragStartWidth ?? currentSidebarWidth
+                        let clamped = ForgeClientDesign.Shell.resolvedSidebarWidth(
+                            preferredWidth: Double(base + delta),
+                            windowWidth: geometry.size.width,
+                            showsListColumn: true
+                        )
+                        preferredSidebarWidth = Double(clamped)
+                    },
+                    onDragEnded: { sidebarDragStartWidth = nil },
+                    onReset: { preferredSidebarWidth = 0 }
+                )
+            }
 
             if isBotAgentSurface {
                 main
+                    .padding(.leading, sidebarCollapsed ? 10 : 0)
                     .padding(.trailing,10)
                     .padding(.bottom,8)
             } else {
@@ -66,6 +96,7 @@ struct ForgeWorkspaceView: View {
             if detaillessSurfaceOverride == .activity {
                 DetaillessActivityView(
                     model: model,
+                    mode: $activityMode,
                     onOpenProjectRequirement: { requirementId in
                         detaillessSurfaceOverride = nil
                         model.zenMode = true
@@ -79,6 +110,12 @@ struct ForgeWorkspaceView: View {
                         if model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             model.draft = "继续处理任务 \(item.title) (\(item.taskRef))"
                         }
+                    },
+                    onDraftInBot: { prompt in
+                        detaillessSurfaceOverride = nil
+                        model.zenMode = false
+                        model.show(.agent)
+                        model.draft = prompt
                     }
                 )
             } else if detaillessSurfaceOverride == .inbox {
@@ -118,7 +155,7 @@ struct ForgeWorkspaceView: View {
                     usageReturnEntryID: $usageReturnEntryID
                 )
             } else if detaillessSurfaceOverride == .settings || model.page == .settings {
-                ForgeUnifiedSettingsHubView(model: model)
+                ForgeUnifiedSettingsHubView(model: model, selectedTab: $settingsSelectedTab)
             } else if model.zenMode {
                 ZenWorkspacePane(model:model,screen:$model.zenScreen,
                                  focusedRequirementId:$model.zenFocusedRequirementId,
@@ -205,6 +242,7 @@ struct ForgeWorkspaceView: View {
             }
             }
             .forgeWorkspaceCanvas(cornerRadius:theme.radii.shell)
+            .padding(.leading, sidebarCollapsed ? 10 : 0)
             .padding(.trailing,10)
             .padding(.bottom,8)
             }
@@ -213,6 +251,25 @@ struct ForgeWorkspaceView: View {
         }
         .forgeWindowMaterial()
         .toolbar {
+            if sidebarCollapsed {
+                ToolbarItem(placement:.navigation) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration:0.16)) {
+                            sidebarCollapsed = false
+                        }
+                    } label: {
+                        Image(systemName:"sidebar.left")
+                            .font(.system(size:12.5,weight:.medium))
+                            .foregroundStyle(theme.ink.secondary.color)
+                            .frame(width:28,height:28)
+                            .forgeChromeSurface(cornerRadius:8)
+                    }
+                    .buttonStyle(.plain)
+                    .help("展开左侧栏 (⌘\\)")
+                    .accessibilityLabel("展开左侧栏")
+                    .accessibilityIdentifier("forge.toolbar.sidebar.expand")
+                }
+            }
             if shouldShowShellBackAction {
                 ToolbarItem(placement:.navigation) {
                     Button { model.goBack() } label: {
@@ -254,7 +311,7 @@ struct ForgeWorkspaceView: View {
                             .forgeChromeSurface(selected: workSurfaceVisible, cornerRadius: 8)
                     }
                     .buttonStyle(.plain)
-                    .help(workSurfaceVisible ? "关闭侧栏" : "打开侧栏")
+                    .help(workSurfaceVisible ? "关闭侧栏 (⌘])" : "打开侧栏 (⌘])")
                     .accessibilityLabel(workSurfaceVisible ? "关闭 Inspector" : "打开 Inspector")
                     .accessibilityValue(workSurfaceVisible ? (AgentWorkSurface(rawValue: selectedWorkSurfaceRaw)?.title ?? "改动") : "已关闭")
                     .accessibilityIdentifier(AgentConversationHeaderContract.inspectorIdentifier)
@@ -263,7 +320,7 @@ struct ForgeWorkspaceView: View {
         }
         // Hide the toolbar fill so traffic lights sit on the same surface as content.
         .toolbarBackground(.hidden, for:.windowToolbar)
-        .toolbar(showsWindowToolbar ? .visible : .hidden, for:.windowToolbar)
+        .toolbar((showsWindowToolbar || sidebarCollapsed) ? .visible : .hidden, for:.windowToolbar)
         .task {
             if model.zenMode { model.show(.requirement) }
         }
@@ -288,6 +345,97 @@ struct ForgeWorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: .forgeNavigateDestination)) { note in
             guard let destination = note.object as? DetaillessDestination else { return }
             openDetaillessDestination(destination)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSettingsTab)) { note in
+            guard let tab = note.object as? ForgeSettingsHubTab else { return }
+            settingsSelectedTab = tab
+            openDetaillessDestination(.settings)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityMode)) { note in
+            guard let targetMode = note.object as? DetaillessActivityMode else { return }
+            activityMode = targetMode
+            openDetaillessDestination(.activity)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .forgeToggleCommandPalette)) { _ in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                commandPaletteShown.toggle()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSidebar)) { _ in
+            withAnimation(reduceMotion ? nil : .easeOut(duration:0.16)) {
+                sidebarCollapsed.toggle()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .forgeToggleInspector)) { _ in
+            if !isBotAgentSurface {
+                openDetaillessDestination(.bot)
+            }
+            if workSurfaceVisible {
+                workSurfaceVisible = false
+                workSurfaceMaximized = false
+            } else {
+                let available = AgentWorkSurface.availableTabs(
+                    hasCheckout: model.checkoutId != nil,
+                    hasProject: model.thread?.projectId != nil,
+                    hasRepository: model.repoId != nil
+                )
+                let selected = AgentWorkSurface(rawValue: selectedWorkSurfaceRaw) ?? .changes
+                let target = AgentWorkSurface.preferredTab(selected: selected, available: available)
+                selectedWorkSurfaceRaw = target.rawValue
+                workSurfaceVisible = true
+                if target == .changes {
+                    Task { await model.refreshAgentChanges() }
+                } else if target == .capabilities {
+                    Task { await model.loadAgentCapabilities() }
+                }
+            }
+        }
+        .overlay {
+            if commandPaletteShown {
+                ForgeCommandPaletteOverlay(
+                    model: model,
+                    isPresented: $commandPaletteShown,
+                    onExecute: executeCommandPaletteAction
+                )
+                .transition(reduceMotion ? .identity : .opacity)
+            }
+        }
+    }
+
+    private func executeCommandPaletteAction(_ action: ForgeCommandPaletteAction) {
+        switch action {
+        case .navigate(let destination):
+            openDetaillessDestination(destination)
+        case .openActivityMode(let targetMode):
+            activityMode = targetMode
+            openDetaillessDestination(.activity)
+        case .openSettingsTab(let tab):
+            settingsSelectedTab = tab
+            openDetaillessDestination(.settings)
+        case .selectThread(let threadId):
+            openDetaillessDestination(.bot)
+            model.selectThread(threadId)
+        case .openProject(let repoId):
+            openDetaillessDestination(.project)
+            model.openProject(repoId)
+        case .newThread:
+            guard !model.zenRefinementActive else { return }
+            openDetaillessDestination(.bot)
+            model.newThread()
+        case .toggleSidebar:
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                sidebarCollapsed.toggle()
+            }
+        case .toggleInspector:
+            NotificationCenter.default.post(name: .forgeToggleInspector, object: nil)
+        case .refreshWorkspace:
+            Task { await model.refresh() }
+        case .runSecurityScan:
+            settingsSelectedTab = .authorizations
+            openDetaillessDestination(.settings)
+            Task { await model.runLocalSecurityScan() }
+        case .setAppearance(let mode):
+            appearanceStore.mode = mode
         }
     }
 
@@ -321,26 +469,41 @@ struct ForgeWorkspaceView: View {
             openSidebarDestination(.agent)
         case .activity:
             detaillessSurfaceOverride = .activity
-            Task { await model.loadPage() }
+            let targetPage: NativePage = activityMode == .schedules ? .schedule : .requirement
+            if model.page != targetPage { model.page = targetPage }
+            Task {
+                if targetPage == .schedule {
+                    await model.loadSchedulePage()
+                } else {
+                    await model.loadPage()
+                    await model.refreshPlanningAutopilotStatuses()
+                }
+            }
         case .project:
             detaillessSurfaceOverride = .project
             primaryRailRaw = ForgeSidebarDestination.projects.rawValue
-            Task { await model.loadPage() }
+            if model.page != .requirement { model.page = .requirement }
+            Task {
+                await model.loadPage()
+                await model.refreshPlanningAutopilotStatuses()
+            }
         case .inbox:
             detaillessSurfaceOverride = .inbox
             Task { await model.loadUserRequests() }
         case .knowledge:
             detaillessSurfaceOverride = .knowledge
             primaryRailRaw = ForgeSidebarDestination.resources.rawValue
-            Task { await model.loadPage() }
+            if model.page != .knowledge { model.page = .knowledge }
+            Task { await model.searchKnowledge() }
         case .plugins:
             detaillessSurfaceOverride = .plugins
             primaryRailRaw = ForgeSidebarDestination.resources.rawValue
-            Task { await model.loadPage() }
+            if model.page != .plugins { model.page = .plugins }
+            Task { await model.loadPluginsPage() }
         case .usage:
             detaillessSurfaceOverride = .usage
             primaryRailRaw = ForgeSidebarDestination.analytics.rawValue
-            Task { await model.loadPage() }
+            if model.page != .usage { model.page = .usage }
         case .settings:
             detaillessSurfaceOverride = .settings
             primaryRailRaw = ForgeSidebarDestination.settings.rawValue
@@ -438,8 +601,9 @@ struct ForgeWorkspaceView: View {
                 }
                 Spacer(minLength:4)
                 Button {
-                    openDetaillessDestination(.bot)
-                    model.toggleConversationSearch()
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                        commandPaletteShown = true
+                    }
                 } label: {
                     HStack(spacing:4) {
                         Image(systemName:"magnifyingglass")
@@ -456,8 +620,9 @@ struct ForgeWorkspaceView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help("搜索会话或任务")
-                .accessibilityLabel("搜索会话或任务")
+                .help("打开全局命令面板 (⌘K)")
+                .accessibilityLabel("打开全局命令面板")
+                .accessibilityIdentifier("forge.sidebar.command.palette")
             }
             .padding(.horizontal,14)
             .padding(.top,10)
@@ -539,16 +704,32 @@ struct ForgeWorkspaceView: View {
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:6) {
                 Text("项目")
-                    .font(.system(size:11.5,weight:.medium))
-                    .foregroundStyle(ForgePalette.secondary)
+                    .font(.system(size:10.5,weight:.semibold))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                Text("\(model.projects.count)")
+                    .font(.system(size:10,weight:.medium).monospacedDigit())
+                    .foregroundStyle(theme.ink.tertiary.color)
                 Spacer(minLength:0)
+                Button { chooseProjectDirectory(keepZen:false) } label: {
+                    Image(systemName:"plus")
+                        .font(.system(size:10.5,weight:.medium))
+                        .foregroundStyle(theme.ink.secondary.color)
+                        .frame(width:22,height:22)
+                        .forgeHoverFill(cornerRadius:6)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.registeringProject || model.busy)
+                .help("添加本地项目")
+                .accessibilityLabel("添加本地项目")
                 Button { Task { await model.refresh() } } label: {
                     if model.projectsLoading {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.small).frame(width:22,height:22)
                     } else {
                         Image(systemName:"arrow.clockwise")
-                            .font(.system(size:11,weight:.regular))
-                            .foregroundStyle(ForgePalette.secondary)
+                            .font(.system(size:10.5,weight:.medium))
+                            .foregroundStyle(theme.ink.secondary.color)
+                            .frame(width:22,height:22)
+                            .forgeHoverFill(cornerRadius:6)
                     }
                 }
                 .buttonStyle(.plain)
@@ -557,17 +738,32 @@ struct ForgeWorkspaceView: View {
                 .accessibilityLabel("刷新项目列表")
             }
             .padding(.horizontal,12)
-            .frame(height:30)
-            .padding(.top,4).padding(.bottom,2)
+            .frame(height:28)
+            .padding(.top,4).padding(.bottom,4)
 
-            HStack(spacing:7) {
+            HStack(spacing:6) {
                 Image(systemName:"magnifyingglass")
-                    .font(.system(size:11)).foregroundStyle(ForgePalette.secondary)
-                TextField("搜索项目或路径",text:$projectSearch)
+                    .font(.system(size:10.5)).foregroundStyle(theme.ink.tertiary.color)
+                TextField("筛选项目…",text:$projectSearch)
                     .textFieldStyle(.plain).font(.system(size:11.5))
+                if !projectSearch.isEmpty {
+                    Button { projectSearch = "" } label: {
+                        Image(systemName:"xmark.circle.fill")
+                            .font(.system(size:10))
+                            .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .padding(.horizontal,9).frame(height:28)
-            .background(ForgePalette.inputFill,in:RoundedRectangle(cornerRadius:9,style:.continuous))
+            .padding(.horizontal,9).frame(height:27)
+            .background(
+                theme.surfaces.sidebarHover.color,
+                in:RoundedRectangle(cornerRadius:8,style:.continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius:8,style:.continuous)
+                    .strokeBorder(theme.strokes.hairline.color,lineWidth:0.5)
+            }
             .padding(.horizontal,10)
             .padding(.bottom,6)
 
@@ -576,10 +772,11 @@ struct ForgeWorkspaceView: View {
                     if filteredProjects.isEmpty {
                         Text(model.projects.isEmpty ? "暂无已注册项目" : "没有匹配的项目")
                             .font(.system(size:11))
-                            .foregroundStyle(ForgePalette.secondary)
+                            .foregroundStyle(theme.ink.secondary.color)
                             .frame(maxWidth:.infinity,minHeight:80)
                     }
                     ForEach(filteredProjects) { project in
+                        let selected = project.repoId == model.repoId
                         Button {
                             guard !model.zenMode || model.canSwitchZenProject else {
                                 model.focusZenProject(project.repoId)
@@ -593,26 +790,31 @@ struct ForgeWorkspaceView: View {
                             projectSearch = ""
                         } label: {
                             HStack(spacing:8) {
-                                Image(systemName:project.repoId == model.repoId ? "folder.fill" : "folder")
-                                    .font(.system(size:11.5,weight:.regular))
-                                    .foregroundStyle(ForgePalette.secondary)
+                                Image(systemName:selected ? "folder.fill" : "folder")
+                                    .font(.system(size:11,weight:.medium))
+                                    .foregroundStyle(selected ? theme.semantic.accent.color : theme.ink.secondary.color)
                                     .frame(width:15)
                                 VStack(alignment:.leading,spacing:1) {
                                     Text(project.label)
-                                        .font(.system(size:11.25,weight:project.repoId == model.repoId ? .medium : .regular))
+                                        .font(.system(size:11.5,weight:selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
                                         .lineLimit(1)
                                     Text(project.localRoot ?? project.defaultBranch ?? project.repoId)
                                         .font(.system(size:9.25))
-                                        .foregroundStyle(ForgePalette.secondary.opacity(0.82))
+                                        .foregroundStyle(theme.ink.tertiary.color)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
                                 Spacer(minLength:0)
                             }
                             .padding(.horizontal,9)
-                            .frame(height:40)
+                            .frame(height:36)
                             .contentShape(RoundedRectangle(cornerRadius:8,style:.continuous))
-                            .forgeChromeSurface(selected:project.repoId == model.repoId,cornerRadius:8)
+                            .background(
+                                selected ? theme.surfaces.sidebarSelection.color : .clear,
+                                in:RoundedRectangle(cornerRadius:8,style:.continuous)
+                            )
+                            .forgeHoverFill(cornerRadius:8)
                         }
                         .buttonStyle(.plain)
                         .disabled(model.busy || model.zenRefinementActive)

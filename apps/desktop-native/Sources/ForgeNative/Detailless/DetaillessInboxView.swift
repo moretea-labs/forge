@@ -1,15 +1,39 @@
 import SwiftUI
 
+enum DetaillessInboxFilter: String, CaseIterable, Identifiable {
+  case all = "全部"
+  case decision = "待决策"
+  case delivery = "交付结果"
+  case failure = "异常失败"
+
+  var id: String { rawValue }
+
+  func matches(_ item: DetaillessInboxDedupeItem) -> Bool {
+    switch self {
+    case .all: return true
+    case .decision: return item.category.taskStatus == .waitingDecision || item.category.taskStatus == .blocked
+    case .delivery: return item.category.taskStatus == .delivered
+    case .failure: return item.category.taskStatus == .failed
+    }
+  }
+}
+
 /// First-class Scheme 1 Precision Graphite Inbox view (#743 / #649 item 4).
 /// Surfaces only deduped deliveries, human decisions, and real failures;
 /// routine tool logs and retries never become Inbox notifications.
 struct DetaillessInboxView: View {
   @ObservedObject var model: NativeWorkspace
   @State private var decisionsByRequestId: [String: String] = [:]
+  @State private var filter: DetaillessInboxFilter = .all
+  @State private var resolvingRequestId: String? = nil
   @Environment(\.forgeTheme) private var theme
 
   private var dedupedItems: [DetaillessInboxDedupeItem] {
     DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests)
+  }
+
+  private var filteredItems: [DetaillessInboxDedupeItem] {
+    dedupedItems.filter { filter.matches($0) }
   }
 
   private var statusPill: (status: ForgeTaskStatus, detail: String?)? {
@@ -23,23 +47,35 @@ struct DetaillessInboxView: View {
       title: "Inbox",
       statusPill: statusPill
     ) {
-      Button {
-        Task { await model.loadUserRequests() }
-      } label: {
-        if model.userRequestsLoading {
-          ProgressView().controlSize(.small)
-        } else {
-          Image(systemName: "arrow.clockwise")
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 28, height: 28)
-            .forgeHoverFill(cornerRadius: 7)
+      HStack(spacing: 10) {
+        if !dedupedItems.isEmpty {
+          ForgeSegmentedControl(
+            options: DetaillessInboxFilter.allCases,
+            selection: $filter,
+            title: { option in
+              let count = dedupedItems.filter { option.matches($0) }.count
+              return option == .all ? "\(option.rawValue) (\(count))" : (count > 0 ? "\(option.rawValue) \(count)" : option.rawValue)
+            }
+          )
         }
+        Button {
+          Task { await model.loadUserRequests() }
+        } label: {
+          if model.userRequestsLoading {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+              .frame(width: 28, height: 28)
+              .forgeHoverFill(cornerRadius: 7)
+          }
+        }
+        .buttonStyle(.plain)
+        .disabled(model.userRequestsLoading)
+        .help("刷新收件箱")
+        .accessibilityLabel("刷新收件箱")
       }
-      .buttonStyle(.plain)
-      .disabled(model.userRequestsLoading)
-      .help("刷新收件箱")
-      .accessibilityLabel("刷新收件箱")
     } content: {
       ScrollView {
         VStack(alignment: .leading, spacing: theme.metrics.sectionGap) {
@@ -52,8 +88,10 @@ struct DetaillessInboxView: View {
           }
           if dedupedItems.isEmpty {
             emptyInboxCard
+          } else if filteredItems.isEmpty {
+            filteredEmptyCard
           } else {
-            ForEach(dedupedItems) { item in
+            ForEach(filteredItems) { item in
               inboxCard(for: item)
             }
           }
@@ -87,8 +125,30 @@ struct DetaillessInboxView: View {
     }
   }
 
+  private var filteredEmptyCard: some View {
+    ForgeSurfaceCard {
+      HStack(spacing: 10) {
+        Image(systemName: "line.3.horizontal.decrease.circle")
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(theme.ink.tertiary.color)
+        VStack(alignment: .leading, spacing: 3) {
+          Text("「\(filter.rawValue)」分类下暂无待处理项")
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Text("可以切回「全部」查看其余 \(dedupedItems.count) 项请求。")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        Spacer(minLength: 8)
+        Button("查看全部") { filter = .all }
+          .buttonStyle(.forgeSecondary)
+      }
+    }
+  }
+
   private func inboxCard(for item: DetaillessInboxDedupeItem) -> some View {
     let request = item.primaryRequest
+    let isResolving = resolvingRequestId == request.requestId
     let binding = Binding<String>(
       get: { decisionsByRequestId[request.requestId] ?? "" },
       set: { decisionsByRequestId[request.requestId] = $0 }
@@ -124,26 +184,67 @@ struct DetaillessInboxView: View {
       }
 
       HStack(spacing: 8) {
-        TextField("输入你的决定或处理说明…", text: binding)
+        TextField("输入你的决定或处理说明（回车直接提交）…", text: binding)
           .forgeInputSurface(cornerRadius: theme.radii.control)
-        Button("提交决定") {
-          let text = decisionsByRequestId[request.requestId] ?? ""
-          Task {
-            await model.resolveUserRequest(request, decision: text, dismiss: false)
-            decisionsByRequestId[request.requestId] = nil
+          .disabled(isResolving || model.userRequestsLoading)
+          .onSubmit {
+            let trimmed = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            submitResolution(request: request, decision: trimmed, dismiss: false)
           }
-        }
-        .buttonStyle(.forgePrimary)
-        .disabled(model.userRequestsLoading || binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-        Button("忽略") {
-          Task {
-            await model.resolveUserRequest(request, decision: "dismissed", dismiss: true)
-            decisionsByRequestId[request.requestId] = nil
+        if isResolving {
+          ProgressView().controlSize(.small)
+        } else {
+          Button("批准") {
+            let note = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let decision = note.isEmpty ? "已批准" : "已批准：\(note)"
+            submitResolution(request: request, decision: decision, dismiss: false)
           }
+          .buttonStyle(.forgePrimary)
+          .disabled(model.userRequestsLoading)
+
+          Button("拒绝") {
+            let note = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let decision = note.isEmpty ? "已拒绝" : "已拒绝：\(note)"
+            submitResolution(request: request, decision: decision, dismiss: false)
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(model.userRequestsLoading)
+
+          if !binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button("提交决定") {
+              submitResolution(request: request, decision: binding.wrappedValue, dismiss: false)
+            }
+            .buttonStyle(.forgeSecondary)
+            .disabled(model.userRequestsLoading)
+          }
+
+          if let targetRepoId = request.targetRepoId, !targetRepoId.isEmpty {
+            Button("打开项目") {
+              model.selectProject(targetRepoId)
+              NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.project)
+            }
+            .buttonStyle(.forgeGhost)
+          }
+
+          Button("忽略") {
+            submitResolution(request: request, decision: "dismissed", dismiss: true)
+          }
+          .buttonStyle(.forgeGhost)
+          .disabled(model.userRequestsLoading)
         }
-        .buttonStyle(.forgeGhost)
-        .disabled(model.userRequestsLoading)
+      }
+    }
+  }
+
+  private func submitResolution(request: UserRequestDetail, decision: String, dismiss: Bool) {
+    resolvingRequestId = request.requestId
+    Task {
+      await model.resolveUserRequest(request, decision: decision, dismiss: dismiss)
+      decisionsByRequestId[request.requestId] = nil
+      if resolvingRequestId == request.requestId {
+        resolvingRequestId = nil
       }
     }
   }

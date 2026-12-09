@@ -123,6 +123,9 @@ struct ForgeTheme: Equatable, Sendable {
     let hairline: ForgeColorSpec
     let topHighlight: ForgeColorSpec
     let focusRing: ForgeColorSpec
+
+    /// Alias for card/panel borders so callers stay aligned with the semantic hairline token.
+    var cardBorder: ForgeColorSpec { hairline }
   }
 
   struct Ink: Equatable, Sendable {
@@ -226,28 +229,29 @@ struct ForgeTheme: Equatable, Sendable {
     )
   )
 
-  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Crisp Flat Alabaster Canvas).
+  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Soft Matte Porcelain Canvas).
+  /// Calibrated so the content canvas stays calm and glare-free relative to the frosted tool rails.
   static let precisionPorcelain = ForgeTheme(
     id: "precision-porcelain",
     name: "Precision Porcelain",
     isDark: false,
     surfaces: Surfaces(
-      windowBackdrop: ForgeColorSpec(hex: 0xF3F4F6, alpha: 0.35),
-      sidebarGlassTint: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.24),
-      sidebarSelection: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.12),
+      windowBackdrop: ForgeColorSpec(hex: 0xEAECEF, alpha: 0.30),
+      sidebarGlassTint: ForgeColorSpec(hex: 0xF4F5F7, alpha: 0.22),
+      sidebarSelection: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.085),
       sidebarHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.05),
-      canvasOpaque: ForgeColorSpec(hex: 0xF8FAFC, alpha: 1.0),
-      canvasRecessed: ForgeColorSpec(hex: 0xF1F5F9, alpha: 1.0),
-      card: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
-      cardElevated: ForgeColorSpec(hex: 0xF8FAFC, alpha: 1.0),
-      input: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
-      userBubble: ForgeColorSpec(hex: 0xEEF2FF, alpha: 1.0),
-      controlSecondary: ForgeColorSpec(hex: 0x0F172A, alpha: 0.045),
-      controlHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.085)
+      canvasOpaque: ForgeColorSpec(hex: 0xEFEFF3, alpha: 1.0),
+      canvasRecessed: ForgeColorSpec(hex: 0xE5E7EC, alpha: 1.0),
+      card: ForgeColorSpec(hex: 0xF7F8FA, alpha: 1.0),
+      cardElevated: ForgeColorSpec(hex: 0xEAECEF, alpha: 1.0),
+      input: ForgeColorSpec(hex: 0xF7F8FA, alpha: 1.0),
+      userBubble: ForgeColorSpec(hex: 0xE4E8F7, alpha: 1.0),
+      controlSecondary: ForgeColorSpec(hex: 0x0F172A, alpha: 0.05),
+      controlHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.09)
     ),
     strokes: Strokes(
-      hairline: ForgeColorSpec(hex: 0x0F172A, alpha: 0.085),
-      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.85),
+      hairline: ForgeColorSpec(hex: 0x0F172A, alpha: 0.095),
+      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.65),
       focusRing: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.55)
     ),
     ink: Ink(

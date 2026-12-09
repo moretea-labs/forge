@@ -119,6 +119,11 @@ struct ForgeSurfaceCard<Content: View>: View {
     .overlay {
       ForgeSpecularEdgeOverlay(cornerRadius: radius)
     }
+    .shadow(
+      color: theme.isDark ? Color.black.opacity(0.16) : Color.black.opacity(0.032),
+      radius: theme.isDark ? 6 : 4,
+      y: 1
+    )
   }
 }
 

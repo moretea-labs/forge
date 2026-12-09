@@ -123,6 +123,7 @@
     "smoke:runtime-recovery": "node --loader ./src/runtime/shared/node-ts-loader.mjs scripts/smoke-runtime-recovery.ts",
     "smoke:control-plane-failure-domain": "node --loader ./src/runtime/shared/node-ts-loader.mjs scripts/smoke-control-plane-failure-domain.ts",
     "smoke:mcp-http-runtime": "node --loader ./src/runtime/shared/node-ts-loader.mjs scripts/smoke-mcp-http-runtime.ts",
+    "dispatch:serve": "node --loader ./src/runtime/shared/node-ts-loader.mjs scripts/forge-dispatch-server.ts",
     "smoke:tool-surface": "bun scripts/smoke-mcp-tool-surface.ts",
     "check:smoke": "bun run smoke:mcp-http-runtime && bun run smoke:runtime-recovery && bun run smoke:control-plane-failure-domain && bun run smoke:schedule-engine && bun run smoke:tool-surface",
     "check:task": "bun scripts/run-governed-gate.ts task",

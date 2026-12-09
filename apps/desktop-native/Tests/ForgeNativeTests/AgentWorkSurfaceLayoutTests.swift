@@ -190,6 +190,38 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
     )
     XCTAssertTrue(source.contains("return HStack(spacing:8) {"))
     XCTAssertTrue(source.contains("// Peer-level right inspector card"))
+    XCTAssertTrue(source.contains("ForgePaneResizeHandle"))
+  }
+
+  func testResizablePaneWidthsRespectBoundsAndResetToDefaults() {
+    XCTAssertEqual(
+      AgentWorkSurfaceLayout.resolvedInspectorWidth(preferredWidth: 0, availableWidth: 1200),
+      AgentWorkSurfaceLayout.overlayWidth(availableWidth: 1200)
+    )
+    XCTAssertEqual(
+      AgentWorkSurfaceLayout.resolvedInspectorWidth(preferredWidth: 200, availableWidth: 1200),
+      AgentWorkSurfaceLayout.workSurfaceMinimumWidth
+    )
+    XCTAssertEqual(
+      AgentWorkSurfaceLayout.resolvedInspectorWidth(preferredWidth: 480, availableWidth: 1200),
+      480
+    )
+    XCTAssertEqual(
+      AgentWorkSurfaceLayout.resolvedInspectorWidth(preferredWidth: 900, availableWidth: 1200),
+      560
+    )
+    XCTAssertEqual(
+      ForgeClientDesign.Shell.resolvedSidebarWidth(preferredWidth: 0, windowWidth: 1200),
+      ForgeClientDesign.Shell.sidebarWidth(windowWidth: 1200)
+    )
+    XCTAssertEqual(
+      ForgeClientDesign.Shell.resolvedSidebarWidth(preferredWidth: 320, windowWidth: 1200),
+      320
+    )
+    XCTAssertEqual(
+      ForgeClientDesign.Shell.resolvedSidebarWidth(preferredWidth: 500, windowWidth: 1200),
+      360
+    )
   }
 
 }

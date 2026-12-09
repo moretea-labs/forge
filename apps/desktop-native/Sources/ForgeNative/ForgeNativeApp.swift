@@ -55,12 +55,11 @@ struct ForgeNativeApp: App {
                 .keyboardShortcut("n")
             }
             CommandMenu("导航") {
-                Button("搜索会话") {
+                Button("全局命令面板") {
                     NotificationCenter.default.post(
-                        name: .forgeNavigateDestination,
-                        object: DetaillessDestination.bot
+                        name: .forgeToggleCommandPalette,
+                        object: nil
                     )
-                    workspace.toggleConversationSearch()
                 }.keyboardShortcut("k")
                 Divider()
                 Button("Bot") {
@@ -88,6 +87,13 @@ struct ForgeNativeApp: App {
                 Button("Settings") {
                     NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.settings)
                 }.keyboardShortcut("8")
+                Divider()
+                Button("切换左侧栏") {
+                    NotificationCenter.default.post(name: .forgeToggleSidebar, object: nil)
+                }.keyboardShortcut("\\")
+                Button("切换右侧检查栏") {
+                    NotificationCenter.default.post(name: .forgeToggleInspector, object: nil)
+                }.keyboardShortcut("]")
                 Divider()
                 Menu("外观") {
                     Button("跟随系统") { appearanceStore.mode = .system }

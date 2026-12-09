@@ -23,10 +23,11 @@ struct DetaillessSidebarStrip: View {
 
       Text("LIBRARY")
         .font(.system(size: 9.5, weight: .semibold))
+        .kerning(0.6)
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 2)
+        .padding(.top, 11)
+        .padding(.bottom, 3)
 
       ForEach(DetaillessDestination.libraryCases) { destination in
         DetaillessSidebarRow(
