@@ -356,6 +356,7 @@ struct AgentPane: View {
                                         .lineSpacing(3)
                                         .frame(maxWidth:420)
                                 }
+                                DetaillessBotDelegationCard(model: model)
                                 if onboarding.isLoading {
                                     HStack(spacing:8) {
                                         ProgressView().controlSize(.small)

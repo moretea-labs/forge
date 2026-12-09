@@ -592,6 +592,7 @@ struct SettingsPane: View {
           }
           .accessibilityIdentifier("settings.onboarding.banner")
         }
+                DetaillessModelRoutingSection(model: model)
                 VStack(alignment:.leading,spacing:12) {
                     HStack(spacing:9) {
                         Circle().fill(model.selectedProviderReady ? Color.green : Color.orange)
