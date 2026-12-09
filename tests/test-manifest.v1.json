@@ -907,7 +907,7 @@
       "resource": "controller-home-isolated"
     },
     "tests/runtime/http-api-connector-744.test.ts": {
-      "module": "plugins",
+      "module": "controller",
       "resource": "pure"
     },
     "tests/runtime/independent-host-rescue.test.ts": {
@@ -1051,7 +1051,7 @@
       "resource": "temp-isolated"
     },
     "tests/runtime/pks-adapter-744.test.ts": {
-      "module": "plugins",
+      "module": "controller",
       "resource": "pure"
     },
     "tests/runtime/platform-service-manager.test.ts": {
