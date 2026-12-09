@@ -45,6 +45,7 @@ export interface CredentialConnectionBindingV1 {
   grantId: string;
   expiresAt: string;
   updatedAt: string;
+  refreshCount?: number;
 }
 
 export interface EnrollCredentialConnectionInput {
@@ -257,6 +258,103 @@ export function revokeBrokeredCredentialConnection(input: {
   reason?: string;
 }) {
   return revokeCredentialUse(input);
+}
+
+export interface RefreshBrokeredCredentialConnectionInput {
+  controllerHome: string;
+  credentialRef: string;
+  executionNodeId: string;
+  expiresInMinutes?: number;
+  principalId?: string;
+  reason?: string;
+}
+
+export interface RefreshBrokeredCredentialConnectionResult {
+  previousGrantId: string;
+  grantId: string;
+  expiresAt: string;
+  refreshCount: number;
+  binding: CredentialConnectionBindingV1;
+  record: ControlPlaneRecord<CredentialConnectionBindingV1>;
+}
+
+export function refreshBrokeredCredentialConnection(
+  input: RefreshBrokeredCredentialConnectionInput,
+): RefreshBrokeredCredentialConnectionResult {
+  const credentialRef = input.credentialRef.trim();
+  if (!credentialRef) throw new Error('CREDENTIAL_REF_REQUIRED');
+  const executionNodeId = input.executionNodeId.trim();
+  if (!executionNodeId) throw new Error('CREDENTIAL_EXECUTION_NODE_REQUIRED');
+
+  const binding = readBrokeredCredentialBinding(input.controllerHome, credentialRef);
+  if (!binding) throw new Error('CREDENTIAL_BINDING_NOT_FOUND');
+  if (binding.executionNodeId !== executionNodeId) {
+    throw new Error(
+      `CREDENTIAL_EXECUTION_NODE_MISMATCH: bound to ${binding.executionNodeId}, requested by ${executionNodeId}`,
+    );
+  }
+
+  // Must currently be authorized; refresh never resurrects a revoked or expired binding.
+  const currentGrant = assertCredentialUseAuthorized({
+    controllerHome: input.controllerHome,
+    credentialRef,
+    endpoint: binding.origin,
+    provider: binding.provider,
+    account: binding.account,
+  });
+
+  revokeCredentialUse({
+    controllerHome: input.controllerHome,
+    credentialRef,
+    reason: input.reason?.trim() || 'credential authorization refreshed',
+  });
+
+  const renewed = authorizeCredentialUse({
+    controllerHome: input.controllerHome,
+    credentialRef,
+    endpoint: binding.origin,
+    provider: binding.provider,
+    account: binding.account,
+    confirmAuthorization: true,
+    expiresInMinutes: input.expiresInMinutes,
+    principalId: input.principalId,
+  });
+
+  const nextRefreshCount = (binding.refreshCount ?? 0) + 1;
+  const updatedBinding: CredentialConnectionBindingV1 = {
+    ...binding,
+    grantId: renewed.grant.grantId,
+    expiresAt: renewed.grant.expiresAt,
+    updatedAt: new Date().toISOString(),
+    refreshCount: nextRefreshCount,
+  };
+
+  const record = withControlPlaneTransaction(input.controllerHome, (database) => {
+    const existing = readControlPlaneRecordWithinTransaction<CredentialConnectionBindingV1>(
+      database,
+      CREDENTIAL_BROKER_BINDING_NAMESPACE,
+      SCOPE,
+      bindingKey(credentialRef),
+    );
+    return writeControlPlaneRecordWithinTransaction(database, {
+      namespace: CREDENTIAL_BROKER_BINDING_NAMESPACE,
+      scope: SCOPE,
+      key: bindingKey(credentialRef),
+      schemaVersion: CREDENTIAL_BROKER_SCHEMA_VERSION,
+      value: updatedBinding,
+      action: 'credential_connection_refreshed',
+      expectedRevision: existing?.revision ?? null,
+    });
+  });
+
+  return {
+    previousGrantId: currentGrant.grantId,
+    grantId: renewed.grant.grantId,
+    expiresAt: renewed.grant.expiresAt,
+    refreshCount: nextRefreshCount,
+    binding: updatedBinding,
+    record,
+  };
 }
 
 export async function executeWithBrokeredCredential<TResult>(

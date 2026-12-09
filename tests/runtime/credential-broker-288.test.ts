@@ -7,6 +7,8 @@ import {
   executeWithBrokeredCredential,
   listBrokeredCredentialConnections,
   normalizeCredentialOrigin,
+  readBrokeredCredentialBinding,
+  refreshBrokeredCredentialConnection,
   revokeBrokeredCredentialConnection,
 } from '../../src/runtime/safe-tooling/brokered-connection-authorization';
 
@@ -239,8 +241,120 @@ describe('Forge Credentials & Connections broker (#288)', () => {
     ).rejects.toThrow('CREDENTIAL_SECRET_LEAK_BLOCKED');
 
     revokeBrokeredCredentialConnection({ controllerHome, credentialRef: 'cred:resend:acct-a' });
-    expect(listBrokeredCredentialConnections(controllerHome).map((i) => i.credentialRef)).toEqual(['cred:totp:apple-id']);
+    expect(listBrokeredCredentialConnections(controllerHome).map((i) => i.credentialRef)).toEqual([
+      'cred:totp:apple-id',
+    ]);
     const withInactive = listBrokeredCredentialConnections(controllerHome, { includeInactive: true });
     expect(withInactive.find((i) => i.credentialRef === 'cred:resend:acct-a')?.status).toBe('inactive');
+  });
+
+  test('verifies restart reuse, grant refresh/revocation, MFA handoff resume, and zero secret persistence (#288)', async () => {
+    const controllerHome = home();
+    const secretToken = 'sk_live_restart_refresh_99887766';
+
+    const enrolled = enrollBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'cred:github:release-bot',
+      endpoint: 'https://api.github.com/repos/moretea-labs/forge',
+      protocol: 'oauth2',
+      provider: 'api',
+      account: 'release-bot@moretea-lab.tech',
+      executionNodeId: 'mac-studio-primary',
+      allowedBusinessScopes: ['read', 'write'],
+      confirmAuthorization: true,
+      expiresInMinutes: 30,
+    });
+
+    // Restart reuse: fresh read from persisted SQLite store reuses exact binding & grant without re-enrollment.
+    const reloaded = readBrokeredCredentialBinding(controllerHome, 'cred:github:release-bot');
+    expect(reloaded?.grantId).toBe(enrolled.value.grantId);
+    expect(reloaded?.origin).toBe('https://api.github.com');
+
+    const beforeRefresh = await executeWithBrokeredCredential({
+      controllerHome,
+      credentialRef: 'cred:github:release-bot',
+      endpoint: 'https://api.github.com/user',
+      executionNodeId: 'mac-studio-primary',
+      businessScope: 'read',
+      account: 'release-bot@moretea-lab.tech',
+      resolveSecret: () => secretToken,
+      execute: (secret) => ({ authenticated: secret.length > 0 }),
+    });
+    expect(beforeRefresh.receipt.grantId).toBe(enrolled.value.grantId);
+    expect(beforeRefresh.receipt.credentialMaterialReturned).toBe(false);
+
+    // Cross-node refresh fails closed.
+    expect(() =>
+      refreshBrokeredCredentialConnection({
+        controllerHome,
+        credentialRef: 'cred:github:release-bot',
+        executionNodeId: 'linux-worker-2',
+        expiresInMinutes: 60,
+      }),
+    ).toThrow('CREDENTIAL_EXECUTION_NODE_MISMATCH');
+
+    // Authorized refresh rotates grantId, increments refreshCount, and preserves origin/account/scopes.
+    const refreshed = refreshBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'cred:github:release-bot',
+      executionNodeId: 'mac-studio-primary',
+      expiresInMinutes: 120,
+      reason: 'scheduled token rotation',
+    });
+    expect(refreshed.previousGrantId).toBe(enrolled.value.grantId);
+    expect(refreshed.grantId).not.toBe(enrolled.value.grantId);
+    expect(refreshed.refreshCount).toBe(1);
+    expect(refreshed.binding.origin).toBe('https://api.github.com');
+    expect(refreshed.binding.allowedBusinessScopes).toEqual(['read', 'write']);
+
+    // MFA handoff blocks without human approval, then resumes cleanly on the exact same binding once approved.
+    await expect(
+      executeWithBrokeredCredential({
+        controllerHome,
+        credentialRef: 'cred:github:release-bot',
+        endpoint: 'https://api.github.com/repos/moretea-labs/forge/releases',
+        executionNodeId: 'mac-studio-primary',
+        businessScope: 'write',
+        account: 'release-bot@moretea-lab.tech',
+        challengeState: 'mfa_required',
+        resolveSecret: () => secretToken,
+        execute: () => ({ created: true }),
+      }),
+    ).rejects.toThrow('CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED');
+
+    const resumed = await executeWithBrokeredCredential({
+      controllerHome,
+      credentialRef: 'cred:github:release-bot',
+      endpoint: 'https://api.github.com/repos/moretea-labs/forge/releases',
+      executionNodeId: 'mac-studio-primary',
+      businessScope: 'write',
+      account: 'release-bot@moretea-lab.tech',
+      challengeState: 'mfa_required',
+      humanApprovalConfirmed: true,
+      resolveSecret: () => secretToken,
+      execute: () => ({ created: true, releaseTag: 'v1.9.0' }),
+    });
+    expect(resumed.result.created).toBe(true);
+    expect(resumed.receipt.grantId).toBe(refreshed.grantId);
+
+    // Verify no secret material leaked into persisted binding, listing metadata, or receipts.
+    const persisted = readBrokeredCredentialBinding(controllerHome, 'cred:github:release-bot');
+    const listed = listBrokeredCredentialConnections(controllerHome, { includeInactive: true });
+    expect(JSON.stringify({ persisted, listed, resumed })).not.toContain(secretToken);
+
+    // Revocation blocks both subsequent execution and refresh (cannot resurrect via refresh).
+    revokeBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'cred:github:release-bot',
+      reason: 'user revoked connection',
+    });
+    expect(() =>
+      refreshBrokeredCredentialConnection({
+        controllerHome,
+        credentialRef: 'cred:github:release-bot',
+        executionNodeId: 'mac-studio-primary',
+        expiresInMinutes: 60,
+      }),
+    ).toThrow('CREDENTIAL_USE_NOT_AUTHORIZED');
   });
 });
