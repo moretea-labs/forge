@@ -1,4 +1,5 @@
 import AppKit
+import ForgeExtensionHost
 import ImageIO
 import SwiftUI
 
@@ -217,6 +218,12 @@ struct AgentAssistantMessageBody: View {
           .foregroundStyle(.tertiary)
       }
       .accessibilityIdentifier("\(accessibilityIdentifierPrefix).interactive-options.\(blockIndex)")
+    case .mermaid(let diagram):
+      ForgeMermaidBlockView(diagram: diagram)
+        .accessibilityIdentifier("\(accessibilityIdentifierPrefix).mermaid.\(blockIndex)")
+    case .forgeComponent(let payload):
+      ForgeComponentHostBlockView(payload: payload, manifest: nil)
+        .accessibilityIdentifier("\(accessibilityIdentifierPrefix).component.\(blockIndex)")
     case .code(let language, let code):
       AgentCodeBlockView(
         language: language,

@@ -1,3 +1,4 @@
+import ForgeExtensionHost
 import Foundation
 
 /// The single URL policy for model-provided remote image resources.
@@ -35,6 +36,8 @@ enum AgentMessageBlock: Equatable {
   case table(headers: [String], rows: [[String]])
   case divider
   case choices(prompt: String, options: [AgentResponseChoice])
+  case mermaid(String)
+  case forgeComponent(ForgeComponentPayload)
   case code(language: String?, text: String)
 
   static func selectedChecklistItems(
@@ -101,6 +104,12 @@ enum AgentMessageBlock: Equatable {
           let choice = parseChoices(content)
         {
           result.append(.choices(prompt: choice.0, options: choice.1))
+        } else if fence.language?.lowercased() == "mermaid" {
+          result.append(.mermaid(content))
+        } else if fence.language?.lowercased() == "forge-component",
+          let componentPayload = ForgeComponentPayload.parse(content)
+        {
+          result.append(.forgeComponent(componentPayload))
         } else {
           result.append(.code(language: fence.language, text: content))
         }

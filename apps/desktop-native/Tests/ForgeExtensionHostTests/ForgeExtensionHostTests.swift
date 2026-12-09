@@ -43,4 +43,12 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertTrue(html.contains("--forge-accent: #6366f1;"))
     XCTAssertTrue(html.contains("Content-Security-Policy"))
   }
+
+  func testComponentPayloadParserHandlesValidAndInvalidInputs() {
+    let parsed = ForgeComponentPayload.parse(#"{"componentId":"mail-summary-card","payload":{"count":12}}"#)
+    XCTAssertEqual(parsed?.componentId, "mail-summary-card")
+    XCTAssertEqual(parsed?.payloadJSON, #"{"count":12}"#)
+    XCTAssertNil(ForgeComponentPayload.parse("not json"))
+    XCTAssertNil(ForgeComponentPayload.parse(#"{"componentId":""}"#))
+  }
 }
