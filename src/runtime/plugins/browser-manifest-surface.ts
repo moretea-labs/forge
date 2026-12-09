@@ -1154,7 +1154,7 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
       title: 'Wait for selector',
       description: 'Wait for a selector state on an allowed page after authorization.',
       readOnly: true,
-      risk: 'workspace_write',
+      risk: 'readonly',
       confirmation: 'authorization',
       defaultTimeoutMs: 60_000,
       cancellable: true,

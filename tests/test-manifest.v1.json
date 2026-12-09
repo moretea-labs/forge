@@ -1038,6 +1038,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/plugin-contract-conformance-744.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/plugin-controller-global-migration.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
