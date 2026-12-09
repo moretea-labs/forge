@@ -1,5 +1,8 @@
-import { currentControllerInstanceId, startExecutionSession } from '../../../src/runtime/control-plane/execution/session-store';
-import { writeControllerResult } from '../../../src/runtime/evidence/result-store';
+import {
+  currentControllerInstanceId,
+  startExecutionSession,
+} from '../../../src/runtime/control-plane/execution/session-store';
+import { sliceUnicodeSafe, writeControllerResult } from '../../../src/runtime/evidence/result-store';
 
 const MAX_INLINE_DIRECT_RESULT_BYTES = 64 * 1024;
 
@@ -49,7 +52,7 @@ export function boundedRuntimeResult(
       resultRef: stored.resultRef,
       resultId: stored.resultId,
       sessionId: session.sessionId,
-      preview: serialized.slice(0, 4_096),
+      preview: sliceUnicodeSafe(serialized, 0, 4_096).chunk,
       detailPointer: {
         tool: 'result_read',
         arguments: { session_id: session.sessionId, result_ref: stored.resultRef, limit: 16 },

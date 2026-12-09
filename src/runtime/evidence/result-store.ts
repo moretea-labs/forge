@@ -243,7 +243,7 @@ function isLowSurrogate(code: number): boolean {
  * Slices a string without splitting UTF-16 surrogate pairs across page or
  * snippet boundaries (#742 Result Runtime Unicode boundary integrity).
  */
-function sliceUnicodeSafe(
+export function sliceUnicodeSafe(
   text: string,
   rawStart: number,
   maxCodeUnits: number,
