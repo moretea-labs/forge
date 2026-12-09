@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RepositoryRecord } from '../../src/core/repository/types';
@@ -13,6 +13,12 @@ import {
   iosSimulatorResourceKey,
   resourceClaimsConflict,
 } from '../../src/runtime/resources/claims/conflicts';
+import {
+  assertHostWorkCapacity,
+  checkHostBuildCpu,
+  setHostBuildCpuProbeForTest,
+} from '../../src/runtime/resources/leases/host-build-admission';
+import { acquireExecutionLeases, releaseExecutionLeases } from '../../src/runtime/resources/leases/store';
 import { iosAgentDeviceActions } from '../../src/runtime/plugins/ios-agent-device';
 import { iosPhysicalDeviceActions } from '../../src/runtime/plugins/ios-physical-device';
 import { buildAppStoreConnectPluginManifest } from '../../src/runtime/plugins/app-store-connect-adapter';
@@ -250,5 +256,104 @@ describe('Forge concurrency & resource arbitration (#725)', () => {
     expect(
       resourceClaimsConflict({ resourceKey: cacheA, mode: 'write' }, { resourceKey: cacheChild, mode: 'write' }),
     ).toBe(true);
+  });
+
+  test('concurrent HEAD advance during failed explicit-path commit preserves both commits and recovers cleanly', () => {
+    const { root, controllerHome, repo } = tempRepo();
+    writeFileSync(join(root, 'fileA.ts'), 'export const a = 500;\n', 'utf8');
+    writeFileSync(join(root, 'fileB.ts'), 'export const b = 600;\n', 'utf8');
+
+    // Simulate a concurrent writer committing fileA.ts while writer B's commit fails once.
+    const markerPath = join(root, '.git', 'hook-ran-once');
+    const hookPath = join(root, '.git', 'hooks', 'pre-commit');
+    writeFileSync(
+      hookPath,
+      [
+        '#!/bin/sh',
+        `if [ ! -f "${markerPath}" ]; then`,
+        `  touch "${markerPath}"`,
+        '  # Advance HEAD with writer A fileA.ts in a separate index (simulating concurrent commit)',
+        '  TMP_IDX="$(mktemp)"',
+        '  GIT_INDEX_FILE="$TMP_IDX" git read-tree HEAD',
+        '  GIT_INDEX_FILE="$TMP_IDX" git add -- fileA.ts',
+        '  TREE="$(GIT_INDEX_FILE="$TMP_IDX" git write-tree)"',
+        '  NEW_HEAD="$(git commit-tree "$TREE" -p HEAD -m "feat: concurrent writer A commit")"',
+        '  git update-ref HEAD "$NEW_HEAD"',
+        '  cp "$TMP_IDX" .git/index',
+        '  rm -f "$TMP_IDX"',
+        '  exit 1',
+        'fi',
+        'exit 0',
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    chmodSync(hookPath, 0o755);
+
+    const firstAttempt = repositoryGitCommit(controllerHome, repo, {
+      paths: ['fileB.ts'],
+      message: 'feat: writer B commit',
+    });
+    expect(firstAttempt.committed).toBe(false);
+    expect(firstAttempt.error?.code).toBe('GIT_COMMIT_FAILED');
+    // Writer A's commit must remain HEAD and clean in index (no stale index clobber).
+    expect(firstAttempt.after.head).not.toBe(firstAttempt.before.head);
+    expect(firstAttempt.after.staged).toEqual([]);
+    expect(firstAttempt.after.unstaged).toContain('fileB.ts');
+    expect(firstAttempt.after.unstaged).not.toContain('fileA.ts');
+
+    // Retry writer B cleanly on top of writer A's HEAD -> both commits preserved.
+    const retry = repositoryGitCommit(controllerHome, repo, {
+      paths: ['fileB.ts'],
+      message: 'feat: writer B commit',
+    });
+    expect(retry.committed).toBe(true);
+    expect(retry.after.clean).toBe(true);
+    const log = execFileSync('git', ['log', '--format=%s', '-n', '2'], { cwd: root, encoding: 'utf8' })
+      .trim()
+      .split('\n');
+    expect(log).toEqual(['feat: writer B commit', 'feat: concurrent writer A commit']);
+  });
+
+  test('over-capacity CPU and memory pressure return explicit recoverable HOST_RESOURCE_PRESSURE and recover when headroom returns', () => {
+    try {
+      setHostBuildCpuProbeForTest(() => ({ cpus: 8, load: 7.2, memoryFreePercent: 50 }));
+      expect(checkHostBuildCpu()).toMatchObject({ allowed: false, reason: 'cpu_overloaded' });
+      expect(() => assertHostWorkCapacity()).toThrow('HOST_RESOURCE_PRESSURE: cpu_overloaded');
+
+      setHostBuildCpuProbeForTest(() => ({ cpus: 8, load: 2.0, memoryFreePercent: 8 }));
+      expect(checkHostBuildCpu()).toMatchObject({ allowed: false, reason: 'memory_pressure' });
+      expect(() => assertHostWorkCapacity()).toThrow('HOST_RESOURCE_PRESSURE: memory_pressure');
+
+      setHostBuildCpuProbeForTest(() => ({ cpus: 8, load: 2.0, memoryFreePercent: 40 }));
+      expect(checkHostBuildCpu()).toMatchObject({ allowed: true, reason: 'headroom' });
+      expect(() => assertHostWorkCapacity()).not.toThrow();
+    } finally {
+      setHostBuildCpuProbeForTest(undefined);
+    }
+  });
+
+  test('expired execution leases are reclaimed cleanly with monotonic fencing tokens', async () => {
+    const { controllerHome, repo } = tempRepo();
+    const claim = [{ resourceKey: `path:${repo.activeCheckoutId}:fileA.ts`, mode: 'write' as const }];
+
+    const first = acquireExecutionLeases(controllerHome, repo.repoId, 'job-owner-1', claim, 40);
+    expect(first.acquired).toBe(true);
+    const token1 = first.leases[0]!.fencingToken;
+
+    // Competing writer is blocked while active
+    const blocked = acquireExecutionLeases(controllerHome, repo.repoId, 'job-owner-2', claim, 5_000);
+    expect(blocked.acquired).toBe(false);
+    expect(blocked.blockers[0]?.ownerJobId).toBe('job-owner-1');
+
+    // Simulate lease TTL expiry on disk (acquireExecutionLeases enforces a 5000ms minimum TTL floor)
+    const leaseFile = join(controllerHome, 'system', 'execution-leases', 'active', `${first.leases[0]!.leaseId}.json`);
+    const persisted = JSON.parse(readFileSync(leaseFile, 'utf8'));
+    persisted.expiresAt = new Date(Date.now() - 1_000).toISOString();
+    writeFileSync(leaseFile, JSON.stringify(persisted, null, 2), 'utf8');
+    const reclaimed = acquireExecutionLeases(controllerHome, repo.repoId, 'job-owner-2', claim, 5_000);
+    expect(reclaimed.acquired).toBe(true);
+    expect(reclaimed.leases[0]!.fencingToken).toBeGreaterThan(token1);
+
+    releaseExecutionLeases(controllerHome, repo.repoId, 'job-owner-2');
   });
 });
