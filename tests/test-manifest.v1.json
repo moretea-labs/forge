@@ -962,6 +962,10 @@
       "module": "browser",
       "resource": "temp-isolated"
     },
+    "tests/runtime/mail-unified-744.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/managed-process-plugin.test.ts": {
       "module": "controller",
       "resource": "process-tree"
