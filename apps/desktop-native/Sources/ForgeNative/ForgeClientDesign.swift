@@ -9,15 +9,16 @@ enum ForgePalette {
   static let canvas = Color.clear
   static let ink = Color.primary
   static let secondary = Color(nsColor: .secondaryLabelColor)
-  static let accent = Color(
-    nsColor: NSColor(name: nil) { appearance in
-      appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ? NSColor.controlAccentColor
-        : NSColor.labelColor
-    })
-  // Selection and hover are light floating washes, not opaque rows.
-  static let selection = Color(nsColor: .labelColor).opacity(0.036)
-  static let selectionStrong = Color(nsColor: .labelColor).opacity(0.060)
+  // Scheme 1 Precision Graphite semantic palette backed by ForgeTheme.precisionGraphite.
+  static let theme = ForgeTheme.precisionGraphite
+  static let accent = theme.semantic.accent.color
+  static let running = theme.semantic.running.color
+  static let decision = theme.semantic.decision.color
+  static let delivered = theme.semantic.delivered.color
+  static let failed = theme.semantic.failed.color
+  // Selection and hover use crisp cool-indigo / subtle specular washes.
+  static let selection = theme.surfaces.sidebarSelection.color
+  static let selectionStrong = theme.semantic.accent.color.opacity(0.26)
   // Semantic washes adapt to appearance instead of disappearing on light glass.
   private static func wash(dark: CGFloat, light: CGFloat) -> Color {
     Color(
@@ -28,13 +29,14 @@ enum ForgePalette {
           : NSColor.black.withAlphaComponent(light)
       })
   }
-  static let userBubble = wash(dark: 0.065, light: 0.045)
-  static let raisedSurface = wash(dark: 0.055, light: 0.035)
-  static let softFill = wash(dark: 0.030, light: 0.025)
-  static let inputFill = wash(dark: 0.035, light: 0.025)
-  static let composer = wash(dark: 0.025, light: 0.018)
-  static let hairline = wash(dark: 0.065, light: 0.055)
-  static let primaryHairlineFocused = wash(dark: 0.20, light: 0.16)
+  static let userBubble = theme.surfaces.userBubble.color
+  static let surface = theme.surfaces.card.color
+  static let raisedSurface = theme.surfaces.cardElevated.color
+  static let softFill = theme.surfaces.canvasRecessed.color
+  static let inputFill = theme.surfaces.input.color
+  static let composer = theme.surfaces.card.color
+  static let hairline = theme.strokes.hairline.color
+  static let primaryHairlineFocused = theme.strokes.focusRing.color
   // The desktop should remain visible through the shell, but the reading plane
   // needs a contrast floor. A low-opacity neutral scrim stabilizes text and hit
   // targets without turning the glass back into an opaque gray canvas.
@@ -275,7 +277,7 @@ struct ForgeTextButtonStyle: ButtonStyle {
     configuration.label
       .font(.system(size: 12, weight: .medium))
       .foregroundStyle(
-        isEnabled ? Color(nsColor: .controlAccentColor) : ForgePalette.secondary.opacity(0.55)
+        isEnabled ? ForgePalette.accent : ForgePalette.secondary.opacity(0.55)
       )
       .padding(.horizontal, 8).padding(.vertical, 4)
       .forgeHoverFill(cornerRadius: 6)

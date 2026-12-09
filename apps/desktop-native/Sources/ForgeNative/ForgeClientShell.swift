@@ -139,7 +139,7 @@ struct ForgeWorkspaceView: View {
             }
             .padding(.trailing,6)
             .padding(.bottom,6)
-            .forgePanelGlass(cornerRadius:18)
+            .forgeWorkspaceCanvas(cornerRadius:ForgeTheme.precisionGraphite.radii.shell)
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         }
