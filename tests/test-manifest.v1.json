@@ -718,6 +718,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/database-maintenance-742.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/delivery-identity-chain-741.test.ts": {
       "module": "release",
       "resource": "pure"
@@ -1142,6 +1146,10 @@
       "module": "core",
       "resource": "pure"
     },
+    "tests/runtime/result-integrity-742.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/result-store-retention.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
@@ -1249,6 +1257,10 @@
     "tests/runtime/standalone-recovery.test.ts": {
       "module": "process-runtime",
       "resource": "process-tree"
+    },
+    "tests/runtime/storage-governance-742.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/structured-decision-executor.test.ts": {
       "module": "core",
