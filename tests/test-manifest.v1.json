@@ -493,6 +493,10 @@
       "module": "ios",
       "resource": "temp-isolated"
     },
+    "tests/runtime/asc-workflows-744.test.ts": {
+      "module": "ios",
+      "resource": "pure"
+    },
     "tests/runtime/architecture-health.test.ts": {
       "module": "architecture",
       "resource": "temp-isolated",
