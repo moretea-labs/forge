@@ -19,7 +19,6 @@ export interface GitHubStatus {
   errors: string[];
 }
 
-
 export interface GitHubWorkflowInfo {
   id: number;
   name: string;
@@ -56,11 +55,19 @@ export interface GitHubWorkflowDispatchInput {
 }
 
 export function parseJson<T>(value: string, label: string): T {
-  try { return JSON.parse(value) as T; } catch (error) { throw new Error(`${label} returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`); }
+  try {
+    return JSON.parse(value) as T;
+  } catch (error) {
+    throw new Error(`${label} returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function parseRepo(value: string): { owner: string; repo: string } {
-  const normalized = value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/^git@github\.com:/, '');
+  const normalized = value
+    .trim()
+    .replace(/^https?:\/\/github\.com\//, '')
+    .replace(/\.git$/, '')
+    .replace(/^git@github\.com:/, '');
   const [owner, repo, ...rest] = normalized.split('/');
   if (!owner || !repo || rest.length) throw new Error(`invalid GitHub repository: ${value}`);
   return { owner, repo };
@@ -73,28 +80,47 @@ function repositoryName(value: string): string {
 
 function boundedWorkflowLimit(value: number | undefined, fallback: number): number {
   if (value === undefined) return fallback;
-  if (!Number.isInteger(value) || value < 1 || value > 100) throw new Error('GITHUB_WORKFLOW_LIMIT_INVALID: limit must be an integer between 1 and 100');
+  if (!Number.isInteger(value) || value < 1 || value > 100)
+    throw new Error('GITHUB_WORKFLOW_LIMIT_INVALID: limit must be an integer between 1 and 100');
   return value;
 }
 
 function boundedSingleLine(value: unknown, label: string, maxLength = 256): string | undefined {
   if (value === undefined || value === null || String(value).trim() === '') return undefined;
   const normalized = String(value).trim();
-  if (normalized.length > maxLength || /[\r\n\0]/.test(normalized)) throw new Error(`${label} must be a bounded single-line value`);
+  if (normalized.length > maxLength || /[\r\n\0]/.test(normalized))
+    throw new Error(`${label} must be a bounded single-line value`);
   return normalized;
 }
 
-export function buildGitHubWorkflowListArgs(repository: string, input: { limit?: number; includeDisabled?: boolean } = {}): string[] {
-  const args = ['workflow', 'list', '--repo', repositoryName(repository), '--json', 'id,name,path,state', '--limit', String(boundedWorkflowLimit(input.limit, 50))];
+export function buildGitHubWorkflowListArgs(
+  repository: string,
+  input: { limit?: number; includeDisabled?: boolean } = {},
+): string[] {
+  const args = [
+    'workflow',
+    'list',
+    '--repo',
+    repositoryName(repository),
+    '--json',
+    'id,name,path,state',
+    '--limit',
+    String(boundedWorkflowLimit(input.limit, 50)),
+  ];
   if (input.includeDisabled === true) args.push('--all');
   return args;
 }
 
 export function buildGitHubWorkflowRunListArgs(repository: string, input: GitHubWorkflowRunQuery = {}): string[] {
   const args = [
-    'run', 'list', '--repo', repositoryName(repository),
-    '--json', 'databaseId,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,url,createdAt,updatedAt',
-    '--limit', String(boundedWorkflowLimit(input.limit, 20)),
+    'run',
+    'list',
+    '--repo',
+    repositoryName(repository),
+    '--json',
+    'databaseId,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,url,createdAt,updatedAt',
+    '--limit',
+    String(boundedWorkflowLimit(input.limit, 20)),
   ];
   const workflow = boundedSingleLine(input.workflow, 'workflow');
   const branch = boundedSingleLine(input.branch, 'branch');
@@ -139,7 +165,10 @@ export function resolveGitHubRepository(repoRoot: string, explicitRepo?: string)
   args.push('--json', 'nameWithOwner,url,defaultBranchRef');
   const result = gh(repoRoot, args);
   if (!result.ok) throw new Error(`failed to resolve GitHub repository: ${result.error || result.stderr}`);
-  const payload = parseJson<{ nameWithOwner: string; url: string; defaultBranchRef?: { name?: string } }>(result.stdout, 'gh repo view');
+  const payload = parseJson<{ nameWithOwner: string; url: string; defaultBranchRef?: { name?: string } }>(
+    result.stdout,
+    'gh repo view',
+  );
   const { owner, repo } = parseRepo(payload.nameWithOwner);
   return {
     nameWithOwner: `${owner}/${repo}`,
@@ -149,7 +178,6 @@ export function resolveGitHubRepository(repoRoot: string, explicitRepo?: string)
     defaultBranch: payload.defaultBranchRef?.name || 'main',
   };
 }
-
 
 function versionAtLeast(version: string, minimum: [number, number, number]): boolean {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(version);
@@ -165,12 +193,22 @@ function versionAtLeast(version: string, minimum: [number, number, number]): boo
 export function getGitHubStatus(repoRoot: string, explicitRepo?: string): GitHubStatus {
   const errors: string[] = [];
   const versionResult = gh(repoRoot, ['--version'], undefined, 16 * 1024);
-  if (!versionResult.ok) return { available: false, authenticated: false, agentTaskSupported: false, errors: ['GitHub CLI (gh) is not installed or not on PATH.'] };
+  if (!versionResult.ok)
+    return {
+      available: false,
+      authenticated: false,
+      agentTaskSupported: false,
+      errors: ['GitHub CLI (gh) is not installed or not on PATH.'],
+    };
   const version = versionResult.stdout.split(/\r?\n/)[0] || versionResult.stdout.trim();
   const auth = gh(repoRoot, ['auth', 'status'], undefined, 64 * 1024);
   if (!auth.ok) errors.push(auth.error || auth.stderr || 'GitHub CLI is not authenticated.');
   let repository: GitHubRepositoryInfo | undefined;
-  try { repository = resolveGitHubRepository(repoRoot, explicitRepo); } catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
+  try {
+    repository = resolveGitHubRepository(repoRoot, explicitRepo);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+  }
   return {
     available: true,
     authenticated: auth.ok,
@@ -206,8 +244,17 @@ export function buildGitHubProjectItemListArgs(owner: string, projectNumber: num
   if (!Number.isInteger(projectNumber) || projectNumber < 1 || projectNumber > 1_000_000) {
     throw new Error('GITHUB_PROJECT_NUMBER_INVALID');
   }
-  return ['project', 'item-list', String(projectNumber), '--owner', safeOwner,
-    '--format', 'json', '--limit', String(boundedWorkflowLimit(limit, 100))];
+  return [
+    'project',
+    'item-list',
+    String(projectNumber),
+    '--owner',
+    safeOwner,
+    '--format',
+    'json',
+    '--limit',
+    String(boundedWorkflowLimit(limit, 100)),
+  ];
 }
 
 export function parseGitHubProjectItems(
@@ -216,20 +263,23 @@ export function parseGitHubProjectItems(
   limit = 100,
 ): { items: GitHubProjectBoardItem[]; truncated: boolean } {
   const target = repositoryFilter?.trim() ? repositoryName(repositoryFilter).toLowerCase() : undefined;
-  const value = payload && typeof payload === 'object' && !Array.isArray(payload)
-    ? payload as Record<string, unknown> : {};
+  const value =
+    payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
   if (!Array.isArray(value.items)) throw new Error('GITHUB_PROJECT_ITEMS_SHAPE_INVALID');
   const raw = value.items.slice(0, limit);
   const items = raw.flatMap((candidate): GitHubProjectBoardItem[] => {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
     const row = candidate as Record<string, unknown>;
-    const content = row.content && typeof row.content === 'object' && !Array.isArray(row.content)
-      ? row.content as Record<string, unknown> : {};
-    const repositoryValue = typeof content.repository === 'string'
-      ? content.repository
-      : content.repository && typeof content.repository === 'object' && !Array.isArray(content.repository)
-        ? (content.repository as Record<string, unknown>).nameWithOwner
-        : content.repositoryNameWithOwner;
+    const content =
+      row.content && typeof row.content === 'object' && !Array.isArray(row.content)
+        ? (row.content as Record<string, unknown>)
+        : {};
+    const repositoryValue =
+      typeof content.repository === 'string'
+        ? content.repository
+        : content.repository && typeof content.repository === 'object' && !Array.isArray(content.repository)
+          ? (content.repository as Record<string, unknown>).nameWithOwner
+          : content.repositoryNameWithOwner;
     const repositoryNameValue = typeof repositoryValue === 'string' ? repositoryValue : undefined;
     if (target && repositoryNameValue && repositoryNameValue.toLowerCase() !== target) return [];
     const itemId = typeof row.id === 'string' ? row.id : '';
@@ -237,58 +287,76 @@ export function parseGitHubProjectItems(
     if (!itemId || !title) return [];
     const rawStatus = typeof row.status === 'string' ? row.status.trim() : '';
     const status = rawStatus || 'Unassigned';
-    const number = typeof content.number === 'number' && Number.isSafeInteger(content.number) && content.number >= 1
-      ? content.number : undefined;
-    const url = typeof content.url === 'string' && /^https:\/\/github\.com\//.test(content.url) ? content.url : undefined;
+    const number =
+      typeof content.number === 'number' && Number.isSafeInteger(content.number) && content.number >= 1
+        ? content.number
+        : undefined;
+    const url =
+      typeof content.url === 'string' && /^https:\/\/github\.com\//.test(content.url) ? content.url : undefined;
     const contentType = typeof content.type === 'string' ? content.type : number ? 'Issue' : 'DraftIssue';
     const assignees = Array.isArray(row.assignees)
-      ? row.assignees.flatMap((value) => typeof value === 'string' ? [value.slice(0, 160)] : [])
+      ? row.assignees.flatMap((value) => (typeof value === 'string' ? [value.slice(0, 160)] : []))
       : [];
     const rawLabels = Array.isArray(content.labels) ? content.labels : Array.isArray(row.labels) ? row.labels : [];
-    const labels = rawLabels.flatMap((value) => {
-      if (typeof value === 'string') return [value.slice(0, 120)];
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-      const name = (value as Record<string, unknown>).name;
-      return typeof name === 'string' && name.trim() ? [name.trim().slice(0, 120)] : [];
-    }).slice(0, 100);
+    const labels = rawLabels
+      .flatMap((value) => {
+        if (typeof value === 'string') return [value.slice(0, 120)];
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+        const name = (value as Record<string, unknown>).name;
+        return typeof name === 'string' && name.trim() ? [name.trim().slice(0, 120)] : [];
+      })
+      .slice(0, 100);
     const rawBody = typeof content.body === 'string' ? content.body : undefined;
     const rawFields = Array.isArray(row.fieldValues) ? row.fieldValues : [];
     const projectFields: Record<string, string> = {};
     for (const candidate of rawFields) {
       if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
       const field = candidate as Record<string, unknown>;
-      const nestedField = field.field && typeof field.field === 'object' && !Array.isArray(field.field)
-        ? field.field as Record<string, unknown> : undefined;
+      const nestedField =
+        field.field && typeof field.field === 'object' && !Array.isArray(field.field)
+          ? (field.field as Record<string, unknown>)
+          : undefined;
       const name = typeof field.name === 'string' ? field.name : nestedField?.name;
       const rawValue = field.value;
-      const value = typeof rawValue === 'string'
-        ? rawValue
-        : rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
-          ? (rawValue as Record<string, unknown>).name ?? (rawValue as Record<string, unknown>).text
-          : rawValue;
+      const value =
+        typeof rawValue === 'string'
+          ? rawValue
+          : rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+            ? ((rawValue as Record<string, unknown>).name ?? (rawValue as Record<string, unknown>).text)
+            : rawValue;
       if (typeof name === 'string' && name.trim() && typeof value === 'string' && value.trim()) {
         projectFields[name.trim().slice(0, 80)] = value.trim().slice(0, 240);
       }
     }
     const priority = projectFields.Priority;
-    return [{
-      id: itemId.slice(0, 200), title: title.slice(0, 240), status: status.slice(0, 80), contentType,
-      assignees, labels,
-      ...(rawBody !== undefined ? { bodyLength: rawBody.length, bodyPreview: rawBody.slice(0, 500) } : {}),
-      ...(Object.keys(projectFields).length ? { projectFields } : {}),
-      ...(priority ? { priority } : {}),
-      ...(number ? { number } : {}),
-      ...(url ? { url } : {}),
-      ...(repositoryNameValue ? { repository: repositoryNameValue } : {}),
-      isDraft: contentType === 'DraftIssue' || !number,
-    }];
+    return [
+      {
+        id: itemId.slice(0, 200),
+        title: title.slice(0, 240),
+        status: status.slice(0, 80),
+        contentType,
+        assignees,
+        labels,
+        ...(rawBody !== undefined ? { bodyLength: rawBody.length, bodyPreview: rawBody.slice(0, 500) } : {}),
+        ...(Object.keys(projectFields).length ? { projectFields } : {}),
+        ...(priority ? { priority } : {}),
+        ...(number ? { number } : {}),
+        ...(url ? { url } : {}),
+        ...(repositoryNameValue ? { repository: repositoryNameValue } : {}),
+        isDraft: contentType === 'DraftIssue' || !number,
+      },
+    ];
   });
   const count = typeof value.totalCount === 'number' ? value.totalCount : value.items.length;
   return { items, truncated: count > raw.length };
 }
 
 export function readGitHubProjectItems(
-  repoRoot: string, owner: string, projectNumber: number, limit = 100, repositoryFilter?: string,
+  repoRoot: string,
+  owner: string,
+  projectNumber: number,
+  limit = 100,
+  repositoryFilter?: string,
 ) {
   const result = gh(repoRoot, buildGitHubProjectItemListArgs(owner, projectNumber, limit));
   if (!result.ok) throw new Error('failed to read GitHub Project: ' + (result.error || result.stderr));
@@ -301,7 +369,9 @@ export function listGitHubWorkflows(
   explicitRepo?: string,
   input: { limit?: number; includeDisabled?: boolean } = {},
 ): GitHubWorkflowInfo[] {
-  const repository = explicitRepo?.trim() ? repositoryName(explicitRepo) : resolveGitHubRepository(repoRoot).nameWithOwner;
+  const repository = explicitRepo?.trim()
+    ? repositoryName(explicitRepo)
+    : resolveGitHubRepository(repoRoot).nameWithOwner;
   const result = gh(repoRoot, buildGitHubWorkflowListArgs(repository, input));
   if (!result.ok) throw new Error(`failed to list GitHub workflows: ${result.error || result.stderr}`);
   return parseJson<GitHubWorkflowInfo[]>(result.stdout, 'gh workflow list');
@@ -312,7 +382,9 @@ export function listGitHubWorkflowRuns(
   explicitRepo?: string,
   input: GitHubWorkflowRunQuery = {},
 ): GitHubWorkflowRunInfo[] {
-  const repository = explicitRepo?.trim() ? repositoryName(explicitRepo) : resolveGitHubRepository(repoRoot).nameWithOwner;
+  const repository = explicitRepo?.trim()
+    ? repositoryName(explicitRepo)
+    : resolveGitHubRepository(repoRoot).nameWithOwner;
   const result = gh(repoRoot, buildGitHubWorkflowRunListArgs(repository, input));
   if (!result.ok) throw new Error(`failed to list GitHub workflow runs: ${result.error || result.stderr}`);
   return parseJson<GitHubWorkflowRunInfo[]>(result.stdout, 'gh run list');
@@ -323,7 +395,9 @@ export function dispatchGitHubWorkflow(
   explicitRepo: string | undefined,
   input: GitHubWorkflowDispatchInput,
 ): Record<string, unknown> {
-  const repository = explicitRepo?.trim() ? repositoryName(explicitRepo) : resolveGitHubRepository(repoRoot).nameWithOwner;
+  const repository = explicitRepo?.trim()
+    ? repositoryName(explicitRepo)
+    : resolveGitHubRepository(repoRoot).nameWithOwner;
   const result = gh(repoRoot, buildGitHubWorkflowDispatchArgs(repository, input), undefined, 128 * 1024);
   if (!result.ok) throw new Error(`failed to dispatch GitHub workflow: ${result.error || result.stderr}`);
   const output = result.stdout.trim();
@@ -340,11 +414,17 @@ export function dispatchGitHubWorkflow(
 /** Read one GitHub Project Issue by its immutable source URL, not title matching. */
 export function parseGitHubProjectIssueUrl(issueUrl: string): { repository: string; number: number; url: string } {
   const url = issueUrl.trim();
-  const match = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,80})\/([A-Za-z0-9_.-]{1,100})\/issues\/([1-9]\d*)\/?$/.exec(url);
+  const match = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,80})\/([A-Za-z0-9_.-]{1,100})\/issues\/([1-9]\d*)\/?$/.exec(
+    url,
+  );
   if (!match) throw new Error('GITHUB_PROJECT_ISSUE_URL_INVALID');
   const number = Number(match[3]);
   if (!Number.isSafeInteger(number)) throw new Error('GITHUB_PROJECT_ISSUE_NUMBER_INVALID');
-  return { repository: match[1] + '/' + match[2], number, url: 'https://github.com/' + match[1] + '/' + match[2] + '/issues/' + number };
+  return {
+    repository: match[1] + '/' + match[2],
+    number,
+    url: 'https://github.com/' + match[1] + '/' + match[2] + '/issues/' + number,
+  };
 }
 
 export interface ReadGitHubProjectIssueOptions {
@@ -406,7 +486,7 @@ export function parseGitHubProjectIssueDetail(
   });
   const allComments = Array.isArray(rawComments)
     ? rawComments.map((candidate: unknown) => {
-        if (!candidate || typeof candidate === 'object' === false || Array.isArray(candidate)) {
+        if (!candidate || (typeof candidate === 'object') === false || Array.isArray(candidate)) {
           throw new Error('GITHUB_PROJECT_ISSUE_COMMENT_INVALID');
         }
         const comment = candidate as Record<string, unknown>;
@@ -456,12 +536,81 @@ export function parseGitHubProjectIssueDetail(
   };
 }
 
+export type GitHubCliRunner = typeof gh;
+
+export interface IssueContractSupersessionResult {
+  nextBody: string;
+  previousBodySha256: string;
+  nextBodySha256: string;
+  replacedExistingSection: boolean;
+  byteDelta: number;
+}
+
+export interface IssueContextFootprintComparison {
+  compactBytes: number;
+  fullHistoryBytes: number;
+  savedBytes: number;
+  savedRatio: number;
+  estimatedCompactTokens: number;
+  estimatedFullHistoryTokens: number;
+  commentsOmitted: number;
+}
+
+/**
+ * Replace one level-2 Markdown contract section in place so superseded plans
+ * do not accumulate unbounded history in the default Issue body (#742).
+ */
+export function supersedeGitHubIssueContractSection(
+  currentBody: string,
+  input: { heading: string; nextContent: string },
+): IssueContractSupersessionResult {
+  const normalizedHeading = input.heading.trim().replace(/^#+\s*/, '');
+  if (!normalizedHeading) throw new Error('GITHUB_ISSUE_CONTRACT_HEADING_REQUIRED');
+  const sectionBlock = `## ${normalizedHeading}\n\n${input.nextContent.trim()}`;
+  const escapedHeading = normalizedHeading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(^|\\n)##\\s+${escapedHeading}\\s*\\n[\\s\\S]*?(?=\\n##\\s+|$)`);
+  const match = currentBody.match(pattern);
+  const nextBody = match
+    ? currentBody.replace(pattern, (_, prefix: string) => `${prefix}${sectionBlock}`)
+    : `${currentBody.trimEnd()}${currentBody.trim().length > 0 ? '\n\n' : ''}${sectionBlock}\n`;
+  const previousBodySha256 = createHash('sha256').update(currentBody, 'utf8').digest('hex');
+  const nextBodySha256 = createHash('sha256').update(nextBody, 'utf8').digest('hex');
+  return {
+    nextBody,
+    previousBodySha256,
+    nextBodySha256,
+    replacedExistingSection: Boolean(match),
+    byteDelta: Buffer.byteLength(nextBody, 'utf8') - Buffer.byteLength(currentBody, 'utf8'),
+  };
+}
+
+/** Compare compact current-contract context against a comment-bearing snapshot (#742). */
+export function measureIssueContextFootprint(
+  compact: ReturnType<typeof parseGitHubProjectIssueDetail>,
+  withHistory: ReturnType<typeof parseGitHubProjectIssueDetail>,
+): IssueContextFootprintComparison {
+  const compactBytes = Buffer.byteLength(JSON.stringify(compact), 'utf8');
+  const fullHistoryBytes = Buffer.byteLength(JSON.stringify(withHistory), 'utf8');
+  const savedBytes = Math.max(0, fullHistoryBytes - compactBytes);
+  const savedRatio = fullHistoryBytes > 0 ? Number((savedBytes / fullHistoryBytes).toFixed(4)) : 0;
+  return {
+    compactBytes,
+    fullHistoryBytes,
+    savedBytes,
+    savedRatio,
+    estimatedCompactTokens: Math.ceil(compactBytes / 4),
+    estimatedFullHistoryTokens: Math.ceil(fullHistoryBytes / 4),
+    commentsOmitted: Math.max(0, withHistory.commentsReturned - compact.commentsReturned),
+  };
+}
+
 export function readGitHubProjectIssue(
   repoRoot: string,
   issueUrl: string,
   options: ReadGitHubProjectIssueOptions = {},
+  runner: GitHubCliRunner = gh,
 ) {
-  const result = gh(repoRoot, buildGitHubProjectIssueDetailArgs(issueUrl, options), undefined, 4 * 1024 * 1024);
+  const result = runner(repoRoot, buildGitHubProjectIssueDetailArgs(issueUrl, options), undefined, 4 * 1024 * 1024);
   if (!result.ok) throw new Error('failed to read GitHub Project Issue: ' + (result.error || result.stderr));
   return parseGitHubProjectIssueDetail(parseJson<unknown>(result.stdout, 'gh issue view'), issueUrl, options);
 }
@@ -474,12 +623,14 @@ export function updateGitHubIssueBodyWithCas(
     expectedUpdatedAt?: string;
     expectedBodySha256?: string;
   },
+  runner: GitHubCliRunner = gh,
 ) {
-  const current = readGitHubProjectIssue(repoRoot, issueUrl, { includeComments: false });
+  if (!input.expectedBodySha256 && !input.expectedUpdatedAt) {
+    throw new Error('GITHUB_ISSUE_CAS_PRECONDITION_REQUIRED: provide expectedBodySha256 or expectedUpdatedAt');
+  }
+  const current = readGitHubProjectIssue(repoRoot, issueUrl, { includeComments: false }, runner);
   if (input.expectedUpdatedAt && current.updatedAt !== input.expectedUpdatedAt) {
-    throw new Error(
-      `GITHUB_ISSUE_BODY_STALE: expected updatedAt ${input.expectedUpdatedAt}, got ${current.updatedAt}`,
-    );
+    throw new Error(`GITHUB_ISSUE_BODY_STALE: expected updatedAt ${input.expectedUpdatedAt}, got ${current.updatedAt}`);
   }
   if (input.expectedBodySha256 && current.bodySha256 !== input.expectedBodySha256) {
     throw new Error(
@@ -487,18 +638,16 @@ export function updateGitHubIssueBodyWithCas(
     );
   }
   const reference = parseGitHubProjectIssueUrl(issueUrl);
-  const edit = gh(
+  const edit = runner(
     repoRoot,
     ['issue', 'edit', String(reference.number), '--repo', reference.repository, '--body-file', '-'],
     input.nextBody,
   );
   if (!edit.ok) throw new Error('failed to update GitHub Issue body: ' + (edit.error || edit.stderr));
-  const readBack = readGitHubProjectIssue(repoRoot, issueUrl, { includeComments: false });
+  const readBack = readGitHubProjectIssue(repoRoot, issueUrl, { includeComments: false }, runner);
   const expectedSha = createHash('sha256').update(input.nextBody, 'utf8').digest('hex');
   if (readBack.bodySha256 !== expectedSha) {
-    throw new Error(
-      `GITHUB_ISSUE_BODY_READBACK_MISMATCH: expected ${expectedSha}, got ${readBack.bodySha256}`,
-    );
+    throw new Error(`GITHUB_ISSUE_BODY_READBACK_MISMATCH: expected ${expectedSha}, got ${readBack.bodySha256}`);
   }
   return readBack;
 }
@@ -507,22 +656,33 @@ export function updateGitHubIssueBodyWithCas(
 export function buildGitHubProjectIssueTimelineArgs(issueUrl: string): string[] {
   const reference = parseGitHubProjectIssueUrl(issueUrl);
   return [
-    'api', '-H', 'Accept: application/vnd.github+json',
+    'api',
+    '-H',
+    'Accept: application/vnd.github+json',
     'repos/' + reference.repository + '/issues/' + reference.number + '/timeline?per_page=100',
-    '--paginate', '--jq', '.[] | @json',
+    '--paginate',
+    '--jq',
+    '.[] | @json',
   ];
 }
 
 export function parseGitHubProjectIssueTimeline(stdout: string): Array<Record<string, unknown>> {
-  return stdout.split('\n').filter((line) => Boolean(line.trim())).map((line) => {
-    const event = parseJson<unknown>(line, 'gh issue timeline');
-    if (!event || typeof event !== 'object' || Array.isArray(event)
-      || typeof (event as Record<string, unknown>).event !== 'string'
-      || typeof (event as Record<string, unknown>).created_at !== 'string') {
-      throw new Error('GITHUB_PROJECT_ISSUE_TIMELINE_EVENT_INVALID');
-    }
-    return event as Record<string, unknown>;
-  });
+  return stdout
+    .split('\n')
+    .filter((line) => Boolean(line.trim()))
+    .map((line) => {
+      const event = parseJson<unknown>(line, 'gh issue timeline');
+      if (
+        !event ||
+        typeof event !== 'object' ||
+        Array.isArray(event) ||
+        typeof (event as Record<string, unknown>).event !== 'string' ||
+        typeof (event as Record<string, unknown>).created_at !== 'string'
+      ) {
+        throw new Error('GITHUB_PROJECT_ISSUE_TIMELINE_EVENT_INVALID');
+      }
+      return event as Record<string, unknown>;
+    });
 }
 
 export function readGitHubProjectIssueTimeline(repoRoot: string, issueUrl: string) {

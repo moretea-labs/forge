@@ -388,6 +388,15 @@ describe('GitHub Project Issue detail for migration', () => {
       '--repo',
       'moretea-labs/forge',
       '--json',
+      'number,title,body,url,state,stateReason,assignees,labels,createdAt,updatedAt,closedAt',
+    ]);
+    expect(buildGitHubProjectIssueDetailArgs(url, { includeComments: true })).toEqual([
+      'issue',
+      'view',
+      '648',
+      '--repo',
+      'moretea-labs/forge',
+      '--json',
       'number,title,body,url,state,stateReason,assignees,labels,createdAt,updatedAt,closedAt,comments',
     ]);
     expect(
@@ -426,7 +435,7 @@ describe('GitHub Project Issue detail for migration', () => {
         },
       ],
     };
-    const detail = parseGitHubProjectIssueDetail(raw, url);
+    const detail = parseGitHubProjectIssueDetail(raw, url, { includeComments: true });
     expect(detail).toMatchObject({
       repository: 'moretea-labs/forge',
       number: 648,
@@ -436,7 +445,7 @@ describe('GitHub Project Issue detail for migration', () => {
       assignees: ['greysonOuyang'],
       labels: ['P0'],
       commentsReturned: 1,
-      historyCoverage: 'comments_snapshot_only',
+      historyCoverage: 'comments_snapshot_bounded',
       comments: [
         {
           body: 'Exact history text',

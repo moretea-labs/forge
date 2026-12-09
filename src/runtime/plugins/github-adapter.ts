@@ -12,6 +12,7 @@ import {
   readGitHubProjectItems,
   readGitHubProjectIssue,
   readGitHubProjectIssueTimeline,
+  updateGitHubIssueBodyWithCas,
 } from './github-client';
 import type {
   AssistantPluginActionDescriptor,
@@ -94,8 +95,8 @@ function githubCapabilities(): AssistantPluginCapability[] {
       capabilityId: 'project-sync',
       title: 'Project Sync',
       description: 'Attach published issues to a configured GitHub Project when project settings exist.',
-      scopes: ['github:projects:read', 'github:projects:write', 'github:issues:read'],
-      actions: ['configure', 'publish_issue', 'list_project_items', 'read_project_issue'],
+      scopes: ['github:projects:read', 'github:projects:write', 'github:issues:read', 'github:issues:write'],
+      actions: ['configure', 'publish_issue', 'list_project_items', 'read_project_issue', 'update_project_issue_body'],
     },
     {
       capabilityId: 'actions-ci',
@@ -232,6 +233,31 @@ function githubActions(_projectConfigured: boolean): AssistantPluginActionDescri
           include_timeline: { type: 'boolean' },
         },
         required: ['issue_url'],
+        additionalProperties: false,
+      },
+    },
+    {
+      actionId: 'update_project_issue_body',
+      title: 'Update GitHub Project Issue body with CAS',
+      description:
+        'Replace the current Issue body in place only when expected_body_sha256 or expected_updated_at still matches, and verify readback.',
+      readOnly: false,
+      risk: 'remote_write',
+      confirmation: 'authorization',
+      defaultTimeoutMs: 60_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['github:issues:read', 'github:issues:write'],
+      resourceClaims: [{ resource: 'remote', mode: 'exclusive' }],
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          issue_url: { type: 'string', maxLength: 512 },
+          next_body: { type: 'string', maxLength: 262_144 },
+          expected_body_sha256: { type: 'string', maxLength: 64 },
+          expected_updated_at: { type: 'string', maxLength: 64 },
+        },
+        required: ['issue_url', 'next_body'],
         additionalProperties: false,
       },
     },
@@ -502,6 +528,18 @@ export async function executeGitHubPluginAction(
           ? { timeline: readGitHubProjectIssueTimeline(input.repoRoot, issueUrl) }
           : {}),
       };
+    }
+    case 'update_project_issue_body': {
+      const issueUrl = typeof input.args.issue_url === 'string' ? input.args.issue_url : '';
+      const nextBody = typeof input.args.next_body === 'string' ? input.args.next_body : '';
+      const updated = updateGitHubIssueBodyWithCas(input.repoRoot, issueUrl, {
+        nextBody,
+        expectedBodySha256:
+          typeof input.args.expected_body_sha256 === 'string' ? input.args.expected_body_sha256 : undefined,
+        expectedUpdatedAt:
+          typeof input.args.expected_updated_at === 'string' ? input.args.expected_updated_at : undefined,
+      });
+      return { issue: updated };
     }
     case 'list_workflows': {
       const config = loadGitHubPluginConfig(input.repoRoot);
