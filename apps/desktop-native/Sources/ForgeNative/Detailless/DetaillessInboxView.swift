@@ -12,12 +12,35 @@ struct DetaillessInboxView: View {
     DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests)
   }
 
+  private var statusPill: (status: ForgeTaskStatus, detail: String?)? {
+    guard !dedupedItems.isEmpty else { return nil }
+    return (.waitingDecision, "\(dedupedItems.count) 项待处理")
+  }
+
   var body: some View {
-    VStack(spacing: 0) {
-      headerBar
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.75)
+    ForgeUnifiedPageChrome(
+      breadcrumb: "Workspace / Inbox",
+      title: "Inbox",
+      statusPill: statusPill
+    ) {
+      Button {
+        Task { await model.loadUserRequests() }
+      } label: {
+        if model.userRequestsLoading {
+          ProgressView().controlSize(.small)
+        } else {
+          Image(systemName: "arrow.clockwise")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .frame(width: 28, height: 28)
+            .forgeHoverFill(cornerRadius: 7)
+        }
+      }
+      .buttonStyle(.plain)
+      .disabled(model.userRequestsLoading)
+      .help("刷新收件箱")
+      .accessibilityLabel("刷新收件箱")
+    } content: {
       ScrollView {
         VStack(alignment: .leading, spacing: theme.metrics.sectionGap) {
           if let error = model.userRequestsError {
@@ -44,44 +67,6 @@ struct DetaillessInboxView: View {
       await model.loadUserRequests()
     }
     .accessibilityIdentifier("forge.detailless.inbox.pane")
-  }
-
-  private var headerBar: some View {
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Workspace / Inbox")
-          .font(.system(size: 10.5, weight: .medium))
-          .foregroundStyle(theme.ink.tertiary.color)
-        HStack(spacing: 8) {
-          Text("Inbox")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          if !dedupedItems.isEmpty {
-            ForgeStatusPill(status: .waitingDecision, detail: "\(dedupedItems.count) 项待处理")
-          }
-        }
-      }
-      Spacer(minLength: 12)
-      Button {
-        Task { await model.loadUserRequests() }
-      } label: {
-        if model.userRequestsLoading {
-          ProgressView().controlSize(.small)
-        } else {
-          Image(systemName: "arrow.clockwise")
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 28, height: 28)
-            .forgeHoverFill(cornerRadius: 7)
-        }
-      }
-      .buttonStyle(.plain)
-      .disabled(model.userRequestsLoading)
-      .help("刷新收件箱")
-      .accessibilityLabel("刷新收件箱")
-    }
-    .padding(.horizontal, theme.metrics.canvasPadding)
-    .frame(height: 52)
   }
 
   private var emptyInboxCard: some View {

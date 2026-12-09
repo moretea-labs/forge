@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum DetaillessActivityMode: String, CaseIterable, Identifiable {
+  case live = "实时活动"
+  case schedules = "定时任务"
+  var id: String { rawValue }
+}
+
 enum DetaillessActivityFilter: String, CaseIterable, Identifiable {
   case all = "全部"
   case running = "运行中"
@@ -21,12 +27,13 @@ enum DetaillessActivityFilter: String, CaseIterable, Identifiable {
 }
 
 /// First-class Scheme 1 Precision Graphite Activity view (#743 / #649 item 3 & 6).
-/// Built entirely on reusable `ForgeTheme` + `ForgeSurfaceCard` + `ForgeDisclosureCard` primitives.
+/// Unifies real-time work execution and scheduled automations under one consistent chrome.
 struct DetaillessActivityView: View {
   @ObservedObject var model: NativeWorkspace
   let onOpenProjectRequirement: (String) -> Void
   let onContinueInBot: (DetaillessActivityItem) -> Void
 
+  @State private var mode: DetaillessActivityMode = .live
   @State private var filter: DetaillessActivityFilter = .all
   @Environment(\.forgeTheme) private var theme
 
@@ -50,69 +57,67 @@ struct DetaillessActivityView: View {
   private var deliveredCount: Int { allItems.filter { $0.status == .delivered }.count }
 
   var body: some View {
-    VStack(spacing: 0) {
-      headerBar
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.75)
-      ScrollView {
-        VStack(alignment: .leading, spacing: theme.metrics.sectionGap) {
-          summaryStrip
-          if filteredItems.isEmpty {
-            emptyStateCard
-          } else {
-            ForEach(filteredItems) { item in
-              activityCard(for: item)
-            }
+    ForgeUnifiedPageChrome(
+      breadcrumb: "Workspace / Activity",
+      title: "Activity",
+      statusPill: runningCount > 0 ? (.running, "\(runningCount) 项执行中") : nil
+    ) {
+      HStack(spacing: 10) {
+        Picker("模式", selection: $mode) {
+          ForEach(DetaillessActivityMode.allCases) { item in
+            Text(item.rawValue).tag(item)
           }
         }
-        .padding(theme.metrics.canvasPadding)
-        .frame(maxWidth: 860, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 170)
+
+        Button {
+          Task { await model.loadPage() }
+        } label: {
+          Image(systemName: "arrow.clockwise")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .frame(width: 28, height: 28)
+            .forgeHoverFill(cornerRadius: 7)
+        }
+        .buttonStyle(.plain)
+        .help("刷新活动状态")
+        .accessibilityLabel("刷新活动状态")
+      }
+    } content: {
+      if mode == .schedules {
+        SchedulePane(model: model)
+      } else {
+        ScrollView {
+          VStack(alignment: .leading, spacing: theme.metrics.sectionGap) {
+            summaryStrip
+            HStack {
+              Picker("筛选", selection: $filter) {
+                ForEach(DetaillessActivityFilter.allCases) { item in
+                  Text(item.rawValue).tag(item)
+                }
+              }
+              .pickerStyle(.segmented)
+              .labelsHidden()
+              .frame(maxWidth: 360)
+              Spacer()
+            }
+            if filteredItems.isEmpty {
+              emptyStateCard
+            } else {
+              ForEach(filteredItems) { item in
+                activityCard(for: item)
+              }
+            }
+          }
+          .padding(theme.metrics.canvasPadding)
+          .frame(maxWidth: 920, alignment: .leading)
+          .frame(maxWidth: .infinity, alignment: .center)
+        }
       }
     }
     .accessibilityIdentifier("forge.detailless.activity.pane")
-  }
-
-  private var headerBar: some View {
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Workspace / Activity")
-          .font(.system(size: 10.5, weight: .medium))
-          .foregroundStyle(theme.ink.tertiary.color)
-        HStack(spacing: 8) {
-          Text("Activity")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          if runningCount > 0 {
-            ForgeStatusPill(status: .running, detail: "\(runningCount) 项执行中")
-          }
-        }
-      }
-      Spacer(minLength: 12)
-      Picker("筛选", selection: $filter) {
-        ForEach(DetaillessActivityFilter.allCases) { item in
-          Text(item.rawValue).tag(item)
-        }
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .frame(maxWidth: 320)
-      Button {
-        Task { await model.loadPage() }
-      } label: {
-        Image(systemName: "arrow.clockwise")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 28, height: 28)
-          .forgeHoverFill(cornerRadius: 7)
-      }
-      .buttonStyle(.plain)
-      .help("刷新活动状态")
-      .accessibilityLabel("刷新活动状态")
-    }
-    .padding(.horizontal, theme.metrics.canvasPadding)
-    .frame(height: 52)
   }
 
   private var summaryStrip: some View {
@@ -159,7 +164,6 @@ struct DetaillessActivityView: View {
 
   private func activityCard(for item: DetaillessActivityItem) -> some View {
     ForgeDisclosureCard(expandLabel: "展开规划与运行明细 (L2–L4)", collapseLabel: "收起明细") {
-      // L0 / L1 default summary
       HStack(alignment: .top, spacing: 10) {
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 8) {
@@ -191,18 +195,13 @@ struct DetaillessActivityView: View {
         }
         Spacer(minLength: 8)
         HStack(spacing: 6) {
-          Button("打开项目") {
-            onOpenProjectRequirement(item.requirementId)
-          }
-          .buttonStyle(.forgeText)
-          Button("在 Bot 中继续") {
-            onContinueInBot(item)
-          }
-          .buttonStyle(.forgeText)
+          Button("打开项目") { onOpenProjectRequirement(item.requirementId) }
+            .buttonStyle(.forgeText)
+          Button("在 Bot 中继续") { onContinueInBot(item) }
+            .buttonStyle(.forgeText)
         }
       }
     } detail: {
-      // On-demand L2-L4 metadata
       VStack(alignment: .leading, spacing: 6) {
         if let planId = item.currentPlanId {
           ForgeClientMetadataRow(label: "当前 Plan", value: planId)

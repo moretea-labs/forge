@@ -73,6 +73,34 @@ struct ForgeWorkspaceView: View {
                 )
             } else if detaillessSurfaceOverride == .inbox {
                 DetaillessInboxView(model: model)
+            } else if detaillessSurfaceOverride == .project {
+                ForgeUnifiedProjectHubView(
+                    model: model,
+                    onAddLocalProject: { chooseProjectDirectory(keepZen:false) },
+                    onOpenInBot: { title in
+                        detaillessSurfaceOverride = nil
+                        model.zenMode = false
+                        model.show(.agent)
+                        if let title, !title.isEmpty, model.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                            model.draft = "继续推进项目任务：\(title)"
+                        }
+                    }
+                ) {
+                    RecordsPane(model: model)
+                }
+            } else if detaillessSurfaceOverride == .settings || model.page == .settings {
+                ForgeUnifiedSettingsHubView(
+                    model: model,
+                    assetsSelectedRepoId: $assetsSelectedRepoId,
+                    assetsShowLocalResources: $assetsShowLocalResources,
+                    assetsShowRemoteImages: $assetsShowRemoteImages,
+                    assetsSearchQuery: $assetsSearchQuery,
+                    assetsReturnResourceID: $assetsReturnResourceID,
+                    usageDays: $usageDays,
+                    usageSelectedProjectId: $usageSelectedProjectId,
+                    usageSelectedProviderId: $usageSelectedProviderId,
+                    usageReturnEntryID: $usageReturnEntryID
+                )
             } else if model.zenMode {
                 ZenWorkspacePane(model:model,screen:$model.zenScreen,
                                  focusedRequirementId:$model.zenFocusedRequirementId,
@@ -238,14 +266,16 @@ struct ForgeWorkspaceView: View {
             detaillessSurfaceOverride = .activity
             Task { await model.loadPage() }
         case .project:
-            detaillessSurfaceOverride = nil
-            openSidebarDestination(.projects)
+            detaillessSurfaceOverride = .project
+            primaryRailRaw = ForgeSidebarDestination.projects.rawValue
+            Task { await model.loadPage() }
         case .inbox:
             detaillessSurfaceOverride = .inbox
             Task { await model.loadUserRequests() }
         case .settings:
-            detaillessSurfaceOverride = nil
-            openSidebarDestination(.settings)
+            detaillessSurfaceOverride = .settings
+            primaryRailRaw = ForgeSidebarDestination.settings.rawValue
+            model.show(.settings)
         }
     }
 
@@ -436,14 +466,7 @@ struct ForgeWorkspaceView: View {
                 .padding(.horizontal,10)
                 .frame(height:ForgeClientDesign.Shell.workspaceHeaderHeight)
 
-            DetaillessSidebarStrip(
-                activeDestination: activeDetaillessDestination,
-                runningCount: model.planningAutopilotStatuses.values.filter { $0.runtimeActive }.count,
-                pendingInboxCount: DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests).count,
-                onSelect: { destination in
-                    openDetaillessDestination(destination)
-                }
-            )
+
 
             // Keep contextual panes mounted across destination changes so
             // conversation search, thread scroll, and Zen state survive.
@@ -489,15 +512,117 @@ struct ForgeWorkspaceView: View {
     }
 
     private var unifiedSidebar: some View {
-        // Column 1: icon rail. Column 2: sessions / projects / board list.
-        HStack(spacing:0) {
-            iconRail
-            if activeSidebarDestination.showsListColumn {
-                listColumn
+        // Scheme 1 Single-Column Frosted-Glass Sidebar:
+        // Brand + Search -> 4 Primary Destinations (Bot / Activity / Project / Inbox)
+        // -> Contextual List (Bot threads or Project list) -> Pinned Settings + Notice
+        VStack(alignment:.leading,spacing:0) {
+            // Brand header & quick search
+            HStack(spacing:8) {
+                HStack(spacing:7) {
+                    Circle()
+                        .fill(ForgeTheme.precisionGraphite.semantic.accent.color)
+                        .frame(width:8,height:8)
+                    Text("Forge")
+                        .font(.system(size:13.5,weight:.semibold))
+                        .foregroundStyle(ForgeTheme.precisionGraphite.ink.primary.color)
+                }
+                Spacer(minLength:4)
+                Button {
+                    openDetaillessDestination(.bot)
+                    model.toggleConversationSearch()
+                } label: {
+                    HStack(spacing:4) {
+                        Image(systemName:"magnifyingglass")
+                            .font(.system(size:10.5,weight:.medium))
+                        Text("⌘K")
+                            .font(.system(size:10,weight:.medium,design:.monospaced))
+                    }
+                    .foregroundStyle(ForgeTheme.precisionGraphite.ink.secondary.color)
+                    .padding(.horizontal,7)
+                    .padding(.vertical,4)
+                    .background(
+                        ForgeTheme.precisionGraphite.surfaces.sidebarHover.color,
+                        in: RoundedRectangle(cornerRadius:6,style:.continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("搜索会话或任务")
+                .accessibilityLabel("搜索会话或任务")
+            }
+            .padding(.horizontal,14)
+            .padding(.top,10)
+            .padding(.bottom,6)
+
+            // Primary 4 destinations (Bot · Activity · Project · Inbox)
+            DetaillessSidebarStrip(
+                activeDestination: activeDetaillessDestination,
+                runningCount: model.planningAutopilotStatuses.values.filter { $0.runtimeActive }.count,
+                pendingInboxCount: DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests).count,
+                onSelect: { destination in
+                    openDetaillessDestination(destination)
+                }
+            )
+
+            // Contextual body (threads for Bot, projects for Project, concise hint otherwise)
+            ZStack(alignment:.topLeading) {
+                if activeDetaillessDestination == .bot {
+                    sidebar
+                } else if activeDetaillessDestination == .project {
+                    projectsListColumn
+                } else {
+                    VStack(alignment:.leading,spacing:8) {
+                        projectSwitcher
+                            .padding(.horizontal,10)
+                            .padding(.top,8)
+                        Spacer(minLength:0)
+                    }
+                }
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+
+            Rectangle()
+                .fill(ForgeTheme.precisionGraphite.strokes.hairline.color)
+                .frame(height:0.5)
+                .padding(.horizontal,10)
+
+            // Pinned Settings footer + client notice popover
+            HStack(spacing:6) {
+                DetaillessSidebarRow(
+                    destination: .settings,
+                    selected: activeDetaillessDestination == .settings,
+                    action: { openDetaillessDestination(.settings) }
+                )
+                if model.error != nil {
+                    Button {
+                        clientNoticePresented.toggle()
+                    } label: {
+                        Text("!")
+                            .font(.system(size:9,weight:.bold))
+                            .foregroundStyle(ForgeTheme.precisionGraphite.semantic.decision.color)
+                            .frame(width:20,height:20)
+                            .background(
+                                ForgeTheme.precisionGraphite.semantic.decision.color.opacity(0.16),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("查看客户端提醒")
+                    .accessibilityLabel("查看客户端提醒")
+                    .accessibilityIdentifier("forge.settings.notice")
+                    .popover(isPresented:$clientNoticePresented,arrowEdge:.trailing) {
+                        clientNoticePopover
+                    }
+                }
+            }
+            .padding(.horizontal,8)
+            .padding(.vertical,8)
+            .onChange(of:model.error) { error in
+                if error == nil { clientNoticePresented = false }
             }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .forgePanelGlass(cornerRadius:18, material:.underWindowBackground)
+        .forgePanelGlass(cornerRadius:ForgeTheme.precisionGraphite.radii.shell, material:.sidebar)
+        .accessibilityIdentifier("forge.unified.sidebar")
     }
 
     private var projectsListColumn: some View {
