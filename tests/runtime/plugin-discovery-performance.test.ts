@@ -120,6 +120,7 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
         expect(payload?.rawAvailable).toBe(true);
         const schema = payload?.data?.capabilityLookup?.pluginAction?.argumentsSchema;
         expect(schema?.properties?.target_id).toMatchObject({ type: 'string' });
+        expect(JSON.stringify(schema ?? {})).not.toContain('[bounded-depth]');
       }
       const schemaP95Ms = nearestRankP95(schemaSamples);
       expect(schemaP95Ms).toBeLessThanOrEqual(100);
@@ -148,6 +149,50 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
       console.info(
         `[744-p0-01-benchmark] searchP95=${searchP95Ms}ms (<=200) inventoryP95=${inventoryP95Ms}ms (<=300) schemaP95=${schemaP95Ms}ms (<=100) dispatchP95=${dispatchP95Ms}ms (<=100)`,
       );
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
+  });
+
+  test('ranks bilingual action intents accurately and invalidates search index on manifest version/revision change (#744 P0-01)', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-discovery-acc-'));
+    try {
+      const computerManifest = computerPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+        controllerHome,
+        repoId: '__controller__',
+        repoRoot: controllerHome,
+        controllerScoped: true,
+      });
+      const resendManifest = resendPluginAdapter.buildDiscoveryManifest!(0, undefined, controllerHome, {
+        controllerHome,
+        repoId: '__controller__',
+        repoRoot: controllerHome,
+        controllerScoped: true,
+      });
+
+      const emailMatches = searchCapabilityDescriptors('发送邮件', [computerManifest, resendManifest], 5);
+      expect(emailMatches[0]?.capabilityId).toBe('plugin.resend.send_email');
+
+      const screenshotMatches = searchCapabilityDescriptors('桌面截图', [computerManifest, resendManifest], 5);
+      expect(screenshotMatches[0]?.capabilityId).toMatch(/screenshot|capture/);
+
+      // Mutating manifest revision + adding a new action must invalidate the cached index.
+      const bumpedResend = {
+        ...resendManifest,
+        pluginVersion: '1.0.1',
+        revision: (resendManifest.revision ?? 0) + 1,
+        actions: [
+          ...resendManifest.actions,
+          {
+            ...resendManifest.actions[0]!,
+            actionId: 'send_digest_v2',
+            title: 'Send digest v2',
+            description: 'Send a scheduled digest email.',
+          },
+        ],
+      };
+      const updatedMatches = searchCapabilityDescriptors('send_digest_v2', [computerManifest, bumpedResend], 5);
+      expect(updatedMatches[0]?.capabilityId).toBe('plugin.resend.send_digest_v2');
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });
     }

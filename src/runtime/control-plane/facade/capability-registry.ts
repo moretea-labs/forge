@@ -334,6 +334,36 @@ function capabilityIntentTokens(query: string): string[] {
       }
     }
   }
+  // Bilingual action-verb expansion so Chinese intents rank exact matching actions
+  // (e.g. "发送邮件" -> send_email/send_message, "桌面截图" -> desktop_screenshot)
+  // above unrelated actions in the same plugin domain.
+  const bilingualActionExpansions: Array<[RegExp, readonly string[]]> = [
+    [/发送|发信|发邮件/, ['send']],
+    [/草稿/, ['draft']],
+    [/回复/, ['reply']],
+    [/搜索|查找|检索/, ['search', 'find']],
+    [/读取|阅读|查看/, ['read', 'get']],
+    [/列出|列表/, ['list']],
+    [/归档/, ['archive']],
+    [/截图|截屏|抓图/, ['screenshot', 'capture']],
+    [/点击|单击/, ['click']],
+    [/输入|打字|键入/, ['type', 'keyboard', 'input']],
+    [/滚动|滑动/, ['scroll']],
+    [/窗口/, ['window']],
+    [/创建|新建/, ['create']],
+    [/删除|移除/, ['delete', 'remove']],
+    [/更新|修改/, ['update']],
+    [/构建|编译|打包/, ['build']],
+    [/安装/, ['install']],
+    [/启动|运行/, ['launch', 'run']],
+    [/诊断|健康|检查/, ['diagnose', 'health', 'status']],
+    [/监听|监控|订阅/, ['watch', 'observe']],
+  ];
+  for (const [pattern, aliases] of bilingualActionExpansions) {
+    if (pattern.test(query)) {
+      for (const alias of aliases) tokens.add(alias);
+    }
+  }
   return [...tokens];
 }
 
