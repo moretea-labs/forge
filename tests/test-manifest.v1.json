@@ -938,6 +938,10 @@
       "module": "ios",
       "resource": "process-tree"
     },
+    "tests/runtime/ios-diagnostics-cleanup-744.test.ts": {
+      "module": "ios",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/ios-pdf-eof-framing.test.ts": {
       "module": "ios",
       "resource": "pure"
