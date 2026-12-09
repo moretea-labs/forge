@@ -1,10 +1,12 @@
 import {
   assertCredentialUseAuthorized,
   authorizeCredentialUse,
+  credentialUseStatus,
   revokeCredentialUse,
   type CredentialUseProvider,
 } from './managed-credential-authorization';
 import {
+  listControlPlaneRecords,
   readControlPlaneRecord,
   withControlPlaneTransaction,
   readControlPlaneRecordWithinTransaction,
@@ -17,9 +19,18 @@ export const CREDENTIAL_BROKER_SCHEMA_VERSION = 1 as const;
 const SCOPE = 'global';
 
 export type CredentialBusinessScope = 'read' | 'draft' | 'write' | 'publish' | 'delete' | 'payment';
-export type CredentialConnectionProtocol = 'oauth2' | 'api_key' | 'imap_smtp' | 'browser_session' | 'local_vault';
+export type CredentialConnectionProtocol =
+  | 'oauth2'
+  | 'api_key'
+  | 'imap_smtp'
+  | 'browser_session'
+  | 'local_vault'
+  | 'totp';
+export type CredentialExecutionChannel = 'direct_api' | 'browser_fallback';
+export type CredentialChallengeState = 'none' | 'mfa_required' | 'captcha_required';
 
 const HIGH_RISK_SCOPES = new Set<CredentialBusinessScope>(['publish', 'delete', 'payment']);
+const DIRECT_API_PROTOCOLS = new Set<CredentialConnectionProtocol>(['oauth2', 'api_key', 'imap_smtp']);
 
 export interface CredentialConnectionBindingV1 {
   schemaVersion: typeof CREDENTIAL_BROKER_SCHEMA_VERSION;
@@ -51,6 +62,19 @@ export interface EnrollCredentialConnectionInput {
   principalId?: string;
 }
 
+export interface BrokeredCredentialConnectionMetadata extends CredentialConnectionBindingV1 {
+  status: 'active' | 'inactive';
+}
+
+export interface ListBrokeredCredentialConnectionsFilter {
+  origin?: string;
+  protocol?: CredentialConnectionProtocol;
+  provider?: CredentialUseProvider;
+  executionNodeId?: string;
+  account?: string;
+  includeInactive?: boolean;
+}
+
 export interface BrokeredCredentialExecutionInput<TResult> {
   controllerHome: string;
   credentialRef: string;
@@ -58,6 +82,9 @@ export interface BrokeredCredentialExecutionInput<TResult> {
   executionNodeId: string;
   businessScope: CredentialBusinessScope;
   account?: string;
+  executionChannel?: CredentialExecutionChannel;
+  browserFallbackReason?: string;
+  challengeState?: CredentialChallengeState;
   humanApprovalConfirmed?: boolean;
   resolveSecret: () => Promise<string> | string;
   execute: (secretMaterial: string, binding: CredentialConnectionBindingV1) => Promise<TResult> | TResult;
@@ -72,6 +99,7 @@ export interface BrokeredCredentialExecutionResult<TResult> {
     protocol: CredentialConnectionProtocol;
     executionNodeId: string;
     businessScope: CredentialBusinessScope;
+    executionChannel: CredentialExecutionChannel;
     credentialMaterialReturned: false;
   };
 }
@@ -98,6 +126,24 @@ function bindingKey(credentialRef: string): string {
 export function scrubSecretFromText(text: string, secretMaterial: string): string {
   if (!secretMaterial || !text) return text;
   return text.split(secretMaterial).join('[REDACTED_SECRET]');
+}
+
+function containsSecretMaterial(value: unknown, secretMaterial: string, seen = new WeakSet<object>()): boolean {
+  if (!secretMaterial || secretMaterial.length < 4) return false;
+  if (typeof value === 'string') return value.includes(secretMaterial);
+  if (value && typeof value === 'object') {
+    if (seen.has(value)) return false;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      return value.some((item) => containsSecretMaterial(item, secretMaterial, seen));
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (k.includes(secretMaterial) || containsSecretMaterial(v, secretMaterial, seen)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function enrollBrokeredCredentialConnection(
@@ -171,6 +217,40 @@ export function readBrokeredCredentialBinding(
   )?.value;
 }
 
+export function listBrokeredCredentialConnections(
+  controllerHome: string,
+  filter: ListBrokeredCredentialConnectionsFilter = {},
+): BrokeredCredentialConnectionMetadata[] {
+  const normalizedOrigin = filter.origin ? normalizeCredentialOrigin(filter.origin) : undefined;
+  const records = listControlPlaneRecords<CredentialConnectionBindingV1>(controllerHome, {
+    namespace: CREDENTIAL_BROKER_BINDING_NAMESPACE,
+    scope: SCOPE,
+  });
+  const results: BrokeredCredentialConnectionMetadata[] = [];
+  for (const record of records) {
+    const binding = record.value;
+    if (normalizedOrigin && binding.origin !== normalizedOrigin) continue;
+    if (filter.protocol && binding.protocol !== filter.protocol) continue;
+    if (filter.provider && binding.provider !== filter.provider) continue;
+    if (filter.executionNodeId && binding.executionNodeId !== filter.executionNodeId) continue;
+    if (filter.account && binding.account !== filter.account.trim()) continue;
+    const liveStatus = credentialUseStatus({
+      controllerHome,
+      credentialRef: binding.credentialRef,
+      endpoint: binding.origin,
+      provider: binding.provider,
+      account: binding.account,
+    });
+    const status: 'active' | 'inactive' = liveStatus.authorized ? 'active' : 'inactive';
+    if (!filter.includeInactive && status !== 'active') continue;
+    results.push({
+      ...binding,
+      status,
+    });
+  }
+  return results.sort((a, b) => a.credentialRef.localeCompare(b.credentialRef));
+}
+
 export function revokeBrokeredCredentialConnection(input: {
   controllerHome: string;
   credentialRef: string;
@@ -204,6 +284,25 @@ export async function executeWithBrokeredCredential<TResult>(
   if (!binding.allowedBusinessScopes.includes(input.businessScope)) {
     throw new Error(`CREDENTIAL_BUSINESS_SCOPE_DENIED: ${input.businessScope} is not authorized`);
   }
+  const executionChannel: CredentialExecutionChannel =
+    input.executionChannel ?? (DIRECT_API_PROTOCOLS.has(binding.protocol) ? 'direct_api' : 'browser_fallback');
+  if (
+    DIRECT_API_PROTOCOLS.has(binding.protocol) &&
+    executionChannel === 'browser_fallback' &&
+    !input.browserFallbackReason?.trim()
+  ) {
+    throw new Error(
+      `CREDENTIAL_DIRECT_API_PREFERRED: protocol ${binding.protocol} requires direct_api unless browserFallbackReason is explicitly justified`,
+    );
+  }
+  if (
+    (input.challengeState === 'mfa_required' || input.challengeState === 'captcha_required') &&
+    input.humanApprovalConfirmed !== true
+  ) {
+    throw new Error(
+      `CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED: ${input.challengeState} requires explicit human handoff or approval`,
+    );
+  }
   if (
     HIGH_RISK_SCOPES.has(input.businessScope) &&
     binding.mfaOrHumanGateRequiredForHighRisk &&
@@ -227,6 +326,9 @@ export async function executeWithBrokeredCredential<TResult>(
 
   try {
     const result = await input.execute(secretMaterial, binding);
+    if (containsSecretMaterial(result, secretMaterial)) {
+      throw new Error('CREDENTIAL_SECRET_LEAK_BLOCKED: execution result attempted to return secret material');
+    }
     return {
       result,
       receipt: {
@@ -236,6 +338,7 @@ export async function executeWithBrokeredCredential<TResult>(
         protocol: binding.protocol,
         executionNodeId,
         businessScope: input.businessScope,
+        executionChannel,
         credentialMaterialReturned: false,
       },
     };
