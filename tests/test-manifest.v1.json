@@ -738,6 +738,10 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
+    "tests/runtime/detailless-client-projection-743.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/diagnostic-process-invocation.test.ts": {
       "module": "process-runtime",
       "resource": "temp-isolated"
