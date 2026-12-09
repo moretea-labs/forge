@@ -902,6 +902,10 @@
       "module": "process-runtime",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/http-api-connector-744.test.ts": {
+      "module": "plugins",
+      "resource": "pure"
+    },
     "tests/runtime/independent-host-rescue.test.ts": {
       "module": "process-runtime",
       "resource": "pure"

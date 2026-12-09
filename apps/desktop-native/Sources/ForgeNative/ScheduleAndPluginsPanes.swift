@@ -32,10 +32,11 @@ struct SchedulePane: View {
                 } else if model.schedules.isEmpty && model.error == nil {
                     emptyState("暂无计划任务","当前项目尚未配置定时或条件触发任务。",minHeight:emptyStateHeight)
                 } else if !model.schedules.isEmpty {
-                    VStack(alignment:.leading,spacing:0) {
-                        ForEach(Array(model.schedules.enumerated()),id:\.element.id) { index,item in
-                            scheduleRow(item)
-                            
+                    VStack(alignment:.leading,spacing:10) {
+                        ForEach(Array(model.schedules.enumerated()),id:\.element.id) { _,item in
+                            ForgeSurfaceCard(padding: 14) {
+                                scheduleRow(item)
+                            }
                         }
                     }
                 }
@@ -145,7 +146,7 @@ struct SchedulePane: View {
                 .padding(.leading,17)
                 .accessibilityIdentifier("schedule.\(item.scheduleId).expanded")
             }
-        }.padding(.vertical,12)
+        }
     }
 
     private func meta(_ label:String,_ value:String) -> some View {
@@ -174,6 +175,7 @@ struct SchedulePane: View {
 
 struct PluginsPane: View {
     @ObservedObject var model: NativeWorkspace
+    @Environment(\.forgeTheme) private var theme
     @State private var searchOpen = false
     @State private var query = ""
     @State private var expandedIds: Set<String> = []
@@ -196,8 +198,22 @@ struct PluginsPane: View {
                 PluginSettingsSection(model:model)
                 Divider()
                 HStack {
-                    Text("当前项目").font(.system(size:13,weight:.semibold))
+                    VStack(alignment:.leading,spacing:3) {
+                        Text("服务与能力分组").font(.system(size:13,weight:.semibold))
+                        Text("默认由模型按任务自动发现与路由，无需手动勾选插件；异常项可直接重新诊断。")
+                            .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
+                    }
                     Spacer()
+                    Button {
+                        Task { await model.loadPluginsPage() }
+                    } label: {
+                        Image(systemName:"arrow.clockwise")
+                            .frame(width:ForgeClientDesign.Icon.hit,height:ForgeClientDesign.Icon.hit)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.pluginsLoading)
+                    .accessibilityLabel("刷新服务诊断")
+                    .accessibilityIdentifier("plugins.refresh")
                     Button {
                         searchOpen.toggle()
                         if !searchOpen { query = "" }
@@ -255,13 +271,30 @@ struct PluginsPane: View {
                     if visiblePlugins.isEmpty {
                         emptyState("无匹配插件","试试其他名称或能力关键词。")
                     } else {
-                        VStack(alignment:.leading,spacing:0) {
-                            Text("显示 \(visiblePlugins.count) / \(model.plugins.count) 项")
-                                .font(.system(size:10)).foregroundStyle(.tertiary)
-                                .padding(.bottom,6)
-                            ForEach(Array(visiblePlugins.enumerated()),id:\.element.id) { index,item in
-                                pluginRow(item)
-                                
+                        let groups = PluginServiceDirectory.grouped(visiblePlugins)
+                        VStack(alignment:.leading,spacing:16) {
+                            Text("共 \(visiblePlugins.count) 项服务 · \(visiblePlugins.filter { $0.enabled && $0.ready }.count) 项已就绪")
+                                .font(.system(size:10.5)).foregroundStyle(.tertiary)
+                            ForEach(groups) { group in
+                                VStack(alignment:.leading,spacing:6) {
+                                    HStack(spacing:7) {
+                                        Image(systemName:group.category.symbolName)
+                                            .font(.system(size:11.5,weight:.medium))
+                                            .foregroundStyle(ForgePalette.secondary)
+                                        Text(group.category.title)
+                                            .font(.system(size:12,weight:.semibold))
+                                        Text("\(group.readyCount)/\(group.items.count) 就绪")
+                                            .font(.system(size:10,design:.monospaced))
+                                            .foregroundStyle(.tertiary)
+                                        Spacer(minLength:6)
+                                    }
+                                    .accessibilityIdentifier(group.category.accessibilityIdentifier)
+                                    ForEach(group.items) { item in
+                                        ForgeSurfaceCard(padding: 14) {
+                                            pluginRow(item)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -274,34 +307,52 @@ struct PluginsPane: View {
     }
 
     private func pluginRow(_ item:ProjectPluginDetail) -> some View {
-        VStack(alignment:.leading,spacing:10) {
-            Button {
-                if !expandedIds.insert(item.id).inserted { expandedIds.remove(item.id) }
-            } label: {
-                HStack(alignment:.top,spacing:10) {
-                    Circle().fill(!item.enabled ? Color.secondary : (item.ready ? Color.green : Color.orange))
-                        .frame(width:7,height:7).padding(.top,6)
-                    VStack(alignment:.leading,spacing:5) {
-                        HStack(spacing:7) {
-                            Text(item.displayName).font(.system(size:13,weight:.semibold))
-                                .lineLimit(2)
-                            if !item.enabled {
-                                Text("已禁用").font(.system(size:10)).foregroundStyle(.secondary)
+        let status = PluginServiceDirectory.actionableStatus(for: item)
+        return VStack(alignment:.leading,spacing:10) {
+            HStack(alignment:.top,spacing:10) {
+                Button {
+                    if !expandedIds.insert(item.id).inserted { expandedIds.remove(item.id) }
+                } label: {
+                    HStack(alignment:.top,spacing:10) {
+                        Circle().fill(!item.enabled ? Color.secondary : (item.ready ? Color.green : Color.orange))
+                            .frame(width:7,height:7).padding(.top,6)
+                        VStack(alignment:.leading,spacing:5) {
+                            HStack(spacing:7) {
+                                Text(item.displayName).font(.system(size:13,weight:.semibold))
+                                    .lineLimit(2)
+                                Text(status.badge)
+                                    .font(.system(size:10.5,weight:.medium))
+                                    .foregroundStyle(status.taskStatus.color(in: theme))
+                                    .padding(.horizontal,7)
+                                    .padding(.vertical,2)
+                                    .background(
+                                        status.taskStatus.color(in: theme).opacity(0.12),
+                                        in: Capsule()
+                                    )
                             }
+                            Text(status.summary)
+                                .font(.system(size:11.5)).foregroundStyle(ForgePalette.secondary)
                         }
-                        Text("\(item.actionCount) 项操作 · \(item.ready ? "可用" : "未就绪")")
-                            .font(.system(size:11.5)).foregroundStyle(ForgePalette.secondary)
+                        Spacer(minLength:6)
+                        Image(systemName:expandedIds.contains(item.id) ? "chevron.up" : "chevron.down")
+                            .font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
+                            .padding(.top,5)
                     }
-                    Spacer(minLength:6)
-                    Image(systemName:expandedIds.contains(item.id) ? "chevron.up" : "chevron.down")
-                        .font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
-                        .padding(.top,5)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.displayName)，\(status.badge)，\(expandedIds.contains(item.id) ? "收起详情" : "展开详情")")
+                .accessibilityIdentifier("plugins.\(item.pluginId).details")
+
+                if let repairTitle = status.repairActionTitle {
+                    Button(repairTitle) {
+                        Task { await model.loadPluginsPage() }
+                    }
+                    .buttonStyle(.forgeSecondary)
+                    .disabled(model.pluginsLoading)
+                    .accessibilityIdentifier("plugins.\(item.pluginId).repair")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(item.displayName)，\(item.ready ? "就绪" : "未就绪")，\(expandedIds.contains(item.id) ? "收起详情" : "展开详情")")
-            .accessibilityIdentifier("plugins.\(item.pluginId).details")
             if expandedIds.contains(item.id) {
                 VStack(alignment:.leading,spacing:11) {
                     if !item.capabilities.isEmpty {
@@ -349,7 +400,7 @@ struct PluginsPane: View {
                 .padding(.leading,17)
                 .accessibilityIdentifier("plugins.\(item.pluginId).expanded")
             }
-        }.padding(.vertical,12)
+        }
     }
 
     private func meta(_ label:String,_ value:String) -> some View {
