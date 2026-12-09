@@ -827,6 +827,66 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "run_local_security_scan" => run_local_security_scan(
             optional_project_text(args, "repoRoot", 1024)?,
         ),
+        "ext_catalog" => {
+            call_runtime_tool(
+                "capability_execute",
+                json!({
+                    "capability_id": "controller.extensions",
+                    "action": "catalog",
+                    "arguments": {},
+                    "request_id": request_id("native-ext-catalog")
+                }),
+            )
+            .await
+        }
+        "ext_invoke" => {
+            call_runtime_tool(
+                "capability_execute",
+                json!({
+                    "capability_id": "controller.extensions",
+                    "action": "invoke_subsystem",
+                    "arguments": args,
+                    "request_id": request_id("native-ext-invoke")
+                }),
+            )
+            .await
+        }
+        "ext_mutate_def" => {
+            let ext_action = required_bounded(args, "action", 64)?;
+            match ext_action.as_str() {
+                "save_component" | "save_subsystem" | "set_enabled" | "rollback_component" => {
+                    call_runtime_tool(
+                        "capability_execute",
+                        json!({
+                            "capability_id": "controller.extensions",
+                            "action": ext_action,
+                            "arguments": args,
+                            "request_id": request_id("native-ext-mutate")
+                        }),
+                    )
+                    .await
+                }
+                _ => Err("FORGE_NATIVE_BRIDGE_EXT_MUTATION_UNSUPPORTED".into()),
+            }
+        }
+        "ext_backup" => {
+            let ext_action = required_bounded(args, "action", 64)?;
+            match ext_action.as_str() {
+                "export_backup" | "import_backup" => {
+                    call_runtime_tool(
+                        "capability_execute",
+                        json!({
+                            "capability_id": "controller.extensions",
+                            "action": ext_action,
+                            "arguments": args,
+                            "request_id": request_id("native-ext-backup")
+                        }),
+                    )
+                    .await
+                }
+                _ => Err("FORGE_NATIVE_BRIDGE_EXT_BACKUP_UNSUPPORTED".into()),
+            }
+        }
         _ => Err("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED".into()),
     }
 }

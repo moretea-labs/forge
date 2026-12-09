@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { executeControllerExtensionsAction } from '../../adapters/mcp/runtime-gateway/controller-extensions';
+import { installInvestmentTrackerPreset } from '../../src/runtime/extensions/presets/investment-tracker';
+
+const tempDirs: string[] = [];
+
+function makeTempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-ext-gw-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && existsSync(dir)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('controller.extensions gateway & investment-tracker preset', () => {
+  test('installs investment preset, records entries, queries 90-day summary, and exports/restores via gateway', () => {
+    const home = makeTempHome();
+    installInvestmentTrackerPreset(home);
+
+    const catalogRes = executeControllerExtensionsAction(home, 'catalog', {});
+    const catalog = JSON.parse((catalogRes.content[0] as { text: string }).text) as {
+      entries: Array<{ id: string }>;
+      botTools: Array<{ toolName: string }>;
+    };
+    expect(catalog.entries.map((e) => e.id)).toContain('investment-tracker');
+    expect(catalog.entries.map((e) => e.id)).toContain('investment-daily-summary');
+    expect(catalog.botTools.map((t) => t.toolName)).toContain(
+      'subsystem.investment-tracker.query_recent_summary',
+    );
+
+    executeControllerExtensionsAction(home, 'invoke_subsystem', {
+      id: 'investment-tracker',
+      actionName: 'record_entry',
+      params: ['AAPL', 'equity', 'buy', 2500, 'USD', '2026-11-15', 'Q4 add'],
+    });
+    executeControllerExtensionsAction(home, 'invoke_subsystem', {
+      id: 'investment-tracker',
+      actionName: 'record_entry',
+      params: ['AAPL', 'equity', 'buy', 1500, 'USD', '2026-12-01', 'Rebalance'],
+    });
+
+    const summaryRes = executeControllerExtensionsAction(home, 'invoke_subsystem', {
+      id: 'investment-tracker',
+      actionName: 'query_recent_summary',
+      params: ['2026-09-10'],
+    });
+    const summary = JSON.parse((summaryRes.content[0] as { text: string }).text) as {
+      data: Array<{ symbol: string; entry_count: number; total_amount: number }>;
+    };
+    expect(summary.data).toEqual([{ symbol: 'AAPL', currency: 'USD', entry_count: 2, total_amount: 4000 }]);
+
+    const backupRes = executeControllerExtensionsAction(home, 'export_backup', {
+      mode: 'full_backup',
+    });
+    const backup = JSON.parse((backupRes.content[0] as { text: string }).text) as {
+      bundleDir: string;
+    };
+
+    const freshHome = makeTempHome();
+    executeControllerExtensionsAction(freshHome, 'import_backup', {
+      bundleDir: backup.bundleDir,
+    });
+    const restoredSummaryRes = executeControllerExtensionsAction(freshHome, 'invoke_subsystem', {
+      id: 'investment-tracker',
+      actionName: 'query_recent_summary',
+      params: ['2026-09-10'],
+    });
+    const restoredSummary = JSON.parse((restoredSummaryRes.content[0] as { text: string }).text) as {
+      data: Array<{ symbol: string; total_amount: number }>;
+    };
+    expect(restoredSummary.data[0]?.total_amount).toBe(4000);
+  });
+});

@@ -103,15 +103,22 @@ struct ForgeUnifiedKnowledgeHubView: View {
 /// First-class Plugins & Capabilities Hub promoted out of Settings.
 struct ForgeUnifiedPluginsHubView: View {
   @ObservedObject var model: NativeWorkspace
+  @State private var hubMode: ForgePluginsHubMode = .plugins
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
     ForgeUnifiedPageChrome(
       breadcrumb: "Library / Plugins",
-      title: "Plugins",
+      title: hubMode.rawValue,
       statusPill: (.delivered, "能力扩展")
     ) {
       HStack(spacing: 8) {
+        ForgeSegmentedControl(
+          options: ForgePluginsHubMode.allCases,
+          selection: $hubMode,
+          title: { $0.rawValue }
+        )
+
         Button("系统权限") {
           NotificationCenter.default.post(
             name: .forgeOpenSettingsTab,
@@ -152,7 +159,14 @@ struct ForgeUnifiedPluginsHubView: View {
         .accessibilityLabel("刷新插件与能力状态")
       }
     } content: {
-      PluginsPane(model: model)
+      switch hubMode {
+      case .plugins:
+        PluginsPane(model: model)
+      case .components:
+        ForgeExtensionsHubPane(model: model, filterKind: .component)
+      case .subsystems:
+        ForgeExtensionsHubPane(model: model, filterKind: .subsystem)
+      }
     }
     .task(id: model.repoId ?? "") {
       await reloadPlugins()

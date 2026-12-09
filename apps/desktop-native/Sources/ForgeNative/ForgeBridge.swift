@@ -141,6 +141,7 @@ enum ForgeBridge {
     "read_brokered_credentials", "enroll_brokered_credential",
     "refresh_brokered_credential", "revoke_brokered_credential",
     "run_local_security_scan",
+    "ext_catalog", "ext_invoke", "ext_mutate_def", "ext_backup",
   ]
 
   static func startApiTurn(_ arguments: [String: Any]) throws -> ForgeApiTurn {

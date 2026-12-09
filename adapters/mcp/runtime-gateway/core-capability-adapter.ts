@@ -20,6 +20,7 @@ import {
   repairControllerConnection,
 } from './controller-connection';
 import { installControllerOfficialPlugin, readControllerPluginManagement } from './controller-plugins';
+import { executeControllerExtensionsAction } from './controller-extensions';
 import {
   getWorkflowCatalogEntry,
   listWorkflowCatalog,
@@ -168,6 +169,9 @@ export async function callCoreCapabilityAdapter(
         },
         true,
       );
+    }
+    if (capabilityId === 'controller.extensions') {
+      return executeControllerExtensionsAction(ctx.controllerHome, action, input);
     }
     if (capabilityId === 'event.automation') {
       if (action === 'list_rules') return result({ rules: listEventRules(ctx.controllerHome, eventLimit(input)) });

@@ -219,11 +219,26 @@ struct AgentAssistantMessageBody: View {
       }
       .accessibilityIdentifier("\(accessibilityIdentifierPrefix).interactive-options.\(blockIndex)")
     case .mermaid(let diagram):
-      ForgeMermaidBlockView(diagram: diagram)
-        .accessibilityIdentifier("\(accessibilityIdentifierPrefix).mermaid.\(blockIndex)")
+      ForgeMermaidBlockView(
+        diagram: diagram,
+        onPinToLibrary: onReplySelection.map { reply in
+          { source in
+            reply("请将以下 Mermaid 图表保存为组件库中的可复用组件，后续同类汇总固定使用该样式：\n```mermaid\n\(source)\n```")
+          }
+        }
+      )
+      .accessibilityIdentifier("\(accessibilityIdentifierPrefix).mermaid.\(blockIndex)")
     case .forgeComponent(let payload):
-      ForgeComponentHostBlockView(payload: payload, manifest: nil)
-        .accessibilityIdentifier("\(accessibilityIdentifierPrefix).component.\(blockIndex)")
+      ForgeComponentHostBlockView(
+        payload: payload,
+        manifest: nil,
+        onAskAgentRestyle: onReplySelection.map { reply in
+          { componentId in
+            reply("请调整组件 `\(componentId)` 的样式或布局配置，并递增组件版本（保持现有数据字段兼容）：")
+          }
+        }
+      )
+      .accessibilityIdentifier("\(accessibilityIdentifierPrefix).component.\(blockIndex)")
     case .code(let language, let code):
       AgentCodeBlockView(
         language: language,

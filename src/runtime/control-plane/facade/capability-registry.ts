@@ -84,6 +84,17 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
       'Read the official pinned plugin catalog and install/update official plugins through the existing plugin lifecycle, trust, lock and authorization authorities.',
   },
   {
+    capabilityId: 'controller.extensions',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Manage user-scoped client presentation components and embedded subsystems with isolated SQLite data, version rollback, Bot tool discovery, and backup/restore.',
+  },
+  {
     capabilityId: 'workflow.control',
     domain: 'workflow',
     group: 'workflow',
@@ -591,6 +602,23 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
             },
           },
         },
+      },
+    };
+  }
+  if (capabilityId === 'controller.extensions') {
+    const anyObject = { type: 'object', additionalProperties: true };
+    return {
+      capabilityId,
+      executeWith: 'capability_execute',
+      actions: {
+        catalog: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        invoke_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        save_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        save_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        set_enabled: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        rollback_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        export_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        import_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
       },
     };
   }
