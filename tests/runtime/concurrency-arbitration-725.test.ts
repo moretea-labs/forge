@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RepositoryRecord } from '../../src/core/repository/types';
@@ -27,6 +27,10 @@ import { buildGmailPluginManifest } from '../../src/runtime/plugins/gmail-adapte
 import { buildGoogleCalendarPluginManifest } from '../../src/runtime/plugins/google-calendar-adapter';
 import { buildGoogleTasksPluginManifest } from '../../src/runtime/plugins/google-tasks-adapter';
 import { buildResendPluginDiscoveryManifest } from '../../src/runtime/plugins/resend-adapter';
+import { claimsForAssistantPluginAction } from '../../src/runtime/plugins/store';
+import type { AssistantPluginActionDescriptor } from '../../src/runtime/plugins/types';
+import { writeAtomicTextFile } from '../../src/runtime/shared/atomic-text-file';
+import { readJsonFile, writeJsonAtomic } from '../../src/runtime/shared/json-files';
 
 const roots: string[] = [];
 
@@ -355,5 +359,124 @@ describe('Forge concurrency & resource arbitration (#725)', () => {
     expect(reclaimed.leases[0]!.fencingToken).toBeGreaterThan(token1);
 
     releaseExecutionLeases(controllerHome, repo.repoId, 'job-owner-2');
+  });
+
+  test('real lease arbitration keeps distinct Simulator/UDID/device install/GUI input/build cache/external effect parallel and fences same-identity conflicts', () => {
+    const { controllerHome, repo } = tempRepo();
+    const simUdidA = '11111111-2222-3333-4444-555555555555';
+    const simUdidB = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+    const deviceA = '00008140-0011223344556677';
+    const deviceB = '00008140-9988776655443322';
+
+    const guiAction = {
+      actionId: 'click',
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
+    } as unknown as AssistantPluginActionDescriptor;
+    const browserAction = {
+      actionId: 'open_url',
+      resourceClaims: [{ resource: 'remote', mode: 'write' }],
+    } as unknown as AssistantPluginActionDescriptor;
+
+    const guiComputerClaims = claimsForAssistantPluginAction(guiAction, repo, 'computer');
+    const guiDesktopClaims = claimsForAssistantPluginAction(guiAction, repo, 'desktop_operator');
+    const browserUrlAClaims = claimsForAssistantPluginAction(browserAction, repo, 'browser', {
+      session_id: 'browser-session-a',
+    });
+    const browserUrlBClaims = claimsForAssistantPluginAction(browserAction, repo, 'browser', {
+      session_id: 'browser-session-b',
+    });
+
+    const parallelJobs: Array<[string, Array<{ resourceKey: string; mode: 'write' | 'exclusive' }>]> = [
+      ['job-sim-a', [{ resourceKey: iosSimulatorResourceKey(simUdidA), mode: 'write' }]],
+      ['job-sim-b', [{ resourceKey: iosSimulatorResourceKey(simUdidB), mode: 'write' }]],
+      ['job-dev-a', [{ resourceKey: iosPhysicalDeviceResourceKey(deviceA), mode: 'exclusive' }]],
+      ['job-dev-b', [{ resourceKey: iosPhysicalDeviceResourceKey(deviceB), mode: 'exclusive' }]],
+      ['job-gui-computer', guiComputerClaims as Array<{ resourceKey: string; mode: 'write' }>],
+      ['job-cache-a', [{ resourceKey: `build-cache:${repo.repoId}:xcode-derived-data:tmp/derived-a`, mode: 'write' }]],
+      ['job-cache-b', [{ resourceKey: `build-cache:${repo.repoId}:xcode-derived-data:tmp/derived-b`, mode: 'write' }]],
+      ['job-browser-a', browserUrlAClaims as Array<{ resourceKey: string; mode: 'write' }>],
+      ['job-browser-b', browserUrlBClaims as Array<{ resourceKey: string; mode: 'write' }>],
+      ['job-remote-ref-a', [{ resourceKey: `remote-ref:${repo.repoId}:origin:refs/heads/feat-a`, mode: 'write' }]],
+      ['job-remote-ref-b', [{ resourceKey: `remote-ref:${repo.repoId}:origin:refs/heads/feat-b`, mode: 'write' }]],
+    ];
+
+    try {
+      for (const [owner, claims] of parallelJobs) {
+        const res = acquireExecutionLeases(controllerHome, repo.repoId, owner, claims, 10_000);
+        expect(res.acquired).toBe(true);
+      }
+
+      // Same-identity and wildcard conflicts must be fenced
+      expect(
+        acquireExecutionLeases(controllerHome, repo.repoId, 'job-gui-desktop', guiDesktopClaims, 10_000).acquired,
+      ).toBe(false);
+      expect(
+        acquireExecutionLeases(controllerHome, repo.repoId, 'job-browser-a-dup', browserUrlAClaims, 10_000).acquired,
+      ).toBe(false);
+      expect(
+        acquireExecutionLeases(
+          controllerHome,
+          repo.repoId,
+          'job-sim-a-dup',
+          [{ resourceKey: iosSimulatorResourceKey(simUdidA), mode: 'write' }],
+          10_000,
+        ).acquired,
+      ).toBe(false);
+      expect(
+        acquireExecutionLeases(
+          controllerHome,
+          repo.repoId,
+          'job-dev-a-dup',
+          [{ resourceKey: iosPhysicalDeviceResourceKey(deviceA), mode: 'exclusive' }],
+          10_000,
+        ).acquired,
+      ).toBe(false);
+      expect(
+        acquireExecutionLeases(
+          controllerHome,
+          repo.repoId,
+          'job-cache-child',
+          [{ resourceKey: `build-cache:${repo.repoId}:xcode-derived-data:tmp/derived-a/nested`, mode: 'write' }],
+          10_000,
+        ).acquired,
+      ).toBe(false);
+      expect(
+        acquireExecutionLeases(
+          controllerHome,
+          repo.repoId,
+          'job-remote-wildcard',
+          [{ resourceKey: `remote:${repo.repoId}`, mode: 'write' }],
+          10_000,
+        ).acquired,
+      ).toBe(false);
+    } finally {
+      for (const [owner] of parallelJobs) {
+        releaseExecutionLeases(controllerHome, repo.repoId, owner);
+      }
+    }
+  });
+
+  test('atomic-write interruption preserves prior persisted state and cleans up temp files without data loss', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-725-atomic-'));
+    roots.push(dir);
+
+    const jsonTarget = join(dir, 'state.json');
+    writeJsonAtomic(jsonTarget, { version: 1, safe: true });
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(() => writeJsonAtomic(jsonTarget, circular)).toThrow();
+    expect(readJsonFile<{ version: number; safe: boolean }>(jsonTarget)).toEqual({ version: 1, safe: true });
+
+    const dirCollision = join(dir, 'occupied-as-dir');
+    mkdirSync(dirCollision);
+    expect(() => writeAtomicTextFile(dirCollision, 'should-not-replace-dir\n')).toThrow();
+
+    const textTarget = join(dir, 'service.conf');
+    writeAtomicTextFile(textTarget, 'v1-config\n');
+    expect(readFileSync(textTarget, 'utf8')).toBe('v1-config\n');
+
+    // Zero orphan *.tmp files left behind after failed atomic writes
+    const leftovers = readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+    expect(leftovers).toEqual([]);
   });
 });
