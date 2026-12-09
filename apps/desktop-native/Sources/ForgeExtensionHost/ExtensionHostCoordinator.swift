@@ -1,0 +1,76 @@
+import Foundation
+
+public enum ForgeExtensionDispatchError: Error, Equatable {
+  case extensionDisabled(String)
+  case extensionNotFound(String)
+  case pendingRestartRequired(String)
+  case invalidPayload(String)
+}
+
+/// Generic host boundary so ForgeNative never couples to individual components or subsystems.
+@MainActor
+public protocol ForgeExtensionHostProtocol: AnyObject {
+  var entries: [ForgeExtensionRegistryEntry] { get }
+  var pendingRestartIDs: [String] { get }
+  func refreshCatalog() async throws
+  func invokeSubsystemAction(
+    subsystemID: String,
+    action: String,
+    argumentsJSON: Data
+  ) async throws -> Data
+  func setEnabled(kind: ForgeExtensionKind, id: String, enabled: Bool) async throws
+}
+
+/// Pure, testable state & fallback coordinator for components and subsystems.
+public final class ForgeExtensionHostCoordinator {
+  public private(set) var entries: [ForgeExtensionRegistryEntry] = []
+  public private(set) var componentsByID: [String: ForgeComponentManifest] = [:]
+  public private(set) var subsystemsByID: [String: ForgeSubsystemManifest] = [:]
+  public private(set) var failedVersionFallbacks: [String: Int] = [:]
+
+  public init() {}
+
+  public func applyCatalog(
+    entries: [ForgeExtensionRegistryEntry],
+    components: [ForgeComponentManifest],
+    subsystems: [ForgeSubsystemManifest]
+  ) {
+    self.entries = entries
+    self.componentsByID = Dictionary(uniqueKeysWithValues: components.map { ($0.id, $0) })
+    self.subsystemsByID = Dictionary(uniqueKeysWithValues: subsystems.map { ($0.id, $0) })
+  }
+
+  public var pendingRestartIDs: [String] {
+    entries.filter(\.pendingRestart).map(\.id)
+  }
+
+  public func resolveActiveComponent(id: String) -> ForgeComponentManifest? {
+    guard let component = componentsByID[id], component.enabled else { return nil }
+    return component
+  }
+
+  public func resolveSubsystemForDisplay(id: String) throws -> ForgeSubsystemManifest {
+    guard let subsystem = subsystemsByID[id] else {
+      throw ForgeExtensionDispatchError.extensionNotFound(id)
+    }
+    guard subsystem.enabled else {
+      throw ForgeExtensionDispatchError.extensionDisabled(id)
+    }
+    if let entry = entries.first(where: { $0.kind == .subsystem && $0.id == id }),
+      entry.pendingRestart,
+      subsystem.tier == .tier2Restart
+    {
+      throw ForgeExtensionDispatchError.pendingRestartRequired(id)
+    }
+    return subsystem
+  }
+
+  /// Records a render failure on `version` and returns a safe fallback version (`version - 1` if > 1).
+  @discardableResult
+  public func recordRenderFailure(id: String, failedVersion: Int) -> Int? {
+    guard failedVersion > 1 else { return nil }
+    let fallback = failedVersion - 1
+    failedVersionFallbacks[id] = fallback
+    return fallback
+  }
+}

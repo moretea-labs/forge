@@ -1,0 +1,492 @@
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import type {
+  BotExtensionToolDescriptor,
+  ComponentManifest,
+  ExtensionBackupBundle,
+  ExtensionBackupEntry,
+  ExtensionBackupMode,
+  ExtensionKind,
+  ExtensionRegistryEntry,
+  SubsystemManifest,
+} from '../../../packages/protocols/client/extensions-contract';
+import {
+  assertValidExtensionId,
+  validateComponentManifest,
+  validateSubsystemManifest,
+} from '../../../packages/protocols/client/extensions-contract';
+import { resolveControllerHome } from '../../effects/controller-home';
+
+interface SqliteStatement {
+  get(...parameters: unknown[]): unknown;
+  all(...parameters: unknown[]): unknown[];
+  run(...parameters: unknown[]): unknown;
+  finalize?(): void;
+}
+
+interface SqliteDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+
+interface SqliteModule {
+  Database?: new (path: string) => SqliteDatabase;
+  DatabaseSync?: new (path: string) => SqliteDatabase;
+}
+
+const require = createRequire(import.meta.url);
+
+function openSqlite(dbPath: string): SqliteDatabase {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  let mod: SqliteModule | undefined;
+  try {
+    mod = require('bun:sqlite') as SqliteModule;
+  } catch {
+    mod = require('node:sqlite') as SqliteModule;
+  }
+  const Ctor = mod.Database ?? mod.DatabaseSync;
+  if (!Ctor) {
+    throw new Error('SQLITE_RUNTIME_UNAVAILABLE');
+  }
+  return new Ctor(dbPath);
+}
+
+function sha256File(filePath: string): string {
+  const hash = createHash('sha256');
+  hash.update(readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function writeJsonAtomic(filePath: string, value: unknown): void {
+  mkdirSync(dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  renameSync(tmpPath, filePath);
+}
+
+function readJsonIfExists<T>(filePath: string): T | undefined {
+  if (!existsSync(filePath)) return undefined;
+  return JSON.parse(readFileSync(filePath, 'utf8')) as T;
+}
+
+export interface ExtensionRegistryState {
+  schemaVersion: 1;
+  entries: ExtensionRegistryEntry[];
+}
+
+export function resolveExtensionsRoot(controllerHome?: string): string {
+  return join(resolveControllerHome(controllerHome), 'extensions');
+}
+
+function registryPath(controllerHome?: string): string {
+  return join(resolveExtensionsRoot(controllerHome), 'registry.json');
+}
+
+function loadRegistry(controllerHome?: string): ExtensionRegistryState {
+  return (
+    readJsonIfExists<ExtensionRegistryState>(registryPath(controllerHome)) ?? {
+      schemaVersion: 1,
+      entries: [],
+    }
+  );
+}
+
+function saveRegistry(state: ExtensionRegistryState, controllerHome?: string): void {
+  writeJsonAtomic(registryPath(controllerHome), state);
+}
+
+function upsertRegistryEntry(entry: ExtensionRegistryEntry, controllerHome?: string): void {
+  const registry = loadRegistry(controllerHome);
+  const index = registry.entries.findIndex((item) => item.kind === entry.kind && item.id === entry.id);
+  if (index >= 0) {
+    registry.entries[index] = entry;
+  } else {
+    registry.entries.push(entry);
+  }
+  saveRegistry(registry, controllerHome);
+}
+
+export function listExtensions(controllerHome?: string): ExtensionRegistryEntry[] {
+  return loadRegistry(controllerHome).entries;
+}
+
+export function componentDir(id: string, controllerHome?: string): string {
+  assertValidExtensionId(id);
+  return join(resolveExtensionsRoot(controllerHome), 'components', id);
+}
+
+export function subsystemDir(id: string, controllerHome?: string): string {
+  assertValidExtensionId(id);
+  return join(resolveExtensionsRoot(controllerHome), 'subsystems', id);
+}
+
+export function saveComponent(manifest: ComponentManifest, controllerHome?: string): ExtensionRegistryEntry {
+  validateComponentManifest(manifest);
+  const root = componentDir(manifest.id, controllerHome);
+  const versionPath = join(root, 'versions', `v${manifest.version}`, 'manifest.json');
+  writeJsonAtomic(versionPath, manifest);
+  writeJsonAtomic(join(root, 'manifest.json'), manifest);
+
+  const entry: ExtensionRegistryEntry = {
+    kind: 'component',
+    id: manifest.id,
+    title: manifest.title,
+    activeVersion: manifest.version,
+    enabled: manifest.enabled,
+    tier: manifest.tier,
+    pendingRestart: manifest.tier === 'tier2_restart',
+    updatedAt: manifest.updatedAt,
+  };
+  upsertRegistryEntry(entry, controllerHome);
+  return entry;
+}
+
+export function getComponent(id: string, controllerHome?: string): ComponentManifest | undefined {
+  return readJsonIfExists<ComponentManifest>(join(componentDir(id, controllerHome), 'manifest.json'));
+}
+
+export function rollbackComponentVersion(
+  id: string,
+  targetVersion: number,
+  controllerHome?: string,
+): ComponentManifest {
+  const root = componentDir(id, controllerHome);
+  const archived = readJsonIfExists<ComponentManifest>(join(root, 'versions', `v${targetVersion}`, 'manifest.json'));
+  if (!archived) {
+    throw new Error(`COMPONENT_VERSION_NOT_FOUND: ${id}@v${targetVersion}`);
+  }
+  const restored: ComponentManifest = {
+    ...archived,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonAtomic(join(root, 'manifest.json'), restored);
+  upsertRegistryEntry(
+    {
+      kind: 'component',
+      id: restored.id,
+      title: restored.title,
+      activeVersion: restored.version,
+      enabled: restored.enabled,
+      tier: restored.tier,
+      pendingRestart: restored.tier === 'tier2_restart',
+      updatedAt: restored.updatedAt,
+    },
+    controllerHome,
+  );
+  return restored;
+}
+
+export function setExtensionEnabled(
+  kind: ExtensionKind,
+  id: string,
+  enabled: boolean,
+  controllerHome?: string,
+): ExtensionRegistryEntry {
+  assertValidExtensionId(id);
+  const registry = loadRegistry(controllerHome);
+  const entry = registry.entries.find((item) => item.kind === kind && item.id === id);
+  if (!entry) {
+    throw new Error(`EXTENSION_NOT_FOUND: ${kind}:${id}`);
+  }
+  const now = new Date().toISOString();
+  entry.enabled = enabled;
+  entry.updatedAt = now;
+  saveRegistry(registry, controllerHome);
+
+  if (kind === 'component') {
+    const manifest = getComponent(id, controllerHome);
+    if (manifest) {
+      writeJsonAtomic(join(componentDir(id, controllerHome), 'manifest.json'), {
+        ...manifest,
+        enabled,
+        updatedAt: now,
+      });
+    }
+  } else {
+    const manifest = getSubsystem(id, controllerHome);
+    if (manifest) {
+      writeJsonAtomic(join(subsystemDir(id, controllerHome), 'manifest.json'), {
+        ...manifest,
+        enabled,
+        updatedAt: now,
+      });
+    }
+  }
+  return entry;
+}
+
+export function saveSubsystem(
+  manifest: SubsystemManifest,
+  uiFiles?: Record<string, string>,
+  controllerHome?: string,
+): { entry: ExtensionRegistryEntry; snapshotPath?: string; appliedMigrations: number[] } {
+  validateSubsystemManifest(manifest);
+  const root = subsystemDir(manifest.id, controllerHome);
+  const dbPath = join(root, 'data.sqlite');
+  let snapshotPath: string | undefined;
+
+  // Automatic pre-mutation snapshot if data.sqlite already exists
+  if (existsSync(dbPath)) {
+    const snapDir = join(root, 'snapshots');
+    mkdirSync(snapDir, { recursive: true });
+    snapshotPath = join(snapDir, `data-${Date.now()}-before-v${manifest.version}.sqlite`);
+    copyFileSync(dbPath, snapshotPath);
+  }
+
+  const appliedMigrations: number[] = [];
+  if (manifest.permissions.storageScope === 'isolated_sqlite') {
+    const db = openSqlite(dbPath);
+    try {
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS _forge_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL)',
+      );
+      const appliedRows = db.prepare('SELECT version FROM _forge_migrations').all() as Array<{
+        version: number;
+      }>;
+      const appliedSet = new Set(appliedRows.map((row) => row.version));
+      for (const migration of manifest.migrations) {
+        if (appliedSet.has(migration.version)) continue;
+        db.exec(migration.sql);
+        db.prepare('INSERT INTO _forge_migrations (version, description, applied_at) VALUES (?, ?, ?)').run(
+          migration.version,
+          migration.description,
+          new Date().toISOString(),
+        );
+        appliedMigrations.push(migration.version);
+      }
+    } finally {
+      db.close();
+    }
+  }
+
+  if (uiFiles) {
+    const uiRoot = join(root, 'ui');
+    for (const [relPath, content] of Object.entries(uiFiles)) {
+      const target = resolve(uiRoot, relPath);
+      if (!target.startsWith(resolve(uiRoot))) {
+        throw new Error(`INVALID_UI_RELATIVE_PATH: ${relPath}`);
+      }
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content, 'utf8');
+    }
+  }
+
+  writeJsonAtomic(join(root, 'versions', `v${manifest.version}`, 'manifest.json'), manifest);
+  writeJsonAtomic(join(root, 'manifest.json'), manifest);
+
+  const entry: ExtensionRegistryEntry = {
+    kind: 'subsystem',
+    id: manifest.id,
+    title: manifest.title,
+    activeVersion: manifest.version,
+    enabled: manifest.enabled,
+    tier: manifest.tier,
+    pendingRestart: manifest.tier === 'tier2_restart',
+    updatedAt: manifest.updatedAt,
+  };
+  upsertRegistryEntry(entry, controllerHome);
+  return { entry, snapshotPath, appliedMigrations };
+}
+
+export function getSubsystem(id: string, controllerHome?: string): SubsystemManifest | undefined {
+  return readJsonIfExists<SubsystemManifest>(join(subsystemDir(id, controllerHome), 'manifest.json'));
+}
+
+export function getBotToolDescriptors(controllerHome?: string): BotExtensionToolDescriptor[] {
+  const tools: BotExtensionToolDescriptor[] = [];
+  for (const entry of listExtensions(controllerHome)) {
+    if (entry.kind !== 'subsystem' || !entry.enabled) continue;
+    const manifest = getSubsystem(entry.id, controllerHome);
+    if (!manifest?.enabled) continue;
+    for (const action of manifest.actions) {
+      tools.push({
+        toolName: `subsystem.${manifest.id}.${action.name}`,
+        extensionId: manifest.id,
+        actionName: action.name,
+        description: action.description,
+        readOnly: action.readOnly,
+        inputSchema: action.inputSchema,
+      });
+    }
+  }
+  return tools;
+}
+
+export function invokeSubsystemAction(
+  id: string,
+  actionName: string,
+  params: unknown[] = [],
+  controllerHome?: string,
+): unknown {
+  const manifest = getSubsystem(id, controllerHome);
+  if (!manifest?.enabled) {
+    throw new Error(`SUBSYSTEM_UNAVAILABLE: ${id}`);
+  }
+  const action = manifest.actions.find((item) => item.name === actionName);
+  if (!action) {
+    throw new Error(`SUBSYSTEM_ACTION_NOT_FOUND: ${id}.${actionName}`);
+  }
+  if (!action.sqlTemplate) {
+    throw new Error(`SUBSYSTEM_ACTION_NO_SQL_TEMPLATE: ${id}.${actionName}`);
+  }
+  if (action.readOnly) {
+    const normalized = action.sqlTemplate.trim().toUpperCase();
+    if (!normalized.startsWith('SELECT') && !normalized.startsWith('WITH')) {
+      throw new Error(`READONLY_ACTION_FORBIDS_MUTATION: ${id}.${actionName}`);
+    }
+  }
+  const dbPath = join(subsystemDir(id, controllerHome), 'data.sqlite');
+  const db = openSqlite(dbPath);
+  try {
+    const stmt = db.prepare(action.sqlTemplate);
+    const result = action.readOnly ? stmt.all(...params) : stmt.run(...params);
+    stmt.finalize?.();
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
+function collectFilesRecursive(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectFilesRecursive(full));
+    } else if (entry.isFile()) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+export function exportExtensionBackup(options: {
+  mode: ExtensionBackupMode;
+  controllerHome?: string;
+  outputDir?: string;
+}): { bundleDir: string; bundle: ExtensionBackupBundle } {
+  const root = resolveExtensionsRoot(options.controllerHome);
+  const bundleId = `backup-${Date.now()}`;
+  const bundleDir = options.outputDir ?? join(root, 'backups', bundleId);
+  mkdirSync(bundleDir, { recursive: true });
+
+  const entries: ExtensionBackupEntry[] = [];
+  const registry = loadRegistry(options.controllerHome);
+
+  for (const item of registry.entries) {
+    const sourceRoot =
+      item.kind === 'component'
+        ? componentDir(item.id, options.controllerHome)
+        : subsystemDir(item.id, options.controllerHome);
+    const files = collectFilesRecursive(sourceRoot);
+    for (const srcFile of files) {
+      const relToExt = relative(root, srcFile).replaceAll('\\', '/');
+      const isDataFile = relToExt.endsWith('/data.sqlite') || relToExt.includes('/snapshots/');
+      if (options.mode === 'design_only' && isDataFile) {
+        continue;
+      }
+      if (relToExt.includes('/snapshots/')) {
+        continue;
+      }
+      const destFile = join(bundleDir, 'payload', relToExt);
+      mkdirSync(dirname(destFile), { recursive: true });
+      copyFileSync(srcFile, destFile);
+      entries.push({
+        kind: item.kind,
+        id: item.id,
+        version: item.activeVersion,
+        relativePath: relToExt,
+        sha256: sha256File(destFile),
+        includesData: isDataFile,
+      });
+    }
+  }
+
+  const bundle: ExtensionBackupBundle = {
+    schemaVersion: 1,
+    bundleId,
+    mode: options.mode,
+    createdAt: new Date().toISOString(),
+    entries,
+  };
+  writeJsonAtomic(join(bundleDir, 'bundle.json'), bundle);
+  return { bundleDir, bundle };
+}
+
+function verifyBackupEntries(entries: ExtensionBackupEntry[], payloadRoot: string): void {
+  for (const entry of entries) {
+    const srcFile = resolve(payloadRoot, entry.relativePath);
+    if (!srcFile.startsWith(payloadRoot) || !existsSync(srcFile)) {
+      throw new Error(`BACKUP_ENTRY_MISSING: ${entry.relativePath}`);
+    }
+    if (sha256File(srcFile) !== entry.sha256) {
+      throw new Error(`BACKUP_CHECKSUM_MISMATCH: ${entry.relativePath}`);
+    }
+  }
+}
+
+function rehydrateRestoredExtension(
+  kind: ExtensionKind,
+  id: string,
+  controllerHome?: string,
+): boolean {
+  const manifest = kind === 'component' ? getComponent(id, controllerHome) : getSubsystem(id, controllerHome);
+  if (!manifest) return false;
+  const pendingRestart = manifest.tier === 'tier2_restart';
+  upsertRegistryEntry(
+    {
+      kind,
+      id: manifest.id,
+      title: manifest.title,
+      activeVersion: manifest.version,
+      enabled: manifest.enabled,
+      tier: manifest.tier,
+      pendingRestart,
+      updatedAt: manifest.updatedAt,
+    },
+    controllerHome,
+  );
+  return pendingRestart;
+}
+
+export function importExtensionBackup(options: { bundleDir: string; controllerHome?: string }): {
+  restoredIds: string[];
+  pendingRestartIds: string[];
+} {
+  const bundle = readJsonIfExists<ExtensionBackupBundle>(join(options.bundleDir, 'bundle.json'));
+  if (bundle?.schemaVersion !== 1) {
+    throw new Error('INVALID_EXTENSION_BACKUP_BUNDLE');
+  }
+  const root = resolveExtensionsRoot(options.controllerHome);
+  const payloadRoot = resolve(options.bundleDir, 'payload');
+  verifyBackupEntries(bundle.entries, payloadRoot);
+
+  const restoredIds = new Set<string>();
+  const pendingRestartIds = new Set<string>();
+  for (const entry of bundle.entries) {
+    const srcFile = resolve(payloadRoot, entry.relativePath);
+    const destFile = resolve(root, entry.relativePath);
+    if (!destFile.startsWith(resolve(root))) {
+      throw new Error(`INVALID_RESTORE_PATH: ${entry.relativePath}`);
+    }
+    mkdirSync(dirname(destFile), { recursive: true });
+    copyFileSync(srcFile, destFile);
+    restoredIds.add(`${entry.kind}:${entry.id}`);
+  }
+
+  for (const key of restoredIds) {
+    const [kind, id] = key.split(':') as [ExtensionKind, string];
+    if (rehydrateRestoredExtension(kind, id, options.controllerHome)) {
+      pendingRestartIds.add(id);
+    }
+  }
+
+  return {
+    restoredIds: [...restoredIds],
+    pendingRestartIds: [...pendingRestartIds],
+  };
+}
