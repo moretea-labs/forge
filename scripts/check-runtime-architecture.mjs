@@ -527,6 +527,50 @@ if (mcpAdapterBoundaryFixture) {
     runtimeToolSwitchCaseInventory(runtimeSource),
     new Set(Array.isArray(fixture.allowedCases) ? fixture.allowedCases : []),
   );
+  // #725 Concurrency & resource-claim negative architecture assertions:
+  // Retire obsolete checkout-wide workspace Writer locks, duplicate claim authorities,
+  // and over-broad repo-state: write declarations on read-only or provider-config actions.
+  for (const path of [
+    ...sourceFiles('src/runtime/repositories'),
+    ...sourceFiles('src/runtime/execution/process-runtime'),
+  ]) {
+    forbid(
+      path,
+      /\b(?:withRepositoryWriter|acquireRepositoryWriter|createEditSession)\b/,
+      'retired checkout-wide workspace Writer and EditSession gates must not be reintroduced (#725)',
+    );
+    forbid(
+      path,
+      /(?:acquireControllerLock|withControllerLock)\([^)]*\{\s*scope:\s*['"]repository['"]\s*,\s*repoId\s*\}/,
+      'repository source and process execution must not acquire a checkout-wide repository lock without a concrete sub-resource (#725)',
+    );
+  }
+  for (const path of sourceFiles('src')) {
+    if (path === 'src/runtime/resources/claims/conflicts.ts') continue;
+    forbid(
+      path,
+      /\bfunction\s+(?:claimsConflict|resourceKeysOverlap)\b/,
+      'resource claim overlap authority must live only in src/runtime/resources/claims/conflicts.ts (#725)',
+    );
+  }
+  for (const path of [
+    'src/runtime/plugins/app-store-connect-adapter.ts',
+    'src/runtime/plugins/github-adapter.ts',
+    'src/runtime/plugins/external-adapter.ts',
+    'src/runtime/plugins/ios-physical-device.ts',
+  ]) {
+    forbid(
+      path,
+      /resource:\s*['"]repo-state['"],\s*mode:\s*['"]write['"]/,
+      'provider-config, lifecycle, and read-only device plugin actions must not declare over-broad repo-state write claims (#725)',
+    );
+  }
+  forbid(
+    'docs/wiki/Runtime-Architecture.md',
+    /the same workspace writer conflicts/,
+    'Runtime-Architecture.md must reflect #725 exact-resource fencing rather than retired workspace-writer serialization',
+  );
+
   if (failures.length) {
     console.error('[mcp-runtime-adapter-boundary-guardrail] FAILED');
     for (const failure of failures) console.error(`- ${failure}`);
