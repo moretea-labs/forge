@@ -122,14 +122,18 @@ export function derivePluginReadiness(
     diag.includes('unverified') ||
     (!manifest.health.probed && (diag.includes('not been probed') || diag.includes('discovery-only')));
   const isAuthExpired = /\b(expired|revoked|invalid_grant|token_expired|401|unauthorized)\b/.test(diag);
-  const isAuthRequired =
-    isAuthExpired ||
-    hasRequiredMissingPermission(manifest) ||
+  const hasExplicitAuthError =
     /\b(auth_required|not authenticated|missing credential|credential.*required|login required|oauth.*required)\b/.test(
       diag,
     );
+  const isUnprobedDiscoveryOnly =
+    !manifest.health.probed && isTokenUnverified && !isAuthExpired && !hasExplicitAuthError;
+  const isAuthRequired =
+    isAuthExpired ||
+    hasExplicitAuthError ||
+    (!isUnprobedDiscoveryOnly && hasRequiredMissingPermission(manifest));
   const isResourceOffline =
-    /\b(offline|unreachable|socket unavailable|econnrefused|enoent|no target|not connected|unpaired|not paired|disconnected)\b/.test(
+    /\b(offline|unreachable|socket unavailable|econnrefused|enoent|no target|not connected|unpaired|not paired|disconnected|target\s+(?:is\s+)?not\s+(?:currently\s+)?ready)\b/.test(
       diag,
     );
 

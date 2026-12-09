@@ -1,0 +1,387 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ensureControllerHome } from '../../src/effects/controller-home';
+import { installExternalPluginRegistration } from '../../src/runtime/plugins/external-registration';
+import {
+  derivePluginReadiness,
+  getCachedPluginReadiness,
+  getPluginCircuitState,
+  onPluginReadinessTransition,
+  recordPluginProbeObservation,
+  resetPluginReadinessStateForTests,
+  type PluginReadinessTransitionEvent,
+} from '../../src/runtime/plugins/readiness';
+import { clearAssistantPluginManifestCacheForTest, executeControllerScopedPluginAction } from '../../src/runtime/plugins/store';
+import type { AssistantPluginManifest } from '../../src/runtime/plugins/types';
+
+function makeManifest(overrides: Partial<AssistantPluginManifest> = {}): AssistantPluginManifest {
+  const base: AssistantPluginManifest = {
+    schemaVersion: 1,
+    manifestVersion: 1,
+    revision: 1,
+    pluginId: 'test_plugin',
+    provider: 'first-party',
+    displayName: 'Test Plugin',
+    pluginVersion: '1.0.0',
+    authority: {
+      strategy: 'derived',
+      duplicateStateAllowed: false,
+      sourceOfTruth: ['test-fixture'],
+    },
+    enabled: true,
+    updatedAt: '2026-12-09T00:00:00.000Z',
+    lifecycle: {
+      state: 'enabled',
+    },
+    health: {
+      state: 'ready',
+      ready: true,
+      probed: true,
+      checkedAt: '2026-12-09T00:00:00.000Z',
+      errors: [],
+      warnings: [],
+    },
+    permissions: [
+      {
+        scope: 'api.read',
+        mode: 'read',
+        description: 'Read API',
+        required: true,
+        granted: true,
+      },
+    ],
+    capabilities: [
+      {
+        capabilityId: 'test-cap',
+        title: 'Test Cap',
+        description: 'Readiness test capability',
+        scopes: ['api.read'],
+        actions: ['ping'],
+      },
+    ],
+    actions: [
+      {
+        actionId: 'ping',
+        title: 'Ping',
+        description: 'Health ping',
+        readOnly: true,
+        risk: 'readonly',
+        confirmation: 'none',
+        defaultTimeoutMs: 1_000,
+        cancellable: true,
+        idempotent: true,
+        scopes: ['api.read'],
+        resourceClaims: [],
+        argumentsSchema: { type: 'object', properties: {} },
+      },
+    ],
+    eventSources: [],
+  };
+  return {
+    ...base,
+    ...overrides,
+    lifecycle: { ...base.lifecycle, ...(overrides.lifecycle ?? {}) },
+    health: { ...base.health, ...(overrides.health ?? {}) },
+  };
+}
+
+describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circuit breaker', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    resetPluginReadinessStateForTests();
+    clearAssistantPluginManifestCacheForTest();
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('classifies unprobed discovery-only plugins as unprobed instead of false authorization_required', () => {
+    const githubDiscovery = makeManifest({
+      pluginId: 'github',
+      displayName: 'GitHub',
+      health: {
+        state: 'degraded',
+        ready: false,
+        probed: false,
+        checkedAt: '2026-12-09T00:00:00.000Z',
+        errors: [],
+        warnings: ['Discovery-only GitHub manifest: live provider/credential readiness is verified before execution.'],
+      },
+      permissions: [
+        {
+          scope: 'github.token',
+          mode: 'read',
+          description: 'GitHub token',
+          required: true,
+          granted: false,
+        },
+      ],
+    });
+
+    const readiness = derivePluginReadiness(githubDiscovery, {
+      source: 'discovery',
+      actionId: 'list_issues',
+      targetId: 'moretea-labs/forge',
+      nowMs: Date.parse('2026-12-09T00:00:05.000Z'),
+    });
+
+    expect(readiness.installation).toBe('enabled');
+    expect(readiness.provider).toBe('unprobed');
+    expect(readiness.authorization).toBe('unverified');
+    expect(readiness.resource).toBe('unprobed');
+    expect(readiness.failureKind).toBe('unprobed');
+    expect(readiness.actionReadiness?.list_issues).toEqual({
+      state: 'unprobed',
+      reason: 'Discovery-only GitHub manifest: live provider/credential readiness is verified before execution.',
+      targetId: 'moretea-labs/forge',
+    });
+
+    // Explicit OAuth/auth error still reports authorization_required even when unprobed.
+    const gmailAuthMissing = makeManifest({
+      pluginId: 'gmail',
+      displayName: 'Gmail',
+      health: {
+        state: 'degraded',
+        ready: false,
+        probed: false,
+        checkedAt: '2026-12-09T00:00:00.000Z',
+        errors: ['A refresh token is stored, but Google has not verified it. A matching OAuth client secret may also be required.'],
+        warnings: [],
+      },
+      permissions: [
+        {
+          scope: 'gmail.oauth',
+          mode: 'read',
+          description: 'Gmail OAuth',
+          required: true,
+          granted: false,
+        },
+      ],
+    });
+    const gmailReadiness = derivePluginReadiness(gmailAuthMissing, { actionId: 'search_messages' });
+    expect(gmailReadiness.authorization).toBe('required');
+    expect(gmailReadiness.failureKind).toBe('authorization_required');
+    expect(gmailReadiness.actionReadiness?.search_messages?.state).toBe('blocked');
+  });
+
+  test('distinguishes offline target resources from provider failures and never trips provider circuit breaker', () => {
+    const scopeKey = 'scope:offline-test';
+    const baseMs = Date.parse('2026-12-09T00:01:00.000Z');
+    const offlineCases = [
+      {
+        pluginId: 'agentmail',
+        error: 'EXTERNAL_PLUGIN_SOCKET_UNAVAILABLE: connect ENOENT /tmp/agentmail.sock',
+      },
+      {
+        pluginId: 'figma',
+        error: 'Figma plugin is not connected. Run Forge Figma Bridge in the target Figma file.',
+      },
+      {
+        pluginId: 'uu_remote_rescue',
+        error: 'Configured UU Remote target is not currently ready for rescue.',
+      },
+    ];
+
+    for (const item of offlineCases) {
+      const manifest = makeManifest({
+        pluginId: item.pluginId,
+        health: {
+          state: 'degraded',
+          ready: false,
+          probed: true,
+          checkedAt: new Date(baseMs).toISOString(),
+          errors: [item.error],
+          warnings: [],
+        },
+      });
+
+      // Repeat 5 times to confirm resource_offline never trips provider circuit breaker.
+      for (let i = 0; i < 5; i += 1) {
+        const obs = recordPluginProbeObservation({
+          scopeKey,
+          manifest,
+          targetKey: 'default',
+          nowMs: baseMs + i * 1_000,
+        });
+        expect(obs.resource).toBe('offline');
+        expect(obs.failureKind).toBe('resource_offline');
+        expect(obs.circuitBreaker?.state).toBe('closed');
+        expect(obs.circuitBreaker?.consecutiveFailures).toBe(0);
+      }
+
+      const circuit = getPluginCircuitState(scopeKey, item.pluginId, 'default', baseMs + 6_000);
+      expect(circuit.allowProbe).toBe(true);
+      expect(circuit.state).toBe('closed');
+    }
+  });
+
+  test('enforces freshness TTL cache, finite backoff circuit breaker, and emits recovery transition events', () => {
+    const scopeKey = 'scope:circuit-test';
+    const t0 = Date.parse('2026-12-09T00:05:00.000Z');
+    const events: PluginReadinessTransitionEvent[] = [];
+    const unsubscribe = onPluginReadinessTransition((ev) => events.push(ev));
+
+    try {
+      const failingManifest = makeManifest({
+        pluginId: 'flaky_provider',
+        health: {
+          state: 'error',
+          ready: false,
+          probed: true,
+          checkedAt: new Date(t0).toISOString(),
+          errors: ['Upstream 503 service unavailable'],
+          warnings: [],
+        },
+      });
+
+      const obs1 = recordPluginProbeObservation({ scopeKey, manifest: failingManifest, ttlMs: 5_000, nowMs: t0 });
+      expect(obs1.failureKind).toBe('provider_failure');
+      expect(obs1.circuitBreaker?.state).toBe('closed');
+      expect(obs1.circuitBreaker?.consecutiveFailures).toBe(1);
+
+      // Freshness cache hit within TTL, miss after TTL.
+      const cachedHit = getCachedPluginReadiness(scopeKey, 'flaky_provider', undefined, t0 + 2_000);
+      expect(cachedHit?.freshness.source).toBe('cache');
+      expect(cachedHit?.freshness.stale).toBe(false);
+      expect(getCachedPluginReadiness(scopeKey, 'flaky_provider', undefined, t0 + 6_000)).toBeUndefined();
+
+      recordPluginProbeObservation({ scopeKey, manifest: failingManifest, nowMs: t0 + 1_000 });
+      const obs3 = recordPluginProbeObservation({ scopeKey, manifest: failingManifest, nowMs: t0 + 2_000 });
+      expect(obs3.circuitBreaker?.state).toBe('open');
+      expect(obs3.circuitBreaker?.consecutiveFailures).toBe(3);
+
+      // Circuit is open before backoff window elapses, then half_open after finite backoff (4000ms for 3rd failure).
+      const openState = getPluginCircuitState(scopeKey, 'flaky_provider', undefined, t0 + 3_000);
+      expect(openState.allowProbe).toBe(false);
+      expect(openState.state).toBe('open');
+
+      const halfOpenState = getPluginCircuitState(scopeKey, 'flaky_provider', undefined, t0 + 7_000);
+      expect(halfOpenState.allowProbe).toBe(true);
+      expect(halfOpenState.state).toBe('half_open');
+
+      // Healthy probe closes circuit and emits circuit_closed.
+      const healthyManifest = makeManifest({
+        pluginId: 'flaky_provider',
+        health: {
+          state: 'ready',
+          ready: true,
+          probed: true,
+          checkedAt: new Date(t0 + 7_000).toISOString(),
+          errors: [],
+          warnings: [],
+        },
+      });
+      const recovered = recordPluginProbeObservation({ scopeKey, manifest: healthyManifest, nowMs: t0 + 7_000 });
+      expect(recovered.failureKind).toBe('none');
+      expect(recovered.circuitBreaker?.state).toBe('closed');
+      expect(recovered.circuitBreaker?.consecutiveFailures).toBe(0);
+
+      expect(events.map((e) => e.transition)).toEqual(['degraded', 'circuit_opened', 'circuit_closed']);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  test('preserves disabled plugin configuration without misreporting provider failure', () => {
+    const disabledManifest = makeManifest({
+      pluginId: 'google_calendar',
+      displayName: 'Google Calendar',
+      enabled: false,
+      lifecycle: {
+        state: 'disabled',
+        reason: 'Disabled by user configuration.',
+      },
+      health: {
+        state: 'disabled',
+        ready: false,
+        probed: false,
+        checkedAt: '2026-12-09T00:00:00.000Z',
+        errors: [],
+        warnings: [],
+      },
+    });
+
+    const readiness = derivePluginReadiness(disabledManifest);
+    expect(readiness.installation).toBe('disabled');
+    expect(readiness.failureKind).toBe('disabled');
+    expect(readiness.summaryReason).toBe('Disabled by user configuration.');
+  });
+
+  test('diagnose_plugin returns actionReadiness and preserves live_probe freshness for external plugins', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-744-readiness-'));
+    tempDirs.push(controllerHome);
+    ensureControllerHome(controllerHome);
+
+    installExternalPluginRegistration(controllerHome, {
+      pluginId: 'mock_external_bridge',
+      providerPluginId: 'mock_external_bridge',
+      displayName: 'Mock External Bridge',
+      provider: 'third-party',
+      pluginVersion: '0.1.0',
+      protocolVersion: '1.0',
+      scope: 'controller',
+      enabled: true,
+      transport: { kind: 'unix_socket_jsonl', socketPath: join(controllerHome, 'missing-bridge.sock') },
+      permissions: [{ scope: 'bridge.read', mode: 'read', description: 'Read bridge', granted: true, required: true }],
+      capabilities: [
+        {
+          capabilityId: 'bridge-read',
+          title: 'Bridge read',
+          description: 'Ping external bridge',
+          scopes: ['bridge.read'],
+          actions: ['send_ping'],
+        },
+      ],
+      actions: [
+        {
+          actionId: 'send_ping',
+          title: 'Send Ping',
+          description: 'Send ping to external bridge',
+          readOnly: true,
+          risk: 'readonly',
+          confirmation: 'none',
+          defaultTimeoutMs: 1_000,
+          cancellable: true,
+          idempotent: true,
+          scopes: ['bridge.read'],
+          resourceClaims: [],
+          argumentsSchema: { type: 'object', properties: {} },
+        },
+      ],
+    });
+
+    const executed = await executeControllerScopedPluginAction({
+      controllerHome,
+      pluginId: 'plugin_management',
+      actionId: 'diagnose_plugin',
+      args: {
+        plugin_id: 'mock_external_bridge',
+        action_id: 'send_ping',
+        target_id: 'workspace-a',
+      },
+      requestId: 'test-744-ext-diagnose',
+      origin: { surface: 'mcp', actor: 'test' },
+    });
+
+    const result = executed.result as {
+      kind: string;
+      readiness: {
+        resource: string;
+        failureKind: string;
+        freshness: { source: string };
+        actionReadiness?: Record<string, { state: string; targetId?: string }>;
+      };
+    };
+
+    expect(result.kind).toBe('external');
+    expect(result.readiness.resource).toBe('offline');
+    expect(result.readiness.failureKind).toBe('resource_offline');
+    expect(result.readiness.freshness.source).toBe('live_probe');
+    expect(result.readiness.actionReadiness?.send_ping?.state).toBe('degraded');
+    expect(result.readiness.actionReadiness?.send_ping?.targetId).toBe('workspace-a');
+  });
+});

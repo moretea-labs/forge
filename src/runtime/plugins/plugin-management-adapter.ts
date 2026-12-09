@@ -669,6 +669,7 @@ export async function executePluginManagementAction(
               ...derivePluginReadiness(manifest, {
                 targetId,
                 actionId,
+                source: readiness.freshness.source,
                 circuitBreaker: readiness.circuitBreaker ?? circuit,
               }),
             }
@@ -712,6 +713,18 @@ export async function executePluginManagementAction(
           : (getCachedPluginReadiness(readinessScope, pluginId, targetId) ??
             derivePluginReadiness(manifest, { targetId, actionId, circuitBreaker: circuit }))
         : undefined;
+      const finalReadiness =
+        manifest && readiness && actionId
+          ? {
+              ...readiness,
+              ...derivePluginReadiness(manifest, {
+                targetId,
+                actionId,
+                source: readiness.freshness.source,
+                circuitBreaker: readiness.circuitBreaker ?? circuit,
+              }),
+            }
+          : readiness;
       return {
         pluginId,
         kind: 'external',
@@ -720,12 +733,12 @@ export async function executePluginManagementAction(
         exposure: registration.exposure ?? 'product',
         registration,
         manifest: manifest ?? null,
-        readiness: readiness ?? null,
-        rootCause: readiness
+        readiness: finalReadiness ?? null,
+        rootCause: finalReadiness
           ? {
-              failureKind: readiness.failureKind,
-              reason: readiness.summaryReason ?? null,
-              circuitBreaker: readiness.circuitBreaker ?? circuit,
+              failureKind: finalReadiness.failureKind,
+              reason: finalReadiness.summaryReason ?? null,
+              circuitBreaker: finalReadiness.circuitBreaker ?? circuit,
             }
           : null,
         authorizations,
