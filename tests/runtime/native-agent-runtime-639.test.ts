@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { RoutableModelCandidate } from '../../src/runtime/autopilot/model-routing';
 import {
   readNativeAgentRun,
+  reconcileUnknownExternalEffects,
   resolveProviderCredentialBinding,
   runNativeAgentLoop,
   type DirectToolName,
@@ -242,5 +243,138 @@ describe('Forge Native Agent Runtime (#639)', () => {
     expect(resumed.value.usageByProviderModel['native_provider_a:model-a']?.totalTokens).toBe(60);
     expect(resumed.value.usageByProviderModel['native_provider_b:model-b']?.totalTokens).toBe(110);
     expect(readNativeAgentRun(home, 'repo_639', runId)?.value.status).toBe('completed');
+  });
+  test('blocks retry or provider switch on unknown external effects until reconciled, then resumes cleanly', async () => {
+    const home = tempHome();
+    const runId = 'native_run_unknown_effect_1';
+    const executedTools: DirectToolName[] = [];
+
+    const paused = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_reconcile',
+      runId,
+      candidates: [PROVIDER_A, PROVIDER_B],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => {
+          executedTools.push('read_file');
+          return { ok: true, content: 'x' };
+        },
+        edit_file: async () => {
+          executedTools.push('edit_file');
+          return { ok: true, sha256: 'abc' };
+        },
+        run_command: async () => {
+          executedTools.push('run_command');
+          throw new Error('TRANSPORT_INTERRUPTED_AFTER_DISPATCH');
+        },
+        run_test: async () => {
+          executedTools.push('run_test');
+          return { ok: true, passed: 1, failed: 0 };
+        },
+      },
+      transport: async ({ completedTools }) => {
+        if (!completedTools.includes('read_file')) {
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'read_file', args: { path: 'src/a.ts' } },
+            usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+          };
+        }
+        return {
+          kind: 'tool_call',
+          toolCall: { name: 'run_command', args: { command: 'git push' } },
+          usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+        };
+      },
+    });
+
+    expect(paused.value.status).toBe('paused');
+    expect(paused.value.hasUnknownExternalEffects).toBe(true);
+    expect(paused.value.pendingUnknownEffect?.toolName).toBe('run_command');
+    expect(paused.value.events.some((e) => e.type === 'unknown_effect_detected')).toBe(true);
+
+    // Attempting to resume or switch to PROVIDER_B before reconciliation must stay fail-closed
+    let blockedTransportCalls = 0;
+    const stillBlocked = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_reconcile',
+      runId,
+      candidates: [PROVIDER_B],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async () => {
+        blockedTransportCalls += 1;
+        return { kind: 'complete', summary: 'should not run' };
+      },
+    });
+    expect(stillBlocked.value.status).toBe('paused');
+    expect(stillBlocked.value.hasUnknownExternalEffects).toBe(true);
+    expect(blockedTransportCalls).toBe(0);
+
+    // Reconcile the unknown external effect as confirmed_applied so run_command is not duplicated
+    const reconciled = reconcileUnknownExternalEffects({
+      controllerHome: home,
+      repoId: 'repo_639',
+      runId,
+      resolution: 'confirmed_applied',
+      detail: 'verified_remote_ref_updated',
+      evidenceRef: 'ev_reconcile_push',
+    });
+    expect(reconciled.value.hasUnknownExternalEffects).toBe(false);
+    expect(reconciled.value.pendingUnknownEffect).toBeUndefined();
+    expect(reconciled.value.completedTools).toEqual(['read_file', 'run_command']);
+    expect(reconciled.value.evidenceRefs).toContain('ev_reconcile_push');
+    expect(reconciled.value.events.some((e) => e.type === 'unknown_effect_reconciled')).toBe(true);
+
+    // Resume on PROVIDER_B after reconciliation completes cleanly without duplicating run_command
+    const completed = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_reconcile',
+      runId,
+      candidates: [PROVIDER_B],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => {
+          executedTools.push('run_command');
+          return { ok: true, exitCode: 0 };
+        },
+        run_test: async () => {
+          executedTools.push('run_test');
+          return { ok: true, passed: 1, failed: 0 };
+        },
+      },
+      transport: async ({ completedTools }) => {
+        if (!completedTools.includes('run_test')) {
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'run_test', args: { target: 'tests/a.test.ts' } },
+            usage: { promptTokens: 30, completionTokens: 20, totalTokens: 50 },
+          };
+        }
+        return {
+          kind: 'complete',
+          summary: 'Completed after unknown-effect reconciliation',
+          evidenceRef: 'ev_done_after_reconcile',
+          usage: { promptTokens: 10, completionTokens: 10, totalTokens: 20 },
+        };
+      },
+    });
+
+    expect(completed.value.status).toBe('completed');
+    expect(completed.value.activeProviderId).toBe('native_provider_b');
+    expect(completed.value.completedTools).toEqual(['read_file', 'run_command', 'run_test']);
+    expect(executedTools).toEqual(['read_file', 'run_command', 'run_test']);
+    expect(completed.value.events.map((e) => e.seq)).toEqual(completed.value.events.map((_, idx) => idx + 1));
   });
 });

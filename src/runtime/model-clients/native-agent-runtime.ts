@@ -104,6 +104,8 @@ export type NativeAgentEventType =
   | 'quota_exhausted'
   | 'provider_switched'
   | 'cancelled'
+  | 'unknown_effect_detected'
+  | 'unknown_effect_reconciled'
   | 'restarted_recovered'
   | 'completed';
 
@@ -127,6 +129,14 @@ export interface ProviderUsageAttribution {
   turns: number;
 }
 
+export interface PendingUnknownExternalEffect {
+  toolName: DirectToolName;
+  error: string;
+  detectedAt: string;
+}
+
+export type UnknownEffectResolution = 'confirmed_applied' | 'confirmed_not_applied';
+
 export interface NativeAgentRunState {
   schemaVersion: 1;
   runId: string;
@@ -137,6 +147,7 @@ export interface NativeAgentRunState {
   activeModelId: string;
   activeProtocol: ModelWireProtocol;
   hasUnknownExternalEffects: boolean;
+  pendingUnknownEffect?: PendingUnknownExternalEffect;
   completedTools: DirectToolName[];
   events: NativeAgentEvent[];
   usageByProviderModel: Record<string, ProviderUsageAttribution>;
@@ -166,6 +177,45 @@ export function readNativeAgentRun(
   runId: string,
 ): ControlPlaneRecord<NativeAgentRunState> | undefined {
   return readControlPlaneRecord<NativeAgentRunState>(controllerHome, NAMESPACE, repoId, runId);
+}
+
+export function reconcileUnknownExternalEffects(input: {
+  controllerHome: string;
+  repoId: string;
+  runId: string;
+  resolution: UnknownEffectResolution;
+  detail?: string;
+  evidenceRef?: string;
+}): ControlPlaneRecord<NativeAgentRunState> {
+  const existing = readNativeAgentRun(input.controllerHome, input.repoId, input.runId);
+  if (!existing) {
+    throw new Error(`NATIVE_AGENT_RUN_NOT_FOUND:${input.runId}`);
+  }
+  const state = structuredClone(existing.value);
+  if (!state.hasUnknownExternalEffects) {
+    return existing;
+  }
+  const pendingTool = state.pendingUnknownEffect?.toolName;
+  if (input.resolution === 'confirmed_applied' && pendingTool) {
+    state.completedTools.push(pendingTool);
+  }
+  state.hasUnknownExternalEffects = false;
+  state.pendingUnknownEffect = undefined;
+  if (input.evidenceRef) {
+    state.evidenceRefs.push(input.evidenceRef);
+  }
+  state.events.push({
+    seq: state.events.length + 1,
+    type: 'unknown_effect_reconciled',
+    providerId: state.activeProviderId,
+    modelId: state.activeModelId,
+    protocol: state.activeProtocol,
+    ...(pendingTool ? { toolName: pendingTool } : {}),
+    detail: input.detail ? `${input.resolution}:${input.detail}` : input.resolution,
+    at: new Date().toISOString(),
+  });
+  state.updatedAt = new Date().toISOString();
+  return saveNativeAgentRun(input.controllerHome, state, existing.revision, 'native_agent_unknown_effect_reconciled');
 }
 
 function saveNativeAgentRun(
@@ -230,6 +280,118 @@ function attributeUsage(
   });
 }
 
+interface LoopRuntimeContext {
+  controllerHome: string;
+  credentials: readonly ProviderCredentialRecord[];
+  directTools: DirectToolDispatcher;
+  mutableCandidates: RoutableModelCandidate[];
+  state: NativeAgentRunState;
+  provider: RoutableModelCandidate;
+  revision: number | null;
+}
+
+function saveCancelledRun(ctx: LoopRuntimeContext): ControlPlaneRecord<NativeAgentRunState> {
+  ctx.state.status = 'cancelled';
+  appendEvent(ctx.state, 'cancelled', ctx.provider);
+  ctx.state.updatedAt = new Date().toISOString();
+  return saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_cancelled');
+}
+
+function handleQuotaExhaustedTurn(ctx: LoopRuntimeContext): ControlPlaneRecord<NativeAgentRunState> | null {
+  appendEvent(ctx.state, 'quota_exhausted', ctx.provider);
+  const switchCheck = canSwitchModelSafely({
+    atExecutionBoundary: true,
+    hasUnknownExternalEffects: ctx.state.hasUnknownExternalEffects,
+  });
+  if (!switchCheck.allowed) {
+    ctx.state.status = 'paused';
+    ctx.state.updatedAt = new Date().toISOString();
+    return saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_paused');
+  }
+  const exhaustedTarget = ctx.mutableCandidates.find(
+    (c) => c.providerId === ctx.provider.providerId && c.modelId === ctx.provider.modelId,
+  );
+  if (exhaustedTarget) exhaustedTarget.quotaState = 'exhausted';
+  const nextRoute = routeModelCandidate({ workType: 'coding', candidates: ctx.mutableCandidates });
+  const nextProvider = nextRoute.selected;
+  const nextCred = resolveProviderCredentialBinding({
+    endpoint: nextProvider.endpoint,
+    credentialRef: nextProvider.credentialBindingRef ?? '',
+    records: ctx.credentials,
+  });
+  if (nextCred.status !== 'ready') throw new Error(nextCred.reason);
+  ctx.provider = nextProvider;
+  ctx.state.activeProviderId = nextProvider.providerId;
+  ctx.state.activeModelId = nextProvider.modelId;
+  ctx.state.activeProtocol = nextProvider.protocol;
+  appendEvent(ctx.state, 'provider_switched', nextProvider, { detail: 'automatic_quota_failover' });
+  ctx.state.updatedAt = new Date().toISOString();
+  const record = saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_provider_switched');
+  ctx.revision = record.revision;
+  return null;
+}
+
+async function handleToolCallTurn(
+  ctx: LoopRuntimeContext,
+  toolCall: { name: DirectToolName; args: Record<string, unknown> },
+): Promise<ControlPlaneRecord<NativeAgentRunState> | null> {
+  const { name, args } = toolCall;
+  appendEvent(ctx.state, 'tool_dispatched', ctx.provider, { toolName: name });
+  const handler = ctx.directTools[name] as (a: Record<string, unknown>) => Promise<unknown>;
+  try {
+    await handler(args);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    ctx.state.status = 'paused';
+    ctx.state.hasUnknownExternalEffects = true;
+    ctx.state.pendingUnknownEffect = {
+      toolName: name,
+      error: message,
+      detectedAt: new Date().toISOString(),
+    };
+    appendEvent(ctx.state, 'unknown_effect_detected', ctx.provider, {
+      toolName: name,
+      detail: message,
+    });
+    ctx.state.updatedAt = new Date().toISOString();
+    return saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_unknown_effect_paused');
+  }
+  ctx.state.completedTools.push(name);
+  appendEvent(ctx.state, 'tool_completed', ctx.provider, { toolName: name });
+  ctx.state.updatedAt = new Date().toISOString();
+  const record = saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_tool_step');
+  ctx.revision = record.revision;
+  return null;
+}
+
+function initializeRunState(input: {
+  existing: ControlPlaneRecord<NativeAgentRunState> | undefined;
+  runId: string;
+  taskId: string;
+  repoId: string;
+  provider: RoutableModelCandidate;
+}): NativeAgentRunState {
+  if (input.existing) {
+    return structuredClone(input.existing.value);
+  }
+  return {
+    schemaVersion: 1,
+    runId: input.runId,
+    taskId: input.taskId,
+    repoId: input.repoId,
+    status: 'running',
+    activeProviderId: input.provider.providerId,
+    activeModelId: input.provider.modelId,
+    activeProtocol: input.provider.protocol,
+    hasUnknownExternalEffects: false,
+    completedTools: [],
+    events: [],
+    usageByProviderModel: {},
+    evidenceRefs: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export async function runNativeAgentLoop(input: {
   controllerHome: string;
   repoId: string;
@@ -247,38 +409,31 @@ export async function runNativeAgentLoop(input: {
   const existing = readNativeAgentRun(input.controllerHome, input.repoId, runId);
 
   const mutableCandidates = input.candidates.map((c) => ({ ...c }));
-  let route = routeModelCandidate({ workType: 'coding', candidates: mutableCandidates });
-  let provider = route.selected;
-
-  let cred = resolveProviderCredentialBinding({
+  const provider = routeModelCandidate({ workType: 'coding', candidates: mutableCandidates }).selected;
+  const cred = resolveProviderCredentialBinding({
     endpoint: provider.endpoint,
-    credentialRef: provider.credentialBindingRef,
+    credentialRef: provider.credentialBindingRef ?? '',
     records: input.credentials,
   });
-  if (cred.status !== 'ready') {
-    throw new Error(cred.status === 'unsupported' ? cred.reason : cred.reason);
+  if (cred.status !== 'ready') throw new Error(cred.reason);
+
+  const state = initializeRunState({ existing, runId, taskId: input.taskId, repoId: input.repoId, provider });
+  const ctx: LoopRuntimeContext = {
+    controllerHome: input.controllerHome,
+    credentials: input.credentials,
+    directTools: input.directTools,
+    mutableCandidates,
+    state,
+    provider,
+    revision: existing?.revision ?? null,
+  };
+
+  if (existing && state.hasUnknownExternalEffects) {
+    state.status = 'paused';
+    state.updatedAt = new Date().toISOString();
+    return saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_blocked_unknown_effect');
   }
 
-  let state: NativeAgentRunState = existing
-    ? structuredClone(existing.value)
-    : {
-        schemaVersion: 1,
-        runId,
-        taskId: input.taskId,
-        repoId: input.repoId,
-        status: 'running',
-        activeProviderId: provider.providerId,
-        activeModelId: provider.modelId,
-        activeProtocol: provider.protocol,
-        hasUnknownExternalEffects: false,
-        completedTools: [],
-        events: [],
-        usageByProviderModel: {},
-        evidenceRefs: [],
-        updatedAt: new Date().toISOString(),
-      };
-
-  let revision = existing?.revision ?? null;
   if (existing) {
     state.status = 'running';
     state.activeProviderId = provider.providerId;
@@ -290,92 +445,44 @@ export async function runNativeAgentLoop(input: {
   } else {
     appendEvent(state, 'loop_started', provider);
   }
-  let record = saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_started');
-  revision = record.revision;
+  ctx.revision = saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_started').revision;
 
   const maxSteps = input.maxSteps ?? 16;
   for (let step = 0; step < maxSteps; step += 1) {
-    if (signal.aborted) {
-      state.status = 'cancelled';
-      appendEvent(state, 'cancelled', provider);
-      state.updatedAt = new Date().toISOString();
-      return saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_cancelled');
-    }
+    if (signal.aborted) return saveCancelledRun(ctx);
 
-    appendEvent(state, 'model_turn_requested', provider);
+    appendEvent(state, 'model_turn_requested', ctx.provider);
     const turn = await input.transport({
-      provider,
-      credentialRef: cred.credentialRef,
+      provider: ctx.provider,
+      credentialRef: ctx.provider.credentialBindingRef ?? '',
       stepIndex: step,
       completedTools: [...state.completedTools],
       signal,
     });
+    if (signal.aborted) return saveCancelledRun(ctx);
 
-    if (signal.aborted) {
-      state.status = 'cancelled';
-      appendEvent(state, 'cancelled', provider);
-      state.updatedAt = new Date().toISOString();
-      return saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_cancelled');
-    }
-
-    attributeUsage(state, provider, turn.usage);
+    attributeUsage(state, ctx.provider, turn.usage);
 
     if (turn.kind === 'quota_exhausted') {
-      appendEvent(state, 'quota_exhausted', provider);
-      const switchCheck = canSwitchModelSafely({
-        atExecutionBoundary: true,
-        hasUnknownExternalEffects: state.hasUnknownExternalEffects,
-      });
-      if (!switchCheck.allowed) {
-        state.status = 'paused';
-        state.updatedAt = new Date().toISOString();
-        return saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_paused');
-      }
-      const exhaustedTarget = mutableCandidates.find(
-        (c) => c.providerId === provider.providerId && c.modelId === provider.modelId,
-      );
-      if (exhaustedTarget) exhaustedTarget.quotaState = 'exhausted';
-      route = routeModelCandidate({ workType: 'coding', candidates: mutableCandidates });
-      provider = route.selected;
-      cred = resolveProviderCredentialBinding({
-        endpoint: provider.endpoint,
-        credentialRef: provider.credentialBindingRef,
-        records: input.credentials,
-      });
-      if (cred.status !== 'ready') throw new Error(cred.reason);
-      state.activeProviderId = provider.providerId;
-      state.activeModelId = provider.modelId;
-      state.activeProtocol = provider.protocol;
-      appendEvent(state, 'provider_switched', provider, { detail: 'automatic_quota_failover' });
-      state.updatedAt = new Date().toISOString();
-      record = saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_provider_switched');
-      revision = record.revision;
+      const paused = handleQuotaExhaustedTurn(ctx);
+      if (paused) return paused;
       continue;
     }
-
     if (turn.kind === 'tool_call' && turn.toolCall) {
-      const { name, args } = turn.toolCall;
-      appendEvent(state, 'tool_dispatched', provider, { toolName: name });
-      const handler = input.directTools[name] as (a: Record<string, unknown>) => Promise<unknown>;
-      await handler(args);
-      state.completedTools.push(name);
-      appendEvent(state, 'tool_completed', provider, { toolName: name });
-      state.updatedAt = new Date().toISOString();
-      record = saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_tool_step');
-      revision = record.revision;
+      const paused = await handleToolCallTurn(ctx, turn.toolCall);
+      if (paused) return paused;
       continue;
     }
-
     if (turn.kind === 'complete') {
       state.status = 'completed';
       if (turn.evidenceRef) state.evidenceRefs.push(turn.evidenceRef);
-      appendEvent(state, 'completed', provider, { detail: turn.summary });
+      appendEvent(state, 'completed', ctx.provider, { detail: turn.summary });
       state.updatedAt = new Date().toISOString();
-      return saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_completed');
+      return saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_completed');
     }
   }
 
   state.status = 'paused';
   state.updatedAt = new Date().toISOString();
-  return saveNativeAgentRun(input.controllerHome, state, revision, 'native_agent_max_steps_paused');
+  return saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_max_steps_paused');
 }
