@@ -2045,9 +2045,18 @@ export async function waitForProcess(
   while (Date.now() < deadline) {
     const current = getProcessRecord(controllerHome, repoId, processId);
     if (!current) throw new Error(`PROCESS_NOT_FOUND: ${processId}`);
-    if (current.terminalWritten)
-      return recordToHandle(reconcileObservedTerminalProcess(controllerHome, repoId, current), { completed: true });
-    const fromReceipt = applyReceiptIfPresent(controllerHome, repoId, processId, current);
+    const remainingLockBudgetMs = Math.min(PROCESS_RECORD_LOCK_RETRY_BUDGET_MS, Math.max(0, deadline - Date.now()));
+    if (current.terminalWritten) {
+      const reconciled = await runWithProcessRecordLockRetry(
+        () => reconcileObservedTerminalProcess(controllerHome, repoId, current),
+        remainingLockBudgetMs,
+      );
+      return recordToHandle(reconciled, { completed: true });
+    }
+    const fromReceipt = await runWithProcessRecordLockRetry(
+      () => applyReceiptIfPresent(controllerHome, repoId, processId, current),
+      remainingLockBudgetMs,
+    );
     if (fromReceipt) return recordToHandle(fromReceipt, { completed: true });
     if (options.signal?.aborted) return recordToHandle(current, { completed: false, observationInterrupted: true });
     if (current.status === 'starting' && current.concurrencyWait?.source === 'resource_lease') {
@@ -2103,11 +2112,36 @@ export async function waitForProcess(
   });
 }
 
+const PROCESS_RECORD_LOCK_RETRY_INTERVAL_MS = 10;
+const PROCESS_RECORD_LOCK_RETRY_BUDGET_MS = 1_500;
+
+async function runWithProcessRecordLockRetry<T>(
+  action: () => T,
+  budgetMs = PROCESS_RECORD_LOCK_RETRY_BUDGET_MS,
+): Promise<T> {
+  const deadline = Date.now() + Math.max(0, budgetMs);
+  while (true) {
+    try {
+      return action();
+    } catch (error) {
+      if (!(error instanceof ControllerLockContentionError) || Date.now() >= deadline) {
+        throw error;
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(PROCESS_RECORD_LOCK_RETRY_INTERVAL_MS, Math.max(1, deadline - Date.now()))),
+      );
+    }
+  }
+}
+
 export async function cancelProcess(controllerHome: string, repoId: string, processId: string): Promise<ProcessHandle> {
   const record = getProcessRecord(controllerHome, repoId, processId);
   if (!record) throw new Error(`PROCESS_NOT_FOUND: ${processId}`);
   if (record.terminalWritten) {
-    return recordToHandle(reconcileObservedTerminalProcess(controllerHome, repoId, record), { completed: true });
+    const reconciled = await runWithProcessRecordLockRetry(() =>
+      reconcileObservedTerminalProcess(controllerHome, repoId, record),
+    );
+    return recordToHandle(reconciled, { completed: true });
   }
 
   // Process control is itself a writer mutation. Fence BEFORE sending any
@@ -2115,7 +2149,9 @@ export async function cancelProcess(controllerHome: string, repoId: string, proc
   assertRuntimeMayWriteOrThrow('cancel_process', controllerHome);
 
   // A cancellation request cannot replace an outcome the Runner already proved.
-  const fromReceipt = applyReceiptIfPresent(controllerHome, repoId, processId, record);
+  const fromReceipt = await runWithProcessRecordLockRetry(() =>
+    applyReceiptIfPresent(controllerHome, repoId, processId, record),
+  );
   if (fromReceipt) return recordToHandle(fromReceipt, { completed: true });
 
   const monitor = liveMonitors.get(processId);
@@ -2138,6 +2174,13 @@ export async function cancelProcess(controllerHome: string, repoId: string, proc
       }
       finalizeMonitor(monitor, 'cancelled', 1, false, true);
     }
+    const latest = getProcessRecord(controllerHome, repoId, processId);
+    if (latest && !latest.terminalWritten) {
+      const committed = await runWithProcessRecordLockRetry(() =>
+        applyReceiptIfPresent(controllerHome, repoId, processId, latest),
+      );
+      if (committed) return recordToHandle(committed, { completed: true });
+    }
     return recordToHandle(getProcessRecord(controllerHome, repoId, processId)!, { completed: true });
   }
 
@@ -2148,19 +2191,35 @@ export async function cancelProcess(controllerHome: string, repoId: string, proc
       killAfterMs: 1_500,
       pollIntervalMs: 25,
     });
-    const receiptAfterSignal = applyReceiptIfPresent(controllerHome, repoId, processId, record);
+    // Cross-process cancel races with the owning monitor's terminal CAS when
+    // the Runner exits on SIGTERM. Yield briefly on per-record lock contention
+    // and prefer any already-committed terminal record before writing a fallback.
+    const receiptAfterSignal = await runWithProcessRecordLockRetry(() =>
+      applyReceiptIfPresent(controllerHome, repoId, processId, record),
+    );
     if (receiptAfterSignal) return recordToHandle(receiptAfterSignal, { completed: true });
+    const latestAfterSignal = getProcessRecord(controllerHome, repoId, processId);
+    if (latestAfterSignal?.terminalWritten) {
+      const reconciled = await runWithProcessRecordLockRetry(() =>
+        reconcileObservedTerminalProcess(controllerHome, repoId, latestAfterSignal),
+      );
+      return recordToHandle(reconciled, { completed: true });
+    }
     if (!termination.exited) {
-      return recordToHandle(getProcessRecord(controllerHome, repoId, processId)!, { completed: false });
+      return recordToHandle(latestAfterSignal ?? getProcessRecord(controllerHome, repoId, processId)!, {
+        completed: false,
+      });
     }
     verifiedCancellation = termination.signaled;
   }
   if (!verifiedCancellation) {
-    completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, {
-      status: 'completed_unknown',
-      cancelled: false,
-      errorMessage: 'cancellation not verified; process identity or termination evidence unavailable',
-    });
+    await runWithProcessRecordLockRetry(() =>
+      completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, {
+        status: 'completed_unknown',
+        cancelled: false,
+        errorMessage: 'cancellation not verified; process identity or termination evidence unavailable',
+      }),
+    );
     return recordToHandle(getProcessRecord(controllerHome, repoId, processId)!, { completed: true });
   }
 
@@ -2174,12 +2233,14 @@ export async function cancelProcess(controllerHome: string, repoId: string, proc
       cancelled: true,
     });
   }
-  completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, {
-    status: 'cancelled',
-    exitCode: 1,
-    cancelled: true,
-    exitReceiptPath: path,
-  });
+  await runWithProcessRecordLockRetry(() =>
+    completeProcessFromEvidence(controllerHome, repoId, processId, record.terminalFenceToken, {
+      status: 'cancelled',
+      exitCode: 1,
+      cancelled: true,
+      exitReceiptPath: path,
+    }),
+  );
   return recordToHandle(getProcessRecord(controllerHome, repoId, processId)!, { completed: true });
 }
 

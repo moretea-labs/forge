@@ -1927,6 +1927,69 @@ describe('Unified Process Runtime', () => {
     expect(cancelled.cancelled === true || cancelled.status === 'cancelled' || cancelled.completed).toBe(true);
   });
 
+  test('cancelProcess yields on transient per-record terminal CAS lock contention instead of failing LOCK_HELD', async () => {
+    const fx = fixture();
+    const readyPath = join(fx.root, 'cancel-lock-ready');
+    const handle = await spawnManagedProcess({
+      controllerHome: fx.controllerHome,
+      repoId: fx.repository.repoId,
+      executionIdentity: executionIdentityForRepository(fx.repository),
+      command: {
+        kind: 'argv',
+        executable: 'node',
+        args: ['-e', 'setInterval(() => {}, 1000)'],
+        cwd: fx.repoRoot,
+      },
+      interactiveWaitMs: 100,
+      timeoutMs: 60_000,
+    });
+    expect(handle.completed).toBe(false);
+
+    const identity = createHash('sha256')
+      .update(JSON.stringify([fx.repository.repoId, handle.processId]))
+      .digest('hex');
+    const lock = { scope: 'global' as const, resource: `process-record-${identity}` };
+    const code = [
+      `import { withControllerLock } from ${JSON.stringify(join(FORGE_ROOT, 'src/effects/controller-locks.ts'))};`,
+      'import { writeFileSync } from "fs";',
+      `withControllerLock(${JSON.stringify(fx.controllerHome)}, ${JSON.stringify(lock)}, "process-terminal-cas", () => {`,
+      `  writeFileSync(${JSON.stringify(readyPath)}, "ready");`,
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);',
+      '});',
+    ].join('\n');
+    const competingWriter = spawn(process.execPath, ['-e', code], {
+      cwd: FORGE_ROOT,
+      stdio: 'ignore',
+    });
+    try {
+      const deadline = Date.now() + 3_000;
+      while (!existsSync(readyPath) && Date.now() < deadline && competingWriter.exitCode === null) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(existsSync(readyPath)).toBe(true);
+
+      const cancelled = await cancelProcess(fx.controllerHome, fx.repository.repoId, handle.processId);
+      expect(cancelled).toMatchObject({
+        processId: handle.processId,
+        completed: true,
+        status: 'cancelled',
+        cancelled: true,
+      });
+      await new Promise<void>((resolve) => {
+        if (competingWriter.exitCode !== null) return resolve();
+        competingWriter.once('exit', () => resolve());
+      });
+      const finalRecord = getProcessRecord(fx.controllerHome, fx.repository.repoId, handle.processId);
+      expect(finalRecord).toMatchObject({
+        status: 'cancelled',
+        cancelled: true,
+        terminalWritten: true,
+      });
+    } finally {
+      if (competingWriter.exitCode === null) competingWriter.kill();
+    }
+  });
+
   test('Native Agent resolves lightweight Process receipts without dropping checkout or principal fences', async () => {
     const fx = fixture();
     const checkoutId = fx.repository.activeCheckoutId;
