@@ -3,10 +3,14 @@ import XCTest
 @testable import ForgeNative
 
 final class ForgeUnifiedShellTests: XCTestCase {
-  func testUnifiedHubTabsConsolidateAllForgeCapabilitiesCleanly() {
+  func testUnifiedHubTabsFocusSettingsOnSystemAndKeepLibraryFirstClass() {
     XCTAssertEqual(
       ForgeSettingsHubTab.allCases,
-      [.routingAndRuntime, .plugins, .resources, .analytics]
+      [.appearanceAndPreferences, .routingAndRuntime]
+    )
+    XCTAssertEqual(
+      ForgeKnowledgeMode.allCases,
+      [.memory, .assets]
     )
     XCTAssertEqual(
       ForgeProjectHubTab.allCases,
@@ -18,7 +22,7 @@ final class ForgeUnifiedShellTests: XCTestCase {
     )
   }
 
-  func testUnifiedShellUsesSingleColumnSidebarAndOpaqueGraphiteCanvas() throws {
+  func testUnifiedShellRoutesAllWorkspaceAndLibraryHubsCleanly() throws {
     let testFile = URL(fileURLWithPath: #filePath)
     let packageRoot = testFile
       .deletingLastPathComponent()
@@ -31,6 +35,9 @@ final class ForgeUnifiedShellTests: XCTestCase {
     XCTAssertTrue(shellSource.contains("forge.unified.sidebar"))
     XCTAssertTrue(shellSource.contains(".forgeWorkspaceCanvas("))
     XCTAssertTrue(shellSource.contains("ForgeUnifiedProjectHubView"))
+    XCTAssertTrue(shellSource.contains("ForgeUnifiedKnowledgeHubView"))
+    XCTAssertTrue(shellSource.contains("ForgeUnifiedPluginsHubView"))
+    XCTAssertTrue(shellSource.contains("ForgeUnifiedUsageHubView"))
     XCTAssertTrue(shellSource.contains("ForgeUnifiedSettingsHubView"))
     XCTAssertTrue(shellSource.contains("DetaillessActivityView"))
     XCTAssertTrue(shellSource.contains("DetaillessInboxView"))

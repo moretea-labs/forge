@@ -1,17 +1,23 @@
 import SwiftUI
 
-/// #743 primary Detailless IA contract:
-/// Four peer destinations (`Bot`, `Activity`, `Project`, `Inbox`) plus a separate `Settings`.
+/// #743 primary Detailless IA + first-class Library destinations.
+/// - Workspace (4): Bot · Activity · Project · Inbox
+/// - Library (3): Knowledge · Plugins · Usage (never buried inside Settings)
+/// - System (1): Settings (Appearance, Model Routing, Accounts, Runtime)
 enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Sendable {
   case bot
   case activity
   case project
   case inbox
+  case knowledge
+  case plugins
+  case usage
   case settings
 
   var id: String { rawValue }
 
   static let primaryCases: [DetaillessDestination] = [.bot, .activity, .project, .inbox]
+  static let libraryCases: [DetaillessDestination] = [.knowledge, .plugins, .usage]
   static let utilityCases: [DetaillessDestination] = [.settings]
 
   var title: String {
@@ -20,6 +26,9 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     case .activity: return "Activity"
     case .project: return "Project"
     case .inbox: return "Inbox"
+    case .knowledge: return "Knowledge"
+    case .plugins: return "Plugins"
+    case .usage: return "Usage"
     case .settings: return "Settings"
     }
   }
@@ -32,6 +41,9 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     case .activity: return "waveform.path.ecg"
     case .project: return "folder"
     case .inbox: return "tray"
+    case .knowledge: return "books.vertical"
+    case .plugins: return "puzzlepiece.extension"
+    case .usage: return "chart.bar"
     case .settings: return "gearshape"
     }
   }
@@ -43,6 +55,9 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     case .activity: return .workbench
     case .project: return .projects
     case .inbox: return .workbench
+    case .knowledge: return .resources
+    case .plugins: return .resources
+    case .usage: return .analytics
     case .settings: return .settings
     }
   }
@@ -51,13 +66,15 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     switch legacy {
     case .agent: return .bot
     case .projects: return .project
-    case .workbench, .automations, .analytics, .resources: return .activity
+    case .workbench, .automations: return .activity
+    case .resources: return .knowledge
+    case .analytics: return .usage
     case .settings: return .settings
     }
   }
 }
 
-/// Reusable Scheme 1 translucent sidebar destination row with indigo active state & badge.
+/// Reusable Canvas-on-Glass sidebar destination row with indigo active state & badge.
 struct DetaillessSidebarRow: View {
   let destination: DetaillessDestination
   let selected: Bool
@@ -81,10 +98,10 @@ struct DetaillessSidebarRow: View {
         if badgeCount > 0 {
           Text("\(badgeCount)")
             .font(.system(size: 10, weight: .semibold).monospacedDigit())
-            .foregroundStyle(theme.ink.primary.color)
+            .foregroundStyle(theme.ink.onAccent.color)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(theme.semantic.accent.color.opacity(0.85), in: Capsule())
+            .background(theme.semantic.accent.color, in: Capsule())
         } else if activeDot {
           Circle()
             .fill(theme.semantic.accent.color)
@@ -92,25 +109,17 @@ struct DetaillessSidebarRow: View {
         }
       }
       .padding(.horizontal, 10)
-      .frame(height: 32)
+      .frame(height: 30)
       .background(
         selected
           ? theme.surfaces.sidebarSelection.color
           : (hovering ? theme.surfaces.sidebarHover.color : .clear),
         in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
       )
-      .overlay {
-        if selected {
-          RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-            .strokeBorder(theme.semantic.accent.color.opacity(0.28), lineWidth: 0.6)
-        }
-      }
-      .contentShape(RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous))
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
-    .accessibilityLabel(destination.title)
-    .accessibilityAddTraits(selected ? [.isSelected] : [])
     .accessibilityIdentifier(destination.accessibilityIdentifier)
   }
 }

@@ -205,6 +205,6 @@ private struct ForgeWorkspaceCanvasModifier: ViewModifier {
       .overlay {
         ForgeSpecularEdgeOverlay(cornerRadius: cornerRadius)
       }
-      .shadow(color: Color.black.opacity(0.32), radius: 14, y: 6)
+      .shadow(color: theme.isDark ? Color.black.opacity(0.28) : Color(red: 0.06, green: 0.09, blue: 0.16, opacity: 0.07), radius: theme.isDark ? 14 : 10, y: theme.isDark ? 6 : 3)
   }
 }

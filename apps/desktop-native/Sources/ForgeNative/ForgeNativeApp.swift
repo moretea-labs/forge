@@ -6,20 +6,37 @@ func shellQuotedMcpPath(_ path:String) -> String {
     "'" + path.replacingOccurrences(of:"'",with:"'\\''") + "'"
 }
 
+private struct ForgeRootSceneView: View {
+    @ObservedObject var workspace: NativeWorkspace
+    @ObservedObject var appearanceStore: ForgeAppearanceStore
+    @Environment(\.colorScheme) private var systemColorScheme
+
+    private var activeTheme: ForgeTheme {
+        appearanceStore.theme(for: systemColorScheme)
+    }
+
+    var body: some View {
+        ForgeWorkspaceView(model: workspace)
+            .environment(\.forgeTheme, activeTheme)
+            .environmentObject(appearanceStore)
+            .preferredColorScheme(appearanceStore.mode.colorScheme)
+            .frame(minWidth:860,minHeight:570)
+            .tint(activeTheme.semantic.accent.color)
+            .navigationTitle("")
+            .background(ForgeWindowConfigurator(appearanceMode: appearanceStore.mode).frame(width:0,height:0))
+            .forgeTransparentWindowContainer()
+            .task { await workspace.refresh() }
+    }
+}
+
 @main
 struct ForgeNativeApp: App {
     @StateObject private var workspace = NativeWorkspace()
+    @StateObject private var appearanceStore = ForgeAppearanceStore.shared
 
     var body: some Scene {
         WindowGroup("Forge") {
-            ForgeWorkspaceView(model: workspace)
-                .preferredColorScheme(.dark)
-                .frame(minWidth:860,minHeight:570)
-                .tint(ForgePalette.accent)
-                .navigationTitle("")
-                .background(ForgeWindowConfigurator().frame(width:0,height:0))
-                .forgeTransparentWindowContainer()
-                .task { await workspace.refresh() }
+            ForgeRootSceneView(workspace: workspace, appearanceStore: appearanceStore)
         }
         .defaultSize(width:1260,height:790)
         .windowToolbarStyle(.unifiedCompact)

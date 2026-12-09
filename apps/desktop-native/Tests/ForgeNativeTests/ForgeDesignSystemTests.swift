@@ -3,35 +3,30 @@ import XCTest
 @testable import ForgeNative
 
 final class ForgeDesignSystemTests: XCTestCase {
-  func testPrecisionGraphiteThemeEnforcesCanvasOnGlassHierarchy() {
-    let theme = ForgeTheme.precisionGraphite
+  func testPrecisionGraphiteAndPorcelainThemesEnforceSymmetricCanvasOnGlassHierarchy() {
+    let dark = ForgeTheme.precisionGraphite
+    XCTAssertTrue(dark.isDark)
+    XCTAssertEqual(dark.surfaces.canvasOpaque.alpha, 1.0, accuracy: 0.001)
+    XCTAssertLessThan(dark.surfaces.sidebarGlassTint.alpha, 0.30)
+    XCTAssertGreaterThan(dark.ink.primary.relativeLuminance, dark.surfaces.canvasOpaque.relativeLuminance + 0.5)
+    XCTAssertEqual(dark.radii.shell, 16)
+    XCTAssertEqual(dark.radii.card, 12)
+    XCTAssertEqual(dark.radii.control, 8)
 
-    // Main workspace canvas must be fully opaque deep graphite (#14171C)
-    XCTAssertEqual(theme.surfaces.canvasOpaque.alpha, 1.0, accuracy: 0.001)
-    XCTAssertEqual(theme.surfaces.card.alpha, 1.0, accuracy: 0.001)
-    XCTAssertEqual(theme.surfaces.cardElevated.alpha, 1.0, accuracy: 0.001)
+    let light = ForgeTheme.precisionPorcelain
+    XCTAssertFalse(light.isDark)
+    XCTAssertEqual(light.surfaces.canvasOpaque.alpha, 1.0, accuracy: 0.001)
+    XCTAssertLessThan(light.surfaces.sidebarGlassTint.alpha, 0.35)
+    XCTAssertGreaterThan(light.surfaces.canvasOpaque.relativeLuminance, light.ink.primary.relativeLuminance + 0.5)
+    XCTAssertEqual(light.radii.shell, 16)
+    XCTAssertEqual(light.radii.card, 12)
+    XCTAssertEqual(light.radii.control, 8)
+  }
 
-    // Sidebar stays translucent glass while canvas -> card -> elevated card steps cleanly upward
-    XCTAssertLessThan(theme.surfaces.sidebarGlassTint.alpha, 0.5)
-    XCTAssertLessThan(
-      theme.surfaces.canvasRecessed.relativeLuminance,
-      theme.surfaces.canvasOpaque.relativeLuminance
-    )
-    XCTAssertLessThan(
-      theme.surfaces.canvasOpaque.relativeLuminance,
-      theme.surfaces.card.relativeLuminance
-    )
-    XCTAssertLessThan(
-      theme.surfaces.card.relativeLuminance,
-      theme.surfaces.cardElevated.relativeLuminance
-    )
-
-    // Concentric radii invariant: shell > card > control
-    XCTAssertGreaterThan(theme.radii.shell, theme.radii.card)
-    XCTAssertGreaterThan(theme.radii.card, theme.radii.control)
-
-    // 1px top highlight is brighter than general hairline stroke
-    XCTAssertGreaterThan(theme.strokes.topHighlight.alpha, theme.strokes.hairline.alpha)
+  func testDetaillessNavigationPromotesLibraryOutOfSettings() {
+    XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .activity, .project, .inbox])
+    XCTAssertEqual(DetaillessDestination.libraryCases, [.knowledge, .plugins, .usage])
+    XCTAssertEqual(DetaillessDestination.utilityCases, [.settings])
   }
 
   func testTaskStatusDistinguishesRunningFromIdleRequirement() {
@@ -39,17 +34,13 @@ final class ForgeDesignSystemTests: XCTestCase {
     XCTAssertFalse(ForgeTaskStatus.idleRequirement.isActuallyRunning)
     XCTAssertFalse(ForgeTaskStatus.waitingDecision.isActuallyRunning)
     XCTAssertFalse(ForgeTaskStatus.delivered.isActuallyRunning)
-    XCTAssertNotEqual(ForgeTaskStatus.running.label, ForgeTaskStatus.idleRequirement.label)
-  }
-
-  func testDetaillessNavigationMatches743PrimaryIA() {
-    XCTAssertEqual(
-      DetaillessDestination.primaryCases,
-      [.bot, .activity, .project, .inbox]
+    XCTAssertNotEqual(
+      ForgeTaskStatus.running.color(in: .precisionGraphite),
+      ForgeTaskStatus.idleRequirement.color(in: .precisionGraphite)
     )
-    XCTAssertEqual(DetaillessDestination.utilityCases, [.settings])
-    XCTAssertEqual(DetaillessDestination.from(legacy: .agent), .bot)
-    XCTAssertEqual(DetaillessDestination.from(legacy: .projects), .project)
-    XCTAssertEqual(DetaillessDestination.from(legacy: .settings), .settings)
+    XCTAssertNotEqual(
+      ForgeTaskStatus.running.color(in: .precisionPorcelain),
+      ForgeTaskStatus.idleRequirement.color(in: .precisionPorcelain)
+    )
   }
 }

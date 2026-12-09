@@ -63,14 +63,11 @@ struct DetaillessActivityView: View {
       statusPill: runningCount > 0 ? (.running, "\(runningCount) 项执行中") : nil
     ) {
       HStack(spacing: 10) {
-        Picker("模式", selection: $mode) {
-          ForEach(DetaillessActivityMode.allCases) { item in
-            Text(item.rawValue).tag(item)
-          }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(width: 170)
+        ForgeSegmentedControl(
+          options: DetaillessActivityMode.allCases,
+          selection: $mode,
+          title: { $0.rawValue }
+        )
 
         Button {
           Task { await model.loadPage() }
@@ -93,14 +90,11 @@ struct DetaillessActivityView: View {
           VStack(alignment: .leading, spacing: theme.metrics.sectionGap) {
             summaryStrip
             HStack {
-              Picker("筛选", selection: $filter) {
-                ForEach(DetaillessActivityFilter.allCases) { item in
-                  Text(item.rawValue).tag(item)
-                }
-              }
-              .pickerStyle(.segmented)
-              .labelsHidden()
-              .frame(maxWidth: 360)
+              ForgeSegmentedControl(
+                options: DetaillessActivityFilter.allCases,
+                selection: $filter,
+                title: { $0.rawValue }
+              )
               Spacer()
             }
             if filteredItems.isEmpty {

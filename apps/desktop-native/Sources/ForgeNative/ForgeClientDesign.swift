@@ -4,22 +4,20 @@ import SwiftUI
 /// Native visual contract: content first, icon-only secondary actions, quiet selection,
 /// one consistent input surface; avoid decorative cards around navigation and status.
 enum ForgePalette {
-  // The window itself is glass. Content gets only a light adaptive wash so
-  // text stays readable without turning the main workspace back into an opaque panel.
   static let canvas = Color.clear
   static let ink = Color.primary
   static let secondary = Color(nsColor: .secondaryLabelColor)
-  // Scheme 1 Precision Graphite semantic palette backed by ForgeTheme.precisionGraphite.
-  static let theme = ForgeTheme.precisionGraphite
-  static let accent = theme.semantic.accent.color
-  static let running = theme.semantic.running.color
-  static let decision = theme.semantic.decision.color
-  static let delivered = theme.semantic.delivered.color
-  static let failed = theme.semantic.failed.color
-  // Selection and hover use crisp cool-indigo / subtle specular washes.
-  static let selection = theme.surfaces.sidebarSelection.color
-  static let selectionStrong = theme.semantic.accent.color.opacity(0.26)
-  // Semantic washes adapt to appearance instead of disappearing on light glass.
+
+  private static func adaptive(_ pick: @escaping (ForgeTheme) -> ForgeColorSpec) -> Color {
+    Color(
+      nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let resolved = isDark ? ForgeTheme.precisionGraphite : ForgeTheme.precisionPorcelain
+        return pick(resolved).nsColor
+      }
+    )
+  }
+
   private static func wash(dark: CGFloat, light: CGFloat) -> Color {
     Color(
       nsColor: NSColor(name: nil) { appearance in
@@ -29,21 +27,26 @@ enum ForgePalette {
           : NSColor.black.withAlphaComponent(light)
       })
   }
-  static let userBubble = theme.surfaces.userBubble.color
-  static let surface = theme.surfaces.card.color
-  static let raisedSurface = theme.surfaces.cardElevated.color
-  static let softFill = theme.surfaces.canvasRecessed.color
-  static let inputFill = theme.surfaces.input.color
-  static let composer = theme.surfaces.card.color
-  static let hairline = theme.strokes.hairline.color
-  static let primaryHairlineFocused = theme.strokes.focusRing.color
-  // The desktop should remain visible through the shell, but the reading plane
-  // needs a contrast floor. A low-opacity neutral scrim stabilizes text and hit
-  // targets without turning the glass back into an opaque gray canvas.
-  static let windowTint = Color.black.opacity(0.18)
-  static let railTint = Color.black.opacity(0.035)
-  static let listTint = Color.black.opacity(0.055)
-  static let sidePanel = Color.black.opacity(0.10)
+
+  static let accent = adaptive { $0.semantic.accent }
+  static let running = adaptive { $0.semantic.running }
+  static let decision = adaptive { $0.semantic.decision }
+  static let delivered = adaptive { $0.semantic.delivered }
+  static let failed = adaptive { $0.semantic.failed }
+  static let selection = adaptive { $0.surfaces.sidebarSelection }
+  static let selectionStrong = adaptive { ForgeColorSpec(red: $0.semantic.accent.red, green: $0.semantic.accent.green, blue: $0.semantic.accent.blue, alpha: 0.24) }
+  static let userBubble = adaptive { $0.surfaces.userBubble }
+  static let surface = adaptive { $0.surfaces.card }
+  static let raisedSurface = adaptive { $0.surfaces.cardElevated }
+  static let softFill = adaptive { $0.surfaces.canvasRecessed }
+  static let inputFill = adaptive { $0.surfaces.input }
+  static let composer = adaptive { $0.surfaces.card }
+  static let hairline = adaptive { $0.strokes.hairline }
+  static let primaryHairlineFocused = adaptive { $0.strokes.focusRing }
+  static let windowTint = adaptive { $0.surfaces.windowBackdrop }
+  static let railTint = adaptive { $0.surfaces.sidebarGlassTint }
+  static let listTint = adaptive { $0.surfaces.sidebarGlassTint }
+  static let sidePanel = adaptive { $0.surfaces.sidebarGlassTint }
   static let floatingTint = wash(dark: 0.040, light: 0.020)
   static let floatingStroke = wash(dark: 0.055, light: 0.040)
 }
@@ -241,20 +244,21 @@ struct ForgeVisualEffectView: NSViewRepresentable {
 /// SwiftUI's WindowGroup is opaque by default. Configure the hosting NSWindow once
 /// it exists so behind-window material can remain visible across the entire client.
 struct ForgeWindowConfigurator: NSViewRepresentable {
+  var appearanceMode: ForgeAppearanceMode = .system
+
   func makeNSView(context: Context) -> NSView {
     let view = NSView(frame: .zero)
-    DispatchQueue.main.async { Self.configure(view.window) }
+    DispatchQueue.main.async { Self.configure(view.window, appearanceMode: appearanceMode) }
     return view
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {
-    DispatchQueue.main.async { Self.configure(nsView.window) }
+    DispatchQueue.main.async { Self.configure(nsView.window, appearanceMode: appearanceMode) }
   }
 
-  static func configure(_ window: NSWindow?) {
+  static func configure(_ window: NSWindow?, appearanceMode: ForgeAppearanceMode = .system) {
     guard let window else { return }
-    // Keep Forge's glass surfaces Dark regardless of the macOS global appearance.
-    window.appearance = NSAppearance(named: .darkAqua)
+    window.appearance = appearanceMode.nsAppearance
     window.isOpaque = false
     window.backgroundColor = .clear
     window.titlebarAppearsTransparent = true

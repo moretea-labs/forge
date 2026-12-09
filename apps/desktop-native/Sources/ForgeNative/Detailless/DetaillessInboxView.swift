@@ -133,8 +133,7 @@ struct DetaillessInboxView: View {
             decisionsByRequestId[request.requestId] = nil
           }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
+        .buttonStyle(.forgePrimary)
         .disabled(model.userRequestsLoading || binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
         Button("忽略") {
@@ -143,7 +142,7 @@ struct DetaillessInboxView: View {
             decisionsByRequestId[request.requestId] = nil
           }
         }
-        .buttonStyle(.forgeText)
+        .buttonStyle(.forgeGhost)
         .disabled(model.userRequestsLoading)
       }
     }

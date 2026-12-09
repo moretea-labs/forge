@@ -35,13 +35,11 @@ struct DetaillessModelRoutingSection: View {
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
           .frame(width: 72, alignment: .leading)
-        Picker("路由模式", selection: $routingStore.policy.selectionMode) {
-          ForEach(DetaillessRoutingSelectionMode.allCases) { mode in
-            Text(mode.label).tag(mode)
-          }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        ForgeSegmentedControl(
+          options: DetaillessRoutingSelectionMode.allCases,
+          selection: $routingStore.policy.selectionMode,
+          title: { $0.label }
+        )
       }
 
       if routingStore.policy.selectionMode == .auto {
@@ -50,13 +48,11 @@ struct DetaillessModelRoutingSection: View {
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
             .frame(width: 72, alignment: .leading)
-          Picker("Auto 目标", selection: $routingStore.policy.optimizeFor) {
-            ForEach(DetaillessAutoOptimizeTarget.allCases) { target in
-              Text(target.label).tag(target)
-            }
-          }
-          .pickerStyle(.segmented)
-          .labelsHidden()
+          ForgeSegmentedControl(
+            options: DetaillessAutoOptimizeTarget.allCases,
+            selection: $routingStore.policy.optimizeFor,
+            title: { $0.label }
+          )
         }
       }
 

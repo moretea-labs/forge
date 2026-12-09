@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Scheme 1 compact 4-destination switcher (`Bot · Activity · Project · Inbox`)
+/// Scheme 1 two-section sidebar switcher (`Workspace` 4 + `Library` 3)
 /// integrated into the frosted-glass sidebar column with live running dot & Inbox badge.
 struct DetaillessSidebarStrip: View {
   let activeDestination: DetaillessDestination
@@ -17,6 +17,21 @@ struct DetaillessSidebarStrip: View {
           selected: activeDestination == destination,
           badgeCount: destination == .inbox ? pendingInboxCount : 0,
           activeDot: destination == .activity && runningCount > 0,
+          action: { onSelect(destination) }
+        )
+      }
+
+      Text("LIBRARY")
+        .font(.system(size: 9.5, weight: .semibold))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+
+      ForEach(DetaillessDestination.libraryCases) { destination in
+        DetaillessSidebarRow(
+          destination: destination,
+          selected: activeDestination == destination,
           action: { onSelect(destination) }
         )
       }

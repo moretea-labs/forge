@@ -1,5 +1,67 @@
 import AppKit
+import Combine
 import SwiftUI
+
+/// User-selectable appearance preference for Forge Desktop.
+enum ForgeAppearanceMode: String, CaseIterable, Identifiable, Sendable {
+  case system
+  case light
+  case dark
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .system: return "跟随系统"
+    case .light: return "亮色"
+    case .dark: return "暗色"
+    }
+  }
+
+  var colorScheme: ColorScheme? {
+    switch self {
+    case .system: return nil
+    case .light: return .light
+    case .dark: return .dark
+    }
+  }
+
+  var nsAppearance: NSAppearance? {
+    switch self {
+    case .system: return nil
+    case .light: return NSAppearance(named: .aqua)
+    case .dark: return NSAppearance(named: .darkAqua)
+    }
+  }
+}
+
+@MainActor
+final class ForgeAppearanceStore: ObservableObject {
+  static let shared = ForgeAppearanceStore()
+  private static let storageKey = "forge.appearance.mode"
+
+  @Published var mode: ForgeAppearanceMode {
+    didSet {
+      UserDefaults.standard.set(mode.rawValue, forKey: Self.storageKey)
+    }
+  }
+
+  init() {
+    let raw = UserDefaults.standard.string(forKey: Self.storageKey) ?? ForgeAppearanceMode.system.rawValue
+    self.mode = ForgeAppearanceMode(rawValue: raw) ?? .system
+  }
+
+  func theme(for systemColorScheme: ColorScheme) -> ForgeTheme {
+    switch mode {
+    case .system:
+      return systemColorScheme == .dark ? .precisionGraphite : .precisionPorcelain
+    case .light:
+      return .precisionPorcelain
+    case .dark:
+      return .precisionGraphite
+    }
+  }
+}
 
 /// Immutable, unit-testable RGBA color specification used by `ForgeTheme`.
 /// Keeping raw channel values explicit lets tests verify contrast/opacity invariants
@@ -39,12 +101,8 @@ struct ForgeColorSpec: Equatable, Sendable {
 }
 
 /// Canonical semantic design token contract for Forge Desktop.
-///
-/// Scheme 1 ("Precision Graphite · Canvas-on-Glass") pairs a translucent dark frosted
-/// macOS sidebar with an opaque deep graphite floating main workspace (`#14171C`),
-/// 1px specular top highlights, and Linear-grade indigo/teal semantic status tokens.
-/// Future themes (e.g. Light Canvas-on-Glass or Warm Editorial) only need to provide
-/// another `ForgeTheme` instance via `@Environment(\.forgeTheme)`.
+/// Supports symmetric Light ("Precision Porcelain") and Dark ("Precision Graphite")
+/// Canvas-on-Glass themes with strictly flat surfaces and 1px hairline hierarchy.
 struct ForgeTheme: Equatable, Sendable {
   struct Surfaces: Equatable, Sendable {
     let windowBackdrop: ForgeColorSpec
@@ -57,6 +115,8 @@ struct ForgeTheme: Equatable, Sendable {
     let cardElevated: ForgeColorSpec
     let input: ForgeColorSpec
     let userBubble: ForgeColorSpec
+    let controlSecondary: ForgeColorSpec
+    let controlHover: ForgeColorSpec
   }
 
   struct Strokes: Equatable, Sendable {
@@ -69,6 +129,7 @@ struct ForgeTheme: Equatable, Sendable {
     let primary: ForgeColorSpec
     let secondary: ForgeColorSpec
     let tertiary: ForgeColorSpec
+    let onAccent: ForgeColorSpec
   }
 
   struct Semantic: Equatable, Sendable {
@@ -98,6 +159,7 @@ struct ForgeTheme: Equatable, Sendable {
 
   let id: String
   let name: String
+  let isDark: Bool
   let surfaces: Surfaces
   let strokes: Strokes
   let ink: Ink
@@ -105,31 +167,40 @@ struct ForgeTheme: Equatable, Sendable {
   let radii: Radii
   let metrics: Metrics
 
-  /// Scheme 1: Canvas-on-Glass (Frosted Dark Glass Sidebar + Linear Deep Graphite Canvas).
+  static func current(for appearance: NSAppearance? = NSApp?.effectiveAppearance) -> ForgeTheme {
+    let isDark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    return isDark ? .precisionGraphite : .precisionPorcelain
+  }
+
+  /// Dark Theme: Canvas-on-Glass (Frosted Dark Glass Sidebar + Linear Deep Graphite Canvas).
   static let precisionGraphite = ForgeTheme(
     id: "precision-graphite",
     name: "Precision Graphite",
+    isDark: true,
     surfaces: Surfaces(
       windowBackdrop: ForgeColorSpec(hex: 0x0D0F12, alpha: 0.24),
       sidebarGlassTint: ForgeColorSpec(hex: 0x0D0F12, alpha: 0.16),
-      sidebarSelection: ForgeColorSpec(hex: 0x5E6AD2, alpha: 0.18),
+      sidebarSelection: ForgeColorSpec(hex: 0x5E6AD2, alpha: 0.20),
       sidebarHover: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.055),
       canvasOpaque: ForgeColorSpec(hex: 0x14171C, alpha: 1.0),
       canvasRecessed: ForgeColorSpec(hex: 0x101318, alpha: 1.0),
       card: ForgeColorSpec(hex: 0x1B1F27, alpha: 1.0),
       cardElevated: ForgeColorSpec(hex: 0x222731, alpha: 1.0),
       input: ForgeColorSpec(hex: 0x101318, alpha: 1.0),
-      userBubble: ForgeColorSpec(hex: 0x222731, alpha: 0.92)
+      userBubble: ForgeColorSpec(hex: 0x222731, alpha: 0.92),
+      controlSecondary: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.06),
+      controlHover: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.10)
     ),
     strokes: Strokes(
-      hairline: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.075),
+      hairline: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.08),
       topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.11),
       focusRing: ForgeColorSpec(hex: 0x5E6AD2, alpha: 0.68)
     ),
     ink: Ink(
       primary: ForgeColorSpec(hex: 0xF3F5F8, alpha: 1.0),
       secondary: ForgeColorSpec(hex: 0x9BA3B0, alpha: 1.0),
-      tertiary: ForgeColorSpec(hex: 0x6B7280, alpha: 1.0)
+      tertiary: ForgeColorSpec(hex: 0x6B7280, alpha: 1.0),
+      onAccent: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0)
     ),
     semantic: Semantic(
       accent: ForgeColorSpec(hex: 0x5E6AD2, alpha: 1.0),
@@ -138,6 +209,60 @@ struct ForgeTheme: Equatable, Sendable {
       decision: ForgeColorSpec(hex: 0xF59E0B, alpha: 1.0),
       delivered: ForgeColorSpec(hex: 0x34D399, alpha: 1.0),
       failed: ForgeColorSpec(hex: 0xF87171, alpha: 1.0),
+      idle: ForgeColorSpec(hex: 0x64748B, alpha: 1.0)
+    ),
+    radii: Radii(
+      shell: 16,
+      card: 12,
+      control: 8,
+      badge: 999
+    ),
+    metrics: Metrics(
+      canvasPadding: 20,
+      cardPadding: 16,
+      sectionGap: 14,
+      rowGap: 8,
+      headerHeight: 40
+    )
+  )
+
+  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Crisp Flat Alabaster Canvas).
+  static let precisionPorcelain = ForgeTheme(
+    id: "precision-porcelain",
+    name: "Precision Porcelain",
+    isDark: false,
+    surfaces: Surfaces(
+      windowBackdrop: ForgeColorSpec(hex: 0xF3F4F6, alpha: 0.35),
+      sidebarGlassTint: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.24),
+      sidebarSelection: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.12),
+      sidebarHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.05),
+      canvasOpaque: ForgeColorSpec(hex: 0xF8FAFC, alpha: 1.0),
+      canvasRecessed: ForgeColorSpec(hex: 0xF1F5F9, alpha: 1.0),
+      card: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
+      cardElevated: ForgeColorSpec(hex: 0xF8FAFC, alpha: 1.0),
+      input: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
+      userBubble: ForgeColorSpec(hex: 0xEEF2FF, alpha: 1.0),
+      controlSecondary: ForgeColorSpec(hex: 0x0F172A, alpha: 0.045),
+      controlHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.085)
+    ),
+    strokes: Strokes(
+      hairline: ForgeColorSpec(hex: 0x0F172A, alpha: 0.085),
+      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.85),
+      focusRing: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.55)
+    ),
+    ink: Ink(
+      primary: ForgeColorSpec(hex: 0x0F172A, alpha: 1.0),
+      secondary: ForgeColorSpec(hex: 0x475569, alpha: 1.0),
+      tertiary: ForgeColorSpec(hex: 0x94A3B8, alpha: 1.0),
+      onAccent: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0)
+    ),
+    semantic: Semantic(
+      accent: ForgeColorSpec(hex: 0x4F46E5, alpha: 1.0),
+      accentSoft: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.11),
+      running: ForgeColorSpec(hex: 0x0D9488, alpha: 1.0),
+      decision: ForgeColorSpec(hex: 0xD97706, alpha: 1.0),
+      delivered: ForgeColorSpec(hex: 0x059669, alpha: 1.0),
+      failed: ForgeColorSpec(hex: 0xDC2626, alpha: 1.0),
       idle: ForgeColorSpec(hex: 0x64748B, alpha: 1.0)
     ),
     radii: Radii(

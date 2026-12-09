@@ -142,7 +142,7 @@ final class ForgeClientLayoutTests: XCTestCase {
     XCTAssertEqual(contentView.layer?.backgroundColor?.alpha ?? 1, 0, accuracy: 0.001)
   }
 
-  func testClientOwnsDarkGlassAppearanceIndependentOfSystemTheme() throws {
+  func testClientSupportsDualGlassAppearanceModes() throws {
     let testFile = URL(fileURLWithPath: #filePath)
     let packageRoot =
       testFile
@@ -163,7 +163,7 @@ final class ForgeClientLayoutTests: XCTestCase {
       ),
       encoding: .utf8
     )
-    XCTAssertTrue(appSource.contains(".preferredColorScheme(.dark)"))
+    XCTAssertTrue(appSource.contains(".preferredColorScheme(appearanceStore.mode.colorScheme)"))
     XCTAssertTrue(appSource.contains(".forgeTransparentWindowContainer()"))
     XCTAssertTrue(designSource.contains("containerBackground(.clear, for: .window)"))
     let transcriptGlassContract = [
@@ -172,10 +172,7 @@ final class ForgeClientLayoutTests: XCTestCase {
       "                .background {",
     ].joined(separator: "\n")
     XCTAssertTrue(agentSource.contains(transcriptGlassContract))
-    XCTAssertTrue(designSource.contains("static let windowTint = Color.black.opacity(0.18)"))
-    XCTAssertTrue(designSource.contains("static let sidePanel = Color.black.opacity(0.10)"))
-    XCTAssertTrue(designSource.contains("window.appearance = NSAppearance(named: .darkAqua)"))
-    XCTAssertFalse(designSource.contains("window.appearance = nil"))
+    XCTAssertTrue(designSource.contains("window.appearance = appearanceMode.nsAppearance"))
   }
 
   func testDropdownsDoNotRegressToRaisedPopupPickers() throws {

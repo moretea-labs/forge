@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ForgeWorkspaceView: View {
     @ObservedObject var model: NativeWorkspace
+    @Environment(\.forgeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renameThreadId: String?
     @State private var renameThreadTitle = ""
@@ -88,19 +89,27 @@ struct ForgeWorkspaceView: View {
                 ) {
                     RecordsPane(model: model)
                 }
-            } else if detaillessSurfaceOverride == .settings || model.page == .settings {
-                ForgeUnifiedSettingsHubView(
+            } else if detaillessSurfaceOverride == .knowledge {
+                ForgeUnifiedKnowledgeHubView(
                     model: model,
                     assetsSelectedRepoId: $assetsSelectedRepoId,
                     assetsShowLocalResources: $assetsShowLocalResources,
                     assetsShowRemoteImages: $assetsShowRemoteImages,
                     assetsSearchQuery: $assetsSearchQuery,
-                    assetsReturnResourceID: $assetsReturnResourceID,
+                    assetsReturnResourceID: $assetsReturnResourceID
+                )
+            } else if detaillessSurfaceOverride == .plugins {
+                ForgeUnifiedPluginsHubView(model: model)
+            } else if detaillessSurfaceOverride == .usage {
+                ForgeUnifiedUsageHubView(
+                    model: model,
                     usageDays: $usageDays,
                     usageSelectedProjectId: $usageSelectedProjectId,
                     usageSelectedProviderId: $usageSelectedProviderId,
                     usageReturnEntryID: $usageReturnEntryID
                 )
+            } else if detaillessSurfaceOverride == .settings || model.page == .settings {
+                ForgeUnifiedSettingsHubView(model: model)
             } else if model.zenMode {
                 ZenWorkspacePane(model:model,screen:$model.zenScreen,
                                  focusedRequirementId:$model.zenFocusedRequirementId,
@@ -188,7 +197,7 @@ struct ForgeWorkspaceView: View {
             }
             .padding(.trailing,6)
             .padding(.bottom,6)
-            .forgeWorkspaceCanvas(cornerRadius:ForgeTheme.precisionGraphite.radii.shell)
+            .forgeWorkspaceCanvas(cornerRadius:theme.radii.shell)
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         }
@@ -272,6 +281,18 @@ struct ForgeWorkspaceView: View {
         case .inbox:
             detaillessSurfaceOverride = .inbox
             Task { await model.loadUserRequests() }
+        case .knowledge:
+            detaillessSurfaceOverride = .knowledge
+            primaryRailRaw = ForgeSidebarDestination.resources.rawValue
+            Task { await model.loadPage() }
+        case .plugins:
+            detaillessSurfaceOverride = .plugins
+            primaryRailRaw = ForgeSidebarDestination.resources.rawValue
+            Task { await model.loadPage() }
+        case .usage:
+            detaillessSurfaceOverride = .usage
+            primaryRailRaw = ForgeSidebarDestination.analytics.rawValue
+            Task { await model.loadPage() }
         case .settings:
             detaillessSurfaceOverride = .settings
             primaryRailRaw = ForgeSidebarDestination.settings.rawValue
@@ -520,11 +541,11 @@ struct ForgeWorkspaceView: View {
             HStack(spacing:8) {
                 HStack(spacing:7) {
                     Circle()
-                        .fill(ForgeTheme.precisionGraphite.semantic.accent.color)
+                        .fill(theme.semantic.accent.color)
                         .frame(width:8,height:8)
                     Text("Forge")
                         .font(.system(size:13.5,weight:.semibold))
-                        .foregroundStyle(ForgeTheme.precisionGraphite.ink.primary.color)
+                        .foregroundStyle(theme.ink.primary.color)
                 }
                 Spacer(minLength:4)
                 Button {
@@ -537,11 +558,11 @@ struct ForgeWorkspaceView: View {
                         Text("⌘K")
                             .font(.system(size:10,weight:.medium,design:.monospaced))
                     }
-                    .foregroundStyle(ForgeTheme.precisionGraphite.ink.secondary.color)
+                    .foregroundStyle(theme.ink.secondary.color)
                     .padding(.horizontal,7)
                     .padding(.vertical,4)
                     .background(
-                        ForgeTheme.precisionGraphite.surfaces.sidebarHover.color,
+                        theme.surfaces.sidebarHover.color,
                         in: RoundedRectangle(cornerRadius:6,style:.continuous)
                     )
                 }
@@ -581,7 +602,7 @@ struct ForgeWorkspaceView: View {
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
 
             Rectangle()
-                .fill(ForgeTheme.precisionGraphite.strokes.hairline.color)
+                .fill(theme.strokes.hairline.color)
                 .frame(height:0.5)
                 .padding(.horizontal,10)
 
@@ -598,10 +619,10 @@ struct ForgeWorkspaceView: View {
                     } label: {
                         Text("!")
                             .font(.system(size:9,weight:.bold))
-                            .foregroundStyle(ForgeTheme.precisionGraphite.semantic.decision.color)
+                            .foregroundStyle(theme.semantic.decision.color)
                             .frame(width:20,height:20)
                             .background(
-                                ForgeTheme.precisionGraphite.semantic.decision.color.opacity(0.16),
+                                theme.semantic.decision.color.opacity(0.16),
                                 in: Circle()
                             )
                     }
@@ -621,7 +642,7 @@ struct ForgeWorkspaceView: View {
             }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .forgePanelGlass(cornerRadius:ForgeTheme.precisionGraphite.radii.shell, material:.sidebar)
+        .forgePanelGlass(cornerRadius:theme.radii.shell, material:.sidebar)
         .accessibilityIdentifier("forge.unified.sidebar")
     }
 
@@ -1012,7 +1033,7 @@ struct ForgeWorkspaceView: View {
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .controlSize(.small)
                     .disabled(inboxDecision.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.userRequestsLoading)
                     Button("忽略请求") { inboxDismissRequestId=item.requestId }

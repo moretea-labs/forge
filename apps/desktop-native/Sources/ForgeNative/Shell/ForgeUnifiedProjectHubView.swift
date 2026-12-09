@@ -38,19 +38,16 @@ struct ForgeUnifiedProjectHubView<BoardContent: View>: View {
         : (activeReqCount > 0 ? (.idleRequirement, "\(activeReqCount) 项活跃需求") : nil)
     ) {
       HStack(spacing: 8) {
-        Picker("视图", selection: $selectedTab) {
-          ForEach(ForgeProjectHubTab.allCases) { tab in
-            Text(tab.rawValue).tag(tab)
-          }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(width: 180)
+        ForgeSegmentedControl(
+          options: ForgeProjectHubTab.allCases,
+          selection: $selectedTab,
+          title: { $0.rawValue }
+        )
 
         Button("添加本地项目") {
           onAddLocalProject()
         }
-        .buttonStyle(.forgeText)
+        .buttonStyle(.forgeSecondary)
       }
     } content: {
       switch selectedTab {
@@ -77,10 +74,10 @@ struct ForgeUnifiedProjectHubView<BoardContent: View>: View {
                 .foregroundStyle(theme.ink.secondary.color)
               HStack(spacing: 10) {
                 Button("添加本地项目") { onAddLocalProject() }
-                  .buttonStyle(.borderedProminent)
+                  .buttonStyle(.forgePrimary)
                   .controlSize(.small)
                 Button("直接在 Bot 中委派") { onOpenInBot(nil) }
-                  .buttonStyle(.forgeText)
+                  .buttonStyle(.forgeSecondary)
               }
             }
           }
@@ -152,7 +149,7 @@ struct ForgeUnifiedProjectHubView<BoardContent: View>: View {
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
                 Button("进入完整看板") { selectedTab = .board }
-                  .buttonStyle(.forgeText)
+                  .buttonStyle(.forgeSecondary)
               }
               ForEach(projectItems.prefix(8)) { item in
                 ForgeSurfaceCard(padding: 13) {
@@ -171,7 +168,7 @@ struct ForgeUnifiedProjectHubView<BoardContent: View>: View {
                     }
                     Spacer(minLength: 8)
                     Button("在 Bot 中继续") { onOpenInBot(item.title) }
-                      .buttonStyle(.forgeText)
+                      .buttonStyle(.forgeSecondary)
                   }
                 }
               }
