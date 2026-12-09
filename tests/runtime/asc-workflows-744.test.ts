@@ -14,7 +14,9 @@ describe('ASC High-Level Workflows (#744 item 09)', () => {
     const stub: AscAtomicActionExecutor = async (actionId) => {
       switch (actionId) {
         case 'get_app_store_version':
-          return { data: { id: 'ver-1', attributes: { versionString: '1.0.6', appStoreState: 'PREPARE_FOR_SUBMISSION' } } };
+          return {
+            data: { id: 'ver-1', attributes: { versionString: '1.0.6', appStoreState: 'PREPARE_FOR_SUBMISSION' } },
+          };
         case 'get_app_store_version_build':
           return { data: { id: 'bld-42', attributes: { processingState: 'PROCESSING' } } };
         case 'get_app_store_review_detail':

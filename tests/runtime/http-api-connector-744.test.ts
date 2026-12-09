@@ -35,14 +35,10 @@ const sampleConfig: HttpApiConnectorConfig = {
 describe('HTTP API Connector (#744 item 12)', () => {
   test('blocks SSRF targets, non-HTTPS origins, embedded credentials, and unallowlisted origins', () => {
     expect(() =>
-      validateHttpConnectorTargetUrl('http://169.254.169.254/latest/meta-data/', [
-        'http://169.254.169.254',
-      ]),
+      validateHttpConnectorTargetUrl('http://169.254.169.254/latest/meta-data/', ['http://169.254.169.254']),
     ).toThrow(HttpApiConnectorError);
 
-    expect(() =>
-      validateHttpConnectorTargetUrl('https://127.0.0.1/admin', ['https://127.0.0.1']),
-    ).toThrow(/SSRF/);
+    expect(() => validateHttpConnectorTargetUrl('https://127.0.0.1/admin', ['https://127.0.0.1'])).toThrow(/SSRF/);
 
     expect(() =>
       validateHttpConnectorTargetUrl('https://metadata.google.internal/computeMetadata', [
@@ -51,14 +47,12 @@ describe('HTTP API Connector (#744 item 12)', () => {
     ).toThrow(/SSRF/);
 
     expect(() =>
-      validateHttpConnectorTargetUrl('https://user:pass@api.vercel.com/v6', [
-        'https://api.vercel.com',
-      ]),
+      validateHttpConnectorTargetUrl('https://user:pass@api.vercel.com/v6', ['https://api.vercel.com']),
     ).toThrow(/Embedded credentials/);
 
-    expect(() =>
-      validateHttpConnectorTargetUrl('https://evil.example.com/v6', ['https://api.vercel.com']),
-    ).toThrow(/outside configured allowedOrigins/);
+    expect(() => validateHttpConnectorTargetUrl('https://evil.example.com/v6', ['https://api.vercel.com'])).toThrow(
+      /outside configured allowedOrigins/,
+    );
   });
 
   test('enforces scope, explicit confirmation for high-risk scope, and required idempotency key', async () => {
@@ -136,8 +130,7 @@ describe('HTTP API Connector (#744 item 12)', () => {
         baseOrigin: 'https://api.vercel.com',
         pathParams: { projectId: 'prj_123' },
         grantedScopes: ['read'],
-        fetchImpl: async () =>
-          new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } }),
+        fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } }),
       }),
     ).rejects.toMatchObject({ code: 'HTTP_CONNECTOR_REDIRECT_BLOCKED' });
   });

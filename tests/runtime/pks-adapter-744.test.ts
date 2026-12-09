@@ -152,8 +152,6 @@ describe('PKS Capability Adapter (#744 item 10)', () => {
     ).rejects.toMatchObject({ code: 'PKS_EXECUTION_LEDGER_FORBIDDEN' });
 
     const unconfigured = new PksCapabilityAdapter();
-    await expect(unconfigured.queryBoundedContext({ query: 'x' })).rejects.toBeInstanceOf(
-      PksAdapterError,
-    );
+    await expect(unconfigured.queryBoundedContext({ query: 'x' })).rejects.toBeInstanceOf(PksAdapterError);
   });
 });

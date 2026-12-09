@@ -113,26 +113,132 @@ export function selectIosVerificationMode(intent: IosVerificationIntent): IosVer
   }
 }
 
-export function analyzeIosRuntimePerformance(
-  input: IosPerformanceDiagnosticsInput,
-): IosPerformanceDiagnosticsReport {
+interface IosPerformanceScanState {
+  launchDurationMs: number | null;
+  peakMemoryMb: number | null;
+  memoryWarningCount: number;
+  jetsamOrOomCount: number;
+  hitchCount: number;
+  maxHitchMs: number | null;
+}
+
+function extractLaunchDurationMs(line: string): number | null {
+  const msMatch = /(?:app\s+launch|first\s+frame|didFinishLaunchingWithOptions)[^0-9]*(\d+(?:\.\d+)?)\s*ms/i.exec(line);
+  if (msMatch) return Math.round(Number(msMatch[1]));
+
+  const secMatch = /(?:app\s+launch|first\s+frame|didFinishLaunchingWithOptions)[^0-9]*(\d+(?:\.\d+)?)\s*s\b/i.exec(
+    line,
+  );
+  if (secMatch) return Math.round(Number(secMatch[1]) * 1000);
+
+  return null;
+}
+
+function inspectMemoryMarkers(
+  line: string,
+  memoryWarningMb: number,
+  state: IosPerformanceScanState,
+  pushSample: (line: string) => void,
+): void {
+  const memMatch = /(?:memory|footprint|resident|rss)[^0-9]*(\d+(?:\.\d+)?)\s*mb\b/i.exec(line);
+  if (memMatch) {
+    const mb = Number(memMatch[1]);
+    if (Number.isFinite(mb) && (state.peakMemoryMb === null || mb > state.peakMemoryMb)) {
+      state.peakMemoryMb = Number(mb.toFixed(1));
+    }
+    if (mb >= memoryWarningMb) {
+      pushSample(line);
+    }
+  }
+  if (/didReceiveMemoryWarning|memory\s+warning|memory\s+pressure/i.test(line)) {
+    state.memoryWarningCount += 1;
+    pushSample(line);
+  }
+  if (/jetsam|EXC_RESOURCE.*MEMORY|out\s+of\s+memory|\bOOM\b/i.test(line)) {
+    state.jetsamOrOomCount += 1;
+    pushSample(line);
+  }
+}
+
+function inspectHitchMarkers(
+  line: string,
+  hitchThresholdMs: number,
+  state: IosPerformanceScanState,
+  pushSample: (line: string) => void,
+): void {
+  const hitchMsMatch = /(?:hitch|hang|main\s+thread\s+blocked|frame\s+stall)[^0-9]*(\d+(?:\.\d+)?)\s*ms/i.exec(line);
+  if (hitchMsMatch) {
+    const ms = Math.round(Number(hitchMsMatch[1]));
+    if (ms >= hitchThresholdMs) {
+      state.hitchCount += 1;
+      state.maxHitchMs = state.maxHitchMs === null ? ms : Math.max(state.maxHitchMs, ms);
+      pushSample(line);
+    }
+    return;
+  }
+  if (/watchdog\s+timeout|main\s+thread\s+hang|dropped\s+frames/i.test(line)) {
+    state.hitchCount += 1;
+    pushSample(line);
+  }
+}
+
+function buildPerformanceFindings(
+  state: IosPerformanceScanState,
+  slowLaunchThresholdMs: number,
+  memoryWarningMb: number,
+): { slowLaunch: boolean; findings: IosPerformanceFinding[] } {
+  const findings: IosPerformanceFinding[] = [];
+  const slowLaunch = state.launchDurationMs !== null && state.launchDurationMs >= slowLaunchThresholdMs;
+
+  if (slowLaunch && state.launchDurationMs !== null) {
+    findings.push({
+      category: 'launch',
+      severity: state.launchDurationMs >= slowLaunchThresholdMs * 2 ? 'critical' : 'warning',
+      message: `Launch time ${state.launchDurationMs}ms exceeded threshold ${slowLaunchThresholdMs}ms.`,
+    });
+  }
+  if (state.jetsamOrOomCount > 0) {
+    findings.push({
+      category: 'memory',
+      severity: 'critical',
+      message: `Detected ${state.jetsamOrOomCount} Jetsam/OOM memory termination signal(s).`,
+    });
+  } else if (state.memoryWarningCount > 0 || (state.peakMemoryMb !== null && state.peakMemoryMb >= memoryWarningMb)) {
+    findings.push({
+      category: 'memory',
+      severity: 'warning',
+      message: `Memory pressure detected (warnings=${state.memoryWarningCount}, peakMb=${state.peakMemoryMb ?? 'unknown'}).`,
+    });
+  }
+  if (state.hitchCount > 0) {
+    findings.push({
+      category: 'hitch',
+      severity: (state.maxHitchMs ?? 0) >= 500 ? 'critical' : 'warning',
+      message: `Detected ${state.hitchCount} UI hitch/hang event(s)${state.maxHitchMs !== null ? ` (max ${state.maxHitchMs}ms)` : ''}.`,
+    });
+  }
+  return { slowLaunch, findings };
+}
+
+export function analyzeIosRuntimePerformance(input: IosPerformanceDiagnosticsInput): IosPerformanceDiagnosticsReport {
   const slowLaunchThresholdMs = input.slowLaunchThresholdMs ?? 2_000;
   const hitchThresholdMs = input.hitchThresholdMs ?? 100;
   const memoryWarningMb = input.memoryWarningMb ?? 512;
   const maxSampleLines = Math.min(Math.max(1, input.maxSampleLines ?? 12), 40);
 
-  const lines = input.logText.split(/\r?\n/);
-  let launchDurationMs: number | null =
-    typeof input.launchElapsedMs === 'number' && Number.isFinite(input.launchElapsedMs)
-      ? Math.max(0, Math.round(input.launchElapsedMs))
-      : null;
-  let peakMemoryMb: number | null = null;
-  let memoryWarningCount = 0;
-  let jetsamOrOomCount = 0;
-  let hitchCount = 0;
-  let maxHitchMs: number | null = null;
-  const sampleLines: string[] = [];
+  const state: IosPerformanceScanState = {
+    launchDurationMs:
+      typeof input.launchElapsedMs === 'number' && Number.isFinite(input.launchElapsedMs)
+        ? Math.max(0, Math.round(input.launchElapsedMs))
+        : null,
+    peakMemoryMb: null,
+    memoryWarningCount: 0,
+    jetsamOrOomCount: 0,
+    hitchCount: 0,
+    maxHitchMs: null,
+  };
 
+  const sampleLines: string[] = [];
   const pushSample = (line: string) => {
     const trimmed = line.trim();
     if (trimmed && sampleLines.length < maxSampleLines) {
@@ -140,99 +246,21 @@ export function analyzeIosRuntimePerformance(
     }
   };
 
-  for (const line of lines) {
+  for (const line of input.logText.split(/\r?\n/)) {
     if (!line.trim()) continue;
-
-    // Launch duration markers
-    if (launchDurationMs === null) {
-      const msMatch = /(?:app\s+launch|first\s+frame|didFinishLaunchingWithOptions)[^0-9]*(\d+(?:\.\d+)?)\s*ms/i.exec(
-        line,
-      );
-      if (msMatch) {
-        launchDurationMs = Math.round(Number(msMatch[1]));
-        pushSample(line);
-      } else {
-        const secMatch = /(?:app\s+launch|first\s+frame|didFinishLaunchingWithOptions)[^0-9]*(\d+(?:\.\d+)?)\s*s\b/i.exec(
-          line,
-        );
-        if (secMatch) {
-          launchDurationMs = Math.round(Number(secMatch[1]) * 1000);
-          pushSample(line);
-        }
-      }
-    }
-
-    // Memory footprint markers
-    const memMatch = /(?:memory|footprint|resident|rss)[^0-9]*(\d+(?:\.\d+)?)\s*mb\b/i.exec(line);
-    if (memMatch) {
-      const mb = Number(memMatch[1]);
-      if (Number.isFinite(mb) && (peakMemoryMb === null || mb > peakMemoryMb)) {
-        peakMemoryMb = Number(mb.toFixed(1));
-      }
-      if (mb >= memoryWarningMb) {
+    if (state.launchDurationMs === null) {
+      const detectedLaunch = extractLaunchDurationMs(line);
+      if (detectedLaunch !== null) {
+        state.launchDurationMs = detectedLaunch;
         pushSample(line);
       }
     }
-
-    if (/didReceiveMemoryWarning|memory\s+warning|memory\s+pressure/i.test(line)) {
-      memoryWarningCount += 1;
-      pushSample(line);
-    }
-    if (/jetsam|EXC_RESOURCE.*MEMORY|out\s+of\s+memory|\bOOM\b/i.test(line)) {
-      jetsamOrOomCount += 1;
-      pushSample(line);
-    }
-
-    // Main-thread hitch / hang / watchdog markers
-    const hitchMsMatch = /(?:hitch|hang|main\s+thread\s+blocked|frame\s+stall)[^0-9]*(\d+(?:\.\d+)?)\s*ms/i.exec(
-      line,
-    );
-    if (hitchMsMatch) {
-      const ms = Math.round(Number(hitchMsMatch[1]));
-      if (ms >= hitchThresholdMs) {
-        hitchCount += 1;
-        maxHitchMs = maxHitchMs === null ? ms : Math.max(maxHitchMs, ms);
-        pushSample(line);
-      }
-    } else if (/watchdog\s+timeout|main\s+thread\s+hang|dropped\s+frames/i.test(line)) {
-      hitchCount += 1;
-      pushSample(line);
-    }
+    inspectMemoryMarkers(line, memoryWarningMb, state, pushSample);
+    inspectHitchMarkers(line, hitchThresholdMs, state, pushSample);
   }
 
-  const findings: IosPerformanceFinding[] = [];
-  const slowLaunch = launchDurationMs !== null && launchDurationMs >= slowLaunchThresholdMs;
-  if (slowLaunch && launchDurationMs !== null) {
-    findings.push({
-      category: 'launch',
-      severity: launchDurationMs >= slowLaunchThresholdMs * 2 ? 'critical' : 'warning',
-      message: `Launch time ${launchDurationMs}ms exceeded threshold ${slowLaunchThresholdMs}ms.`,
-    });
-  }
-  if (jetsamOrOomCount > 0) {
-    findings.push({
-      category: 'memory',
-      severity: 'critical',
-      message: `Detected ${jetsamOrOomCount} Jetsam/OOM memory termination signal(s).`,
-    });
-  } else if (memoryWarningCount > 0 || (peakMemoryMb !== null && peakMemoryMb >= memoryWarningMb)) {
-    findings.push({
-      category: 'memory',
-      severity: 'warning',
-      message: `Memory pressure detected (warnings=${memoryWarningCount}, peakMb=${peakMemoryMb ?? 'unknown'}).`,
-    });
-  }
-  if (hitchCount > 0) {
-    findings.push({
-      category: 'hitch',
-      severity: (maxHitchMs ?? 0) >= 500 ? 'critical' : 'warning',
-      message: `Detected ${hitchCount} UI hitch/hang event(s)${maxHitchMs !== null ? ` (max ${maxHitchMs}ms)` : ''}.`,
-    });
-  }
-
-  const health: IosPerformanceDiagnosticsReport['health'] = findings.some(
-    (f) => f.severity === 'critical',
-  )
+  const { slowLaunch, findings } = buildPerformanceFindings(state, slowLaunchThresholdMs, memoryWarningMb);
+  const health: IosPerformanceDiagnosticsReport['health'] = findings.some((f) => f.severity === 'critical')
     ? 'critical'
     : findings.length > 0
       ? 'warning'
@@ -241,13 +269,13 @@ export function analyzeIosRuntimePerformance(
   return {
     ok: true,
     health,
-    launchDurationMs,
+    launchDurationMs: state.launchDurationMs,
     slowLaunch,
-    peakMemoryMb,
-    memoryWarningCount,
-    jetsamOrOomCount,
-    hitchCount,
-    maxHitchMs,
+    peakMemoryMb: state.peakMemoryMb,
+    memoryWarningCount: state.memoryWarningCount,
+    jetsamOrOomCount: state.jetsamOrOomCount,
+    hitchCount: state.hitchCount,
+    maxHitchMs: state.maxHitchMs,
     findings,
     sampleLines,
   };

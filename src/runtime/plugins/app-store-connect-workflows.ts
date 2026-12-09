@@ -59,10 +59,7 @@ export interface AscMetadataAndAsoReport {
   atomicActionsInvoked: string[];
 }
 
-export type AscProductionWorkflowKind =
-  | 'submit_for_review'
-  | 'release_phased_update'
-  | 'distribute_testflight';
+export type AscProductionWorkflowKind = 'submit_for_review' | 'release_phased_update' | 'distribute_testflight';
 
 export interface AscProductionActionInput {
   kind: AscProductionWorkflowKind;
@@ -84,20 +81,14 @@ export interface AscProductionActionReceipt {
   receipt?: Record<string, unknown>;
 }
 
-export type AscWorkflowErrorCode =
-  | 'ASC_PRODUCTION_CONFIRMATION_REQUIRED'
-  | 'ASC_PRODUCTION_UNKNOWN_EFFECT';
+export type AscWorkflowErrorCode = 'ASC_PRODUCTION_CONFIRMATION_REQUIRED' | 'ASC_PRODUCTION_UNKNOWN_EFFECT';
 
 export class AscWorkflowError extends Error {
   readonly code: AscWorkflowErrorCode;
   readonly retryable: boolean;
   readonly unknownEffect: boolean;
 
-  constructor(
-    code: AscWorkflowErrorCode,
-    message: string,
-    options?: { retryable?: boolean; unknownEffect?: boolean },
-  ) {
+  constructor(code: AscWorkflowErrorCode, message: string, options?: { retryable?: boolean; unknownEffect?: boolean }) {
     super(message);
     this.name = 'AscWorkflowError';
     this.code = code;
@@ -107,9 +98,7 @@ export class AscWorkflowError extends Error {
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function asString(value: unknown): string | undefined {
@@ -211,10 +200,7 @@ export async function monitorAscReviewAndFeedback(
   const rejectedItemCount = itemStates.filter((i) => i.state === 'REJECTED').length;
 
   actions.push('list_customer_reviews');
-  const reviewsResp = await executeAtomic(
-    'list_customer_reviews',
-    input.appId ? { app_id: input.appId } : {},
-  );
+  const reviewsResp = await executeAtomic('list_customer_reviews', input.appId ? { app_id: input.appId } : {});
   const rawReviews = Array.isArray(reviewsResp.data) ? reviewsResp.data : [];
   const ratings: number[] = [];
   for (const entry of rawReviews) {
@@ -224,9 +210,7 @@ export async function monitorAscReviewAndFeedback(
     }
   }
   const averageRating =
-    ratings.length > 0
-      ? Number((ratings.reduce((sum, n) => sum + n, 0) / ratings.length).toFixed(2))
-      : null;
+    ratings.length > 0 ? Number((ratings.reduce((sum, n) => sum + n, 0) / ratings.length).toFixed(2)) : null;
   const lowRatingCount = ratings.filter((r) => r <= lowThreshold).length;
 
   return {

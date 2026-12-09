@@ -100,10 +100,7 @@ export interface PksProviderClient {
   compactAndPrune(input: PksCompactAndPruneInput): Promise<PksCompactAndPruneReceipt>;
 }
 
-export type PksAdapterErrorCode =
-  | 'PKS_NOT_CONFIGURED'
-  | 'PKS_QUERY_EMPTY'
-  | 'PKS_EXECUTION_LEDGER_FORBIDDEN';
+export type PksAdapterErrorCode = 'PKS_NOT_CONFIGURED' | 'PKS_QUERY_EMPTY' | 'PKS_EXECUTION_LEDGER_FORBIDDEN';
 
 export class PksAdapterError extends Error {
   readonly code: PksAdapterErrorCode;
@@ -115,12 +112,7 @@ export class PksAdapterError extends Error {
   }
 }
 
-const FORBIDDEN_LEDGER_KINDS = new Set([
-  'execution_ledger',
-  'task_ledger',
-  'release_ledger',
-  'progress_authority',
-]);
+const FORBIDDEN_LEDGER_KINDS = new Set(['execution_ledger', 'task_ledger', 'release_ledger', 'progress_authority']);
 
 function normalizeHashKey(chunk: PksKnowledgeChunk): string {
   if (chunk.contentHash && chunk.contentHash.trim().length > 0) {
@@ -180,14 +172,8 @@ export class PksCapabilityAdapter {
       throw new PksAdapterError('PKS_QUERY_EMPTY', 'PKS query must not be empty.');
     }
 
-    const maxChunks = Math.min(
-      Math.max(1, input.maxChunks ?? PKS_DEFAULT_MAX_CHUNKS),
-      PKS_HARD_MAX_CHUNKS,
-    );
-    const maxBytes = Math.min(
-      Math.max(256, input.maxBytes ?? PKS_DEFAULT_MAX_BYTES),
-      PKS_HARD_MAX_BYTES,
-    );
+    const maxChunks = Math.min(Math.max(1, input.maxChunks ?? PKS_DEFAULT_MAX_CHUNKS), PKS_HARD_MAX_CHUNKS);
+    const maxBytes = Math.min(Math.max(256, input.maxBytes ?? PKS_DEFAULT_MAX_BYTES), PKS_HARD_MAX_BYTES);
 
     const rawChunks = await this.provider.searchChunks({
       query,
@@ -208,10 +194,7 @@ export class PksCapabilityAdapter {
         filteredStaleCount += 1;
         continue;
       }
-      if (
-        input.projectTag &&
-        !chunk.projectTags.some((t) => t.toLowerCase() === input.projectTag?.toLowerCase())
-      ) {
+      if (input.projectTag && !chunk.projectTags.some((t) => t.toLowerCase() === input.projectTag?.toLowerCase())) {
         continue;
       }
       if (input.sourcePrefix && !chunk.sourceUri.startsWith(input.sourcePrefix)) {
