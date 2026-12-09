@@ -38,6 +38,7 @@ struct ForgeWorkspaceView: View {
     @State private var workSurfaceVisible = false
     @State private var workSurfaceMaximized = false
     @SceneStorage("forge.shell.v5.rail") private var primaryRailRaw = "agent"
+    @State private var detaillessSurfaceOverride: DetaillessDestination? = nil
 
     var body: some View {
         GeometryReader { geometry in
@@ -52,7 +53,27 @@ struct ForgeWorkspaceView: View {
                 .background(Color.clear)
 
             Group {
-            if model.zenMode {
+            if detaillessSurfaceOverride == .activity {
+                DetaillessActivityView(
+                    model: model,
+                    onOpenProjectRequirement: { requirementId in
+                        detaillessSurfaceOverride = nil
+                        model.zenMode = true
+                        model.zenFocusedRequirementId = requirementId
+                        model.show(.requirement)
+                    },
+                    onContinueInBot: { item in
+                        detaillessSurfaceOverride = nil
+                        model.zenMode = false
+                        model.show(.agent)
+                        if model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            model.draft = "继续处理任务 \(item.title) (\(item.taskRef))"
+                        }
+                    }
+                )
+            } else if detaillessSurfaceOverride == .inbox {
+                DetaillessInboxView(model: model)
+            } else if model.zenMode {
                 ZenWorkspacePane(model:model,screen:$model.zenScreen,
                                  focusedRequirementId:$model.zenFocusedRequirementId,
                                  onDraftGoal:{ description in
@@ -203,6 +224,31 @@ struct ForgeWorkspaceView: View {
         )
     }
 
+    private var activeDetaillessDestination: DetaillessDestination {
+        if let override = detaillessSurfaceOverride { return override }
+        return DetaillessDestination.from(legacy: activeSidebarDestination)
+    }
+
+    private func openDetaillessDestination(_ destination: DetaillessDestination) {
+        switch destination {
+        case .bot:
+            detaillessSurfaceOverride = nil
+            openSidebarDestination(.agent)
+        case .activity:
+            detaillessSurfaceOverride = .activity
+            Task { await model.loadPage() }
+        case .project:
+            detaillessSurfaceOverride = nil
+            openSidebarDestination(.projects)
+        case .inbox:
+            detaillessSurfaceOverride = .inbox
+            Task { await model.loadUserRequests() }
+        case .settings:
+            detaillessSurfaceOverride = nil
+            openSidebarDestination(.settings)
+        }
+    }
+
     private var activeSidebarDestination: ForgeSidebarDestination {
         if primaryRailRaw == ForgeSidebarDestination.projects.rawValue {
             return .projects
@@ -211,6 +257,7 @@ struct ForgeWorkspaceView: View {
     }
 
     private func openSidebarDestination(_ destination:ForgeSidebarDestination) {
+        detaillessSurfaceOverride = nil
         primaryRailRaw = destination.rawValue
         switch destination {
         case .projects:
@@ -388,6 +435,15 @@ struct ForgeWorkspaceView: View {
             projectSwitcher
                 .padding(.horizontal,10)
                 .frame(height:ForgeClientDesign.Shell.workspaceHeaderHeight)
+
+            DetaillessSidebarStrip(
+                activeDestination: activeDetaillessDestination,
+                runningCount: model.planningAutopilotStatuses.values.filter { $0.runtimeActive }.count,
+                pendingInboxCount: DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests).count,
+                onSelect: { destination in
+                    openDetaillessDestination(destination)
+                }
+            )
 
             // Keep contextual panes mounted across destination changes so
             // conversation search, thread scroll, and Zen state survive.
