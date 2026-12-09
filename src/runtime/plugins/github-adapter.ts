@@ -121,7 +121,7 @@ function githubActions(_projectConfigured: boolean): AssistantPluginActionDescri
       cancellable: true,
       idempotent: true,
       scopes: ['controller:issues:write'],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: {
         type: 'object',
         properties: {

@@ -176,7 +176,7 @@ function lifecyclePolicy(registration: ExternalPluginRegistration): {
       cancellable: true,
       idempotent: true,
       scopes: [scope],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
@@ -190,7 +190,7 @@ function lifecyclePolicy(registration: ExternalPluginRegistration): {
       cancellable: true,
       idempotent: true,
       scopes: [scope],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
@@ -204,7 +204,7 @@ function lifecyclePolicy(registration: ExternalPluginRegistration): {
       cancellable: true,
       idempotent: false,
       scopes: [scope],
-      resourceClaims: [{ resource: 'repo-state', mode: 'write' }],
+      resourceClaims: [{ resource: 'provider-state', mode: 'write' }],
       argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
   ];

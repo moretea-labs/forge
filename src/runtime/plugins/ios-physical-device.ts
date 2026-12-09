@@ -1625,6 +1625,7 @@ export function iosPhysicalDeviceCapabilities(): AssistantPluginCapability[] {
 }
 
 export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
+  const readClaim = [{ resource: 'repo-state' as const, mode: 'read' as const }];
   const stateClaim = [{ resource: 'repo-state' as const, mode: 'write' as const }];
   const mutationClaims = [{ resource: 'repo-state' as const, mode: 'write' as const }];
   const interactionProperty = { interaction_id: { type: 'string' } };
@@ -1689,7 +1690,7 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
       cancellable: true,
       idempotent: true,
       scopes: ['ios.device'],
-      resourceClaims: stateClaim,
+      resourceClaims: readClaim,
       argumentsSchema: {
         type: 'object',
         properties: { device: { type: 'string' }, bundle_id: { type: 'string' } },
@@ -2008,7 +2009,7 @@ export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
       cancellable: true,
       idempotent: true,
       scopes: ['ios.device'],
-      resourceClaims: stateClaim,
+      resourceClaims: readClaim,
       argumentsSchema: {
         type: 'object',
         properties: { ...interactionProperty, limit: { type: 'number' } },
