@@ -4,8 +4,8 @@ import XCTest
 
 /// Automated sustainable-refactoring design governance gate:
 /// - Prevents hardcoded dark-only appearance locks in app/window entrypoints
-/// - Keeps a strict shrinking allowlist for legacy beveled system buttons and segmented pickers
-/// - Ensures every newly refactored Shell / DesignSystem / Detailless file stays 100% flat & dual-theme clean
+/// - Enforces ZERO legacy beveled `.bordered` / `.borderedProminent` buttons across the entire app
+/// - Enforces ZERO native beveled `.pickerStyle(.segmented)` across the entire app
 final class ForgeDesignGovernanceTests: XCTestCase {
   private var sourceRoot: URL {
     URL(fileURLWithPath: #filePath)
@@ -44,42 +44,13 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertFalse(designSource.contains("window.appearance = NSAppearance(named: .darkAqua)"))
   }
 
-  func testNewArchitectureLayersContainZeroLegacyBeveledControls() throws {
-    let cleanDirs = ["DesignSystem/", "Shell/", "Detailless/"]
+  func testEntireAppContainsZeroLegacyBeveledButtonsOrSegmentedPickers() throws {
     for file in try allSwiftFiles() {
       let rel = file.path.replacingOccurrences(of: sourceRoot.path + "/", with: "")
-      guard cleanDirs.contains(where: { rel.hasPrefix($0) }) else { continue }
       let text = try String(contentsOf: file, encoding: .utf8)
       XCTAssertFalse(text.contains(".buttonStyle(.bordered)"), "Legacy beveled button in \(rel)")
       XCTAssertFalse(text.contains(".buttonStyle(.borderedProminent)"), "Legacy beveled button in \(rel)")
       XCTAssertFalse(text.contains(".pickerStyle(.segmented)"), "Legacy segmented picker in \(rel)")
-    }
-  }
-
-  func testLegacyBeveledControlsAreStrictlyBoundedToShrinkingAllowlist() throws {
-    let legacyBorderedAllowlist: Set<String> = [
-      "AgentWorkbenchViews.swift",
-      "AutopilotCheckpointReviewSheet.swift",
-      "ForgeClientUtilityPanes.swift",
-      "KnowledgePaneView.swift",
-      "RecordsAutopilotSectionView.swift",
-      "RuntimeCleanupSettingsSection.swift",
-      "SettingsPaneView.swift",
-      "ZenExecutionApprovalSheet.swift",
-      "ZenModeView.swift",
-      "ZenProjectDetailPaneView.swift",
-      "ZenProposalReviewSheet.swift",
-      "ZenWorkspaceSheetsView.swift",
-    ]
-    for file in try allSwiftFiles() {
-      let rel = file.path.replacingOccurrences(of: sourceRoot.path + "/", with: "")
-      let text = try String(contentsOf: file, encoding: .utf8)
-      if text.contains(".buttonStyle(.bordered)") || text.contains(".buttonStyle(.borderedProminent)") {
-        XCTAssertTrue(
-          legacyBorderedAllowlist.contains(rel),
-          "Unlisted legacy beveled button found in \(rel). Use .forgePrimary / .forgeSecondary instead."
-        )
-      }
     }
   }
 }

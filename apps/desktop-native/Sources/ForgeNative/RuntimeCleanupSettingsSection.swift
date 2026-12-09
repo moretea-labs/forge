@@ -262,14 +262,14 @@ struct RuntimeCleanupSettingsSection: View {
           Button(isPreviewing ? "扫描中…" : "预览候选") {
             Task { await requestPreview() }
           }
-          .buttonStyle(.bordered)
+          .buttonStyle(.forgeSecondary)
           .disabled(isPreviewing || isApplying || hasPendingWork)
           .accessibilityIdentifier("settings.storage.preview")
 
           Button(storedRequestId.isEmpty ? "清理安全项" : "重试同一请求") {
             confirmationPresented = true
           }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(.forgePrimary)
           .disabled(!canApply)
           .accessibilityIdentifier("settings.storage.apply")
 

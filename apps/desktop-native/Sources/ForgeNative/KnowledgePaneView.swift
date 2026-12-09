@@ -223,7 +223,7 @@ struct KnowledgePane: View {
                         } label: {
                             Label("加入当前草稿",systemImage:"text.badge.plus")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(model.busy || model.thread == nil)
                         .help("加入当前会话草稿，可编辑后再发送；不会自动发送")
                         .accessibilityIdentifier("knowledge.use.\(memory.id)")
@@ -429,11 +429,11 @@ struct KnowledgeAuthoringSheet: View {
                 .font(.title2.weight(.semibold))
             Text(target.projectLabel)
                 .foregroundStyle(.secondary)
-            Picker("适用范围", selection: $scope) {
-                Text("当前项目").tag("project")
-                Text("工作空间 · 跨项目").tag("workspace")
-            }
-            .pickerStyle(.segmented)
+            ForgeSegmentedControl(
+                options: ["project", "workspace"],
+                selection: $scope,
+                title: { $0 == "project" ? "当前项目" : "工作空间 · 跨项目" }
+            )
             .accessibilityIdentifier("knowledge.add.scope")
 
             VStack(alignment: .leading, spacing: 6) {

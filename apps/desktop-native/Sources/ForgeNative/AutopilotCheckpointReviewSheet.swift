@@ -102,7 +102,7 @@ struct AutopilotCheckpointReviewSheet: View {
                 Spacer()
                 Button("取消") { dismiss() }.disabled(submitting)
                 Button(submitting ? "确认中…" : "确认验收并继续") { confirm() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .disabled(!current || !acknowledged || submitting || outcomeUnknown
                               || model.autopilotLoading || model.autopilotControlPending)
                     .accessibilityIdentifier("autopilot.checkpoint.accept")

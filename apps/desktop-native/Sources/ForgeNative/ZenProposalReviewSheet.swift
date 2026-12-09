@@ -146,7 +146,7 @@ struct ZenProposalReviewSheet: View {
                 Button(saving ? "应用中…" : "批准并应用") {
                     Task { await applyProposal() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forgePrimary)
                 .disabled(!ready || !acknowledged)
                 .accessibilityIdentifier("zen.proposal.approve")
             }

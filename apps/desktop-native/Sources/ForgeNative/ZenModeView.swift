@@ -1134,7 +1134,7 @@ private struct ZenReviewSheet: View {
                         reviewFocus=role.focus
                         reviewProviders=[effectiveReviewProvider] + (secondProvider.isEmpty || secondProvider == effectiveReviewProvider ? [] : [secondProvider])
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .disabled(model.repoId == nil || model.checkoutId == nil || model.zenRefinementActive)
                     .help(model.zenRefinementActive ? "自动精化进行中，请先按 Esc 停止" : "在 Zen 中只读审查")
                 }

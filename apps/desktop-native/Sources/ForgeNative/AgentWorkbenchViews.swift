@@ -395,7 +395,7 @@ struct AgentPane: View {
                                                     model.onboardingReturnToAgent = true
                                                     model.show(.settings)
                                                 }
-                                                .buttonStyle(.borderedProminent)
+                                                .buttonStyle(.forgePrimary)
                                                 .controlSize(.small)
                                                 .accessibilityIdentifier("agent.onboarding.provider")
                                             }
@@ -420,7 +420,7 @@ struct AgentPane: View {
                                                 if !onboarding.projectReady {
                                                     if onboarding.hasRegisteredProjects {
                                                         Button(onboarding.hasBoundRepo ? "选择工作区" : "选择项目",action:onChooseProject)
-                                                            .buttonStyle(.borderedProminent)
+                                                            .buttonStyle(.forgePrimary)
                                                             .controlSize(.small)
                                                             .accessibilityIdentifier("agent.onboarding.project")
                                                         Button("添加本地…",action:onAddLocalProject)
@@ -429,7 +429,7 @@ struct AgentPane: View {
                                                             .accessibilityIdentifier("agent.onboarding.add-project")
                                                     } else {
                                                         Button("添加本地项目…",action:onAddLocalProject)
-                                                            .buttonStyle(.borderedProminent)
+                                                            .buttonStyle(.forgePrimary)
                                                             .controlSize(.small)
                                                             .accessibilityIdentifier("agent.onboarding.project")
                                                     }

@@ -448,7 +448,7 @@ struct RuntimeSettingsSection: View {
                                 Task { await model.configureInitialControllerConnection(setupController)
                   if model.error == nil { showControllerReconfigure = false } }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.forgePrimary)
                             .disabled(model.connectionLoading)
                             .accessibilityIdentifier("connection.setup.apply")
                         }
@@ -576,7 +576,7 @@ struct SettingsPane: View {
               model.onboardingReturnToAgent = false
               model.show(.agent)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.forgePrimary)
             .controlSize(.small)
             .accessibilityIdentifier("settings.onboarding.return")
           }
@@ -743,7 +743,7 @@ struct SettingsPane: View {
                         Button(saving ? "保存中…" : "保存更改") {
                             saveApiSettings()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(saveDisabled)
                         .accessibilityIdentifier("settings.save")
                     }

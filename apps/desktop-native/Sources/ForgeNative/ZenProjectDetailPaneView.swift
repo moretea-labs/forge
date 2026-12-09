@@ -240,7 +240,7 @@ struct ZenProjectDirectorySheet: View {
                             newProjectRepositoryId = nil
                         }
                         Button(saving ? "保存中…" : "保存") { save() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.forgePrimary)
                             .disabled(saving || draftName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                                       || (creating && newProjectRepositoryId != nil
                                           && (model.projectsLoading || model.semanticProjectsLoading

@@ -58,7 +58,7 @@ extension ZenWorkspacePane {
                             if ok { pendingAcceptanceRecord=nil }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .accessibilityIdentifier("zen.acceptance.confirm")
                     .disabled(saving || !acceptanceAcknowledged
                               || !Self.nonEmptyLines(acceptanceRemainingWork).isEmpty
@@ -240,7 +240,7 @@ extension ZenWorkspacePane {
                         if ok { editingRecord=nil }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forgePrimary)
                 .disabled(saving || editTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                           || (item.kind == .requirement
                               && (editOutcome.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editAssignee.utf16.count > 160)))
@@ -338,7 +338,7 @@ extension ZenWorkspacePane {
                     showingGoalSheet=false
                     onDraftGoal(description)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forgePrimary)
                 .accessibilityIdentifier("zen.goal.analyze")
                 .disabled(goalDraft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                     || model.busy || model.zenRefinementActive)
@@ -450,7 +450,7 @@ extension ZenWorkspacePane {
                         Button("进入 Requirement 验收") {
                             handleNodeAction(item,.complete)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(model.autopilotLoading || model.autopilotControlPending)
                         .accessibilityIdentifier("zen.execution.accept-requirement")
                     } else if let operation=Self.executionOperation(
@@ -465,7 +465,7 @@ extension ZenWorkspacePane {
                         )) {
                             handleNodeAction(item,operation == "authorize" ? .executionSettings : .toggleExecution)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(model.autopilotLoading || model.autopilotControlPending)
                         .accessibilityIdentifier("zen.execution.primary")
                     }
@@ -690,7 +690,7 @@ extension ZenWorkspacePane {
                         createRequirement()
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forgePrimary)
                 .disabled(saving || newTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                           || newOutcome.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
                           || newAssignee.utf16.count > 160)
@@ -827,7 +827,7 @@ extension ZenWorkspacePane {
                         createPlan()
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forgePrimary)
                 .accessibilityIdentifier("zen.plan.create.submit")
                 .disabled(saving || (pendingCreatedPlanId == nil
                     && newPlanGoal.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))

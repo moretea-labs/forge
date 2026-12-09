@@ -373,7 +373,7 @@ struct ZenExecutionApprovalSheet: View {
         Button("取消") { dismiss() }
           .keyboardShortcut(.cancelAction)
         Button(actionTitle) { approve() }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(.forgePrimary)
           .disabled(!canApprove)
           .accessibilityIdentifier("zen.execution.approve")
       }

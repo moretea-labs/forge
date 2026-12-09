@@ -187,13 +187,11 @@ struct RecordsPane: View {
                 .padding(.horizontal,13).padding(.bottom,12)
 
             HStack(spacing:8) {
-                Picker("规划视图",selection:$planningViewMode) {
-                    Label("关系图",systemImage:"point.3.connected.trianglepath.dotted").tag("map")
-                    Label("列表",systemImage:"list.bullet").tag("list")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width:168)
+                ForgeSegmentedControl(
+                    options: ["map", "list"],
+                    selection: $planningViewMode,
+                    title: { $0 == "map" ? "关系图" : "列表" }
+                )
                 .onChange(of:planningViewMode) { mode in
                     guard mode == "map",
                           let selectedId=model.selectedRecord,
@@ -773,7 +771,7 @@ struct RecordsPane: View {
                 Spacer()
                 Button("取消") { authoring = nil }.disabled(saving)
                 Button(saving ? "创建中…" : "创建") { submitAuthoring(context) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .disabled(saving || draftOutcome.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
                               (context.kind == .requirement && draftTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
             }
@@ -832,7 +830,7 @@ struct RecordsPane: View {
                     } label: {
                         Label("在当前会话中继续",systemImage:"arrow.turn.down.right")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .disabled(model.busy || model.thread == nil)
                     .help("将此需求关联到当前会话，不会修改需求内容。")
                     .accessibilityIdentifier("planning.requirement.use-current")
@@ -945,7 +943,7 @@ struct RecordsPane: View {
                     } label: {
                         Label("在当前会话中继续",systemImage:"arrow.turn.down.right")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forgePrimary)
                     .disabled(model.busy || model.thread == nil)
                     .help("将此计划关联到当前会话，不会修改计划内容。")
                     .accessibilityIdentifier("planning.plan.use-current")

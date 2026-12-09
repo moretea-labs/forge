@@ -105,7 +105,7 @@ extension RecordsPane {
                                ? "续期预算" : (status?.requiresReapproval == true ? "重新配置并批准" : "配置并批准")) {
                             beginAutopilotApproval(requirement)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(autopilotSaving || model.autopilotLoading || model.autopilotControlPending)
                     } else if operation == "accept_checkpoint",let status {
                         Button("验收检查点") {
@@ -113,7 +113,7 @@ extension RecordsPane {
                                 model:model,requirementId:requirement.requirementId,status:status
                             )
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(autopilotSaving || model.autopilotLoading || model.autopilotControlPending)
                     } else if let operation {
                         Button(operation == "pause" ? "暂停" :
@@ -121,7 +121,7 @@ extension RecordsPane {
                                status?.runStatus == "completed" ? "再次运行" : "开始无人值守") {
                             runAutopilotAction(requirement.requirementId,operation)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.forgePrimary)
                         .disabled(autopilotSaving || model.autopilotLoading || model.autopilotControlPending)
                     }
                     if status?.authorized == true {
@@ -289,7 +289,7 @@ extension RecordsPane {
                 Button(autopilotSaving ? "处理中…" : (budgetRenewal ? "续期预算" : "批准")) {
                     submitAutopilotApproval(context)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forgePrimary)
                 .disabled(!contextCurrent || !statusIsCurrent || outcomeUnknown || autopilotSaving || !approvalBudgetsValid(context)
                           || autopilotModel.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }

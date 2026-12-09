@@ -376,13 +376,11 @@ struct AgentUsageDashboard: View {
                     .menuIndicator(.hidden)
                     .frame(maxWidth: 190)
                     .accessibilityIdentifier("agent.usage.project-filter")
-                    Picker("时间", selection: $days) {
-                        Text("7 天").tag(7)
-                        Text("30 天").tag(30)
-                        Text("90 天").tag(90)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 192)
+                    ForgeSegmentedControl(
+                        options: [7, 30, 90],
+                        selection: $days,
+                        title: { "\($0) 天" }
+                    )
                     .accessibilityIdentifier("agent.usage.range-filter")
                 }
 
