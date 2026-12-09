@@ -13,6 +13,9 @@ export const PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_EVENT_CHECKPOINT_NAMESPACE = 'plugin_event_checkpoint' as const;
 const SCOPE = 'global';
 
+const DEFAULT_EVENT_FAILURE_BACKOFF_BASE_MS = 5_000;
+const DEFAULT_EVENT_FAILURE_BACKOFF_MAX_MS = 300_000;
+
 export interface PluginEventCheckpointV1 {
   schemaVersion: typeof PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION;
   checkpointKey: string;
@@ -22,6 +25,10 @@ export interface PluginEventCheckpointV1 {
   lastEventId?: string;
   lastObservedAt: string;
   unchangedPollCount: number;
+  consecutiveFailureCount?: number;
+  lastError?: string;
+  lastFailedAt?: string;
+  nextRetryAt?: string;
 }
 
 export interface IngestPluginEventObservationInput<TObservation> {
@@ -99,6 +106,7 @@ export function writePluginEventCheckpoint(input: {
           : {}),
       lastObservedAt: input.observedAt,
       unchangedPollCount: input.unchanged ? (prev?.unchangedPollCount ?? 0) + 1 : 0,
+      consecutiveFailureCount: 0,
     };
     return writeControlPlaneRecordWithinTransaction(database, {
       namespace: PLUGIN_EVENT_CHECKPOINT_NAMESPACE,
@@ -107,6 +115,58 @@ export function writePluginEventCheckpoint(input: {
       schemaVersion: PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION,
       value: nextValue,
       action: input.unchanged ? 'plugin_event_poll_unchanged' : 'plugin_event_checkpoint_advanced',
+      expectedRevision: existing?.revision ?? null,
+    });
+  });
+}
+
+
+export function recordPluginEventPollFailure(input: {
+  controllerHome: string;
+  source: string;
+  scopeKey: string;
+  failedAt: string;
+  error: string;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+}): ControlPlaneRecord<PluginEventCheckpointV1> {
+  const key = checkpointStorageKey(input.source, input.scopeKey);
+  const failedAtMs = Date.parse(input.failedAt);
+  const effectiveFailedAtMs = Number.isFinite(failedAtMs) ? failedAtMs : Date.now();
+  const baseBackoffMs = Math.max(100, input.baseBackoffMs ?? DEFAULT_EVENT_FAILURE_BACKOFF_BASE_MS);
+  const maxBackoffMs = Math.max(baseBackoffMs, input.maxBackoffMs ?? DEFAULT_EVENT_FAILURE_BACKOFF_MAX_MS);
+
+  return withControlPlaneTransaction(input.controllerHome, (database) => {
+    const existing = readControlPlaneRecordWithinTransaction<PluginEventCheckpointV1>(
+      database,
+      PLUGIN_EVENT_CHECKPOINT_NAMESPACE,
+      SCOPE,
+      key,
+    );
+    const prev = existing?.value;
+    const nextFailures = (prev?.consecutiveFailureCount ?? 0) + 1;
+    const backoffMs = Math.min(maxBackoffMs, baseBackoffMs * 2 ** Math.max(0, nextFailures - 1));
+    const nextValue: PluginEventCheckpointV1 = {
+      schemaVersion: PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION,
+      checkpointKey: key,
+      source: input.source,
+      scopeKey: input.scopeKey,
+      ...(prev?.cursor !== undefined ? { cursor: prev.cursor } : {}),
+      ...(prev?.lastEventId !== undefined ? { lastEventId: prev.lastEventId } : {}),
+      lastObservedAt: prev?.lastObservedAt ?? input.failedAt,
+      unchangedPollCount: prev?.unchangedPollCount ?? 0,
+      consecutiveFailureCount: nextFailures,
+      lastError: input.error.slice(0, 500),
+      lastFailedAt: input.failedAt,
+      nextRetryAt: new Date(effectiveFailedAtMs + backoffMs).toISOString(),
+    };
+    return writeControlPlaneRecordWithinTransaction(database, {
+      namespace: PLUGIN_EVENT_CHECKPOINT_NAMESPACE,
+      scope: SCOPE,
+      key,
+      schemaVersion: PLUGIN_EVENT_CHECKPOINT_SCHEMA_VERSION,
+      value: nextValue,
+      action: 'plugin_event_poll_failed',
       expectedRevision: existing?.revision ?? null,
     });
   });

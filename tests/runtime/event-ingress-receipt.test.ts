@@ -14,6 +14,7 @@ import {
 import {
   ingestPluginEventObservation,
   readPluginEventCheckpoint,
+  recordPluginEventPollFailure,
 } from '../../src/runtime/plugins/plugin-event-contract';
 import {
   bridgePluginReadinessEventsToIngress,
@@ -251,5 +252,96 @@ describe('Event ingress receipt', () => {
       unbridge();
       resetPluginReadinessStateForTests();
     }
+  });
+
+  test('preserves checkpoint cursor across poll failures with finite backoff and suppresses model wakeup on duplicate replay (#744 P0-04)', () => {
+    const controllerHome = home();
+    const obs = {
+      pluginId: 'asc',
+      previousProvider: 'ready' as const,
+      nextProvider: 'degraded' as const,
+      previousResource: 'online' as const,
+      nextResource: 'n/a' as const,
+      transition: 'degraded' as const,
+      observedAt: '2026-12-09T01:00:00.000Z',
+      reason: 'ASC API transient timeout',
+    };
+
+    const first = ingestPluginEventObservation({
+      controllerHome,
+      adapter: pluginReadinessEventAdapter,
+      observation: obs,
+      receivedAt: '2026-12-09T01:00:01.000Z',
+      scopeKey: 'asc-watch',
+      cursor: 'cursor-101',
+    });
+    expect(first.ingested.length).toBe(1);
+    expect(first.requiresModelWakeup).toBe(true);
+    expect(first.checkpoint.value.cursor).toBe('cursor-101');
+    expect(first.checkpoint.value.consecutiveFailureCount).toBe(0);
+
+    // Replaying the exact same event is deduplicated and never wakes the model.
+    const replay = ingestPluginEventObservation({
+      controllerHome,
+      adapter: pluginReadinessEventAdapter,
+      observation: obs,
+      receivedAt: '2026-12-09T01:01:00.000Z',
+      scopeKey: 'asc-watch',
+      cursor: 'cursor-101',
+    });
+    expect(replay.ingested.length).toBe(0);
+    expect(replay.duplicates.length).toBe(1);
+    expect(replay.skippedUnchanged).toBe(true);
+    expect(replay.requiresModelWakeup).toBe(false);
+
+    // Poll failure preserves cursor and lastEventId while recording finite exponential backoff.
+    const fail1 = recordPluginEventPollFailure({
+      controllerHome,
+      source: pluginReadinessEventAdapter.descriptor.source,
+      scopeKey: 'asc-watch',
+      failedAt: '2026-12-09T01:02:00.000Z',
+      error: 'HTTP 503 Service Unavailable',
+      baseBackoffMs: 5_000,
+      maxBackoffMs: 20_000,
+    });
+    expect(fail1.value.cursor).toBe('cursor-101');
+    expect(fail1.value.lastEventId).toBe(first.checkpoint.value.lastEventId);
+    expect(fail1.value.consecutiveFailureCount).toBe(1);
+    expect(fail1.value.nextRetryAt).toBe('2026-12-09T01:02:05.000Z');
+
+    const fail2 = recordPluginEventPollFailure({
+      controllerHome,
+      source: pluginReadinessEventAdapter.descriptor.source,
+      scopeKey: 'asc-watch',
+      failedAt: '2026-12-09T01:02:10.000Z',
+      error: 'HTTP 503 Service Unavailable',
+      baseBackoffMs: 5_000,
+      maxBackoffMs: 20_000,
+    });
+    expect(fail2.value.consecutiveFailureCount).toBe(2);
+    expect(fail2.value.nextRetryAt).toBe('2026-12-09T01:02:20.000Z');
+
+    // Subsequent successful recovery observation clears failure counters and advances cursor.
+    const recovered = ingestPluginEventObservation({
+      controllerHome,
+      adapter: pluginReadinessEventAdapter,
+      observation: {
+        ...obs,
+        previousProvider: 'degraded',
+        nextProvider: 'ready',
+        transition: 'recovered',
+        observedAt: '2026-12-09T01:03:00.000Z',
+        reason: 'ASC API healthy',
+      },
+      receivedAt: '2026-12-09T01:03:01.000Z',
+      scopeKey: 'asc-watch',
+      cursor: 'cursor-102',
+    });
+    expect(recovered.ingested.length).toBe(1);
+    expect(recovered.requiresModelWakeup).toBe(true);
+    expect(recovered.checkpoint.value.cursor).toBe('cursor-102');
+    expect(recovered.checkpoint.value.consecutiveFailureCount).toBe(0);
+    expect(recovered.checkpoint.value.lastError).toBeUndefined();
+    expect(recovered.checkpoint.value.nextRetryAt).toBeUndefined();
   });
 });
