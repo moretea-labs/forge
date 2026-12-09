@@ -30,19 +30,24 @@ extension ZenWorkspacePane {
                 ForgeClientFormField(label: "剩余工作") {
                     TextField("每行一项；清空后可完成",text:$acceptanceRemainingWork,axis:.vertical)
                         .lineLimit(3...6)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.acceptance.remainingWork")
                 }
                 ForgeClientFormField(label: "验收证据引用") {
                     TextField("每行一条真实证据",text:$acceptanceReferences,axis:.vertical)
                         .lineLimit(4...6)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.acceptance.references")
                 }
                 Toggle("验收标准均已核对，证据引用真实可复查",isOn:$acceptanceAcknowledged)
                     .font(.system(size:11))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                     .accessibilityIdentifier("zen.acceptance.acknowledgement")
                 HStack {
                     Spacer()
                     Button("返回") { pendingAcceptanceRecord=nil }
+                        .buttonStyle(.forgeSecondary)
                         .accessibilityIdentifier("zen.acceptance.cancel")
                     Button(saving ? "提交中…" : "确认完成") {
                         saving=true
@@ -68,6 +73,7 @@ extension ZenWorkspacePane {
                 Text("无法确认当前 Requirement，请返回刷新。")
                     .font(.system(size:11)).foregroundStyle(.orange)
                 Button("关闭") { pendingAcceptanceRecord=nil }
+                    .buttonStyle(.forgeSecondary)
             }
             if let error=model.error {
                 Text(error).font(.system(size:10)).foregroundStyle(.orange)
@@ -119,14 +125,17 @@ extension ZenWorkspacePane {
                 if item.kind == .requirement {
                 ForgeClientFormField(label: "名称") {
                     TextField("任务名称",text:$editTitle)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.record.edit.title")
                 }
                 ForgeClientFormField(label: "预期结果") {
                     TextField("预期结果",text:$editOutcome,axis:.vertical).lineLimit(3...6)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.record.edit.outcome")
                 }
                 ForgeClientFormField(label: "验收标准") {
                     TextField("每行一项",text:$editCriteria,axis:.vertical).lineLimit(3...7)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.record.edit.acceptance-criteria")
                 }
                 HStack(alignment:.top,spacing:ForgeClientDesign.Spacing.row) {
@@ -185,6 +194,7 @@ extension ZenWorkspacePane {
                 }
                  ForgeClientFormField(label: "负责人") {
                      TextField("留空表示未指派",text:$editAssignee)
+                         .forgeInputSurface(cornerRadius:8)
                          .accessibilityIdentifier("zen.record.edit.assignee")
                  }
                   dependencyEditor(
@@ -194,11 +204,13 @@ extension ZenWorkspacePane {
                   )
                   ForgeClientFormField(label: "剩余工作") {
                       TextField("每行一项",text:$editRemainingWork,axis:.vertical).lineLimit(2...5)
+                          .forgeInputSurface(cornerRadius:8)
                           .accessibilityIdentifier("zen.record.edit.remaining-work")
                   }
             } else {
                 ForgeClientFormField(label: "计划目标") {
                     TextField("计划目标",text:$editTitle,axis:.vertical).lineLimit(3...6)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.record.edit.plan-title")
                 }
                 }
@@ -215,6 +227,7 @@ extension ZenWorkspacePane {
             HStack {
                 Spacer()
                 Button("取消") { editingRecord=nil }
+                    .buttonStyle(.forgeSecondary)
                 Button(saving ? "保存中…" : "保存修改") {
                     model.error = nil
                     saving=true
@@ -326,12 +339,14 @@ extension ZenWorkspacePane {
             ForgeClientFormField(label:"目标描述") {
                 TextField("希望解决什么问题？",text:$goalDraft,axis:.vertical)
                     .lineLimit(5...8)
+                    .forgeInputSurface(cornerRadius:8)
                     .accessibilityLabel("目标描述")
                     .accessibilityIdentifier("zen.goal.input")
             }
             HStack {
                 Spacer()
                 Button("取消") { showingGoalSheet=false }
+                    .buttonStyle(.forgeSecondary)
                     .accessibilityIdentifier("zen.goal.cancel")
                 Button("分析需求") {
                     let description=goalDraft.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -540,8 +555,10 @@ extension ZenWorkspacePane {
             }
             HStack(spacing:8) {
                 TextField("其他任务 ID",text:idDraft).font(.system(size:11,design:.monospaced))
+                    .forgeInputSurface(cornerRadius:8)
                     .accessibilityIdentifier("zen.requirement.dependencies.id")
                 Button("添加") { addDependency(idDraft.wrappedValue,selection:selection,excluding:requirementId); idDraft.wrappedValue="" }
+                    .buttonStyle(.forgeSecondary)
                     .disabled(!canAddDependency(idDraft.wrappedValue,selection:selection.wrappedValue,excluding:requirementId))
             }
         }
@@ -572,10 +589,12 @@ extension ZenWorkspacePane {
                 ForgeClientFormSection(title: "任务内容") {
                 ForgeClientFormField(label: "名称") {
                     TextField("任务名称",text:$newTitle)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.requirement.create.title")
                 }
                 ForgeClientFormField(label: "预期结果") {
                     TextField("预期结果",text:$newOutcome,axis:.vertical).lineLimit(3...5)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.requirement.create.outcome")
                 }
                 ForgeClientFormField(label: "任务层级") {
@@ -608,6 +627,7 @@ extension ZenWorkspacePane {
                 }
                 ForgeClientFormField(label: "验收标准") {
                     TextField("每行一项",text:$newCriteria,axis:.vertical).lineLimit(3...6)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.requirement.create.acceptance-criteria")
                 }
                 HStack(alignment:.top,spacing:ForgeClientDesign.Spacing.row) {
@@ -660,6 +680,7 @@ extension ZenWorkspacePane {
                 }
                 ForgeClientFormField(label: "负责人") {
                     TextField("可选",text:$newAssignee)
+                        .forgeInputSurface(cornerRadius:8)
                         .accessibilityIdentifier("zen.requirement.create.assignee")
                 }
                 dependencyEditor(selection:$newDependencyRequirementIds,excluding:nil,idDraft:$newDependencyIdDraft)
@@ -682,6 +703,7 @@ extension ZenWorkspacePane {
             HStack {
                 Spacer()
                 Button("取消") { showingRequirementSheet=false }
+                    .buttonStyle(.forgeSecondary)
                     .disabled(saving)
                 Button(saving ? "处理中…" : pendingCreatedRequirementId == nil ? "创建" : "刷新列表") {
                     if let pendingId=pendingCreatedRequirementId {
@@ -801,6 +823,7 @@ extension ZenWorkspacePane {
                 .font(ForgeClientDesign.Typography.sheetTitle)
             ForgeClientFormField(label: "计划目标") {
                 TextField("填写计划目标",text:$newPlanGoal,axis:.vertical).lineLimit(3...5)
+                    .forgeInputSurface(cornerRadius:8)
                     .accessibilityLabel("计划目标")
                     .accessibilityIdentifier("zen.plan.create.goal")
                     .disabled(pendingCreatedPlanId != nil)
@@ -818,6 +841,7 @@ extension ZenWorkspacePane {
             HStack {
                 Spacer()
                 Button("取消") { showingPlanSheet=false }
+                    .buttonStyle(.forgeSecondary)
                     .accessibilityIdentifier("zen.plan.create.cancel")
                     .disabled(saving)
                 Button(saving ? "处理中…" : pendingCreatedPlanId == nil ? "创建" : "刷新列表") {

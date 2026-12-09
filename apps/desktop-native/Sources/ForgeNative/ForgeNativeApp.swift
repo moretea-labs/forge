@@ -44,7 +44,10 @@ struct ForgeNativeApp: App {
             CommandGroup(replacing:.newItem) {
                 Button("新会话") {
                     guard !workspace.zenRefinementActive else { return }
-                    workspace.show(.agent)
+                    NotificationCenter.default.post(
+                        name: .forgeNavigateDestination,
+                        object: DetaillessDestination.bot
+                    )
                     workspace.newThread()
                 }
                 .disabled(workspace.zenRefinementActive)
@@ -53,15 +56,44 @@ struct ForgeNativeApp: App {
             }
             CommandMenu("导航") {
                 Button("搜索会话") {
+                    NotificationCenter.default.post(
+                        name: .forgeNavigateDestination,
+                        object: DetaillessDestination.bot
+                    )
                     workspace.toggleConversationSearch()
                 }.keyboardShortcut("k")
                 Divider()
-                Button("显示会话") { workspace.show(.agent) }.keyboardShortcut("1")
-                Button("显示工作台") { workspace.openWorkbench() }.keyboardShortcut("2")
-                Button("显示自动任务") { workspace.show(.schedule) }.keyboardShortcut("3")
-                Button("显示资源") { workspace.show(.assets) }.keyboardShortcut("4")
-                Button("显示统计") { workspace.show(.usage) }.keyboardShortcut("5")
-                Button("显示设置") { workspace.show(.settings) }.keyboardShortcut("6")
+                Button("Bot") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+                }.keyboardShortcut("1")
+                Button("Activity") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.activity)
+                }.keyboardShortcut("2")
+                Button("Project") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.project)
+                }.keyboardShortcut("3")
+                Button("Inbox") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
+                }.keyboardShortcut("4")
+                Divider()
+                Button("Knowledge") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.knowledge)
+                }.keyboardShortcut("5")
+                Button("Plugins") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.plugins)
+                }.keyboardShortcut("6")
+                Button("Usage") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.usage)
+                }.keyboardShortcut("7")
+                Button("Settings") {
+                    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.settings)
+                }.keyboardShortcut("8")
+                Divider()
+                Menu("外观") {
+                    Button("跟随系统") { appearanceStore.mode = .system }
+                    Button("亮色") { appearanceStore.mode = .light }
+                    Button("暗色") { appearanceStore.mode = .dark }
+                }
                 Divider()
                 Button("刷新项目") { Task { await workspace.refresh() } }.keyboardShortcut("r")
             }

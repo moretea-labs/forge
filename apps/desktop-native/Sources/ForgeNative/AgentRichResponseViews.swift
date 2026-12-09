@@ -282,7 +282,7 @@ private struct FlowChoiceButtons: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.vertical, 5)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.forgeGhost)
         .disabled(onSelect == nil)
         .accessibilityIdentifier("\(accessibilityIdentifierPrefix).\(index)")
       }
@@ -628,6 +628,7 @@ struct AgentRemoteImageView: View {
           Text(label.isEmpty ? "图片预览" : label).font(.headline)
           Spacer()
           Button("完成") { fullScreen = false }
+            .buttonStyle(.forgeSecondary)
             .accessibilityIdentifier("\(accessibilityIdentifierPrefix).fullscreen.close")
         }
         if let previewImage, previewSource == source {

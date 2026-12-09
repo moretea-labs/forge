@@ -50,7 +50,7 @@ final class ForgeClientToolbarOwnershipTests: XCTestCase {
         isZenWorkbench: false
       )
     )
-    XCTAssertFalse(
+    XCTAssertTrue(
       ForgeClientDesign.Shell.shouldShowWindowToolbar(
         canNavigateBack: true,
         isAgentPage: true,

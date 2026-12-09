@@ -374,7 +374,6 @@ struct RuntimeCleanupSettingsSection: View {
         Toggle("历史 Attention（确认记录）", isOn: $includeHistoricalAttention)
           .accessibilityIdentifier("settings.storage.include-attention")
       }
-      .toggleStyle(.checkbox)
       HStack(spacing: 10) {
         Text("最小保留时间")
           .font(.system(size: 10.5))
@@ -390,7 +389,8 @@ struct RuntimeCleanupSettingsSection: View {
       }
     }
     .font(.system(size: 10.5))
-    .toggleStyle(.checkbox)
+    .toggleStyle(.switch)
+    .controlSize(.small)
     .disabled(isPreviewing || isApplying || hasPendingWork)
   }
 

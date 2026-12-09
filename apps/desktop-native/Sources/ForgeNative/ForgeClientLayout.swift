@@ -10,7 +10,7 @@ extension ForgeClientDesign.Shell {
   static let composerControlInset: CGFloat = 13
   static let composerControlHeight: CGFloat = 30
 
-  /// Zen owns its contextual native toolbar; the shell only keeps the window toolbar visible.
+  /// Zen and Agent/Bot own top-bar window toolbar controls (e.g. the top-right inspector toggle).
   /// The shell must never add a second Back action to a Zen surface.
   static func shouldShowWindowToolbar(
     canNavigateBack: Bool,
@@ -19,6 +19,7 @@ extension ForgeClientDesign.Shell {
     isZenWorkbench: Bool = false
   ) -> Bool {
     isZenWorkbench
+      || isAgentPage
       || shouldShowShellBackAction(
         canNavigateBack: canNavigateBack,
         isAgentPage: isAgentPage,

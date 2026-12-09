@@ -300,7 +300,8 @@ struct ZenExecutionApprovalSheet: View {
                 ) {
                   Text(plan.title).font(ForgeClientDesign.Typography.control)
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(.switch)
+                .controlSize(.small)
                 .disabled(budgetRefreshOnly)
                 .accessibilityIdentifier("zen.execution.checkpoint.\(plan.recordId)")
               }
@@ -367,10 +368,13 @@ struct ZenExecutionApprovalSheet: View {
       .frame(maxHeight: 465)
       Toggle("我已核对执行目标、验收标准、计划、预算和工作区范围", isOn: $acknowledged)
         .font(ForgeClientDesign.Typography.control)
+        .toggleStyle(.switch)
+        .controlSize(.small)
 
       HStack {
         Spacer()
         Button("取消") { dismiss() }
+          .buttonStyle(.forgeSecondary)
           .keyboardShortcut(.cancelAction)
         Button(actionTitle) { approve() }
           .buttonStyle(.forgePrimary)

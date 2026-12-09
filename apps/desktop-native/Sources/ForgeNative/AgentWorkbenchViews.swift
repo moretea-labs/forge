@@ -184,6 +184,7 @@ struct AgentPane: View {
     @ObservedObject var model: NativeWorkspace
     @ObservedObject private var streamState: AgentStreamState
 
+    @Environment(\.forgeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onChooseProject: () -> Void
     let onAddLocalProject: () -> Void
@@ -235,11 +236,8 @@ struct AgentPane: View {
     }
 
     var body: some View {
-        VStack(spacing:0) {
-            conversationHeader
-            GeometryReader { geometry in
-                agentContent(availableWidth:geometry.size.width)
-            }
+        GeometryReader { geometry in
+            agentContent(availableWidth:geometry.size.width)
         }
         .toolbarBackground(.hidden, for:.windowToolbar)
         .onChange(of:availableWorkSurfaces) { available in
@@ -289,58 +287,71 @@ struct AgentPane: View {
     }
 
     var inspectorHeader: some View {
-        HStack(spacing:3) {
-            ForEach(AgentWorkSurface.allCases) { surface in
-                let selected = selectedWorkSurface == surface
-                Button { openWorkSurface(surface) } label: {
-                    Text(surface.title)
-                        .font(.system(size:11,weight:selected ? .medium : .regular))
-                        .foregroundStyle(selected ? ForgePalette.ink : ForgePalette.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal,6)
-                        .frame(height:26)
-                        .contentShape(RoundedRectangle(cornerRadius:7,style:.continuous))
-                        .forgeHoverFill(cornerRadius:7)
+        VStack(spacing:0) {
+            HStack(spacing:4) {
+                ForEach(AgentWorkSurface.allCases) { surface in
+                    let selected = selectedWorkSurface == surface
+                    Button { openWorkSurface(surface) } label: {
+                        Text(surface.title)
+                            .font(.system(size:11.5,weight:selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
+                            .lineLimit(1)
+                            .padding(.horizontal,8)
+                            .frame(height:26)
+                            .background(
+                                selected ? theme.surfaces.sidebarSelection.color : .clear,
+                                in:RoundedRectangle(cornerRadius:7,style:.continuous)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .forgeHoverFill(cornerRadius:7)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!availableWorkSurfaces.contains(surface))
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                    .accessibilityIdentifier("agent.\(surface.rawValue)")
+                }
+                Spacer(minLength:2)
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration:0.18)) {
+                        workSurfaceMaximized.toggle()
+                    }
+                } label: {
+                    ForgeGlyph(workSurfaceMaximized ? .restore : .expand)
+                        .forgeChromeSurface(cornerRadius:8)
                 }
                 .buttonStyle(.plain)
-                .disabled(!availableWorkSurfaces.contains(surface))
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
-                .accessibilityIdentifier("agent.\(surface.rawValue)")
+                .help(workSurfaceMaximized ? "恢复分栏面板" : "最大化工作面板")
+                .accessibilityLabel(workSurfaceMaximized ? "恢复分栏面板" : "最大化工作面板")
+                .accessibilityIdentifier("agent.work-surface.maximize")
             }
-            Spacer(minLength:2)
-            Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration:0.18)) {
-                    workSurfaceMaximized.toggle()
-                }
-            } label: {
-                ForgeGlyph(workSurfaceMaximized ? .restore : .expand)
-                    .forgeChromeSurface(cornerRadius:8)
-            }
-            .buttonStyle(.plain)
-            .help(workSurfaceMaximized ? "恢复浮动面板" : "最大化工作面板")
-            .accessibilityLabel(workSurfaceMaximized ? "恢复浮动面板" : "最大化工作面板")
-            .accessibilityIdentifier("agent.work-surface.maximize")
-
+            .padding(.horizontal,12)
+            .frame(height:ForgeClientDesign.Shell.conversationHeaderHeight)
+            Rectangle()
+                .fill(theme.strokes.hairline.color)
+                .frame(height:0.5)
         }
-        .padding(.horizontal,10)
-        .padding(.vertical,3)
         .accessibilityElement(children:.contain)
         .accessibilityIdentifier("agent.inspector.tabs")
     }
 
     func agentContent(availableWidth:CGFloat) -> some View {
-        let splitWidth = max(0, availableWidth - 16)
         let workSurfacePresentation = AgentWorkSurfaceLayout.presentation(
             isVisible:workSurfaceVisible,
             isMaximized:workSurfaceMaximized)
+        let inspectorWidth = workSurfacePresentation == .overlay
+            ? AgentWorkSurfaceLayout.overlayWidth(availableWidth:availableWidth)
+            : 0
+        let conversationWidth = workSurfacePresentation == .overlay
+            ? max(AgentWorkSurfaceLayout.conversationMinimumWidth, availableWidth - inspectorWidth - 8)
+            : availableWidth
         let compactComposer = ForgeClientDesign.Shell.composerUsesTwoControlRows(
-            conversationWidth:splitWidth)
-        return ZStack(alignment:.trailing) {
+            conversationWidth:conversationWidth)
+        return HStack(spacing:8) {
             ZStack {
-                    // Keep the composer and transcript mounted during review.
-                    // The compact workspace header owns context and the single inspector toggle.
-                    VStack(spacing:0) {
-                        ScrollViewReader { reader in
+                // Middle content canvas card (peer-level with left sidebar and right inspector).
+                VStack(spacing:0) {
+                    conversationHeader
+                    ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:14) {
                         if model.thread?.messages.isEmpty != false {
@@ -970,17 +981,6 @@ struct AgentPane: View {
                         reader.scrollTo("pending",anchor:.bottom)
                     }
                 }
-                // Restrict the Inspector to the transcript viewport; the Composer stays visible.
-                .overlay(alignment:.trailing) {
-                    if workSurfacePresentation == .overlay {
-                        workSurfaceContent()
-                            .frame(width:AgentWorkSurfaceLayout.overlayWidth(availableWidth:splitWidth))
-                            .frame(maxHeight:.infinity)
-                            .forgeFloatingGlass(cornerRadius:18)
-                            .transition(reduceMotion ? .identity : .move(edge:.trailing).combined(with:.opacity))
-                            .zIndex(2)
-                    }
-                }
             }
             VStack(alignment:.leading,spacing:0) {
                 ZStack(alignment:.topLeading) {
@@ -1284,7 +1284,7 @@ struct AgentPane: View {
                     .forgeConversationColumn()
                     .padding(.bottom,10)
                 }
-                // Keep chat mounted and at its original width beneath the Inspector.
+                // Keep chat mounted beneath maximized replacement so scroll & composer state survive.
                 .opacity(workSurfacePresentation == .replacement ? 0 : 1)
                 .allowsHitTesting(workSurfacePresentation != .replacement)
                 .accessibilityHidden(workSurfacePresentation == .replacement)
@@ -1296,11 +1296,18 @@ struct AgentPane: View {
             }
             .frame(minWidth:AgentWorkSurfaceLayout.conversationMinimumWidth)
             .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .forgeWorkspaceCanvas(cornerRadius:theme.radii.shell)
 
+            // Peer-level right inspector card (Leafspan-style side-by-side canvas).
+            if workSurfacePresentation == .overlay {
+                workSurfaceContent()
+                    .frame(width:inspectorWidth)
+                    .frame(maxHeight:.infinity)
+                    .forgeWorkspaceCanvas(cornerRadius:theme.radii.shell)
+                    .transition(reduceMotion ? .identity : .move(edge:.trailing).combined(with:.opacity))
+            }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .padding(.horizontal,8).padding(.top,4).padding(.bottom,8)
-        .background(ForgePalette.canvas)
         .animation(reduceMotion ? nil : .easeOut(duration:0.16),
                    value:workSurfacePresentation)
         .onChange(of:workSurfacePresentation) { presentation in

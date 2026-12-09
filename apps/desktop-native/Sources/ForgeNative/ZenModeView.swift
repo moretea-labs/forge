@@ -639,6 +639,7 @@ struct ZenWorkspacePane: View {
                     Text(error).textSelection(.enabled)
                     Spacer()
                     Button("关闭") { model.error=nil }
+                        .buttonStyle(.forgeGhost)
                 }
                 .font(.system(size:11))
                 .foregroundStyle(.orange)
@@ -1140,6 +1141,7 @@ private struct ZenReviewSheet: View {
                 }
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(.forgeSecondary)
                 Button("在只读 Agent 中审查") {
                     let instruction = "请扮演\(role.rawValue)，对当前 \(record.kind == .requirement ? "Requirement" : "Plan") 做 Review。重点检查：\(role.focus)。仅返回问题、证据与建议；请核对 Agent 当前 Repo Access 权限，不要自动写入或执行。"
                     dismiss()

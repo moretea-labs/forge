@@ -173,7 +173,7 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
     XCTAssertFalse(source.contains(#".accessibilityIdentifier("agent.work-surface.close")"#))
   }
 
-  func testInspectorOverlayIsBoundToTranscriptViewportAndNeverCoversComposer() throws {
+  func testInspectorRendersAsPeerLevelSideBySideCanvasCard() throws {
     let testFile = URL(fileURLWithPath: #filePath)
     let packageRoot =
       testFile
@@ -184,21 +184,12 @@ final class AgentWorkSurfaceLayoutTests: XCTestCase {
       "Sources/ForgeNative/AgentWorkbenchViews.swift")
     let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
-    let scrollReader = try XCTUnwrap(source.range(of: "ScrollViewReader { reader in"))
-    let composer = try XCTUnwrap(
-      source.range(
-        of: "VStack(alignment:.leading,spacing:0) {",
-        range: scrollReader.upperBound..<source.endIndex
-      )
-    )
-    XCTAssertNotNil(
-      source.range(
-        of: ".overlay(alignment:.trailing) {",
-        range: scrollReader.upperBound..<composer.lowerBound
-      )
-    )
     XCTAssertFalse(
-      source[composer.upperBound...].contains("if workSurfacePresentation == .overlay"))
+      source.contains(".overlay(alignment:.trailing)"),
+      "Inspector must render as a peer-level side-by-side canvas card, not an overlay covering chat"
+    )
+    XCTAssertTrue(source.contains("return HStack(spacing:8) {"))
+    XCTAssertTrue(source.contains("// Peer-level right inspector card"))
   }
 
 }

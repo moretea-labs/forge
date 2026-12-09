@@ -29,11 +29,11 @@ enum ForgeBoardAppearance {
 
     static func marker(_ tone:ForgeBoardTone) -> Color {
         switch tone {
-        case .todo: return Color(red:0.59,green:0.57,blue:0.65)
-        case .progress: return Color(red:0.17,green:0.47,blue:0.88)
-        case .blocked: return Color(red:0.85,green:0.25,blue:0.27)
-        case .done: return Color(red:0.39,green:0.50,blue:0.39)
-        case .neutral: return .secondary
+        case .todo: return ForgePalette.secondary
+        case .progress: return ForgePalette.accent
+        case .blocked: return ForgePalette.failed
+        case .done: return ForgePalette.delivered
+        case .neutral: return ForgePalette.secondary.opacity(0.72)
         }
     }
 

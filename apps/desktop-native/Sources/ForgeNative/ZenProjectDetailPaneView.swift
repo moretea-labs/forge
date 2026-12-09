@@ -66,7 +66,10 @@ struct ZenProjectDirectorySheet: View {
                     projectDirectory
                         .frame(width:min(400,max(340,geometry.size.width * 0.34)))
                         .frame(maxHeight:.infinity)
-                        .background(.regularMaterial)
+                        .background(ForgePalette.softFill)
+                        .overlay(alignment:.trailing) {
+                            Rectangle().fill(ForgePalette.hairline).frame(width:0.75)
+                        }
                         .accessibilityIdentifier("zen.projects.navigator")
                     projectDetailOrEmpty(showsBackButton:false)
                         .frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -188,6 +191,7 @@ struct ZenProjectDirectorySheet: View {
                         .font(ForgeClientDesign.Typography.sectionTitle)
                     ForgeClientFormField(label: "项目名称") {
                         TextField("项目名称",text:$draftName)
+                            .forgeInputSurface(cornerRadius:8)
                             .accessibilityLabel("项目名称")
                             .accessibilityIdentifier("zen.projects.name")
                             .onSubmit { save() }
@@ -239,6 +243,7 @@ struct ZenProjectDirectorySheet: View {
                             editingProjectId = nil
                             newProjectRepositoryId = nil
                         }
+                        .buttonStyle(.forgeSecondary)
                         Button(saving ? "保存中…" : "保存") { save() }
                             .buttonStyle(.forgePrimary)
                             .disabled(saving || draftName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
@@ -689,6 +694,7 @@ struct ZenProjectDetailPane: View {
                         if loadingMore { ProgressView("正在读取更多任务…").controlSize(.small) }
                         if detail.hasMore {
                             Button("加载更多任务") { Task { await load(reset:false) } }
+                                .buttonStyle(.forgeSecondary)
                                 .disabled(loading || loadingMore)
                                 .accessibilityIdentifier("zen.projects.detail.load-more")
                         }
@@ -725,7 +731,9 @@ struct ZenProjectDetailPane: View {
                 }
             } else if let error {
                 Text(error).font(.system(size:11)).foregroundStyle(.orange).textSelection(.enabled)
-                Button("重试") { Task { await load(reset:true) } }.disabled(loading)
+                Button("重试") { Task { await load(reset:true) } }
+                    .buttonStyle(.forgeSecondary)
+                    .disabled(loading)
             }
         }
         .padding(22)

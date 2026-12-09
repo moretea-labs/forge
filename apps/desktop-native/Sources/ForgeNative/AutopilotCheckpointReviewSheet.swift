@@ -98,9 +98,13 @@ struct AutopilotCheckpointReviewSheet: View {
             }
             Toggle("我已核对此 Plan 的实际结果与证据，同意恢复原运行",isOn:$acknowledged)
                 .font(ForgeClientDesign.Typography.control)
+                .toggleStyle(.switch)
+                .controlSize(.small)
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.disabled(submitting)
+                Button("取消") { dismiss() }
+                    .buttonStyle(.forgeSecondary)
+                    .disabled(submitting)
                 Button(submitting ? "确认中…" : "确认验收并继续") { confirm() }
                     .buttonStyle(.forgePrimary)
                     .disabled(!current || !acknowledged || submitting || outcomeUnknown

@@ -133,16 +133,20 @@ struct ZenProposalReviewSheet: View {
                     Button(saving ? "核对中…" : "刷新并核对") {
                         Task { await reconcilePendingCreation() }
                     }
+                    .buttonStyle(.forgeSecondary)
                     .disabled(saving || !contextIsCurrent)
                     .accessibilityIdentifier("zen.proposal.readback.refresh")
                 }
             }
             Toggle("已核对提案内容、目标项目和影响范围，同意写入 Forge",isOn:$acknowledged)
                 .font(.system(size:11))
+                .toggleStyle(.switch)
+                .controlSize(.small)
                 .disabled(pendingCreationReadback != nil || saving)
             HStack {
                 Spacer()
                 Button("放弃") { dismiss() }
+                    .buttonStyle(.forgeSecondary)
                 Button(saving ? "应用中…" : "批准并应用") {
                     Task { await applyProposal() }
                 }

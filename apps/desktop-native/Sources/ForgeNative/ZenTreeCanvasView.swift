@@ -275,7 +275,8 @@ struct ZenTreeCanvas: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal,7).padding(.vertical,5)
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:10))
+                .background(ForgePalette.raisedSurface,in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                .overlay(RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(ForgePalette.hairline,lineWidth:0.75))
                 .padding(15)
             }
         }

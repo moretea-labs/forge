@@ -435,7 +435,8 @@ struct RecordsPane: View {
             }
         }
         .padding(3)
-        .background(.thinMaterial,in:RoundedRectangle(cornerRadius:9,style:.continuous))
+        .background(ForgePalette.raisedSurface,in:RoundedRectangle(cornerRadius:9,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:9,style:.continuous).strokeBorder(ForgePalette.hairline,lineWidth:0.75))
     }
 
     func planningNodeRole(_ item:ForgeRecord) -> String {
@@ -769,7 +770,9 @@ struct RecordsPane: View {
                 Text("只创建需求和计划，不会开始执行。")
                     .font(.system(size:10.5)).foregroundStyle(ForgePalette.secondary)
                 Spacer()
-                Button("取消") { authoring = nil }.disabled(saving)
+                Button("取消") { authoring = nil }
+                    .buttonStyle(.forgeSecondary)
+                    .disabled(saving)
                 Button(saving ? "创建中…" : "创建") { submitAuthoring(context) }
                     .buttonStyle(.forgePrimary)
                     .disabled(saving || draftOutcome.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||

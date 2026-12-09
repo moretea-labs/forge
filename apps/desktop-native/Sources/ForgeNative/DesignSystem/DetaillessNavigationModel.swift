@@ -123,3 +123,7 @@ struct DetaillessSidebarRow: View {
     .accessibilityIdentifier(destination.accessibilityIdentifier)
   }
 }
+
+extension Notification.Name {
+  static let forgeNavigateDestination = Notification.Name("forge.navigate.destination")
+}

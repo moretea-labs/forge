@@ -24,7 +24,7 @@ var planningCanvas: some View {
                         ForEach(0...maxDepth,id:\.self) { depth in
                             let x=CGFloat(depth) * columnStep
                             RoundedRectangle(cornerRadius:12,style:.continuous)
-                                .fill(depth.isMultiple(of:2) ? Color.black.opacity(0.018) : Color.black.opacity(0.010))
+                                .fill(depth.isMultiple(of:2) ? ForgePalette.softFill.opacity(0.75) : ForgePalette.softFill.opacity(0.42))
                                 .frame(width:planningNodeWidth,height:size.height)
                                 .offset(x:x,y:0)
 
@@ -165,7 +165,8 @@ var planningCanvas: some View {
                     .font(.system(size:9,design:.monospaced))
                     .foregroundStyle(ForgePalette.secondary.opacity(0.86))
                     .padding(.horizontal,10).padding(.vertical,6)
-                    .background(.thinMaterial,in:Capsule())
+                    .background(ForgePalette.raisedSurface,in:Capsule())
+                    .overlay(Capsule().strokeBorder(ForgePalette.hairline,lineWidth:0.75))
                     .padding(10)
                 }
             }
@@ -477,7 +478,8 @@ func planningCanvasNode(_ item:ForgeRecord,focused:Bool) -> some View {
                             .font(.system(size:9,weight:.bold))
                             .padding(.horizontal,6)
                             .frame(height:22)
-                            .background(.thinMaterial,in:RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .background(ForgePalette.raisedSurface,in:RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .overlay(RoundedRectangle(cornerRadius:7,style:.continuous).strokeBorder(ForgePalette.hairline,lineWidth:0.75))
                         }
                         .buttonStyle(.plain)
                         .help(collapsed ? "展开 \(children.count) 个直接子节点" : "折叠 \(children.count) 个直接子节点")
@@ -497,7 +499,8 @@ func planningCanvasNode(_ item:ForgeRecord,focused:Bool) -> some View {
                         Image(systemName:"plus")
                             .font(.system(size:9.5,weight:.bold))
                             .frame(width:24,height:22)
-                            .background(.thinMaterial,in:RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .background(ForgePalette.raisedSurface,in:RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .overlay(RoundedRectangle(cornerRadius:7,style:.continuous).strokeBorder(ForgePalette.hairline,lineWidth:0.75))
                     }
                     .buttonStyle(.plain)
                     .help(item.kind == .requirement ? "添加根 Plan" : "细化子 Plan")
@@ -512,7 +515,8 @@ func planningCanvasNode(_ item:ForgeRecord,focused:Bool) -> some View {
                         Image(systemName:"bubble.left")
                             .font(.system(size:9.5,weight:.semibold))
                             .frame(width:24,height:22)
-                            .background(.thinMaterial,in:RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .background(ForgePalette.raisedSurface,in:RoundedRectangle(cornerRadius:7,style:.continuous))
+                            .overlay(RoundedRectangle(cornerRadius:7,style:.continuous).strokeBorder(ForgePalette.hairline,lineWidth:0.75))
                     }
                         .buttonStyle(.plain)
                         .help(model.zenRefinementActive ? "自动精化进行中，请先按 Esc 停止" : "以此节点新建会话")

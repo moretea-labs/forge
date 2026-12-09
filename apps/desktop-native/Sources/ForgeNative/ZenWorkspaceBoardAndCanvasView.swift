@@ -283,7 +283,7 @@ extension ZenWorkspacePane {
                             requirementQuery=""
                             searchFocused=true
                         }
-                        .buttonStyle(.link)
+                        .buttonStyle(.forgeText)
                     }
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
                 }

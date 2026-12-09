@@ -257,12 +257,12 @@ final class ForgeClientLayoutTests: XCTestCase {
     XCTAssertTrue(
       ForgeClientDesign.Shell.shouldShowWindowToolbar(
         canNavigateBack: true, isAgentPage: false, inspectorVisible: false))
-    XCTAssertFalse(
+    XCTAssertTrue(
       ForgeClientDesign.Shell.shouldShowWindowToolbar(
         canNavigateBack: true, isAgentPage: true, inspectorVisible: true))
     XCTAssertTrue(
       ForgeClientDesign.Shell.shouldShowWindowToolbar(
-        canNavigateBack: true, isAgentPage: true, inspectorVisible: false))
+        canNavigateBack: false, isAgentPage: true, inspectorVisible: false))
   }
 
 }

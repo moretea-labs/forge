@@ -273,7 +273,8 @@ extension RecordsPane {
                                 )) {
                                     Text(plan.title).font(.system(size:11)).lineLimit(1)
                                 }
-                                .toggleStyle(.checkbox)
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
                                 .disabled(budgetRenewal)
                             }
                         }
@@ -285,7 +286,9 @@ extension RecordsPane {
                 Text("仅允许修改当前工作区；不会自动推送、发布或部署。")
                     .font(.system(size:10)).foregroundStyle(ForgePalette.secondary)
                 Spacer()
-                Button("取消") { autopilotApproval=nil }.disabled(autopilotSaving)
+                Button("取消") { autopilotApproval=nil }
+                    .buttonStyle(.forgeSecondary)
+                    .disabled(autopilotSaving)
                 Button(autopilotSaving ? "处理中…" : (budgetRenewal ? "续期预算" : "批准")) {
                     submitAutopilotApproval(context)
                 }

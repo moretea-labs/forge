@@ -67,6 +67,7 @@ struct KnowledgePane: View {
                     } label: {
                         Label("新增记忆", systemImage: "plus")
                     }
+                    .buttonStyle(.forgeSecondary)
                     .disabled(model.repoId == nil || model.checkoutId == nil)
                     .accessibilityIdentifier("knowledge.add")
                 }
@@ -440,6 +441,7 @@ struct KnowledgeAuthoringSheet: View {
                 Text("主题标记")
                     .font(.subheadline.weight(.medium))
                 TextField("例如 engineering.root-cause", text: $concept)
+                    .forgeInputSurface(cornerRadius: 8)
                     .accessibilityIdentifier("knowledge.add.concept")
                 Text("使用小写英文、数字、点或连字符。")
                     .font(.caption)
@@ -474,6 +476,7 @@ struct KnowledgeAuthoringSheet: View {
                     dismiss()
                     if failure != nil { onSaved() }
                 }
+                .buttonStyle(.forgeSecondary)
                 .keyboardShortcut(.cancelAction)
                 .disabled(saving)
                 Button {
@@ -482,6 +485,7 @@ struct KnowledgeAuthoringSheet: View {
                     if saving { ProgressView().controlSize(.small) }
                     else { Text("保存") }
                 }
+                .buttonStyle(.forgePrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!valid || saving || failure != nil)
                 .accessibilityIdentifier("knowledge.add.save")

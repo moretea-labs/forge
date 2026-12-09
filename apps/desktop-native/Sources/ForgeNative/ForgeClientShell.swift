@@ -41,18 +41,27 @@ struct ForgeWorkspaceView: View {
     @SceneStorage("forge.shell.v5.rail") private var primaryRailRaw = "agent"
     @State private var detaillessSurfaceOverride: DetaillessDestination? = nil
 
+    private var isBotAgentSurface: Bool {
+        detaillessSurfaceOverride == nil && !model.zenMode && model.page == .agent
+    }
+
     var body: some View {
         GeometryReader { geometry in
-        HStack(spacing:6) {
+        HStack(spacing:8) {
             unifiedSidebar
                 .frame(width:ForgeClientDesign.Shell.sidebarWidth(
                     windowWidth:geometry.size.width,
                     showsListColumn:activeSidebarDestination.showsListColumn
                 ))
-                .padding(.leading,6)
-                .padding(.bottom,6)
+                .padding(.leading,8)
+                .padding(.bottom,8)
                 .background(Color.clear)
 
+            if isBotAgentSurface {
+                main
+                    .padding(.trailing,10)
+                    .padding(.bottom,8)
+            } else {
             Group {
             if detaillessSurfaceOverride == .activity {
                 DetaillessActivityView(
@@ -195,9 +204,10 @@ struct ForgeWorkspaceView: View {
                 main
             }
             }
-            .padding(.trailing,6)
-            .padding(.bottom,6)
             .forgeWorkspaceCanvas(cornerRadius:theme.radii.shell)
+            .padding(.trailing,10)
+            .padding(.bottom,8)
+            }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         }
@@ -214,6 +224,40 @@ struct ForgeWorkspaceView: View {
                     .help("返回 \(model.navigationBackLabel ?? "上一页")")
                     .accessibilityLabel("返回上一页")
                     .accessibilityIdentifier("forge.toolbar.back")
+                }
+            }
+            if isBotAgentSurface {
+                ToolbarItemGroup(placement:.primaryAction) {
+                    ForgeAgentWorkspaceStatusChip(model: model)
+                    Button {
+                        if workSurfaceVisible {
+                            workSurfaceVisible = false
+                            workSurfaceMaximized = false
+                        } else {
+                            let available = AgentWorkSurface.availableTabs(
+                                hasCheckout: model.checkoutId != nil,
+                                hasProject: model.thread?.projectId != nil,
+                                hasRepository: model.repoId != nil
+                            )
+                            let selected = AgentWorkSurface(rawValue: selectedWorkSurfaceRaw) ?? .changes
+                            let target = AgentWorkSurface.preferredTab(selected: selected, available: available)
+                            selectedWorkSurfaceRaw = target.rawValue
+                            workSurfaceVisible = true
+                            if target == .changes {
+                                Task { await model.refreshAgentChanges() }
+                            } else if target == .capabilities {
+                                Task { await model.loadAgentCapabilities() }
+                            }
+                        }
+                    } label: {
+                        ForgeGlyph(.inspector, active: workSurfaceVisible)
+                            .forgeChromeSurface(selected: workSurfaceVisible, cornerRadius: 8)
+                    }
+                    .buttonStyle(.plain)
+                    .help(workSurfaceVisible ? "关闭侧栏" : "打开侧栏")
+                    .accessibilityLabel(workSurfaceVisible ? "关闭 Inspector" : "打开 Inspector")
+                    .accessibilityValue(workSurfaceVisible ? (AgentWorkSurface(rawValue: selectedWorkSurfaceRaw)?.title ?? "改动") : "已关闭")
+                    .accessibilityIdentifier(AgentConversationHeaderContract.inspectorIdentifier)
                 }
             }
         }
@@ -240,6 +284,10 @@ struct ForgeWorkspaceView: View {
         .onChange(of:model.page) { page in
             guard primaryRailRaw != ForgeSidebarDestination.projects.rawValue else { return }
             primaryRailRaw = ForgeSidebarDestination.resolve(zenMode:model.zenMode,page:page).rawValue
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .forgeNavigateDestination)) { note in
+            guard let destination = note.object as? DetaillessDestination else { return }
+            openDetaillessDestination(destination)
         }
     }
 
@@ -329,93 +377,6 @@ struct ForgeWorkspaceView: View {
         }
     }
 
-    private func sidebarDestinationButton(_ destination:ForgeSidebarDestination) -> some View {
-        let selected = activeSidebarDestination == destination
-        return Button {
-            openSidebarDestination(destination)
-        } label: {
-            ForgeGlyph(destination.glyph,role:.rail,active:selected)
-                .forgeChromeSurface(selected:selected,cornerRadius:8)
-                .frame(width:ForgeClientDesign.Shell.iconRailWidth,
-                       height:ForgeClientDesign.Shell.destinationRowHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(destination.title)
-        .accessibilityLabel(destination.title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityIdentifier(destination.accessibilityIdentifier)
-    }
-
-    private func utilitySidebarButton(_ title:String,icon:String,page:NativePage) -> some View {
-        let selected = model.page == page
-        return Button { model.show(page) } label: {
-            HStack(spacing:10) {
-                Image(systemName:icon).frame(width:18)
-                Text(title)
-                Spacer(minLength:0)
-            }
-            .font(.system(size:11.5,weight:selected ? .semibold : .regular))
-            .foregroundStyle(selected ? ForgePalette.ink : ForgePalette.secondary)
-            .padding(.horizontal,11)
-            .frame(height:32)
-            .contentShape(RoundedRectangle(cornerRadius:8,style:.continuous))
-            .forgeChromeSurface(selected:selected,cornerRadius:8)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("forge.sidebar.\(page.rawValue)")
-    }
-
-    private var contextualSidebar: some View {
-        VStack(alignment:.leading,spacing:5) {
-            if activeSidebarDestination == .resources {
-                utilitySidebarButton("文件与图片",icon:"photo.on.rectangle",page:.assets)
-                utilitySidebarButton("记忆",icon:"books.vertical",page:.knowledge)
-            } else if activeSidebarDestination == .settings {
-                Text("设置").font(.system(size:11,weight:.semibold))
-                    .foregroundStyle(ForgePalette.secondary)
-                    .padding(.leading,11).padding(.top,10).padding(.bottom,2)
-                utilitySidebarButton("模型与运行时",icon:"cpu",page:.settings)
-                utilitySidebarButton("项目插件",icon:"puzzlepiece",page:.plugins)
-            }
-        }
-        .padding(.horizontal,10)
-        .padding(.bottom,4)
-    }
-
-    private var settingsRailButton: some View {
-        sidebarDestinationButton(.settings)
-            .overlay(alignment:.bottomTrailing) {
-                if model.error != nil {
-                    Button {
-                        clientNoticePresented.toggle()
-                    } label: {
-                        Text("!")
-                            .font(.system(size:8,weight:.bold))
-                            .foregroundStyle(Color.orange)
-                            .frame(width:13,height:13)
-                            .background(ForgePalette.canvas,in:Circle())
-                            .overlay {
-                                Circle().strokeBorder(ForgePalette.floatingStroke,lineWidth:0.6)
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x:-4,y:-4)
-                    .help("查看客户端提醒")
-                    .accessibilityLabel("查看客户端提醒")
-                    .accessibilityHint("打开提醒详情")
-                    .accessibilityValue(model.error ?? "")
-                    .accessibilityIdentifier("forge.settings.notice")
-                    .popover(isPresented:$clientNoticePresented,arrowEdge:.trailing) {
-                        clientNoticePopover
-                    }
-                }
-            }
-            .onChange(of:model.error) { error in
-                if error == nil { clientNoticePresented = false }
-            }
-    }
-
     private var clientNoticePopover: some View {
         VStack(alignment:.leading,spacing:9) {
             HStack(spacing:6) {
@@ -458,78 +419,6 @@ struct ForgeWorkspaceView: View {
         }
         .padding(12)
         .frame(width:280,alignment:.leading)
-    }
-
-    private var iconRail: some View {
-        VStack(spacing:3) {
-            ForEach(ForgeSidebarDestination.primaryRail, id: \.self) { destination in
-                sidebarDestinationButton(destination)
-            }
-            Color.clear.frame(height:4)
-            ForEach(ForgeSidebarDestination.toolRail, id: \.self) { destination in
-                sidebarDestinationButton(destination)
-            }
-            Spacer(minLength:0)
-            settingsRailButton
-        }
-        .padding(.top,4)
-        .padding(.bottom,8)
-        .frame(width:ForgeClientDesign.Shell.iconRailWidth)
-        .frame(maxHeight:.infinity)
-        .background(ForgePalette.railTint)
-        .accessibilityElement(children:.contain)
-        .accessibilityIdentifier("forge.navigation.rail")
-    }
-
-    private var listColumn: some View {
-        VStack(alignment:.leading,spacing:0) {
-            projectSwitcher
-                .padding(.horizontal,10)
-                .frame(height:ForgeClientDesign.Shell.workspaceHeaderHeight)
-
-
-
-            // Keep contextual panes mounted across destination changes so
-            // conversation search, thread scroll, and Zen state survive.
-            ZStack(alignment:.topLeading) {
-                projectsListColumn
-                    .opacity(activeSidebarDestination == .projects ? 1 : 0)
-                    .allowsHitTesting(activeSidebarDestination == .projects)
-                    .accessibilityHidden(activeSidebarDestination != .projects)
-
-                ZenSidebar(model:model,screen:$model.zenScreen,
-                           focusedRequirementId:$model.zenFocusedRequirementId,
-                           decisionCount:model.relevantUserRequests.count,
-                           onInbox:{
-                    inboxShown = true
-                    Task { await model.loadUserRequests() }
-                })
-                .opacity(activeSidebarDestination == .workbench ? 1 : 0)
-                .allowsHitTesting(activeSidebarDestination == .workbench)
-                .accessibilityHidden(activeSidebarDestination != .workbench)
-                .popover(isPresented:$inboxShown,arrowEdge:.trailing) {
-                    inboxPanel
-                }
-
-                VStack(alignment:.leading,spacing:0) {
-                    // Utility destinations show their own section nav, not the
-                    // conversation list (which belongs to 会话 only).
-                    if activeSidebarDestination == .agent {
-                        sidebar
-                    } else if activeSidebarDestination != .projects
-                                && activeSidebarDestination != .workbench {
-                        contextualSidebar
-                        Spacer(minLength:0)
-                    }
-                }
-                .opacity(activeSidebarDestination == .projects || activeSidebarDestination == .workbench ? 0 : 1)
-                .allowsHitTesting(!(activeSidebarDestination == .projects || activeSidebarDestination == .workbench))
-                .accessibilityHidden(activeSidebarDestination == .projects || activeSidebarDestination == .workbench)
-            }
-            .frame(maxWidth:.infinity,maxHeight:.infinity)
-        }
-        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .background(ForgePalette.listTint)
     }
 
     private var unifiedSidebar: some View {
@@ -782,7 +671,7 @@ struct ForgeWorkspaceView: View {
                                  ?? "\(min(visibleCount,99))+")
                                 .font(.system(size:8,weight:.semibold))
                                 .padding(.horizontal,3).frame(minWidth:13,minHeight:13)
-                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                                .background(Capsule().fill(theme.surfaces.controlHover.color))
                                 .foregroundStyle(ForgePalette.ink.opacity(0.88))
                                 .offset(x:2,y:0)
                         }
@@ -1333,11 +1222,13 @@ struct ForgeWorkspaceView: View {
             HStack(spacing:8) {
                 Spacer()
                 Button("取消") { renameThreadId = nil }
+                    .buttonStyle(.forgeSecondary)
                     .keyboardShortcut(.cancelAction)
                 Button("保存") {
                     model.renameThread(thread.id,to:renameThreadTitle)
                     renameThreadId = nil
                 }
+                .buttonStyle(.forgePrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(renameThreadTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }
@@ -1365,11 +1256,13 @@ struct ForgeWorkspaceView: View {
             HStack(spacing:8) {
                 Spacer()
                 Button("取消") { deleteThreadId = nil }
+                    .buttonStyle(.forgeSecondary)
                     .keyboardShortcut(.cancelAction)
                 Button("删除",role:.destructive) {
                     model.deleteThread(thread.id)
                     deleteThreadId = nil
                 }
+                .buttonStyle(.forgeDestructive)
                 .disabled(model.isZenRefinementThread(thread.id)
                     || (model.zenRefinementActive && model.selectedThreadId == thread.id))
                 .help(model.isZenRefinementThread(thread.id)
