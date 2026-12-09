@@ -1042,6 +1042,10 @@
       "module": "release",
       "resource": "temp-isolated"
     },
+    "tests/runtime/pks-adapter-744.test.ts": {
+      "module": "plugins",
+      "resource": "pure"
+    },
     "tests/runtime/platform-service-manager.test.ts": {
       "module": "process-runtime",
       "resource": "pure"
