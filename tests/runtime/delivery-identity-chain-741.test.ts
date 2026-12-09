@@ -2,6 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { MultiRepositoryMcpToolContext } from '../../adapters/mcp/multi-repository';
+import { projectSemanticsCapabilityExecutionSchema } from '../../adapters/mcp/runtime-gateway/project-capability';
+import {
+  callRhProjectProjectOperation,
+  isRhProjectProjectOperation,
+} from '../../adapters/mcp/runtime-gateway/rh-project-project-operations';
+import { RH_PROJECT_OPERATIONS } from '../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import {
   deriveDeliveryIdentityChain,
   summarizeDeliveryIdentityChain,
@@ -393,6 +400,87 @@ describe('Delivery Identity Chain (#741)', () => {
       expect(verified.provenance.install).toBe('execution_job:job_install_250');
       expect(verified.provenance.running).toBe('execution_job:job_launch_250');
       expect(verified.provenance.acceptance).toBe('issue_acceptance');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('exposes read-only delivery_identity_status on controller.project_semantics with schema and provenance', () => {
+    expect((RH_PROJECT_OPERATIONS as readonly string[]).includes('delivery_identity_status')).toBe(true);
+    expect(isRhProjectProjectOperation('delivery_identity_status')).toBe(true);
+
+    const schema = projectSemanticsCapabilityExecutionSchema() as {
+      actions: Record<string, { readOnly: boolean; risk: string }>;
+      argumentsSchema: { properties: Record<string, unknown> };
+    };
+    expect(schema.actions.delivery_identity_status).toEqual({
+      readOnly: true,
+      risk: 'readonly',
+    });
+    expect(schema.argumentsSchema.properties.target_app).toBeDefined();
+    expect(schema.argumentsSchema.properties.delivery_platform).toBeDefined();
+    expect(schema.argumentsSchema.properties.expected_bundle_id).toBeDefined();
+    expect(schema.argumentsSchema.properties.expected_device_id).toBeDefined();
+    expect(schema.argumentsSchema.properties.artifact_app_path).toBeDefined();
+
+    const root = mkdtempSync(join(tmpdir(), 'forge-delivery-op-'));
+    try {
+      const controllerHome = join(root, 'controller-home');
+      const appPath = join(root, 'Avela.app');
+      mkdirSync(join(appPath, 'Contents'), { recursive: true });
+      writeFileSync(
+        join(appPath, 'Contents', 'Info.plist'),
+        [
+          '<plist version="1.0"><dict>',
+          '  <key>CFBundleIdentifier</key><string>com.moretea.avela</string>',
+          '  <key>CFBundleShortVersionString</key><string>1.0.6</string>',
+          '  <key>CFBundleVersion</key><string>106</string>',
+          '</dict></plist>',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const ctx = { controllerHome } as unknown as MultiRepositoryMcpToolContext;
+
+      const invalidPlatform = callRhProjectProjectOperation(ctx, undefined, 'delivery_identity_status', {
+        target_app: 'Avela',
+        delivery_platform: 'android',
+        expected_bundle_id: 'com.moretea.avela',
+        expected_device_id: 'mac-local-1',
+      });
+      expect(invalidPlatform?.isError).toBe(true);
+
+      const res = callRhProjectProjectOperation(ctx, undefined, 'delivery_identity_status', {
+        target_app: 'Avela',
+        delivery_platform: 'macos',
+        expected_bundle_id: 'com.moretea.avela',
+        expected_device_id: 'mac-local-1',
+        artifact_app_path: appPath,
+        issue_number: 741,
+        accepted_by_user: false,
+      });
+      expect(res).toBeDefined();
+      expect(res?.isError).toBeFalsy();
+      const payload = res?.structuredContent as {
+        data: {
+          authority: string;
+          readOnly: boolean;
+          inspectedExecutionJobs: number;
+          chain: { status: string; isLatestCompleteCode: boolean; links: { artifact: { observability: string } } };
+          view: { status: string; summary: string };
+          provenance: { source: string; artifact: string; install: string; acceptance: string };
+        };
+      };
+      expect(payload.data.authority).toBe('delivery_identity_chain');
+      expect(payload.data.readOnly).toBe(true);
+      expect(payload.data.inspectedExecutionJobs).toBe(0);
+      expect(payload.data.chain.status).toBe('not_built');
+      expect(payload.data.chain.isLatestCompleteCode).toBe(false);
+      expect(payload.data.chain.links.artifact.observability).toBe('observed');
+      expect(payload.data.provenance.source).toBe('unknown');
+      expect(payload.data.provenance.artifact).toContain('app_bundle_plist:');
+      expect(payload.data.provenance.install).toBe('unknown');
+      expect(payload.data.provenance.acceptance).toBe('issue_acceptance');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

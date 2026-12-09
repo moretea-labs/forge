@@ -51,6 +51,14 @@ import {
   type ProjectBroadcastSeverity,
   type ProjectBroadcastType,
 } from '../../../src/runtime/control-plane/project-broadcast';
+import { listExecutionJobs } from '../../../src/runtime/execution/jobs/store';
+import type {
+  AcceptanceObservation,
+  DeliveryPlatform,
+  SourceIdentityObservation,
+} from '../../../src/runtime/release/delivery-identity-chain';
+import { deriveDeliveryIdentityChainFromAuthorities } from '../../../src/runtime/release/delivery-identity-receipts';
+import { cachedGitIdentity } from '../../../src/runtime/repositories/inspector';
 import { result } from './result-adapter';
 
 const RH_PROJECT_PROJECT_OPERATIONS = new Set([
@@ -64,6 +72,7 @@ const RH_PROJECT_PROJECT_OPERATIONS = new Set([
   'project_broadcast_query',
   'project_broadcast_consume',
   'project_broadcast_supersede',
+  'delivery_identity_status',
 ]);
 
 type ProjectRecord = ReturnType<typeof listProjectIdentities>[number];
@@ -283,6 +292,94 @@ export function callRhProjectProjectOperation(
   if (!isRhProjectProjectOperation(operation)) return undefined;
 
   try {
+    if (operation === 'delivery_identity_status') {
+      const targetApp = text(args.target_app) ?? repository?.displayName;
+      if (!targetApp) return blocked('DELIVERY_TARGET_APP_REQUIRED.');
+      const rawPlatform = text(args.delivery_platform);
+      if (rawPlatform !== 'macos' && rawPlatform !== 'ios') {
+        return blocked('DELIVERY_PLATFORM_INVALID.', { deliveryPlatform: rawPlatform });
+      }
+      const platform: DeliveryPlatform = rawPlatform;
+      const expectedBundleId = text(args.expected_bundle_id);
+      if (!expectedBundleId) return blocked('DELIVERY_BUNDLE_ID_REQUIRED.');
+      const expectedDeviceId = text(args.expected_device_id);
+      if (!expectedDeviceId) return blocked('DELIVERY_DEVICE_ID_REQUIRED.');
+      const artifactAppPath = text(args.artifact_app_path);
+      const limit = Math.max(1, Math.min(Math.trunc(typeof args.limit === 'number' ? args.limit : 40), 100));
+
+      let source: SourceIdentityObservation | 'unknown' = 'unknown';
+      if (repository) {
+        const git = cachedGitIdentity(repository.canonicalRoot);
+        if (git.head) {
+          source = {
+            repoId: repository.repoId,
+            checkoutId: repository.activeCheckoutId,
+            commitSha: git.head,
+            ...(git.branch ? { branch: git.branch } : {}),
+            dirty: git.dirty,
+            ...(git.workingTreeFingerprint ? { workingTreeDigest: git.workingTreeFingerprint } : {}),
+          };
+        }
+      }
+
+      const executionJobs = repository
+        ? listExecutionJobs(ctx.controllerHome, repository.repoId, limit).map((job) => ({
+            id: job.jobId,
+            status: job.status,
+            createdAt: job.createdAt,
+            ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
+            payload: job.payload as unknown as Record<string, unknown>,
+            ...(job.result ? { result: job.result } : {}),
+          }))
+        : [];
+
+      const issueNumber =
+        typeof args.issue_number === 'number' && Number.isInteger(args.issue_number) && args.issue_number > 0
+          ? args.issue_number
+          : undefined;
+      const acceptedVersion = text(args.accepted_version);
+      const acceptedBuildNumber = text(args.accepted_build_number);
+      const hasAcceptanceInput =
+        typeof args.accepted_by_user === 'boolean' ||
+        issueNumber !== undefined ||
+        acceptedVersion !== undefined ||
+        acceptedBuildNumber !== undefined;
+      const acceptance: AcceptanceObservation | 'unknown' = hasAcceptanceInput
+        ? {
+            acceptedByUser: args.accepted_by_user === true,
+            ...(issueNumber !== undefined ? { issueNumber } : {}),
+            ...(acceptedVersion ? { acceptedVersion } : {}),
+            ...(acceptedBuildNumber ? { acceptedBuildNumber } : {}),
+          }
+        : 'unknown';
+
+      const derived = deriveDeliveryIdentityChainFromAuthorities({
+        targetApp,
+        platform,
+        expectedBundleId,
+        expectedDeviceId,
+        source,
+        executionJobs,
+        ...(artifactAppPath ? { artifactAppPath } : {}),
+        acceptance,
+      });
+
+      return result(
+        buildFacadeResult({
+          summary: derived.view.summary,
+          data: {
+            authority: 'delivery_identity_chain',
+            readOnly: true,
+            ...(repository ? { repoId: repository.repoId, checkoutId: repository.activeCheckoutId } : {}),
+            inspectedExecutionJobs: executionJobs.length,
+            chain: derived.chain,
+            view: derived.view,
+            provenance: derived.provenance,
+          },
+        }) as unknown as Record<string, unknown>,
+      );
+    }
+
     if (operation === 'project_list') {
       const limit = Math.max(1, Math.min(Math.trunc(typeof args.limit === 'number' ? args.limit : 50), 100));
       const offset = Math.max(

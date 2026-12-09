@@ -19,6 +19,7 @@ export const RH_PROJECT_OPERATIONS = [
   'project_broadcast_query',
   'project_broadcast_consume',
   'project_broadcast_supersede',
+  'delivery_identity_status',
   'requirement_create',
   'requirement_list',
   'requirement_manifest',

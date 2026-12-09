@@ -448,7 +448,8 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       },
       broadcast_key: {
         type: 'string',
-        description: 'Storage key of a Project Broadcast record for project_broadcast_consume or project_broadcast_supersede.',
+        description:
+          'Storage key of a Project Broadcast record for project_broadcast_consume or project_broadcast_supersede.',
       },
       broadcast_id: {
         type: 'string',
@@ -462,7 +463,8 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       epistemic_kind: {
         type: 'string',
         enum: ['fact', 'recommendation', 'user_authorized_decision'],
-        description: 'Distinguishes facts, recommendations, and user-authorized decisions; broadcasts never grant execution permission.',
+        description:
+          'Distinguishes facts, recommendations, and user-authorized decisions; broadcasts never grant execution permission.',
       },
       severity: {
         type: 'string',
@@ -523,6 +525,41 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       note: {
         type: 'string',
         description: 'Optional consumption note for project_broadcast_consume.',
+      },
+      target_app: {
+        type: 'string',
+        description:
+          'Target application display name for delivery_identity_status (defaults to repository displayName).',
+      },
+      delivery_platform: {
+        type: 'string',
+        enum: ['macos', 'ios'],
+        description: 'Target delivery platform (macos or ios) for delivery_identity_status.',
+      },
+      expected_bundle_id: {
+        type: 'string',
+        description: 'Expected macOS/iOS CFBundleIdentifier for delivery_identity_status.',
+      },
+      expected_device_id: {
+        type: 'string',
+        description: 'Expected target Mac or iOS device identifier for delivery_identity_status.',
+      },
+      artifact_app_path: {
+        type: 'string',
+        description:
+          'Optional local .app bundle path whose Info.plist is inspected read-only by delivery_identity_status.',
+      },
+      accepted_by_user: {
+        type: 'boolean',
+        description: 'Optional explicit user acceptance status for delivery_identity_status.',
+      },
+      accepted_version: {
+        type: 'string',
+        description: 'Optional user-accepted marketing version string for delivery_identity_status.',
+      },
+      accepted_build_number: {
+        type: 'string',
+        description: 'Optional user-accepted build number string for delivery_identity_status.',
       },
       requirement_id: {
         type: 'string',
