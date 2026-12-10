@@ -173,9 +173,11 @@ public struct ForgeComponentHostBlockView: View {
       Divider().opacity(0.25)
 
       if let manifest, manifest.enabled, manifest.renderer == .sandboxedWeb {
+        let escapedPayload = ForgeSandboxedWebPolicy.escapeHTML(payload.payloadJSON)
         ForgeSandboxedWebHostView(
-          htmlBody: manifest.template.replacingOccurrences(of: "{{PAYLOAD}}", with: payload.payloadJSON),
-          styleTokens: manifest.styleTokens
+          htmlBody: manifest.template.replacingOccurrences(of: "{{PAYLOAD}}", with: escapedPayload),
+          styleTokens: manifest.styleTokens,
+          payloadJSON: payload.payloadJSON
         )
         .frame(minHeight: 120, maxHeight: 320)
       } else {

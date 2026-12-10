@@ -5,7 +5,9 @@ public struct ForgeSubsystemWorkspaceView: View {
   public let subsystem: ForgeSubsystemManifest?
   public let pendingRestart: Bool
   public let htmlEntryContent: String?
+  public let isLoadingUI: Bool
   public var onAction: ((String, Any?) -> Void)?
+  public var onInvokeAction: ((String, Any?) async throws -> Any?)?
   public var onAskAgentModify: ((String) -> Void)?
   public var onExportBackup: ((String) -> Void)?
   @State private var quickPrompt = ""
@@ -14,14 +16,18 @@ public struct ForgeSubsystemWorkspaceView: View {
     subsystem: ForgeSubsystemManifest?,
     pendingRestart: Bool = false,
     htmlEntryContent: String? = nil,
+    isLoadingUI: Bool = false,
     onAction: ((String, Any?) -> Void)? = nil,
+    onInvokeAction: ((String, Any?) async throws -> Any?)? = nil,
     onAskAgentModify: ((String) -> Void)? = nil,
     onExportBackup: ((String) -> Void)? = nil
   ) {
     self.subsystem = subsystem
     self.pendingRestart = pendingRestart
     self.htmlEntryContent = htmlEntryContent
+    self.isLoadingUI = isLoadingUI
     self.onAction = onAction
+    self.onInvokeAction = onInvokeAction
     self.onAskAgentModify = onAskAgentModify
     self.onExportBackup = onExportBackup
   }
@@ -121,8 +127,15 @@ public struct ForgeSubsystemWorkspaceView: View {
         }
 
         Group {
-          if subsystem.ui.mode == .sandboxedWeb, let html = htmlEntryContent {
-            ForgeSandboxedWebHostView(htmlBody: html, onAction: onAction)
+          if isLoadingUI {
+            ProgressView("正在加载子系统视图...")
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else if subsystem.ui.mode == .sandboxedWeb, let html = htmlEntryContent {
+            ForgeSandboxedWebHostView(
+              htmlBody: html,
+              onAction: onAction,
+              onInvoke: onInvokeAction
+            )
           } else {
             VStack(alignment: .leading, spacing: 10) {
               Label("隔离存储区：ControllerHome/extensions/subsystems/\(subsystem.id)/data.sqlite", systemImage: "cylinder.split.1x2")
