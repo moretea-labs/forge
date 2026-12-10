@@ -172,7 +172,6 @@ describe('client extensions (components & subsystems)', () => {
       amount: number;
       currency: string;
       recorded_at: string;
-      recorded_at: string;
     }>;
     expect(rows).toEqual([{ symbol: 'AAPL', amount: 1500, currency: 'USD', recorded_at: '2026-12-01' }]);
 
