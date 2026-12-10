@@ -198,7 +198,21 @@ describe('Client E2E Convergence: #743 Bot + #723 Reconciler + #718 Unified Inbo
             displayName: 'Avela',
             aliases: ['药准时', 'avela'],
             authority: avelaCmd.authority!,
-            activeTarget: avelaCmd.deliveryResolution?.target,
+            reconcileTarget: {
+              targetId: 'avela-1.0.6',
+              title: 'Avela 1.0.6 Frozen Release',
+              mode: 'frozen_release',
+              frozen: true,
+              authorityInput: {
+                projectId: 'proj-avela',
+                anchorRef: 'REQ-AVELA-IOS-IPHONE-DUO-20261110',
+                ledgerPaths: ['docs/testing/ios-1.0.6-release-regression-ledger.md'],
+              },
+              markdownLedger: {
+                markdown: avelaLedger,
+                sourcePath: 'docs/testing/ios-1.0.6-release-regression-ledger.md',
+              },
+            },
           },
         ],
       });
