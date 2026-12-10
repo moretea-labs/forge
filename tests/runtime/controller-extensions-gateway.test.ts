@@ -73,7 +73,7 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
     executeControllerExtensionsAction(freshHome, 'import_backup', {
       bundleDir: backup.bundleDir,
     });
-    const restoredSummaryRes = executeControllerExtensionsAction(freshHome, 'invoke_subsystem', {
+    const restoredSummaryRes = executeControllerExtensionsAction(freshHome, 'query_subsystem', {
       id: 'investment-tracker',
       actionName: 'query_recent_summary',
       params: ['2026-09-10'],
@@ -82,5 +82,23 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
       data: Array<{ symbol: string; total_amount: number }>;
     };
     expect(restoredSummary.data[0]?.total_amount).toBe(4000);
+
+    // Subsystem UI retrieval & install_preset via gateway
+    const uiRes = executeControllerExtensionsAction(freshHome, 'get_subsystem_ui', {
+      id: 'investment-tracker',
+    });
+    const ui = JSON.parse((uiRes.content[0] as { text: string }).text) as {
+      entry: string;
+      content: string;
+    };
+    expect(ui.entry).toBe('index.html');
+    expect(ui.content).toContain('window.forge.invoke');
+
+    const presetHome = makeTempHome();
+    const presetRes = executeControllerExtensionsAction(presetHome, 'install_preset', {
+      presetId: 'investment-tracker',
+    });
+    const preset = JSON.parse((presetRes.content[0] as { text: string }).text) as { presetId: string };
+    expect(preset.presetId).toBe('investment-tracker');
   });
 });

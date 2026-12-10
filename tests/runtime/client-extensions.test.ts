@@ -272,4 +272,99 @@ describe('client extensions (components & subsystems)', () => {
     }>;
     expect(restoredRows).toEqual([{ symbol: 'NVDA' }]);
   });
+
+  test('security & reliability: path prefix bypass rejection, migration rollback, named params, and UI loading', () => {
+    const home = makeTempHome();
+    const baseManifest: SubsystemManifest = {
+      schemaVersion: 1,
+      kind: 'subsystem',
+      id: 'secure-tracker',
+      version: 1,
+      enabled: true,
+      tier: 'tier1_hot',
+      title: 'Secure Tracker',
+      description: 'Validates path boundaries, transactions, and named SQL params',
+      permissions: {
+        storageScope: 'isolated_sqlite',
+        allowedCapabilities: [],
+        allowNetwork: false,
+      },
+      migrations: [
+        {
+          version: 1,
+          description: 'Create items table',
+          sql: 'CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, score INTEGER NOT NULL);',
+        },
+      ],
+      actions: [
+        {
+          name: 'add_item',
+          description: 'Add named item',
+          readOnly: false,
+          inputSchema: { type: 'object', required: ['name', 'score'] },
+          sqlTemplate: 'INSERT INTO items (name, score) VALUES (:name, :score)',
+        },
+        {
+          name: 'find_item',
+          description: 'Find by minimum score',
+          readOnly: true,
+          inputSchema: { type: 'object', required: ['minScore'] },
+          sqlTemplate: 'SELECT name, score FROM items WHERE score >= :minScore ORDER BY score DESC',
+        },
+      ],
+      ui: { mode: 'sandboxed_web', entry: 'index.html' },
+      linkedComponentIds: [],
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    };
+
+    // Prefix-bypass path like ../ui-evil/pwn.html must be rejected
+    expect(() => saveSubsystem(baseManifest, { '../ui-evil/pwn.html': '<script>alert(1)</script>' }, home)).toThrow(
+      'INVALID_UI_RELATIVE_PATH',
+    );
+
+    // Valid save + named parameter binding + required param validation
+    saveSubsystem(baseManifest, { 'index.html': '<div>Secure UI</div>' }, home);
+    expect(() => invokeSubsystemAction('secure-tracker', 'add_item', { name: 'Alpha' }, home)).toThrow(
+      'SUBSYSTEM_ACTION_MISSING_PARAM',
+    );
+    invokeSubsystemAction('secure-tracker', 'add_item', { name: 'Alpha', score: 95 }, home);
+    const found = invokeSubsystemAction('secure-tracker', 'find_item', { minScore: 90 }, home) as Array<{
+      name: string;
+      score: number;
+    }>;
+    expect(found).toEqual([{ name: 'Alpha', score: 95 }]);
+
+    // requireReadOnly blocks write actions
+    expect(() =>
+      invokeSubsystemAction('secure-tracker', 'add_item', { name: 'Beta', score: 10 }, home, {
+        requireReadOnly: true,
+      }),
+    ).toThrow('SUBSYSTEM_ACTION_NOT_READONLY');
+
+    // Transactional migration rollback: bad migration v3 must roll back v2 in the same batch
+    const brokenUpgrade: SubsystemManifest = {
+      ...baseManifest,
+      version: 2,
+      migrations: [
+        ...baseManifest.migrations,
+        {
+          version: 2,
+          description: 'Add valid column',
+          sql: 'ALTER TABLE items ADD COLUMN tag TEXT DEFAULT "";',
+        },
+        {
+          version: 3,
+          description: 'Broken SQL',
+          sql: 'ALTER TABLE non_existent_table ADD COLUMN oops TEXT;',
+        },
+      ],
+    };
+    expect(() => saveSubsystem(brokenUpgrade, undefined, home)).toThrow();
+    // Existing data remains intact and v2 was rolled back
+    const afterRollback = invokeSubsystemAction('secure-tracker', 'find_item', { minScore: 90 }, home) as Array<{
+      name: string;
+      score: number;
+    }>;
+    expect(afterRollback).toEqual([{ name: 'Alpha', score: 95 }]);
+  });
 });
