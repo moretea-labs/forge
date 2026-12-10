@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 public enum ForgeExtensionDispatchError: Error, Equatable {
@@ -21,12 +22,12 @@ public protocol ForgeExtensionHostProtocol: AnyObject {
   func setEnabled(kind: ForgeExtensionKind, id: String, enabled: Bool) async throws
 }
 
-/// Pure, testable state & fallback coordinator for components and subsystems.
-public final class ForgeExtensionHostCoordinator {
-  public private(set) var entries: [ForgeExtensionRegistryEntry] = []
-  public private(set) var componentsByID: [String: ForgeComponentManifest] = [:]
-  public private(set) var subsystemsByID: [String: ForgeSubsystemManifest] = [:]
-  public private(set) var failedVersionFallbacks: [String: Int] = [:]
+/// Observable state & fallback coordinator shared across chat blocks, Hub, and subsystem workspaces.
+public final class ForgeExtensionHostCoordinator: ObservableObject {
+  @Published public private(set) var entries: [ForgeExtensionRegistryEntry] = []
+  @Published public private(set) var componentsByID: [String: ForgeComponentManifest] = [:]
+  @Published public private(set) var subsystemsByID: [String: ForgeSubsystemManifest] = [:]
+  @Published public private(set) var failedVersionFallbacks: [String: Int] = [:]
 
   public init() {}
 

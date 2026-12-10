@@ -1,16 +1,116 @@
 import SwiftUI
 import WebKit
 
-/// Strict CSP policy for sandboxed component/subsystem HTML views.
+/// Strict CSP & sanitization policy for sandboxed component/subsystem HTML views.
 public enum ForgeSandboxedWebPolicy {
   public static let contentSecurityPolicy =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none';"
 
-  public static func wrapHTMLDocument(body: String, styleTokens: [String: String] = [:]) -> String {
-    let cssVars = styleTokens
+  private static let validTokenKeyRegex = try? NSRegularExpression(pattern: "^[a-z0-9-]+$")
+
+  public static func sanitizeStyleTokens(_ styleTokens: [String: String]) -> [(key: String, value: String)] {
+    styleTokens
       .sorted(by: { $0.key < $1.key })
+      .compactMap { key, rawValue in
+        let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKey.isEmpty, !cleanValue.isEmpty else { return nil }
+        if let regex = validTokenKeyRegex {
+          let range = NSRange(cleanKey.startIndex..<cleanKey.endIndex, in: cleanKey)
+          guard regex.firstMatch(in: cleanKey, range: range) != nil else { return nil }
+        }
+        let lowerVal = cleanValue.lowercased()
+        guard !cleanValue.contains(";"),
+          !cleanValue.contains("{"),
+          !cleanValue.contains("}"),
+          !cleanValue.contains("<"),
+          !cleanValue.contains(">"),
+          !lowerVal.contains("url("),
+          !lowerVal.contains("expression(")
+        else { return nil }
+        return (cleanKey, cleanValue)
+      }
+  }
+
+  public static func escapeHTML(_ text: String) -> String {
+    text
+      .replacingOccurrences(of: "&", with: "&amp;")
+      .replacingOccurrences(of: "<", with: "&lt;")
+      .replacingOccurrences(of: ">", with: "&gt;")
+      .replacingOccurrences(of: "\"", with: "&quot;")
+      .replacingOccurrences(of: "'", with: "&#39;")
+  }
+
+  public static func escapeJSONForInlineScript(_ json: String) -> String {
+    json
+      .replacingOccurrences(of: "&", with: "\\u0026")
+      .replacingOccurrences(of: "<", with: "\\u003c")
+      .replacingOccurrences(of: ">", with: "\\u003e")
+      .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+      .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+  }
+
+  public static func wrapHTMLDocument(
+    body: String,
+    styleTokens: [String: String] = [:],
+    payloadJSON: String? = nil,
+    isDark: Bool = true
+  ) -> String {
+    let cssVars = sanitizeStyleTokens(styleTokens)
       .map { "--forge-\($0.key): \($0.value);" }
       .joined(separator: " ")
+    let scheme = isDark ? "dark" : "light"
+    let textColor = isDark ? "#e5e7eb" : "#111827"
+    let payloadScript: String
+    if let payloadJSON {
+      let safeJSON = escapeJSONForInlineScript(payloadJSON)
+      payloadScript = """
+        <script id="forge-payload" type="application/json">\(safeJSON)</script>
+        <script>
+          try { window.__FORGE_PAYLOAD__ = JSON.parse(document.getElementById('forge-payload').textContent || '{}'); }
+          catch (_) { window.__FORGE_PAYLOAD__ = {}; }
+        </script>
+        """
+    } else {
+      payloadScript = ""
+    }
+
+    let bridgeScript = """
+      <script>
+        (function() {
+          var nextId = 1;
+          var pending = Object.create(null);
+          window.__forgeResolve = function(requestId, ok, dataOrError) {
+            var entry = pending[requestId];
+            if (!entry) return;
+            delete pending[requestId];
+            if (ok) entry.resolve(dataOrError);
+            else entry.reject(new Error(typeof dataOrError === 'string' ? dataOrError : JSON.stringify(dataOrError)));
+          };
+          window.forge = {
+            invoke: function(action, params) {
+              return new Promise(function(resolve, reject) {
+                var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.forgeExtension;
+                if (!handler) {
+                  reject(new Error('FORGE_EXTENSION_BRIDGE_UNAVAILABLE'));
+                  return;
+                }
+                var requestId = 'req_' + (nextId++);
+                pending[requestId] = { resolve: resolve, reject: reject };
+                handler.postMessage({ requestId: requestId, action: String(action || ''), payload: params === undefined ? [] : params });
+              });
+            }
+          };
+          window.addEventListener('error', function(ev) {
+            var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.forgeExtension;
+            if (handler) {
+              handler.postMessage({ action: '__forge_render_error', payload: String(ev && ev.message ? ev.message : 'Script error') });
+            }
+          });
+        })();
+      </script>
+      """
+
     return """
       <!doctype html>
       <html>
@@ -18,9 +118,11 @@ public enum ForgeSandboxedWebPolicy {
         <meta charset="utf-8" />
         <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy)" />
         <style>
-          :root { color-scheme: dark; \(cssVars) }
-          body { margin: 0; padding: 12px; background: transparent; color: #e5e7eb; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+          :root { color-scheme: \(scheme); \(cssVars) }
+          body { margin: 0; padding: 12px; background: transparent; color: \(textColor); font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
         </style>
+        \(payloadScript)
+        \(bridgeScript)
       </head>
       <body>\(body)</body>
       </html>
@@ -37,48 +139,88 @@ public enum ForgeSandboxedWebPolicy {
 public struct ForgeSandboxedWebHostView: NSViewRepresentable {
   public let htmlBody: String
   public let styleTokens: [String: String]
+  public let payloadJSON: String?
   public let onAction: ((String, Any?) -> Void)?
+  public let onInvoke: ((String, Any?) async throws -> Any?)?
+  public let onRenderError: ((String) -> Void)?
+  @Environment(\.colorScheme) private var colorScheme
 
   public init(
     htmlBody: String,
     styleTokens: [String: String] = [:],
-    onAction: ((String, Any?) -> Void)? = nil
+    payloadJSON: String? = nil,
+    onAction: ((String, Any?) -> Void)? = nil,
+    onInvoke: ((String, Any?) async throws -> Any?)? = nil,
+    onRenderError: ((String) -> Void)? = nil
   ) {
     self.htmlBody = htmlBody
     self.styleTokens = styleTokens
+    self.payloadJSON = payloadJSON
     self.onAction = onAction
+    self.onInvoke = onInvoke
+    self.onRenderError = onRenderError
   }
 
   public func makeCoordinator() -> Coordinator {
-    Coordinator(onAction: onAction)
+    Coordinator(onAction: onAction, onInvoke: onInvoke, onRenderError: onRenderError)
   }
 
   public func makeNSView(context: Context) -> WKWebView {
     let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
     let userContent = WKUserContentController()
     userContent.add(context.coordinator, name: "forgeExtension")
     config.userContentController = userContent
 
     let webView = WKWebView(frame: .zero, configuration: config)
     webView.navigationDelegate = context.coordinator
+    webView.uiDelegate = context.coordinator
+    webView.allowsBackForwardNavigationGestures = false
     webView.setValue(false, forKey: "drawsBackground")
+    context.coordinator.webView = webView
     return webView
   }
 
   public func updateNSView(_ webView: WKWebView, context: Context) {
-    let html = ForgeSandboxedWebPolicy.wrapHTMLDocument(body: htmlBody, styleTokens: styleTokens)
+    context.coordinator.onAction = onAction
+    context.coordinator.onInvoke = onInvoke
+    context.coordinator.onRenderError = onRenderError
+    context.coordinator.webView = webView
+
+    let html = ForgeSandboxedWebPolicy.wrapHTMLDocument(
+      body: htmlBody,
+      styleTokens: styleTokens,
+      payloadJSON: payloadJSON,
+      isDark: colorScheme == .dark
+    )
     if context.coordinator.lastLoadedHTML != html {
       context.coordinator.lastLoadedHTML = html
       webView.loadHTMLString(html, baseURL: nil)
     }
   }
 
-  public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    var lastLoadedHTML: String?
-    let onAction: ((String, Any?) -> Void)?
+  public static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+    nsView.configuration.userContentController.removeScriptMessageHandler(forName: "forgeExtension")
+    nsView.navigationDelegate = nil
+    nsView.uiDelegate = nil
+    coordinator.webView = nil
+  }
 
-    init(onAction: ((String, Any?) -> Void)?) {
+  public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    var lastLoadedHTML: String?
+    weak var webView: WKWebView?
+    var onAction: ((String, Any?) -> Void)?
+    var onInvoke: ((String, Any?) async throws -> Any?)?
+    var onRenderError: ((String) -> Void)?
+
+    init(
+      onAction: ((String, Any?) -> Void)?,
+      onInvoke: ((String, Any?) async throws -> Any?)?,
+      onRenderError: ((String) -> Void)?
+    ) {
       self.onAction = onAction
+      self.onInvoke = onInvoke
+      self.onRenderError = onRenderError
     }
 
     public func webView(
@@ -93,6 +235,24 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       }
     }
 
+    public func webView(
+      _ webView: WKWebView,
+      createWebViewWith configuration: WKWebViewConfiguration,
+      for navigationAction: WKNavigationAction,
+      windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+      // Block popup windows inside the sandboxed host.
+      nil
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      onRenderError?(error.localizedDescription)
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+      onRenderError?("WebContent process terminated")
+    }
+
     public func userContentController(
       _ userContentController: WKUserContentController,
       didReceive message: WKScriptMessage
@@ -101,7 +261,53 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
         let dict = message.body as? [String: Any],
         let action = dict["action"] as? String
       else { return }
-      onAction?(action, dict["payload"])
+
+      if action == "__forge_render_error" {
+        onRenderError?(dict["payload"] as? String ?? "Unknown script error")
+        return
+      }
+
+      let payload = dict["payload"]
+      if let requestId = dict["requestId"] as? String, let onInvoke {
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          do {
+            let result = try await onInvoke(action, payload)
+            self.dispatchResponse(requestId: requestId, ok: true, value: result ?? NSNull())
+          } catch {
+            self.dispatchResponse(requestId: requestId, ok: false, value: error.localizedDescription)
+          }
+        }
+        return
+      }
+
+      onAction?(action, payload)
+    }
+
+    @MainActor
+    private func dispatchResponse(requestId: String, ok: Bool, value: Any) {
+      guard let webView else { return }
+      let reqJSON = Self.encodeJSArgument(requestId) ?? "\"\""
+      let valJSON = Self.encodeJSArgument(value) ?? "null"
+      let script = "window.__forgeResolve && window.__forgeResolve(\(reqJSON), \(ok ? "true" : "false"), \(valJSON));"
+      webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    private static func encodeJSArgument(_ value: Any) -> String? {
+      if JSONSerialization.isValidJSONObject(value),
+        let data = try? JSONSerialization.data(withJSONObject: value),
+        let str = String(data: data, encoding: .utf8)
+      {
+        return ForgeSandboxedWebPolicy.escapeJSONForInlineScript(str)
+      }
+      if let data = try? JSONSerialization.data(withJSONObject: [value]),
+        let wrapped = String(data: data, encoding: .utf8),
+        wrapped.count >= 2
+      {
+        let inner = String(wrapped.dropFirst().dropLast())
+        return ForgeSandboxedWebPolicy.escapeJSONForInlineScript(inner)
+      }
+      return nil
     }
   }
 }
