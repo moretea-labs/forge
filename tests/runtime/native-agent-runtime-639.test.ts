@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RoutableModelCandidate } from '../../src/runtime/autopilot/model-routing';
 import {
+  deriveModelWorkTypeFromTask,
   readNativeAgentRun,
   reconcileUnknownExternalEffects,
   resolveProviderCredentialBinding,
@@ -376,5 +377,151 @@ describe('Forge Native Agent Runtime (#639)', () => {
     expect(completed.value.completedTools).toEqual(['read_file', 'run_command', 'run_test']);
     expect(executedTools).toEqual(['read_file', 'run_command', 'run_test']);
     expect(completed.value.events.map((e) => e.seq)).toEqual(completed.value.events.map((_, idx) => idx + 1));
+  });
+
+  test('derives task workType from objective (never hardcoded coding) and enforces durable receipts & token budgets (#639)', async () => {
+    expect(deriveModelWorkTypeFromTask({ objective: 'Review PR #751 security boundaries' })).toBe('review');
+    expect(deriveModelWorkTypeFromTask({ objective: 'Design architecture roadmap for Q3' })).toBe('planning');
+    expect(deriveModelWorkTypeFromTask({ objective: 'Investigate latency regression in gateway' })).toBe('research');
+    expect(deriveModelWorkTypeFromTask({ objective: 'Triage incoming P0 alert' })).toBe('triage');
+    expect(deriveModelWorkTypeFromTask({ objective: 'Fix TypeScript bug in store.ts' })).toBe('coding');
+
+    const home = tempHome();
+    const planningSpecialist: RoutableModelCandidate = {
+      ...PROVIDER_B,
+      capabilities: {
+        coding: { declared: 0.4 },
+        planning: { declared: 0.99 },
+        reasoning: { declared: 0.99 },
+        reliability: { declared: 0.98 },
+      },
+    };
+    const codingSpecialist: RoutableModelCandidate = {
+      ...PROVIDER_A,
+      capabilities: {
+        coding: { declared: 0.99 },
+        planning: { declared: 0.3 },
+        reasoning: { declared: 0.3 },
+        reliability: { declared: 0.95 },
+      },
+    };
+
+    let editExecutions = 0;
+    const controller1 = new AbortController();
+    const runId = 'native_run_dedupe_budget_639';
+
+    // Run 1: planning objective selects planningSpecialist (not codingSpecialist), completes edit_file, then cancels.
+    const first = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_plan_639',
+      runId,
+      objective: 'Design architecture roadmap for runtime convergence',
+      contextRefs: ['issue:639', 'doc:arch-v2'],
+      candidates: [codingSpecialist, planningSpecialist],
+      credentials: CREDENTIALS,
+      signal: controller1.signal,
+      directTools: {
+        read_file: async () => ({ ok: true, content: '' }),
+        edit_file: async () => {
+          editExecutions += 1;
+          return { ok: true, sha256: 'deadbeef' };
+        },
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ stepIndex }) => {
+        if (stepIndex === 0) {
+          return {
+            kind: 'tool_call',
+            toolCall: {
+              name: 'edit_file',
+              args: { path: 'docs/plan.md', content: '# Plan' },
+              idempotencyKey: 'edit-plan-v1',
+            },
+            usage: { promptTokens: 40, completionTokens: 20, totalTokens: 60 },
+          };
+        }
+        controller1.abort();
+        return { kind: 'complete', summary: 'aborted' };
+      },
+    });
+
+    expect(first.value.status).toBe('cancelled');
+    expect(first.value.workType).toBe('planning');
+    expect(first.value.activeProviderId).toBe(planningSpecialist.providerId);
+    expect(first.value.objective).toBe('Design architecture roadmap for runtime convergence');
+    expect(first.value.contextRefs).toEqual(['issue:639', 'doc:arch-v2']);
+    expect(first.value.completedReceipts).toHaveLength(1);
+    expect(first.value.completedReceipts[0]?.receiptId).toBe('edit-plan-v1');
+    expect(editExecutions).toBe(1);
+
+    // Run 2 (restart): model re-emits the SAME edit_file call; runtime deduplicates without double-applying.
+    const resumed = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_plan_639',
+      runId,
+      candidates: [codingSpecialist, planningSpecialist],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true, content: '' }),
+        edit_file: async () => {
+          editExecutions += 1;
+          return { ok: true, sha256: 'deadbeef' };
+        },
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ stepIndex }) => {
+        if (stepIndex === 0) {
+          return {
+            kind: 'tool_call',
+            toolCall: {
+              name: 'edit_file',
+              args: { path: 'docs/plan.md', content: '# Plan' },
+              idempotencyKey: 'edit-plan-v1',
+            },
+            usage: { promptTokens: 30, completionTokens: 10, totalTokens: 40 },
+          };
+        }
+        return {
+          kind: 'complete',
+          summary: 'Resumed and completed without duplicate edit',
+          usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+        };
+      },
+    });
+
+    expect(resumed.value.status).toBe('completed');
+    expect(editExecutions).toBe(1);
+    expect(resumed.value.events.some((e) => e.type === 'tool_deduplicated')).toBe(true);
+    expect(resumed.value.budgets.spentTokens).toBe(130);
+
+    // Budget enforcement test: maxTokens pauses cleanly with budget_exhausted.
+    const budgeted = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_budget_639',
+      objective: 'Review audit checklist',
+      maxTokens: 50,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true, content: '' }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 0, failed: 0 }),
+      },
+      transport: async () => ({
+        kind: 'tool_call',
+        toolCall: { name: 'read_file', args: { path: 'README.md' } },
+        usage: { promptTokens: 40, completionTokens: 20, totalTokens: 60 },
+      }),
+    });
+
+    expect(budgeted.value.status).toBe('paused');
+    expect(budgeted.value.workType).toBe('review');
+    expect(budgeted.value.events.some((e) => e.type === 'budget_exhausted')).toBe(true);
   });
 });

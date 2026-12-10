@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import {
   readControlPlaneRecord,
   writeControlPlaneRecord,
@@ -8,6 +8,7 @@ import {
   canSwitchModelSafely,
   routeModelCandidate,
   type ModelWireProtocol,
+  type ModelWorkType,
   type RoutableModelCandidate,
 } from '../autopilot/model-routing';
 
@@ -100,7 +101,9 @@ export type NativeAgentEventType =
   | 'model_turn_requested'
   | 'tool_dispatched'
   | 'tool_completed'
+  | 'tool_deduplicated'
   | 'usage_attributed'
+  | 'budget_exhausted'
   | 'quota_exhausted'
   | 'provider_switched'
   | 'cancelled'
@@ -108,6 +111,44 @@ export type NativeAgentEventType =
   | 'unknown_effect_reconciled'
   | 'restarted_recovered'
   | 'completed';
+
+export interface CompletedToolReceipt {
+  receiptId: string;
+  toolName: DirectToolName;
+  argsDigest: string;
+  completedAt: string;
+  providerId: string;
+  modelId: string;
+}
+
+export interface NativeAgentBudgetState {
+  maxSteps: number;
+  maxTokens?: number;
+  spentSteps: number;
+  spentTokens: number;
+}
+
+export function deriveModelWorkTypeFromTask(input: {
+  workType?: ModelWorkType;
+  objective?: string;
+  taskId?: string;
+}): ModelWorkType {
+  if (input.workType) return input.workType;
+  const text = `${input.objective ?? ''} ${input.taskId ?? ''}`.toLowerCase();
+  if (/\b(review|audit|inspect)\b|审查|评审/.test(text)) return 'review';
+  if (/\b(plan|planning|architect|design|roadmap)\b|规划|设计|方案/.test(text)) return 'planning';
+  if (/\b(research|investigate|analyze|survey)\b|调研|分析/.test(text)) return 'research';
+  if (/\b(triage|classify|incident|alert)\b|分诊|分类/.test(text)) return 'triage';
+  if (/\b(summarize|translate|simple|quick)\b|摘要|翻译/.test(text)) return 'simple';
+  return 'coding';
+}
+
+function stableArgsDigest(args: Record<string, unknown>): string {
+  const keys = Object.keys(args).sort();
+  const normalized: Record<string, unknown> = {};
+  for (const k of keys) normalized[k] = args[k];
+  return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+}
 
 export interface NativeAgentEvent {
   seq: number;
@@ -142,6 +183,9 @@ export interface NativeAgentRunState {
   runId: string;
   taskId: string;
   repoId: string;
+  objective?: string;
+  workType: ModelWorkType;
+  contextRefs: string[];
   status: 'running' | 'paused' | 'cancelled' | 'completed' | 'failed';
   activeProviderId: string;
   activeModelId: string;
@@ -149,6 +193,8 @@ export interface NativeAgentRunState {
   hasUnknownExternalEffects: boolean;
   pendingUnknownEffect?: PendingUnknownExternalEffect;
   completedTools: DirectToolName[];
+  completedReceipts: CompletedToolReceipt[];
+  budgets: NativeAgentBudgetState;
   events: NativeAgentEvent[];
   usageByProviderModel: Record<string, ProviderUsageAttribution>;
   evidenceRefs: string[];
@@ -157,7 +203,7 @@ export interface NativeAgentRunState {
 
 export interface NativeProviderTurnResponse {
   kind: 'tool_call' | 'complete' | 'quota_exhausted';
-  toolCall?: { name: DirectToolName; args: Record<string, unknown> };
+  toolCall?: { name: DirectToolName; args: Record<string, unknown>; idempotencyKey?: string };
   usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   summary?: string;
   evidenceRef?: string;
@@ -275,6 +321,7 @@ function attributeUsage(
     totalTokens: prev.totalTokens + usage.totalTokens,
     turns: prev.turns + 1,
   };
+  state.budgets.spentTokens += usage.totalTokens;
   appendEvent(state, 'usage_attributed', provider, {
     detail: `tokens=${usage.totalTokens}`,
   });
@@ -282,6 +329,7 @@ function attributeUsage(
 
 interface LoopRuntimeContext {
   controllerHome: string;
+  workType: ModelWorkType;
   credentials: readonly ProviderCredentialRecord[];
   directTools: DirectToolDispatcher;
   mutableCandidates: RoutableModelCandidate[];
@@ -312,7 +360,7 @@ function handleQuotaExhaustedTurn(ctx: LoopRuntimeContext): ControlPlaneRecord<N
     (c) => c.providerId === ctx.provider.providerId && c.modelId === ctx.provider.modelId,
   );
   if (exhaustedTarget) exhaustedTarget.quotaState = 'exhausted';
-  const nextRoute = routeModelCandidate({ workType: 'coding', candidates: ctx.mutableCandidates });
+  const nextRoute = routeModelCandidate({ workType: ctx.workType, candidates: ctx.mutableCandidates });
   const nextProvider = nextRoute.selected;
   const nextCred = resolveProviderCredentialBinding({
     endpoint: nextProvider.endpoint,
@@ -333,9 +381,25 @@ function handleQuotaExhaustedTurn(ctx: LoopRuntimeContext): ControlPlaneRecord<N
 
 async function handleToolCallTurn(
   ctx: LoopRuntimeContext,
-  toolCall: { name: DirectToolName; args: Record<string, unknown> },
+  toolCall: { name: DirectToolName; args: Record<string, unknown>; idempotencyKey?: string },
 ): Promise<ControlPlaneRecord<NativeAgentRunState> | null> {
   const { name, args } = toolCall;
+  const argsDigest = stableArgsDigest(args);
+  const receiptId =
+    toolCall.idempotencyKey?.trim() || createHash('sha256').update(`${name}:${argsDigest}`).digest('hex').slice(0, 24);
+
+  // Prevent duplicate side effects across crash/restart or model retries (#639).
+  if (ctx.state.completedReceipts.some((r) => r.receiptId === receiptId)) {
+    appendEvent(ctx.state, 'tool_deduplicated', ctx.provider, {
+      toolName: name,
+      detail: `receipt=${receiptId}`,
+    });
+    ctx.state.updatedAt = new Date().toISOString();
+    const record = saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_tool_deduplicated');
+    ctx.revision = record.revision;
+    return null;
+  }
+
   appendEvent(ctx.state, 'tool_dispatched', ctx.provider, { toolName: name });
   const handler = ctx.directTools[name] as (a: Record<string, unknown>) => Promise<unknown>;
   try {
@@ -356,9 +420,19 @@ async function handleToolCallTurn(
     ctx.state.updatedAt = new Date().toISOString();
     return saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_unknown_effect_paused');
   }
+  const now = new Date().toISOString();
   ctx.state.completedTools.push(name);
+  ctx.state.completedReceipts.push({
+    receiptId,
+    toolName: name,
+    argsDigest,
+    completedAt: now,
+    providerId: ctx.provider.providerId,
+    modelId: ctx.provider.modelId,
+  });
+  ctx.state.budgets.spentSteps += 1;
   appendEvent(ctx.state, 'tool_completed', ctx.provider, { toolName: name });
-  ctx.state.updatedAt = new Date().toISOString();
+  ctx.state.updatedAt = now;
   const record = saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_tool_step');
   ctx.revision = record.revision;
   return null;
@@ -369,22 +443,47 @@ function initializeRunState(input: {
   runId: string;
   taskId: string;
   repoId: string;
+  objective?: string;
+  workType: ModelWorkType;
+  contextRefs: string[];
+  maxSteps: number;
+  maxTokens?: number;
   provider: RoutableModelCandidate;
 }): NativeAgentRunState {
   if (input.existing) {
-    return structuredClone(input.existing.value);
+    const cloned = structuredClone(input.existing.value);
+    cloned.workType = cloned.workType ?? input.workType;
+    cloned.contextRefs = cloned.contextRefs ?? [...input.contextRefs];
+    cloned.completedReceipts = cloned.completedReceipts ?? [];
+    cloned.budgets = cloned.budgets ?? {
+      maxSteps: input.maxSteps,
+      ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
+      spentSteps: cloned.completedTools.length,
+      spentTokens: Object.values(cloned.usageByProviderModel).reduce((acc, u) => acc + u.totalTokens, 0),
+    };
+    return cloned;
   }
   return {
     schemaVersion: 1,
     runId: input.runId,
     taskId: input.taskId,
     repoId: input.repoId,
+    ...(input.objective ? { objective: input.objective } : {}),
+    workType: input.workType,
+    contextRefs: [...input.contextRefs],
     status: 'running',
     activeProviderId: input.provider.providerId,
     activeModelId: input.provider.modelId,
     activeProtocol: input.provider.protocol,
     hasUnknownExternalEffects: false,
     completedTools: [],
+    completedReceipts: [],
+    budgets: {
+      maxSteps: input.maxSteps,
+      ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
+      spentSteps: 0,
+      spentTokens: 0,
+    },
     events: [],
     usageByProviderModel: {},
     evidenceRefs: [],
@@ -397,19 +496,29 @@ export async function runNativeAgentLoop(input: {
   repoId: string;
   taskId: string;
   runId?: string;
+  objective?: string;
+  workType?: ModelWorkType;
+  contextRefs?: string[];
   candidates: RoutableModelCandidate[];
   credentials: readonly ProviderCredentialRecord[];
   directTools: DirectToolDispatcher;
   transport: NativeProviderTransport;
   signal?: AbortSignal;
   maxSteps?: number;
+  maxTokens?: number;
 }): Promise<ControlPlaneRecord<NativeAgentRunState>> {
   const signal = input.signal ?? new AbortController().signal;
   const runId = input.runId ?? `native_run_${randomUUID().replaceAll('-', '')}`;
   const existing = readNativeAgentRun(input.controllerHome, input.repoId, runId);
+  const maxSteps = input.maxSteps ?? 16;
+  const workType = existing?.value.workType ?? deriveModelWorkTypeFromTask({
+    workType: input.workType,
+    objective: input.objective,
+    taskId: input.taskId,
+  });
 
   const mutableCandidates = input.candidates.map((c) => ({ ...c }));
-  const provider = routeModelCandidate({ workType: 'coding', candidates: mutableCandidates }).selected;
+  const provider = routeModelCandidate({ workType, candidates: mutableCandidates }).selected;
   const cred = resolveProviderCredentialBinding({
     endpoint: provider.endpoint,
     credentialRef: provider.credentialBindingRef ?? '',
@@ -417,9 +526,21 @@ export async function runNativeAgentLoop(input: {
   });
   if (cred.status !== 'ready') throw new Error(cred.reason);
 
-  const state = initializeRunState({ existing, runId, taskId: input.taskId, repoId: input.repoId, provider });
+  const state = initializeRunState({
+    existing,
+    runId,
+    taskId: input.taskId,
+    repoId: input.repoId,
+    objective: input.objective,
+    workType,
+    contextRefs: input.contextRefs ?? [],
+    maxSteps,
+    maxTokens: input.maxTokens,
+    provider,
+  });
   const ctx: LoopRuntimeContext = {
     controllerHome: input.controllerHome,
+    workType,
     credentials: input.credentials,
     directTools: input.directTools,
     mutableCandidates,
@@ -447,7 +568,6 @@ export async function runNativeAgentLoop(input: {
   }
   ctx.revision = saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_started').revision;
 
-  const maxSteps = input.maxSteps ?? 16;
   for (let step = 0; step < maxSteps; step += 1) {
     if (signal.aborted) return saveCancelledRun(ctx);
 
@@ -462,6 +582,14 @@ export async function runNativeAgentLoop(input: {
     if (signal.aborted) return saveCancelledRun(ctx);
 
     attributeUsage(state, ctx.provider, turn.usage);
+    if (state.budgets.maxTokens !== undefined && state.budgets.spentTokens >= state.budgets.maxTokens) {
+      state.status = 'paused';
+      appendEvent(state, 'budget_exhausted', ctx.provider, {
+        detail: `spent=${state.budgets.spentTokens}/${state.budgets.maxTokens}`,
+      });
+      state.updatedAt = new Date().toISOString();
+      return saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_budget_exhausted');
+    }
 
     if (turn.kind === 'quota_exhausted') {
       const paused = handleQuotaExhaustedTurn(ctx);
