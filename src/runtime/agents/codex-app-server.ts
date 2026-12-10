@@ -14,12 +14,30 @@ function readId(value: unknown, kind: string): string {
   return id;
 }
 
+export interface CodexDynamicToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface CodexDynamicToolResult {
+  text: string;
+  success: boolean;
+}
+
+export type CodexToolCallHandler = (call: {
+  callId: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}) => Promise<CodexDynamicToolResult>;
+
 export interface CodexTurnReceipt {
   threadId: string;
   turnId: string;
   status: 'completed';
   commandsCompleted: number;
   fileChangesCompleted: number;
+  dynamicToolCallsCompleted: number;
   response: string;
 }
 
@@ -28,6 +46,8 @@ export async function runCodexTurn(input: {
   prompt: string;
   write: boolean;
   timeoutMs: number;
+  dynamicTools?: CodexDynamicToolSpec[];
+  onToolCall?: CodexToolCallHandler;
 }): Promise<CodexTurnReceipt> {
   const { executablePath } = resolveAgentExecutable('codex');
   const env = agentProcessEnv();
@@ -56,15 +76,78 @@ export async function runCodexTurn(input: {
   process.once('SIGTERM', onInterrupt);
 
   const messages = lines[Symbol.asyncIterator]();
+  const hasDynamicTools = Array.isArray(input.dynamicTools) && input.dynamicTools.length > 0;
+  let dynamicToolCallsCompleted = 0;
+
+  async function handleServerRequest(value: JsonRecord): Promise<void> {
+    const method = value.method;
+    const rpcId = value.id;
+    if (typeof method !== 'string' || rpcId === undefined) return;
+
+    if (method === 'item/tool/call') {
+      if (!input.onToolCall) {
+        child.stdin.write(
+          `${JSON.stringify({ id: rpcId, error: { code: -32601, message: 'No dynamic tool handler configured.' } })}\n`,
+        );
+        return;
+      }
+      const params = asRecord(value.params);
+      const tool = typeof params.tool === 'string' ? params.tool : '';
+      const callId = typeof params.callId === 'string' ? params.callId : '';
+      const rawArgs = params.arguments;
+      const args =
+        typeof rawArgs === 'string'
+          ? (() => {
+              try {
+                return asRecord(JSON.parse(rawArgs));
+              } catch {
+                return {};
+              }
+            })()
+          : asRecord(rawArgs);
+      try {
+        const res = await input.onToolCall({ callId, tool, arguments: args });
+        if (res.success) dynamicToolCallsCompleted++;
+        child.stdin.write(
+          `${JSON.stringify({
+            id: rpcId,
+            result: {
+              contentItems: [{ type: 'inputText', text: res.text }],
+              success: res.success,
+            },
+          })}\n`,
+        );
+      } catch (err) {
+        child.stdin.write(
+          `${JSON.stringify({
+            id: rpcId,
+            result: {
+              contentItems: [{ type: 'inputText', text: err instanceof Error ? err.message : String(err) }],
+              success: false,
+            },
+          })}\n`,
+        );
+      }
+      return;
+    }
+
+    if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+      child.stdin.write(`${JSON.stringify({ id: rpcId, result: { decision: 'decline' } })}\n`);
+      return;
+    }
+
+    child.stdin.write(
+      `${JSON.stringify({ id: rpcId, error: { code: -32601, message: 'Client requests are unsupported.' } })}\n`,
+    );
+  }
+
   async function nextMessage(): Promise<JsonRecord> {
     const message = await messages.next();
     if (failure) throw failure;
     if (message.done) throw new Error('Codex App Server closed before returning a result.');
     const value = asRecord(JSON.parse(message.value));
     if (typeof value.method === 'string' && value.id !== undefined) {
-      child.stdin.write(
-        `${JSON.stringify({ id: value.id, error: { code: -32601, message: 'Client requests are unsupported.' } })}\n`,
-      );
+      await handleServerRequest(value);
     }
     return value;
   }
@@ -82,7 +165,10 @@ export async function runCodexTurn(input: {
   }
 
   try {
-    await request('initialize', { clientInfo: { name: 'forge', title: 'Forge', version: '1' } });
+    await request('initialize', {
+      clientInfo: { name: 'forge', title: 'Forge', version: '1' },
+      ...(hasDynamicTools ? { capabilities: { experimentalApi: true } } : {}),
+    });
     child.stdin.write('{"method":"initialized"}\n');
     const { account } = await request('account/read', { refreshToken: false });
     if (asRecord(account).type !== 'chatgpt') {
@@ -92,7 +178,8 @@ export async function runCodexTurn(input: {
       cwd: input.cwd,
       modelProvider: 'openai',
       approvalPolicy: 'never',
-      sandbox: input.write ? 'workspace-write' : 'read-only',
+      sandbox: hasDynamicTools ? 'read-only' : input.write ? 'workspace-write' : 'read-only',
+      ...(hasDynamicTools ? { dynamicTools: input.dynamicTools } : {}),
     });
     const threadId = readId(thread, 'thread');
     turnSubmitted = true;
@@ -104,6 +191,7 @@ export async function runCodexTurn(input: {
       status: 'completed',
       commandsCompleted: 0,
       fileChangesCompleted: 0,
+      dynamicToolCallsCompleted: 0,
       response: '',
     };
     while (true) {
@@ -123,6 +211,7 @@ export async function runCodexTurn(input: {
       turnSubmitted = false;
       if (completed.status !== 'completed')
         throw new Error(`Codex turn ${turnId} ended with status ${completed.status}.`);
+      receipt.dynamicToolCallsCompleted = dynamicToolCallsCompleted;
       return receipt;
     }
   } catch (error) {

@@ -255,6 +255,7 @@ export const memoryBackupProvider: BackupProvider = {
       usageObservations: bundle.usageObservations,
     });
     return {
+      domain: 'memory',
       restoredIds: bundle.memories.map((m) => m.id),
       pendingRestartIds: [],
     };

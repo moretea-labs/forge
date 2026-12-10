@@ -52,7 +52,7 @@ describe('controller.backup memory and plugins providers', () => {
           tier: 'warm',
           validFrom: now,
           counterEvidenceRefs: [],
-        });
+        }, null);
         store.write({
           schemaVersion: 1,
           id: 'mem-backup-2',
@@ -67,7 +67,7 @@ describe('controller.backup memory and plugins providers', () => {
           tier: 'warm',
           validFrom: now,
           counterEvidenceRefs: [],
-        });
+        }, null);
         store.writeEdge({
           schemaVersion: 1,
           id: 'edge-1',
@@ -169,7 +169,7 @@ describe('controller.backup memory and plugins providers', () => {
             risk: 'readonly',
             confirmation: 'none',
             scopes: ['weather.read'],
-            inputSchema: { type: 'object' },
+            argumentsSchema: { type: 'object' },
           },
         ],
       });

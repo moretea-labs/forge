@@ -5020,8 +5020,45 @@ async fn read_codex_chatgpt_status() -> Result<Value, String> {
             }));
         }
     };
+    let cli_signed_in = false;
+    let mut status_cmd = tokio::process::Command::new(&codex_bin);
+    status_cmd
+        .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENAI_BASE_URL")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(5), status_cmd.output()).await {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let lower = combined.to_ascii_lowercase();
+        if output.status.success() && lower.contains("logged in using chatgpt") {
+            return Ok(json!({
+                "installed": true,
+                "signedIn": true,
+                "accountType": "chatgpt",
+                "email": Value::Null,
+                "planType": Value::Null,
+                "executable": codex_bin,
+            }));
+        } else if lower.contains("not logged in") || !output.status.success() {
+            return Ok(json!({
+                "installed": true,
+                "signedIn": false,
+                "accountType": Value::Null,
+                "email": Value::Null,
+                "planType": Value::Null,
+                "executable": codex_bin,
+            }));
+        }
+    }
     let mut cmd = tokio::process::Command::new(&codex_bin);
-    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "app-server", "--listen", "stdio://"])
+    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"])
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENAI_BASE_URL")
         .stdin(Stdio::piped())
@@ -5049,7 +5086,10 @@ async fn read_codex_chatgpt_status() -> Result<Value, String> {
         let init = serde_json::to_string(&json!({
             "id": 1,
             "method": "initialize",
-            "params": { "clientInfo": { "name": "forge-desktop", "title": "Forge Desktop", "version": "0.1.0" } }
+            "params": {
+                "clientInfo": { "name": "forge-desktop", "title": "Forge Desktop", "version": "0.1.0" },
+                "capabilities": { "experimentalApi": true }
+            }
         })).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
         stdin.write_all(format!("{init}\n").as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
         stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
@@ -5097,10 +5137,24 @@ async fn read_codex_chatgpt_status() -> Result<Value, String> {
         }
     };
 
-    let result = tokio::time::timeout(std::time::Duration::from_secs(10), probe).await;
+    let probe_timeout = if cli_signed_in {
+        std::time::Duration::from_secs(3)
+    } else {
+        std::time::Duration::from_secs(8)
+    };
+    let result = tokio::time::timeout(probe_timeout, probe).await;
     let _ = child.kill().await;
     match result {
-        Ok(res) => res,
+        Ok(Ok(res)) => Ok(res),
+        Ok(Err(_)) | Err(_) if cli_signed_in => Ok(json!({
+            "installed": true,
+            "signedIn": true,
+            "accountType": "chatgpt",
+            "email": Value::Null,
+            "planType": Value::Null,
+            "executable": codex_bin,
+        })),
+        Ok(Err(err)) => Err(err),
         Err(_) => Err("FORGE_DESKTOP_CODEX_STATUS_TIMEOUT".to_string()),
     }
 }
@@ -5143,13 +5197,38 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let codex_bin = resolve_codex_executable()?;
+    let mut cli_signed_in = false;
+    {
+        let mut status_cmd = tokio::process::Command::new(&codex_bin);
+        status_cmd
+            .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("OPENAI_BASE_URL")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(5), status_cmd.output()).await {
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let lower = combined.to_ascii_lowercase();
+            if output.status.success() && lower.contains("logged in using chatgpt") {
+                cli_signed_in = true;
+            } else if lower.contains("not logged in") || !output.status.success() {
+                return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
+            }
+        }
+    }
     let thread_cwd = env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("/tmp"))
         .to_string_lossy()
         .to_string();
 
     let mut cmd = tokio::process::Command::new(&codex_bin);
-    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "app-server", "--listen", "stdio://"])
+    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"])
         .current_dir(&thread_cwd)
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENAI_BASE_URL")
@@ -5240,18 +5319,24 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     }
     codex_send!(json!({ "method": "initialized" }));
 
-    // 2. account/read
-    sequence += 1;
-    let acct_id = sequence;
-    codex_send!(json!({ "id": acct_id, "method": "account/read", "params": { "refreshToken": false } }));
-    loop {
-        let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
-        if msg.get("id").and_then(Value::as_u64) == Some(acct_id) && msg.get("method").is_none() {
-            let acct_type = msg.pointer("/result/account/type").and_then(Value::as_str);
-            if acct_type != Some("chatgpt") {
-                return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
+    host.emit_model_progress(json!({
+        "conversationId": conversation_id, "phase": "started", "provider": "codex_chatgpt"
+    }));
+
+    // 2. account/read (skipped when fast CLI status already confirmed ChatGPT login)
+    if !cli_signed_in {
+        sequence += 1;
+        let acct_id = sequence;
+        codex_send!(json!({ "id": acct_id, "method": "account/read", "params": { "refreshToken": false } }));
+        loop {
+            let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+            if msg.get("id").and_then(Value::as_u64) == Some(acct_id) && msg.get("method").is_none() {
+                let acct_type = msg.pointer("/result/account/type").and_then(Value::as_str);
+                if acct_type != Some("chatgpt") {
+                    return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
+                }
+                break;
             }
-            break;
         }
     }
 
@@ -5306,11 +5391,8 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         }
     };
 
-    host.emit_model_progress(json!({
-        "conversationId": conversation_id, "phase": "started", "provider": "codex_chatgpt"
-    }));
-
     let mut final_response = String::new();
+    let mut streamed_response = String::new();
     loop {
         let msg = read_rpc_message(&mut lines, cancel_receiver, last_effect_request_id.as_deref()).await?;
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
@@ -5446,6 +5528,7 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         }
         if method == "item/agentMessage/delta" {
             if let Some(delta) = params.and_then(|p| p.get("delta")).and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                streamed_response.push_str(delta);
                 host.emit_model_progress(json!({
                     "conversationId": conversation_id, "phase": "delta", "delta": delta
                 }));
@@ -5470,14 +5553,19 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                         last_effect_request_id.as_deref(),
                     ));
                 }
-                if final_response.trim().is_empty() {
+                let output_text = if final_response.trim().is_empty() {
+                    streamed_response.clone()
+                } else {
+                    final_response.clone()
+                };
+                if output_text.trim().is_empty() {
                     return Err(contextualize_api_turn_error(
                         "FORGE_DESKTOP_API_RESPONSE_MISSING".into(),
                         last_effect_request_id.as_deref(),
                     ));
                 }
                 return Ok(with_local_turn_receipts(
-                    json!({ "output": final_response, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                    json!({ "output": output_text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
                     &token_totals,
                     &provider_timings,
                 ));

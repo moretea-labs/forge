@@ -319,8 +319,9 @@ describe('Resource task scheduler, preemption, cancellation, and telemetry', () 
       kind: 'ios.build',
       priority: 'normal',
       claims: [{ resourceKey: 'host-service:ios-build', mode: 'write' }],
+      ttlMs: 60_000,
       nowMs,
-      leaseOptions: { ...EPHEMERAL_OPTIONS, ttlMs: 60_000 },
+      leaseOptions: EPHEMERAL_OPTIONS,
     });
     expect(active.admitted).toBe(true);
 

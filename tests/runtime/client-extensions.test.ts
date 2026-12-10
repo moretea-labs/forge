@@ -8,10 +8,15 @@ import {
   type SubsystemManifest,
 } from '../../packages/protocols/client';
 import {
+  validateComponentManifest,
+  validateComponentPayload,
+} from '../../packages/protocols/client/extensions-contract';
+import {
   exportExtensionBackup,
   getBotToolDescriptors,
   getComponent,
   getSubsystem,
+  getSubsystemUiFile,
   importExtensionBackup,
   invokeSubsystemAction,
   listExtensions,
@@ -516,5 +521,102 @@ describe('client extensions (components & subsystems)', () => {
     expect(uninstallExtension('subsystem', 'typed-sub', home).removed).toBe(true);
     expect(getSubsystem('typed-sub', home)).toBeUndefined();
     expect(listExtensions(home).some((e) => e.id === 'typed-sub')).toBe(false);
+  });
+
+  test('validates component renderer/payload and preserves active version on failed staged upgrade', () => {
+    const home = makeTempHome();
+    const badRenderer = {
+      schemaVersion: 1,
+      kind: 'component',
+      id: 'bad-renderer-comp',
+      version: 1,
+      enabled: true,
+      tier: 'tier1_hot',
+      title: 'Bad Renderer',
+      description: 'Invalid renderer',
+      renderer: 'arbitrary_host_exec',
+      triggerHints: [],
+      propsSchema: {},
+      styleTokens: {},
+      template: '',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    } as unknown as ComponentManifest;
+    expect(() => validateComponentManifest(badRenderer)).toThrow('INVALID_COMPONENT_RENDERER');
+
+    const cardManifest: Pick<ComponentManifest, 'id' | 'propsSchema'> = {
+      id: 'portfolio-card',
+      propsSchema: {
+        type: 'object',
+        required: ['ticker', 'shares'],
+        additionalProperties: false,
+        properties: {
+          ticker: { type: 'string' },
+          shares: { type: 'integer' },
+        },
+      },
+    };
+    expect(() => validateComponentPayload(cardManifest, { ticker: 'AAPL', shares: 10 })).not.toThrow();
+    expect(() => validateComponentPayload(cardManifest, { ticker: 'AAPL' })).toThrow(
+      'COMPONENT_PAYLOAD_MISSING_PROP',
+    );
+    expect(() => validateComponentPayload(cardManifest, { ticker: 'AAPL', shares: '10' })).toThrow(
+      'COMPONENT_PAYLOAD_INVALID_TYPE',
+    );
+    expect(() => validateComponentPayload(cardManifest, { ticker: 'AAPL', shares: 10, extra: 1 })).toThrow(
+      'COMPONENT_PAYLOAD_UNEXPECTED_PROP',
+    );
+
+    const v1: SubsystemManifest = {
+      schemaVersion: 1,
+      kind: 'subsystem',
+      id: 'upgrade-safe-sub',
+      version: 1,
+      enabled: true,
+      tier: 'tier1_hot',
+      title: 'Upgrade Safe v1',
+      description: 'Active v1',
+      permissions: {
+        storageScope: 'isolated_sqlite',
+        allowedCapabilities: ['finance.quote'],
+        allowNetwork: false,
+      },
+      migrations: [{ version: 1, description: 'init', sql: 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);' }],
+      actions: [
+        {
+          name: 'add_item',
+          description: 'Add item',
+          readOnly: false,
+          inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string' } } },
+          sqlTemplate: 'INSERT INTO items (name) VALUES (:name)',
+        },
+        {
+          name: 'list_items',
+          description: 'List items',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: {} },
+          sqlTemplate: 'SELECT id, name FROM items ORDER BY id',
+        },
+      ],
+      ui: { mode: 'sdui', entry: 'index.json' },
+      linkedComponentIds: [],
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    };
+    saveSubsystem(v1, { 'index.json': '{"v":1}' }, home);
+    invokeSubsystemAction('upgrade-safe-sub', 'add_item', { name: 'baseline' }, home);
+
+    const failingV2: SubsystemManifest = {
+      ...v1,
+      version: 2,
+      title: 'Broken v2',
+      migrations: [
+        ...v1.migrations,
+        { version: 2, description: 'broken migration', sql: 'INSERT INTO non_existent_table VALUES (1);' },
+      ],
+    };
+    expect(() => saveSubsystem(failingV2, { 'index.json': '{"v":2}' }, home)).toThrow();
+    expect(getSubsystem('upgrade-safe-sub', home)?.version).toBe(1);
+    expect(getSubsystemUiFile('upgrade-safe-sub', 'index.json', home).content).toBe('{"v":1}');
+    const rows = invokeSubsystemAction('upgrade-safe-sub', 'list_items', {}, home) as Array<{ name: string }>;
+    expect(rows.map((r) => r.name)).toEqual(['baseline']);
   });
 });

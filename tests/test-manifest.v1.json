@@ -634,6 +634,10 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/codex-app-server.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/cognitive-memory.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -698,6 +702,14 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/connector-restart-timeout-752.test.ts": {
+      "module": "process-runtime",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/context-continuity-750.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/context-plane.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -709,6 +721,14 @@
     "tests/runtime/control-plane-hardening.test.ts": {
       "module": "process-runtime",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/controller-backup-memory-plugins.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/controller-backup.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/controller-hotpath-benchmark.test.ts": {
       "module": "controller",
@@ -832,6 +852,10 @@
     },
     "tests/runtime/executor-dispatch.test.ts": {
       "module": "core",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/extensions-lifecycle-751.test.ts": {
+      "module": "controller",
       "resource": "temp-isolated"
     },
     "tests/runtime/external-plugin-adapter.test.ts": {
@@ -1330,6 +1354,10 @@
     "tests/runtime/thin-launcher.test.ts": {
       "module": "controller",
       "resource": "process-tree"
+    },
+    "tests/runtime/unified-extensions-plugins.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/user-request-store-canonicalization.test.ts": {
       "module": "controller",

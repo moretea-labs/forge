@@ -571,7 +571,20 @@ if (mcpAdapterBoundaryFixture) {
     'Runtime-Architecture.md must reflect #725 exact-resource fencing rather than retired workspace-writer serialization',
   );
 
-  if (failures.length) {
+  // #751 Extensions isolation & contract convergence guards
+forbid(
+  'packages/protocols/client/extensions-contract.ts',
+  /node:|child_process|bun:sqlite|localhost|SwiftUI/,
+  'extensions-contract must remain mobile-ready without host/platform runtime dependencies',
+);
+requireText('src/runtime/extensions/store.ts', "storageScope !== 'isolated_sqlite'");
+requireText('src/runtime/extensions/store.ts', 'assertSafeSubsystemSql');
+requireText('src/runtime/extensions/store.ts', 'assertSafeCapabilities');
+requireText('src/runtime/extensions/store.ts', "db.exec('PRAGMA query_only = ON')");
+requireText('src/runtime/extensions/store.ts', 'validateNamedActionParams');
+requireText('adapters/mcp/runtime-gateway/controller-extensions.ts', 'requireReadOnly: true');
+
+if (failures.length) {
     console.error('[mcp-runtime-adapter-boundary-guardrail] FAILED');
     for (const failure of failures) console.error(`- ${failure}`);
     process.exit(1);

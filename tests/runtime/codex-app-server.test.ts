@@ -23,6 +23,9 @@ const send = (payload) => process.stdout.write(JSON.stringify(payload) + '\\n');
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 let receivedClientError = false;
+let experimentalApiSeen = false;
+let dynamicToolsCount = 0;
+let dynamicToolResultSeen = '';
 let sandboxSeen = '';
 
 rl.on('line', (line) => {
@@ -34,7 +37,13 @@ rl.on('line', (line) => {
     return;
   }
 
+  if (msg.id === 'srv-tool-1' && msg.result) {
+    dynamicToolResultSeen = \`\${msg.result.success}:\${msg.result.contentItems?.[0]?.text || ''}\`;
+    return;
+  }
+
   if (msg.method === 'initialize') {
+    experimentalApiSeen = msg.params?.capabilities?.experimentalApi === true;
     send({ id: msg.id, result: { protocolVersion: '1' } });
     return;
   }
@@ -47,6 +56,7 @@ rl.on('line', (line) => {
 
   if (msg.method === 'thread/start') {
     sandboxSeen = msg.params?.sandbox || '';
+    dynamicToolsCount = Array.isArray(msg.params?.dynamicTools) ? msg.params.dynamicTools.length : 0;
     send({ id: msg.id, result: { thread: { id: 'thr_1' } } });
     return;
   }
@@ -66,8 +76,16 @@ rl.on('line', (line) => {
       return;
     }
 
-    // Exercise server-to-client unsupported request handling (-32601).
-    send({ id: 'srv-req-1', method: 'client/unsupportedProbe', params: {} });
+    if (mode === 'dynamic-tools') {
+      send({
+        id: 'srv-tool-1',
+        method: 'item/tool/call',
+        params: { callId: 'call_1', tool: 'forge_status', arguments: { detail: 'summary' } },
+      });
+    } else {
+      // Exercise server-to-client unsupported request handling (-32601).
+      send({ id: 'srv-req-1', method: 'client/unsupportedProbe', params: {} });
+    }
 
     setTimeout(() => {
       send({
@@ -110,7 +128,9 @@ rl.on('line', (line) => {
           item: {
             type: 'agentMessage',
             phase: 'final',
-            text: \`ok:\${sandboxSeen}:rpc_err=\${receivedClientError}\`,
+            text: mode === 'dynamic-tools'
+              ? \`dyn:\${sandboxSeen}:exp=\${experimentalApiSeen}:tools=\${dynamicToolsCount}:call=\${dynamicToolResultSeen}\`
+              : \`ok:\${sandboxSeen}:rpc_err=\${receivedClientError}\`,
           },
         },
       });
@@ -159,6 +179,7 @@ describe('codex-app-server runCodexTurn', () => {
         status: 'completed',
         commandsCompleted: 1,
         fileChangesCompleted: 1,
+        dynamicToolCallsCompleted: 0,
         response: 'ok:read-only:rpc_err=true',
       });
 
@@ -216,5 +237,31 @@ describe('codex-app-server runCodexTurn', () => {
     );
     expect(hugeTimeout.status).toBe(2);
     expect(hugeTimeout.stderr).toContain('2147483647');
+  });
+
+  test('routes item/tool/call through Forge dynamicTools handler with experimentalApi and read-only sandbox', async () => {
+    await withFakeCodex('dynamic-tools', async (root) => {
+      const seenCalls: Array<{ callId: string; tool: string; arguments: Record<string, unknown> }> = [];
+      const receipt = await runCodexTurn({
+        cwd: root,
+        prompt: 'Check status via Forge tool',
+        write: true,
+        timeoutMs: 10_000,
+        dynamicTools: [
+          {
+            name: 'forge_status',
+            description: 'Read Forge runtime status',
+            inputSchema: { type: 'object', properties: { detail: { type: 'string' } } },
+          },
+        ],
+        onToolCall: async (call) => {
+          seenCalls.push(call);
+          return { text: 'forge-ready', success: true };
+        },
+      });
+      expect(seenCalls).toEqual([{ callId: 'call_1', tool: 'forge_status', arguments: { detail: 'summary' } }]);
+      expect(receipt.dynamicToolCallsCompleted).toBe(1);
+      expect(receipt.response).toBe('dyn:read-only:exp=true:tools=1:call=true:forge-ready');
+    });
   });
 });
