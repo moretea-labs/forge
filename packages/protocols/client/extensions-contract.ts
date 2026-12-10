@@ -5,7 +5,7 @@
  * Keychain, or absolute host filesystem assumptions.
  */
 
-export type ExtensionKind = 'component' | 'subsystem';
+export type ExtensionKind = 'component' | 'subsystem' | 'plugin';
 
 export type ExtensionTier = 'tier1_hot' | 'tier2_restart';
 
@@ -245,4 +245,159 @@ export function validateSubsystemManifest(manifest: SubsystemManifest): void {
     }
     previousMigrationVersion = migration.version;
   }
+}
+
+export type UserPluginRuntimeKind = 'http_connector' | 'external_socket' | 'local_script';
+
+export interface UserPluginHttpEndpointSpec {
+  method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  pathTemplate: string;
+  scope: string;
+  idempotent: boolean;
+  requireIdempotencyKey?: boolean;
+  allowedQueryKeys?: string[];
+}
+
+export interface UserPluginActionSpec {
+  name: string;
+  description: string;
+  readOnly: boolean;
+  inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  httpEndpoint?: UserPluginHttpEndpointSpec;
+}
+
+export interface UserPluginManifest {
+  schemaVersion: 1;
+  kind: 'plugin';
+  id: string;
+  version: number;
+  enabled: boolean;
+  tier: ExtensionTier;
+  title: string;
+  description: string;
+  pluginRuntime: UserPluginRuntimeKind;
+  /** Allowed HTTPS origins when pluginRuntime === 'http_connector' (SSRF-safe). */
+  allowedOrigins?: string[];
+  /** Reference to a brokered credential in Forge Credentials (#288); never store raw secrets. */
+  credentialRef?: string;
+  permissions: ExtensionPermissionScope;
+  actions: UserPluginActionSpec[];
+  trust?: NativeBundleTrustSpec;
+  updatedAt: string;
+}
+
+const VALID_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const VALID_PLUGIN_RUNTIMES = new Set<UserPluginRuntimeKind>(['http_connector', 'external_socket', 'local_script']);
+
+export function validateUserPluginManifest(manifest: UserPluginManifest): void {
+  if (manifest.schemaVersion !== 1 || manifest.kind !== 'plugin') {
+    throw new Error('INVALID_PLUGIN_MANIFEST_HEADER');
+  }
+  assertValidExtensionId(manifest.id);
+  if (!Number.isInteger(manifest.version) || manifest.version < 1) {
+    throw new Error(`INVALID_EXTENSION_VERSION: ${manifest.version}`);
+  }
+  if (!manifest.title.trim()) {
+    throw new Error('PLUGIN_TITLE_REQUIRED');
+  }
+  if (!manifest.description.trim()) {
+    throw new Error('PLUGIN_DESCRIPTION_REQUIRED');
+  }
+  if (!VALID_PLUGIN_RUNTIMES.has(manifest.pluginRuntime)) {
+    throw new Error(`INVALID_PLUGIN_RUNTIME: ${String(manifest.pluginRuntime)}`);
+  }
+  if (manifest.pluginRuntime !== 'http_connector' && manifest.tier !== 'tier2_restart') {
+    throw new Error(`USER_PLUGIN_RUNTIME_REQUIRES_TIER2_RESTART: ${manifest.id}`);
+  }
+  if (!Array.isArray(manifest.actions) || manifest.actions.length === 0) {
+    throw new Error(`USER_PLUGIN_ACTIONS_REQUIRED: ${manifest.id}`);
+  }
+  if (manifest.pluginRuntime === 'http_connector') {
+    if (!Array.isArray(manifest.allowedOrigins) || manifest.allowedOrigins.length === 0) {
+      throw new Error(`USER_PLUGIN_ALLOWED_ORIGINS_REQUIRED: ${manifest.id}`);
+    }
+    for (const rawOrigin of manifest.allowedOrigins) {
+      let parsed: URL;
+      try {
+        parsed = new URL(rawOrigin);
+      } catch {
+        throw new Error(`USER_PLUGIN_INVALID_ORIGIN: ${rawOrigin}`);
+      }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+        throw new Error(`USER_PLUGIN_INSECURE_OR_INVALID_ORIGIN: ${rawOrigin}`);
+      }
+    }
+  }
+  const seenNames = new Set<string>();
+  for (const action of manifest.actions) {
+    if (!/^[a-z][a-z0-9_]{1,63}$/.test(action.name)) {
+      throw new Error(`INVALID_PLUGIN_ACTION_NAME: ${action.name}`);
+    }
+    if (seenNames.has(action.name)) {
+      throw new Error(`DUPLICATE_PLUGIN_ACTION_NAME: ${action.name}`);
+    }
+    seenNames.add(action.name);
+    if (!action.inputSchema || typeof action.inputSchema !== 'object' || Array.isArray(action.inputSchema)) {
+      throw new Error(`INVALID_PLUGIN_ACTION_INPUT_SCHEMA: ${action.name}`);
+    }
+    if (manifest.pluginRuntime === 'http_connector') {
+      const ep = action.httpEndpoint;
+      if (!ep || !VALID_HTTP_METHODS.has(ep.method) || !ep.pathTemplate.startsWith('/') || !ep.scope.trim()) {
+        throw new Error(`INVALID_PLUGIN_HTTP_ENDPOINT: ${action.name}`);
+      }
+    }
+  }
+}
+
+export function createUserPluginScaffold(input: {
+  id: string;
+  title: string;
+  description?: string;
+  pluginRuntime?: UserPluginRuntimeKind;
+  allowedOrigins?: string[];
+  credentialRef?: string;
+}): UserPluginManifest {
+  const runtime = input.pluginRuntime ?? 'http_connector';
+  const manifest: UserPluginManifest = {
+    schemaVersion: 1,
+    kind: 'plugin',
+    id: input.id,
+    version: 1,
+    enabled: true,
+    tier: runtime === 'http_connector' ? 'tier1_hot' : 'tier2_restart',
+    title: input.title,
+    description: input.description ?? `${input.title} user-authored Forge plugin`,
+    pluginRuntime: runtime,
+    ...(runtime === 'http_connector'
+      ? { allowedOrigins: input.allowedOrigins ?? ['https://api.example.com'] }
+      : {}),
+    ...(input.credentialRef ? { credentialRef: input.credentialRef } : {}),
+    permissions: {
+      storageScope: 'none',
+      allowedCapabilities: [],
+      allowNetwork: runtime === 'http_connector',
+    },
+    actions: [
+      {
+        name: 'health_check',
+        description: `Verify ${input.title} connectivity`,
+        readOnly: true,
+        inputSchema: { type: 'object', properties: {} },
+        ...(runtime === 'http_connector'
+          ? {
+              httpEndpoint: {
+                method: 'GET',
+                pathTemplate: '/health',
+                scope: 'read',
+                idempotent: true,
+              },
+            }
+          : {}),
+      },
+    ],
+    updatedAt: new Date().toISOString(),
+  };
+  validateUserPluginManifest(manifest);
+  return manifest;
 }

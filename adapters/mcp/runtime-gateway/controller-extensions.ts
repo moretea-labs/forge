@@ -1,9 +1,12 @@
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
-import type {
-  ComponentManifest,
-  ExtensionBackupMode,
-  ExtensionKind,
-  SubsystemManifest,
+import {
+  createUserPluginScaffold,
+  type ComponentManifest,
+  type ExtensionBackupMode,
+  type ExtensionKind,
+  type SubsystemManifest,
+  type UserPluginManifest,
+  type UserPluginRuntimeKind,
 } from '../../../packages/protocols/client/extensions-contract';
 import {
   assertSubsystemCapabilityAllowed,
@@ -13,18 +16,22 @@ import {
   getComponent,
   getSubsystem,
   getSubsystemUiFile,
+  getUserPlugin,
   importExtensionBackup,
   invokeSubsystemAction,
   listExtensions,
   revokeSubsystemCapabilities,
   rollbackComponentVersion,
   rollbackSubsystemVersion,
+  rollbackUserPluginVersion,
   saveComponent,
   saveSubsystem,
+  saveUserPlugin,
   setExtensionEnabled,
   uninstallExtension,
 } from '../../../src/runtime/extensions';
 import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/presets/investment-tracker';
+import { readControllerPluginManagement } from './controller-plugins';
 import { result } from './result-adapter';
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -53,10 +60,22 @@ export function executeControllerExtensionsAction(
         .filter((item) => item.kind === 'subsystem')
         .map((item) => getSubsystem(item.id, controllerHome))
         .filter((item): item is SubsystemManifest => Boolean(item));
+      const userPlugins = entries
+        .filter((item) => item.kind === 'plugin')
+        .map((item) => getUserPlugin(item.id, controllerHome))
+        .filter((item): item is UserPluginManifest => Boolean(item));
+      let installedPlugins: ReturnType<typeof readControllerPluginManagement>['plugins'] = [];
+      try {
+        installedPlugins = readControllerPluginManagement(controllerHome).plugins;
+      } catch {
+        installedPlugins = [];
+      }
       return result({
         entries,
         components,
         subsystems,
+        userPlugins,
+        installedPlugins,
         botTools: getBotToolDescriptors(controllerHome),
       });
     }
@@ -132,6 +151,43 @@ export function executeControllerExtensionsAction(
         ),
       );
     }
+    case 'scaffold_plugin': {
+      const id = String(input.id ?? '').trim();
+      const title = String(input.title ?? '').trim();
+      const description = typeof input.description === 'string' ? input.description : undefined;
+      const pluginRuntime =
+        input.pluginRuntime === 'http_connector' ||
+        input.pluginRuntime === 'external_socket' ||
+        input.pluginRuntime === 'local_script'
+          ? (input.pluginRuntime as UserPluginRuntimeKind)
+          : undefined;
+      const allowedOrigins = Array.isArray(input.allowedOrigins)
+        ? input.allowedOrigins.filter((item): item is string => typeof item === 'string')
+        : undefined;
+      const credentialRef = typeof input.credentialRef === 'string' ? input.credentialRef : undefined;
+      return result({
+        manifest: createUserPluginScaffold({
+          id,
+          title,
+          description,
+          pluginRuntime,
+          allowedOrigins,
+          credentialRef,
+        }),
+      });
+    }
+    case 'save_plugin': {
+      const manifest = asObject(input.manifest) as unknown as UserPluginManifest;
+      const expectedActiveVersion =
+        typeof input.expectedActiveVersion === 'number' ? input.expectedActiveVersion : undefined;
+      return result({
+        entry: saveUserPlugin(
+          manifest,
+          controllerHome,
+          expectedActiveVersion !== undefined ? { expectedActiveVersion } : undefined,
+        ),
+      });
+    }
     case 'check_subsystem_permission': {
       const id = String(input.id ?? input.extensionId ?? '').trim();
       const capabilityId = typeof input.capabilityId === 'string' ? input.capabilityId.trim() : '';
@@ -160,6 +216,13 @@ export function executeControllerExtensionsAction(
         manifest: rollbackSubsystemVersion(id, targetVersion, controllerHome),
       });
     }
+    case 'rollback_plugin': {
+      const id = String(input.id ?? '').trim();
+      const targetVersion = Number(input.targetVersion);
+      return result({
+        manifest: rollbackUserPluginVersion(id, targetVersion, controllerHome),
+      });
+    }
     case 'revoke_subsystem_capabilities': {
       const id = String(input.id ?? '').trim();
       const capabilities = Array.isArray(input.capabilities)
@@ -179,7 +242,7 @@ export function executeControllerExtensionsAction(
       const outputDir =
         typeof input.outputDir === 'string' && input.outputDir.trim() ? input.outputDir.trim() : undefined;
       const filterKind =
-        input.kind === 'component' || input.kind === 'subsystem' ? (input.kind as ExtensionKind) : undefined;
+        input.kind === 'component' || input.kind === 'subsystem' || input.kind === 'plugin' ? (input.kind as ExtensionKind) : undefined;
       const filterId = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : undefined;
       const filter = filterKind && filterId ? { kind: filterKind, id: filterId } : undefined;
       return result(exportExtensionBackup({ mode, outputDir, controllerHome, filter }));

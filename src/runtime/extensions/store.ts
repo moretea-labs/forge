@@ -20,11 +20,13 @@ import type {
   ExtensionKind,
   ExtensionRegistryEntry,
   SubsystemManifest,
+  UserPluginManifest,
 } from '../../../packages/protocols/client/extensions-contract';
 import {
   assertValidExtensionId,
   validateComponentManifest,
   validateSubsystemManifest,
+  validateUserPluginManifest,
 } from '../../../packages/protocols/client/extensions-contract';
 import { resolveControllerHome } from '../../effects/controller-home';
 
@@ -158,6 +160,17 @@ export function subsystemDir(id: string, controllerHome?: string): string {
   return join(resolveExtensionsRoot(controllerHome), 'subsystems', id);
 }
 
+export function pluginDir(id: string, controllerHome?: string): string {
+  assertValidExtensionId(id);
+  return join(resolveExtensionsRoot(controllerHome), 'plugins', id);
+}
+
+function extensionDir(kind: ExtensionKind, id: string, controllerHome?: string): string {
+  if (kind === 'component') return componentDir(id, controllerHome);
+  if (kind === 'subsystem') return subsystemDir(id, controllerHome);
+  return pluginDir(id, controllerHome);
+}
+
 export interface ExtensionSaveOptions {
   /** Optional CAS guard: requires the currently active version to match (0 when not yet installed). */
   expectedActiveVersion?: number;
@@ -266,10 +279,19 @@ export function setExtensionEnabled(
         updatedAt: now,
       });
     }
-  } else {
+  } else if (kind === 'subsystem') {
     const manifest = getSubsystem(id, controllerHome);
     if (manifest) {
       writeJsonAtomic(join(subsystemDir(id, controllerHome), 'manifest.json'), {
+        ...manifest,
+        enabled,
+        updatedAt: now,
+      });
+    }
+  } else {
+    const manifest = getUserPlugin(id, controllerHome);
+    if (manifest) {
+      writeJsonAtomic(join(pluginDir(id, controllerHome), 'manifest.json'), {
         ...manifest,
         enabled,
         updatedAt: now,
@@ -508,6 +530,66 @@ export function revokeSubsystemCapabilities(
   return updated;
 }
 
+export function saveUserPlugin(
+  manifest: UserPluginManifest,
+  controllerHome?: string,
+  options?: ExtensionSaveOptions,
+): ExtensionRegistryEntry {
+  validateUserPluginManifest(manifest);
+  assertExpectedActiveVersion('plugin', manifest.id, options?.expectedActiveVersion, controllerHome);
+  const root = pluginDir(manifest.id, controllerHome);
+  const versionPath = join(root, 'versions', `v${manifest.version}`, 'manifest.json');
+  writeJsonAtomic(versionPath, manifest);
+  writeJsonAtomic(join(root, 'manifest.json'), manifest);
+  const entry: ExtensionRegistryEntry = {
+    kind: 'plugin',
+    id: manifest.id,
+    title: manifest.title,
+    activeVersion: manifest.version,
+    enabled: manifest.enabled,
+    tier: manifest.tier,
+    pendingRestart: manifest.tier === 'tier2_restart',
+    updatedAt: manifest.updatedAt,
+  };
+  upsertRegistryEntry(entry, controllerHome);
+  return entry;
+}
+
+export function getUserPlugin(id: string, controllerHome?: string): UserPluginManifest | undefined {
+  return readJsonIfExists<UserPluginManifest>(join(pluginDir(id, controllerHome), 'manifest.json'));
+}
+
+export function rollbackUserPluginVersion(
+  id: string,
+  targetVersion: number,
+  controllerHome?: string,
+): UserPluginManifest {
+  const root = pluginDir(id, controllerHome);
+  const archived = readJsonIfExists<UserPluginManifest>(join(root, 'versions', `v${targetVersion}`, 'manifest.json'));
+  if (!archived) {
+    throw new Error(`PLUGIN_VERSION_NOT_FOUND: ${id}@v${targetVersion}`);
+  }
+  const restored: UserPluginManifest = {
+    ...archived,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonAtomic(join(root, 'manifest.json'), restored);
+  upsertRegistryEntry(
+    {
+      kind: 'plugin',
+      id: restored.id,
+      title: restored.title,
+      activeVersion: restored.version,
+      enabled: restored.enabled,
+      tier: restored.tier,
+      pendingRestart: restored.tier === 'tier2_restart',
+      updatedAt: restored.updatedAt,
+    },
+    controllerHome,
+  );
+  return restored;
+}
+
 export function uninstallExtension(
   kind: ExtensionKind,
   id: string,
@@ -520,7 +602,7 @@ export function uninstallExtension(
   if (removedFromRegistry) {
     saveRegistry({ ...registry, entries: nextEntries }, controllerHome);
   }
-  const targetDir = kind === 'component' ? componentDir(id, controllerHome) : subsystemDir(id, controllerHome);
+  const targetDir = extensionDir(kind, id, controllerHome);
   const dirExisted = existsSync(targetDir);
   if (dirExisted) {
     rmSync(targetDir, { recursive: true, force: true });
@@ -553,18 +635,33 @@ export function getSubsystemUiFile(
 export function getBotToolDescriptors(controllerHome?: string): BotExtensionToolDescriptor[] {
   const tools: BotExtensionToolDescriptor[] = [];
   for (const entry of listExtensions(controllerHome)) {
-    if (entry.kind !== 'subsystem' || !entry.enabled) continue;
-    const manifest = getSubsystem(entry.id, controllerHome);
-    if (!manifest?.enabled) continue;
-    for (const action of manifest.actions) {
-      tools.push({
-        toolName: `subsystem.${manifest.id}.${action.name}`,
-        extensionId: manifest.id,
-        actionName: action.name,
-        description: action.description,
-        readOnly: action.readOnly,
-        inputSchema: action.inputSchema,
-      });
+    if (!entry.enabled) continue;
+    if (entry.kind === 'subsystem') {
+      const manifest = getSubsystem(entry.id, controllerHome);
+      if (!manifest?.enabled) continue;
+      for (const action of manifest.actions) {
+        tools.push({
+          toolName: `subsystem.${manifest.id}.${action.name}`,
+          extensionId: manifest.id,
+          actionName: action.name,
+          description: action.description,
+          readOnly: action.readOnly,
+          inputSchema: action.inputSchema,
+        });
+      }
+    } else if (entry.kind === 'plugin') {
+      const manifest = getUserPlugin(entry.id, controllerHome);
+      if (!manifest?.enabled) continue;
+      for (const action of manifest.actions) {
+        tools.push({
+          toolName: `plugin.${manifest.id}.${action.name}`,
+          extensionId: manifest.id,
+          actionName: action.name,
+          description: action.description,
+          readOnly: action.readOnly,
+          inputSchema: action.inputSchema,
+        });
+      }
     }
   }
   return tools;
@@ -817,10 +914,7 @@ export function exportExtensionBackup(options: {
     : registry.entries;
 
   for (const item of selectedEntries) {
-    const sourceRoot =
-      item.kind === 'component'
-        ? componentDir(item.id, options.controllerHome)
-        : subsystemDir(item.id, options.controllerHome);
+    const sourceRoot = extensionDir(item.kind, item.id, options.controllerHome);
     const files = collectFilesRecursive(sourceRoot);
     for (const srcFile of files) {
       const relToExt = relative(root, srcFile).replaceAll('\\', '/');
@@ -873,7 +967,12 @@ function verifyBackupEntries(entries: ExtensionBackupEntry[], payloadRoot: strin
 }
 
 function rehydrateRestoredExtension(kind: ExtensionKind, id: string, controllerHome?: string): boolean {
-  const manifest = kind === 'component' ? getComponent(id, controllerHome) : getSubsystem(id, controllerHome);
+  const manifest =
+    kind === 'component'
+      ? getComponent(id, controllerHome)
+      : kind === 'subsystem'
+        ? getSubsystem(id, controllerHome)
+        : getUserPlugin(id, controllerHome);
   if (!manifest) return false;
   const pendingRestart = manifest.tier === 'tier2_restart';
   upsertRegistryEntry(
