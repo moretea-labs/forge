@@ -109,5 +109,19 @@ describe('Client Settings Service Groups & Actionable Readiness (#744 item 13)',
     expect(view.groups.presentation.map((s) => s.id)).toEqual(['chart-card']);
     expect(view.actionableRepairs.length).toBe(2);
     expect(view.actionableRepairs.map((r) => r.id)).toEqual(['vercel-deploy', 'pks-knowledge']);
+
+    const mcpGroupsRes = executeControllerExtensionsAction(controllerHome, 'service_groups', {});
+    expect(mcpGroupsRes.isError).not.toBe(true);
+    const mcpGroups = JSON.parse((mcpGroupsRes.content[0] as { text: string }).text) as ReturnType<
+      typeof projectClientSettingsServiceGroups
+    >;
+    expect(mcpGroups.counts.needsAttention).toBe(2);
+    expect(mcpGroups.actionableRepairs.map((r) => r.id)).toEqual(['vercel-deploy', 'pks-knowledge']);
+
+    const catalogRes = executeControllerExtensionsAction(controllerHome, 'catalog', {});
+    const catalog = JSON.parse((catalogRes.content[0] as { text: string }).text) as {
+      serviceGroups: ReturnType<typeof projectClientSettingsServiceGroups>;
+    };
+    expect(catalog.serviceGroups.counts.total).toBe(4);
   });
 });

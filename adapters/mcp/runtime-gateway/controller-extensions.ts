@@ -43,6 +43,7 @@ import type { HttpConnectorFetch } from '../../../src/runtime/plugins/http-api-c
 import type { CredentialChallengeState } from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
 import { listCanonicalPluginCapabilityAuthorizations } from '../../../src/runtime/plugins/capability-authorization-grants';
 import { listExternalPluginRegistrations } from '../../../src/runtime/plugins/external-registration';
+import { projectClientSettingsServiceGroups } from '../../../src/runtime/control-plane/facade/client-settings-services';
 import { result } from './result-adapter';
 
 export interface ControllerExtensionsRuntimeDeps {
@@ -121,8 +122,12 @@ export function executeControllerExtensionsAction(
         userPlugins,
         installedPlugins,
         extensionStatuses: listUnifiedExtensionServiceStatuses(controllerHome),
+        serviceGroups: projectClientSettingsServiceGroups(controllerHome),
         botTools: getBotToolDescriptors(controllerHome),
       });
+    }
+    case 'service_groups': {
+      return result(projectClientSettingsServiceGroups(controllerHome));
     }
     case 'extension_status': {
       const filterKind =
