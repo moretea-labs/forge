@@ -72,6 +72,7 @@ struct AgentAssistantMessageBody: View {
   let text: String
   var accessibilityIdentifierPrefix: String = "agent.streaming-response"
   var onExecuteCommand: ((String) -> Void)? = nil
+  var componentResolver: ((String) -> ForgeComponentManifest?)? = nil
 
   static func accessibilityPrefix(for messageID: String) -> String {
     "agent.message.\(messageID)"
@@ -109,7 +110,8 @@ struct AgentAssistantMessageBody: View {
         else { return .discarded }
         NSWorkspace.shared.open(url)
         return .handled
-      })
+      }
+    )
     .onAppear(perform: refreshSelectedTaskCache)
     .onChange(of: text) { _ in refreshSelectedTaskCache() }
   }
@@ -231,7 +233,7 @@ struct AgentAssistantMessageBody: View {
     case .forgeComponent(let payload):
       ForgeComponentHostBlockView(
         payload: payload,
-        manifest: nil,
+        manifest: componentResolver?(payload.componentId),
         onAskAgentRestyle: onReplySelection.map { reply in
           { componentId in
             reply("请调整组件 `\(componentId)` 的样式或布局配置，并递增组件版本（保持现有数据字段兼容）：")
