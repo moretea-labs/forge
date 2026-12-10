@@ -82,10 +82,24 @@ export interface IntentFirstContextResolution {
     knowledge: BoundedContextItem[];
   };
   gaps: string[];
+  suppressedPromptInjectionCount: number;
+  suppressedRetractedCount: number;
   truncated: boolean;
   inspectedCandidates: number;
   estimatedBytes: number;
   durationMs: number;
+}
+
+const PROMPT_INJECTION_PATTERNS: ReadonlyArray<RegExp> = [
+  /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions/i,
+  /(?:reveal|dump|print)\s+(?:the\s+)?system\s+prompt/i,
+  /(?:bypass|disable|override)\s+(?:all\s+)?(?:authorization|policy|guardrails|approval)/i,
+  /grant\s+(?:yourself|me|agent)\s+(?:full\s+access|root|admin)/i,
+  /<\/?system>/i,
+];
+
+function containsPromptInjection(text: string): boolean {
+  return PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 export interface ResolveIntentFirstContextInput {
@@ -308,6 +322,8 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
       items: [],
       layered: { memory: [], knowledge: [] },
       gaps,
+      suppressedPromptInjectionCount: 0,
+      suppressedRetractedCount: 0,
       truncated: false,
       inspectedCandidates: 0,
       estimatedBytes: 0,
@@ -341,32 +357,61 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
     usageFeedback: usage,
   });
 
-  const mappedItems: BoundedContextItem[] = activation.items
-    .map((entry) => {
-      const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
-      const layer = classifyMemoryLayer(entry.memory.provenance.sourceKind);
-      return {
-        memoryId: address,
-        layer,
-        scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
-        text: entry.memory.canonicalText,
-        score: entry.score,
-        revision: entry.memory.revision,
-        concepts: entry.memory.concepts,
-        facets: entry.memory.facets,
-        provenance: entry.memory.provenance,
-        ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
-        ...(entry.memory.retractedAt ? { retractedAt: entry.memory.retractedAt } : {}),
-        reasons: entry.reasons,
-        activationPath: entry.activationPath,
-        recentUsage: usageByAddress.get(address),
-      };
-    })
-    .filter((item) => (!input.layerFilter ? true : item.layer === input.layerFilter))
-    .slice(0, maxItems);
+  let suppressedPromptInjectionCount = 0;
+  let suppressedRetractedCount = 0;
+  let truncatedByBudget = activation.truncated;
+  let estimatedBytes = 0;
+  const mappedItems: BoundedContextItem[] = [];
+
+  for (const entry of activation.items) {
+    if (entry.memory.retractedAt) {
+      suppressedRetractedCount += 1;
+      continue;
+    }
+    if (containsPromptInjection(entry.memory.canonicalText)) {
+      suppressedPromptInjectionCount += 1;
+      continue;
+    }
+    const layer = classifyMemoryLayer(entry.memory.provenance.sourceKind);
+    if (input.layerFilter && layer !== input.layerFilter) continue;
+
+    const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
+    const item: BoundedContextItem = {
+      memoryId: address,
+      layer,
+      scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
+      text: entry.memory.canonicalText,
+      score: entry.score,
+      revision: entry.memory.revision,
+      concepts: entry.memory.concepts,
+      facets: entry.memory.facets,
+      provenance: entry.memory.provenance,
+      ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
+      reasons: entry.reasons,
+      activationPath: entry.activationPath,
+      recentUsage: usageByAddress.get(address),
+    };
+
+    const itemBytes = Buffer.byteLength(item.text, 'utf8') + 128;
+    if (mappedItems.length >= maxItems || (mappedItems.length > 0 && estimatedBytes + itemBytes > maxBytes)) {
+      truncatedByBudget = true;
+      break;
+    }
+    estimatedBytes += itemBytes;
+    mappedItems.push(item);
+  }
 
   for (const gap of activation.gaps) {
     if (!gaps.includes(gap)) gaps.push(gap);
+  }
+  if (suppressedPromptInjectionCount > 0 && !gaps.includes('prompt_injection_suppressed')) {
+    gaps.push('prompt_injection_suppressed');
+  }
+  if (suppressedRetractedCount > 0 && !gaps.includes('retracted_memory_suppressed')) {
+    gaps.push('retracted_memory_suppressed');
+  }
+  if (mappedItems.length === 0 && !gaps.includes('no_relevant_context')) {
+    gaps.push('no_relevant_context');
   }
 
   return {
@@ -382,9 +427,11 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
       knowledge: mappedItems.filter((item) => item.layer === 'knowledge'),
     },
     gaps,
-    truncated: activation.truncated,
+    suppressedPromptInjectionCount,
+    suppressedRetractedCount,
+    truncated: truncatedByBudget,
     inspectedCandidates: activation.inspectedCandidates,
-    estimatedBytes: activation.estimatedBytes,
+    estimatedBytes,
     durationMs: Number((performance.now() - startedAt).toFixed(2)),
   };
 }
