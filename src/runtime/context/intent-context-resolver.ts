@@ -1,0 +1,365 @@
+import { performance } from 'perf_hooks';
+import {
+  memoryAddressKey,
+  type ActivationPack,
+  type MemorySourceKind,
+  type MemoryUnit,
+} from '../../../packages/kernel/cognition/api/index';
+import {
+  readForgeInstanceIdentity,
+  type ProjectIdentity,
+  type ScopeRef,
+} from '../../../packages/kernel/identity/api/index';
+import {
+  DEFAULT_PERSONAL_WORKSPACE_ID,
+  listAllProjectIdentities,
+  listProjectPlacements,
+  resolveProjectForRepositoryPlacement,
+} from '../control-plane/workspace/workspace-store';
+import {
+  resolveProjectIntent,
+  type ProjectResolutionCandidate,
+  type ProjectResolutionInput,
+  type ProjectResolutionRepositoryHint,
+} from '../control-plane/workspace/project-intelligence';
+import { cognitiveUsageFeedbackForContext, resolveCognitiveAttention } from './cognitive-attention';
+
+export type ContextMemoryLayer = 'memory' | 'knowledge';
+
+export function classifyMemoryLayer(sourceKind: MemorySourceKind): ContextMemoryLayer {
+  return sourceKind === 'knowledge' ? 'knowledge' : 'memory';
+}
+
+export interface EntityRepositoryHintInput extends ProjectResolutionRepositoryHint {
+  enabled?: boolean;
+}
+
+export interface EntityResolutionSummary {
+  mode: 'explicit_repository' | 'intent_resolved' | 'ambiguous' | 'unauthorized' | 'unresolved';
+  query: string;
+  resolved?: ProjectResolutionCandidate & {
+    displayName: string;
+    workspaceId: string;
+    rootRequirementId?: string;
+    aliases: string[];
+    tags: string[];
+  };
+  candidates: Array<
+    ProjectResolutionCandidate & {
+      displayName: string;
+      authorized: boolean;
+    }
+  >;
+  ambiguous: boolean;
+}
+
+export interface BoundedContextItem {
+  memoryId: string;
+  layer: ContextMemoryLayer;
+  scope: { kind: ScopeRef['kind']; id: string };
+  text: string;
+  score: number;
+  revision: number;
+  concepts: string[];
+  facets: string[];
+  provenance: MemoryUnit['provenance'];
+  supersedesId?: string;
+  retractedAt?: string;
+  reasons: ActivationPack['items'][number]['reasons'];
+  activationPath: string[];
+  recentUsage?: ReturnType<typeof cognitiveUsageFeedbackForContext>[number];
+}
+
+export interface IntentFirstContextResolution {
+  schemaVersion: 1;
+  advisoryOnly: true;
+  authorityBoundary: string;
+  entityResolution: EntityResolutionSummary;
+  scopes: ScopeRef[];
+  items: BoundedContextItem[];
+  layered: {
+    memory: BoundedContextItem[];
+    knowledge: BoundedContextItem[];
+  };
+  gaps: string[];
+  truncated: boolean;
+  inspectedCandidates: number;
+  estimatedBytes: number;
+  durationMs: number;
+}
+
+export interface ResolveIntentFirstContextInput {
+  controllerHome: string;
+  query: string;
+  queryVariants?: readonly string[];
+  explicitRepository?: {
+    repoId: string;
+    checkoutId?: string;
+    displayName?: string;
+  };
+  authorizedRepositories?: readonly EntityRepositoryHintInput[];
+  layerFilter?: ContextMemoryLayer;
+  maxItems?: number;
+  maxBytes?: number;
+  now?: string;
+}
+
+function buildScopesForProject(
+  project: ProjectIdentity | undefined,
+  includeWorkspaceFallback: boolean,
+): { scopes: ScopeRef[]; gaps: string[] } {
+  if (!project) {
+    return includeWorkspaceFallback
+      ? {
+          scopes: [{ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID }],
+          gaps: ['project_placement_unavailable'],
+        }
+      : { scopes: [], gaps: ['entity_unresolved'] };
+  }
+  const scopes: ScopeRef[] = [
+    { schemaVersion: 1, kind: 'project', id: project.projectId },
+    { schemaVersion: 1, kind: 'workspace', id: project.workspaceId },
+  ];
+  if (project.rootRequirementId?.trim()) {
+    scopes.push({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
+  }
+  return { scopes, gaps: [] };
+}
+
+export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput): IntentFirstContextResolution {
+  const startedAt = performance.now();
+  const query = input.query.trim().slice(0, 4_000);
+  const now = input.now ?? new Date().toISOString();
+  const maxItems = Math.min(16, Math.max(1, Math.trunc(input.maxItems ?? 6)));
+  const maxBytes = Math.min(32 * 1024, Math.max(1024, Math.trunc(input.maxBytes ?? 12 * 1024)));
+
+  const instance = readForgeInstanceIdentity(input.controllerHome);
+  const allProjects = listAllProjectIdentities(input.controllerHome).map((record) => record.value);
+  const projectById = new Map(allProjects.map((project) => [project.projectId, project]));
+  const placements = instance
+    ? listProjectPlacements(input.controllerHome, instance.instanceId).map((r) => r.value)
+    : [];
+  const authorizedRepos = input.authorizedRepositories ?? [];
+  const authorizedRepoById = new Map(
+    authorizedRepos.filter((repo) => repo.enabled !== false).map((repo) => [repo.repositoryId, repo]),
+  );
+
+  let selectedProject: ProjectIdentity | undefined;
+  let entityResolution: EntityResolutionSummary;
+  const gaps: string[] = [];
+  if (!instance) gaps.push('forge_instance_identity_unavailable');
+
+  if (input.explicitRepository) {
+    selectedProject = instance
+      ? resolveProjectForRepositoryPlacement({
+          controllerHome: input.controllerHome,
+          forgeInstanceId: instance.instanceId,
+          repositoryId: input.explicitRepository.repoId,
+          checkoutId: input.explicitRepository.checkoutId,
+        })
+      : undefined;
+    entityResolution = {
+      mode: 'explicit_repository',
+      query,
+      resolved: selectedProject
+        ? {
+            projectId: selectedProject.projectId,
+            score: 100,
+            confidence: 'high',
+            matchKind: 'repository',
+            matchedValue: input.explicitRepository.repoId,
+            repositoryId: input.explicitRepository.repoId,
+            checkoutId: input.explicitRepository.checkoutId,
+            displayName: selectedProject.displayName,
+            workspaceId: selectedProject.workspaceId,
+            ...(selectedProject.rootRequirementId ? { rootRequirementId: selectedProject.rootRequirementId } : {}),
+            aliases: selectedProject.aliases ?? [],
+            tags: selectedProject.tags ?? [],
+          }
+        : undefined,
+      candidates: [],
+      ambiguous: false,
+    };
+  } else {
+    const resolutionInputs: ProjectResolutionInput[] = allProjects.map((project) => {
+      const repoHints = placements
+        .filter((placement) => placement.projectId === project.projectId)
+        .map((placement) => {
+          const repo = authorizedRepoById.get(placement.repositoryId);
+          return repo
+            ? {
+                repositoryId: placement.repositoryId,
+                displayName: repo.displayName,
+                remoteUrl: repo.remoteUrl,
+                checkoutId: placement.checkoutId ?? repo.checkoutId,
+              }
+            : {
+                repositoryId: placement.repositoryId,
+                checkoutId: placement.checkoutId,
+              };
+        });
+      return { project, repositories: repoHints };
+    });
+
+    const intentResult = resolveProjectIntent(query, resolutionInputs);
+    const isCandidateAuthorized = (candidate: ProjectResolutionCandidate): boolean => {
+      const projectPlacements = placements.filter((placement) => placement.projectId === candidate.projectId);
+      if (projectPlacements.length === 0) return true;
+      if (authorizedRepos.length === 0 && !candidate.repositoryId) return true;
+      return projectPlacements.some((placement) => authorizedRepoById.has(placement.repositoryId));
+    };
+
+    const annotatedCandidates = intentResult.candidates.map((candidate) => ({
+      ...candidate,
+      displayName: projectById.get(candidate.projectId)?.displayName ?? candidate.projectId,
+      authorized: isCandidateAuthorized(candidate),
+    }));
+
+    if (intentResult.resolved && !intentResult.ambiguous) {
+      const winner = projectById.get(intentResult.resolved.projectId);
+      const winnerAuthorized = isCandidateAuthorized(intentResult.resolved);
+      if (!winnerAuthorized) {
+        gaps.push('entity_match_unauthorized');
+        entityResolution = {
+          mode: 'unauthorized',
+          query,
+          candidates: annotatedCandidates,
+          ambiguous: false,
+        };
+      } else {
+        selectedProject = winner;
+        const primaryPlacement = placements.find(
+          (placement) =>
+            placement.projectId === intentResult.resolved!.projectId && authorizedRepoById.has(placement.repositoryId),
+        );
+        entityResolution = {
+          mode: 'intent_resolved',
+          query,
+          resolved: winner
+            ? {
+                ...intentResult.resolved,
+                repositoryId: intentResult.resolved.repositoryId ?? primaryPlacement?.repositoryId,
+                checkoutId: intentResult.resolved.checkoutId ?? primaryPlacement?.checkoutId,
+                displayName: winner.displayName,
+                workspaceId: winner.workspaceId,
+                ...(winner.rootRequirementId ? { rootRequirementId: winner.rootRequirementId } : {}),
+                aliases: winner.aliases ?? [],
+                tags: winner.tags ?? [],
+              }
+            : undefined,
+          candidates: annotatedCandidates,
+          ambiguous: false,
+        };
+      }
+    } else if (intentResult.ambiguous) {
+      gaps.push('entity_resolution_ambiguous');
+      entityResolution = {
+        mode: 'ambiguous',
+        query,
+        candidates: annotatedCandidates,
+        ambiguous: true,
+      };
+    } else {
+      gaps.push('entity_unresolved');
+      entityResolution = {
+        mode: 'unresolved',
+        query,
+        candidates: annotatedCandidates,
+        ambiguous: false,
+      };
+    }
+  }
+
+  // Only fall back to default workspace scope when an explicit repository has no project placement,
+  // or when no project was resolved without ambiguity/unauthorized block.
+  const allowWorkspaceFallback = Boolean(input.explicitRepository) || entityResolution.mode === 'unresolved';
+  const scopeResolution = buildScopesForProject(selectedProject, allowWorkspaceFallback);
+  for (const gap of scopeResolution.gaps) {
+    if (!gaps.includes(gap)) gaps.push(gap);
+  }
+
+  if (!query || scopeResolution.scopes.length === 0) {
+    return {
+      schemaVersion: 1,
+      advisoryOnly: true,
+      authorityBoundary:
+        'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.',
+      entityResolution,
+      scopes: scopeResolution.scopes,
+      items: [],
+      layered: { memory: [], knowledge: [] },
+      gaps,
+      truncated: false,
+      inspectedCandidates: 0,
+      estimatedBytes: 0,
+      durationMs: Number((performance.now() - startedAt).toFixed(2)),
+    };
+  }
+
+  const repoId = input.explicitRepository?.repoId ?? entityResolution.resolved?.repositoryId ?? 'repo-free';
+  const usage = cognitiveUsageFeedbackForContext({
+    controllerHome: input.controllerHome,
+    repoId,
+    scopes: scopeResolution.scopes,
+    ...(selectedProject ? { projectId: selectedProject.projectId } : {}),
+  });
+  const usageByAddress = new Map(usage.map((item) => [memoryAddressKey(item.address), item]));
+  const fetchLimit = input.layerFilter ? Math.min(16, maxItems * 2) : maxItems;
+  const activation = resolveCognitiveAttention({
+    controllerHome: input.controllerHome,
+    scopes: scopeResolution.scopes,
+    query,
+    queryVariants: input.queryVariants,
+    now,
+    maxItems: fetchLimit,
+    maxBytes,
+    usageFeedback: usage,
+  });
+
+  const mappedItems: BoundedContextItem[] = activation.items
+    .map((entry) => {
+      const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
+      const layer = classifyMemoryLayer(entry.memory.provenance.sourceKind);
+      return {
+        memoryId: address,
+        layer,
+        scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
+        text: entry.memory.canonicalText,
+        score: entry.score,
+        revision: entry.memory.revision,
+        concepts: entry.memory.concepts,
+        facets: entry.memory.facets,
+        provenance: entry.memory.provenance,
+        ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
+        ...(entry.memory.retractedAt ? { retractedAt: entry.memory.retractedAt } : {}),
+        reasons: entry.reasons,
+        activationPath: entry.activationPath,
+        recentUsage: usageByAddress.get(address),
+      };
+    })
+    .filter((item) => (!input.layerFilter ? true : item.layer === input.layerFilter))
+    .slice(0, maxItems);
+
+  for (const gap of activation.gaps) {
+    if (!gaps.includes(gap)) gaps.push(gap);
+  }
+
+  return {
+    schemaVersion: 1,
+    advisoryOnly: true,
+    authorityBoundary:
+      'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.',
+    entityResolution,
+    scopes: scopeResolution.scopes,
+    items: mappedItems,
+    layered: {
+      memory: mappedItems.filter((item) => item.layer === 'memory'),
+      knowledge: mappedItems.filter((item) => item.layer === 'knowledge'),
+    },
+    gaps,
+    truncated: activation.truncated,
+    inspectedCandidates: activation.inspectedCandidates,
+    estimatedBytes: activation.estimatedBytes,
+    durationMs: Number((performance.now() - startedAt).toFixed(2)),
+  };
+}

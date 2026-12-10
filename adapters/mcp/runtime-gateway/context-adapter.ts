@@ -66,6 +66,11 @@ import {
   cognitiveUsageFeedbackForContext,
   resolveCognitiveAttention,
 } from '../../../src/runtime/context/cognitive-attention';
+import {
+  classifyMemoryLayer,
+  resolveIntentFirstContext,
+  type ContextMemoryLayer,
+} from '../../../src/runtime/context/intent-context-resolver';
 import { invalidFacadeOperation } from './status-inbox-adapter';
 import { summarizeExecutionJob } from './runtime-tool-shared';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
@@ -113,12 +118,16 @@ function rhContextKnowledgeScopes(
       gaps: ['project_placement_unavailable'],
     };
   }
+  const scopes: ScopeRef[] = [
+    { schemaVersion: 1, kind: 'project', id: project.projectId },
+    { schemaVersion: 1, kind: 'workspace', id: project.workspaceId },
+  ];
+  if (project.rootRequirementId?.trim()) {
+    scopes.push({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
+  }
   return {
     projectId: project.projectId,
-    scopes: [
-      { schemaVersion: 1, kind: 'project', id: project.projectId },
-      { schemaVersion: 1, kind: 'workspace', id: project.workspaceId },
-    ],
+    scopes,
     gaps: [],
   };
 }
@@ -281,6 +290,7 @@ function rhContextKnowledgeAudit(
     items: audit.items.map((entry) => {
       const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
       return {
+        layer: classifyMemoryLayer(entry.memory.provenance.sourceKind),
         memory: entry.memory,
         relations: entry.relations,
         recentUsage: usageByAddress.get(address),
@@ -327,20 +337,28 @@ function rhContextLearningRecall(
       'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.',
     scopePolicy: 'unified_relevance_with_narrow_scope_prior',
     scopes: resolved.scopes,
-    items: activation.items.map((entry) => ({
-      memoryId: memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id }),
-      text: entry.memory.canonicalText,
-      score: entry.score,
-      reasons: entry.reasons,
-      activationPath: entry.activationPath,
-      facets: entry.memory.facets,
-      concepts: entry.memory.concepts,
-      provenance: entry.memory.provenance,
-      // Rejected/stale memory can still have a high lexical match score.
-      // Present actual feedback to the model; do not make Forge a semantic
-      // supersession judge or silently erase historically useful advice.
-      recentUsage: usageByAddress.get(memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id })),
-    })),
+    items: activation.items.map((entry) => {
+      const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
+      return {
+        memoryId: address,
+        layer: classifyMemoryLayer(entry.memory.provenance.sourceKind),
+        scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
+        revision: entry.memory.revision,
+        text: entry.memory.canonicalText,
+        score: entry.score,
+        reasons: entry.reasons,
+        activationPath: entry.activationPath,
+        facets: entry.memory.facets,
+        concepts: entry.memory.concepts,
+        provenance: entry.memory.provenance,
+        ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
+        ...(entry.memory.retractedAt ? { retractedAt: entry.memory.retractedAt } : {}),
+        // Rejected/stale memory can still have a high lexical match score.
+        // Present actual feedback to the model; do not make Forge a semantic
+        // supersession judge or silently erase historically useful advice.
+        recentUsage: usageByAddress.get(address),
+      };
+    }),
     gaps: [...resolved.gaps, ...activation.gaps],
     progressiveAttention: {
       workingSetBounded: true,
@@ -851,16 +869,56 @@ export async function callContextAdapter(
     const discovery = discoverCapabilities(ctx, args, operation, selectedOptional(ctx, args));
     if (discovery) return discovery;
   }
-  const repository = selected(ctx, args);
-
   if (advisoryReadRequested) {
-    const cognitionAudit = knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
-    const learningRecall =
-      recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
+    const repository = explicitSemanticNavigation.length === 0 ? selectedOptional(ctx, args) : selected(ctx, args);
+    const layerFilter: ContextMemoryLayer | undefined =
+      args.knowledge_layer === 'memory' || args.knowledge_layer === 'knowledge' ? args.knowledge_layer : undefined;
+    const repoFreeResolution =
+      !repository && (recallQuery || knowledgeAuditRequested)
+        ? resolveIntentFirstContext({
+            controllerHome: ctx.controllerHome,
+            query: recallQuery || (typeof args.knowledge_query === 'string' ? args.knowledge_query : ''),
+            queryVariants,
+            authorizedRepositories: ctx.repositoryAccess.list(ctx.controllerHome).map((repo) => ({
+              repositoryId: repo.repoId,
+              displayName: repo.displayName,
+              checkoutId: repo.activeCheckoutId,
+              enabled: repo.enabled,
+            })),
+            ...(layerFilter ? { layerFilter } : {}),
+          })
+        : undefined;
+    const cognitionAudit =
+      repository && knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
+    const learningRecall = repository
+      ? recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
         ? rhContextLearningRecall(ctx, repository, recallQuery, queryVariants)
+        : undefined
+      : repoFreeResolution && args.include_learning_recall !== false
+        ? {
+            advisoryOnly: true,
+            authorityBoundary: repoFreeResolution.authorityBoundary,
+            scopePolicy: 'intent_first_entity_resolution',
+            entityResolution: repoFreeResolution.entityResolution,
+            scopes: repoFreeResolution.scopes,
+            items: repoFreeResolution.items,
+            layered: repoFreeResolution.layered,
+            gaps: repoFreeResolution.gaps,
+            durationMs: repoFreeResolution.durationMs,
+            progressiveAttention: {
+              workingSetBounded: true,
+              moreCandidatesAvailable: repoFreeResolution.truncated,
+              inspectedCandidates: repoFreeResolution.inspectedCandidates,
+              modelDecision: repoFreeResolution.entityResolution.ambiguous
+                ? 'Entity resolution is ambiguous across multiple projects. Ask the user or specify repo_id/alias before binding repository-scoped actions.'
+                : repoFreeResolution.truncated
+                  ? 'This is an initial working set, not semantic completeness. Issue a narrower rh_context query if needed.'
+                  : 'Decide whether this working set is semantically sufficient.',
+            },
+          }
         : undefined;
     const semanticNavigation =
-      explicitSemanticNavigation.length > 0
+      repository && explicitSemanticNavigation.length > 0
         ? await rhContextSemanticNavigation(repository.canonicalRoot, ctx.policy, explicitSemanticNavigation, {
             repoId: repository.repoId,
             checkoutId: repository.activeCheckoutId,
@@ -874,16 +932,22 @@ export async function callContextAdapter(
       semanticNavigation!.errors.length > 0;
     const detailLevel = args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary';
     const auditItems = cognitionAudit && Array.isArray(cognitionAudit.items) ? cognitionAudit.items.length : 0;
+    const resolvedRepoId = repository?.repoId ?? repoFreeResolution?.entityResolution.resolved?.repositoryId ?? null;
     const facade = buildFacadeResult({
       status: semanticFailed ? 'failed' : 'ok',
       summary: semanticNavigation
         ? `Returned explicit semantic navigation for ${semanticNavigation.executed}/${semanticNavigation.requested} request(s).`
         : cognitionAudit
           ? `Retrieved ${auditItems} bounded learned-memory audit item(s).`
-          : 'Retrieved bounded advisory Cognitive context.',
+          : repoFreeResolution?.entityResolution.resolved
+            ? `Resolved entity "${repoFreeResolution.entityResolution.resolved.displayName}" and retrieved bounded Cognitive context.`
+            : repoFreeResolution?.entityResolution.ambiguous
+              ? 'Entity match is ambiguous across multiple projects; returning bounded candidates without binding.'
+              : 'Retrieved bounded advisory Cognitive context.',
       data: {
         operation,
-        repoId: repository.repoId,
+        repoId: resolvedRepoId,
+        ...(repoFreeResolution ? { entityResolution: repoFreeResolution.entityResolution } : {}),
         ...(cognitionAudit ? { cognitionAudit } : {}),
         ...(learningRecall ? { learningRecall } : {}),
         ...(semanticNavigation ? { semanticNavigation } : {}),
@@ -907,6 +971,7 @@ export async function callContextAdapter(
     return result(facade as unknown as Record<string, unknown>, semanticFailed);
   }
 
+  const repository = selected(ctx, args);
   const startedAt = performance.now();
   const requested = Array.isArray(args.requested_check_ids) ? args.requested_check_ids.map(String) : [];
   const detailLevel = args.detail_level === 'detail' || args.detail_level === 'raw' ? args.detail_level : 'summary';

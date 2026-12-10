@@ -129,6 +129,11 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
         enum: ['experience', 'outcome', 'knowledge', 'controller', 'system', 'external'],
         description: 'Optional provenance source-kind filter.',
       },
+      knowledge_layer: {
+        type: 'string',
+        enum: ['memory', 'knowledge'],
+        description: 'Optional logical layer filter separating experiential memory from versioned knowledge.',
+      },
       knowledge_limit: {
         type: 'number',
         minimum: 1,
