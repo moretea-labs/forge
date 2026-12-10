@@ -2,6 +2,12 @@
 
 This tutorial connects ChatGPT as the external controller for Forge. Forge stays local and loopback-bound; ChatGPT reaches it through either OpenAI Secure MCP Tunnel or an explicitly chosen HTTPS tunnel.
 
+## Sign in to the local Codex executor
+
+Run `forge chatgpt login` on the machine and under the OS user that runs Codex for Forge. Complete authorization in the browser, then run `forge chatgpt login-status` to verify the local session. If the browser callback is unavailable, enable device-code login in your ChatGPT security settings or workspace and run `forge chatgpt login --device-auth`.
+
+Forge uses the existing Codex executable selection (`FORGE_CODEX_EXECUTABLE` or `PATH`). Codex owns the credentials. Use the same `CODEX_HOME` as the local executor if you have configured a custom one.
+
 ## 1. Check ChatGPT availability first
 
 ChatGPT MCP availability is controlled by your ChatGPT plan/workspace and can change independently of Forge. Check OpenAI's current [Developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta) documentation before setup.

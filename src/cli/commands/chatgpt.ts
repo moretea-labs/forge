@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
+import { agentProcessEnv, resolveAgentExecutable } from '../../runtime/agents/executable-resolver';
 import {
   browserDoctor,
   cleanupSessions,
@@ -112,7 +114,8 @@ function parseThinking(value?: string): ThinkingLevel | undefined {
 
 function parseBrowserChannel(value?: string): NativeBrowserChannel | undefined {
   if (value === undefined) return undefined;
-  if (value === 'chrome' || value === 'chrome-beta' || value === 'chrome-dev' || value === 'chrome-canary') return value;
+  if (value === 'chrome' || value === 'chrome-beta' || value === 'chrome-dev' || value === 'chrome-canary')
+    return value;
   throw new Error(`invalid --browser-channel "${value}" (expected: chrome, chrome-beta, chrome-dev, chrome-canary)`);
 }
 
@@ -132,7 +135,16 @@ function parseNonNegativeInteger(name: string, value?: string): number | undefin
 
 function parseStatus(value?: string): BrowserSessionStatus | undefined {
   if (value === undefined) return undefined;
-  if (value === 'completed' || value === 'running' || value === 'incomplete_capture' || value === 'recoverable' || value === 'failed' || value === 'cancelled' || value === 'dry_run') return value;
+  if (
+    value === 'completed' ||
+    value === 'running' ||
+    value === 'incomplete_capture' ||
+    value === 'recoverable' ||
+    value === 'failed' ||
+    value === 'cancelled' ||
+    value === 'dry_run'
+  )
+    return value;
   throw new Error(`invalid --status "${value}"`);
 }
 
@@ -145,8 +157,35 @@ async function runChatgptAction(action: () => void | Promise<void>): Promise<voi
   }
 }
 
+function runCodexLogin(args: string[], timeout?: number): void {
+  const { executablePath } = resolveAgentExecutable('codex');
+  const result = spawnSync(executablePath, ['-c', 'forced_login_method="chatgpt"', 'login', ...args], {
+    env: agentProcessEnv(),
+    stdio: 'inherit',
+    timeout,
+  });
+  if (result.error) throw result.error;
+  if (result.signal) throw new Error(`Codex login was interrupted by ${result.signal}.`);
+  process.exitCode = result.status ?? 1;
+}
+
 export function buildChatgptCommand(): Command {
-  const chatgpt = new Command('chatgpt').description('Use a local ChatGPT Web browser session for forge planning and review workflows');
+  const chatgpt = new Command('chatgpt').description(
+    'Sign in to local Codex with ChatGPT or use a ChatGPT Web session',
+  );
+
+  chatgpt
+    .command('login')
+    .description('Sign in to the local Codex executor with ChatGPT')
+    .option('--device-auth', 'Use the official device-code flow for headless machines')
+    .action(({ deviceAuth }: { deviceAuth?: boolean }) =>
+      runChatgptAction(() => runCodexLogin(deviceAuth ? ['--device-auth'] : [])),
+    );
+
+  chatgpt
+    .command('login-status')
+    .description('Show the local Codex sign-in status')
+    .action(() => runChatgptAction(() => runCodexLogin(['status'], 10_000)));
 
   chatgpt
     .command('browser-setup')
@@ -174,7 +213,10 @@ export function buildChatgptCommand(): Command {
     .option('--repo <path>', 'Repository root to inspect', '.')
     .option('--profile-dir <path>', 'Ad hoc Chrome profile directory to authorize instead of the saved binding')
     .option('--profile-directory <name>', 'Chrome profile name when --profile-dir points at the user data directory')
-    .option('--browser-channel <channel>', 'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary')
+    .option(
+      '--browser-channel <channel>',
+      'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary',
+    )
     .option('--chatgpt-url <url>', 'ChatGPT URL to authorize')
     .option('--host <host>', 'Local bind host', '127.0.0.1')
     .option('--port <port>', 'Local bind port; defaults to the ChatGPT bridge port')
@@ -203,7 +245,10 @@ export function buildChatgptCommand(): Command {
     .option('--provider <provider>', 'Browser provider: oracle|native|bridge', 'oracle')
     .option('--profile-dir <path>', 'Ad hoc Chrome profile directory to validate instead of the saved binding')
     .option('--profile-directory <name>', 'Chrome profile name when --profile-dir points at the user data directory')
-    .option('--browser-channel <channel>', 'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary')
+    .option(
+      '--browser-channel <channel>',
+      'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary',
+    )
     .option('--chatgpt-url <url>', 'ChatGPT URL to validate')
     .option('--validate-session', 'Open the selected profile and verify ChatGPT composer readiness')
     .option('--timeout-ms <ms>', 'Native session validation timeout in milliseconds')
@@ -234,14 +279,27 @@ export function buildChatgptCommand(): Command {
     .option('--repo <path>', 'Repository root for files and session store', '.')
     .option('--title <title>', 'Session title slug')
     .requiredOption('--prompt <text>', 'Prompt to send to ChatGPT Web')
-    .option('--file <path>', 'Repo-relative workflow file to include inline', (value, previous: string[] = []) => [...previous, value], [])
-    .option('--follow-up <text>', 'Follow-up prompt for the same conversation', (value, previous: string[] = []) => [...previous, value], [])
+    .option(
+      '--file <path>',
+      'Repo-relative workflow file to include inline',
+      (value, previous: string[] = []) => [...previous, value],
+      [],
+    )
+    .option(
+      '--follow-up <text>',
+      'Follow-up prompt for the same conversation',
+      (value, previous: string[] = []) => [...previous, value],
+      [],
+    )
     .option('--model <label>', 'Requested ChatGPT model label')
     .option('--thinking <level>', 'Thinking level: light|standard|extended|heavy')
     .option('--provider <provider>', 'Browser provider: oracle|native|bridge', 'oracle')
     .option('--chatgpt-url <url>', 'ChatGPT URL to open')
     .option('--timeout-ms <ms>', 'Assistant timeout in milliseconds')
-    .option('--heartbeat <seconds>', 'Oracle provider heartbeat interval in seconds; 0 disables Oracle heartbeat (default: 59)')
+    .option(
+      '--heartbeat <seconds>',
+      'Oracle provider heartbeat interval in seconds; 0 disables Oracle heartbeat (default: 59)',
+    )
     .option('--max-inline-chars <chars>', 'Maximum inline chars per file', '120000')
     .option('--write-output <path>', 'Repo-relative path to copy final output')
     .option('--allow-absolute-output', 'Permit --write-output to target an absolute path')
@@ -249,7 +307,10 @@ export function buildChatgptCommand(): Command {
     .option('--manual-login', 'Document that manual login is expected before non-dry-run browser execution', true)
     .option('--profile-dir <path>', 'Native provider persistent browser profile directory')
     .option('--profile-directory <name>', 'Chrome profile name when --profile-dir points at the user data directory')
-    .option('--browser-channel <channel>', 'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary')
+    .option(
+      '--browser-channel <channel>',
+      'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary',
+    )
     .option('--keep-browser', 'Native provider leaves the browser open after the run')
     .option('--headless', 'Native provider runs the selected Chrome channel headless')
     .option('--oracle-bin <path>', 'Explicit oracle binary path (overrides FORGE_ORACLE_BIN / node_modules / PATH)')
@@ -282,13 +343,19 @@ export function buildChatgptCommand(): Command {
           headless: rawOpts.headless === true,
           oracleBin: rawOpts.oracleBin,
         });
-        console.log(JSON.stringify({
-          sessionId: result.sessionId,
-          status: result.status,
-          paths: result.paths,
-          dryRun: result.dryRun,
-          error: result.error,
-        }, null, 2));
+        console.log(
+          JSON.stringify(
+            {
+              sessionId: result.sessionId,
+              status: result.status,
+              paths: result.paths,
+              dryRun: result.dryRun,
+              error: result.error,
+            },
+            null,
+            2,
+          ),
+        );
         if (result.status !== 'completed' && result.status !== 'dry_run') process.exitCode = 1;
       });
     });
@@ -313,18 +380,29 @@ export function buildChatgptCommand(): Command {
     .option('--repo <path>', 'Repository root for files and session store', '.')
     .option('--title <title>', 'Session title slug')
     .requiredOption('--prompt <text>', 'Follow-up prompt to send to ChatGPT Web')
-    .option('--follow-up <text>', 'Additional follow-up prompt', (value, previous: string[] = []) => [...previous, value], [])
+    .option(
+      '--follow-up <text>',
+      'Additional follow-up prompt',
+      (value, previous: string[] = []) => [...previous, value],
+      [],
+    )
     .option('--model <label>', 'Override requested ChatGPT model label')
     .option('--thinking <level>', 'Thinking level: light|standard|extended|heavy')
     .option('--provider <provider>', 'Browser provider: oracle|native|bridge')
     .option('--timeout-ms <ms>', 'Assistant timeout in milliseconds')
-    .option('--heartbeat <seconds>', 'Oracle provider heartbeat interval in seconds; 0 disables Oracle heartbeat (default: 59)')
+    .option(
+      '--heartbeat <seconds>',
+      'Oracle provider heartbeat interval in seconds; 0 disables Oracle heartbeat (default: 59)',
+    )
     .option('--write-output <path>', 'Repo-relative path to copy final output')
     .option('--allow-absolute-output', 'Permit --write-output to target an absolute path')
     .option('--overwrite-output', 'Allow --write-output to replace an existing file')
     .option('--profile-dir <path>', 'Native provider persistent browser profile directory')
     .option('--profile-directory <name>', 'Chrome profile name when --profile-dir points at the user data directory')
-    .option('--browser-channel <channel>', 'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary')
+    .option(
+      '--browser-channel <channel>',
+      'Native provider Chrome channel: chrome|chrome-beta|chrome-dev|chrome-canary',
+    )
     .option('--keep-browser', 'Native provider leaves the browser open after the run')
     .option('--headless', 'Native provider runs the selected Chrome channel headless')
     .option('--oracle-bin <path>', 'Explicit oracle binary path (overrides FORGE_ORACLE_BIN / node_modules / PATH)')
@@ -354,21 +432,29 @@ export function buildChatgptCommand(): Command {
           headless: rawOpts.headless === true,
           oracleBin: rawOpts.oracleBin,
         });
-        console.log(JSON.stringify({
-          sourceSessionId: rawOpts.session,
-          sessionId: result.sessionId,
-          status: result.status,
-          paths: result.paths,
-          dryRun: result.dryRun,
-          error: result.error,
-        }, null, 2));
+        console.log(
+          JSON.stringify(
+            {
+              sourceSessionId: rawOpts.session,
+              sessionId: result.sessionId,
+              status: result.status,
+              paths: result.paths,
+              dryRun: result.dryRun,
+              error: result.error,
+            },
+            null,
+            2,
+          ),
+        );
         if (result.status !== 'completed' && result.status !== 'dry_run') process.exitCode = 1;
       });
     });
 
   chatgpt
     .command('browser-open')
-    .description('Print a saved ChatGPT browser session conversation URL; pass --launch to open it in the system browser')
+    .description(
+      'Print a saved ChatGPT browser session conversation URL; pass --launch to open it in the system browser',
+    )
     .argument('<session-id>', 'Session ID to open')
     .option('--repo <path>', 'Repository root', '.')
     .option('--launch', 'Launch the URL with the system browser')
@@ -405,23 +491,33 @@ export function buildChatgptCommand(): Command {
     .option('--limit <count>', 'Maximum sessions to remove')
     .option('--force', 'Actually remove candidate sessions')
     .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: BrowserCommonOptions & { olderThanDays?: string; status?: string; limit?: string; force?: boolean; json?: boolean }) => {
-      void runChatgptAction(() => {
-        const result = cleanupSessions(resolveRepoRoot(rawOpts.repo), {
-          olderThanDays: parsePositiveInteger('older-than-days', rawOpts.olderThanDays),
-          status: parseStatus(rawOpts.status),
-          limit: parsePositiveInteger('limit', rawOpts.limit),
-          dryRun: rawOpts.force !== true,
+    .action(
+      (
+        rawOpts: BrowserCommonOptions & {
+          olderThanDays?: string;
+          status?: string;
+          limit?: string;
+          force?: boolean;
+          json?: boolean;
+        },
+      ) => {
+        void runChatgptAction(() => {
+          const result = cleanupSessions(resolveRepoRoot(rawOpts.repo), {
+            olderThanDays: parsePositiveInteger('older-than-days', rawOpts.olderThanDays),
+            status: parseStatus(rawOpts.status),
+            limit: parsePositiveInteger('limit', rawOpts.limit),
+            dryRun: rawOpts.force !== true,
+          });
+          if (rawOpts.json === true) {
+            console.log(JSON.stringify(result, null, 2));
+            return;
+          }
+          console.log(`[forge chatgpt] dryRun=${result.dryRun}`);
+          console.log(`[forge chatgpt] candidates=${result.candidates.length}`);
+          for (const sessionId of result.dryRun ? result.candidates : result.removed) console.log(sessionId);
         });
-        if (rawOpts.json === true) {
-          console.log(JSON.stringify(result, null, 2));
-          return;
-        }
-        console.log(`[forge chatgpt] dryRun=${result.dryRun}`);
-        console.log(`[forge chatgpt] candidates=${result.candidates.length}`);
-        for (const sessionId of result.dryRun ? result.candidates : result.removed) console.log(sessionId);
-      });
-    });
+      },
+    );
 
   return chatgpt;
 }

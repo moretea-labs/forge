@@ -2,6 +2,12 @@
 
 本教程把 ChatGPT 接成 Forge 的外部主控。Forge 和 MCP 仍只监听本机 loopback；ChatGPT 通过 OpenAI Secure MCP Tunnel，或用户明确选择的 HTTPS tunnel 访问它。
 
+## 使用 ChatGPT 登录本地 Codex 执行器
+
+在运行 Forge 本地 Codex 执行器的设备上，用同一个系统账号执行 `forge chatgpt login`。在浏览器完成授权后，执行 `forge chatgpt login-status` 检查当前会话。若浏览器无法回调本机，请先在 ChatGPT 安全设置或工作区启用设备码登录，再执行 `forge chatgpt login --device-auth`。
+
+Forge 沿用现有 Codex 可执行文件选择规则（`FORGE_CODEX_EXECUTABLE` 或 `PATH`），由 Codex 管理凭据。若执行器配置了自定义 `CODEX_HOME`，登录时也使用同一个目录。
+
 ## 1. 先确认 ChatGPT 当前支持范围
 
 ChatGPT 的 MCP 能力由套餐、工作区和管理员策略决定，会独立于 Forge 变化。开始前请查看 OpenAI 当前的[开发者模式和 MCP 应用](https://help.openai.com/zh-hans-cn/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt-beta)说明。
