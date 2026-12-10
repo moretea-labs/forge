@@ -96,13 +96,14 @@ describe('Client E2E Convergence: #743 Bot + #723 Reconciler + #718 Unified Inbo
                 issueRefs: ['#36', '#37', '#44'],
               },
               githubIssueTree: {
-                milestone: 'v1.2',
+                frozenMilestone: 'v1.2',
                 issues: [
                   {
                     number: 36,
                     title: 'Core export parity',
                     state: 'closed',
                     labels: ['P0'],
+                    milestone: 'v1.2',
                     evidenceRefs: ['ci-run-36'],
                   },
                   {
@@ -110,6 +111,7 @@ describe('Client E2E Convergence: #743 Bot + #723 Reconciler + #718 Unified Inbo
                     title: 'Offline queue acceptance',
                     state: 'open',
                     labels: ['P0'],
+                    milestone: 'v1.2',
                     stage: 'interaction_acceptance',
                   },
                   { number: 44, title: 'Future theme polish', state: 'open', labels: ['P0', 'out-of-scope'] },
