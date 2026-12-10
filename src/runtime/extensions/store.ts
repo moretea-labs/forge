@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type {
   BotExtensionToolDescriptor,
   ComponentManifest,
@@ -52,6 +61,32 @@ function openSqlite(dbPath: string): SqliteDatabase {
     throw new Error('SQLITE_RUNTIME_UNAVAILABLE');
   }
   return new Ctor(dbPath);
+}
+
+function assertPathInside(baseDir: string, targetPath: string, errorCode: string, displayPath: string): string {
+  const resolvedBase = resolve(baseDir);
+  const resolvedTarget = resolve(baseDir, targetPath);
+  const rel = relative(resolvedBase, resolvedTarget);
+  if (rel === '' || rel === '.' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+    return resolvedTarget;
+  }
+  throw new Error(`${errorCode}: ${displayPath}`);
+}
+
+function createConsistentSqliteSnapshot(dbPath: string, destPath: string): void {
+  mkdirSync(dirname(destPath), { recursive: true });
+  if (existsSync(destPath)) {
+    rmSync(destPath, { force: true });
+  }
+  const db = openSqlite(dbPath);
+  try {
+    const escapedDest = destPath.replaceAll("'", "''");
+    db.exec(`VACUUM INTO '${escapedDest}'`);
+  } catch {
+    copyFileSync(dbPath, destPath);
+  } finally {
+    db.close();
+  }
 }
 
 function sha256File(filePath: string): string {
@@ -228,12 +263,12 @@ export function saveSubsystem(
   const dbPath = join(root, 'data.sqlite');
   let snapshotPath: string | undefined;
 
-  // Automatic pre-mutation snapshot if data.sqlite already exists
+  // Automatic consistent pre-mutation snapshot if data.sqlite already exists
   if (existsSync(dbPath)) {
     const snapDir = join(root, 'snapshots');
     mkdirSync(snapDir, { recursive: true });
     snapshotPath = join(snapDir, `data-${Date.now()}-before-v${manifest.version}.sqlite`);
-    copyFileSync(dbPath, snapshotPath);
+    createConsistentSqliteSnapshot(dbPath, snapshotPath);
   }
 
   const appliedMigrations: number[] = [];
@@ -247,15 +282,28 @@ export function saveSubsystem(
         version: number;
       }>;
       const appliedSet = new Set(appliedRows.map((row) => row.version));
-      for (const migration of manifest.migrations) {
-        if (appliedSet.has(migration.version)) continue;
-        db.exec(migration.sql);
-        db.prepare('INSERT INTO _forge_migrations (version, description, applied_at) VALUES (?, ?, ?)').run(
-          migration.version,
-          migration.description,
-          new Date().toISOString(),
-        );
-        appliedMigrations.push(migration.version);
+      const pendingMigrations = manifest.migrations.filter((migration) => !appliedSet.has(migration.version));
+      if (pendingMigrations.length > 0) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const migration of pendingMigrations) {
+            db.exec(migration.sql);
+            db.prepare('INSERT INTO _forge_migrations (version, description, applied_at) VALUES (?, ?, ?)').run(
+              migration.version,
+              migration.description,
+              new Date().toISOString(),
+            );
+            appliedMigrations.push(migration.version);
+          }
+          db.exec('COMMIT');
+        } catch (migrationError) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            // ignore rollback error when transaction already aborted
+          }
+          throw migrationError;
+        }
       }
     } finally {
       db.close();
@@ -264,13 +312,14 @@ export function saveSubsystem(
 
   if (uiFiles) {
     const uiRoot = join(root, 'ui');
+    const versionUiRoot = join(root, 'versions', `v${manifest.version}`, 'ui');
     for (const [relPath, content] of Object.entries(uiFiles)) {
-      const target = resolve(uiRoot, relPath);
-      if (!target.startsWith(resolve(uiRoot))) {
-        throw new Error(`INVALID_UI_RELATIVE_PATH: ${relPath}`);
-      }
+      const target = assertPathInside(uiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, content, 'utf8');
+      const archivedTarget = assertPathInside(versionUiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
+      mkdirSync(dirname(archivedTarget), { recursive: true });
+      writeFileSync(archivedTarget, content, 'utf8');
     }
   }
 
@@ -295,6 +344,28 @@ export function getSubsystem(id: string, controllerHome?: string): SubsystemMani
   return readJsonIfExists<SubsystemManifest>(join(subsystemDir(id, controllerHome), 'manifest.json'));
 }
 
+export function getSubsystemUiFile(
+  id: string,
+  relativePath?: string,
+  controllerHome?: string,
+): { id: string; entry: string; content: string } {
+  const manifest = getSubsystem(id, controllerHome);
+  if (!manifest) {
+    throw new Error(`SUBSYSTEM_NOT_FOUND: ${id}`);
+  }
+  const targetRel = (relativePath?.trim() || manifest.ui.entry).trim();
+  const uiRoot = join(subsystemDir(id, controllerHome), 'ui');
+  const fullPath = assertPathInside(uiRoot, targetRel, 'INVALID_UI_RELATIVE_PATH', targetRel);
+  if (!existsSync(fullPath)) {
+    throw new Error(`SUBSYSTEM_UI_FILE_NOT_FOUND: ${id}/${targetRel}`);
+  }
+  return {
+    id: manifest.id,
+    entry: targetRel,
+    content: readFileSync(fullPath, 'utf8'),
+  };
+}
+
 export function getBotToolDescriptors(controllerHome?: string): BotExtensionToolDescriptor[] {
   const tools: BotExtensionToolDescriptor[] = [];
   for (const entry of listExtensions(controllerHome)) {
@@ -315,11 +386,46 @@ export function getBotToolDescriptors(controllerHome?: string): BotExtensionTool
   return tools;
 }
 
+function buildNamedSqliteParams(sqlTemplate: string, input: Record<string, unknown>): Record<string, unknown> {
+  const bound: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (key.startsWith(':') || key.startsWith('$') || key.startsWith('@')) {
+      bound[key] = value;
+      continue;
+    }
+    if (sqlTemplate.includes(`$${key}`)) {
+      bound[`$${key}`] = value;
+    } else if (sqlTemplate.includes(`@${key}`)) {
+      bound[`@${key}`] = value;
+    } else {
+      bound[`:${key}`] = value;
+    }
+  }
+  return bound;
+}
+
+function validateNamedActionParams(
+  id: string,
+  actionName: string,
+  inputSchema: Record<string, unknown>,
+  input: Record<string, unknown>,
+): void {
+  const required = inputSchema.required;
+  if (Array.isArray(required)) {
+    for (const field of required) {
+      if (typeof field === 'string' && (input[field] === undefined || input[field] === null)) {
+        throw new Error(`SUBSYSTEM_ACTION_MISSING_PARAM: ${id}.${actionName} requires "${field}"`);
+      }
+    }
+  }
+}
+
 export function invokeSubsystemAction(
   id: string,
   actionName: string,
-  params: unknown[] = [],
+  params: unknown[] | Record<string, unknown> = [],
   controllerHome?: string,
+  options?: { requireReadOnly?: boolean },
 ): unknown {
   const manifest = getSubsystem(id, controllerHome);
   if (!manifest?.enabled) {
@@ -328,6 +434,9 @@ export function invokeSubsystemAction(
   const action = manifest.actions.find((item) => item.name === actionName);
   if (!action) {
     throw new Error(`SUBSYSTEM_ACTION_NOT_FOUND: ${id}.${actionName}`);
+  }
+  if (options?.requireReadOnly && !action.readOnly) {
+    throw new Error(`SUBSYSTEM_ACTION_NOT_READONLY: ${id}.${actionName}`);
   }
   if (!action.sqlTemplate) {
     throw new Error(`SUBSYSTEM_ACTION_NO_SQL_TEMPLATE: ${id}.${actionName}`);
@@ -341,8 +450,18 @@ export function invokeSubsystemAction(
   const dbPath = join(subsystemDir(id, controllerHome), 'data.sqlite');
   const db = openSqlite(dbPath);
   try {
+    if (action.readOnly) {
+      db.exec('PRAGMA query_only = ON');
+    }
     const stmt = db.prepare(action.sqlTemplate);
-    const result = action.readOnly ? stmt.all(...params) : stmt.run(...params);
+    let result: unknown;
+    if (Array.isArray(params)) {
+      result = action.readOnly ? stmt.all(...params) : stmt.run(...params);
+    } else {
+      validateNamedActionParams(id, actionName, action.inputSchema, params);
+      const named = buildNamedSqliteParams(action.sqlTemplate, params);
+      result = action.readOnly ? stmt.all(named) : stmt.run(named);
+    }
     stmt.finalize?.();
     return result;
   } finally {
@@ -394,7 +513,11 @@ export function exportExtensionBackup(options: {
       }
       const destFile = join(bundleDir, 'payload', relToExt);
       mkdirSync(dirname(destFile), { recursive: true });
-      copyFileSync(srcFile, destFile);
+      if (relToExt.endsWith('/data.sqlite')) {
+        createConsistentSqliteSnapshot(srcFile, destFile);
+      } else {
+        copyFileSync(srcFile, destFile);
+      }
       entries.push({
         kind: item.kind,
         id: item.id,
@@ -419,8 +542,8 @@ export function exportExtensionBackup(options: {
 
 function verifyBackupEntries(entries: ExtensionBackupEntry[], payloadRoot: string): void {
   for (const entry of entries) {
-    const srcFile = resolve(payloadRoot, entry.relativePath);
-    if (!srcFile.startsWith(payloadRoot) || !existsSync(srcFile)) {
+    const srcFile = assertPathInside(payloadRoot, entry.relativePath, 'BACKUP_ENTRY_MISSING', entry.relativePath);
+    if (!existsSync(srcFile)) {
       throw new Error(`BACKUP_ENTRY_MISSING: ${entry.relativePath}`);
     }
     if (sha256File(srcFile) !== entry.sha256) {
@@ -468,11 +591,8 @@ export function importExtensionBackup(options: { bundleDir: string; controllerHo
   const restoredIds = new Set<string>();
   const pendingRestartIds = new Set<string>();
   for (const entry of bundle.entries) {
-    const srcFile = resolve(payloadRoot, entry.relativePath);
-    const destFile = resolve(root, entry.relativePath);
-    if (!destFile.startsWith(resolve(root))) {
-      throw new Error(`INVALID_RESTORE_PATH: ${entry.relativePath}`);
-    }
+    const srcFile = assertPathInside(payloadRoot, entry.relativePath, 'BACKUP_ENTRY_MISSING', entry.relativePath);
+    const destFile = assertPathInside(root, entry.relativePath, 'INVALID_RESTORE_PATH', entry.relativePath);
     mkdirSync(dirname(destFile), { recursive: true });
     copyFileSync(srcFile, destFile);
     restoredIds.add(`${entry.kind}:${entry.id}`);
@@ -488,29 +608,5 @@ export function importExtensionBackup(options: { bundleDir: string; controllerHo
   return {
     restoredIds: [...restoredIds],
     pendingRestartIds: [...pendingRestartIds],
-  };
-}
-
-export function getSubsystemUiFile(
-  id: string,
-  relativePath: string | undefined,
-  controllerHome?: string,
-): { path: string; content: string } {
-  const manifest = getSubsystem(id, controllerHome);
-  if (!manifest) {
-    throw new Error(`SUBSYSTEM_NOT_FOUND: ${id}`);
-  }
-  const rel = relativePath?.trim() || manifest.ui?.entry || 'index.html';
-  const uiRoot = resolve(join(subsystemDir(id, controllerHome), 'ui'));
-  const resolved = resolve(uiRoot, rel);
-  if (!resolved.startsWith(uiRoot + '/') && resolved !== uiRoot) {
-    throw new Error(`INVALID_UI_RELATIVE_PATH: ${rel}`);
-  }
-  if (!existsSync(resolved)) {
-    throw new Error(`SUBSYSTEM_UI_FILE_NOT_FOUND: ${id}:${rel}`);
-  }
-  return {
-    path: rel,
-    content: readFileSync(resolved, 'utf8'),
   };
 }

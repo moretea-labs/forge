@@ -60,7 +60,9 @@ public struct ForgeSubsystemWorkspaceView: View {
                   .foregroundStyle(subsystem.tier == .tier2Restart ? .orange : .green)
                   .padding(.horizontal, 7)
                   .padding(.vertical, 2)
-                  .background((subsystem.tier == .tier2Restart ? Color.orange : Color.green).opacity(0.13), in: Capsule())
+                  .background(
+                    (subsystem.tier == .tier2Restart ? Color.orange : Color.green).opacity(0.13),
+                    in: Capsule())
               }
               Text(subsystem.description)
                 .font(.system(size: 11.5))
@@ -83,7 +85,9 @@ public struct ForgeSubsystemWorkspaceView: View {
                   .font(.system(size: 11.5, weight: .medium))
                   .padding(.horizontal, 9)
                   .padding(.vertical, 5)
-                  .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                  .background(
+                    Color.primary.opacity(0.06),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
               }
               .buttonStyle(.plain)
             }
@@ -108,11 +112,14 @@ public struct ForgeSubsystemWorkspaceView: View {
               .foregroundStyle(.white)
               .padding(.horizontal, 10)
               .padding(.vertical, 5)
-              .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+              .background(
+                Color.accentColor, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(
+              Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
             .overlay {
               RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
@@ -120,7 +127,9 @@ public struct ForgeSubsystemWorkspaceView: View {
           }
         }
         .padding(14)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+          Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
         .overlay {
           RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
@@ -138,9 +147,12 @@ public struct ForgeSubsystemWorkspaceView: View {
             )
           } else {
             VStack(alignment: .leading, spacing: 10) {
-              Label("隔离存储区：ControllerHome/extensions/subsystems/\(subsystem.id)/data.sqlite", systemImage: "cylinder.split.1x2")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(.secondary)
+              Label(
+                "隔离存储区：ControllerHome/extensions/subsystems/\(subsystem.id)/data.sqlite",
+                systemImage: "cylinder.split.1x2"
+              )
+              .font(.system(size: 11.5, design: .monospaced))
+              .foregroundStyle(.secondary)
               if !subsystem.linkedComponentIds.isEmpty {
                 HStack(spacing: 6) {
                   Text("关联展示组件：")
@@ -155,9 +167,11 @@ public struct ForgeSubsystemWorkspaceView: View {
                   }
                 }
               }
-              Text("入口视图：\(subsystem.ui.entry)（渲染模式：\(subsystem.ui.mode.rawValue)）。升级 Schema 前系统会自动对 data.sqlite 生成回滚快照。")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+              Text(
+                "入口视图：\(subsystem.ui.entry)（渲染模式：\(subsystem.ui.mode.rawValue)）。升级 Schema 前系统会自动对 data.sqlite 生成回滚快照。"
+              )
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
               Spacer()
             }
             .padding(16)
@@ -165,7 +179,9 @@ public struct ForgeSubsystemWorkspaceView: View {
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+          Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
         .overlay {
           RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)

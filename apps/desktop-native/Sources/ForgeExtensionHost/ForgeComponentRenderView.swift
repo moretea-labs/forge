@@ -17,7 +17,9 @@ public struct ForgeComponentPayload: Equatable, Sendable {
       !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return nil }
     let payloadObj = obj["payload"] ?? obj["data"] ?? [:]
-    guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys]),
+    guard
+      let payloadData = try? JSONSerialization.data(
+        withJSONObject: payloadObj, options: [.sortedKeys]),
       let payloadStr = String(data: payloadData, encoding: .utf8)
     else { return nil }
     return ForgeComponentPayload(componentId: id, payloadJSON: payloadStr)
@@ -56,12 +58,15 @@ public struct ForgeMermaidBlockView: View {
         Button {
           showSource.toggle()
         } label: {
-          Label(showSource ? "预览" : "源码", systemImage: showSource ? "eye" : "chevron.left.forwardslash.chevron.right")
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.secondary.opacity(0.10), in: Capsule())
+          Label(
+            showSource ? "预览" : "源码",
+            systemImage: showSource ? "eye" : "chevron.left.forwardslash.chevron.right"
+          )
+          .font(.system(size: 10.5, weight: .medium))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(Color.secondary.opacity(0.10), in: Capsule())
         }
         .buttonStyle(.plain)
 
@@ -88,7 +93,8 @@ public struct ForgeMermaidBlockView: View {
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(8)
-          .background(Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .background(
+            Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       } else {
         ForgeSandboxedWebHostView(
           htmlBody: """
@@ -101,7 +107,9 @@ public struct ForgeMermaidBlockView: View {
       }
     }
     .padding(12)
-    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .background(
+      Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
     .overlay {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
@@ -186,11 +194,14 @@ public struct ForgeComponentHostBlockView: View {
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(8)
-          .background(Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .background(
+            Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       }
     }
     .padding(12)
-    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .background(
+      Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
     .overlay {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)

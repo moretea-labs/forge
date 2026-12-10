@@ -8,7 +8,9 @@ public enum ForgeSandboxedWebPolicy {
 
   private static let validTokenKeyRegex = try? NSRegularExpression(pattern: "^[a-z0-9-]+$")
 
-  public static func sanitizeStyleTokens(_ styleTokens: [String: String]) -> [(key: String, value: String)] {
+  public static func sanitizeStyleTokens(_ styleTokens: [String: String]) -> [(
+    key: String, value: String
+  )] {
     styleTokens
       .sorted(by: { $0.key < $1.key })
       .compactMap { key, rawValue in
@@ -206,7 +208,9 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     coordinator.webView = nil
   }
 
-  public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+  public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate,
+    WKScriptMessageHandler
+  {
     var lastLoadedHTML: String?
     weak var webView: WKWebView?
     var onAction: ((String, Any?) -> Void)?
@@ -245,7 +249,9 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       nil
     }
 
-    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    public func webView(
+      _ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error
+    ) {
       onRenderError?(error.localizedDescription)
     }
 
@@ -275,7 +281,8 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
             let result = try await onInvoke(action, payload)
             self.dispatchResponse(requestId: requestId, ok: true, value: result ?? NSNull())
           } catch {
-            self.dispatchResponse(requestId: requestId, ok: false, value: error.localizedDescription)
+            self.dispatchResponse(
+              requestId: requestId, ok: false, value: error.localizedDescription)
           }
         }
         return
@@ -289,7 +296,8 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       guard let webView else { return }
       let reqJSON = Self.encodeJSArgument(requestId) ?? "\"\""
       let valJSON = Self.encodeJSArgument(value) ?? "null"
-      let script = "window.__forgeResolve && window.__forgeResolve(\(reqJSON), \(ok ? "true" : "false"), \(valJSON));"
+      let script =
+        "window.__forgeResolve && window.__forgeResolve(\(reqJSON), \(ok ? "true" : "false"), \(valJSON));"
       webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
