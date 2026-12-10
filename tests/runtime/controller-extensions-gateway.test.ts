@@ -34,9 +34,7 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
     };
     expect(catalog.entries.map((e) => e.id)).toContain('investment-tracker');
     expect(catalog.entries.map((e) => e.id)).toContain('investment-daily-summary');
-    expect(catalog.botTools.map((t) => t.toolName)).toContain(
-      'subsystem.investment-tracker.query_recent_summary',
-    );
+    expect(catalog.botTools.map((t) => t.toolName)).toContain('subsystem.investment-tracker.query_recent_summary');
 
     executeControllerExtensionsAction(home, 'invoke_subsystem', {
       id: 'investment-tracker',
@@ -55,7 +53,12 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
       params: ['2026-09-10'],
     });
     const summary = JSON.parse((summaryRes.content[0] as { text: string }).text) as {
-      data: { symbol: string; currency: string; entry_count: number; total_amount: number }[];
+      data: Array<{
+        symbol: string;
+        currency: string;
+        entry_count: number;
+        total_amount: number;
+      }>;
     };
     expect(summary.data).toEqual([{ symbol: 'AAPL', currency: 'USD', entry_count: 2, total_amount: 4000 }]);
 
