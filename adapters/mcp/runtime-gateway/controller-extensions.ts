@@ -23,9 +23,7 @@ import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/
 import { result } from './result-adapter';
 
 function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function parseActionParams(value: unknown): unknown[] {
@@ -125,7 +123,8 @@ export function executeControllerExtensionsAction(
     }
     case 'export_backup': {
       const mode = (input.mode === 'design_only' ? 'design_only' : 'full_backup') as ExtensionBackupMode;
-      const outputDir = typeof input.outputDir === 'string' && input.outputDir.trim() ? input.outputDir.trim() : undefined;
+      const outputDir =
+        typeof input.outputDir === 'string' && input.outputDir.trim() ? input.outputDir.trim() : undefined;
       return result(exportExtensionBackup({ mode, outputDir, controllerHome }));
     }
     case 'import_backup': {

@@ -31,13 +31,21 @@ private struct ExtensionBlueprint: Identifiable {
 struct ForgeExtensionsHubPane: View {
   @ObservedObject var model: NativeWorkspace
   let filterKind: ForgeExtensionKind
-  @State private var coordinator = ForgeExtensionHostCoordinator()
+  @ObservedObject private var coordinator: ForgeExtensionHostCoordinator
   @State private var selectedSubsystemID: String?
+  @State private var selectedSubsystemHTML: String?
+  @State private var loadingSubsystemUI = false
   @State private var searchQuery = ""
   @State private var filter: ForgeExtensionFilter = .all
   @State private var loading = false
   @State private var statusBanner: (text: String, isError: Bool)?
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace, filterKind: ForgeExtensionKind) {
+    self._model = ObservedObject(wrappedValue: model)
+    self.filterKind = filterKind
+    self._coordinator = ObservedObject(wrappedValue: model.extensionHost)
+  }
 
   private var kindEntries: [ForgeExtensionRegistryEntry] {
     coordinator.entries.filter { $0.kind == filterKind }
@@ -94,7 +102,8 @@ struct ForgeExtensionsHubPane: View {
         symbol: "briefcase.fill",
         badge: "Isolated SQLite · Bot 工具",
         summary: "独立 SQLite 管理持仓与交易流水；问 Bot「过去三个月投资情况」可直接聚合，主工作区支持全屏浏览与筛选。",
-        prompt: "帮我创建并启用「投资管理子系统（investment-tracker）」：包含独立 SQLite 表结构、记录交易与查询过去三个月汇总的 Bot 工具，以及主工作区看板。"
+        prompt:
+          "帮我创建并启用「投资管理子系统（investment-tracker）」：包含独立 SQLite 表结构、记录交易与查询过去三个月汇总的 Bot 工具，以及主工作区看板。"
       ),
       ExtensionBlueprint(
         id: "bp-reading-subsystem",
@@ -116,7 +125,10 @@ struct ForgeExtensionsHubPane: View {
     {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 10) {
-          Button { selectedSubsystemID = nil } label: {
+          Button {
+            selectedSubsystemID = nil
+            selectedSubsystemHTML = nil
+          } label: {
             Label("返回子系统管理", systemImage: "chevron.left")
           }
           .buttonStyle(.forgeSecondary)
@@ -128,14 +140,22 @@ struct ForgeExtensionsHubPane: View {
         ForgeSubsystemWorkspaceView(
           subsystem: manifest,
           pendingRestart: coordinator.pendingRestartIDs.contains(manifest.id),
-          htmlEntryContent: nil,
+          htmlEntryContent: selectedSubsystemHTML,
+          isLoadingUI: loadingSubsystemUI,
           onAskAgentModify: { target in
             openInBotDraft("请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移）：")
           },
           onExportBackup: { _ in
             Task { await exportBackup(mode: "full_backup") }
+          },
+          onInvokeAction: { action, payload in
+            try await model.invokeSubsystemAction(
+              id: manifest.id, actionName: action, params: payload)
           }
         )
+      }
+      .task(id: selectedID) {
+        await loadSubsystemUI(id: selectedID)
       }
     } else {
       ScrollView {
@@ -165,9 +185,12 @@ struct ForgeExtensionsHubPane: View {
           RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(theme.semantic.accent.color.opacity(0.14))
             .frame(width: 38, height: 38)
-          Image(systemName: filterKind == .component ? "square.grid.2x2.fill" : "square.stack.3d.up.fill")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(theme.semantic.accent.color)
+          Image(
+            systemName: filterKind == .component
+              ? "square.grid.2x2.fill" : "square.stack.3d.up.fill"
+          )
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(theme.semantic.accent.color)
         }
 
         VStack(alignment: .leading, spacing: 4) {
@@ -207,15 +230,23 @@ struct ForgeExtensionsHubPane: View {
           .menuStyle(.borderlessButton)
           .padding(.horizontal, 10)
           .frame(height: 28)
-          .background(theme.surfaces.controlSecondary.color, in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous))
+          .background(
+            theme.surfaces.controlSecondary.color,
+            in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+          )
           .overlay {
             RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
               .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
           }
 
-          Button { Task { await loadCatalog() } } label: {
-            if loading { ProgressView().controlSize(.small) }
-            else { Label("刷新", systemImage: "arrow.clockwise") }
+          Button {
+            Task { await loadCatalog() }
+          } label: {
+            if loading {
+              ProgressView().controlSize(.small)
+            } else {
+              Label("刷新", systemImage: "arrow.clockwise")
+            }
           }
           .buttonStyle(.forgeSecondary)
           .disabled(loading)
@@ -248,7 +279,9 @@ struct ForgeExtensionsHubPane: View {
         .textFieldStyle(.plain)
         .font(.system(size: 12))
         if !searchQuery.isEmpty {
-          Button { searchQuery = "" } label: {
+          Button {
+            searchQuery = ""
+          } label: {
             Image(systemName: "xmark.circle.fill")
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.secondary.color)
@@ -258,13 +291,17 @@ struct ForgeExtensionsHubPane: View {
       }
       .padding(.horizontal, 10)
       .frame(height: 30)
-      .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous))
+      .background(
+        theme.surfaces.input.color,
+        in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+      )
       .overlay {
         RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
           .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
       }
 
-      ForgeSegmentedControl(options: ForgeExtensionFilter.allCases, selection: $filter, title: { $0.rawValue })
+      ForgeSegmentedControl(
+        options: ForgeExtensionFilter.allCases, selection: $filter, title: { $0.rawValue })
     }
   }
 
@@ -292,9 +329,12 @@ struct ForgeExtensionsHubPane: View {
 
   private var installedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(filterKind == .component ? "已保存组件（\(filteredEntries.count)）" : "已安装子系统（\(filteredEntries.count)）")
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(theme.ink.secondary.color)
+      Text(
+        filterKind == .component
+          ? "已保存组件（\(filteredEntries.count)）" : "已安装子系统（\(filteredEntries.count)）"
+      )
+      .font(.system(size: 12, weight: .semibold))
+      .foregroundStyle(theme.ink.secondary.color)
 
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12)], spacing: 12) {
         ForEach(filteredEntries) { entry in extensionCard(for: entry) }
@@ -347,17 +387,22 @@ struct ForgeExtensionsHubPane: View {
 
         Spacer(minLength: 6)
 
-        Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in Task { await toggleEnabled(entry) } }))
-          .toggleStyle(.switch)
-          .controlSize(.small)
-          .labelsHidden()
+        Toggle(
+          "",
+          isOn: Binding(get: { entry.enabled }, set: { _ in Task { await toggleEnabled(entry) } })
+        )
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .labelsHidden()
       }
 
       Divider().opacity(0.28)
 
       HStack(spacing: 8) {
         if filterKind == .subsystem {
-          Button { selectedSubsystemID = entry.id } label: {
+          Button {
+            selectedSubsystemID = entry.id
+          } label: {
             Label("主工作区打开", systemImage: "rectangle.inset.filled")
           }
           .buttonStyle(.forgePrimary)
@@ -391,9 +436,11 @@ struct ForgeExtensionsHubPane: View {
   private var emptyStateCard: some View {
     ForgeSurfaceCard {
       HStack(spacing: 12) {
-        Image(systemName: filterKind == .component ? "sparkles.rectangle.stack" : "cube.transparent")
-          .font(.system(size: 22))
-          .foregroundStyle(theme.semantic.accent.color)
+        Image(
+          systemName: filterKind == .component ? "sparkles.rectangle.stack" : "cube.transparent"
+        )
+        .font(.system(size: 22))
+        .foregroundStyle(theme.semantic.accent.color)
         VStack(alignment: .leading, spacing: 3) {
           Text(filterKind == .component ? "尚未固定任何展示组件" : "尚未安装任何内嵌子系统")
             .font(.system(size: 13, weight: .semibold))
@@ -440,9 +487,20 @@ struct ForgeExtensionsHubPane: View {
                   .fixedSize(horizontal: false, vertical: true)
               }
             }
-            HStack {
+            HStack(spacing: 8) {
               Spacer()
-              Button { openInBotDraft(bp.prompt) } label: {
+              if bp.id == "bp-invest-subsystem" {
+                Button {
+                  Task { await installPreset("investment-tracker") }
+                } label: {
+                  Label("一键安装预设", systemImage: "bolt.fill")
+                }
+                .buttonStyle(.forgePrimary)
+                .disabled(loading)
+              }
+              Button {
+                openInBotDraft(bp.prompt)
+              } label: {
                 Label("交由 Bot 生成", systemImage: "sparkles")
               }
               .buttonStyle(.forgeSecondary)
@@ -464,28 +522,39 @@ struct ForgeExtensionsHubPane: View {
 
   private func openInBotDraft(_ prompt: String) {
     model.draft = prompt
-    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+    NotificationCenter.default.post(
+      name: .forgeNavigateDestination, object: DetaillessDestination.bot)
   }
 
   private func loadCatalog() async {
     loading = true
     defer { loading = false }
+    await model.refreshExtensionCatalog()
+  }
+
+  private func loadSubsystemUI(id: String) async {
+    loadingSubsystemUI = true
+    selectedSubsystemHTML = nil
+    defer { loadingSubsystemUI = false }
     do {
-      let raw = try await ForgeBridge.request("ext_catalog", [:])
-      let data = try JSONSerialization.data(withJSONObject: raw)
-      struct CatalogResponse: Decodable {
-        let entries: [ForgeExtensionRegistryEntry]?
-        let components: [ForgeComponentManifest]?
-        let subsystems: [ForgeSubsystemManifest]?
-      }
-      let decoded = try JSONDecoder().decode(CatalogResponse.self, from: data)
-      coordinator.applyCatalog(
-        entries: decoded.entries ?? [],
-        components: decoded.components ?? [],
-        subsystems: decoded.subsystems ?? []
-      )
+      selectedSubsystemHTML = try await model.fetchSubsystemUI(id: id)
     } catch {
-      statusBanner = ("加载扩展目录失败：\(error.localizedDescription)", true)
+      statusBanner = ("加载子系统界面失败：\(error.localizedDescription)", true)
+    }
+  }
+
+  private func installPreset(_ preset: String) async {
+    loading = true
+    defer { loading = false }
+    do {
+      _ = try await ForgeBridge.request(
+        "ext_mutate_def",
+        ["action": "install_preset", "preset": preset]
+      )
+      statusBanner = ("已一键安装预设子系统：\(preset)", false)
+      await loadCatalog()
+    } catch {
+      statusBanner = ("安装预设失败：\(error.localizedDescription)", true)
     }
   }
 
@@ -495,7 +564,10 @@ struct ForgeExtensionsHubPane: View {
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
-        ["action": "set_enabled", "kind": entry.kind.rawValue, "id": entry.id, "enabled": !entry.enabled]
+        [
+          "action": "set_enabled", "kind": entry.kind.rawValue, "id": entry.id,
+          "enabled": !entry.enabled,
+        ]
       )
       await loadCatalog()
     } catch {
@@ -522,7 +594,8 @@ struct ForgeExtensionsHubPane: View {
     loading = true
     defer { loading = false }
     do {
-      let raw = try await ForgeBridge.request("ext_backup", ["action": "export_backup", "mode": mode])
+      let raw = try await ForgeBridge.request(
+        "ext_backup", ["action": "export_backup", "mode": mode])
       if let path = raw["bundleDir"] as? String {
         statusBanner = ("备份已导出：\(path)", false)
       } else {
@@ -544,7 +617,8 @@ struct ForgeExtensionsHubPane: View {
       loading = true
       defer { loading = false }
       do {
-        let raw = try await ForgeBridge.request("ext_backup", ["action": "import_backup", "bundleDir": url.path])
+        let raw = try await ForgeBridge.request(
+          "ext_backup", ["action": "import_backup", "bundleDir": url.path])
         let pending = (raw["pendingRestartIds"] as? [String]) ?? []
         statusBanner = (
           pending.isEmpty
