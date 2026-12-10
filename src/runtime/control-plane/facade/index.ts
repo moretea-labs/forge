@@ -15,3 +15,4 @@ export * from './requirement-authority';
 export * from './handoff-inbox-application';
 export * from './detailless-client-projection';
 export * from './bot-deterministic-dispatch';
+export * from '../../events/event-inbox-projection';
