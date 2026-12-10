@@ -1,0 +1,290 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { executeControllerExtensionsAction } from '../../adapters/mcp/runtime-gateway/controller-extensions';
+import type { ComponentManifest, SubsystemManifest } from '../../packages/protocols/client/extensions-contract';
+import {
+  assertSubsystemCapabilityAllowed,
+  assertSubsystemNetworkAllowed,
+  exportExtensionBackup,
+  getSubsystem,
+  getSubsystemUiFile,
+  importExtensionBackup,
+  invokeSubsystemAction,
+  revokeSubsystemCapabilities,
+  saveComponent,
+  saveSubsystem,
+  subsystemDir,
+  uninstallExtension,
+} from '../../src/runtime/extensions';
+import { installInvestmentTrackerPreset } from '../../src/runtime/extensions/presets/investment-tracker';
+
+const roots: string[] = [];
+function tempHome(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-751-lifecycle-'));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function baseSubsystem(version = 1): SubsystemManifest {
+  return {
+    schemaVersion: 1,
+    kind: 'subsystem',
+    id: 'portfolio_pilot',
+    version,
+    enabled: true,
+    tier: 'tier1_hot',
+    title: `Portfolio Pilot v${version}`,
+    description: 'Bounded subsystem pilot for #751 lifecycle verification',
+    permissions: {
+      storageScope: 'isolated_sqlite',
+      allowedCapabilities: ['finance.quote', 'gmail.read'],
+      allowNetwork: false,
+    },
+    migrations: [
+      {
+        version: 1,
+        description: 'create positions table',
+        sql: 'CREATE TABLE IF NOT EXISTS positions (symbol TEXT PRIMARY KEY, shares REAL NOT NULL)',
+      },
+    ],
+    actions: [
+      {
+        name: 'upsert_position',
+        description: 'Insert or update holding',
+        readOnly: false,
+        inputSchema: {
+          type: 'object',
+          required: ['symbol', 'shares'],
+          additionalProperties: false,
+          properties: {
+            symbol: { type: 'string' },
+            shares: { type: 'number' },
+          },
+        },
+        sqlTemplate: 'INSERT OR REPLACE INTO positions (symbol, shares) VALUES (:symbol, :shares)',
+      },
+      {
+        name: 'list_positions',
+        description: 'List all holdings with output schema enforcement',
+        readOnly: true,
+        inputSchema: { type: 'object', properties: {} },
+        outputSchema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['symbol', 'shares'],
+            properties: {
+              symbol: { type: 'string' },
+              shares: { type: 'number' },
+            },
+          },
+        },
+        sqlTemplate: 'SELECT symbol, shares FROM positions ORDER BY symbol ASC',
+      },
+    ],
+    ui: {
+      mode: 'sandboxed_web',
+      entry: 'index.html',
+    },
+    linkedComponentIds: [],
+    updatedAt: '2026-12-10T10:50:00.000Z',
+  };
+}
+
+describe('Forge Extensions lifecycle, CAS, permissions & output contract (#751)', () => {
+  test('enforces CAS expectedActiveVersion and preserves active version when staged migration fails', () => {
+    const home = tempHome();
+    const v1 = baseSubsystem(1);
+    const savedV1 = saveSubsystem(v1, { 'index.html': '<h1>v1</h1>' }, home, { expectedActiveVersion: 0 });
+    expect(savedV1.entry.activeVersion).toBe(1);
+
+    invokeSubsystemAction('portfolio_pilot', 'upsert_position', { symbol: 'AAPL', shares: 10 }, home);
+
+    // CAS mismatch rejects stale concurrent writer
+    expect(() =>
+      saveSubsystem({ ...v1, version: 2 }, { 'index.html': '<h1>v2-stale</h1>' }, home, { expectedActiveVersion: 0 }),
+    ).toThrow('EXTENSION_VERSION_CONFLICT');
+
+    // Staged upgrade with failing migration rolls back cleanly and keeps v1 active and usable
+    const brokenV2: SubsystemManifest = {
+      ...v1,
+      version: 2,
+      title: 'Broken v2',
+      migrations: [
+        ...v1.migrations,
+        { version: 2, description: 'invalid ddl', sql: 'ALTER TABLE non_existent_table ADD COLUMN x TEXT' },
+      ],
+    };
+    expect(() =>
+      saveSubsystem(brokenV2, { 'index.html': '<h1>broken-v2</h1>' }, home, { expectedActiveVersion: 1 }),
+    ).toThrow();
+
+    expect(getSubsystem('portfolio_pilot', home)?.version).toBe(1);
+    expect(getSubsystemUiFile('portfolio_pilot', 'index.html', home).content).toBe('<h1>v1</h1>');
+    const rows = invokeSubsystemAction('portfolio_pilot', 'list_positions', {}, home) as Array<{
+      symbol: string;
+      shares: number;
+    }>;
+    expect(rows).toEqual([{ symbol: 'AAPL', shares: 10 }]);
+    expect(existsSync(join(subsystemDir('portfolio_pilot', home), 'staging'))).toBe(true);
+
+    // Component CAS protection also works
+    const compV1: ComponentManifest = {
+      schemaVersion: 1,
+      kind: 'component',
+      id: 'pilot_card',
+      version: 1,
+      enabled: true,
+      tier: 'tier1_hot',
+      title: 'Pilot Card',
+      description: 'Typed card',
+      renderer: 'declarative_json',
+      triggerHints: ['pilot'],
+      propsSchema: { type: 'object', required: ['title'], properties: { title: { type: 'string' } } },
+      styleTokens: {},
+      template: '{}',
+      updatedAt: '2026-12-10T10:50:00.000Z',
+    };
+    saveComponent(compV1, home, { expectedActiveVersion: 0 });
+    expect(() => saveComponent({ ...compV1, version: 2 }, home, { expectedActiveVersion: 0 })).toThrow(
+      'EXTENSION_VERSION_CONFLICT',
+    );
+  });
+
+  test('enforces runtime capability/network permissions, revocation, and outputSchema validation', () => {
+    const home = tempHome();
+    saveSubsystem(baseSubsystem(1), { 'index.html': '<h1>v1</h1>' }, home);
+
+    // Capability and network enforcement
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'finance.quote', home)).not.toThrow();
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'finance.quote.realtime', home)).not.toThrow();
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'shell.exec', home)).toThrow(
+      'SUBSYSTEM_CAPABILITY_DENIED',
+    );
+    expect(() => assertSubsystemNetworkAllowed('portfolio_pilot', home)).toThrow('SUBSYSTEM_NETWORK_DENIED');
+
+    // MCP Gateway check_subsystem_permission works and reflects immediate revocation
+    const checkOk = executeControllerExtensionsAction(home, 'check_subsystem_permission', {
+      id: 'portfolio_pilot',
+      capabilityId: 'gmail.read',
+    });
+    expect(checkOk.isError).not.toBe(true);
+
+    revokeSubsystemCapabilities('portfolio_pilot', ['gmail.read'], home);
+    expect(() => assertSubsystemCapabilityAllowed('portfolio_pilot', 'gmail.read', home)).toThrow(
+      'SUBSYSTEM_CAPABILITY_DENIED',
+    );
+
+    // Output schema mismatch fails closed
+    const strictOutputSub: SubsystemManifest = {
+      ...baseSubsystem(2),
+      actions: [
+        ...baseSubsystem(2).actions,
+        {
+          name: 'bad_output_shape',
+          description: 'Returns string where outputSchema expects integer',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: {} },
+          outputSchema: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['symbol', 'shares'],
+              properties: {
+                symbol: { type: 'integer' },
+                shares: { type: 'number' },
+              },
+            },
+          },
+          sqlTemplate: 'SELECT symbol, shares FROM positions',
+        },
+      ],
+    };
+    saveSubsystem(strictOutputSub, { 'index.html': '<h1>v2</h1>' }, home, { expectedActiveVersion: 1 });
+    invokeSubsystemAction('portfolio_pilot', 'upsert_position', { symbol: 'MSFT', shares: 5 }, home);
+    expect(() => invokeSubsystemAction('portfolio_pilot', 'bad_output_shape', {}, home)).toThrow(
+      'SUBSYSTEM_ACTION_OUTPUT_INVALID',
+    );
+  });
+
+  test('enforces native_bundle trust/signature attestation and tier2_restart contract', () => {
+    const home = tempHome();
+    const unsignedNative: SubsystemManifest = {
+      ...baseSubsystem(1),
+      id: 'native_pilot',
+      tier: 'tier2_restart',
+      ui: {
+        mode: 'native_bundle',
+        entry: 'bundle.json',
+        nativeBundleId: 'com.forge.native.pilot',
+      },
+    };
+    expect(() => saveSubsystem(unsignedNative, { 'bundle.json': '{}' }, home)).toThrow(
+      'NATIVE_BUNDLE_TRUST_REQUIRED',
+    );
+
+    const wrongTierNative: SubsystemManifest = {
+      ...unsignedNative,
+      tier: 'tier1_hot',
+      ui: {
+        ...unsignedNative.ui,
+        nativeBundleTrust: {
+          sha256: 'a'.repeat(64),
+          signer: 'forge-release-signer',
+        },
+      },
+    };
+    expect(() => saveSubsystem(wrongTierNative, { 'bundle.json': '{}' }, home)).toThrow(
+      'NATIVE_BUNDLE_REQUIRES_TIER2_RESTART',
+    );
+
+    const signedNative: SubsystemManifest = {
+      ...wrongTierNative,
+      tier: 'tier2_restart',
+    };
+    const saved = saveSubsystem(signedNative, { 'bundle.json': '{}' }, home);
+    expect(saved.entry.pendingRestart).toBe(true);
+  });
+
+  test('investment-tracker pilot supports synthetic data, full backup, uninstall, and exact restore', () => {
+    const home = tempHome();
+    const installed = installInvestmentTrackerPreset(home);
+    expect(installed.subsystem.entry.id).toBe('investment-tracker');
+    expect(getSubsystem('investment-tracker', home)?.id).toBe('investment-tracker');
+
+    invokeSubsystemAction(
+      'investment-tracker',
+      'record_entry',
+      ['NVDA', 'equity', 'buy', 1446, 'USD', '2026-12-10T00:00:00.000Z', 'pilot'],
+      home,
+    );
+    const before = invokeSubsystemAction('investment-tracker', 'list_entries', [], home) as Array<{
+      symbol: string;
+      amount: number;
+      currency: string;
+    }>;
+    expect(before.some((row) => row.symbol === 'NVDA' && row.amount === 1446 && row.currency === 'USD')).toBe(true);
+
+    const backup = exportExtensionBackup({ mode: 'full_backup', controllerHome: home });
+    expect(backup.bundle.entries.length).toBeGreaterThan(0);
+
+    expect(uninstallExtension('subsystem', 'investment-tracker', home).removed).toBe(true);
+    expect(getSubsystem('investment-tracker', home)).toBeUndefined();
+
+    const imported = importExtensionBackup({ bundleDir: backup.bundleDir, controllerHome: home });
+    expect(imported.restoredIds).toContain('subsystem:investment-tracker');
+
+    const after = invokeSubsystemAction('investment-tracker', 'list_entries', [], home) as Array<{
+      symbol: string;
+      amount: number;
+      currency: string;
+    }>;
+    expect(after.some((row) => row.symbol === 'NVDA' && row.amount === 1446 && row.currency === 'USD')).toBe(true);
+  });
+});

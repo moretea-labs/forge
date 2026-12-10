@@ -6,6 +6,8 @@ import type {
   SubsystemManifest,
 } from '../../../packages/protocols/client/extensions-contract';
 import {
+  assertSubsystemCapabilityAllowed,
+  assertSubsystemNetworkAllowed,
   exportExtensionBackup,
   getBotToolDescriptors,
   getComponent,
@@ -103,7 +105,15 @@ export function executeControllerExtensionsAction(
     }
     case 'save_component': {
       const manifest = asObject(input.manifest) as unknown as ComponentManifest;
-      return result({ entry: saveComponent(manifest, controllerHome) });
+      const expectedActiveVersion =
+        typeof input.expectedActiveVersion === 'number' ? input.expectedActiveVersion : undefined;
+      return result({
+        entry: saveComponent(
+          manifest,
+          controllerHome,
+          expectedActiveVersion !== undefined ? { expectedActiveVersion } : undefined,
+        ),
+      });
     }
     case 'save_subsystem': {
       const manifest = asObject(input.manifest) as unknown as SubsystemManifest;
@@ -111,7 +121,24 @@ export function executeControllerExtensionsAction(
         input.uiFiles && typeof input.uiFiles === 'object' && !Array.isArray(input.uiFiles)
           ? (input.uiFiles as Record<string, string>)
           : undefined;
-      return result(saveSubsystem(manifest, uiFiles, controllerHome));
+      const expectedActiveVersion =
+        typeof input.expectedActiveVersion === 'number' ? input.expectedActiveVersion : undefined;
+      return result(
+        saveSubsystem(
+          manifest,
+          uiFiles,
+          controllerHome,
+          expectedActiveVersion !== undefined ? { expectedActiveVersion } : undefined,
+        ),
+      );
+    }
+    case 'check_subsystem_permission': {
+      const id = String(input.id ?? input.extensionId ?? '').trim();
+      const capabilityId = typeof input.capabilityId === 'string' ? input.capabilityId.trim() : '';
+      const requireNetwork = input.requireNetwork === true;
+      if (capabilityId) assertSubsystemCapabilityAllowed(id, capabilityId, controllerHome);
+      if (requireNetwork) assertSubsystemNetworkAllowed(id, controllerHome);
+      return result({ ok: true, id, ...(capabilityId ? { capabilityId } : {}), requireNetwork });
     }
     case 'set_enabled': {
       const kind = String(input.kind ?? '') as ExtensionKind;
@@ -151,7 +178,11 @@ export function executeControllerExtensionsAction(
       const mode = (input.mode === 'design_only' ? 'design_only' : 'full_backup') as ExtensionBackupMode;
       const outputDir =
         typeof input.outputDir === 'string' && input.outputDir.trim() ? input.outputDir.trim() : undefined;
-      return result(exportExtensionBackup({ mode, outputDir, controllerHome }));
+      const filterKind =
+        input.kind === 'component' || input.kind === 'subsystem' ? (input.kind as ExtensionKind) : undefined;
+      const filterId = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : undefined;
+      const filter = filterKind && filterId ? { kind: filterKind, id: filterId } : undefined;
+      return result(exportExtensionBackup({ mode, outputDir, controllerHome, filter }));
     }
     case 'import_backup': {
       const bundleDir = String(input.bundleDir ?? '').trim();

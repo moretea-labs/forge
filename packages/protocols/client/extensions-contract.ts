@@ -57,8 +57,19 @@ export interface SubsystemActionSpec {
   description: string;
   readOnly: boolean;
   inputSchema: Record<string, unknown>;
+  /** Optional JSON Schema describing the expected output row or object shape. */
+  outputSchema?: Record<string, unknown>;
   /** Declarative SQL query or named handler executed inside the subsystem's sandbox. */
   sqlTemplate?: string;
+}
+
+export interface NativeBundleTrustSpec {
+  /** SHA-256 hex digest of the reviewed native bundle artifact. */
+  sha256: string;
+  /** Explicit signer / reviewer identity that attested this native bundle. */
+  signer: string;
+  /** Optional minimum compatible host client version. */
+  minHostVersion?: string;
 }
 
 export interface SubsystemUISpec {
@@ -67,6 +78,8 @@ export interface SubsystemUISpec {
   entry: string;
   /** Optional native bundle identifier when `tier === 'tier2_restart'`. */
   nativeBundleId?: string;
+  /** Explicit trust & signature attestation required when `mode === 'native_bundle'`. */
+  nativeBundleTrust?: NativeBundleTrustSpec;
 }
 
 export interface SubsystemManifest {
@@ -133,6 +146,12 @@ export function assertValidExtensionId(id: string): void {
   }
 }
 
+const VALID_COMPONENT_RENDERERS: ReadonlySet<string> = new Set([
+  'declarative_json',
+  'mermaid',
+  'sandboxed_web',
+]);
+
 export function validateComponentManifest(manifest: ComponentManifest): void {
   assertValidExtensionId(manifest.id);
   if (manifest.schemaVersion !== 1) {
@@ -143,6 +162,56 @@ export function validateComponentManifest(manifest: ComponentManifest): void {
   }
   if (!manifest.title.trim()) {
     throw new Error('COMPONENT_TITLE_REQUIRED');
+  }
+  if (!VALID_COMPONENT_RENDERERS.has(manifest.renderer)) {
+    throw new Error(`INVALID_COMPONENT_RENDERER: ${manifest.renderer}`);
+  }
+}
+
+export function validateComponentPayload(
+  manifest: Pick<ComponentManifest, 'id' | 'propsSchema'>,
+  payload: Record<string, unknown>,
+): void {
+  const schema = manifest.propsSchema;
+  if (!schema || typeof schema !== 'object') return;
+  const required = schema.required;
+  if (Array.isArray(required)) {
+    for (const field of required) {
+      if (typeof field === 'string' && (payload[field] === undefined || payload[field] === null)) {
+        throw new Error(`COMPONENT_PAYLOAD_MISSING_PROP: ${manifest.id} requires "${field}"`);
+      }
+    }
+  }
+  const properties = schema.properties;
+  if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
+    const propMap = properties as Record<string, Record<string, unknown>>;
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(payload)) {
+        if (!(key in propMap)) {
+          throw new Error(`COMPONENT_PAYLOAD_UNEXPECTED_PROP: ${manifest.id} forbids "${key}"`);
+        }
+      }
+    }
+    for (const [key, propSchema] of Object.entries(propMap)) {
+      const value = payload[key];
+      if (value === undefined || value === null) continue;
+      const expectedType = propSchema?.type;
+      if (expectedType === 'string' && typeof value !== 'string') {
+        throw new Error(`COMPONENT_PAYLOAD_INVALID_TYPE: ${manifest.id}.${key} expected string`);
+      }
+      if (expectedType === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
+        throw new Error(`COMPONENT_PAYLOAD_INVALID_TYPE: ${manifest.id}.${key} expected number`);
+      }
+      if (expectedType === 'integer' && (typeof value !== 'number' || !Number.isInteger(value))) {
+        throw new Error(`COMPONENT_PAYLOAD_INVALID_TYPE: ${manifest.id}.${key} expected integer`);
+      }
+      if (expectedType === 'boolean' && typeof value !== 'boolean') {
+        throw new Error(`COMPONENT_PAYLOAD_INVALID_TYPE: ${manifest.id}.${key} expected boolean`);
+      }
+      if (expectedType === 'array' && !Array.isArray(value)) {
+        throw new Error(`COMPONENT_PAYLOAD_INVALID_TYPE: ${manifest.id}.${key} expected array`);
+      }
+    }
   }
 }
 
@@ -156,6 +225,18 @@ export function validateSubsystemManifest(manifest: SubsystemManifest): void {
   }
   if (!manifest.title.trim()) {
     throw new Error('SUBSYSTEM_TITLE_REQUIRED');
+  }
+  if (manifest.ui.mode === 'native_bundle') {
+    if (manifest.tier !== 'tier2_restart') {
+      throw new Error(`NATIVE_BUNDLE_REQUIRES_TIER2_RESTART: ${manifest.id}`);
+    }
+    if (!manifest.ui.nativeBundleId?.trim()) {
+      throw new Error(`NATIVE_BUNDLE_ID_REQUIRED: ${manifest.id}`);
+    }
+    const trust = manifest.ui.nativeBundleTrust;
+    if (!trust || !/^[a-f0-9]{64}$/i.test(trust.sha256) || !trust.signer.trim()) {
+      throw new Error(`NATIVE_BUNDLE_TRUST_REQUIRED: ${manifest.id}`);
+    }
   }
   let previousMigrationVersion = 0;
   for (const migration of manifest.migrations) {

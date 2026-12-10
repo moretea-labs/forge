@@ -158,8 +158,34 @@ export function subsystemDir(id: string, controllerHome?: string): string {
   return join(resolveExtensionsRoot(controllerHome), 'subsystems', id);
 }
 
-export function saveComponent(manifest: ComponentManifest, controllerHome?: string): ExtensionRegistryEntry {
+export interface ExtensionSaveOptions {
+  /** Optional CAS guard: requires the currently active version to match (0 when not yet installed). */
+  expectedActiveVersion?: number;
+}
+
+function assertExpectedActiveVersion(
+  kind: ExtensionKind,
+  id: string,
+  expectedActiveVersion: number | undefined,
+  controllerHome?: string,
+): void {
+  if (expectedActiveVersion === undefined) return;
+  const current = loadRegistry(controllerHome).entries.find((item) => item.kind === kind && item.id === id);
+  const currentVersion = current?.activeVersion ?? 0;
+  if (currentVersion !== expectedActiveVersion) {
+    throw new Error(
+      `EXTENSION_VERSION_CONFLICT: ${kind}:${id} expected activeVersion=${expectedActiveVersion}, actual=${currentVersion}`,
+    );
+  }
+}
+
+export function saveComponent(
+  manifest: ComponentManifest,
+  controllerHome?: string,
+  options?: ExtensionSaveOptions,
+): ExtensionRegistryEntry {
   validateComponentManifest(manifest);
+  assertExpectedActiveVersion('component', manifest.id, options?.expectedActiveVersion, controllerHome);
   const root = componentDir(manifest.id, controllerHome);
   const versionPath = join(root, 'versions', `v${manifest.version}`, 'manifest.json');
   writeJsonAtomic(versionPath, manifest);
@@ -285,8 +311,11 @@ export function saveSubsystem(
   manifest: SubsystemManifest,
   uiFiles?: Record<string, string>,
   controllerHome?: string,
+  options?: ExtensionSaveOptions,
 ): { entry: ExtensionRegistryEntry; snapshotPath?: string; appliedMigrations: number[] } {
+  // Phase 1: Validate (contract, CAS version guard, capabilities, UI paths, SQL safety)
   validateSubsystemManifest(manifest);
+  assertExpectedActiveVersion('subsystem', manifest.id, options?.expectedActiveVersion, controllerHome);
   assertSafeCapabilities(manifest.permissions.allowedCapabilities);
   const root = subsystemDir(manifest.id, controllerHome);
   const uiRoot = join(root, 'ui');
@@ -305,84 +334,110 @@ export function saveSubsystem(
     }
   }
 
+  // Phase 2: Stage immutable version bundle without mutating the currently active version
+  const stagingRoot = join(root, 'staging', `v${manifest.version}-${Date.now()}`);
+  mkdirSync(stagingRoot, { recursive: true });
   const dbPath = join(root, 'data.sqlite');
   let snapshotPath: string | undefined;
-
-  // Automatic consistent pre-mutation snapshot if data.sqlite already exists
-  if (existsSync(dbPath)) {
-    const snapDir = join(root, 'snapshots');
-    mkdirSync(snapDir, { recursive: true });
-    snapshotPath = join(snapDir, `data-${Date.now()}-before-v${manifest.version}.sqlite`);
-    createConsistentSqliteSnapshot(dbPath, snapshotPath);
-  }
-
   const appliedMigrations: number[] = [];
-  if (manifest.permissions.storageScope === 'isolated_sqlite') {
-    const db = openSqlite(dbPath);
-    try {
-      db.exec(
-        'CREATE TABLE IF NOT EXISTS _forge_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL)',
-      );
-      const appliedRows = db.prepare('SELECT version FROM _forge_migrations').all() as Array<{
-        version: number;
-      }>;
-      const appliedSet = new Set(appliedRows.map((row) => row.version));
-      const pendingMigrations = manifest.migrations.filter((migration) => !appliedSet.has(migration.version));
-      if (pendingMigrations.length > 0) {
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          for (const migration of pendingMigrations) {
-            db.exec(migration.sql);
-            db.prepare('INSERT INTO _forge_migrations (version, description, applied_at) VALUES (?, ?, ?)').run(
-              migration.version,
-              migration.description,
-              new Date().toISOString(),
-            );
-            appliedMigrations.push(migration.version);
-          }
-          db.exec('COMMIT');
-        } catch (migrationError) {
-          try {
-            db.exec('ROLLBACK');
-          } catch {
-            // ignore rollback error when transaction already aborted
-          }
-          throw migrationError;
-        }
+
+  try {
+    writeJsonAtomic(join(stagingRoot, 'manifest.json'), manifest);
+    if (uiFiles) {
+      const stagedUiRoot = join(stagingRoot, 'ui');
+      for (const [relPath, content] of Object.entries(uiFiles)) {
+        const stagedTarget = assertPathInside(stagedUiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
+        mkdirSync(dirname(stagedTarget), { recursive: true });
+        writeFileSync(stagedTarget, content, 'utf8');
       }
-    } finally {
-      db.close();
     }
-  }
 
-  if (uiFiles) {
-    const uiRoot = join(root, 'ui');
-    const versionUiRoot = join(root, 'versions', `v${manifest.version}`, 'ui');
-    for (const [relPath, content] of Object.entries(uiFiles)) {
-      const target = assertPathInside(uiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, content, 'utf8');
-      const archivedTarget = assertPathInside(versionUiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
-      mkdirSync(dirname(archivedTarget), { recursive: true });
-      writeFileSync(archivedTarget, content, 'utf8');
+    // Phase 3: Snapshot + transactional Migrate
+    if (existsSync(dbPath)) {
+      const snapDir = join(root, 'snapshots');
+      mkdirSync(snapDir, { recursive: true });
+      snapshotPath = join(snapDir, `data-${Date.now()}-before-v${manifest.version}.sqlite`);
+      createConsistentSqliteSnapshot(dbPath, snapshotPath);
     }
+
+    if (manifest.permissions.storageScope === 'isolated_sqlite') {
+      const db = openSqlite(dbPath);
+      try {
+        db.exec(
+          'CREATE TABLE IF NOT EXISTS _forge_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL)',
+        );
+        const appliedRows = db.prepare('SELECT version FROM _forge_migrations').all() as Array<{
+          version: number;
+        }>;
+        const appliedSet = new Set(appliedRows.map((row) => row.version));
+        const pendingMigrations = manifest.migrations.filter((migration) => !appliedSet.has(migration.version));
+        if (pendingMigrations.length > 0) {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            for (const migration of pendingMigrations) {
+              db.exec(migration.sql);
+              db.prepare('INSERT INTO _forge_migrations (version, description, applied_at) VALUES (?, ?, ?)').run(
+                migration.version,
+                migration.description,
+                new Date().toISOString(),
+              );
+              appliedMigrations.push(migration.version);
+            }
+            db.exec('COMMIT');
+          } catch (migrationError) {
+            try {
+              db.exec('ROLLBACK');
+            } catch {
+              // ignore rollback error when transaction already aborted
+            }
+            throw migrationError;
+          }
+        }
+      } finally {
+        db.close();
+      }
+    }
+
+    // Phase 4: Ready -> Activate (archive immutable version, sync active UI/manifest, update registry)
+    const versionRoot = join(root, 'versions', `v${manifest.version}`);
+    const versionUiRoot = join(versionRoot, 'ui');
+    if (uiFiles) {
+      for (const [relPath, content] of Object.entries(uiFiles)) {
+        const archivedTarget = assertPathInside(versionUiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
+        mkdirSync(dirname(archivedTarget), { recursive: true });
+        writeFileSync(archivedTarget, content, 'utf8');
+        const activeTarget = assertPathInside(uiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
+        mkdirSync(dirname(activeTarget), { recursive: true });
+        writeFileSync(activeTarget, content, 'utf8');
+      }
+    }
+    writeJsonAtomic(join(versionRoot, 'manifest.json'), manifest);
+    writeJsonAtomic(join(root, 'manifest.json'), manifest);
+
+    const entry: ExtensionRegistryEntry = {
+      kind: 'subsystem',
+      id: manifest.id,
+      title: manifest.title,
+      activeVersion: manifest.version,
+      enabled: manifest.enabled,
+      tier: manifest.tier,
+      pendingRestart: manifest.tier === 'tier2_restart',
+      updatedAt: manifest.updatedAt,
+    };
+    upsertRegistryEntry(entry, controllerHome);
+    return { entry, snapshotPath, appliedMigrations };
+  } catch (error) {
+    if (snapshotPath && existsSync(snapshotPath) && appliedMigrations.length > 0) {
+      try {
+        copyFileSync(snapshotPath, dbPath);
+      } catch {
+        // best-effort recovery from pre-mutation consistent snapshot
+      }
+    }
+    throw error;
+  } finally {
+    rmSync(stagingRoot, { recursive: true, force: true });
   }
-
-  writeJsonAtomic(join(root, 'versions', `v${manifest.version}`, 'manifest.json'), manifest);
-  writeJsonAtomic(join(root, 'manifest.json'), manifest);
-
-  const entry: ExtensionRegistryEntry = {
-    kind: 'subsystem',
-    id: manifest.id,
-    title: manifest.title,
-    activeVersion: manifest.version,
-    enabled: manifest.enabled,
-    tier: manifest.tier,
-    pendingRestart: manifest.tier === 'tier2_restart',
-    updatedAt: manifest.updatedAt,
-  };
-  upsertRegistryEntry(entry, controllerHome);
-  return { entry, snapshotPath, appliedMigrations };
 }
 
 export function getSubsystem(id: string, controllerHome?: string): SubsystemManifest | undefined {
@@ -577,6 +632,103 @@ function validateNamedActionParams(
   }
 }
 
+export function assertSubsystemCapabilityAllowed(
+  id: string,
+  capabilityId: string,
+  controllerHome?: string,
+): void {
+  const manifest = getSubsystem(id, controllerHome);
+  if (!manifest?.enabled) {
+    throw new Error(`SUBSYSTEM_UNAVAILABLE: ${id}`);
+  }
+  const normalizedCap = capabilityId.trim();
+  if (!normalizedCap) {
+    throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} empty capability`);
+  }
+  const allowed = manifest.permissions.allowedCapabilities.some((grant) => {
+    const trimmed = grant.trim();
+    if (!trimmed) return false;
+    if (trimmed.endsWith('.')) return normalizedCap.startsWith(trimmed);
+    return normalizedCap === trimmed || normalizedCap.startsWith(`${trimmed}.`);
+  });
+  if (!allowed) {
+    throw new Error(`SUBSYSTEM_CAPABILITY_DENIED: ${id} is not granted "${normalizedCap}"`);
+  }
+}
+
+export function assertSubsystemNetworkAllowed(id: string, controllerHome?: string): void {
+  const manifest = getSubsystem(id, controllerHome);
+  if (!manifest?.enabled) {
+    throw new Error(`SUBSYSTEM_UNAVAILABLE: ${id}`);
+  }
+  if (!manifest.permissions.allowNetwork) {
+    throw new Error(`SUBSYSTEM_NETWORK_DENIED: ${id} has allowNetwork=false`);
+  }
+}
+
+function validateOutputObject(
+  id: string,
+  actionName: string,
+  schema: Record<string, unknown>,
+  value: Record<string, unknown>,
+): void {
+  const required = schema.required;
+  if (Array.isArray(required)) {
+    for (const field of required) {
+      if (typeof field === 'string' && (value[field] === undefined || value[field] === null)) {
+        throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName} missing "${field}"`);
+      }
+    }
+  }
+  const properties = schema.properties;
+  if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
+    const propMap = properties as Record<string, Record<string, unknown>>;
+    for (const [key, propSchema] of Object.entries(propMap)) {
+      const actual = value[key];
+      if (actual === undefined || actual === null) continue;
+      const expectedType = propSchema?.type;
+      if (expectedType === 'string' && typeof actual !== 'string') {
+        throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName}.${key} expected string`);
+      }
+      if (expectedType === 'number' && (typeof actual !== 'number' || !Number.isFinite(actual))) {
+        throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName}.${key} expected number`);
+      }
+      if (expectedType === 'integer' && (typeof actual !== 'number' || !Number.isInteger(actual))) {
+        throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName}.${key} expected integer`);
+      }
+      if (expectedType === 'boolean' && typeof actual !== 'boolean') {
+        throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName}.${key} expected boolean`);
+      }
+    }
+  }
+}
+
+export function validateSubsystemActionOutput(
+  id: string,
+  actionName: string,
+  outputSchema: Record<string, unknown> | undefined,
+  output: unknown,
+): void {
+  if (!outputSchema) return;
+  if (Array.isArray(output)) {
+    const itemSchema =
+      outputSchema.type === 'array' && outputSchema.items && typeof outputSchema.items === 'object'
+        ? (outputSchema.items as Record<string, unknown>)
+        : outputSchema;
+    for (const row of output) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName} expected object row`);
+      }
+      validateOutputObject(id, actionName, itemSchema, row as Record<string, unknown>);
+    }
+    return;
+  }
+  if (!output || typeof output !== 'object') {
+    throw new Error(`SUBSYSTEM_ACTION_OUTPUT_INVALID: ${id}.${actionName} expected object output`);
+  }
+  validateOutputObject(id, actionName, outputSchema, output as Record<string, unknown>);
+}
+
 export function invokeSubsystemAction(
   id: string,
   actionName: string,
@@ -624,6 +776,7 @@ export function invokeSubsystemAction(
       result = action.readOnly ? stmt.all(named) : stmt.run(named);
     }
     stmt.finalize?.();
+    validateSubsystemActionOutput(id, actionName, action.outputSchema, result);
     return result;
   } finally {
     db.close();
@@ -648,16 +801,22 @@ export function exportExtensionBackup(options: {
   mode: ExtensionBackupMode;
   controllerHome?: string;
   outputDir?: string;
+  filter?: { kind: ExtensionKind; id: string };
 }): { bundleDir: string; bundle: ExtensionBackupBundle } {
   const root = resolveExtensionsRoot(options.controllerHome);
-  const bundleId = `backup-${Date.now()}`;
+  const bundleId = options.filter
+    ? `blueprint-${options.filter.kind}-${options.filter.id}-${Date.now()}`
+    : `backup-${Date.now()}`;
   const bundleDir = options.outputDir ?? join(root, 'backups', bundleId);
   mkdirSync(bundleDir, { recursive: true });
 
   const entries: ExtensionBackupEntry[] = [];
   const registry = loadRegistry(options.controllerHome);
+  const selectedEntries = options.filter
+    ? registry.entries.filter((item) => item.kind === options.filter?.kind && item.id === options.filter?.id)
+    : registry.entries;
 
-  for (const item of registry.entries) {
+  for (const item of selectedEntries) {
     const sourceRoot =
       item.kind === 'component'
         ? componentDir(item.id, options.controllerHome)
@@ -731,6 +890,51 @@ function rehydrateRestoredExtension(kind: ExtensionKind, id: string, controllerH
     controllerHome,
   );
   return pendingRestart;
+}
+
+export function previewExtensionBackup(options: {
+  bundleDir: string;
+  controllerHome?: string;
+}): {
+  bundle: ExtensionBackupBundle;
+  valid: boolean;
+  errors: string[];
+  itemCount: number;
+  willAddCount: number;
+  willOverwriteCount: number;
+} {
+  const bundle = readJsonIfExists<ExtensionBackupBundle>(join(options.bundleDir, 'bundle.json'));
+  if (bundle?.schemaVersion !== 1) {
+    throw new Error('INVALID_EXTENSION_BACKUP_BUNDLE');
+  }
+  const payloadRoot = resolve(options.bundleDir, 'payload');
+  const errors: string[] = [];
+  try {
+    verifyBackupEntries(bundle.entries, payloadRoot);
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+  const uniqueItems = new Set<string>(bundle.entries.map((e) => `${e.kind}:${e.id}`));
+  const existingKeys = new Set<string>(
+    loadRegistry(options.controllerHome).entries.map((item) => `${item.kind}:${item.id}`),
+  );
+  let willAddCount = 0;
+  let willOverwriteCount = 0;
+  for (const key of uniqueItems) {
+    if (existingKeys.has(key)) {
+      willOverwriteCount += 1;
+    } else {
+      willAddCount += 1;
+    }
+  }
+  return {
+    bundle,
+    valid: errors.length === 0,
+    errors,
+    itemCount: uniqueItems.size,
+    willAddCount,
+    willOverwriteCount,
+  };
 }
 
 export function importExtensionBackup(options: { bundleDir: string; controllerHome?: string }): {
