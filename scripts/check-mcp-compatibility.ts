@@ -168,7 +168,10 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // 2026-12-02: unified first-party plugin/iOS workflow exposure refreshed the published
 // preferred schema while preserving the frozen preferred tool-name set. Refresh the
 // exact fingerprint so stale Connector snapshots invalidate rather than silently drift.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '444941fe1ce958f4';
+// 2026-12-10 #750: rh_context adds optional knowledge_layer ('memory' | 'knowledge')
+// filter separating experiential memory from versioned knowledge (commit 6eed762e9);
+// preferred tool-name set stays unchanged. Refresh the exact schema fingerprint.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '7ef0225b8874e5b2';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',
