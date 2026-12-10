@@ -972,7 +972,7 @@ fn parse_api_turn_request(value: &Value) -> Result<NativeApiTurnRequest, String>
                 .chars()
                 .all(|char| char.is_ascii_alphanumeric() || "._-".contains(char))
     });
-    if provider != "api" && !valid_api_profile {
+    if provider != "api" && provider != "codex_chatgpt" && !valid_api_profile {
         return Err("FORGE_NATIVE_API_PROVIDER_INVALID".into());
     }
     let allow_effects = match value.get("allowEffects") {
@@ -1508,6 +1508,25 @@ mod tests {
         assert_eq!(request.model.as_deref(), Some("thread-model"));
         assert_eq!(request.messages.len(), 1);
         assert!(request.allow_effects);
+        let codex_chatgpt = parse_api_turn_request(&json!({
+            "conversationId":"thread-codex",
+            "provider":"codex_chatgpt",
+            "model":"codex-chatgpt",
+            "messages":[{"role":"user","content":"hello"}]
+        }))
+        .expect("codex_chatgpt native turn");
+        assert_eq!(codex_chatgpt.provider, "codex_chatgpt");
+        assert_eq!(codex_chatgpt.model.as_deref(), Some("codex-chatgpt"));
+        assert_eq!(
+            parse_api_turn_request(&json!({
+                "conversationId":"thread-bad",
+                "provider":"unknown",
+                "messages":[{"role":"user","content":"hello"}]
+            }))
+            .err()
+            .as_deref(),
+            Some("FORGE_NATIVE_API_PROVIDER_INVALID")
+        );
         let read_only = parse_api_turn_request(&json!({
             "conversationId":"thread-1","repoId":"repo_1","checkoutId":"checkout_1",
             "allowEffects":false,
