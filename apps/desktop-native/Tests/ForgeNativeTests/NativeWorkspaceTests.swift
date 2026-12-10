@@ -341,6 +341,12 @@ final class NativeWorkspaceTests: XCTestCase {
     let ambiguousText = NativeWorkspace.advisoryKnowledgeText(ambiguous)
     XCTAssertTrue(ambiguousText?.contains("entity resolution ambiguous") == true)
     XCTAssertTrue(ambiguousText?.contains("entity_resolution_ambiguous") == true)
+    XCTAssertTrue(
+      NativeWorkspace.shouldRecallContextOnTurn(messageCount: 0, alreadyRecalledInSession: false))
+    XCTAssertTrue(
+      NativeWorkspace.shouldRecallContextOnTurn(messageCount: 3, alreadyRecalledInSession: false))
+    XCTAssertFalse(
+      NativeWorkspace.shouldRecallContextOnTurn(messageCount: 3, alreadyRecalledInSession: true))
   }
 
   func testInitialAgentRecallIsAdvisoryAndAvailableToBothProviderPrompts() {

@@ -68,6 +68,7 @@ final class NativeWorkspace: ObservableObject {
   var activeApiTurn: ForgeApiTurn?
   var conversationScrollRevision = 0
   var knowledgeRecallPending = false
+  var sessionRecalledThreadIds: Set<String> = []
   var activeKnowledgeRecall: Task<KnowledgeRecallDetail, Error>?
   var cancelRequestedBeforeTurn = false
   @Published var repositoryAccessMode = "request"
@@ -4319,6 +4320,12 @@ final class NativeWorkspace: ObservableObject {
     return recall
   }
 
+  nonisolated static func shouldRecallContextOnTurn(
+    messageCount: Int, alreadyRecalledInSession: Bool
+  ) -> Bool {
+    messageCount == 0 || !alreadyRecalledInSession
+  }
+
   nonisolated static func advisoryKnowledgeText(_ recall: KnowledgeRecallDetail) -> String? {
     var lines = Array(recall.items.prefix(4)).map { item in
       let date = item.provenance?.recordedAt ?? "unknown"
@@ -5833,7 +5840,11 @@ final class NativeWorkspace: ObservableObject {
     threads[index].updatedAt = Date()
     persist()
 
-    let requiresKnowledgeRecall = item.messages.isEmpty
+    let shouldRecallContext = Self.shouldRecallContextOnTurn(
+      messageCount: item.messages.count,
+      alreadyRecalledInSession: sessionRecalledThreadIds.contains(id)
+    )
+    let requiresKnowledgeRecall = shouldRecallContext
     liveActivity = AgentLiveActivity(
       conversationId: id, status: "running", phase: "starting",
       toolActivityCount: 0,
@@ -5856,11 +5867,10 @@ final class NativeWorkspace: ObservableObject {
     }
 
     do {
-      // New-thread boundary: recall relevant Project/Workspace Cognition
-      // without a Work binding. Later turns reuse model conversation
-      // context instead of repeating a retrieval on each micro-step.
+      // First-turn and session-resume boundary: recall relevant Project/Workspace
+      // Cognition once per thread per session without repeating on every micro-step.
       var advisoryKnowledge: String?
-      if item.messages.isEmpty {
+      if shouldRecallContext {
         knowledgeRecallPending = true
         updateLiveActivityText("正在读取项目上下文")
         let recallQuery = [item.requirementId, prompt]
@@ -5878,6 +5888,7 @@ final class NativeWorkspace: ObservableObject {
             recallTask.cancel()
           }
           advisoryKnowledge = Self.advisoryKnowledgeText(recall)
+          sessionRecalledThreadIds.insert(id)
         } catch {
           if item.repoId != nil {
             advisoryKnowledge =
