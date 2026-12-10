@@ -281,4 +281,122 @@ describe('ForgeExecutorDispatcher', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('deduplicates legacy and registry entries for the same repository, preserves active leases, and injects canonical rootPath (#753)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-dispatch-753-'));
+    const stateFilePath = join(dir, 'dispatch-state.json');
+    try {
+      // Seed an active legacy lease + checkpoint under project_31752809359a9ebc1205c931
+      const legacyDispatcher = new ForgeExecutorDispatcher({
+        stateFilePath,
+        loadProjects: () => [
+          {
+            id: 'project_31752809359a9ebc1205c931',
+            name: 'PulseMetronomeApp',
+            status: 'ready',
+            priority: 20,
+          },
+        ],
+      });
+      const initialSync = legacyDispatcher.sync({
+        executorId: 'chrome_ext_1',
+        enabledProjects: ['project_31752809359a9ebc1205c931'],
+        workers: [
+          { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
+        ],
+        now: 1000,
+      });
+      assert.equal(initialSync.leases.length, 1);
+      const legacyLeaseId = initialSync.leases[0]!.leaseId;
+
+      // Reload with both legacy ProjectIdentity and registry-backed RepositoryRecord
+      const mergedDispatcher = new ForgeExecutorDispatcher({
+        stateFilePath,
+        defaultMaxConcurrentPerAccount: 1,
+        loadProjects: () => [
+          {
+            id: 'project_31752809359a9ebc1205c931',
+            name: 'PulseMetronomeApp',
+            aliases: ['project_31752809359a9ebc1205c931'],
+            status: 'ready',
+            priority: 10,
+          },
+          {
+            id: 'pulsemetronomeapp',
+            name: 'PulseMetronomeApp',
+            repositoryId: 'repo_local_c091b50567ea4c50b1d65303cc2aa38c',
+            rootPath: '/Users/greyson/DevProjects/PulseMetronomeApp',
+            status: 'ready',
+            priority: 10,
+          },
+          {
+            id: 'project_aaaaaaaaaaaaaaaaaaaaaaaa',
+            name: 'Avela Site',
+            status: 'ready',
+            priority: 5,
+          },
+          {
+            id: 'avela-site',
+            name: 'Avela Site',
+            repositoryId: 'repo_local_avela',
+            rootPath: '/Users/greyson/DevProjects/avela-site',
+            status: 'ready',
+            priority: 5,
+          },
+        ],
+      });
+
+      const state = mergedDispatcher.getState(2000);
+      // Exactly 2 canonical projects, no duplicate pairs
+      assert.equal(state.projects.length, 2);
+      const pulse = state.projects.find((p) => p.id === 'pulsemetronomeapp');
+      assert.ok(pulse);
+      assert.equal(pulse.repositoryId, 'repo_local_c091b50567ea4c50b1d65303cc2aa38c');
+      assert.equal(pulse.rootPath, '/Users/greyson/DevProjects/PulseMetronomeApp');
+      assert.ok(pulse.aliases?.includes('project_31752809359a9ebc1205c931'));
+      assert.equal(pulse.status, 'running');
+
+      // Syncing with both workers: legacy lease is preserved & renewed (not cancelled),
+      // pulsemetronomeapp is NOT double-assigned, and Avela Site gets the canonical rootPath in prompt
+      const syncRes = mergedDispatcher.sync({
+        executorId: 'chrome_ext_1',
+        enabledProjects: ['project_31752809359a9ebc1205c931', 'PulseMetronomeApp', 'Avela Site'],
+        workers: [
+          { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
+          { workerId: 'acct-b', accountId: 'google:acct-b', email: 'acct-b', authUserIndex: 1, status: 'idle' },
+        ],
+        now: 3000,
+      });
+
+      assert.equal(syncRes.projects.length, 2);
+      assert.ok(syncRes.leases.some((l) => l.leaseId === legacyLeaseId && l.projectId === 'project_31752809359a9ebc1205c931'));
+      assert.equal(syncRes.assignments.length, 1);
+      assert.equal(syncRes.assignments[0]?.projectId, 'avela-site');
+      assert.match(syncRes.assignments[0]?.prompt || '', /\/Users\/greyson\/DevProjects\/avela-site/);
+
+      // Releasing legacy lease and re-syncing assigns canonical pulsemetronomeapp with rootPath in prompt
+      const released = mergedDispatcher.release({
+        leaseId: legacyLeaseId,
+        reason: 'quota_exhausted',
+        checkpointSummary: '已完成节拍器音频引擎检查',
+        now: 4000,
+      });
+      assert.equal(released.releasedCount, 1);
+
+      const nextSync = mergedDispatcher.sync({
+        executorId: 'chrome_ext_1',
+        enabledProjects: ['project_31752809359a9ebc1205c931'],
+        workers: [
+          { workerId: 'acct-b', accountId: 'google:acct-b', email: 'acct-b', authUserIndex: 1, status: 'idle' },
+        ],
+        now: 5000,
+      });
+      assert.equal(nextSync.assignments.length, 1);
+      assert.equal(nextSync.assignments[0]?.projectId, 'pulsemetronomeapp');
+      assert.match(nextSync.assignments[0]?.prompt || '', /\/Users\/greyson\/DevProjects\/PulseMetronomeApp/);
+      assert.match(nextSync.assignments[0]?.prompt || '', /已完成节拍器音频引擎检查/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -212,7 +212,7 @@ export function isAccountExcluded(accountId: string, excludedPatterns: string[])
 }
 
 function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
-  const discovered = new Map<string, DispatchProject>();
+  const discovered: DispatchProject[] = [];
   if (controllerHome) {
     try {
       const identities = listAllProjectIdentities(controllerHome);
@@ -221,9 +221,14 @@ function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
         const name = String(val?.displayName || val?.projectId || '').trim();
         const id = normalizeProjectKey(val?.projectId || name);
         if (!id) continue;
-        discovered.set(id, {
+        const aliases = normalizeStringList([
+          ...(Array.isArray(val?.aliases) ? val.aliases : []),
+          val?.projectId,
+        ]);
+        discovered.push({
           id,
           name: name || id,
+          ...(aliases.length > 0 ? { aliases } : {}),
           connectorName: 'Forge MCP',
           status: 'ready',
           priority: 10,
@@ -242,27 +247,156 @@ function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
       const id = normalizeProjectKey(rawName || repo?.repoId || '');
       if (!id) continue;
       const rootPath = String(repo?.localRoot || repo?.canonicalRoot || '');
-      if (!discovered.has(id)) {
-        discovered.set(id, {
-          id,
-          name: rawName || id,
-          connectorName: 'Forge MCP',
-          status: 'ready',
-          priority: 10,
-          repositoryId: String(repo?.repoId || ''),
-          rootPath,
-        });
-      } else {
-        const existing = discovered.get(id)!;
-        existing.repositoryId = existing.repositoryId || String(repo?.repoId || '');
-        existing.rootPath = existing.rootPath || rootPath;
-      }
+      discovered.push({
+        id,
+        name: rawName || id,
+        connectorName: 'Forge MCP',
+        status: 'ready',
+        priority: 10,
+        repositoryId: String(repo?.repoId || ''),
+        rootPath,
+      });
     }
   } catch {
     // Graceful degradation when no Forge repository registry exists yet
   }
 
-  return [...discovered.values()];
+  return canonicalizeProjectCatalog(discovered);
+}
+
+function normalizeRootPathKey(value?: string): string {
+  return String(value || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+}
+
+function isOpaqueGeneratedProjectId(id: string): boolean {
+  return /^(?:project|repo)_[a-f0-9]{12,}$/i.test(id);
+}
+
+function hasRepoMetadata(proj: DispatchProject): boolean {
+  return Boolean(String(proj.repositoryId || '').trim() || normalizeRootPathKey(proj.rootPath));
+}
+
+function hasConflictingRepoMetadata(a: DispatchProject, b: DispatchProject): boolean {
+  const repoA = String(a.repositoryId || '').trim();
+  const repoB = String(b.repositoryId || '').trim();
+  if (repoA && repoB && repoA !== repoB) return true;
+  const pathA = normalizeRootPathKey(a.rootPath);
+  const pathB = normalizeRootPathKey(b.rootPath);
+  if (pathA && pathB && pathA !== pathB) return true;
+  return false;
+}
+
+function collectProjectLookupKeys(proj: DispatchProject): string[] {
+  const keys = new Set<string>();
+  const add = (raw?: string) => {
+    const norm = normalizeProjectKey(raw || '');
+    if (norm) keys.add(norm);
+  };
+  add(proj.id);
+  add(proj.name);
+  for (const alias of proj.aliases ?? []) {
+    add(alias);
+  }
+  return [...keys];
+}
+
+function projectsRepresentSameTarget(a: DispatchProject, b: DispatchProject): boolean {
+  if (hasConflictingRepoMetadata(a, b)) return false;
+  if (a.id === b.id) return true;
+  const repoA = String(a.repositoryId || '').trim();
+  const repoB = String(b.repositoryId || '').trim();
+  if (repoA && repoB && repoA === repoB) return true;
+  const pathA = normalizeRootPathKey(a.rootPath);
+  const pathB = normalizeRootPathKey(b.rootPath);
+  if (pathA && pathB && pathA === pathB) return true;
+  const keysA = new Set(collectProjectLookupKeys(a));
+  for (const keyB of collectProjectLookupKeys(b)) {
+    if (keysA.has(keyB)) return true;
+  }
+  return false;
+}
+
+function pickCanonicalProject(a: DispatchProject, b: DispatchProject): [DispatchProject, DispatchProject] {
+  const aHasRepo = hasRepoMetadata(a);
+  const bHasRepo = hasRepoMetadata(b);
+  if (aHasRepo !== bHasRepo) {
+    return aHasRepo ? [a, b] : [b, a];
+  }
+  const aOpaque = isOpaqueGeneratedProjectId(a.id);
+  const bOpaque = isOpaqueGeneratedProjectId(b.id);
+  if (aOpaque !== bOpaque) {
+    return aOpaque ? [b, a] : [a, b];
+  }
+  return [a, b];
+}
+
+function mergeDispatchProjects(a: DispatchProject, b: DispatchProject): DispatchProject {
+  const [primary, secondary] = pickCanonicalProject(a, b);
+  const mergedAliases = normalizeStringList([
+    ...(primary.aliases ?? []),
+    ...(secondary.aliases ?? []),
+    secondary.id,
+    secondary.name,
+    primary.name,
+  ]).filter((alias) => normalizeProjectKey(alias) !== primary.id);
+  const aUpdated = Number(a.lastUpdatedAt) || 0;
+  const bUpdated = Number(b.lastUpdatedAt) || 0;
+  const latestSummary =
+    bUpdated > aUpdated
+      ? b.lastSummary ?? a.lastSummary
+      : aUpdated > bUpdated
+        ? a.lastSummary ?? b.lastSummary
+        : primary.lastSummary ?? secondary.lastSummary;
+  const latestUpdatedAt = Math.max(aUpdated, bUpdated) || undefined;
+  return {
+    ...secondary,
+    ...primary,
+    id: primary.id,
+    name: primary.name || secondary.name || primary.id,
+    ...(mergedAliases.length > 0 ? { aliases: mergedAliases } : {}),
+    connectorName: primary.connectorName || secondary.connectorName || 'Forge MCP',
+    priority: Math.max(
+      Number.isFinite(primary.priority) ? primary.priority : 10,
+      Number.isFinite(secondary.priority) ? secondary.priority : 10,
+    ),
+    ...(primary.repositoryId || secondary.repositoryId
+      ? { repositoryId: primary.repositoryId || secondary.repositoryId }
+      : {}),
+    ...(primary.rootPath || secondary.rootPath ? { rootPath: primary.rootPath || secondary.rootPath } : {}),
+    ...(latestSummary !== undefined ? { lastSummary: latestSummary } : {}),
+    ...(latestUpdatedAt !== undefined ? { lastUpdatedAt: latestUpdatedAt } : {}),
+  };
+}
+
+function canonicalizeProjectCatalog(discovered: DispatchProject[]): DispatchProject[] {
+  const merged: DispatchProject[] = [];
+  for (const proj of discovered) {
+    const id = normalizeProjectKey(proj.id || proj.name);
+    if (!id) continue;
+    const aliases = normalizeStringList(proj.aliases);
+    let current: DispatchProject = {
+      ...proj,
+      id,
+      name: String(proj.name || id),
+      ...(aliases.length > 0 ? { aliases } : {}),
+      priority: Number.isFinite(proj.priority) ? proj.priority : 10,
+    };
+    const nextMerged: DispatchProject[] = [];
+    for (const existing of merged) {
+      if (projectsRepresentSameTarget(existing, current)) {
+        current = mergeDispatchProjects(existing, current);
+      } else {
+        nextMerged.push(existing);
+      }
+    }
+    nextMerged.push(current);
+    merged.length = 0;
+    merged.push(...nextMerged);
+  }
+  return merged;
 }
 
 function buildAssignmentPrompt(project: DispatchProject, checkpoint?: DispatchCheckpoint): string {
@@ -440,23 +574,16 @@ export class ForgeExecutorDispatcher {
   }
 
   private resolveProjectPool(enabledProjects?: string[]): DispatchProject[] {
-    const discovered = this.loadProjectsFn();
+    const discovered = canonicalizeProjectCatalog(this.loadProjectsFn());
     const byId = new Map<string, DispatchProject>();
     const byLookup = new Map<string, DispatchProject>();
-    for (const proj of discovered) {
-      const id = normalizeProjectKey(proj.id || proj.name);
-      if (!id) continue;
-      const aliases = normalizeStringList(proj.aliases);
-      const normalized: DispatchProject = {
-        ...proj,
-        id,
-        name: String(proj.name || id),
-        ...(aliases.length > 0 ? { aliases } : {}),
-        priority: Number.isFinite(proj.priority) ? proj.priority : 10,
-      };
-      byId.set(id, normalized);
+    for (const normalized of discovered) {
+      byId.set(normalized.id, normalized);
+      byLookup.set(normalized.id, normalized);
       byLookup.set(normalized.name.toLowerCase(), normalized);
-      for (const alias of aliases) {
+      const normName = normalizeProjectKey(normalized.name);
+      if (normName && !byLookup.has(normName)) byLookup.set(normName, normalized);
+      for (const alias of normalized.aliases ?? []) {
         const low = alias.toLowerCase();
         if (!byLookup.has(low)) byLookup.set(low, normalized);
         const normAlias = normalizeProjectKey(alias);
@@ -493,13 +620,51 @@ export class ForgeExecutorDispatcher {
     return selected;
   }
 
+  private buildAliasToCanonicalMap(projects: DispatchProject[]): Map<string, string> {
+    const aliasMap = new Map<string, string>();
+    for (const proj of projects) {
+      aliasMap.set(proj.id, proj.id);
+      const normName = normalizeProjectKey(proj.name);
+      if (normName && !aliasMap.has(normName)) aliasMap.set(normName, proj.id);
+      for (const alias of proj.aliases ?? []) {
+        const normAlias = normalizeProjectKey(alias);
+        if (normAlias && !aliasMap.has(normAlias)) aliasMap.set(normAlias, proj.id);
+      }
+    }
+    return aliasMap;
+  }
+
+  private resolveCanonicalProjectId(projectId: string, aliasMap: Map<string, string>): string {
+    const key = normalizeProjectKey(projectId);
+    return aliasMap.get(key) ?? key;
+  }
+
+  private findCheckpointForProject(project: DispatchProject): DispatchCheckpoint | undefined {
+    const keys = collectProjectLookupKeys(project);
+    let best = this.checkpoints[project.id];
+    for (const key of keys) {
+      const candidate = this.checkpoints[key];
+      if (!candidate) continue;
+      if (!best || (Number(candidate.updatedAt) || 0) > (Number(best.updatedAt) || 0)) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
   private decorateProjects(projects: DispatchProject[]): DispatchProject[] {
-    const activeProjectIds = new Set(this.leases.map((l) => l.projectId));
+    const aliasMap = this.buildAliasToCanonicalMap(projects);
+    const activeProjectIds = new Set(
+      this.leases.map((l) => this.resolveCanonicalProjectId(l.projectId, aliasMap)),
+    );
+    const completedCanonicalIds = new Set(
+      [...this.completedProjectIds].map((id) => this.resolveCanonicalProjectId(id, aliasMap)),
+    );
     return projects.map((proj) => {
-      const checkpoint = this.checkpoints[proj.id];
+      const checkpoint = this.findCheckpointForProject(proj);
       let status: DispatchProject['status'] = 'ready';
       if (activeProjectIds.has(proj.id)) status = 'running';
-      else if (this.completedProjectIds.has(proj.id)) status = 'completed';
+      else if (completedCanonicalIds.has(proj.id)) status = 'completed';
       else status = 'queued';
       return {
         ...proj,
@@ -591,6 +756,7 @@ export class ForgeExecutorDispatcher {
     }
 
     const catalogProjects = this.resolveProjectPool();
+    const aliasMap = this.buildAliasToCanonicalMap(catalogProjects);
     const effectiveProjectSelection =
       this.sharedSelectedProjects.length > 0
         ? this.sharedSelectedProjects
@@ -641,7 +807,8 @@ export class ForgeExecutorDispatcher {
       }
       const worker = workerByAccount.get(lease.accountId);
       const excluded = isAccountExcluded(lease.accountId, effectiveExcluded);
-      const projectStillEnabled = poolIds.size === 0 || poolIds.has(lease.projectId);
+      const canonicalLeaseProjectId = this.resolveCanonicalProjectId(lease.projectId, aliasMap);
+      const projectStillEnabled = poolIds.size === 0 || poolIds.has(canonicalLeaseProjectId);
       const workerHealthy =
         !excluded &&
         Boolean(worker) &&
@@ -683,7 +850,14 @@ export class ForgeExecutorDispatcher {
 
     // Assign free projects with strict 1-lease-per-project mutual exclusion,
     // distributing across eligible accounts by least active leases up to maxConcurrentPerAccount.
-    const leasedProjectIds = new Set(this.leases.map((l) => l.projectId));
+    const leasedProjectIds = new Set<string>();
+    for (const lease of this.leases) {
+      leasedProjectIds.add(lease.projectId);
+      leasedProjectIds.add(this.resolveCanonicalProjectId(lease.projectId, aliasMap));
+    }
+    const completedCanonicalIds = new Set(
+      [...this.completedProjectIds].map((id) => this.resolveCanonicalProjectId(id, aliasMap)),
+    );
     const activeLeaseCountByAccount = new Map<string, number>();
     for (const lease of this.leases) {
       activeLeaseCountByAccount.set(lease.accountId, (activeLeaseCountByAccount.get(lease.accountId) ?? 0) + 1);
@@ -695,7 +869,7 @@ export class ForgeExecutorDispatcher {
     );
 
     const assignableProjects = pool
-      .filter((p) => !leasedProjectIds.has(p.id) && !this.completedProjectIds.has(p.id))
+      .filter((p) => !leasedProjectIds.has(p.id) && !completedCanonicalIds.has(p.id))
       .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name));
 
     const selectedAccounts =
@@ -724,7 +898,7 @@ export class ForgeExecutorDispatcher {
       if (!worker) break;
       this.leaseSequence += 1;
       const leaseId = `lease_${project.id}_${now}_${this.leaseSequence}`;
-      const checkpoint = this.checkpoints[project.id];
+      const checkpoint = this.findCheckpointForProject(project);
       const lease: DispatchLease = {
         leaseId,
         projectId: project.id,
@@ -783,12 +957,18 @@ export class ForgeExecutorDispatcher {
     const targetLeaseId = String(request.leaseId || '').trim();
     const targetProjectId = normalizeProjectKey(request.projectId || '');
     const targetAccountId = String(request.accountId || '').trim();
+    const aliasMap = this.buildAliasToCanonicalMap(this.resolveProjectPool());
+    const canonicalTargetProjectId = targetProjectId
+      ? this.resolveCanonicalProjectId(targetProjectId, aliasMap)
+      : '';
 
     const released: DispatchLease[] = [];
     const remaining: DispatchLease[] = [];
     for (const lease of this.leases) {
       const matchesLease = Boolean(targetLeaseId) && lease.leaseId === targetLeaseId;
-      const matchesProject = Boolean(targetProjectId) && lease.projectId === targetProjectId;
+      const matchesProject =
+        Boolean(canonicalTargetProjectId) &&
+        this.resolveCanonicalProjectId(lease.projectId, aliasMap) === canonicalTargetProjectId;
       const matchesAccount = Boolean(targetAccountId) && lease.accountId === targetAccountId;
       const shouldRelease = targetLeaseId
         ? matchesLease
@@ -836,14 +1016,20 @@ export class ForgeExecutorDispatcher {
     const targetLeaseId = String(request.leaseId || '').trim();
     const targetProjectId = normalizeProjectKey(request.projectId || '');
     const targetAccountId = String(request.accountId || '').trim();
+    const aliasMap = this.buildAliasToCanonicalMap(this.resolveProjectPool());
+    const canonicalTargetProjectId = targetProjectId
+      ? this.resolveCanonicalProjectId(targetProjectId, aliasMap)
+      : '';
 
-    let resolvedProjectId = targetProjectId;
-    let resolvedProjectName = request.projectId || targetProjectId;
+    let resolvedProjectId = canonicalTargetProjectId;
+    let resolvedProjectName = request.projectId || canonicalTargetProjectId;
     const remaining: DispatchLease[] = [];
     for (const lease of this.leases) {
       const match =
         (targetLeaseId && lease.leaseId === targetLeaseId) ||
-        (targetProjectId && lease.projectId === targetProjectId && (!targetAccountId || lease.accountId === targetAccountId));
+        (canonicalTargetProjectId &&
+          this.resolveCanonicalProjectId(lease.projectId, aliasMap) === canonicalTargetProjectId &&
+          (!targetAccountId || lease.accountId === targetAccountId));
       if (match) {
         resolvedProjectId = lease.projectId;
         resolvedProjectName = lease.projectName;
