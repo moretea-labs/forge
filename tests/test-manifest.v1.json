@@ -493,14 +493,14 @@
       "module": "ios",
       "resource": "temp-isolated"
     },
-    "tests/runtime/asc-workflows-744.test.ts": {
-      "module": "ios",
-      "resource": "pure"
-    },
     "tests/runtime/architecture-health.test.ts": {
       "module": "architecture",
       "resource": "temp-isolated",
       "smoke": true
+    },
+    "tests/runtime/asc-workflows-744.test.ts": {
+      "module": "ios",
+      "resource": "pure"
     },
     "tests/runtime/assistant-learning-loop-e2e.test.ts": {
       "module": "controller",
@@ -549,6 +549,10 @@
     "tests/runtime/bootstrap-local-bridge-readiness.test.ts": {
       "module": "controller",
       "resource": "pure"
+    },
+    "tests/runtime/bot-deterministic-dispatch-743.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/browser-exact-tab-and-upload.test.ts": {
       "module": "browser",
@@ -626,13 +630,13 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
-    "tests/runtime/client-mainline-projection-649.test.ts": {
-      "module": "controller",
-      "resource": "pure"
-    },
     "tests/runtime/client-extensions.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/client-mainline-projection-649.test.ts": {
+      "module": "controller",
+      "resource": "pure"
     },
     "tests/runtime/codex-app-server.test.ts": {
       "module": "core",
@@ -730,13 +734,13 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
-    "tests/runtime/controller-hotpath-benchmark.test.ts": {
-      "module": "controller",
-      "resource": "pure"
-    },
     "tests/runtime/controller-extensions-gateway.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
+    },
+    "tests/runtime/controller-hotpath-benchmark.test.ts": {
+      "module": "controller",
+      "resource": "pure"
     },
     "tests/runtime/credential-authorization.test.ts": {
       "module": "controller",
@@ -756,6 +760,10 @@
     },
     "tests/runtime/delivery-identity-chain-741.test.ts": {
       "module": "release",
+      "resource": "pure"
+    },
+    "tests/runtime/delivery-target-resolver-723-743.test.ts": {
+      "module": "workflow",
       "resource": "pure"
     },
     "tests/runtime/deployment-topology.test.ts": {
@@ -797,6 +805,10 @@
     "tests/runtime/event-envelope.test.ts": {
       "module": "core",
       "resource": "pure"
+    },
+    "tests/runtime/event-inbox-projection-718.test.ts": {
+      "module": "workflow",
+      "resource": "temp-isolated"
     },
     "tests/runtime/event-ingress-pipeline-718.test.ts": {
       "module": "core",
@@ -945,6 +957,10 @@
     "tests/runtime/http-api-connector-744.test.ts": {
       "module": "controller",
       "resource": "pure"
+    },
+    "tests/runtime/http-connector-webhook-presets-744.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/independent-host-rescue.test.ts": {
       "module": "process-runtime",
@@ -1149,6 +1165,10 @@
     "tests/runtime/process-tree-reclamation.test.ts": {
       "module": "process-runtime",
       "resource": "process-tree"
+    },
+    "tests/runtime/progress-authority-reconciler-723.test.ts": {
+      "module": "workflow",
+      "resource": "temp-isolated"
     },
     "tests/runtime/project-broadcast.test.ts": {
       "module": "core",
