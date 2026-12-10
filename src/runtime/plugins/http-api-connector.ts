@@ -5,7 +5,7 @@ import {
   executeWithBrokeredCredential,
   normalizeCredentialOrigin,
   scrubSecretFromText,
-} from '../safe-tooling/brokered-connection-authorization.js';
+} from '../safe-tooling/brokered-connection-authorization';
 
 export type HttpConnectorKind = 'rest' | 'oauth' | 'webhook';
 export type HttpConnectorMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
