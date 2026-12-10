@@ -12,15 +12,17 @@ import type {
 } from '../../../packages/protocols/client/backup-contract';
 import type { BackupProvider } from './provider';
 import { extensionsBackupProvider } from './providers/extensions-provider';
-import { plannedBackupProviders } from './providers/planned-providers';
+import { memoryBackupProvider } from './providers/memory-provider';
+import { pluginsBackupProvider } from './providers/plugins-provider';
 import { settingsBackupProvider } from './providers/settings-provider';
 import { workflowsBackupProvider } from './providers/workflows-provider';
 
 const DEFAULT_PROVIDERS: BackupProvider[] = [
   extensionsBackupProvider,
-  settingsBackupProvider,
+  memoryBackupProvider,
   workflowsBackupProvider,
-  ...plannedBackupProviders,
+  settingsBackupProvider,
+  pluginsBackupProvider,
 ];
 
 export function listBackupProviders(): BackupProvider[] {

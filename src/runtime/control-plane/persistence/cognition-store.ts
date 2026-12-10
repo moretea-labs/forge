@@ -606,8 +606,12 @@ export function cognitionMemoryStore(controllerHome: string): CognitiveMemorySto
   };
 }
 
-function casRoot(controllerHome: string): string {
+export function cognitionCasRoot(controllerHome: string): string {
   return join(dirname(controlPlaneDatabasePath(controllerHome)), 'cognition-cas', 'sha256');
+}
+
+function casRoot(controllerHome: string): string {
+  return cognitionCasRoot(controllerHome);
 }
 
 export function putCognitivePayload(
@@ -992,5 +996,173 @@ export function rebuildCognitionDerivedIndexes(controllerHome: string): number {
       replaceDerivedIndexes(database, rowToMemory(row, refs.evidence, refs.counter));
     }
     return rows.length;
+  });
+}
+
+export interface CognitionBackupSnapshot {
+  schemaVersion: 1;
+  memories: MemoryUnit[];
+  edges: MemoryEdge[];
+  usageObservations: CognitiveUsageObservation[];
+}
+
+export function exportCognitionBackupSnapshot(controllerHome: string): CognitionBackupSnapshot {
+  return withControlPlaneReadDatabase(controllerHome, (database) => {
+    if (!canonicalSchemaAvailable(database)) {
+      return { schemaVersion: 1, memories: [], edges: [], usageObservations: [] };
+    }
+    const unitRows = statement(
+      database,
+      'SELECT * FROM cognition_memory_units ORDER BY scope_kind ASC, scope_id ASC, memory_id ASC',
+      (prepared) => prepared.all() as Array<Record<string, unknown>>,
+    );
+    const memories = unitRows.map((row) => {
+      const scope = {
+        schemaVersion: 1 as const,
+        kind: row.scope_kind as ScopeRef['kind'],
+        id: row.scope_id as string,
+      };
+      const refs = evidenceFor(database, scope, row.memory_id as string);
+      return rowToMemory(row, refs.evidence, refs.counter);
+    });
+    const edgeRows = statement(
+      database,
+      'SELECT * FROM cognition_memory_edges ORDER BY scope_kind ASC, scope_id ASC, edge_id ASC',
+      (prepared) => prepared.all() as Array<Record<string, unknown>>,
+    );
+    const edges = edgeRows.map(auditEdgeFromRow);
+    const usageObservations: CognitiveUsageObservation[] = tablesAvailable(database, ['cognition_memory_usage'])
+      ? statement(
+          database,
+          'SELECT * FROM cognition_memory_usage ORDER BY scope_kind ASC, scope_id ASC, memory_id ASC, observation_id ASC',
+          (prepared) => prepared.all() as Array<Record<string, unknown>>,
+        ).map((row) => ({
+          observationId: row.observation_id as string,
+          address: {
+            scope: {
+              schemaVersion: 1 as const,
+              kind: row.scope_kind as ScopeRef['kind'],
+              id: row.scope_id as string,
+            },
+            id: row.memory_id as string,
+          },
+          actorId: row.actor_id as string,
+          decision: row.decision as CognitiveUsageDecision,
+          ...(row.rejection_kind ? { rejectionKind: row.rejection_kind as CognitiveUsageRejectionKind } : {}),
+          reason: row.reason as string,
+          observedAt: row.observed_at as string,
+        }))
+      : [];
+    return { schemaVersion: 1, memories, edges, usageObservations };
+  });
+}
+
+function upsertBackupMemoryUnit(database: SqliteDatabase, memory: MemoryUnit): void {
+  const valid = validateMemoryUnit(memory);
+  const [kind, id] = scopeKey(valid.scope);
+  statement(
+    database,
+    `
+    INSERT INTO cognition_memory_units (
+      scope_kind, scope_id, memory_id, schema_version, revision, canonical_text, facets_json, concepts_json,
+      confidence, utility, tier, payload_digest, payload_media_type, payload_bytes, source_kind, source_id,
+      recorded_at, valid_from, expires_at, supersedes_id, retracted_at, retraction_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(scope_kind, scope_id, memory_id) DO UPDATE SET
+      schema_version=excluded.schema_version, revision=excluded.revision, canonical_text=excluded.canonical_text,
+      facets_json=excluded.facets_json, concepts_json=excluded.concepts_json, confidence=excluded.confidence,
+      utility=excluded.utility, tier=excluded.tier, payload_digest=excluded.payload_digest,
+      payload_media_type=excluded.payload_media_type, payload_bytes=excluded.payload_bytes,
+      source_kind=excluded.source_kind, source_id=excluded.source_id,
+      recorded_at=excluded.recorded_at, valid_from=excluded.valid_from,
+      expires_at=excluded.expires_at, supersedes_id=excluded.supersedes_id, retracted_at=excluded.retracted_at,
+      retraction_reason=excluded.retraction_reason`,
+    (prepared) =>
+      prepared.run(
+        kind,
+        id,
+        valid.id,
+        valid.schemaVersion,
+        valid.revision,
+        valid.canonicalText,
+        JSON.stringify(valid.facets),
+        JSON.stringify(valid.concepts),
+        valid.confidence,
+        valid.utility,
+        valid.tier,
+        valid.payloadRef?.digest ?? null,
+        valid.payloadRef?.mediaType ?? null,
+        valid.payloadRef?.bytes ?? null,
+        valid.provenance.sourceKind,
+        valid.provenance.sourceId ?? null,
+        valid.provenance.recordedAt,
+        valid.validFrom,
+        valid.expiresAt ?? null,
+        valid.supersedesId ?? null,
+        valid.retractedAt ?? null,
+        valid.retractionReason ?? null,
+      ),
+  );
+  statement(
+    database,
+    'DELETE FROM cognition_memory_evidence WHERE scope_kind = ? AND scope_id = ? AND memory_id = ?',
+    (prepared) => prepared.run(kind, id, valid.id),
+  );
+  const evidence = database.prepare(
+    'INSERT OR IGNORE INTO cognition_memory_evidence (scope_kind, scope_id, memory_id, evidence_ref, evidence_kind) VALUES (?, ?, ?, ?, ?)',
+  ) as Statement;
+  try {
+    for (const ref of valid.provenance.evidenceRefs) evidence.run(kind, id, valid.id, ref, 'support');
+    for (const ref of valid.counterEvidenceRefs) evidence.run(kind, id, valid.id, ref, 'counter');
+  } finally {
+    evidence.finalize?.();
+  }
+  replaceDerivedIndexes(database, valid);
+}
+
+export function restoreCognitionBackupSnapshot(
+  controllerHome: string,
+  snapshot: CognitionBackupSnapshot,
+): { restoredMemories: number; restoredEdges: number; restoredUsageObservations: number } {
+  return withControlPlaneTransaction(controllerHome, (database) => {
+    ensureSchema(database);
+    for (const memory of snapshot.memories) {
+      upsertBackupMemoryUnit(database, memory);
+    }
+    let restoredEdges = 0;
+    for (const edge of snapshot.edges) {
+      writeCognitiveMemoryEdgeWithinTransaction(database, edge);
+      restoredEdges += 1;
+    }
+    let restoredUsageObservations = 0;
+    for (const obs of snapshot.usageObservations) {
+      const [kind, id] = scopeKey(obs.address.scope);
+      statement(
+        database,
+        `
+        INSERT OR IGNORE INTO cognition_memory_usage (
+          scope_kind, scope_id, memory_id, observation_id, actor_id, decision,
+          rejection_kind, reason, observed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (prepared) =>
+          prepared.run(
+            kind,
+            id,
+            obs.address.id,
+            obs.observationId,
+            obs.actorId,
+            obs.decision,
+            obs.rejectionKind ?? null,
+            obs.reason,
+            obs.observedAt,
+          ),
+      );
+      restoredUsageObservations += 1;
+    }
+    return {
+      restoredMemories: snapshot.memories.length,
+      restoredEdges,
+      restoredUsageObservations,
+    };
   });
 }
