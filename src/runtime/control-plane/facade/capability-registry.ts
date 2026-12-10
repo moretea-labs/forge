@@ -95,6 +95,17 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
       'Manage user-scoped client presentation components and embedded subsystems with isolated SQLite data, version rollback, Bot tool discovery, and backup/restore.',
   },
   {
+    capabilityId: 'controller.backup',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Inspect Controller Home data domains, export global or domain-scoped disaster-recovery backups with SHA-256 checksums, preview restore diffs, and atomically restore with pre-restore safety snapshots.',
+  },
+  {
     capabilityId: 'workflow.control',
     domain: 'workflow',
     group: 'workflow',
@@ -625,6 +636,19 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
         uninstall_extension: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         export_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         import_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+      },
+    };
+  }
+  if (capabilityId === 'controller.backup') {
+    const anyObject = { type: 'object', additionalProperties: true };
+    return {
+      capabilityId,
+      executeWith: 'capability_execute',
+      actions: {
+        inspect: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        export: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        preview_restore: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        restore: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
       },
     };
   }

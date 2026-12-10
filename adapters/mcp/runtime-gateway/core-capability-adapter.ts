@@ -21,6 +21,7 @@ import {
 } from './controller-connection';
 import { installControllerOfficialPlugin, readControllerPluginManagement } from './controller-plugins';
 import { executeControllerExtensionsAction } from './controller-extensions';
+import { executeControllerBackupAction } from './controller-backup';
 import {
   getWorkflowCatalogEntry,
   listWorkflowCatalog,
@@ -172,6 +173,9 @@ export async function callCoreCapabilityAdapter(
     }
     if (capabilityId === 'controller.extensions') {
       return executeControllerExtensionsAction(ctx.controllerHome, action, input);
+    }
+    if (capabilityId === 'controller.backup') {
+      return executeControllerBackupAction(ctx.controllerHome, action, input);
     }
     if (capabilityId === 'event.automation') {
       if (action === 'list_rules') return result({ rules: listEventRules(ctx.controllerHome, eventLimit(input)) });
