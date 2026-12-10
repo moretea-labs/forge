@@ -16,3 +16,4 @@ export * from './handoff-inbox-application';
 export * from './detailless-client-projection';
 export * from './bot-deterministic-dispatch';
 export * from '../../events/event-inbox-projection';
+export * from './client-settings-services';

@@ -557,6 +557,10 @@
       "module": "controller",
       "resource": "pure"
     },
+    "tests/runtime/client-settings-service-groups-744.test.ts": {
+      "module": "core",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/codex-app-server.test.ts": {
       "module": "core",
       "resource": "temp-isolated"
