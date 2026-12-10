@@ -33,7 +33,7 @@ const KNOWN_PROJECT_PRESETS: Record<string, ProjectPreset> = {
   forge: {
     id: 'forge',
     name: 'Forge',
-    aliases: ['fg', 'forge'],
+    aliases: ['fg', 'fo', 'forge'],
   },
   '节拍器': {
     id: 'metronome',
@@ -107,6 +107,14 @@ async function main(): Promise<void> {
   const excludeAccounts = parseCsv(
     parseArg(args, '--exclude-accounts') || process.env.FORGE_DISPATCH_EXCLUDE_ACCOUNTS || '',
   );
+  const rawMaxPerAccount = Number.parseInt(
+    parseArg(args, '--max-per-account') || process.env.FORGE_DISPATCH_MAX_PER_ACCOUNT || '',
+    10,
+  );
+  const maxPerAccount =
+    Number.isInteger(rawMaxPerAccount) && rawMaxPerAccount >= 1 && rawMaxPerAccount <= 5
+      ? rawMaxPerAccount
+      : 2;
   const selectSeeded = hasFlag(args, '--select-seeded');
   const resetState = hasFlag(args, '--reset-state');
 
@@ -123,6 +131,7 @@ async function main(): Promise<void> {
     controllerHome,
     defaultSelectedProjects: selectSeeded ? seedProjects.map((p) => p.id) : undefined,
     defaultExcludedAccountIds: excludeAccounts.length > 0 ? excludeAccounts : undefined,
+    defaultMaxConcurrentPerAccount: maxPerAccount,
     overwriteSharedConfig: selectSeeded || excludeAccounts.length > 0,
     loadProjects:
       seedProjects.length > 0
@@ -144,10 +153,10 @@ async function main(): Promise<void> {
     port,
     controllerHome,
     dispatcher,
-    serverVersion: 'forge-dispatch-1.1.0',
+    serverVersion: 'forge-dispatch-1.2.0',
   });
   process.stdout.write(
-    `[Forge Dispatch] Central scheduler listening on http://${instance.host}:${instance.port} (controllerHome=${controllerHome}, projects=${seedProjects.map((p) => p.name).join(',') || 'auto'}, excluded=${excludeAccounts.join(',') || 'none'})\n`,
+    `[Forge Dispatch] Central scheduler listening on http://${instance.host}:${instance.port} (controllerHome=${controllerHome}, projects=${seedProjects.map((p) => p.name).join(',') || 'auto'}, excluded=${excludeAccounts.join(',') || 'none'}, maxPerAccount=${maxPerAccount})\n`,
   );
 
   const shutdown = () => {

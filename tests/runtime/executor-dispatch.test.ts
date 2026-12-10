@@ -16,6 +16,7 @@ describe('ForgeExecutorDispatcher', () => {
   it('assigns 2 distinct projects to 2 idle accounts and leaves the 3rd queued', () => {
     const dispatcher = new ForgeExecutorDispatcher({
       loadProjects: () => SAMPLE_PROJECTS,
+      defaultMaxConcurrentPerAccount: 1,
     });
     const res = dispatcher.sync({
       enabledProjects: ['Leafspan', 'Avela', 'Forge'],
@@ -36,6 +37,7 @@ describe('ForgeExecutorDispatcher', () => {
   it('assigns only 1 project when only 1 account is participating', () => {
     const dispatcher = new ForgeExecutorDispatcher({
       loadProjects: () => SAMPLE_PROJECTS,
+      defaultMaxConcurrentPerAccount: 1,
     });
     const res = dispatcher.sync({
       enabledProjects: ['Leafspan', 'Avela', 'Forge'],
@@ -132,6 +134,7 @@ describe('ForgeExecutorDispatcher', () => {
     const dispatcher = new ForgeExecutorDispatcher({
       stateFilePath,
       loadProjects: () => SAMPLE_PROJECTS,
+      defaultMaxConcurrentPerAccount: 1,
     });
 
     try {
@@ -193,6 +196,7 @@ describe('ForgeExecutorDispatcher', () => {
         loadProjects: () => fourProjects,
         defaultSelectedProjects: ['Leafspan', 'yao', 'Forge', '节拍器'],
         defaultExcludedAccountIds: ['google:randomanxiety0920@gmail.com', 'random'],
+        defaultMaxConcurrentPerAccount: 1,
         overwriteSharedConfig: true,
       });
 
@@ -225,6 +229,54 @@ describe('ForgeExecutorDispatcher', () => {
       assert.equal(syncB.workers.length, 4);
       assert.equal(syncB.projects.filter((p) => p.status === 'running').length, 3);
       assert.equal(syncB.projects.filter((p) => p.status === 'queued').length, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('allows per-account concurrency > 1 with least-loaded balancing and strict single-project mutual exclusion', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-dispatch-multi-conc-'));
+    try {
+      const dispatcher = new ForgeExecutorDispatcher({
+        controllerHome: dir,
+        defaultMaxConcurrentPerAccount: 2,
+        loadProjects: () => [
+          { id: 'leafspan', name: 'Leafspan', status: 'ready', priority: 50 },
+          { id: 'shenbaobao-v2', name: '肾宝保v2', status: 'ready', priority: 40 },
+          { id: 'forge', name: 'Forge', status: 'ready', priority: 30 },
+          { id: 'metronome', name: '节拍器', status: 'ready', priority: 20 },
+          { id: 'avela', name: 'Avela', status: 'ready', priority: 10 },
+        ],
+      });
+
+      const res = dispatcher.sync({
+        executorId: 'chrome_single_profile_all_accounts',
+        workers: [
+          { workerId: 'google:a@gmail.com', accountId: 'google:a@gmail.com', email: 'a@gmail.com', authUserIndex: 0, status: 'idle' },
+          { workerId: 'google:b@gmail.com', accountId: 'google:b@gmail.com', email: 'b@gmail.com', authUserIndex: 1, status: 'idle' },
+          { workerId: 'google:c@gmail.com', accountId: 'google:c@gmail.com', email: 'c@gmail.com', authUserIndex: 2, status: 'idle' },
+        ],
+        now: 1000,
+      });
+
+      assert.equal(res.assignments.length, 5);
+      assert.equal(res.leases.length, 5);
+      assert.equal(new Set(res.leases.map((l) => l.projectId)).size, 5);
+      const countsByAccount = new Map<string, number>();
+      for (const lease of res.leases) {
+        countsByAccount.set(lease.accountId, (countsByAccount.get(lease.accountId) ?? 0) + 1);
+      }
+      assert.deepEqual([...countsByAccount.values()].sort(), [1, 2, 2]);
+
+      const res2 = dispatcher.sync({
+        executorId: 'chrome_other_profile',
+        workers: [
+          { workerId: 'google:d@gmail.com', accountId: 'google:d@gmail.com', email: 'd@gmail.com', authUserIndex: 0, status: 'idle' },
+        ],
+        now: 2000,
+      });
+      assert.equal(res2.assignments.length, 0);
+      assert.equal(new Set(res2.leases.map((l) => l.projectId)).size, 5);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
