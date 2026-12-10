@@ -1,3 +1,18 @@
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import {
+  authorizeScopedAutopilot,
+  executeScopedAutopilotTurn,
+  resolveScopedAutopilotDelivery,
+  startScopedAutopilot,
+  type AutopilotScopeTarget,
+} from '../../src/runtime/autopilot/multi-scope';
+import {
+  listScopedAutopilotRunSummaries,
+  summarizeScopedAutopilotRun,
+} from '../../src/runtime/autopilot/read-model';
+import { projectDetaillessTask } from '../../src/runtime/control-plane/facade/detailless-client-projection';
 import { describe, expect, test } from 'bun:test';
 import {
   resolveFiniteDeliveryNextAction,
@@ -239,5 +254,182 @@ describe('Finite Delivery Target & Frozen-Release Selector (#723 / #743)', () =>
     expect(rRunning.outcome).toBe('already_running');
     expect(rRunning.nextItem).toBeNull();
     expect(rRunning.activeRunIds).toEqual(['run-leafspan-1']);
+  });
+});
+
+describe('Scoped Autopilot, Read-Model & Detailless Projection Integration (#723 / #743)', () => {
+  test('wires frozen-release target into startScopedAutopilot, suppresses duplicate dispatch, blocks fake completion, and projects evidence-only counts', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-delivery-723-'));
+    try {
+      const scope: AutopilotScopeTarget = {
+        kind: 'project',
+        projectId: 'avela',
+        repoId: 'repo-avela',
+        checkoutId: 'chk-avela-main',
+        projectRevision: 1,
+      };
+      authorizeScopedAutopilot({
+        controllerHome: home,
+        target: scope,
+        confirmAuthorization: true,
+        policy: {
+          endpoint: 'https://api.openai.test/v1',
+          protocol: 'responses',
+          model: 'gpt-5-mini',
+        },
+      });
+
+      const frozenTarget: FiniteDeliveryTarget = {
+        targetId: 'avela-1.0.6',
+        title: 'Avela 1.0.6 Frozen Release',
+        mode: 'frozen_release',
+        frozen: true,
+        authority: {
+          projectId: 'avela',
+          authorityKind: 'forge_requirement_and_markdown_ledger',
+          anchorRef: 'Avela 1.0.6 Release Ledger',
+          ledgerPaths: ['docs/releases/1.0.6.md'],
+        },
+        items: [
+          {
+            id: 'avela-out-of-scope-99',
+            title: 'Newer P0 post-1.0.6 request',
+            priority: 'P0',
+            inScope: false,
+            isBlockingDefect: false,
+            stage: 'development',
+            status: 'remaining',
+          },
+          {
+            id: 'avela-defect-41',
+            title: 'Blocking dose-schedule reminder defect',
+            priority: 'P0',
+            inScope: true,
+            isBlockingDefect: true,
+            stage: 'development',
+            status: 'remaining',
+          },
+        ],
+      };
+
+      const started = startScopedAutopilot({
+        controllerHome: home,
+        target: scope,
+        deliveryTarget: frozenTarget,
+        deliveryIdentity: { sourceRevision: 'abc1234', runningVersion: '1.0.6-rc1' },
+      });
+
+      expect(started.value.activeDeliveryItemId).toBe('avela-defect-41');
+      expect(started.value.deliveryResolution?.outcome).toBe('dispatch_next');
+      expect(started.value.deliveryResolution?.deferredItems.map((d) => d.id)).toEqual(['avela-out-of-scope-99']);
+
+      // Re-resolving from another scope/thread hydrates activeOwnerRunId from SQLite and suppresses duplicate dispatch
+      const recheck = resolveScopedAutopilotDelivery({
+        controllerHome: home,
+        repoId: 'repo-avela',
+        target: frozenTarget,
+      });
+      expect(recheck.outcome).toBe('already_running');
+      expect(recheck.activeRunIds).toEqual([started.value.runId]);
+
+      // Premature complete without evidenceRefs is rejected at the turn boundary
+      const fakeAcceptedTarget: FiniteDeliveryTarget = {
+        ...frozenTarget,
+        items: frozenTarget.items.map((item) =>
+          item.id === 'avela-defect-41' ? { ...item, status: 'accepted', evidenceRefs: [] } : item,
+        ),
+      };
+      const turn1 = await executeScopedAutopilotTurn({
+        controllerHome: home,
+        repoId: 'repo-avela',
+        scopeKey: started.value.scopeKey,
+        updatedDeliveryTarget: fakeAcceptedTarget,
+        modelRound: async (args) => {
+          expect(args.activeDeliveryItemId).toBe('avela-defect-41');
+          expect(args.deliveryResolution?.targetId).toBe('avela-1.0.6');
+          return {
+            usage: { promptTokens: 100, completionTokens: 50, totalTokens: 150 },
+            decision: { action: 'complete', summary: 'Claimed done without evidence' },
+          };
+        },
+      });
+      expect(turn1.record.value.status).toBe('running');
+      expect(turn1.record.value.stopReason).toBe('delivery_acceptance_unverified:avela-defect-41');
+      expect(turn1.record.value.deliveryResolution?.unverifiedAcceptanceIds).toEqual(['avela-defect-41']);
+
+      // Read-model summary exposes evidence-only counts and zero invented percentages
+      const summary = summarizeScopedAutopilotRun(turn1.record.value, 1);
+      expect(summary.deliveryProgress?.outcome).toBe('dispatch_next');
+      expect(summary.deliveryProgress?.authorityKind).toBe('forge_requirement_and_markdown_ledger');
+      expect(summary.deliveryProgress?.counts).toEqual({
+        remaining: 0,
+        blocked: 0,
+        unknown: 1,
+        accepted: 0,
+        deferredOutOfScope: 1,
+      });
+      expect(summary.deliveryProgress?.unverifiedAcceptanceIds).toEqual(['avela-defect-41']);
+      expect(listScopedAutopilotRunSummaries(home, 'repo-avela')).toHaveLength(1);
+
+      // Detailless client projection refuses l0Result.delivered=true when deliveryResolution is not completed
+      const clientUnverified = projectDetaillessTask(
+        {
+          requirementId: 'req-avela-106',
+          projectId: 'avela',
+          title: 'Avela 1.0.6',
+          status: 'done',
+          deliveryResolution: turn1.record.value.deliveryResolution,
+          updatedAt: turn1.record.value.updatedAt,
+        },
+        'L2_plan',
+      );
+      expect(clientUnverified.l0Result.delivered).toBe(false);
+      expect(clientUnverified.l2Plan?.remainingWorkCount).toBe(1);
+
+      // Evidenced acceptance completes cleanly and unlocks delivered=true
+      const evidencedTarget: FiniteDeliveryTarget = {
+        ...frozenTarget,
+        items: frozenTarget.items.map((item) =>
+          item.id === 'avela-defect-41'
+            ? { ...item, status: 'accepted', evidenceRefs: ['test://avela/dose-reminder#pass'] }
+            : item,
+        ),
+      };
+      const turn2 = await executeScopedAutopilotTurn({
+        controllerHome: home,
+        repoId: 'repo-avela',
+        scopeKey: started.value.scopeKey,
+        updatedDeliveryTarget: evidencedTarget,
+        modelRound: async () => ({
+          usage: { promptTokens: 80, completionTokens: 40, totalTokens: 120 },
+          decision: {
+            action: 'complete',
+            summary: 'Verified dose reminder fix with evidence',
+            evidenceRefs: ['test://avela/dose-reminder#pass'],
+          },
+        }),
+      });
+      expect(turn2.record.value.status).toBe('completed');
+      expect(turn2.record.value.activeDeliveryItemId).toBeUndefined();
+      expect(turn2.record.value.deliveryResolution?.outcome).toBe('completed');
+
+      const clientVerified = projectDetaillessTask(
+        {
+          requirementId: 'req-avela-106',
+          projectId: 'avela',
+          title: 'Avela 1.0.6',
+          status: 'done',
+          deliveryResolution: turn2.record.value.deliveryResolution,
+          evidenceRefs: ['test://avela/dose-reminder#pass'],
+          updatedAt: turn2.record.value.updatedAt,
+        },
+        'L2_plan',
+      );
+      expect(clientVerified.l0Result.delivered).toBe(true);
+      expect(clientVerified.l0Result.evidenceCount).toBe(1);
+      expect(clientVerified.l2Plan?.remainingWorkCount).toBe(0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

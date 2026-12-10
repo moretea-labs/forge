@@ -21,6 +21,7 @@ import {
   type ModelWorkType,
   type RoutableModelCandidate,
 } from '../../autopilot/model-routing';
+import type { FiniteDeliveryResolution } from '../../autopilot/delivery-target-resolver';
 import type { AutopilotRunSummary } from '../../autopilot/read-model';
 
 export interface CanonicalRequirementProjectionInput {
@@ -35,6 +36,7 @@ export interface CanonicalRequirementProjectionInput {
   remainingWorkCount?: number;
   acceptedEvidenceCount?: number;
   blockingDependencyIds?: string[];
+  deliveryResolution?: FiniteDeliveryResolution;
   evidenceRefs?: string[];
   authorizationScope?: string;
   activeRun?: Pick<
@@ -120,11 +122,16 @@ function deriveExecutionState(input: CanonicalRequirementProjectionInput): {
   if (runStatus === 'failed' || runStatus === 'error') {
     return { requirementActive, actuallyRunning: false, executionState: 'failed' };
   }
+  const resolutionBlocked = input.deliveryResolution?.outcome === 'blocked';
   if (
     input.status.trim().toLowerCase() === 'blocked' ||
+    resolutionBlocked ||
     (input.blockingDependencyIds && input.blockingDependencyIds.length > 0)
   ) {
     return { requirementActive, actuallyRunning: false, executionState: 'blocked' };
+  }
+  if (input.deliveryResolution && input.deliveryResolution.outcome !== 'completed') {
+    return { requirementActive: true, actuallyRunning: false, executionState: 'idle_requirement' };
   }
   if (!requirementActive || runStatus === 'completed') {
     return { requirementActive, actuallyRunning: false, executionState: 'completed' };
@@ -168,7 +175,8 @@ export function projectDetaillessTask(
     ...(input.activeRun?.evidenceRefs ?? []),
   ]);
   const artifactRefs = [...evidenceSet].slice(0, 20);
-  const evidenceCount = Math.max(input.acceptedEvidenceCount ?? 0, artifactRefs.length);
+  const derivedAcceptedCount = input.acceptedEvidenceCount ?? input.deliveryResolution?.counts.accepted ?? 0;
+  const evidenceCount = Math.max(derivedAcceptedCount, artifactRefs.length);
 
   const navigationRef: DetaillessNavigationRef = {
     taskRef,
@@ -226,8 +234,16 @@ export function projectDetaillessTask(
     const l2Plan: DetaillessPlanDisclosure = {
       ...(input.activeRun?.currentPlanId ? { planId: input.activeRun.currentPlanId } : {}),
       ...(input.progressSummary?.trim() ? { acceptanceSummary: input.progressSummary.trim() } : {}),
-      remainingWorkCount: Math.max(0, input.remainingWorkCount ?? 0),
-      blockingDependencyIds: [...(input.blockingDependencyIds ?? [])],
+      remainingWorkCount: Math.max(
+        0,
+        input.remainingWorkCount ??
+          (input.deliveryResolution
+            ? input.deliveryResolution.counts.remaining + input.deliveryResolution.counts.unknown
+            : 0),
+      ),
+      blockingDependencyIds: [
+        ...(input.blockingDependencyIds ?? input.deliveryResolution?.blockedItems.map((item) => item.id) ?? []),
+      ],
     };
     projection.l2Plan = l2Plan;
   }

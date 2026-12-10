@@ -17,6 +17,11 @@ import {
   type ModelRoutingDecision,
   type ModelRoutingRequest,
 } from './model-routing';
+import {
+  resolveFiniteDeliveryNextAction,
+  type FiniteDeliveryResolution,
+  type FiniteDeliveryTarget,
+} from './delivery-target-resolver';
 import { defaultAutopilotPolicy, listAutopilotRuns } from './store';
 import type { AutopilotPolicy, AutopilotRunStatus, AutopilotUsage } from './types';
 
@@ -77,6 +82,8 @@ export interface ScopedAutopilotRun {
   advisoryBroadcastIds: string[];
   resourceClaims: ResourceClaimSpec[];
   deliveryIdentity?: DeliveryIdentityProvenance;
+  activeDeliveryItemId?: string;
+  deliveryResolution?: FiniteDeliveryResolution;
   evidenceRefs: string[];
   createdAt: string;
   updatedAt: string;
@@ -342,12 +349,45 @@ function checkResourceArbitrationConflicts(
   return undefined;
 }
 
+export function resolveScopedAutopilotDelivery(input: {
+  controllerHome: string;
+  repoId: string;
+  target: FiniteDeliveryTarget | null | undefined;
+  ignoreScopeKey?: string;
+  maxParallelTargets?: number;
+}): FiniteDeliveryResolution {
+  if (!input.target) {
+    return resolveFiniteDeliveryNextAction(input.target, { maxParallelTargets: input.maxParallelTargets });
+  }
+  const activeOwnersByItemId = new Map<string, string>();
+  for (const record of listScopedAutopilotRuns(input.controllerHome, input.repoId)) {
+    const run = record.value;
+    if (input.ignoreScopeKey && run.scopeKey === input.ignoreScopeKey) continue;
+    if (!['running', 'paused'].includes(run.status)) continue;
+    const itemId = run.activeDeliveryItemId?.trim();
+    if (itemId && !activeOwnersByItemId.has(itemId)) {
+      activeOwnersByItemId.set(itemId, run.runId);
+    }
+  }
+  const hydratedTarget: FiniteDeliveryTarget = {
+    ...input.target,
+    items: input.target.items.map((item) => {
+      if (item.activeOwnerRunId?.trim()) return item;
+      const owner = activeOwnersByItemId.get(item.id);
+      return owner ? { ...item, activeOwnerRunId: owner } : item;
+    }),
+  };
+  return resolveFiniteDeliveryNextAction(hydratedTarget, { maxParallelTargets: input.maxParallelTargets });
+}
+
 export function startScopedAutopilot(input: {
   controllerHome: string;
   target: AutopilotScopeTarget;
   routingRequest?: ModelRoutingRequest;
   resourceClaims?: ResourceClaimSpec[];
   deliveryIdentity?: DeliveryIdentityProvenance;
+  deliveryTarget?: FiniteDeliveryTarget;
+  maxParallelTargets?: number;
   now?: Date;
 }): ControlPlaneRecord<ScopedAutopilotRun> {
   const key = scopeStorageKey(input.target);
@@ -366,6 +406,31 @@ export function startScopedAutopilot(input: {
   }
   if (String(grant.constraints?.checkoutId ?? '') !== input.target.checkoutId) {
     throw new Error('AUTOPILOT_CHECKOUT_MISMATCH');
+  }
+
+  let deliveryResolution: FiniteDeliveryResolution | undefined;
+  if (input.deliveryTarget !== undefined) {
+    deliveryResolution = resolveScopedAutopilotDelivery({
+      controllerHome: input.controllerHome,
+      repoId: input.target.repoId,
+      target: input.deliveryTarget,
+      ignoreScopeKey: key,
+      maxParallelTargets: input.maxParallelTargets,
+    });
+    if (deliveryResolution.outcome === 'no_target') {
+      throw new Error('AUTOPILOT_NO_DELIVERY_TARGET');
+    }
+    if (deliveryResolution.outcome === 'already_running') {
+      throw new Error(`AUTOPILOT_DELIVERY_ITEM_ALREADY_RUNNING: ${deliveryResolution.activeRunIds.join(',')}`);
+    }
+    if (deliveryResolution.outcome === 'blocked') {
+      throw new Error(
+        `AUTOPILOT_DELIVERY_BLOCKED: ${deliveryResolution.blockedItems.map((item) => item.id).join(',')}`,
+      );
+    }
+    if (deliveryResolution.outcome === 'completed') {
+      throw new Error(`AUTOPILOT_DELIVERY_ALREADY_COMPLETED: ${deliveryResolution.targetId ?? ''}`);
+    }
   }
 
   const claims = input.resourceClaims ?? [];
@@ -414,6 +479,8 @@ export function startScopedAutopilot(input: {
     advisoryBroadcastIds,
     resourceClaims: claims,
     ...(input.deliveryIdentity ? { deliveryIdentity: input.deliveryIdentity } : {}),
+    ...(deliveryResolution?.nextItem ? { activeDeliveryItemId: deliveryResolution.nextItem.id } : {}),
+    ...(deliveryResolution ? { deliveryResolution } : {}),
     evidenceRefs: [],
     createdAt: at,
     updatedAt: at,
@@ -629,6 +696,8 @@ export async function executeScopedAutopilotTurn(input: {
     model: string;
     scope: AutopilotScopeTarget;
     advisoryBroadcastIds: string[];
+    activeDeliveryItemId?: string;
+    deliveryResolution?: FiniteDeliveryResolution;
   }) => Promise<{
     usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
     action?: {
@@ -648,6 +717,8 @@ export async function executeScopedAutopilotTurn(input: {
       evidenceRefs?: string[];
     };
   }>;
+  updatedDeliveryTarget?: FiniteDeliveryTarget;
+  maxParallelTargets?: number;
   capabilityProfile?: ModelCapabilityProfile;
 }): Promise<{
   record: ControlPlaneRecord<ScopedAutopilotRun>;
@@ -687,6 +758,8 @@ export async function executeScopedAutopilotTurn(input: {
     model: run.policy.model,
     scope: run.scope,
     advisoryBroadcastIds: run.advisoryBroadcastIds,
+    ...(run.activeDeliveryItemId ? { activeDeliveryItemId: run.activeDeliveryItemId } : {}),
+    ...(run.deliveryResolution ? { deliveryResolution: run.deliveryResolution } : {}),
   });
 
   if (response.action) {
@@ -743,6 +816,33 @@ export async function executeScopedAutopilotTurn(input: {
     stopReason = 'model_reported_blocked';
   }
 
+  let nextDeliveryResolution = run.deliveryResolution;
+  let nextActiveDeliveryItemId = run.activeDeliveryItemId;
+  if (input.updatedDeliveryTarget !== undefined) {
+    nextDeliveryResolution = resolveScopedAutopilotDelivery({
+      controllerHome: input.controllerHome,
+      repoId: input.repoId,
+      target: input.updatedDeliveryTarget,
+      ignoreScopeKey: input.scopeKey,
+      maxParallelTargets: input.maxParallelTargets,
+    });
+    nextActiveDeliveryItemId = nextDeliveryResolution.nextItem?.id;
+    if (nextStatus === 'completed' && nextDeliveryResolution.outcome !== 'completed') {
+      if (nextDeliveryResolution.unverifiedAcceptanceIds.length > 0) {
+        nextStatus = 'running';
+        stopReason = `delivery_acceptance_unverified:${nextDeliveryResolution.unverifiedAcceptanceIds.join(',')}`;
+      } else if (nextDeliveryResolution.outcome === 'blocked') {
+        nextStatus = 'blocked';
+        stopReason = `delivery_blocked:${nextDeliveryResolution.blockedItems.map((item) => item.id).join(',')}`;
+      } else {
+        nextStatus = 'running';
+        stopReason = `delivery_items_remaining:${nextDeliveryResolution.counts.remaining + nextDeliveryResolution.counts.unknown}`;
+      }
+    } else if (nextDeliveryResolution.outcome === 'completed') {
+      nextActiveDeliveryItemId = undefined;
+    }
+  }
+
   const record = updateScopedAutopilotRun(
     input.controllerHome,
     input.repoId,
@@ -752,6 +852,8 @@ export async function executeScopedAutopilotTurn(input: {
       status: nextStatus,
       stopReason,
       currentPlanId,
+      activeDeliveryItemId: nextActiveDeliveryItemId,
+      ...(nextDeliveryResolution ? { deliveryResolution: nextDeliveryResolution } : {}),
       ...(response.decision?.summary ? { lastSummary: response.decision.summary } : {}),
       pendingCommandRequestId: response.action?.pendingCommandRequestId,
       pendingProcessId: response.action?.pendingProcessId,
