@@ -119,5 +119,10 @@ final class DetaillessProjectionTests: XCTestCase {
     XCTAssertEqual(inbox[0].occurrenceCount, 2)
     XCTAssertEqual(inbox[0].primaryRequest.requestId, "ur-2")
     XCTAssertEqual(inbox[0].category, .decision)
+
+    let allInbox = DetaillessInboxProjectionEngine.build(
+      from: [r1, r2, resolved], includeResolved: true)
+    XCTAssertEqual(allInbox.count, 2)
+    XCTAssertEqual(allInbox.map(\.primaryRequest.requestId), ["ur-2", "ur-3"])
   }
 }

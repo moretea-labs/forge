@@ -24,12 +24,15 @@ enum BotProgressDisplayMode: String, CaseIterable, Identifiable {
 struct BotWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @ObservedObject private var extensionHost: ForgeExtensionHostCoordinator
+  @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
+  @StateObject private var voiceDictation = AgentVoiceDictation()
   @Binding var sidebarCollapsed: Bool
   @Binding var inspectorVisible: Bool
   @State private var inspectorTab: BotInspectorTab = .progress
   @State private var progressDisplayMode: BotProgressDisplayMode = .timeline
   @State private var inlineActivityExpanded = false
   @State private var copiedMessageId: String?
+  @State private var oneOffModelOverride: String?
   @Environment(\.forgeTheme) private var theme
 
   init(
@@ -112,6 +115,17 @@ struct BotWorkspaceView: View {
               }
               Divider()
             }
+            if model.repoId != nil {
+              Button("切换到无绑定目录（个人助手模式）") {
+                model.repoId = nil
+                model.checkoutId = nil
+                model.checkoutRoot = nil
+                model.checkoutBranch = nil
+                model.selectedProjectId = nil
+                model.newThread()
+              }
+              Divider()
+            }
             Button("添加本地工作区…") {
               chooseWorkspaceFolder()
             }
@@ -129,7 +143,9 @@ struct BotWorkspaceView: View {
             .foregroundStyle(theme.ink.secondary.color)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(theme.surfaces.canvasRecessed.color, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(
+              theme.surfaces.canvasRecessed.color,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous))
           }
           .menuStyle(.borderlessButton)
           .fixedSize()
@@ -190,11 +206,19 @@ struct BotWorkspaceView: View {
           .frame(maxWidth: .infinity)
         }
         .onChange(of: messages.count) { _ in
-          proxy.scrollTo(model.busy ? AnyHashable("streaming") : AnyHashable(max(0, messages.count - 1)), anchor: .bottom)
+          proxy.scrollTo(
+            model.busy ? AnyHashable("streaming") : AnyHashable(max(0, messages.count - 1)),
+            anchor: .bottom)
         }
       }
 
       VStack(spacing: 6) {
+        if let activeError = voiceDictation.error ?? model.error, !activeError.isEmpty {
+          composerErrorBanner(activeError)
+        }
+        if voiceDictation.isStarting || voiceDictation.isRecording {
+          voiceRecordingStrip
+        }
         if !commandSuggestions.isEmpty {
           commandSuggestionsBar
         }
@@ -315,7 +339,9 @@ struct BotWorkspaceView: View {
                   Spacer()
                   Text(ev.status)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(ev.status == "completed" ? theme.ink.tertiary.color : theme.semantic.decision.color)
+                    .foregroundStyle(
+                      ev.status == "completed"
+                        ? theme.ink.tertiary.color : theme.semantic.decision.color)
                 }
               }
             }
@@ -417,7 +443,9 @@ struct BotWorkspaceView: View {
 
   private var composerBar: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if !model.pendingContextPaths.isEmpty || !model.pendingImageURLs.isEmpty || !model.selectedSkillIds.isEmpty {
+      if !model.pendingContextPaths.isEmpty || !model.pendingImageURLs.isEmpty
+        || !model.selectedSkillIds.isEmpty
+      {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 6) {
             ForEach(model.pendingImageURLs, id: \.self) { url in
@@ -489,8 +517,9 @@ struct BotWorkspaceView: View {
         .font(.system(size: 13))
         .foregroundStyle(theme.ink.primary.color)
         .lineLimit(1...6)
+        .accessibilityIdentifier("agent.composer")
         .onSubmit {
-          guard !model.busy else { return }
+          guard !model.busy, !voiceDictation.blocksSend else { return }
           let trimmed = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
           guard !trimmed.isEmpty || !model.pendingImageURLs.isEmpty else { return }
           Task { await model.send() }
@@ -511,25 +540,53 @@ struct BotWorkspaceView: View {
           chooseImages()
         }
 
+        ForgeFlatIconButton(
+          systemName: voiceDictation.isRecording ? "mic.fill" : "mic",
+          helpText: voiceDictation.isRecording ? "完成语音输入" : "开始语音输入",
+          isLoading: voiceDictation.isStarting
+        ) {
+          toggleVoiceDictation()
+        }
+        .accessibilityLabel(voiceDictation.isRecording ? "完成语音输入" : "开始语音输入")
+        .accessibilityIdentifier("agent.voice.toggle")
+
         ForgeFlatMenuTrigger(
           systemName: "slider.horizontal.3",
-          helpText: "会话设置（模型与权限）",
-          title: activeProviderTitle
+          helpText: "会话设置（智能路由、单次覆盖与权限）",
+          title: activeRoutingTitle
         ) {
+          Button {
+            oneOffModelOverride = nil
+          } label: {
+            if oneOffModelOverride == nil {
+              Label(
+                "Auto 智能路由（\(routingStore.policy.selectionMode.label)）", systemImage: "checkmark")
+            } else {
+              Text("Auto 智能路由（\(routingStore.policy.selectionMode.label)）")
+            }
+          }
           if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
+            Divider()
             ForEach(profiles) { profile in
               Button {
                 model.selectThreadProvider(profile.providerId)
+                oneOffModelOverride = profile.model
               } label: {
-                if model.selectedProvider == profile.providerId {
-                  Label(profile.label, systemImage: "checkmark")
+                if oneOffModelOverride == profile.model
+                  && model.selectedProvider == profile.providerId
+                {
+                  Label("\(profile.label)（单次指定）", systemImage: "checkmark")
                 } else {
                   Text(profile.label)
                 }
               }
             }
-            Divider()
           }
+          Divider()
+          Button("配置全局路由策略…") {
+            NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
+          }
+          Divider()
           Button {
             Task { _ = await model.setRepositoryAccessMode("request") }
           } label: {
@@ -557,15 +614,19 @@ struct BotWorkspaceView: View {
             Task { await model.cancel() }
           }
           .buttonStyle(.forgeDestructive)
+          .accessibilityIdentifier("agent.stop")
         } else {
+          let canSend =
+            !voiceDictation.blocksSend
+            && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || !model.pendingImageURLs.isEmpty)
           Button("发送") {
             Task { await model.send() }
           }
           .buttonStyle(.forgePrimary)
-          .disabled(
-            model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              && model.pendingImageURLs.isEmpty
-          )
+          .disabled(!canSend)
+          .accessibilityValue(canSend ? "可发送" : "不可发送")
+          .accessibilityIdentifier("agent.send")
         }
       }
     }
@@ -577,11 +638,119 @@ struct BotWorkspaceView: View {
     )
   }
 
-  private var activeProviderTitle: String {
-    if let profile = model.localApiSettings?.profiles.first(where: { $0.providerId == model.selectedProvider }) {
-      return profile.label
+  private var activeRoutingTitle: String {
+    let profiles = model.localApiSettings?.profiles ?? []
+    let availableModelIds = profiles.map(\.model).filter { !$0.isEmpty }
+    let resolved = routingStore.policy.resolveEffectiveSelection(
+      oneOffOverrideModelId: oneOffModelOverride,
+      availableModelIds: availableModelIds
+    )
+    if let override = oneOffModelOverride, !override.isEmpty {
+      if let profile = profiles.first(where: { $0.model == override }) {
+        return "单次 · \(profile.label)"
+      }
+      return "单次 · \(override)"
     }
-    return "自动路由"
+    switch routingStore.policy.selectionMode {
+    case .auto:
+      return "Auto · \(routingStore.policy.optimizeFor.label)"
+    case .preference:
+      if let chosen = resolved.modelId, !chosen.isEmpty {
+        return resolved.fellBack ? "降级 · \(chosen)" : "偏好 · \(chosen)"
+      }
+      return "Auto"
+    case .strictPin:
+      if let chosen = resolved.modelId, !chosen.isEmpty {
+        return "锁定 · \(chosen)"
+      }
+      return "锁定不可用"
+    }
+  }
+
+  private func composerErrorBanner(_ message: String) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: "exclamationmark.triangle")
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.semantic.decision.color)
+      Text(message)
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.secondary.color)
+        .lineLimit(2)
+      Spacer()
+      Button("关闭") {
+        if voiceDictation.error != nil {
+          voiceDictation.cancel()
+        }
+        model.error = nil
+      }
+      .buttonStyle(.forgeGhost)
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 7)
+    .background(
+      theme.surfaces.canvasRecessed.color,
+      in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+    )
+  }
+
+  private var voiceRecordingStrip: some View {
+    HStack(spacing: 10) {
+      if voiceDictation.isStarting {
+        ProgressView().controlSize(.small)
+      } else {
+        ForgeStatusDot(status: .waitingDecision)
+      }
+      VStack(alignment: .leading, spacing: 1) {
+        Text(voiceDictation.isStarting ? "正在准备麦克风与语音识别…" : "正在听写")
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .accessibilityIdentifier("agent.voice.recording")
+        if !voiceDictation.transcript.isEmpty {
+          Text(voiceDictation.transcript)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(2)
+        } else {
+          Text("仅转写到输入框草稿，不会自动发送或调用工具。")
+            .font(.system(size: 10.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+      }
+      Spacer()
+      Button("完成") {
+        finishVoiceDictation()
+      }
+      .buttonStyle(.forgePrimary)
+      .disabled(!voiceDictation.isRecording)
+      .accessibilityIdentifier("agent.voice.finish")
+      Button("取消") {
+        voiceDictation.cancel()
+      }
+      .buttonStyle(.forgeGhost)
+      .accessibilityIdentifier("agent.voice.cancel")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .background(
+      theme.surfaces.canvasRecessed.color,
+      in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+    )
+  }
+
+  private func toggleVoiceDictation() {
+    if voiceDictation.isRecording {
+      finishVoiceDictation()
+    } else if voiceDictation.isStarting {
+      voiceDictation.cancel()
+    } else {
+      Task { await voiceDictation.start() }
+    }
+  }
+
+  private func finishVoiceDictation() {
+    let captured = voiceDictation.transcript
+    voiceDictation.stop()
+    model.draft = AgentVoiceDictation.mergedDraft(model.draft, transcript: captured)
   }
 
   private func chooseContextFiles() {
@@ -643,11 +812,21 @@ struct BotWorkspaceView: View {
 
         if let count = model.liveActivity?.toolActivityCount, count > 0 {
           ForgeMetaBadge(text: "\(count) 步", tone: .neutral)
-        } else if !activeAutopilotItems.isEmpty {
-          ForgeMetaBadge(text: "\(activeAutopilotItems.count) 项活动", tone: .positive)
+        } else if let firstTask = activeAutopilotItems.first {
+          ForgeMetaBadge(text: firstTask.taskRef, tone: .neutral)
+          if activeAutopilotItems.count > 1 {
+            ForgeMetaBadge(text: "共 \(activeAutopilotItems.count) 项", tone: .positive)
+          }
         }
 
         Spacer()
+
+        if let firstTask = activeAutopilotItems.first {
+          Button("前往活动") {
+            NotificationCenter.default.post(name: .forgeOpenActivityItem, object: firstTask.id)
+          }
+          .buttonStyle(.forgeGhost)
+        }
 
         if let events = model.liveActivity?.events, !events.isEmpty {
           Button(inlineActivityExpanded ? "收起" : "展开") {
@@ -672,7 +851,8 @@ struct BotWorkspaceView: View {
                 .fill(
                   ev.status == "completed"
                     ? theme.semantic.delivered.color
-                    : (ev.status == "failed" ? theme.semantic.decision.color : theme.semantic.accent.color)
+                    : (ev.status == "failed"
+                      ? theme.semantic.decision.color : theme.semantic.accent.color)
                 )
                 .frame(width: 5, height: 5)
               Text(ev.displayTitle)
@@ -800,7 +980,8 @@ struct BotWorkspaceView: View {
                     .fill(
                       ev.status == "completed"
                         ? theme.semantic.delivered.color
-                        : (ev.status == "failed" ? theme.semantic.decision.color : theme.semantic.accent.color)
+                        : (ev.status == "failed"
+                          ? theme.semantic.decision.color : theme.semantic.accent.color)
                     )
                     .frame(width: 6, height: 6)
                     .padding(.top, 5)
@@ -821,7 +1002,8 @@ struct BotWorkspaceView: View {
                     Text(ev.statusLabel)
                       .font(.system(size: 10.5))
                       .foregroundStyle(
-                        ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color
+                        ev.status == "failed"
+                          ? theme.semantic.decision.color : theme.ink.secondary.color
                       )
                     if let duration = ev.durationLabel {
                       Text(duration)
@@ -892,8 +1074,10 @@ struct BotWorkspaceView: View {
             ForEach(liveEvents.suffix(6)) { ev in
               progressTreeNode(
                 title: ev.displayTitle,
-                subtitle: [ev.statusLabel, ev.durationLabel].compactMap { $0 }.joined(separator: " · "),
-                tone: ev.status == "failed" ? .caution : (ev.status == "completed" ? .positive : .neutral)
+                subtitle: [ev.statusLabel, ev.durationLabel].compactMap { $0 }.joined(
+                  separator: " · "),
+                tone: ev.status == "failed"
+                  ? .caution : (ev.status == "completed" ? .positive : .neutral)
               )
             }
           }
@@ -919,7 +1103,9 @@ struct BotWorkspaceView: View {
     }
   }
 
-  private func progressTreeNode(title: String, subtitle: String, tone: ForgeNeutralTone) -> some View {
+  private func progressTreeNode(title: String, subtitle: String, tone: ForgeNeutralTone)
+    -> some View
+  {
     VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 6) {
         Text(title)
@@ -993,7 +1179,8 @@ struct BotWorkspaceView: View {
       } else {
         ForgeListContainer {
           ForEach(Array(model.pendingContextPaths.enumerated()), id: \.offset) { idx, path in
-            ForgeListRow(showDivider: idx < model.pendingContextPaths.count - 1, verticalPadding: 7) {
+            ForgeListRow(showDivider: idx < model.pendingContextPaths.count - 1, verticalPadding: 7)
+            {
               HStack(spacing: 8) {
                 Image(systemName: "doc.text")
                   .font(.system(size: 11))
@@ -1045,7 +1232,8 @@ struct BotWorkspaceView: View {
 
   @ViewBuilder
   private var inspectorChangesBody: some View {
-    let changedPaths = (model.agentChanges?.nameOnly ?? []) + (model.agentChanges?.untrackedFiles ?? [])
+    let changedPaths =
+      (model.agentChanges?.nameOnly ?? []) + (model.agentChanges?.untrackedFiles ?? [])
     if model.changesLoading {
       ForgeInlineEmptyNotice("正在读取工作区改动…")
     } else if !changedPaths.isEmpty {
@@ -1162,11 +1350,15 @@ struct BotWorkspaceView: View {
             Button {
               model.toggleSelectedSkill(skill.id)
             } label: {
-              ForgeListRow(showDivider: idx < min(skills.count, 12) - 1, selected: isSelected, verticalPadding: 7) {
+              ForgeListRow(
+                showDivider: idx < min(skills.count, 12) - 1, selected: isSelected,
+                verticalPadding: 7
+              ) {
                 HStack(spacing: 8) {
                   Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(isSelected ? theme.semantic.accent.color : theme.ink.tertiary.color)
+                    .foregroundStyle(
+                      isSelected ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {
                     Text(skill.name)
                       .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
@@ -1190,11 +1382,14 @@ struct BotWorkspaceView: View {
       if !model.currentAgentCommands.isEmpty {
         ForgeSectionHeader("快捷命令", count: model.currentAgentCommands.count)
         ForgeListContainer {
-          ForEach(Array(model.currentAgentCommands.prefix(8).enumerated()), id: \.element.id) { idx, cmd in
+          ForEach(Array(model.currentAgentCommands.prefix(8).enumerated()), id: \.element.id) {
+            idx, cmd in
             Button {
               model.prepareCommand(cmd)
             } label: {
-              ForgeListRow(showDivider: idx < min(model.currentAgentCommands.count, 8) - 1, verticalPadding: 6) {
+              ForgeListRow(
+                showDivider: idx < min(model.currentAgentCommands.count, 8) - 1, verticalPadding: 6
+              ) {
                 HStack {
                   Text(cmd.name)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -1224,7 +1419,8 @@ struct BotWorkspaceView: View {
                 HStack(spacing: 8) {
                   Image(systemName: "square.grid.2x2")
                     .font(.system(size: 11))
-                    .foregroundStyle(entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
+                    .foregroundStyle(
+                      entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title)
                       .font(.system(size: 12, weight: .medium))
@@ -1265,7 +1461,8 @@ struct BotWorkspaceView: View {
                 HStack(spacing: 8) {
                   Image(systemName: "square.stack.3d.up")
                     .font(.system(size: 11))
-                    .foregroundStyle(entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
+                    .foregroundStyle(
+                      entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title)
                       .font(.system(size: 12, weight: .medium))
@@ -1443,7 +1640,8 @@ private struct BotAssistantMessageBody: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(rowIdx % 2 == 1 ? theme.surfaces.canvasRecessed.color.opacity(0.45) : Color.clear)
+            .background(
+              rowIdx % 2 == 1 ? theme.surfaces.canvasRecessed.color.opacity(0.45) : Color.clear)
           }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

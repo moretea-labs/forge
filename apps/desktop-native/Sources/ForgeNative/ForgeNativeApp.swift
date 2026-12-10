@@ -60,32 +60,41 @@ struct ForgeNativeApp: App {
         .keyboardShortcut("k")
         Divider()
         Button("对话") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.bot)
         }.keyboardShortcut("1")
         Button("活动") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.activity)
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.activity)
         }.keyboardShortcut("2")
-        Button("项目") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.project)
+        Button("工作流") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
         }.keyboardShortcut("3")
-        Button("收件箱") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
+        Button("待我确认") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
         }.keyboardShortcut("4")
         Divider()
-        Button("工作流") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
+        Button("工作区") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.project)
         }.keyboardShortcut("5")
-        Button("知识") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.knowledge)
+        Button("记忆库") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.knowledge)
         }.keyboardShortcut("6")
-        Button("扩展") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.plugins)
+        Button("扩展与能力") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.plugins)
         }.keyboardShortcut("7")
-        Button("用量") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.usage)
+        Button("消耗统计") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.usage)
         }.keyboardShortcut("8")
         Button("设置") {
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.settings)
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.settings)
         }.keyboardShortcut("9")
         Divider()
         Button("切换侧栏") {

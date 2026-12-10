@@ -22,9 +22,10 @@ struct ActivityWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @Binding var sidebarCollapsed: Bool
   @Binding var filter: ActivityFilterTab
+  @Binding var selectedItemId: String?
   let onContinueInBot: (String) -> Void
-  @State private var selectedItemId: String?
   @State private var detailMode: ActivityDetailMode = .timeline
+  @State private var controllingRequirementId: String?
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessActivityItem] {
@@ -42,7 +43,9 @@ struct ActivityWorkspaceView: View {
     case .running:
       return allItems.filter { $0.actuallyRunning }
     case .decision:
-      return allItems.filter { $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed }
+      return allItems.filter {
+        $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed
+      }
     case .delivered:
       return allItems.filter { $0.status == .delivered }
     case .schedules:
@@ -136,7 +139,8 @@ struct ActivityWorkspaceView: View {
                         Text(item.blocker ?? item.stageSummary)
                           .font(.system(size: 11.5))
                           .foregroundStyle(
-                            item.blocker != nil ? theme.semantic.decision.color : theme.ink.secondary.color
+                            item.blocker != nil
+                              ? theme.semantic.decision.color : theme.ink.secondary.color
                           )
                           .lineLimit(1)
                       }
@@ -210,8 +214,53 @@ struct ActivityWorkspaceView: View {
             if let projectName = item.projectName { detailLine("工作区", projectName) }
             detailLine("阶段", item.stageSummary)
             if let blocker = item.blocker { detailLine("阻塞", blocker) }
-            if let planId = item.currentPlanId { detailLine("计划", planId) }
-            if let runId = item.runId { detailLine("执行", runId) }
+          }
+
+          if model.autopilotOutcomeUnknown(for: item.requirementId) {
+            HStack(spacing: 8) {
+              Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.semantic.decision.color)
+              Text("上次控制操作结果未确认，请先核对状态，切勿盲目重试。")
+                .font(.system(size: 11))
+                .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+              Spacer()
+              Button("核对状态") {
+                Task { _ = await model.loadAutopilotStatus(item.requirementId) }
+              }
+              .buttonStyle(.forgeSecondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+              theme.surfaces.canvasOpaque.color,
+              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+            )
+          }
+
+          ForgeDisclosureRow(showDivider: false) {
+            HStack(spacing: 6) {
+              Image(systemName: "doc.text.magnifyingglass")
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+              Text("执行与证据详情（按需展开）")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.ink.secondary.color)
+              Spacer()
+              if item.evidenceCount > 0 {
+                ForgeMetaBadge(text: "\(item.evidenceCount) 条证据", tone: .neutral)
+              }
+            }
+          } detail: {
+            VStack(alignment: .leading, spacing: 5) {
+              if let planId = item.currentPlanId { detailLine("计划", planId) }
+              if let runId = item.runId { detailLine("执行", runId) }
+              if let usedModel = item.model, !usedModel.isEmpty { detailLine("模型", usedModel) }
+              detailLine("轮次", "\(item.turns) 轮")
+              detailLine("证据", "\(item.evidenceCount) 条")
+              if let updatedAt = item.updatedAt, !updatedAt.isEmpty { detailLine("更新", updatedAt) }
+            }
           }
         }
         .padding(14)
@@ -221,17 +270,57 @@ struct ActivityWorkspaceView: View {
         .fill(theme.strokes.hairline.color)
         .frame(height: 0.5)
 
-      HStack {
-        Button("回到对应对话 →") {
+      HStack(spacing: 6) {
+        let isBusy = controllingRequirementId == item.requirementId || model.autopilotLoading
+        let outcomeUnknown = model.autopilotOutcomeUnknown(for: item.requirementId)
+        if item.actuallyRunning && !outcomeUnknown {
+          Button("暂停") {
+            runAutopilotControl(item, operation: "pause")
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(isBusy)
+        } else if item.status == .waitingDecision && !outcomeUnknown {
+          Button("恢复") {
+            runAutopilotControl(item, operation: "resume")
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(isBusy)
+        }
+        if (item.actuallyRunning || item.status == .waitingDecision) && !outcomeUnknown {
+          Button("撤销") {
+            runAutopilotControl(item, operation: "revoke")
+          }
+          .buttonStyle(.forgeDestructive)
+          .disabled(isBusy)
+        }
+        Spacer()
+        Button("工作区") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.project)
+        }
+        .buttonStyle(.forgeGhost)
+        Button("继续对话 →") {
           onContinueInBot("继续处理任务 \(item.title) (\(item.taskRef))")
         }
         .buttonStyle(.forgePrimary)
-        Spacer()
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
     }
     .background(theme.surfaces.canvasRecessed.color)
+  }
+
+  private func runAutopilotControl(_ item: DetaillessActivityItem, operation: String) {
+    controllingRequirementId = item.requirementId
+    Task {
+      let detail = model.planningAutopilotStatuses[item.requirementId]
+      _ = await model.controlAutopilot(
+        requirementId: item.requirementId,
+        operation: operation,
+        expectedRequirementRevision: detail?.requirementRevision
+      )
+      controllingRequirementId = nil
+    }
   }
 
   private func activityTimelineView(_ item: DetaillessActivityItem) -> some View {
@@ -276,7 +365,9 @@ struct ActivityWorkspaceView: View {
         .fill(
           warning
             ? theme.semantic.decision.color
-            : (done ? theme.semantic.delivered.color : (active ? theme.semantic.accent.color : theme.ink.tertiary.color))
+            : (done
+              ? theme.semantic.delivered.color
+              : (active ? theme.semantic.accent.color : theme.ink.tertiary.color))
         )
         .frame(width: 7, height: 7)
         .padding(.top, 5)
@@ -341,7 +432,9 @@ struct ActivityWorkspaceView: View {
         .lineLimit(1)
       Text(meta)
         .font(.system(size: 10.5, design: .monospaced))
-        .foregroundStyle(tone == .caution ? theme.semantic.decision.color : theme.ink.tertiary.color)
+        .foregroundStyle(
+          tone == .caution ? theme.semantic.decision.color : theme.ink.tertiary.color
+        )
         .lineLimit(2)
     }
     .padding(.horizontal, 10)
@@ -411,7 +504,9 @@ struct ActivityWorkspaceView: View {
 
                 Button(item.enabled ? "暂停" : "恢复") {
                   model.page = .schedule
-                  Task { await model.controlSchedule(item, action: item.enabled ? .pause : .resume) }
+                  Task {
+                    await model.controlSchedule(item, action: item.enabled ? .pause : .resume)
+                  }
                 }
                 .buttonStyle(.forgeSecondary)
                 .disabled(model.schedulesLoading)

@@ -73,7 +73,8 @@ enum DetaillessActivityProjectionEngine {
     autopilot: AutopilotStatusDetail?
   ) -> (requirementActive: Bool, actuallyRunning: Bool, status: ForgeTaskStatus) {
     let requirementActive = isRequirementOpen(state: record.state, taskStatus: record.taskStatus)
-    let runStatus = autopilot?.runStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    let runStatus =
+      autopilot?.runStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     let actuallyRunning =
       (autopilot?.runtimeActive == true)
       || ["running", "active", "executing"].contains(runStatus)
@@ -81,13 +82,17 @@ enum DetaillessActivityProjectionEngine {
     if actuallyRunning {
       return (requirementActive, true, .running)
     }
-    if autopilot?.requiresReapproval == true || runStatus == "paused" || runStatus == "waiting_approval" {
+    if autopilot?.requiresReapproval == true || runStatus == "paused"
+      || runStatus == "waiting_approval"
+    {
       return (requirementActive, false, .waitingDecision)
     }
     if runStatus == "failed" || runStatus == "error" {
       return (requirementActive, false, .failed)
     }
-    let normalizedState = (record.taskStatus ?? record.state).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let normalizedState = (record.taskStatus ?? record.state).trimmingCharacters(
+      in: .whitespacesAndNewlines
+    ).lowercased()
     if normalizedState == "blocked" {
       return (requirementActive, false, .blocked)
     }
@@ -107,7 +112,9 @@ enum DetaillessActivityProjectionEngine {
       let autopilot = autopilotStatuses[record.recordId]
       let derived = deriveStatus(record: record, autopilot: autopilot)
       let stageSummary: String
-      if let last = autopilot?.lastSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !last.isEmpty {
+      if let last = autopilot?.lastSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !last.isEmpty
+      {
         stageSummary = last
       } else {
         switch derived.status {
@@ -166,16 +173,25 @@ enum DetaillessInboxProjectionEngine {
     return .decision
   }
 
-  /// Deduplicate pending UserRequests by canonical key so repeated signals collapse
-  /// into a single Inbox card with an accurate occurrence count (#649 item 4).
-  static func build(from requests: [UserRequestDetail]) -> [DetaillessInboxDedupeItem] {
-    let pending = requests.filter { $0.status == "pending" }
+  /// Deduplicate UserRequests by canonical key so repeated signals collapse
+  /// into a single Inbox row with an accurate occurrence count (#649 item 4).
+  /// By default (`includeResolved == false`), only `pending` requests are returned;
+  /// pass `includeResolved: true` for the Inbox "全部" audit view.
+  static func build(
+    from requests: [UserRequestDetail],
+    includeResolved: Bool = false
+  ) -> [DetaillessInboxDedupeItem] {
+    let scoped = includeResolved ? requests : requests.filter { $0.status == "pending" }
     var order: [String] = []
-    var grouped: [String: (primary: UserRequestDetail, count: Int, category: DetaillessInboxCategory)] = [:]
+    var grouped:
+      [String: (primary: UserRequestDetail, count: Int, category: DetaillessInboxCategory)] = [:]
 
-    for request in pending {
-      let normalizedTitle = request.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      let key = "\(request.actionRequired.lowercased()):\(request.targetRepoId ?? "global"):\(normalizedTitle)"
+    for request in scoped {
+      let normalizedTitle = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      let statusBucket = includeResolved ? ":\(request.status.lowercased())" : ""
+      let key =
+        "\(request.actionRequired.lowercased()):\(request.targetRepoId ?? "global"):\(normalizedTitle)\(statusBucket)"
       if var existing = grouped[key] {
         existing.count += 1
         if (request.updatedAt ?? "") >= (existing.primary.updatedAt ?? "") {

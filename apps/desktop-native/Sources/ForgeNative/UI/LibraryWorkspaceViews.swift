@@ -25,7 +25,7 @@ struct KnowledgeWorkspaceView: View {
 
   var body: some View {
     ForgePageShell(
-      title: "知识",
+      title: "记忆库",
       metaBadge: (.neutral, "\(items.count) 条记忆"),
       leadingExtra: {
         if sidebarCollapsed {
@@ -51,8 +51,13 @@ struct KnowledgeWorkspaceView: View {
     ) {
       if items.isEmpty {
         ScrollView {
-          ForgeInlineEmptyNotice("暂无匹配记忆。选择一个已注册项目后点击刷新以读取。")
-            .padding(theme.metrics.canvasPadding)
+          ForgeInlineEmptyNotice("暂无匹配记忆。选择一个已注册工作区后点击刷新以读取。") {
+            Button("刷新记忆") {
+              Task { await model.searchKnowledge() }
+            }
+            .buttonStyle(.forgeSecondary)
+          }
+          .padding(theme.metrics.canvasPadding)
         }
       } else {
         HStack(spacing: 0) {
@@ -103,12 +108,21 @@ struct KnowledgeWorkspaceView: View {
               VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 8) {
                   ForgeMetaBadge(text: detail.memory.scope.kind, tone: .neutral)
+                  ForgeMetaBadge(
+                    text: "置信度 \(Int((detail.memory.confidence * 100).rounded()))%",
+                    tone: detail.memory.confidence >= 0.7 ? .positive : .neutral
+                  )
                   if !detail.memory.concepts.isEmpty {
                     ForEach(detail.memory.concepts.prefix(5), id: \.self) { concept in
                       ForgeMetaBadge(text: concept, tone: .neutral)
                     }
                   }
                   Spacer()
+                  if let recorded = detail.memory.provenance?.recordedAt, !recorded.isEmpty {
+                    Text(recorded)
+                      .font(.system(size: 10.5, design: .monospaced))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                  }
                 }
 
                 Text(detail.memory.canonicalText)
@@ -209,7 +223,8 @@ struct ExtensionsWorkspaceView: View {
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
             helpText: "刷新扩展列表",
-            isLoading: model.pluginManagementLoading || model.pluginsLoading || model.extensionCatalogLoading
+            isLoading: model.pluginManagementLoading || model.pluginsLoading
+              || model.extensionCatalogLoading
           ) {
             Task {
               await model.loadPluginsPage()
@@ -291,7 +306,8 @@ struct ExtensionsWorkspaceView: View {
         Spacer()
         ForgeMetaBadge(
           text: status.badge,
-          tone: status.needsAttention ? .caution : (item.enabled && item.ready ? .positive : .neutral),
+          tone: status.needsAttention
+            ? .caution : (item.enabled && item.ready ? .positive : .neutral),
           showDot: true
         )
       }
@@ -315,7 +331,10 @@ struct ExtensionsWorkspaceView: View {
           let isExpanded = expandedAuthPluginId == item.pluginId
           let needsInstallOrUpdate = item.compatible && item.installedVersion != item.version
           VStack(alignment: .leading, spacing: 0) {
-            ForgeListRow(showDivider: !isExpanded && idx < model.pluginManagement.count - 1, verticalPadding: 10) {
+            ForgeListRow(
+              showDivider: !isExpanded && idx < model.pluginManagement.count - 1,
+              verticalPadding: 10
+            ) {
               HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                   HStack(spacing: 6) {
@@ -383,7 +402,8 @@ struct ExtensionsWorkspaceView: View {
   @ViewBuilder
   private func pluginAuthorizationsDetail(pluginId: String) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      if model.pluginAuthorizationLoading && model.pluginAuthorizationRequestedPluginId == pluginId {
+      if model.pluginAuthorizationLoading && model.pluginAuthorizationRequestedPluginId == pluginId
+      {
         Text("正在读取插件授权记录…")
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
@@ -467,7 +487,8 @@ struct UsageWorkspaceView: View {
         counts[name] = entry
       }
     }
-    return counts
+    return
+      counts
       .map { (model: $0.key, messages: $0.value.messages, tokens: $0.value.tokens) }
       .sorted { $0.messages > $1.messages }
   }
@@ -491,7 +512,10 @@ struct UsageWorkspaceView: View {
             metricItem("会话数", "\(model.threads.count)")
             metricItem("消息总数", "\(totalMessages)")
             metricItem("已记录 Token", totals.total > 0 ? formattedCount(totals.total) : "—")
-            metricItem("输入 / 输出", totals.total > 0 ? "\(formattedCount(totals.input)) / \(formattedCount(totals.output))" : "—")
+            metricItem(
+              "输入 / 输出",
+              totals.total > 0
+                ? "\(formattedCount(totals.input)) / \(formattedCount(totals.output))" : "—")
             metricItem("已启用工作流", "\(model.workflowCatalog.filter(\.isActive).count)")
           }
           .padding(.horizontal, 4)
@@ -504,7 +528,9 @@ struct UsageWorkspaceView: View {
             ) {
               ForgeListContainer {
                 ForEach(Array(modelBreakdown.prefix(8).enumerated()), id: \.offset) { idx, row in
-                  ForgeListRow(showDivider: idx < min(modelBreakdown.count, 8) - 1, verticalPadding: 8) {
+                  ForgeListRow(
+                    showDivider: idx < min(modelBreakdown.count, 8) - 1, verticalPadding: 8
+                  ) {
                     HStack {
                       Text(row.model)
                         .font(.system(size: 12, design: .monospaced))
@@ -528,7 +554,8 @@ struct UsageWorkspaceView: View {
               ForgeInlineEmptyNotice("暂无会话记录。")
             } else {
               ForgeListContainer {
-                ForEach(Array(model.threads.prefix(20).enumerated()), id: \.element.id) { idx, thread in
+                ForEach(Array(model.threads.prefix(20).enumerated()), id: \.element.id) {
+                  idx, thread in
                   Button {
                     model.selectThread(thread.id)
                     NotificationCenter.default.post(

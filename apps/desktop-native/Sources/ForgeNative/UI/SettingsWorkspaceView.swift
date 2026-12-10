@@ -44,6 +44,16 @@ struct SettingsWorkspaceView: View {
   // Workflow policy saving state
   @State private var savingPolicyId: String?
 
+  // Runtime cleanup state
+  @State private var cleanupLoading = false
+  @State private var cleanupError: String?
+  @State private var cleanupSafeCount = 0
+  @State private var cleanupTotalCount = 0
+  @State private var cleanupBytes: Int64 = 0
+  @State private var cleanupCandidates:
+    [(id: String, title: String, kind: String, reason: String, safe: Bool)] = []
+  @State private var cleanupNotice: String?
+
   private let availableProtocols: [(id: String, label: String)] = [
     ("browser_session", "浏览器会话"),
     ("oauth2", "OAuth 2.0"),
@@ -62,7 +72,8 @@ struct SettingsWorkspaceView: View {
   ]
 
   private var enrollHasHighRisk: Bool {
-    enrollScopes.contains("publish") || enrollScopes.contains("delete") || enrollScopes.contains("payment")
+    enrollScopes.contains("publish") || enrollScopes.contains("delete")
+      || enrollScopes.contains("payment")
   }
 
   private var workflowPolicyTargets: [WorkflowPolicyTarget] {
@@ -75,7 +86,9 @@ struct SettingsWorkspaceView: View {
     var list: [WorkflowPolicyTarget] = []
     for wf in model.workflowCatalog {
       if seen.insert(wf.workflowId).inserted {
-        list.append(WorkflowPolicyTarget(workflowId: wf.workflowId, title: wf.displayTitle, isRegistered: true))
+        list.append(
+          WorkflowPolicyTarget(
+            workflowId: wf.workflowId, title: wf.displayTitle, isRegistered: true))
       }
     }
     for (id, title) in presets {
@@ -173,7 +186,8 @@ struct SettingsWorkspaceView: View {
           Button("完全访问") {
             Task { _ = await model.setRepositoryAccessMode("full_access") }
           }
-          .buttonStyle(model.repositoryAccessMode == "full_access" ? .forgePrimary : .forgeSecondary)
+          .buttonStyle(
+            model.repositoryAccessMode == "full_access" ? .forgePrimary : .forgeSecondary)
         }
       }
     }
@@ -184,8 +198,19 @@ struct SettingsWorkspaceView: View {
   private var modelsSection: some View {
     let profiles = model.localApiSettings?.profiles ?? []
     let currentModelId = model.selectedApiModel.trimmingCharacters(in: .whitespacesAndNewlines)
-    let availableModelIds = currentModelId.isEmpty ? [] : [currentModelId]
-    let effectiveRouting = routingStore.policy.resolveEffectiveSelection(availableModelIds: availableModelIds)
+    let profileModelIds = profiles.map(\.model).filter {
+      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    let availableModelIds: [String] = {
+      var seen = Set<String>()
+      var ordered: [String] = []
+      for id in ([currentModelId] + profileModelIds) where !id.isEmpty {
+        if seen.insert(id).inserted { ordered.append(id) }
+      }
+      return ordered
+    }()
+    let effectiveRouting = routingStore.policy.resolveEffectiveSelection(
+      availableModelIds: availableModelIds)
     return VStack(alignment: .leading, spacing: 24) {
       ForgeOpenSection(
         "智能模型编排与路由",
@@ -216,6 +241,68 @@ struct SettingsWorkspaceView: View {
                 title: { $0.label }
               )
             }
+          } else {
+            HStack(spacing: 12) {
+              Text("首选模型")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.ink.secondary.color)
+                .frame(width: 72, alignment: .leading)
+              ForgeFlatMenuTrigger(
+                systemName: "cpu",
+                helpText: "选择全局首选模型",
+                title: routingStore.policy.preferredModelId ?? "未指定（回退 Auto）"
+              ) {
+                Button("清除首选（回退 Auto）") {
+                  routingStore.policy.preferredModelId = nil
+                }
+                if !availableModelIds.isEmpty {
+                  Divider()
+                  ForEach(availableModelIds, id: \.self) { modelId in
+                    Button {
+                      routingStore.policy.preferredModelId = modelId
+                    } label: {
+                      if routingStore.policy.preferredModelId == modelId {
+                        Label(modelId, systemImage: "checkmark")
+                      } else {
+                        Text(modelId)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            if routingStore.policy.selectionMode == .preference {
+              HStack(spacing: 12) {
+                Text("降级备选")
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .frame(width: 72, alignment: .leading)
+                ForgeFlatMenuTrigger(
+                  systemName: "arrow.triangle.branch",
+                  helpText: "当首选模型不可用时的降级模型",
+                  title: routingStore.policy.fallbackModelId ?? "自动选择可用模型"
+                ) {
+                  Button("自动选择可用模型") {
+                    routingStore.policy.fallbackModelId = nil
+                  }
+                  if !availableModelIds.isEmpty {
+                    Divider()
+                    ForEach(availableModelIds, id: \.self) { modelId in
+                      Button {
+                        routingStore.policy.fallbackModelId = modelId
+                      } label: {
+                        if routingStore.policy.fallbackModelId == modelId {
+                          Label(modelId, systemImage: "checkmark")
+                        } else {
+                          Text(modelId)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
 
           ForgeListContainer {
@@ -225,9 +312,19 @@ struct SettingsWorkspaceView: View {
                   .font(.system(size: 12))
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
-                Text(effectiveRouting.precedence)
-                  .font(.system(size: 11.5, design: .monospaced))
-                  .foregroundStyle(theme.ink.primary.color)
+                HStack(spacing: 6) {
+                  if let chosen = effectiveRouting.modelId, !chosen.isEmpty {
+                    ForgeMetaBadge(
+                      text: chosen,
+                      tone: effectiveRouting.fellBack ? .caution : .positive
+                    )
+                  } else if routingStore.policy.selectionMode == .strictPin {
+                    ForgeMetaBadge(text: "无匹配模型（fail-closed）", tone: .critical)
+                  }
+                  Text(effectiveRouting.precedence)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(theme.ink.primary.color)
+                }
               }
             }
             ForgeListRow(showDivider: false, verticalPadding: 8) {
@@ -249,7 +346,8 @@ struct SettingsWorkspaceView: View {
         HStack(spacing: 8) {
           Image(systemName: notice.isError ? "exclamationmark.triangle" : "checkmark.circle")
             .font(.system(size: 11.5))
-            .foregroundStyle(notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+            .foregroundStyle(
+              notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
           Text(notice.text)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
@@ -275,7 +373,9 @@ struct SettingsWorkspaceView: View {
           ForgeListContainer {
             ForEach(Array(profiles.enumerated()), id: \.element.id) { idx, profile in
               let isSelected = model.selectedProvider == profile.providerId
-              ForgeListRow(showDivider: idx < profiles.count - 1, selected: isSelected, verticalPadding: 10) {
+              ForgeListRow(
+                showDivider: idx < profiles.count - 1, selected: isSelected, verticalPadding: 10
+              ) {
                 HStack(spacing: 10) {
                   VStack(alignment: .leading, spacing: 2) {
                     Text(profile.label)
@@ -342,14 +442,18 @@ struct SettingsWorkspaceView: View {
                 .font(.system(size: 12))
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(
+                  theme.surfaces.input.color,
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
               TextField("标签名称（可选）", text: $newKeyLabel)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .padding(.horizontal, 10)
                 .frame(width: 180, height: 30)
-                .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(
+                  theme.surfaces.input.color,
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
               Button("创建并授权") {
                 let ep = newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -367,7 +471,9 @@ struct SettingsWorkspaceView: View {
                 }
               }
               .buttonStyle(.forgePrimary)
-              .disabled(newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.settingsLoading)
+              .disabled(
+                newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  || model.settingsLoading)
             }
           }
           .padding(12)
@@ -381,8 +487,11 @@ struct SettingsWorkspaceView: View {
           ForgeInlineEmptyNotice("暂无受管 API 密钥。")
         } else {
           ForgeListContainer {
-            ForEach(Array(model.managedApiCredentials.enumerated()), id: \.element.credentialRef) { idx, cred in
-              ForgeListRow(showDivider: idx < model.managedApiCredentials.count - 1, verticalPadding: 9) {
+            ForEach(Array(model.managedApiCredentials.enumerated()), id: \.element.credentialRef) {
+              idx, cred in
+              ForgeListRow(
+                showDivider: idx < model.managedApiCredentials.count - 1, verticalPadding: 9
+              ) {
                 HStack(spacing: 10) {
                   VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -464,7 +573,9 @@ struct SettingsWorkspaceView: View {
         } else {
           ForgeListContainer {
             ForEach(Array(model.brokeredCredentials.enumerated()), id: \.element.id) { idx, item in
-              ForgeListRow(showDivider: idx < model.brokeredCredentials.count - 1, verticalPadding: 10) {
+              ForgeListRow(
+                showDivider: idx < model.brokeredCredentials.count - 1, verticalPadding: 10
+              ) {
                 HStack(alignment: .top, spacing: 12) {
                   VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -482,9 +593,12 @@ struct SettingsWorkspaceView: View {
                       }
                     }
 
-                    Text([item.origin, item.account, item.expirySummary].compactMap { $0 }.joined(separator: " · "))
-                      .font(.system(size: 11, design: .monospaced))
-                      .foregroundStyle(theme.ink.secondary.color)
+                    Text(
+                      [item.origin, item.account, item.expirySummary].compactMap { $0 }.joined(
+                        separator: " · ")
+                    )
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(theme.ink.secondary.color)
 
                     if !item.allowedBusinessScopes.isEmpty {
                       Text("允许范围：\(item.allowedBusinessScopes.joined(separator: ", "))")
@@ -496,13 +610,18 @@ struct SettingsWorkspaceView: View {
                   if item.isActive {
                     HStack(spacing: 6) {
                       Button("续期 90 天") {
-                        Task { await model.refreshBrokeredCredential(item.credentialRef, ttlDays: 90) }
+                        Task {
+                          await model.refreshBrokeredCredential(item.credentialRef, ttlDays: 90)
+                        }
                       }
                       .buttonStyle(.forgeSecondary)
                       .disabled(model.brokeredCredentialsLoading)
 
                       Button("吊销") {
-                        Task { await model.revokeBrokeredCredential(item.credentialRef, reason: "Revoked in Settings") }
+                        Task {
+                          await model.revokeBrokeredCredential(
+                            item.credentialRef, reason: "Revoked in Settings")
+                        }
                       }
                       .buttonStyle(.forgeDestructive)
                       .disabled(model.brokeredCredentialsLoading)
@@ -525,21 +644,24 @@ struct SettingsWorkspaceView: View {
           .font(.system(size: 12))
           .padding(.horizontal, 10)
           .frame(height: 30)
-          .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          .background(
+            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
         TextField("目标站点 Origin（如 https://github.com）", text: $enrollOrigin)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
           .frame(height: 30)
-          .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          .background(
+            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
         TextField("账号标识（可选）", text: $enrollAccount)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
           .frame(width: 170, height: 30)
-          .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          .background(
+            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       }
 
       HStack(spacing: 8) {
@@ -672,13 +794,16 @@ struct SettingsWorkspaceView: View {
                     await model.saveWorkflowPolicy(
                       workflowId: target.workflowId,
                       allowAutoLogin: policy.allowAutoLogin,
-                      requireApprovalBeforeExternalWrite: !policy.requireApprovalBeforeExternalWrite,
+                      requireApprovalBeforeExternalWrite: !policy
+                        .requireApprovalBeforeExternalWrite,
                       notes: policy.notes
                     )
                     savingPolicyId = nil
                   }
                 }
-                .buttonStyle(policy.requireApprovalBeforeExternalWrite ? .forgeSecondary : .forgeDestructive)
+                .buttonStyle(
+                  policy.requireApprovalBeforeExternalWrite ? .forgeSecondary : .forgeDestructive
+                )
                 .disabled(isSaving)
               }
             }
@@ -704,9 +829,11 @@ struct SettingsWorkspaceView: View {
               tone: report.status == "ok" ? .positive : .caution,
               showDot: true
             )
-            Text("高危 \(report.activeHigh) · 中危 \(report.activeMedium) · 已审查 \(report.reviewedCount) · 检查文件 \(report.existingFileCount)")
-              .font(.system(size: 11, design: .monospaced))
-              .foregroundStyle(theme.ink.secondary.color)
+            Text(
+              "高危 \(report.activeHigh) · 中危 \(report.activeMedium) · 已审查 \(report.reviewedCount) · 检查文件 \(report.existingFileCount)"
+            )
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
           }
           Spacer()
         }
@@ -873,6 +1000,179 @@ struct SettingsWorkspaceView: View {
           }
         }
       }
+
+      runtimeCleanupSection
+    }
+  }
+
+  private var runtimeCleanupSection: some View {
+    ForgeOpenSection(
+      "本地运行环境清理",
+      subtitle: "扫描并安全清理当前工作区的临时目录、已结束任务、旧版运行记录与历史提醒。",
+      showTopDivider: true
+    ) {
+      HStack(spacing: 8) {
+        Button(cleanupLoading ? "扫描中…" : "扫描可清理项") {
+          Task { await previewRuntimeCleanup() }
+        }
+        .buttonStyle(.forgeSecondary)
+        .disabled(cleanupLoading || model.repoId == nil)
+
+        if cleanupSafeCount > 0 {
+          Button("清理安全项（\(cleanupSafeCount)）") {
+            Task { await applyRuntimeCleanup() }
+          }
+          .buttonStyle(.forgeDestructive)
+          .disabled(cleanupLoading)
+        }
+
+        if cleanupTotalCount > 0 {
+          let formattedSize = ByteCountFormatter.string(
+            fromByteCount: cleanupBytes, countStyle: .file)
+          Text("共 \(cleanupTotalCount) 项 · 可安全清理 \(cleanupSafeCount) 项（\(formattedSize)）")
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        Spacer()
+      }
+
+      if let cleanupNotice, !cleanupNotice.isEmpty {
+        Text(cleanupNotice)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.delivered.color)
+      }
+
+      if let cleanupError, !cleanupError.isEmpty {
+        Text(cleanupError)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+      }
+
+      if !cleanupCandidates.isEmpty {
+        ForgeListContainer {
+          ForEach(Array(cleanupCandidates.prefix(15).enumerated()), id: \.element.id) { idx, item in
+            ForgeListRow(
+              showDivider: idx < min(cleanupCandidates.count, 15) - 1, verticalPadding: 7
+            ) {
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 6) {
+                    Text(item.title)
+                      .font(.system(size: 12, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    ForgeMetaBadge(text: item.kind, tone: .neutral)
+                  }
+                  Text(item.reason)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                }
+                Spacer()
+                ForgeMetaBadge(
+                  text: item.safe ? "可安全清理" : "占用中",
+                  tone: item.safe ? .positive : .caution
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func previewRuntimeCleanup() async {
+    guard let repoId = model.repoId else { return }
+    cleanupLoading = true
+    cleanupError = nil
+    cleanupNotice = nil
+    defer { cleanupLoading = false }
+    do {
+      let raw = try await ForgeBridge.request(
+        "runtime_cleanup_preview",
+        [
+          "repoId": repoId,
+          "minAgeMinutes": 30,
+          "includeTempDirs": true,
+          "includeTerminalLocalJobs": true,
+          "includeLegacyRuns": true,
+          "includeHistoricalAttention": true,
+          "maxCandidates": 50,
+          "applyMode": "sync",
+        ]
+      )
+      let summary = raw["summary"] as? [String: Any] ?? [:]
+      cleanupTotalCount = summary["total"] as? Int ?? 0
+      cleanupSafeCount = summary["safe"] as? Int ?? 0
+      cleanupBytes = (summary["logicalBytes"] as? NSNumber)?.int64Value ?? 0
+      let rows = raw["candidates"] as? [[String: Any]] ?? []
+      cleanupCandidates = rows.compactMap { row in
+        guard let kind = row["kind"] as? String,
+          let reason = row["reason"] as? String,
+          let safe = row["safe"] as? Bool
+        else { return nil }
+        let cid = row["id"] as? String
+        let pathStr = row["path"] as? String
+        let title =
+          (cid?.isEmpty == false ? cid : nil)
+          ?? (pathStr.map { URL(fileURLWithPath: $0).lastPathComponent })
+          ?? kind
+        let kindLabel: String = {
+          switch kind {
+          case "temp_dir": return "临时目录"
+          case "local_job": return "Local Job"
+          case "legacy_run": return "Legacy Run"
+          case "attention_marker": return "历史提醒"
+          default: return kind
+          }
+        }()
+        return (
+          id: "\(kind):\(cid ?? pathStr ?? reason)", title: title, kind: kindLabel, reason: reason,
+          safe: safe
+        )
+      }
+      if cleanupCandidates.isEmpty {
+        cleanupNotice = "当前工作区运行环境很干净，没有可清理的冗余项。"
+      }
+    } catch {
+      cleanupError = "扫描失败：\(error.localizedDescription)"
+    }
+  }
+
+  private func applyRuntimeCleanup() async {
+    guard let repoId = model.repoId else { return }
+    cleanupLoading = true
+    cleanupError = nil
+    cleanupNotice = nil
+    defer { cleanupLoading = false }
+    do {
+      let raw = try await ForgeBridge.request(
+        "runtime_cleanup_apply",
+        [
+          "repoId": repoId,
+          "minAgeMinutes": 30,
+          "includeTempDirs": true,
+          "includeTerminalLocalJobs": true,
+          "includeLegacyRuns": true,
+          "includeHistoricalAttention": true,
+          "maxCandidates": 50,
+          "confirmCleanup": true,
+          "requestId": "native-cleanup-\(UUID().uuidString)",
+          "applyMode": "sync",
+        ]
+      )
+      let removed = raw["removed"] as? Int ?? 0
+      let failed = raw["failed"] as? Int ?? 0
+      cleanupNotice =
+        failed > 0
+        ? "清理完成：已移除 \(removed) 项，\(failed) 项未能清理。"
+        : "清理完成：已安全移除 \(removed) 项冗余运行数据。"
+      cleanupCandidates = []
+      cleanupSafeCount = 0
+      cleanupTotalCount = 0
+      cleanupBytes = 0
+    } catch {
+      cleanupError = "执行清理失败：\(error.localizedDescription)"
     }
   }
 }

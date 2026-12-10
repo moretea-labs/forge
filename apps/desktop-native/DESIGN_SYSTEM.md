@@ -11,11 +11,11 @@ This document is the **sole** UI & visual contract for `apps/desktop-native`.
 
 ## 2. Shell & Navigation Invariants
 - **Single router (`DetaillessDestination`)**:
-  - 工作区：`对话` (`bot`)、`活动` (`activity`)、`项目` (`project`)、`收件箱` (`inbox`)
-  - 资源：`知识` (`knowledge`)、`扩展` (`plugins`)、`用量` (`usage`)
+  - 核心工作区：`对话` (`bot`)、`活动` (`activity`)、`工作流` (`workflows`)、`待我确认` (`inbox`)
+  - 更多资源：`工作区` (`project`)、`知识` (`knowledge`)、`扩展` (`plugins`)、`用量` (`usage`)
   - 底部固定：`设置` (`settings`)
 - **Unified 44pt single-row top bar (`ForgePageShell`)** across **every** destination including `对话` — left page/thread title + optional single neutral badge or task pill, right compact actions. Zero two-row breadcrumb headers.
-- **On-demand Inspector (`⌘]`)** on `对话`: closed by default, trailing overlay/split only when opened (`改动` / `记忆` / `能力`).
+- **On-demand Inspector (`⌘]`)** on `对话`: closed by default, trailing split only when opened (`进度` / `附件` / `改动` / `记忆` / `能力`).
 
 ## 3. Five Golden Primitives (`Sources/ForgeNative/DesignSystem/`)
 1. `ForgePageShell` — unified 44pt single-row header + matte `canvasOpaque` container.

@@ -110,6 +110,7 @@ extension Notification.Name {
   static let forgeToggleInspector = Notification.Name("forge.toggle.inspector")
   static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
   static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
+  static let forgeOpenActivityItem = Notification.Name("forge.open.activity.item")
   static let forgeOpenSubsystem = Notification.Name("forge.open.subsystem")
   static let forgeOpenExtensionsTab = Notification.Name("forge.open.extensions.tab")
 }

@@ -13,11 +13,13 @@ struct ForgeShellView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @SceneStorage("forge.v3.destination") private var destinationRaw = DetaillessDestination.bot.rawValue
+  @SceneStorage("forge.v3.destination") private var destinationRaw = DetaillessDestination.bot
+    .rawValue
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
   @State private var activeSubsystemId: String?
   @State private var settingsTab: SettingsTab = .general
   @State private var activityFilter: ActivityFilterTab = .all
+  @State private var selectedActivityItemId: String?
   @State private var extensionsTab: ExtensionsHubTab = .plugins
   @State private var sidebarCollapsed = false
   @State private var inspectorVisible = false
@@ -80,6 +82,13 @@ struct ForgeShellView: View {
     .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityMode)) { note in
       if let target = note.object as? ActivityFilterTab {
         activityFilter = target
+      }
+      selectDestination(.activity)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityItem)) { note in
+      if let itemId = note.object as? String, !itemId.isEmpty {
+        activityFilter = .all
+        selectedActivityItemId = itemId
       }
       selectDestination(.activity)
     }
@@ -183,6 +192,7 @@ struct ForgeShellView: View {
           model: model,
           sidebarCollapsed: $sidebarCollapsed,
           filter: $activityFilter,
+          selectedItemId: $selectedActivityItemId,
           onContinueInBot: { prompt in
             selectDestination(.bot)
             model.draft = prompt
@@ -324,7 +334,9 @@ struct ForgeShellView: View {
               HStack(spacing: 9) {
                 Image(systemName: "square.stack.3d.up")
                   .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                  .foregroundStyle(isSelected ? theme.semantic.accent.color : theme.ink.secondary.color)
+                  .foregroundStyle(
+                    isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
+                  )
                   .frame(width: 18)
                 Text(sub.title)
                   .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
@@ -478,11 +490,15 @@ struct ForgeShellView: View {
                 HStack(spacing: 7) {
                   Image(systemName: isSelected ? "folder.fill" : "folder")
                     .font(.system(size: 11))
-                    .foregroundStyle(isSelected ? theme.semantic.accent.color : theme.ink.secondary.color)
+                    .foregroundStyle(
+                      isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
+                    )
                     .frame(width: 14)
                   Text(project.displayName)
                     .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+                    .foregroundStyle(
+                      isSelected ? theme.ink.primary.color : theme.ink.secondary.color
+                    )
                     .lineLimit(1)
                   Spacer(minLength: 0)
                 }
@@ -524,7 +540,8 @@ struct ForgeShellView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(model.threads.prefix(24)) { item in
-              let isSelected = activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
+              let isSelected =
+                activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
               let isThreadBusy = model.busy && item.id == model.selectedThreadId
               if renamingThreadId == item.id {
                 TextField("输入对话标题…", text: $renameDraft)
@@ -533,7 +550,10 @@ struct ForgeShellView: View {
                   .foregroundStyle(theme.ink.primary.color)
                   .padding(.horizontal, 10)
                   .frame(height: 28)
-                  .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                  .background(
+                    theme.surfaces.input.color,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  )
                   .onSubmit {
                     model.renameThread(item.id, to: renameDraft)
                     renamingThreadId = nil
@@ -552,7 +572,9 @@ struct ForgeShellView: View {
                     }
                     Text(item.title.isEmpty ? "新对话" : item.title)
                       .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                      .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+                      .foregroundStyle(
+                        isSelected ? theme.ink.primary.color : theme.ink.secondary.color
+                      )
                       .lineLimit(1)
                     Spacer(minLength: 4)
                     if !item.messages.isEmpty {
@@ -689,7 +711,9 @@ struct ForgeShellView: View {
             if !threadMatches.isEmpty {
               paletteSectionLabel("匹配对话")
               ForEach(Array(threadMatches)) { thread in
-                paletteRow(symbol: "bubble.left", title: thread.title.isEmpty ? "新对话" : thread.title) {
+                paletteRow(
+                  symbol: "bubble.left", title: thread.title.isEmpty ? "新对话" : thread.title
+                ) {
                   selectDestination(.bot)
                   model.selectThread(thread.id)
                   commandPaletteShown = false
@@ -708,47 +732,78 @@ struct ForgeShellView: View {
               }
             }
 
-            let quickActions: [(keywords: String, symbol: String, title: String, run: () -> Void)] = [
-              ("新对话 new chat", "square.and.pencil", "新建对话", {
-                selectDestination(.bot)
-                model.newThread()
-              }),
-              ("定时任务 调度 schedule", "clock.arrow.circlepath", "前往 定时任务调度", {
-                activityFilter = .schedules
-                selectDestination(.activity)
-              }),
-              ("组件库 components", "square.grid.2x2", "前往 扩展 · 组件库", {
-                extensionsTab = .components
-                selectDestination(.plugins)
-              }),
-              ("子系统管理 subsystems", "square.stack.3d.up", "前往 扩展 · 子系统目录", {
-                extensionsTab = .subsystems
-                selectDestination(.plugins)
-              }),
-              ("工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录", {
-                selectDestination(.project)
-              }),
-              ("模型服务 编排 路由 受管密钥 api key routing", "cpu", "前往 模型服务、编排路由与受管密钥", {
-                settingsTab = .models
-                selectDestination(.settings)
-              }),
-              ("凭据库 密钥 vault", "key", "前往 代理凭据与密钥库", {
-                settingsTab = .credentials
-                selectDestination(.settings)
-              }),
-              ("安全扫描 授权策略矩阵 policy security", "shield.lefthalf.filled", "前往 授权策略矩阵 / 运行本地安全扫描", {
-                settingsTab = .security
-                selectDestination(.settings)
-                Task { await model.runLocalSecurityScan() }
-              }),
-              ("运行环境 诊断 清理 runtime cleanup", "stethoscope", "前往 运行环境、诊断与清理", {
-                settingsTab = .runtime
-                selectDestination(.settings)
-              }),
-              ("外观 主题 亮色 暗色 theme", "circle.lefthalf.filled", "切换亮色 / 暗色主题", {
-                appearanceStore.mode = appearanceStore.mode == .dark ? .light : .dark
-              }),
-            ]
+            let quickActions: [(keywords: String, symbol: String, title: String, run: () -> Void)] =
+              [
+                (
+                  "新对话 new chat", "square.and.pencil", "新建对话",
+                  {
+                    selectDestination(.bot)
+                    model.newThread()
+                  }
+                ),
+                (
+                  "定时任务 调度 schedule", "clock.arrow.circlepath", "前往 定时任务调度",
+                  {
+                    activityFilter = .schedules
+                    selectDestination(.activity)
+                  }
+                ),
+                (
+                  "组件库 components", "square.grid.2x2", "前往 扩展 · 组件库",
+                  {
+                    extensionsTab = .components
+                    selectDestination(.plugins)
+                  }
+                ),
+                (
+                  "子系统管理 subsystems", "square.stack.3d.up", "前往 扩展 · 子系统目录",
+                  {
+                    extensionsTab = .subsystems
+                    selectDestination(.plugins)
+                  }
+                ),
+                (
+                  "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录",
+                  {
+                    selectDestination(.project)
+                  }
+                ),
+                (
+                  "模型服务 编排 路由 受管密钥 api key routing", "cpu", "前往 模型服务、编排路由与受管密钥",
+                  {
+                    settingsTab = .models
+                    selectDestination(.settings)
+                  }
+                ),
+                (
+                  "凭据库 密钥 vault", "key", "前往 代理凭据与密钥库",
+                  {
+                    settingsTab = .credentials
+                    selectDestination(.settings)
+                  }
+                ),
+                (
+                  "安全扫描 授权策略矩阵 policy security", "shield.lefthalf.filled", "前往 授权策略矩阵 / 运行本地安全扫描",
+                  {
+                    settingsTab = .security
+                    selectDestination(.settings)
+                    Task { await model.runLocalSecurityScan() }
+                  }
+                ),
+                (
+                  "运行环境 诊断 清理 runtime cleanup", "stethoscope", "前往 运行环境、诊断与清理",
+                  {
+                    settingsTab = .runtime
+                    selectDestination(.settings)
+                  }
+                ),
+                (
+                  "外观 主题 亮色 暗色 theme", "circle.lefthalf.filled", "切换亮色 / 暗色主题",
+                  {
+                    appearanceStore.mode = appearanceStore.mode == .dark ? .light : .dark
+                  }
+                ),
+              ]
             let matchedActions = quickActions.filter {
               q.isEmpty || $0.title.lowercased().contains(q) || $0.keywords.lowercased().contains(q)
             }
@@ -767,7 +822,10 @@ struct ForgeShellView: View {
         .frame(maxHeight: 340)
       }
       .frame(width: 500)
-      .background(theme.surfaces.canvasOpaque.color, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(
+        theme.surfaces.canvasOpaque.color,
+        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+      )
       .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.12), radius: 22, y: 10)
       .padding(.top, 72)
     }
@@ -781,7 +839,8 @@ struct ForgeShellView: View {
       .padding(.top, 4)
   }
 
-  private func paletteRow(symbol: String, title: String, action: @escaping () -> Void) -> some View {
+  private func paletteRow(symbol: String, title: String, action: @escaping () -> Void) -> some View
+  {
     Button(action: action) {
       ForgeListRow(showDivider: false, verticalPadding: 7) {
         HStack(spacing: 9) {

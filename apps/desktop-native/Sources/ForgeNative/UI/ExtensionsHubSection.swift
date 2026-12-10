@@ -104,7 +104,8 @@ struct ForgeExtensionsGalleryView: View {
         symbol: "briefcase",
         badge: "Isolated SQLite · Bot 工具",
         summary: "独立 SQLite 管理持仓与交易流水；问 Bot「过去三个月投资情况」可直接聚合，主工作区支持全屏浏览与筛选。",
-        prompt: "帮我创建并启用「投资管理子系统（investment-tracker）」：包含独立 SQLite 表结构、记录交易与查询过去三个月汇总的 Bot 工具，以及主工作区看板。",
+        prompt:
+          "帮我创建并启用「投资管理子系统（investment-tracker）」：包含独立 SQLite 表结构、记录交易与查询过去三个月汇总的 Bot 工具，以及主工作区看板。",
         presetId: "investment-tracker"
       ),
       ExtensionBlueprintSpec(
@@ -183,7 +184,8 @@ struct ForgeExtensionsGalleryView: View {
             HStack(spacing: 8) {
               Image(systemName: banner.isError ? "exclamationmark.triangle" : "checkmark.circle")
                 .font(.system(size: 11.5))
-                .foregroundStyle(banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+                .foregroundStyle(
+                  banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
               Text(banner.text)
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.ink.secondary.color)
@@ -622,7 +624,7 @@ struct SubsystemDirectWorkspaceView: View {
   var body: some View {
     ForgePageShell(
       title: manifest?.title ?? subsystemId,
-      metaBadge: manifest != nil ? (.positive, "子系统 v\(manifest!.version)") : (.neutral, "未加载"),
+      metaBadge: manifest.map { (.positive, "子系统 v\($0.version)") } ?? (.neutral, "未加载"),
       leadingExtra: {
         if sidebarCollapsed {
           ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
@@ -637,7 +639,9 @@ struct SubsystemDirectWorkspaceView: View {
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.secondary.color)
           }
-          ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "重新加载子系统界面", isLoading: loadingUI) {
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise", helpText: "重新加载子系统界面", isLoading: loadingUI
+          ) {
             Task { await reloadUI() }
           }
           Button("返回扩展中心") {
@@ -653,16 +657,19 @@ struct SubsystemDirectWorkspaceView: View {
         htmlEntryContent: htmlContent,
         isLoadingUI: loadingUI,
         onInvokeAction: { action, payload in
-          try await model.invokeSubsystemAction(id: subsystemId, actionName: action, params: payload)
+          try await model.invokeSubsystemAction(
+            id: subsystemId, actionName: action, params: payload)
         },
         onAskAgentModify: { target in
           model.draft = "请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移）："
-          NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.bot)
         },
         onExportBackup: { _ in
           Task {
             do {
-              let raw = try await ForgeBridge.request("ext_backup", ["action": "export_backup", "mode": "full_backup"])
+              let raw = try await ForgeBridge.request(
+                "ext_backup", ["action": "export_backup", "mode": "full_backup"])
               statusText = (raw["bundleDir"] as? String).map { "已导出：\($0)" } ?? "已导出备份"
             } catch {
               statusText = "导出失败：\(error.localizedDescription)"

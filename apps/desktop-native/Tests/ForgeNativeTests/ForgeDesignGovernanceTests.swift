@@ -72,7 +72,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
         XCTAssertFalse(code.contains(token), "Forbidden legacy token '\(token)' in \(rel)")
       }
       if !rel.hasPrefix("DesignSystem/") {
-        XCTAssertFalse(code.contains("Color(red:"), "Hardcoded RGB Color(red:) outside DesignSystem in \(rel)")
+        XCTAssertFalse(
+          code.contains("Color(red:"), "Hardcoded RGB Color(red:) outside DesignSystem in \(rel)")
       }
     }
   }
@@ -134,7 +135,9 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
       encoding: .utf8
     )
-    for tab in ["case progress", "case attachments", "case changes", "case knowledge", "case capabilities"] {
+    for tab in [
+      "case progress", "case attachments", "case changes", "case knowledge", "case capabilities",
+    ] {
       XCTAssertTrue(botSource.contains(tab), "BotWorkspaceView missing inspector tab \(tab)")
     }
     XCTAssertTrue(botSource.contains("inlineActivityStrip"))
@@ -146,5 +149,33 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(activitySource.contains("ActivityDetailMode"))
     XCTAssertTrue(activitySource.contains("activityTreeView"))
     XCTAssertTrue(activitySource.contains("activityTimelineView"))
+    XCTAssertTrue(activitySource.contains("controlAutopilot"))
+    XCTAssertTrue(activitySource.contains("autopilotOutcomeUnknown"))
+    XCTAssertTrue(activitySource.contains("ForgeDisclosureRow"))
+
+    XCTAssertTrue(botSource.contains("AgentVoiceDictation"))
+    XCTAssertTrue(botSource.contains("agent.voice.toggle"))
+    XCTAssertTrue(botSource.contains("DetaillessRoutingPolicyStore"))
+    XCTAssertTrue(botSource.contains("forgeOpenActivityItem"))
+
+    let settingsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(settingsSource.contains("preferredModelId"))
+    XCTAssertTrue(settingsSource.contains("fallbackModelId"))
+
+    let projectSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ProjectWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(projectSource.contains("forgeOpenActivityItem"))
+
+    let inboxSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/InboxWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(inboxSource.contains("includeResolved:"))
+    XCTAssertTrue(inboxSource.contains("decision: \"rejected\""))
   }
 }
