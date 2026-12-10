@@ -288,6 +288,15 @@ export interface UserPluginActionSpec {
   httpEndpoint?: UserPluginHttpEndpointSpec;
 }
 
+export interface UserPluginWebhookSpec {
+  signatureHeader: string;
+  signatureAlgorithm: 'hmac-sha256';
+  signaturePrefix?: string;
+  timestampHeader?: string;
+  maxSkewSeconds?: number;
+  allowedEventTypes?: string[];
+}
+
 export interface UserPluginManifest {
   schemaVersion: 1;
   kind: 'plugin';
@@ -308,6 +317,7 @@ export interface UserPluginManifest {
   authHeaderName?: string;
   permissions: ExtensionPermissionScope;
   actions: UserPluginActionSpec[];
+  webhook?: UserPluginWebhookSpec;
   trust?: NativeBundleTrustSpec;
   updatedAt: string;
 }
@@ -371,6 +381,20 @@ export function validateUserPluginManifest(manifest: UserPluginManifest): void {
       if (!ep || !VALID_HTTP_METHODS.has(ep.method) || !ep.pathTemplate.startsWith('/') || !ep.scope.trim()) {
         throw new Error(`INVALID_PLUGIN_HTTP_ENDPOINT: ${action.name}`);
       }
+    }
+  }
+  if (manifest.webhook) {
+    if (!manifest.webhook.signatureHeader?.trim()) {
+      throw new Error(`USER_PLUGIN_WEBHOOK_SIGNATURE_HEADER_REQUIRED: ${manifest.id}`);
+    }
+    if (manifest.webhook.signatureAlgorithm !== 'hmac-sha256') {
+      throw new Error(`USER_PLUGIN_WEBHOOK_ALGORITHM_UNSUPPORTED: ${manifest.id}`);
+    }
+    if (
+      manifest.webhook.maxSkewSeconds !== undefined &&
+      (!Number.isInteger(manifest.webhook.maxSkewSeconds) || manifest.webhook.maxSkewSeconds <= 0)
+    ) {
+      throw new Error(`USER_PLUGIN_WEBHOOK_INVALID_SKEW: ${manifest.id}`);
     }
   }
 }

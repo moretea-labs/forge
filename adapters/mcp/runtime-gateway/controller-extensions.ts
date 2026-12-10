@@ -32,6 +32,10 @@ import {
   setExtensionEnabled,
   uninstallExtension,
 } from '../../../src/runtime/extensions';
+import {
+  installGitLabCiPluginPreset,
+  installVercelDeployPluginPreset,
+} from '../../../src/runtime/extensions/presets/http-connector-presets';
 import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/presets/investment-tracker';
 import type { HttpConnectorFetch } from '../../../src/runtime/plugins/http-api-connector';
 import type { CredentialChallengeState } from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
@@ -147,6 +151,24 @@ export function executeControllerExtensionsAction(
         return result({
           presetId,
           installed: installInvestmentTrackerPreset(controllerHome),
+        });
+      }
+      if (presetId === 'gitlab-ci') {
+        return result({
+          presetId,
+          installed: installGitLabCiPluginPreset(controllerHome, {
+            origin: typeof input.origin === 'string' ? input.origin : undefined,
+            credentialRef: typeof input.credentialRef === 'string' ? input.credentialRef : undefined,
+          }),
+        });
+      }
+      if (presetId === 'vercel-deploy') {
+        return result({
+          presetId,
+          installed: installVercelDeployPluginPreset(controllerHome, {
+            origin: typeof input.origin === 'string' ? input.origin : undefined,
+            credentialRef: typeof input.credentialRef === 'string' ? input.credentialRef : undefined,
+          }),
         });
       }
       return result(
