@@ -253,13 +253,58 @@ export function setExtensionEnabled(
   return entry;
 }
 
+const FORBIDDEN_SUBSYSTEM_SQL_PATTERN =
+  /\b(ATTACH|DETACH|PRAGMA|VACUUM|LOAD_EXTENSION)\b/i;
+
+function assertSafeSubsystemSql(sql: string, context: string, singleStatement = false): void {
+  const trimmed = sql.trim();
+  if (!trimmed) {
+    throw new Error(`SUBSYSTEM_FORBIDDEN_SQL: empty SQL in ${context}`);
+  }
+  if (FORBIDDEN_SUBSYSTEM_SQL_PATTERN.test(trimmed)) {
+    throw new Error(`SUBSYSTEM_FORBIDDEN_SQL: forbidden directive in ${context}`);
+  }
+  if (singleStatement) {
+    const withoutTrailingSemicolon = trimmed.replace(/;+\s*$/, '');
+    if (withoutTrailingSemicolon.includes(';')) {
+      throw new Error(`SUBSYSTEM_FORBIDDEN_SQL: multi-statement SQL not allowed in ${context}`);
+    }
+  }
+}
+
+function assertSafeCapabilities(allowedCapabilities: readonly string[]): void {
+  for (const cap of allowedCapabilities) {
+    const trimmed = cap.trim();
+    if (!trimmed || trimmed === '*' || trimmed === '**' || trimmed.startsWith('*')) {
+      throw new Error(`SUBSYSTEM_WILDCARD_CAPABILITY_FORBIDDEN: ${cap}`);
+    }
+  }
+}
+
 export function saveSubsystem(
   manifest: SubsystemManifest,
   uiFiles?: Record<string, string>,
   controllerHome?: string,
 ): { entry: ExtensionRegistryEntry; snapshotPath?: string; appliedMigrations: number[] } {
   validateSubsystemManifest(manifest);
+  assertSafeCapabilities(manifest.permissions.allowedCapabilities);
   const root = subsystemDir(manifest.id, controllerHome);
+  const uiRoot = join(root, 'ui');
+  assertPathInside(uiRoot, manifest.ui.entry, 'INVALID_UI_RELATIVE_PATH', manifest.ui.entry);
+  if (uiFiles) {
+    for (const relPath of Object.keys(uiFiles)) {
+      assertPathInside(uiRoot, relPath, 'INVALID_UI_RELATIVE_PATH', relPath);
+    }
+  }
+  for (const migration of manifest.migrations) {
+    assertSafeSubsystemSql(migration.sql, `${manifest.id}@m${migration.version}`);
+  }
+  for (const action of manifest.actions) {
+    if (action.sqlTemplate) {
+      assertSafeSubsystemSql(action.sqlTemplate, `${manifest.id}.${action.name}`, true);
+    }
+  }
+
   const dbPath = join(root, 'data.sqlite');
   let snapshotPath: string | undefined;
 
@@ -344,6 +389,90 @@ export function getSubsystem(id: string, controllerHome?: string): SubsystemMani
   return readJsonIfExists<SubsystemManifest>(join(subsystemDir(id, controllerHome), 'manifest.json'));
 }
 
+export function rollbackSubsystemVersion(
+  id: string,
+  targetVersion: number,
+  controllerHome?: string,
+): SubsystemManifest {
+  const root = subsystemDir(id, controllerHome);
+  const versionRoot = join(root, 'versions', `v${targetVersion}`);
+  const archived = readJsonIfExists<SubsystemManifest>(join(versionRoot, 'manifest.json'));
+  if (!archived) {
+    throw new Error(`SUBSYSTEM_VERSION_NOT_FOUND: ${id}@v${targetVersion}`);
+  }
+  const versionUiRoot = join(versionRoot, 'ui');
+  if (existsSync(versionUiRoot)) {
+    const uiRoot = join(root, 'ui');
+    for (const srcFile of collectFilesRecursive(versionUiRoot)) {
+      const rel = relative(versionUiRoot, srcFile);
+      const destFile = assertPathInside(uiRoot, rel, 'INVALID_UI_RELATIVE_PATH', rel);
+      mkdirSync(dirname(destFile), { recursive: true });
+      copyFileSync(srcFile, destFile);
+    }
+  }
+  const restored: SubsystemManifest = {
+    ...archived,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonAtomic(join(root, 'manifest.json'), restored);
+  upsertRegistryEntry(
+    {
+      kind: 'subsystem',
+      id: restored.id,
+      title: restored.title,
+      activeVersion: restored.version,
+      enabled: restored.enabled,
+      tier: restored.tier,
+      pendingRestart: restored.tier === 'tier2_restart',
+      updatedAt: restored.updatedAt,
+    },
+    controllerHome,
+  );
+  return restored;
+}
+
+export function revokeSubsystemCapabilities(
+  id: string,
+  capabilitiesToRevoke: readonly string[],
+  controllerHome?: string,
+): SubsystemManifest {
+  const manifest = getSubsystem(id, controllerHome);
+  if (!manifest) {
+    throw new Error(`SUBSYSTEM_NOT_FOUND: ${id}`);
+  }
+  const revokeSet = new Set(capabilitiesToRevoke);
+  const updated: SubsystemManifest = {
+    ...manifest,
+    permissions: {
+      ...manifest.permissions,
+      allowedCapabilities: manifest.permissions.allowedCapabilities.filter((cap) => !revokeSet.has(cap)),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonAtomic(join(subsystemDir(id, controllerHome), 'manifest.json'), updated);
+  return updated;
+}
+
+export function uninstallExtension(
+  kind: ExtensionKind,
+  id: string,
+  controllerHome?: string,
+): { removed: boolean } {
+  assertValidExtensionId(id);
+  const registry = loadRegistry(controllerHome);
+  const nextEntries = registry.entries.filter((item) => !(item.kind === kind && item.id === id));
+  const removedFromRegistry = nextEntries.length !== registry.entries.length;
+  if (removedFromRegistry) {
+    saveRegistry({ ...registry, entries: nextEntries }, controllerHome);
+  }
+  const targetDir = kind === 'component' ? componentDir(id, controllerHome) : subsystemDir(id, controllerHome);
+  const dirExisted = existsSync(targetDir);
+  if (dirExisted) {
+    rmSync(targetDir, { recursive: true, force: true });
+  }
+  return { removed: removedFromRegistry || dirExisted };
+}
+
 export function getSubsystemUiFile(
   id: string,
   relativePath?: string,
@@ -418,6 +547,34 @@ function validateNamedActionParams(
       }
     }
   }
+  const properties = inputSchema.properties;
+  if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
+    const propMap = properties as Record<string, Record<string, unknown>>;
+    if (inputSchema.additionalProperties === false) {
+      for (const key of Object.keys(input)) {
+        if (!(key in propMap)) {
+          throw new Error(`SUBSYSTEM_ACTION_UNEXPECTED_PARAM: ${id}.${actionName} forbids "${key}"`);
+        }
+      }
+    }
+    for (const [key, schema] of Object.entries(propMap)) {
+      const value = input[key];
+      if (value === undefined || value === null) continue;
+      const expectedType = schema?.type;
+      if (expectedType === 'string' && typeof value !== 'string') {
+        throw new Error(`SUBSYSTEM_ACTION_INVALID_PARAM_TYPE: ${id}.${actionName}.${key} expected string`);
+      }
+      if (expectedType === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
+        throw new Error(`SUBSYSTEM_ACTION_INVALID_PARAM_TYPE: ${id}.${actionName}.${key} expected number`);
+      }
+      if (expectedType === 'integer' && (typeof value !== 'number' || !Number.isInteger(value))) {
+        throw new Error(`SUBSYSTEM_ACTION_INVALID_PARAM_TYPE: ${id}.${actionName}.${key} expected integer`);
+      }
+      if (expectedType === 'boolean' && typeof value !== 'boolean') {
+        throw new Error(`SUBSYSTEM_ACTION_INVALID_PARAM_TYPE: ${id}.${actionName}.${key} expected boolean`);
+      }
+    }
+  }
 }
 
 export function invokeSubsystemAction(
@@ -431,6 +588,9 @@ export function invokeSubsystemAction(
   if (!manifest?.enabled) {
     throw new Error(`SUBSYSTEM_UNAVAILABLE: ${id}`);
   }
+  if (manifest.permissions.storageScope !== 'isolated_sqlite') {
+    throw new Error(`SUBSYSTEM_STORAGE_PERMISSION_DENIED: ${id}`);
+  }
   const action = manifest.actions.find((item) => item.name === actionName);
   if (!action) {
     throw new Error(`SUBSYSTEM_ACTION_NOT_FOUND: ${id}.${actionName}`);
@@ -441,6 +601,7 @@ export function invokeSubsystemAction(
   if (!action.sqlTemplate) {
     throw new Error(`SUBSYSTEM_ACTION_NO_SQL_TEMPLATE: ${id}.${actionName}`);
   }
+  assertSafeSubsystemSql(action.sqlTemplate, `${id}.${actionName}`, true);
   if (action.readOnly) {
     const normalized = action.sqlTemplate.trim().toUpperCase();
     if (!normalized.startsWith('SELECT') && !normalized.startsWith('WITH')) {

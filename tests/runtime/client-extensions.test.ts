@@ -15,10 +15,13 @@ import {
   importExtensionBackup,
   invokeSubsystemAction,
   listExtensions,
+  revokeSubsystemCapabilities,
   rollbackComponentVersion,
+  rollbackSubsystemVersion,
   saveComponent,
   saveSubsystem,
   setExtensionEnabled,
+  uninstallExtension,
 } from '../../src/runtime/extensions';
 
 const tempDirs: string[] = [];
@@ -366,5 +369,152 @@ describe('client extensions (components & subsystems)', () => {
       score: number;
     }>;
     expect(afterRollback).toEqual([{ name: 'Alpha', score: 95 }]);
+    expect(getSubsystem('secure-tracker', home)?.version).toBe(1);
+  });
+
+  test('enforces SQL/storage/capability boundaries, schema types, rollback, revocation, and uninstall (#751)', () => {
+    const home = makeTempHome();
+
+    // Wildcard capability forbidden
+    expect(() =>
+      saveSubsystem(
+        {
+          schemaVersion: 1,
+          kind: 'subsystem',
+          id: 'wildcard-sub',
+          version: 1,
+          enabled: true,
+          tier: 'tier1_hot',
+          title: 'Wildcard',
+          description: 'Invalid capability',
+          permissions: { storageScope: 'none', allowedCapabilities: ['*'], allowNetwork: false },
+          migrations: [],
+          actions: [],
+          ui: { mode: 'sdui', entry: 'index.json' },
+          linkedComponentIds: [],
+          updatedAt: '2026-12-10T00:00:00.000Z',
+        },
+        undefined,
+        home,
+      ),
+    ).toThrow('SUBSYSTEM_WILDCARD_CAPABILITY_FORBIDDEN');
+
+    // Cross-DB ATTACH DATABASE forbidden in migrations and sqlTemplate
+    expect(() =>
+      saveSubsystem(
+        {
+          schemaVersion: 1,
+          kind: 'subsystem',
+          id: 'attach-sub',
+          version: 1,
+          enabled: true,
+          tier: 'tier1_hot',
+          title: 'Attach Sub',
+          description: 'SQL escape attempt',
+          permissions: { storageScope: 'isolated_sqlite', allowedCapabilities: [], allowNetwork: false },
+          migrations: [{ version: 1, description: 'attach', sql: "ATTACH DATABASE '/tmp/other.sqlite' AS other;" }],
+          actions: [],
+          ui: { mode: 'sdui', entry: 'index.json' },
+          linkedComponentIds: [],
+          updatedAt: '2026-12-10T00:00:00.000Z',
+        },
+        undefined,
+        home,
+      ),
+    ).toThrow('SUBSYSTEM_FORBIDDEN_SQL');
+
+    // storageScope: 'none' blocks SQLite invocation
+    saveSubsystem(
+      {
+        schemaVersion: 1,
+        kind: 'subsystem',
+        id: 'nostorage-sub',
+        version: 1,
+        enabled: true,
+        tier: 'tier1_hot',
+        title: 'No Storage',
+        description: 'No storage allowed',
+        permissions: { storageScope: 'none', allowedCapabilities: ['finance.quote'], allowNetwork: false },
+        migrations: [],
+        actions: [
+          {
+            name: 'read_it',
+            description: 'Read',
+            readOnly: true,
+            inputSchema: { type: 'object' },
+            sqlTemplate: 'SELECT 1',
+          },
+        ],
+        ui: { mode: 'sdui', entry: 'index.json' },
+        linkedComponentIds: [],
+        updatedAt: '2026-12-10T00:00:00.000Z',
+      },
+      { 'index.json': '{}' },
+      home,
+    );
+    expect(() => invokeSubsystemAction('nostorage-sub', 'read_it', {}, home)).toThrow(
+      'SUBSYSTEM_STORAGE_PERMISSION_DENIED',
+    );
+
+    // Schema type + additionalProperties enforcement, version upgrade, rollback, capability revocation, uninstall
+    const v1: SubsystemManifest = {
+      schemaVersion: 1,
+      kind: 'subsystem',
+      id: 'typed-sub',
+      version: 1,
+      enabled: true,
+      tier: 'tier1_hot',
+      title: 'Typed Sub',
+      description: 'Typed subsystem',
+      permissions: {
+        storageScope: 'isolated_sqlite',
+        allowedCapabilities: ['finance.quote', 'gmail.read'],
+        allowNetwork: false,
+      },
+      migrations: [{ version: 1, description: 'init', sql: 'CREATE TABLE logs (msg TEXT, count INTEGER);' }],
+      actions: [
+        {
+          name: 'add_log',
+          description: 'Add log',
+          readOnly: false,
+          inputSchema: {
+            type: 'object',
+            required: ['msg', 'count'],
+            additionalProperties: false,
+            properties: {
+              msg: { type: 'string' },
+              count: { type: 'integer' },
+            },
+          },
+          sqlTemplate: 'INSERT INTO logs (msg, count) VALUES (:msg, :count)',
+        },
+      ],
+      ui: { mode: 'sdui', entry: 'index.json' },
+      linkedComponentIds: [],
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    };
+    saveSubsystem(v1, { 'index.json': '{"v":1}' }, home);
+
+    expect(() => invokeSubsystemAction('typed-sub', 'add_log', { msg: 'ok', count: 'bad' }, home)).toThrow(
+      'SUBSYSTEM_ACTION_INVALID_PARAM_TYPE',
+    );
+    expect(() => invokeSubsystemAction('typed-sub', 'add_log', { msg: 'ok', count: 1, extra: true }, home)).toThrow(
+      'SUBSYSTEM_ACTION_UNEXPECTED_PARAM',
+    );
+
+    const v2: SubsystemManifest = { ...v1, version: 2, title: 'Typed Sub v2' };
+    saveSubsystem(v2, { 'index.json': '{"v":2}' }, home);
+    expect(getSubsystem('typed-sub', home)?.version).toBe(2);
+
+    const rolled = rollbackSubsystemVersion('typed-sub', 1, home);
+    expect(rolled.version).toBe(1);
+    expect(rolled.title).toBe('Typed Sub');
+
+    const revoked = revokeSubsystemCapabilities('typed-sub', ['gmail.read'], home);
+    expect(revoked.permissions.allowedCapabilities).toEqual(['finance.quote']);
+
+    expect(uninstallExtension('subsystem', 'typed-sub', home).removed).toBe(true);
+    expect(getSubsystem('typed-sub', home)).toBeUndefined();
+    expect(listExtensions(home).some((e) => e.id === 'typed-sub')).toBe(false);
   });
 });
