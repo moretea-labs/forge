@@ -147,3 +147,53 @@ export function projectEventIngressToClientInbox(
   assertMobileReadyClientPayload(output);
   return output;
 }
+
+export interface MergeClientSignalsAndEventIngressInput {
+  signalEvents?: readonly RawClientSignalEvent[];
+  eventIngressResults?: readonly ProcessEventIngressResult[];
+  projectIdByScopeId?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Unified Client Inbox projection (#718 + #743 + #649):
+ * merges normal runtime/handoff RawClientSignalEvent signals with
+ * #718 ProcessEventIngressResult records through a single dedupe,
+ * noise-suppression, #288 credential-scrubbing, and mobile-ready pipeline.
+ */
+export function mergeClientSignalsAndEventIngressToInbox(
+  input: MergeClientSignalsAndEventIngressInput,
+): EventInboxProjectionOutput {
+  const ingress = projectEventIngressToClientInbox(input.eventIngressResults ?? [], {
+    projectIdByScopeId: input.projectIdByScopeId,
+  });
+
+  const ingressSignals: RawClientSignalEvent[] = ingress.inboxItems.map((item) => ({
+    eventId: item.inboxId,
+    kind: item.category,
+    dedupeKey: item.dedupeKey,
+    taskRef: item.navigationRef.taskRef,
+    ...(item.navigationRef.projectId ? { projectId: item.navigationRef.projectId } : {}),
+    ...(item.navigationRef.requirementId ? { requirementId: item.navigationRef.requirementId } : {}),
+    ...(item.navigationRef.activeRunId ? { activeRunId: item.navigationRef.activeRunId } : {}),
+    title: item.title,
+    summary: item.summary,
+    ...(item.actionRequired ? { actionRequired: item.actionRequired } : {}),
+    timestamp: item.updatedAt,
+  }));
+
+  const directSignals: RawClientSignalEvent[] = (input.signalEvents ?? []).map((sig) => ({
+    ...sig,
+    title: scrubCredentials(sig.title),
+    summary: scrubCredentials(sig.summary),
+  }));
+
+  const inboxItems = projectDetaillessInbox([...directSignals, ...ingressSignals]);
+  const output: EventInboxProjectionOutput = {
+    schemaVersion: 1,
+    inboxItems,
+    traceAudit: ingress.traceAudit,
+    suppressedNoiseCount: ingress.suppressedNoiseCount,
+  };
+  assertMobileReadyClientPayload(output);
+  return output;
+}

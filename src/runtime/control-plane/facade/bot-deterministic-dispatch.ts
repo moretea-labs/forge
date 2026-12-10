@@ -8,6 +8,10 @@ import {
   type FiniteDeliveryTarget,
   type ProjectProgressAuthority,
 } from '../../autopilot/delivery-target-resolver';
+import {
+  reconcileFiniteDeliveryTarget,
+  type ReconcileFiniteDeliveryTargetInput,
+} from '../../autopilot/progress-authority-reconciler';
 import type {
   ModelRoutingHardConstraints,
   ModelRoutingRequest,
@@ -24,6 +28,7 @@ export interface ProjectDeliveryRegistryEntry {
   aliases?: string[];
   authority: ProjectProgressAuthority;
   activeTarget?: FiniteDeliveryTarget | null;
+  reconcileTarget?: ReconcileFiniteDeliveryTargetInput;
   activeRunSummary?: ScopedAutopilotRunSummary | null;
 }
 
@@ -88,11 +93,36 @@ const CONTROL_PATTERNS: ReadonlyArray<{
   requiresApproval: boolean;
   pattern: RegExp;
 }> = [
-  { intent: 'control_pause', action: 'pause', requiresApproval: false, pattern: /(?:^|\s)(?:pause|暂停)(?:$|\s|[，。,.!?])/i },
-  { intent: 'control_cancel', action: 'cancel', requiresApproval: true, pattern: /(?:^|\s)(?:cancel|abort|取消|终止)(?:$|\s|[，。,.!?])/i },
-  { intent: 'control_accept', action: 'accept', requiresApproval: true, pattern: /(?:^|\s)(?:accept|approve|验收|通过)(?:$|\s|[，。,.!?])/i },
-  { intent: 'control_return', action: 'return', requiresApproval: true, pattern: /(?:^|\s)(?:return|reject|退回|打回)(?:$|\s|[，。,.!?])/i },
-  { intent: 'control_resume', action: 'resume', requiresApproval: false, pattern: /(?:^|\s)(?:resume|恢复)(?:$|\s|[，。,.!?])/i },
+  {
+    intent: 'control_pause',
+    action: 'pause',
+    requiresApproval: false,
+    pattern: /(?:^|\s)(?:pause|暂停)(?:$|\s|[，。,.!?])/i,
+  },
+  {
+    intent: 'control_cancel',
+    action: 'cancel',
+    requiresApproval: true,
+    pattern: /(?:^|\s)(?:cancel|abort|取消|终止)(?:$|\s|[，。,.!?])/i,
+  },
+  {
+    intent: 'control_accept',
+    action: 'accept',
+    requiresApproval: true,
+    pattern: /(?:^|\s)(?:accept|approve|验收|通过)(?:$|\s|[，。,.!?])/i,
+  },
+  {
+    intent: 'control_return',
+    action: 'return',
+    requiresApproval: true,
+    pattern: /(?:^|\s)(?:return|reject|退回|打回)(?:$|\s|[，。,.!?])/i,
+  },
+  {
+    intent: 'control_resume',
+    action: 'resume',
+    requiresApproval: false,
+    pattern: /(?:^|\s)(?:resume|恢复)(?:$|\s|[，。,.!?])/i,
+  },
 ];
 
 const STATUS_PATTERN = /(?:status|progress|进度|状态|进展|how\s+is|what'?s\s+next|下一步)/i;
@@ -189,9 +219,7 @@ function hydrateTargetWithRunSummary(
  *   delivery paths with zero model calls and explicit token/tool overhead telemetry.
  * - Routes model delegation only when actionable new work must be executed.
  */
-export function resolveBotCommandDeterministically(
-  input: BotDeterministicCommandInput,
-): BotDeterministicCommandResult {
+export function resolveBotCommandDeterministically(input: BotDeterministicCommandInput): BotDeterministicCommandResult {
   const utterance = input.utterance.trim();
   if (!utterance) {
     throw new Error('BOT_COMMAND_UTTERANCE_REQUIRED');
@@ -259,11 +287,12 @@ export function resolveBotCommandDeterministically(
   // Deterministic status / result query path (zero model calls)
   if (intent === 'status_query' || intent === 'result_query') {
     const counts = deliveryResolution?.counts;
-    const summary = entry && deliveryResolution && counts
-      ? `${entry.displayName} (${deliveryResolution.targetId ?? 'no_target'}): outcome=${deliveryResolution.outcome}, remaining=${counts.remaining}, blocked=${counts.blocked}, unknown=${counts.unknown}, accepted=${counts.accepted}.`
-      : entry
-        ? `${entry.displayName}: no active delivery target.`
-        : 'No matching project resolved for status query.';
+    const summary =
+      entry && deliveryResolution && counts
+        ? `${entry.displayName} (${deliveryResolution.targetId ?? 'no_target'}): outcome=${deliveryResolution.outcome}, remaining=${counts.remaining}, blocked=${counts.blocked}, unknown=${counts.unknown}, accepted=${counts.accepted}.`
+        : entry
+          ? `${entry.displayName}: no active delivery target.`
+          : 'No matching project resolved for status query.';
     const result: BotDeterministicCommandResult = {
       schemaVersion: 1,
       intent,
@@ -398,4 +427,26 @@ export function resolveBotCommandDeterministically(
   };
   assertMobileReadyClientPayload(result);
   return result;
+}
+
+/**
+ * Reconciles per-project progress authorities (Markdown ledgers, GitHub issue trees,
+ * Forge Requirements) into FiniteDeliveryTargets before executing zero-model Bot dispatch (#723 + #743).
+ */
+export function reconcileAndDispatchBotCommand(input: BotDeterministicCommandInput): BotDeterministicCommandResult {
+  const reconciledProjects: ProjectDeliveryRegistryEntry[] = input.projects.map((entry) => {
+    if (!entry.reconcileTarget) {
+      return entry;
+    }
+    const target = reconcileFiniteDeliveryTarget(entry.reconcileTarget);
+    return {
+      ...entry,
+      authority: target.authority,
+      activeTarget: target,
+    };
+  });
+  return resolveBotCommandDeterministically({
+    ...input,
+    projects: reconciledProjects,
+  });
 }
