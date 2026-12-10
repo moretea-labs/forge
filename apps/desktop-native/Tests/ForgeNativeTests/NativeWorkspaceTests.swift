@@ -291,6 +291,58 @@ final class NativeWorkspaceTests: XCTestCase {
     )
   }
 
+  func testRepoFreeIntentFirstRecallDecodesLayersAndAmbiguity() throws {
+    let resolvedJson = """
+      {
+        "advisoryOnly": true,
+        "scopePolicy": "intent_first_entity_resolution",
+        "entityResolution": {
+          "mode": "intent_resolved",
+          "ambiguous": false,
+          "resolved": {
+            "projectId": "avela",
+            "displayName": "Avela",
+            "repositoryId": "repo_avela"
+          }
+        },
+        "items": [
+          {
+            "memoryId": "[\\"project\\",\\"avela\\",\\"mem-avela-pref\\"]",
+            "layer": "memory",
+            "text": "药准时 (Avela) 默认采用静默横幅提醒。"
+          },
+          {
+            "memoryId": "[\\"project\\",\\"avela\\",\\"know-avela-spec\\"]",
+            "layer": "knowledge",
+            "text": "Avela 服药提醒策略规范 v2。"
+          }
+        ],
+        "gaps": []
+      }
+      """.data(using: .utf8)!
+    let decoded = try JSONDecoder().decode(KnowledgeRecallDetail.self, from: resolvedJson)
+    XCTAssertTrue(decoded.advisoryOnly)
+    XCTAssertEqual(decoded.scopePolicy, "intent_first_entity_resolution")
+    XCTAssertEqual(decoded.entityResolution?.resolved?.projectId, "avela")
+    let formatted = NativeWorkspace.advisoryKnowledgeText(decoded)
+    XCTAssertTrue(formatted?.contains("[memory]") == true)
+    XCTAssertTrue(formatted?.contains("[knowledge]") == true)
+    XCTAssertTrue(formatted?.contains("Resolved advisory entity: Avela") == true)
+
+    let ambiguous = KnowledgeRecallDetail(
+      advisoryOnly: true,
+      items: [],
+      gaps: ["entity_resolution_ambiguous"],
+      scopePolicy: "intent_first_entity_resolution",
+      entityResolution: KnowledgeEntityResolutionDetail(
+        mode: "ambiguous", ambiguous: true, resolved: nil
+      )
+    )
+    let ambiguousText = NativeWorkspace.advisoryKnowledgeText(ambiguous)
+    XCTAssertTrue(ambiguousText?.contains("entity resolution ambiguous") == true)
+    XCTAssertTrue(ambiguousText?.contains("entity_resolution_ambiguous") == true)
+  }
+
   func testInitialAgentRecallIsAdvisoryAndAvailableToBothProviderPrompts() {
     let recall = KnowledgeRecallDetail(
       advisoryOnly: true,

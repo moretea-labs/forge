@@ -4300,13 +4300,16 @@ final class NativeWorkspace: ObservableObject {
     return parsed
   }
 
-  func recallKnowledge(repoId: String, checkoutId: String?, query: String) async throws
+  func recallKnowledge(repoId: String?, checkoutId: String?, query: String) async throws
     -> KnowledgeRecallDetail
   {
     var args: [String: Any] = [
-      "repoId": repoId, "query": String(query.prefix(160)), "recall": true,
+      "query": String(query.prefix(160)), "recall": true,
     ]
-    if let checkoutId { args["checkoutId"] = checkoutId }
+    if let repoId, !repoId.isEmpty {
+      args["repoId"] = repoId
+      if let checkoutId, !checkoutId.isEmpty { args["checkoutId"] = checkoutId }
+    }
     let result = try await ForgeBridge.requestCancellableProjectKnowledge(args)
     guard JSONSerialization.isValidJSONObject(result),
       let bytes = try? JSONSerialization.data(withJSONObject: result),
@@ -4319,10 +4322,17 @@ final class NativeWorkspace: ObservableObject {
   nonisolated static func advisoryKnowledgeText(_ recall: KnowledgeRecallDetail) -> String? {
     var lines = Array(recall.items.prefix(4)).map { item in
       let date = item.provenance?.recordedAt ?? "unknown"
+      let layerPrefix = item.layer.map { "[\($0)] " } ?? ""
       let rejected =
         (item.recentUsage?.rejectedCount ?? 0) > 0
         ? "; earlier rejection recorded" : ""
-      return "- \(item.memoryId) [\(date)\(rejected)]: \(String(item.text.prefix(700)))"
+      return "- \(layerPrefix)\(item.memoryId) [\(date)\(rejected)]: \(String(item.text.prefix(700)))"
+    }
+    if let resolved = recall.entityResolution?.resolved {
+      let label = resolved.displayName ?? resolved.projectId
+      lines.append("[Resolved advisory entity: \(label) (project: \(resolved.projectId))]")
+    } else if recall.entityResolution?.ambiguous == true {
+      lines.append("[Forge entity resolution ambiguous: clarify target project/repository with the user before binding repository effects]")
     }
     for guide in (recall.repositoryGuidance ?? []).prefix(5) {
       let partial = guide.truncated ? " (partial: read full source before editing)" : ""
@@ -5823,7 +5833,7 @@ final class NativeWorkspace: ObservableObject {
     threads[index].updatedAt = Date()
     persist()
 
-    let requiresKnowledgeRecall = item.messages.isEmpty && item.repoId != nil
+    let requiresKnowledgeRecall = item.messages.isEmpty
     liveActivity = AgentLiveActivity(
       conversationId: id, status: "running", phase: "starting",
       toolActivityCount: 0,
@@ -5850,14 +5860,14 @@ final class NativeWorkspace: ObservableObject {
       // without a Work binding. Later turns reuse model conversation
       // context instead of repeating a retrieval on each micro-step.
       var advisoryKnowledge: String?
-      if item.messages.isEmpty, let sourceRepo = item.repoId {
+      if item.messages.isEmpty {
         knowledgeRecallPending = true
         updateLiveActivityText("正在读取项目上下文")
         let recallQuery = [item.requirementId, prompt]
           .compactMap { $0 }.joined(separator: " ")
         let recallTask = Task {
           try await recallKnowledge(
-            repoId: sourceRepo, checkoutId: item.checkoutId, query: recallQuery
+            repoId: item.repoId, checkoutId: item.checkoutId, query: recallQuery
           )
         }
         activeKnowledgeRecall = recallTask
@@ -5869,8 +5879,10 @@ final class NativeWorkspace: ObservableObject {
           }
           advisoryKnowledge = Self.advisoryKnowledgeText(recall)
         } catch {
-          advisoryKnowledge =
-            "[Forge knowledge unavailable] No project memory was verified for this turn. Read current repository rules and sources; do not assume remembered constraints."
+          if item.repoId != nil {
+            advisoryKnowledge =
+              "[Forge knowledge unavailable] No project memory was verified for this turn. Read current repository rules and sources; do not assume remembered constraints."
+          }
         }
         activeKnowledgeRecall = nil
         knowledgeRecallPending = false

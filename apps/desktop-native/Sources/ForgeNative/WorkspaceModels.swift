@@ -994,9 +994,36 @@ struct KnowledgeAuditDetail: Codable {
 
 struct KnowledgeRecallItemDetail: Codable {
   let memoryId: String
+  let layer: String?
   let text: String
   let provenance: KnowledgeProvenanceDetail?
   let recentUsage: KnowledgeRecallUsageDetail?
+
+  init(
+    memoryId: String,
+    layer: String? = nil,
+    text: String,
+    provenance: KnowledgeProvenanceDetail?,
+    recentUsage: KnowledgeRecallUsageDetail?
+  ) {
+    self.memoryId = memoryId
+    self.layer = layer
+    self.text = text
+    self.provenance = provenance
+    self.recentUsage = recentUsage
+  }
+}
+
+struct KnowledgeResolvedEntityDetail: Codable {
+  let projectId: String
+  let displayName: String?
+  let repositoryId: String?
+}
+
+struct KnowledgeEntityResolutionDetail: Codable {
+  let mode: String
+  let ambiguous: Bool
+  let resolved: KnowledgeResolvedEntityDetail?
 }
 
 struct KnowledgeRecallUsageDetail: Codable {
@@ -1012,15 +1039,23 @@ struct KnowledgeRepositoryGuidanceDetail: Codable {
 
 struct KnowledgeRecallDetail: Codable {
   let advisoryOnly: Bool
+  let scopePolicy: String?
+  let entityResolution: KnowledgeEntityResolutionDetail?
   let items: [KnowledgeRecallItemDetail]
   let gaps: [String]
   let repositoryGuidance: [KnowledgeRepositoryGuidanceDetail]?
 
   init(
-    advisoryOnly: Bool, items: [KnowledgeRecallItemDetail], gaps: [String],
-    repositoryGuidance: [KnowledgeRepositoryGuidanceDetail]? = nil
+    advisoryOnly: Bool,
+    items: [KnowledgeRecallItemDetail],
+    gaps: [String],
+    repositoryGuidance: [KnowledgeRepositoryGuidanceDetail]? = nil,
+    scopePolicy: String? = nil,
+    entityResolution: KnowledgeEntityResolutionDetail? = nil
   ) {
     self.advisoryOnly = advisoryOnly
+    self.scopePolicy = scopePolicy
+    self.entityResolution = entityResolution
     self.items = items
     self.gaps = gaps
     self.repositoryGuidance = repositoryGuidance

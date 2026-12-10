@@ -1468,41 +1468,53 @@ async fn autopilot_control(
 }
 
 fn project_knowledge_runtime_arguments(
-    repo_id: &str,
+    repo_id: Option<&str>,
     query: &str,
     recall: bool,
     checkout_id: Option<&str>,
 ) -> Value {
     let mut arguments = if recall {
-        json!({
-            "repo_id": repo_id,
+        let mut payload = json!({
             "operation": "get",
             "query": query.trim(),
             "include_learning_recall": true
-        })
+        });
+        if let Some(repo_id) = repo_id.map(str::trim).filter(|value| !value.is_empty()) {
+            payload["repo_id"] = json!(repo_id);
+        }
+        payload
     } else {
         json!({
-            "repo_id": repo_id,
+            "repo_id": repo_id.unwrap_or_default().trim(),
             "operation": "get",
             "include_learning_recall": false,
             "knowledge_query": if query.trim().is_empty() { "*" } else { query.trim() },
             "knowledge_limit": 24
         })
     };
-    if let Some(checkout_id) = checkout_id {
-        arguments["checkout_id"] = json!(checkout_id);
+    if let Some(checkout_id) = checkout_id.map(str::trim).filter(|value| !value.is_empty()) {
+        if arguments.get("repo_id").is_some() {
+            arguments["checkout_id"] = json!(checkout_id);
+        }
     }
     arguments
 }
 
 #[tauri::command]
 async fn read_project_knowledge(
-    repo_id: String,
+    repo_id: Option<String>,
     query: String,
     recall: Option<bool>,
     checkout_id: Option<String>,
 ) -> Result<Value, String> {
-    if repo_id.trim().is_empty() || repo_id.len() > 256 || query.chars().count() > 160 {
+    let normalized_repo = repo_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if normalized_repo.is_some_and(|value| value.len() > 256) || query.chars().count() > 160 {
+        return Err("FORGE_DESKTOP_KNOWLEDGE_ARGUMENT_INVALID".to_string());
+    }
+    if recall != Some(true) && normalized_repo.is_none() {
         return Err("FORGE_DESKTOP_KNOWLEDGE_ARGUMENT_INVALID".to_string());
     }
     if recall == Some(true) && query.trim().is_empty() {
@@ -1513,7 +1525,7 @@ async fn read_project_knowledge(
     // bounded get contract; repository guidance is resolved independently
     // by the Agent source/context path rather than hidden inside memory recall.
     let arguments = project_knowledge_runtime_arguments(
-        &repo_id,
+        normalized_repo,
         &query,
         recall == Some(true),
         checkout_id.as_deref(),
@@ -5514,7 +5526,7 @@ mod tests {
     #[test]
     fn project_knowledge_runtime_contract_uses_current_cognition_get_path() {
         let recall = project_knowledge_runtime_arguments(
-            "repo_1", "QQ Mail App Store Connect", true, Some("checkout_1"),
+            Some("repo_1"), "QQ Mail App Store Connect", true, Some("checkout_1"),
         );
         assert_eq!(recall["operation"], "get");
         assert_eq!(recall["repo_id"], "repo_1");
@@ -5525,7 +5537,16 @@ mod tests {
         assert!(recall.get("max_files").is_none());
         assert!(recall.get("max_snippets").is_none());
 
-        let audit = project_knowledge_runtime_arguments("repo_1", "", false, None);
+        let repo_free_recall = project_knowledge_runtime_arguments(
+            None, "继续优化 药准时", true, Some("checkout_1"),
+        );
+        assert_eq!(repo_free_recall["operation"], "get");
+        assert_eq!(repo_free_recall["query"], "继续优化 药准时");
+        assert_eq!(repo_free_recall["include_learning_recall"], true);
+        assert!(repo_free_recall.get("repo_id").is_none());
+        assert!(repo_free_recall.get("checkout_id").is_none());
+
+        let audit = project_knowledge_runtime_arguments(Some("repo_1"), "", false, None);
         assert_eq!(audit["operation"], "get");
         assert_eq!(audit["knowledge_query"], "*");
         assert_eq!(audit["knowledge_limit"], 24);

@@ -668,7 +668,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         }
         "read_project_knowledge" => {
             read_project_knowledge(
-                required(args, "repoId")?,
+                args.get("repoId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 args.get("query")
                     .and_then(Value::as_str)
                     .unwrap_or("")
