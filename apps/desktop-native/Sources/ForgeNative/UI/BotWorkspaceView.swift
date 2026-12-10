@@ -33,6 +33,7 @@ struct BotWorkspaceView: View {
   @State private var inlineActivityExpanded = false
   @State private var copiedMessageId: String?
   @State private var oneOffModelOverride: String?
+  @State private var isDropTargeted = false
   @Environment(\.forgeTheme) private var theme
 
   init(
@@ -278,9 +279,14 @@ struct BotWorkspaceView: View {
         HStack {
           Spacer(minLength: 48)
           VStack(alignment: .trailing, spacing: 5) {
-            if let paths = message.contextPaths, !paths.isEmpty {
+            let imageLabels = (message.attachmentPaths ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }
+              + (message.attachmentNames ?? [])
+            if !imageLabels.isEmpty || !(message.contextPaths ?? []).isEmpty {
               HStack(spacing: 5) {
-                ForEach(paths, id: \.self) { p in
+                ForEach(Array(imageLabels.enumerated()), id: \.offset) { _, name in
+                  ForgeMetaBadge(text: "🖼 \(name)", tone: .neutral)
+                }
+                ForEach(message.contextPaths ?? [], id: \.self) { p in
                   ForgeMetaBadge(text: URL(fileURLWithPath: p).lastPathComponent, tone: .neutral)
                 }
               }
@@ -371,10 +377,16 @@ struct BotWorkspaceView: View {
             .buttonStyle(.forgeSecondary)
           }
 
-          if let modelUsed = message.modelUsed, !modelUsed.isEmpty {
-            Text(modelUsed)
+          let metaParts: [String] = [
+            message.modelUsed?.isEmpty == false ? message.modelUsed : nil,
+            message.providerTiming?.compactLabel,
+            message.usage.map { "\($0.totalTokens) tokens" },
+          ].compactMap { $0 }
+          if !metaParts.isEmpty {
+            Text(metaParts.joined(separator: " · "))
               .font(.system(size: 10.5, design: .monospaced))
               .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
           }
           Spacer()
         }
@@ -636,6 +648,47 @@ struct BotWorkspaceView: View {
       theme.surfaces.input.color,
       in: RoundedRectangle(cornerRadius: 12, style: .continuous)
     )
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .strokeBorder(
+          isDropTargeted ? theme.semantic.accent.color : Color.clear,
+          lineWidth: isDropTargeted ? 1.5 : 0
+        )
+    )
+    .overlay(alignment: .topTrailing) {
+      if isDropTargeted {
+        ForgeMetaBadge(text: "松开以添加图片或文件上下文", tone: .accent)
+          .padding(8)
+          .allowsHitTesting(false)
+      }
+    }
+    .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
+      handleDroppedFileProviders(providers)
+    }
+  }
+
+  private func handleDroppedFileProviders(_ providers: [NSItemProvider]) -> Bool {
+    guard !providers.isEmpty else { return false }
+    let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
+    for provider in providers {
+      provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+        let url: URL? = {
+          if let data = item as? Data {
+            return URL(dataRepresentation: data, relativeTo: nil)
+          }
+          return item as? URL
+        }()
+        guard let url else { return }
+        DispatchQueue.main.async {
+          if imageExts.contains(url.pathExtension.lowercased()) {
+            model.addPendingImages([url])
+          } else {
+            model.addPendingContextFiles([url])
+          }
+        }
+      }
+    }
+    return true
   }
 
   private var activeRoutingTitle: String {
@@ -956,6 +1009,13 @@ struct BotWorkspaceView: View {
     }
   }
 
+  private var latestTurnActivityEvents: [AgentLiveActivityEvent] {
+    if let liveEvents = model.liveActivity?.events, !liveEvents.isEmpty {
+      return liveEvents
+    }
+    return messages.last(where: { $0.role == "assistant" && !($0.activityEvents ?? []).isEmpty })?.activityEvents ?? []
+  }
+
   @ViewBuilder
   private var inspectorProgressTimelineView: some View {
     if let live = model.liveActivity {
@@ -1046,7 +1106,50 @@ struct BotWorkspaceView: View {
       }
     }
 
-    if model.liveActivity == nil && activeAutopilotItems.isEmpty {
+    if model.liveActivity == nil && !latestTurnActivityEvents.isEmpty {
+      ForgeSectionHeader("上一轮执行记录", count: latestTurnActivityEvents.count)
+      ForgeListContainer {
+        ForEach(Array(latestTurnActivityEvents.suffix(12).enumerated()), id: \.element.id) { idx, ev in
+          ForgeListRow(showDivider: idx < min(latestTurnActivityEvents.count, 12) - 1, verticalPadding: 7) {
+            HStack(alignment: .top, spacing: 8) {
+              Circle()
+                .fill(
+                  ev.status == "completed"
+                    ? theme.semantic.delivered.color
+                    : (ev.status == "failed" ? theme.semantic.decision.color : theme.semantic.accent.color)
+                )
+                .frame(width: 6, height: 6)
+                .padding(.top, 5)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(ev.displayTitle)
+                  .font(.system(size: 11.5, weight: .medium))
+                  .foregroundStyle(theme.ink.primary.color)
+                if let detail = ev.correlationLabel, !detail.isEmpty {
+                  Text(detail)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+              }
+              Spacer()
+              VStack(alignment: .trailing, spacing: 2) {
+                Text(ev.statusLabel)
+                  .font(.system(size: 10.5))
+                  .foregroundStyle(ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color)
+                if let duration = ev.durationLabel {
+                  Text(duration)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if model.liveActivity == nil && latestTurnActivityEvents.isEmpty && activeAutopilotItems.isEmpty {
       ForgeInlineEmptyNotice("当前对话暂无进行中的活动") {
         Button("刷新") { Task { await model.refreshPlanningAutopilotStatuses() } }
           .buttonStyle(.forgeGhost)
@@ -1056,7 +1159,7 @@ struct BotWorkspaceView: View {
 
   @ViewBuilder
   private var inspectorProgressTreeView: some View {
-    let liveEvents = model.liveActivity?.events ?? []
+    let liveEvents = latestTurnActivityEvents
     if liveEvents.isEmpty && activeAutopilotItems.isEmpty {
       ForgeInlineEmptyNotice("暂无可展示的执行树节点")
     } else {
@@ -1128,7 +1231,8 @@ struct BotWorkspaceView: View {
   @ViewBuilder
   private var inspectorAttachmentsBody: some View {
     let sentPaths = Array(
-      NSOrderedSet(array: messages.flatMap { $0.contextPaths ?? [] }).compactMap { $0 as? String }
+      NSOrderedSet(array: messages.compactMap(\.contextPaths).flatMap { $0 })
+        .compactMap { $0 as? String }
     )
     VStack(alignment: .leading, spacing: 12) {
       HStack {

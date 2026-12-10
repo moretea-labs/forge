@@ -632,6 +632,83 @@ struct ForgeShellView: View {
     let projectMatches = model.projects.filter {
       !q.isEmpty && $0.displayName.lowercased().contains(q)
     }.prefix(5)
+    let quickActions: [(keywords: String, symbol: String, title: String, run: () -> Void)] = [
+      (
+        "新对话 new chat", "square.and.pencil", "新建对话",
+        {
+          selectDestination(.bot)
+          model.newThread()
+        }
+      ),
+      (
+        "定时任务 调度 schedule", "clock.arrow.circlepath", "前往 定时任务调度",
+        {
+          activityFilter = .schedules
+          selectDestination(.activity)
+        }
+      ),
+      (
+        "组件库 components", "square.grid.2x2", "前往 扩展 · 组件库",
+        {
+          extensionsTab = .components
+          selectDestination(.plugins)
+        }
+      ),
+      (
+        "子系统管理 subsystems", "square.stack.3d.up", "前往 扩展 · 子系统目录",
+        {
+          extensionsTab = .subsystems
+          selectDestination(.plugins)
+        }
+      ),
+      (
+        "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录",
+        {
+          selectDestination(.project)
+        }
+      ),
+      (
+        "模型服务 编排 路由 受管密钥 api key routing", "cpu", "前往 模型服务、编排路由与受管密钥",
+        {
+          settingsTab = .models
+          selectDestination(.settings)
+        }
+      ),
+      (
+        "凭据库 密钥 vault", "key", "前往 代理凭据与密钥库",
+        {
+          settingsTab = .credentials
+          selectDestination(.settings)
+        }
+      ),
+      (
+        "安全扫描 授权策略矩阵 policy security", "shield.lefthalf.filled", "前往 授权策略矩阵 / 运行本地安全扫描",
+        {
+          settingsTab = .security
+          selectDestination(.settings)
+          Task { await model.runLocalSecurityScan() }
+        }
+      ),
+      (
+        "运行环境 诊断 清理 runtime cleanup", "stethoscope", "前往 运行环境、诊断与清理",
+        {
+          settingsTab = .runtime
+          selectDestination(.settings)
+        }
+      ),
+      (
+        "外观 主题 亮色 暗色 theme", "circle.lefthalf.filled", "切换亮色 / 暗色主题",
+        {
+          appearanceStore.mode = appearanceStore.mode == .dark ? .light : .dark
+        }
+      ),
+    ]
+    let matchedActions = quickActions.filter {
+      q.isEmpty || $0.title.lowercased().contains(q) || $0.keywords.lowercased().contains(q)
+    }
+    let hasAnyMatch =
+      !subsystemMatches.isEmpty || !navMatches.isEmpty || !threadMatches.isEmpty
+      || !projectMatches.isEmpty || !matchedActions.isEmpty
 
     return ZStack(alignment: .top) {
       Color.black.opacity(theme.isDark ? 0.45 : 0.18)
@@ -663,6 +740,9 @@ struct ForgeShellView: View {
               } else if let firstProj = projectMatches.first {
                 model.openProject(firstProj.repoId)
                 selectDestination(.project)
+                commandPaletteShown = false
+              } else if let firstAction = matchedActions.first {
+                firstAction.run()
                 commandPaletteShown = false
               }
             }
@@ -732,81 +812,6 @@ struct ForgeShellView: View {
               }
             }
 
-            let quickActions: [(keywords: String, symbol: String, title: String, run: () -> Void)] =
-              [
-                (
-                  "新对话 new chat", "square.and.pencil", "新建对话",
-                  {
-                    selectDestination(.bot)
-                    model.newThread()
-                  }
-                ),
-                (
-                  "定时任务 调度 schedule", "clock.arrow.circlepath", "前往 定时任务调度",
-                  {
-                    activityFilter = .schedules
-                    selectDestination(.activity)
-                  }
-                ),
-                (
-                  "组件库 components", "square.grid.2x2", "前往 扩展 · 组件库",
-                  {
-                    extensionsTab = .components
-                    selectDestination(.plugins)
-                  }
-                ),
-                (
-                  "子系统管理 subsystems", "square.stack.3d.up", "前往 扩展 · 子系统目录",
-                  {
-                    extensionsTab = .subsystems
-                    selectDestination(.plugins)
-                  }
-                ),
-                (
-                  "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录",
-                  {
-                    selectDestination(.project)
-                  }
-                ),
-                (
-                  "模型服务 编排 路由 受管密钥 api key routing", "cpu", "前往 模型服务、编排路由与受管密钥",
-                  {
-                    settingsTab = .models
-                    selectDestination(.settings)
-                  }
-                ),
-                (
-                  "凭据库 密钥 vault", "key", "前往 代理凭据与密钥库",
-                  {
-                    settingsTab = .credentials
-                    selectDestination(.settings)
-                  }
-                ),
-                (
-                  "安全扫描 授权策略矩阵 policy security", "shield.lefthalf.filled", "前往 授权策略矩阵 / 运行本地安全扫描",
-                  {
-                    settingsTab = .security
-                    selectDestination(.settings)
-                    Task { await model.runLocalSecurityScan() }
-                  }
-                ),
-                (
-                  "运行环境 诊断 清理 runtime cleanup", "stethoscope", "前往 运行环境、诊断与清理",
-                  {
-                    settingsTab = .runtime
-                    selectDestination(.settings)
-                  }
-                ),
-                (
-                  "外观 主题 亮色 暗色 theme", "circle.lefthalf.filled", "切换亮色 / 暗色主题",
-                  {
-                    appearanceStore.mode = appearanceStore.mode == .dark ? .light : .dark
-                  }
-                ),
-              ]
-            let matchedActions = quickActions.filter {
-              q.isEmpty || $0.title.lowercased().contains(q) || $0.keywords.lowercased().contains(q)
-            }
             if !matchedActions.isEmpty {
               paletteSectionLabel("快捷操作与深链")
               ForEach(Array(matchedActions.enumerated()), id: \.offset) { _, item in
@@ -815,6 +820,21 @@ struct ForgeShellView: View {
                   commandPaletteShown = false
                 }
               }
+            }
+
+            if !hasAnyMatch {
+              HStack(spacing: 8) {
+                Text("未找到与「\(commandQuery.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的页面、对话或操作。")
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                Spacer()
+                Button("清空") {
+                  commandQuery = ""
+                }
+                .buttonStyle(.forgeSecondary)
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 12)
             }
           }
           .padding(8)

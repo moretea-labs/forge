@@ -12,17 +12,31 @@ struct InboxWorkspaceView: View {
   @Binding var sidebarCollapsed: Bool
   let onContinueInBot: (String) -> Void
   @State private var filter: InboxFilterTab = .pending
+  @State private var searchQuery = ""
   @Environment(\.forgeTheme) private var theme
 
-  private var items: [DetaillessInboxDedupeItem] {
+  private var allItems: [DetaillessInboxDedupeItem] {
     let base = filter == .pending ? model.relevantUserRequests : model.userRequests
     return DetaillessInboxProjectionEngine.build(from: base, includeResolved: filter == .all)
+  }
+
+  private var items: [DetaillessInboxDedupeItem] {
+    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return allItems }
+    return allItems.filter { item in
+      let req = item.primaryRequest
+      return req.title.localizedCaseInsensitiveContains(q)
+        || req.summary.localizedCaseInsensitiveContains(q)
+        || req.actionRequired.localizedCaseInsensitiveContains(q)
+        || (req.targetRepoId?.localizedCaseInsensitiveContains(q) ?? false)
+        || item.category.label.localizedCaseInsensitiveContains(q)
+    }
   }
 
   var body: some View {
     ForgePageShell(
       title: "待我确认",
-      metaBadge: items.isEmpty ? nil : (.caution, "\(items.count) 项"),
+      metaBadge: allItems.isEmpty ? nil : (.caution, "\(allItems.count) 项"),
       leadingExtra: {
         if sidebarCollapsed {
           ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
@@ -32,6 +46,8 @@ struct InboxWorkspaceView: View {
       },
       trailing: {
         HStack(spacing: 8) {
+          ForgeSearchField(placeholder: "筛选待确认事项…", text: $searchQuery)
+            .frame(width: 180)
           ForgeInlineTabBar(
             options: InboxFilterTab.allCases,
             selection: $filter,
@@ -50,13 +66,41 @@ struct InboxWorkspaceView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           if items.isEmpty {
-            ForgeInlineEmptyNotice("收件箱已清空，当前没有需要你决策或验收的事项。") {
-              Button("回到对话") {
-                onContinueInBot("")
+            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+              ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的待确认事项。") {
+                Button("清空筛选") {
+                  searchQuery = ""
+                }
+                .buttonStyle(.forgeSecondary)
               }
-              .buttonStyle(.forgeSecondary)
+            } else {
+              ForgeInlineEmptyNotice("收件箱已清空，当前没有需要你决策或验收的事项。") {
+                Button("回到对话") {
+                  onContinueInBot("")
+                }
+                .buttonStyle(.forgeSecondary)
+              }
             }
           } else {
+            let decisionCount = items.filter { $0.category == .decision }.count
+            let deliveryCount = items.filter { $0.category == .delivery }.count
+            let failureCount = items.filter { $0.category == .failure }.count
+            HStack(spacing: 6) {
+              if decisionCount > 0 {
+                ForgeMetaBadge(text: "需决策 \(decisionCount)", tone: .caution, showDot: true)
+              }
+              if deliveryCount > 0 {
+                ForgeMetaBadge(text: "待验收 \(deliveryCount)", tone: .positive, showDot: true)
+              }
+              if failureCount > 0 {
+                ForgeMetaBadge(text: "失败/阻断 \(failureCount)", tone: .critical, showDot: true)
+              }
+              if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ForgeMetaBadge(text: "匹配 \(items.count) / \(allItems.count)", tone: .neutral)
+              }
+              Spacer()
+            }
             ForgeListContainer {
               ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                 let req = item.primaryRequest

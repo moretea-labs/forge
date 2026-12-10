@@ -123,6 +123,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(shellSource.contains("SubsystemDirectWorkspaceView"))
     XCTAssertTrue(shellSource.contains("enabledSubsystems"))
+    XCTAssertTrue(shellSource.contains("matchedActions.first"))
   }
 
   func testAssistantFirstNavigationAndInspectorContract() throws {
@@ -141,12 +142,16 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       XCTAssertTrue(botSource.contains(tab), "BotWorkspaceView missing inspector tab \(tab)")
     }
     XCTAssertTrue(botSource.contains("inlineActivityStrip"))
+    XCTAssertTrue(botSource.contains("handleDroppedFileProviders"))
+    XCTAssertTrue(botSource.contains("isDropTargeted"))
+    XCTAssertTrue(botSource.contains("latestTurnActivityEvents"))
 
     let activitySource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ActivityWorkspaceView.swift"),
       encoding: .utf8
     )
     XCTAssertTrue(activitySource.contains("ActivityDetailMode"))
+    XCTAssertTrue(activitySource.contains("ForgeSearchField"))
     XCTAssertTrue(activitySource.contains("activityTreeView"))
     XCTAssertTrue(activitySource.contains("activityTimelineView"))
     XCTAssertTrue(activitySource.contains("controlAutopilot"))
@@ -175,6 +180,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/InboxWorkspaceView.swift"),
       encoding: .utf8
     )
+    XCTAssertTrue(inboxSource.contains("ForgeSearchField"))
     XCTAssertTrue(inboxSource.contains("includeResolved:"))
     XCTAssertTrue(inboxSource.contains("decision: \"rejected\""))
   }

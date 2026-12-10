@@ -25,6 +25,7 @@ struct ActivityWorkspaceView: View {
   @Binding var selectedItemId: String?
   let onContinueInBot: (String) -> Void
   @State private var detailMode: ActivityDetailMode = .timeline
+  @State private var searchQuery = ""
   @State private var controllingRequirementId: String?
   @Environment(\.forgeTheme) private var theme
 
@@ -37,19 +38,29 @@ struct ActivityWorkspaceView: View {
   }
 
   private var filteredItems: [DetaillessActivityItem] {
-    switch filter {
-    case .all:
-      return allItems
-    case .running:
-      return allItems.filter { $0.actuallyRunning }
-    case .decision:
-      return allItems.filter {
-        $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed
+    let base: [DetaillessActivityItem] = {
+      switch filter {
+      case .all:
+        return allItems
+      case .running:
+        return allItems.filter { $0.actuallyRunning }
+      case .decision:
+        return allItems.filter {
+          $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed
+        }
+      case .delivered:
+        return allItems.filter { $0.status == .delivered }
+      case .schedules:
+        return []
       }
-    case .delivered:
-      return allItems.filter { $0.status == .delivered }
-    case .schedules:
-      return []
+    }()
+    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return base }
+    return base.filter {
+      $0.title.localizedCaseInsensitiveContains(q)
+        || $0.taskRef.localizedCaseInsensitiveContains(q)
+        || $0.stageSummary.localizedCaseInsensitiveContains(q)
+        || ($0.blocker?.localizedCaseInsensitiveContains(q) ?? false)
     }
   }
 
@@ -75,6 +86,10 @@ struct ActivityWorkspaceView: View {
       },
       trailing: {
         HStack(spacing: 8) {
+          if filter != .schedules {
+            ForgeSearchField(placeholder: "筛选活动…", text: $searchQuery)
+              .frame(width: 170)
+          }
           ForgeInlineTabBar(
             options: ActivityFilterTab.allCases,
             selection: $filter,
@@ -106,13 +121,24 @@ struct ActivityWorkspaceView: View {
         .task(id: filter) { await reloadActiveTab() }
       } else if filteredItems.isEmpty {
         ScrollView {
-          ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
-            Button("在对话中交代新任务") {
-              onContinueInBot("")
+          let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmed.isEmpty {
+            ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
+              Button("清空搜索") {
+                searchQuery = ""
+              }
+              .buttonStyle(.forgeSecondary)
             }
-            .buttonStyle(.forgeSecondary)
+            .padding(theme.metrics.canvasPadding)
+          } else {
+            ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
+              Button("在对话中交代新任务") {
+                onContinueInBot("")
+              }
+              .buttonStyle(.forgeSecondary)
+            }
+            .padding(theme.metrics.canvasPadding)
           }
-          .padding(theme.metrics.canvasPadding)
         }
         .task(id: filter) { await reloadActiveTab() }
       } else {
