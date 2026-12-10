@@ -552,11 +552,7 @@ function verifyBackupEntries(entries: ExtensionBackupEntry[], payloadRoot: strin
   }
 }
 
-function rehydrateRestoredExtension(
-  kind: ExtensionKind,
-  id: string,
-  controllerHome?: string,
-): boolean {
+function rehydrateRestoredExtension(kind: ExtensionKind, id: string, controllerHome?: string): boolean {
   const manifest = kind === 'component' ? getComponent(id, controllerHome) : getSubsystem(id, controllerHome);
   if (!manifest) return false;
   const pendingRestart = manifest.tier === 'tier2_restart';

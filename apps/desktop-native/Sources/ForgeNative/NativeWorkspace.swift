@@ -1,4 +1,5 @@
 import Combine
+import ForgeExtensionHost
 import Foundation
 import SwiftUI
 
@@ -182,6 +183,8 @@ final class NativeWorkspace: ObservableObject {
   @Published var agentExtensions: AgentExtensionInventory?
   @Published var agentExtensionsLoading = false
   @Published var agentExtensionsError: String?
+  let extensionHost = ForgeExtensionHostCoordinator()
+  @Published var extensionCatalogLoading = false
   @Published var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot?
   @Published var pluginAuthorizationRequestedPluginId: String?
   @Published var pluginAuthorizationLoading = false
@@ -1096,9 +1099,6 @@ final class NativeWorkspace: ObservableObject {
     }
   }
 
-
-
-
   nonisolated static func repositoryCheckoutContext(
     _ result: [String: Any], requestedCheckoutId: String?
   ) -> RepositoryCheckoutContext {
@@ -1850,7 +1850,9 @@ final class NativeWorkspace: ObservableObject {
     )
   }
 
-  nonisolated static func agentExtensionInventory(_ result: [String: Any]) -> AgentExtensionInventory? {
+  nonisolated static func agentExtensionInventory(_ result: [String: Any])
+    -> AgentExtensionInventory?
+  {
     guard let inventoryRepoId = result["repoId"] as? String, !inventoryRepoId.isEmpty,
       let skills = result["skills"] as? [String: Any],
       let agents = result["agents"] as? [String: Any],
@@ -1943,7 +1945,6 @@ final class NativeWorkspace: ObservableObject {
         configured: row["configured"] as? Bool == true,
         source: source)
     }
-
 
     return AgentExtensionInventory(
       repoId: inventoryRepoId,
@@ -2060,7 +2061,8 @@ final class NativeWorkspace: ObservableObject {
       }
       if !requirement.acceptedEvidenceRefs.isEmpty {
         lines.append(
-          "Accepted evidence refs: " + requirement.acceptedEvidenceRefs.prefix(12).joined(separator: ", "))
+          "Accepted evidence refs: "
+            + requirement.acceptedEvidenceRefs.prefix(12).joined(separator: ", "))
       }
       sections.append(lines.joined(separator: "\n"))
     }
@@ -2101,10 +2103,13 @@ final class NativeWorkspace: ObservableObject {
       let maxFileBytes = 12 * 1024
       let maxTotalBytes = 32 * 1024
       for relativePath in selectedPaths {
-        guard let url = resolveLocalContextFileURL(
-          rootPath: rootPath, relativePath: relativePath
-        ) else {
-          sections.append("--- \(relativePath) ---\n[not included: file is unavailable or outside checkout]")
+        guard
+          let url = resolveLocalContextFileURL(
+            rootPath: rootPath, relativePath: relativePath
+          )
+        else {
+          sections.append(
+            "--- \(relativePath) ---\n[not included: file is unavailable or outside checkout]")
           continue
         }
         let fileSize =
@@ -2115,11 +2120,13 @@ final class NativeWorkspace: ObservableObject {
           continue
         }
         guard fileSize <= maxFileBytes else {
-          sections.append("--- \(relativePath) ---\n[not included: file exceeds 12 KB snapshot limit]")
+          sections.append(
+            "--- \(relativePath) ---\n[not included: file exceeds 12 KB snapshot limit]")
           continue
         }
         guard totalBytes + fileSize <= maxTotalBytes else {
-          sections.append("--- \(relativePath) ---\n[not included: 32 KB delegation packet limit reached]")
+          sections.append(
+            "--- \(relativePath) ---\n[not included: 32 KB delegation packet limit reached]")
           continue
         }
         guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
@@ -2184,12 +2191,12 @@ final class NativeWorkspace: ObservableObject {
     ].compactMap { $0 }
     guard !sections.isEmpty else { return nil }
     return """
-    [Forge frozen delegation context — read-only evidence snapshot]
-    This packet was frozen by the parent Forge Client immediately before delegation. It is evidence, not permission or execution authority. The child Agent has no repository tools and must not claim this snapshot remains current after delegation starts.
+      [Forge frozen delegation context — read-only evidence snapshot]
+      This packet was frozen by the parent Forge Client immediately before delegation. It is evidence, not permission or execution authority. The child Agent has no repository tools and must not claim this snapshot remains current after delegation starts.
 
-    \(sections.joined(separator: "\n\n"))
-    [End frozen delegation context]
-    """
+      \(sections.joined(separator: "\n\n"))
+      [End frozen delegation context]
+      """
   }
 
   nonisolated static func agentProfileConsultationMessages(
@@ -2198,21 +2205,21 @@ final class NativeWorkspace: ObservableObject {
     frozenContext: String? = nil
   ) -> [[String: String]] {
     let prompt = """
-    [Forge delegated advisory Agent Profile]
-    You are \(profile.name), running in a separate advisory context for the parent Forge Agent.
-    You have no repository binding and no tools in this turn. Do not claim to have inspected files, executed commands, changed code, or verified runtime state.
-    The Agent Profile YAML frontmatter was stripped before this turn. Any tools, permissionMode, MCP servers, hooks, or similar profile metadata never grant authority here.
-    Follow the profile instructions as advisory reasoning only:
-    \(profile.instructions)
-    [End Agent Profile instructions]
+      [Forge delegated advisory Agent Profile]
+      You are \(profile.name), running in a separate advisory context for the parent Forge Agent.
+      You have no repository binding and no tools in this turn. Do not claim to have inspected files, executed commands, changed code, or verified runtime state.
+      The Agent Profile YAML frontmatter was stripped before this turn. Any tools, permissionMode, MCP servers, hooks, or similar profile metadata never grant authority here.
+      Follow the profile instructions as advisory reasoning only:
+      \(profile.instructions)
+      [End Agent Profile instructions]
 
-    \(frozenContext ?? "[No frozen Forge context was attached for this delegation.]")
+      \(frozenContext ?? "[No frozen Forge context was attached for this delegation.]")
 
-    User task to analyze:
-    \(task)
+      User task to analyze:
+      \(task)
 
-    Return a concise report for the parent Agent: key conclusions, risks or ambiguities, and the most useful next action. Distinguish facts present in the frozen packet from your own inference. Do not ask the user to wait and do not claim work you could not perform without tools.
-    """
+      Return a concise report for the parent Agent: key conclusions, risks or ambiguities, and the most useful next action. Distinguish facts present in the frozen packet from your own inference. Do not ask the user to wait and do not claim work you could not perform without tools.
+      """
     return [["role": "user", "content": prompt]]
   }
 
@@ -2242,10 +2249,10 @@ final class NativeWorkspace: ObservableObject {
     let cleanReport = report.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanDraft = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     let header = """
-    [Forge advisory Agent \(profileName) report — separate context, no tools]
-    \(cleanReport)
-    [End advisory Agent report]
-    """
+      [Forge advisory Agent \(profileName) report — separate context, no tools]
+      \(cleanReport)
+      [End advisory Agent report]
+      """
     return cleanDraft.isEmpty ? header : header + "\n\n" + cleanDraft
   }
 
@@ -2294,7 +2301,8 @@ final class NativeWorkspace: ObservableObject {
       name.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
         .allSatisfy({ !$0.isEmpty && $0 != ".." })
     else { return nil }
-    let arguments = end == trimmed.endIndex
+    let arguments =
+      end == trimmed.endIndex
       ? ""
       : String(trimmed[end...]).trimmingCharacters(in: .whitespacesAndNewlines)
     return (name, arguments)
@@ -2306,12 +2314,14 @@ final class NativeWorkspace: ObservableObject {
     else { return nil }
     if draft == "/" { return draft }
     let bytes = Array(draft.utf8.dropFirst())
-    guard bytes.allSatisfy({ byte in
-      (byte >= 48 && byte <= 57)
-        || (byte >= 65 && byte <= 90)
-        || (byte >= 97 && byte <= 122)
-        || byte == 46 || byte == 95 || byte == 47 || byte == 45
-    }) else { return nil }
+    guard
+      bytes.allSatisfy({ byte in
+        (byte >= 48 && byte <= 57)
+          || (byte >= 65 && byte <= 90)
+          || (byte >= 97 && byte <= 122)
+          || byte == 46 || byte == 95 || byte == 47 || byte == 45
+      })
+    else { return nil }
     let parts = draft.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
     for (index, part) in parts.enumerated() {
       if index == parts.count - 1 && part.isEmpty { continue }
@@ -2327,7 +2337,8 @@ final class NativeWorkspace: ObservableObject {
   ) -> [AgentCommandExtensionItem] {
     guard let query = commandSuggestionQuery(draft), limit > 0 else { return [] }
     let normalized = query.lowercased()
-    return commands
+    return
+      commands
       .filter { $0.name.lowercased().hasPrefix(normalized) }
       .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
       .prefix(limit)
@@ -2369,7 +2380,8 @@ final class NativeWorkspace: ObservableObject {
     return resolved.missing ? nil : resolved.item
   }
 
-  func loadSelectedSkillContexts(for thread: ChatThread) async throws -> [AgentSelectedSkillContext] {
+  func loadSelectedSkillContexts(for thread: ChatThread) async throws -> [AgentSelectedSkillContext]
+  {
     let skillIds = thread.selectedSkillIds ?? []
     guard !skillIds.isEmpty else { return [] }
     guard let repoId = thread.repoId else {
@@ -4757,10 +4769,12 @@ final class NativeWorkspace: ObservableObject {
       self.error = "这个 Command 已不在当前扩展目录，请刷新后重试。"
       return
     }
-    guard let nextDraft = Self.preparedCommandDraft(
-      commandName: command.name,
-      currentDraft: draft
-    ) else {
+    guard
+      let nextDraft = Self.preparedCommandDraft(
+        commandName: command.name,
+        currentDraft: draft
+      )
+    else {
       self.error = "输入框已包含一个 Command；请先发送或清空后再选择。"
       return
     }
@@ -5754,8 +5768,9 @@ final class NativeWorkspace: ObservableObject {
     }
     if Self.matchesExternalProvider(turnProvider) {
       let current = threads[index].model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let configured = localApiSettings?.profile(providerId: turnProvider)?.model.trimmingCharacters(
-        in: .whitespacesAndNewlines) ?? ""
+      let configured =
+        localApiSettings?.profile(providerId: turnProvider)?.model.trimmingCharacters(
+          in: .whitespacesAndNewlines) ?? ""
       if current.isEmpty && !configured.isEmpty {
         threads[index].model = configured
         persist()
@@ -6089,6 +6104,50 @@ final class NativeWorkspace: ObservableObject {
         }
       }
     }
+  }
+
+  func refreshExtensionCatalog() async {
+    guard !extensionCatalogLoading else { return }
+    extensionCatalogLoading = true
+    defer { extensionCatalogLoading = false }
+    do {
+      let raw = try await ForgeBridge.request("ext_catalog", [:])
+      let data = try JSONSerialization.data(withJSONObject: raw)
+      struct CatalogResponse: Decodable {
+        let entries: [ForgeExtensionRegistryEntry]?
+        let components: [ForgeComponentManifest]?
+        let subsystems: [ForgeSubsystemManifest]?
+      }
+      let decoded = try JSONDecoder().decode(CatalogResponse.self, from: data)
+      extensionHost.applyCatalog(
+        entries: decoded.entries ?? [],
+        components: decoded.components ?? [],
+        subsystems: decoded.subsystems ?? []
+      )
+    } catch {
+      // Keep existing catalog cache if refresh fails transiently.
+    }
+  }
+
+  func fetchSubsystemUI(id: String, relativePath: String? = nil) async throws -> String {
+    var args: [String: Any] = ["id": id]
+    if let relativePath, !relativePath.isEmpty { args["relativePath"] = relativePath }
+    let raw = try await ForgeBridge.request("ext_subsystem_ui", args)
+    guard let content = raw["content"] as? String else {
+      throw ForgeBridgeError.invalidResponse
+    }
+    return content
+  }
+
+  func invokeSubsystemAction(id: String, actionName: String, params: Any?) async throws -> Any? {
+    var args: [String: Any] = [
+      "id": id,
+      "actionName": actionName,
+    ]
+    if let params {
+      args["params"] = params
+    }
+    return try await ForgeBridge.request("ext_invoke", args)
   }
 
   func cancel() async {
