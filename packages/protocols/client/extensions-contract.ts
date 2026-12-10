@@ -131,11 +131,30 @@ export interface ExtensionBackupBundle {
 
 export interface BotExtensionToolDescriptor {
   toolName: string;
+  kind?: 'subsystem' | 'plugin';
+  tier?: ExtensionTier;
   extensionId: string;
   actionName: string;
   description: string;
   readOnly: boolean;
   inputSchema: Record<string, unknown>;
+}
+
+export interface ParsedBotExtensionToolName {
+  kind: 'subsystem' | 'plugin';
+  extensionId: string;
+  actionName: string;
+}
+
+export function parseBotExtensionToolName(toolName: string): ParsedBotExtensionToolName | null {
+  const trimmed = toolName.trim();
+  const parts = trimmed.split('.');
+  if (parts.length !== 3) return null;
+  const [kind, extensionId, actionName] = parts;
+  if (kind !== 'subsystem' && kind !== 'plugin') return null;
+  if (!/^[a-z][a-z0-9_-]{1,63}$/.test(extensionId)) return null;
+  if (!/^[a-z][a-z0-9_]{1,63}$/.test(actionName)) return null;
+  return { kind, extensionId, actionName };
 }
 
 const VALID_EXTENSION_ID = /^[a-z][a-z0-9_-]{1,63}$/;

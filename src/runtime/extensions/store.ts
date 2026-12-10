@@ -642,6 +642,8 @@ export function getBotToolDescriptors(controllerHome?: string): BotExtensionTool
       for (const action of manifest.actions) {
         tools.push({
           toolName: `subsystem.${manifest.id}.${action.name}`,
+          kind: 'subsystem',
+          tier: manifest.tier,
           extensionId: manifest.id,
           actionName: action.name,
           description: action.description,
@@ -655,6 +657,8 @@ export function getBotToolDescriptors(controllerHome?: string): BotExtensionTool
       for (const action of manifest.actions) {
         tools.push({
           toolName: `plugin.${manifest.id}.${action.name}`,
+          kind: 'plugin',
+          tier: manifest.tier,
           extensionId: manifest.id,
           actionName: action.name,
           description: action.description,

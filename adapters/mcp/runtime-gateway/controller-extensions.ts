@@ -18,6 +18,7 @@ import {
   getSubsystemUiFile,
   getUserPlugin,
   importExtensionBackup,
+  invokeBotExtensionTool,
   invokeSubsystemAction,
   invokeUserPluginAction,
   listExtensions,
@@ -326,6 +327,34 @@ export async function executeControllerExtensionsActionAsync(
   input: Record<string, unknown>,
   deps?: ControllerExtensionsRuntimeDeps,
 ): Promise<CallToolResult> {
+  if (action === 'query_bot_tool' || action === 'invoke_bot_tool') {
+    const toolName = String(input.toolName ?? input.tool ?? '').trim();
+    const challengeState =
+      input.challengeState === 'none' ||
+      input.challengeState === 'mfa_required' ||
+      input.challengeState === 'captcha_required'
+        ? (input.challengeState as CredentialChallengeState)
+        : undefined;
+    const invocation = await invokeBotExtensionTool({
+      toolName,
+      controllerHome,
+      params: input.params !== undefined ? parseActionParams(input.params) : undefined,
+      baseOrigin: typeof input.baseOrigin === 'string' ? input.baseOrigin : undefined,
+      pathParams: asStringRecord(input.pathParams),
+      query: asQueryRecord(input.query),
+      headers: asStringRecord(input.headers),
+      body: input.body,
+      idempotencyKey: typeof input.idempotencyKey === 'string' ? input.idempotencyKey : undefined,
+      requireReadOnly: action === 'query_bot_tool',
+      executionNodeId: typeof input.executionNodeId === 'string' ? input.executionNodeId : undefined,
+      account: typeof input.account === 'string' ? input.account : undefined,
+      humanApprovalConfirmed: input.humanApprovalConfirmed === true,
+      challengeState,
+      resolveSecret: deps?.resolveSecret,
+      fetchImpl: deps?.fetchImpl,
+    });
+    return result(invocation);
+  }
   if (action === 'query_plugin' || action === 'invoke_plugin') {
     const id = String(input.id ?? input.extensionId ?? '').trim();
     const actionName = String(input.actionName ?? input.action ?? '').trim();

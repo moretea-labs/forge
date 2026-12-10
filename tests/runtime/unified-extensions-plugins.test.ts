@@ -425,4 +425,148 @@ describe('Unified Extensions entrypoint: Components + Subsystems + User-Authored
     expect(parsedPub.brokered).toBe(true);
     expect(parsedPub.receipt.businessScope).toBe('publish');
   });
+
+  test('dispatches Bot tools uniformly across subsystem.<id>.<action> and plugin.<id>.<action> via query_bot_tool / invoke_bot_tool', async () => {
+    const home = tempHome();
+    installInvestmentTrackerPreset(home);
+
+    const secretToken = 'bot_plugin_secret_123456';
+    enrollBrokeredCredentialConnection({
+      controllerHome: home,
+      credentialRef: 'cred-bot-plugin',
+      endpoint: 'https://api.bot-plugin.test',
+      protocol: 'api_key',
+      executionNodeId: 'controller-local',
+      allowedBusinessScopes: ['read', 'write'],
+      confirmAuthorization: true,
+    });
+
+    const pluginManifest: UserPluginManifest = {
+      ...createUserPluginScaffold({
+        id: 'price-oracle',
+        title: 'Price Oracle',
+        allowedOrigins: ['https://api.bot-plugin.test'],
+        credentialRef: 'cred-bot-plugin',
+      }),
+      actions: [
+        {
+          name: 'quote_symbol',
+          description: 'Fetch latest symbol quote',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: { symbol: { type: 'string' } } },
+          httpEndpoint: {
+            method: 'GET',
+            pathTemplate: '/v1/quotes/{symbol}',
+            scope: 'read',
+            idempotent: true,
+          },
+        },
+        {
+          name: 'record_alert',
+          description: 'Create a price alert',
+          readOnly: false,
+          inputSchema: { type: 'object', properties: { symbol: { type: 'string' } } },
+          httpEndpoint: {
+            method: 'POST',
+            pathTemplate: '/v1/alerts',
+            scope: 'write',
+            idempotent: false,
+          },
+        },
+      ],
+    };
+    saveUserPlugin(pluginManifest, home);
+
+    // Catalog botTools include kind and tier metadata for both subsystems and plugins
+    const catalogRes = executeControllerExtensionsAction(home, 'catalog', {});
+    const catalog = JSON.parse((catalogRes.content[0] as { text: string }).text) as {
+      botTools: Array<{ toolName: string; kind?: string; tier?: string; readOnly: boolean }>;
+    };
+    const subTool = catalog.botTools.find((t) => t.toolName === 'subsystem.investment-tracker.query_recent_summary');
+    const plgTool = catalog.botTools.find((t) => t.toolName === 'plugin.price-oracle.quote_symbol');
+    expect(subTool?.kind).toBe('subsystem');
+    expect(subTool?.tier).toBe('tier1_hot');
+    expect(plgTool?.kind).toBe('plugin');
+    expect(plgTool?.tier).toBe('tier1_hot');
+
+    // Dispatch subsystem write + readOnly via invoke_bot_tool / query_bot_tool
+    await executeControllerExtensionsActionAsync(home, 'invoke_bot_tool', {
+      toolName: 'subsystem.investment-tracker.record_entry',
+      params: ['VOO', 'etf', 'buy', 1000, 'USD', '2026-12-01', 'bot dispatch test'],
+    });
+    const subQueryRes = await executeControllerExtensionsActionAsync(home, 'query_bot_tool', {
+      toolName: 'subsystem.investment-tracker.query_recent_summary',
+      params: ['2026-09-10'],
+    });
+    const subQuery = JSON.parse((subQueryRes.content[0] as { text: string }).text) as {
+      kind: string;
+      readOnly: boolean;
+      data: Array<{ symbol: string }>;
+    };
+    expect(subQuery.kind).toBe('subsystem');
+    expect(subQuery.readOnly).toBe(true);
+    expect(subQuery.data.length).toBeGreaterThan(0);
+
+    // Dispatch brokered plugin readOnly via query_bot_tool
+    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+      return new Response(JSON.stringify({ url: String(input), price: 520.5 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const plgQueryRes = await executeControllerExtensionsActionAsync(
+      home,
+      'query_bot_tool',
+      {
+        toolName: 'plugin.price-oracle.quote_symbol',
+        pathParams: { symbol: 'VOO' },
+      },
+      {
+        resolveSecret: () => secretToken,
+        fetchImpl: mockFetch,
+      },
+    );
+    const plgQuery = JSON.parse((plgQueryRes.content[0] as { text: string }).text) as {
+      kind: string;
+      brokered: boolean;
+      receipt: { credentialMaterialReturned: boolean };
+      data: { bodyJson: { price: number } };
+    };
+    expect(plgQuery.kind).toBe('plugin');
+    expect(plgQuery.brokered).toBe(true);
+    expect(plgQuery.receipt.credentialMaterialReturned).toBe(false);
+    expect(plgQuery.data.bodyJson.price).toBe(520.5);
+
+    // query_bot_tool rejects mutating tools on both subsystems and plugins
+    await expect(
+      executeControllerExtensionsActionAsync(home, 'query_bot_tool', {
+        toolName: 'subsystem.investment-tracker.record_entry',
+        params: {},
+      }),
+    ).rejects.toThrow('BOT_EXTENSION_TOOL_NOT_READONLY');
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'query_bot_tool',
+        { toolName: 'plugin.price-oracle.record_alert', body: { symbol: 'VOO' } },
+        { resolveSecret: () => secretToken, fetchImpl: mockFetch },
+      ),
+    ).rejects.toThrow('BOT_EXTENSION_TOOL_NOT_READONLY');
+
+    // Malformed tool name rejected
+    await expect(
+      executeControllerExtensionsActionAsync(home, 'invoke_bot_tool', { toolName: 'invalid.tool' }),
+    ).rejects.toThrow('BOT_EXTENSION_TOOL_NAME_INVALID');
+
+    // Disabling plugin immediately revokes Bot tool dispatch
+    setExtensionEnabled('plugin', 'price-oracle', false, home);
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'query_bot_tool',
+        { toolName: 'plugin.price-oracle.quote_symbol', pathParams: { symbol: 'VOO' } },
+        { resolveSecret: () => secretToken, fetchImpl: mockFetch },
+      ),
+    ).rejects.toThrow('BOT_EXTENSION_TOOL_UNAVAILABLE');
+  });
 });

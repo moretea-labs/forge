@@ -633,6 +633,8 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
         save_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         query_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
         invoke_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        query_bot_tool: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        invoke_bot_tool: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         check_subsystem_permission: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
         set_enabled: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         rollback_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
