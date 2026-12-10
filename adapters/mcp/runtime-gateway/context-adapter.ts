@@ -911,7 +911,14 @@ export async function callContextAdapter(
       repository && knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
     const learningRecall = repository
       ? recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
-        ? rhContextLearningRecall(ctx, repository, recallQuery, queryVariants, RH_CONTEXT_AUTOMATIC_RECALL_LIMIT, layerFilter)
+        ? rhContextLearningRecall(
+            ctx,
+            repository,
+            recallQuery,
+            queryVariants,
+            RH_CONTEXT_AUTOMATIC_RECALL_LIMIT,
+            layerFilter,
+          )
         : undefined
       : repoFreeResolution && args.include_learning_recall !== false
         ? {

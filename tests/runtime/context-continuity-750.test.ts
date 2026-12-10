@@ -310,11 +310,11 @@ describe('Forge Context Continuity (#750)', () => {
     expect(avelaRes.data.entityResolution?.resolved?.projectId).toBe('avela');
     expect(avelaRes.data.learningRecall?.advisoryOnly).toBe(true);
     const avelaIds = avelaRes.data.learningRecall?.items.map((item) => item.memoryId) ?? [];
-    expect(avelaIds).toContain("[\"project\",\"avela\",\"mem-avela-reminder-pref\"]");
-    expect(avelaIds).toContain("[\"project\",\"avela\",\"know-avela-design-spec\"]");
+    expect(avelaIds).toContain('["project","avela","mem-avela-reminder-pref"]');
+    expect(avelaIds).toContain('["project","avela","know-avela-design-spec"]');
     // Retracted memory is filtered out; TempoVela memory never leaks across scopes
-    expect(avelaIds).not.toContain("[\"project\",\"avela\",\"mem-avela-retracted\"]");
-    expect(avelaIds).not.toContain("[\"project\",\"tempo\",\"mem-tempo-audio-engine\"]");
+    expect(avelaIds).not.toContain('["project","avela","mem-avela-retracted"]');
+    expect(avelaIds).not.toContain('["project","tempo","mem-tempo-audio-engine"]');
     // Memory vs Knowledge logical separation
     expect(
       avelaRes.data.learningRecall?.layered.memory.some((m) => m.memoryId.includes('mem-avela-reminder-pref')),
@@ -344,8 +344,8 @@ describe('Forge Context Continuity (#750)', () => {
     expect(tempoRes.data.repoId).toBe('repo_tempo');
     expect(tempoRes.data.entityResolution?.resolved?.projectId).toBe('tempo');
     const tempoIds = tempoRes.data.learningRecall?.items.map((item) => item.memoryId) ?? [];
-    expect(tempoIds).toContain("[\"project\",\"tempo\",\"mem-tempo-audio-engine\"]");
-    expect(tempoIds).toContain("[\"project\",\"tempo\",\"know-tempo-audio-spec\"]");
+    expect(tempoIds).toContain('["project","tempo","mem-tempo-audio-engine"]');
+    expect(tempoIds).toContain('["project","tempo","know-tempo-audio-spec"]');
   });
 
   test('keeps ambiguous and unauthorized entity matches unresolved with zero cross-scope leakage', async () => {
@@ -422,10 +422,26 @@ describe('Forge Context Continuity (#750)', () => {
     const { controllerHome, repos } = setupContinuityFixture();
     const authRepos = repos.map((r) => ({ repositoryId: r.repoId, displayName: r.displayName, enabled: r.enabled }));
     const queries = [
-      { q: '药准时 服药提醒策略', expectedProject: 'avela', expectedMemory: "[\"project\",\"avela\",\"mem-avela-reminder-pref\"]" },
-      { q: 'Avela 服药提醒规范', expectedProject: 'avela', expectedMemory: "[\"project\",\"avela\",\"know-avela-design-spec\"]" },
-      { q: '节拍器 音频引擎', expectedProject: 'tempo', expectedMemory: "[\"project\",\"tempo\",\"mem-tempo-audio-engine\"]" },
-      { q: 'TempoVela 音频引擎规范', expectedProject: 'tempo', expectedMemory: "[\"project\",\"tempo\",\"know-tempo-audio-spec\"]" },
+      {
+        q: '药准时 服药提醒策略',
+        expectedProject: 'avela',
+        expectedMemory: '["project","avela","mem-avela-reminder-pref"]',
+      },
+      {
+        q: 'Avela 服药提醒规范',
+        expectedProject: 'avela',
+        expectedMemory: '["project","avela","know-avela-design-spec"]',
+      },
+      {
+        q: '节拍器 音频引擎',
+        expectedProject: 'tempo',
+        expectedMemory: '["project","tempo","mem-tempo-audio-engine"]',
+      },
+      {
+        q: 'TempoVela 音频引擎规范',
+        expectedProject: 'tempo',
+        expectedMemory: '["project","tempo","know-tempo-audio-spec"]',
+      },
     ];
 
     const durations: number[] = [];
@@ -469,7 +485,12 @@ describe('Forge Context Continuity (#750)', () => {
         facets: ['observation'],
         canonicalText: `Avela 服药提醒 高分经验记录 #${i}`,
         concepts: ['avela', 'medication-reminder'],
-        provenance: { sourceKind: 'experience', sourceId: `session:flood-${i}`, recordedAt: now, evidenceRefs: [`E-FLOOD-${i}`] },
+        provenance: {
+          sourceKind: 'experience',
+          sourceId: `session:flood-${i}`,
+          recordedAt: now,
+          evidenceRefs: [`E-FLOOD-${i}`],
+        },
         confidence: 0.99,
         utility: 0.99,
         tier: 'hot',
@@ -481,7 +502,11 @@ describe('Forge Context Continuity (#750)', () => {
     const knowledgeOnly = resolveIntentFirstContext({
       controllerHome,
       query: 'Avela 服药提醒',
-      authorizedRepositories: repos.map((r) => ({ repositoryId: r.repoId, displayName: r.displayName, enabled: r.enabled })),
+      authorizedRepositories: repos.map((r) => ({
+        repositoryId: r.repoId,
+        displayName: r.displayName,
+        enabled: r.enabled,
+      })),
       layerFilter: 'knowledge',
       maxItems: 4,
     });
