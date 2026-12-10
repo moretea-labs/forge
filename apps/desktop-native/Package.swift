@@ -9,7 +9,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ForgeExtensionHost"),
-        .executableTarget(name: "ForgeNative", dependencies: ["ForgeExtensionHost"], resources: [.copy("Resources/Tabler")]),
+        .executableTarget(name: "ForgeNative", dependencies: ["ForgeExtensionHost"]),
         .testTarget(name: "ForgeNativeTests", dependencies: ["ForgeNative"]),
         .testTarget(name: "ForgeExtensionHostTests", dependencies: ["ForgeExtensionHost"])
     ]

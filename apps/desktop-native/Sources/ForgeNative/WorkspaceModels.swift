@@ -1226,3 +1226,23 @@ struct AutopilotOutcomeContext: Hashable {
   let requirementId: String
 }
 
+func resolveLocalContextFileURL(rootPath: String?, relativePath: String) -> URL? {
+  guard let rootPath, !rootPath.isEmpty,
+    !relativePath.isEmpty, !relativePath.hasPrefix("/")
+  else { return nil }
+  let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+    .resolvingSymlinksInPath().standardizedFileURL
+  var rootIsDirectory: ObjCBool = false
+  guard FileManager.default.fileExists(atPath: root.path, isDirectory: &rootIsDirectory),
+    rootIsDirectory.boolValue
+  else { return nil }
+  let candidate = root.appendingPathComponent(relativePath)
+    .resolvingSymlinksInPath().standardizedFileURL
+  let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+  guard candidate.path.hasPrefix(rootPrefix) else { return nil }
+  var isDirectory: ObjCBool = false
+  guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
+    !isDirectory.boolValue
+  else { return nil }
+  return candidate
+}

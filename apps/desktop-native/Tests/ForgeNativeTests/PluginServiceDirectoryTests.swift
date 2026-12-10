@@ -59,7 +59,7 @@ final class PluginServiceDirectoryTests: XCTestCase {
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-    let sourceURL = packageRoot.appendingPathComponent("Sources/ForgeNative/ScheduleAndPluginsPanes.swift")
+    let sourceURL = packageRoot.appendingPathComponent("Sources/ForgeNative/UI/LibraryWorkspaceViews.swift")
     let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
     XCTAssertTrue(source.contains("PluginServiceDirectory.grouped("))

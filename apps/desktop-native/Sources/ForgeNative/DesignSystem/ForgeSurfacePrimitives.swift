@@ -47,12 +47,11 @@ struct ForgeStatusDot: View {
     Circle()
       .fill(tint)
       .frame(width: size, height: size)
-      .shadow(color: status.isActuallyRunning ? tint.opacity(0.55) : .clear, radius: 4)
       .accessibilityHidden(true)
   }
 }
 
-/// Compact semantic status pill used in headers, Activity rows, and L0/L1 summaries.
+/// Compact semantic status pill strictly for execution tasks (never non-task metadata).
 struct ForgeStatusPill: View {
   let status: ForgeTaskStatus
   var detail: String? = nil
@@ -68,148 +67,378 @@ struct ForgeStatusPill: View {
         .lineLimit(1)
     }
     .padding(.horizontal, 8)
-    .padding(.vertical, 3.5)
-    .background(tint.opacity(0.12), in: Capsule())
-    .overlay {
-      Capsule().strokeBorder(tint.opacity(0.24), lineWidth: 0.6)
-    }
+    .padding(.vertical, 3)
+    .background(tint.opacity(0.11), in: Capsule())
     .accessibilityElement(children: .combine)
   }
 }
 
-/// Linear-style 1px inner top specular highlight + hairline border for opaque graphite panels.
-struct ForgeSpecularEdgeOverlay: View {
-  let cornerRadius: CGFloat
-  @Environment(\.forgeTheme) private var theme
+/// Neutral semantic tone for non-task metadata badges, counts, and notices.
+enum ForgeNeutralTone: Equatable, Sendable {
+  case neutral
+  case accent
+  case positive
+  case caution
+  case critical
 
-  var body: some View {
-    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-      .strokeBorder(
-        LinearGradient(
-          colors: [
-            theme.strokes.topHighlight.color,
-            theme.strokes.hairline.color,
-            theme.strokes.hairline.color.opacity(0.55),
-          ],
-          startPoint: .top,
-          endPoint: .bottom
-        ),
-        lineWidth: 0.75
-      )
-      .allowsHitTesting(false)
+  func color(in theme: ForgeTheme) -> Color {
+    switch self {
+    case .neutral: return theme.ink.secondary.color
+    case .accent: return theme.semantic.accent.color
+    case .positive: return theme.semantic.delivered.color
+    case .caution: return theme.semantic.decision.color
+    case .critical: return theme.semantic.failed.color
+    }
   }
 }
 
-/// Reusable opaque deep-graphite card surface (`#1B1F27`) with 1px top highlight.
-struct ForgeSurfaceCard<Content: View>: View {
-  var elevated: Bool = false
-  var padding: CGFloat? = nil
+/// Compact neutral metadata indicator for non-task headers, counts, and catalog items.
+struct ForgeMetaBadge: View {
+  let text: String
+  var tone: ForgeNeutralTone = .neutral
+  var showDot: Bool = false
   @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    let tint = tone.color(in: theme)
+    HStack(spacing: 5) {
+      if showDot {
+        Circle()
+          .fill(tint)
+          .frame(width: 6, height: 6)
+          .accessibilityHidden(true)
+      }
+      Text(text)
+        .font(.system(size: 10.5, weight: .medium))
+        .foregroundStyle(tone == .neutral ? theme.ink.secondary.color : tint)
+        .lineLimit(1)
+    }
+    .padding(.horizontal, 6)
+    .padding(.vertical, 2)
+    .background(
+      tone == .neutral ? theme.surfaces.controlSecondary.color : tint.opacity(0.10),
+      in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+    )
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// Unified 44pt single-row page shell shared by EVERY destination (including 对话).
+/// Guarantees identical header height, baseline alignment, and matte canvas surface across the app.
+struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
+  let title: String
+  var statusPill: (status: ForgeTaskStatus, detail: String?)? = nil
+  var metaBadge: (tone: ForgeNeutralTone, text: String)? = nil
+  @ViewBuilder let leadingExtra: LeadingExtra
+  @ViewBuilder let trailing: Trailing
+  @ViewBuilder let content: Content
+  @Environment(\.forgeTheme) private var theme
+
+  init(
+    title: String,
+    statusPill: (status: ForgeTaskStatus, detail: String?)? = nil,
+    metaBadge: (tone: ForgeNeutralTone, text: String)? = nil,
+    @ViewBuilder leadingExtra: () -> LeadingExtra = { EmptyView() },
+    @ViewBuilder trailing: () -> Trailing = { EmptyView() },
+    @ViewBuilder content: () -> Content
+  ) {
+    self.title = title
+    self.statusPill = statusPill
+    self.metaBadge = metaBadge
+    self.leadingExtra = leadingExtra()
+    self.trailing = trailing()
+    self.content = content()
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        leadingExtra
+        Text(title)
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        if let pill = statusPill {
+          ForgeStatusPill(status: pill.status, detail: pill.detail)
+        } else if let meta = metaBadge {
+          ForgeMetaBadge(text: meta.text, tone: meta.tone, showDot: meta.tone != .neutral)
+        }
+        Spacer(minLength: 12)
+        trailing
+      }
+      .padding(.horizontal, theme.metrics.canvasPadding)
+      .frame(height: 44)
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+
+      content
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    .background(theme.surfaces.canvasOpaque.color)
+    .overlay(alignment: .leading) {
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(width: 0.5)
+        .allowsHitTesting(false)
+    }
+  }
+}
+
+/// Quiet typographic section header for open-canvas pages.
+struct ForgeSectionHeader<Trailing: View>: View {
+  let title: String
+  var count: Int? = nil
+  @ViewBuilder let trailing: Trailing
+  @Environment(\.forgeTheme) private var theme
+
+  init(
+    _ title: String,
+    count: Int? = nil,
+    @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+  ) {
+    self.title = title
+    self.count = count
+    self.trailing = trailing()
+  }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text(title)
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(theme.ink.secondary.color)
+      if let count {
+        Text("\(count)")
+          .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+      Spacer(minLength: 8)
+      trailing
+    }
+    .padding(.horizontal, 2)
+  }
+}
+
+/// Open-canvas form/settings section with zero enclosing card box.
+struct ForgeOpenSection<Content: View>: View {
+  let title: String
+  var subtitle: String? = nil
+  var showTopDivider: Bool = false
+  @ViewBuilder let content: Content
+  @Environment(\.forgeTheme) private var theme
+
+  init(
+    _ title: String,
+    subtitle: String? = nil,
+    showTopDivider: Bool = false,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.title = title
+    self.subtitle = subtitle
+    self.showTopDivider = showTopDivider
+    self.content = content()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if showTopDivider {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(height: 0.5)
+          .padding(.bottom, 4)
+      }
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        if let subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      content
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// Linear-style open-canvas list container: borderless, shadow-free, hairline-separated rows.
+struct ForgeListContainer<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
-    let radius = theme.radii.card
-    let fill = elevated ? theme.surfaces.cardElevated.color : theme.surfaces.card.color
-    VStack(alignment: .leading, spacing: theme.metrics.rowGap) {
+    VStack(alignment: .leading, spacing: 0) {
       content
     }
-    .padding(padding ?? theme.metrics.cardPadding)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-    .overlay {
-      ForgeSpecularEdgeOverlay(cornerRadius: radius)
-    }
-    .shadow(
-      color: theme.isDark ? Color.black.opacity(0.16) : Color.black.opacity(0.032),
-      radius: theme.isDark ? 6 : 4,
-      y: 1
-    )
   }
 }
 
-/// Progressive disclosure container: renders concise L0/L1 summary by default and
-/// reveals deeper L2-L4 plan/timeline/diagnostics only when explicitly expanded.
-struct ForgeDisclosureCard<Summary: View, Detail: View>: View {
-  let expandLabel: String
-  let collapseLabel: String
-  @State private var expanded: Bool = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// Flat high-density row inside `ForgeListContainer` with quiet hover wash and optional hairline.
+struct ForgeListRow<Content: View>: View {
+  var showDivider: Bool = true
+  var selected: Bool = false
+  var horizontalPadding: CGFloat = 10
+  var verticalPadding: CGFloat = 9
+  @ViewBuilder let content: Content
   @Environment(\.forgeTheme) private var theme
+  @State private var hovering = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      content
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          rowBackground,
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+
+      if showDivider {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(height: 0.5)
+          .padding(.horizontal, horizontalPadding)
+      }
+    }
+  }
+
+  private var rowBackground: Color {
+    if selected { return theme.surfaces.sidebarSelection.color }
+    if hovering { return theme.surfaces.controlSecondary.color.opacity(0.75) }
+    return .clear
+  }
+}
+
+/// True #743 L0/L1 -> L2-L4 progressive disclosure row (no enclosing card box).
+struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
+  var showDivider: Bool = true
+  var expandLabel: String = "详情"
+  var collapseLabel: String = "收起"
+  @State private var expanded = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ViewBuilder let summary: Summary
   @ViewBuilder let detail: Detail
 
   init(
-    expandLabel: String = "查看详情",
-    collapseLabel: String = "收起详情",
-    initiallyExpanded: Bool = false,
+    showDivider: Bool = true,
+    expandLabel: String = "详情",
+    collapseLabel: String = "收起",
     @ViewBuilder summary: () -> Summary,
     @ViewBuilder detail: () -> Detail
   ) {
+    self.showDivider = showDivider
     self.expandLabel = expandLabel
     self.collapseLabel = collapseLabel
-    self._expanded = State(initialValue: initiallyExpanded)
     self.summary = summary()
     self.detail = detail()
   }
 
   var body: some View {
-    ForgeSurfaceCard {
-      summary
-      HStack {
-        Button {
-          if reduceMotion {
-            expanded.toggle()
-          } else {
-            withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() }
+    ForgeListRow(showDivider: showDivider, verticalPadding: 10) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
+          summary
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Button {
+            if reduceMotion {
+              expanded.toggle()
+            } else {
+              withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() }
+            }
+          } label: {
+            HStack(spacing: 4) {
+              Text(expanded ? collapseLabel : expandLabel)
+              Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .forgeHoverFill(cornerRadius: 6)
           }
-        } label: {
-          HStack(spacing: 4) {
-            Text(expanded ? collapseLabel : expandLabel)
-            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-              .font(.system(size: 8.5, weight: .semibold))
-          }
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .padding(.horizontal, 6)
-          .padding(.vertical, 3)
-          .forgeHoverFill(cornerRadius: 6)
+          .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        Spacer(minLength: 0)
-      }
-      if expanded {
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(height: 0.75)
-        detail
+
+        if expanded {
+          VStack(alignment: .leading, spacing: 6) {
+            detail
+          }
+          .padding(.leading, 14)
+          .padding(.top, 2)
+        }
       }
     }
   }
 }
 
-extension View {
-  /// Scheme 1 Canvas-on-Glass main workspace container:
-  /// opaque deep graphite (`#14171C`) rounded floating panel with 1px inner top highlight
-  /// sitting beside the translucent dark frosted glass sidebar.
-  func forgeWorkspaceCanvas(cornerRadius: CGFloat = ForgeTheme.precisionGraphite.radii.shell) -> some View {
-    modifier(ForgeWorkspaceCanvasModifier(cornerRadius: cornerRadius))
+/// Quiet single-row empty notice on open canvas (no enclosing box).
+struct ForgeInlineEmptyNotice<Trailing: View>: View {
+  let text: String
+  @ViewBuilder let trailing: Trailing
+  @Environment(\.forgeTheme) private var theme
+
+  init(
+    _ text: String,
+    @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+  ) {
+    self.text = text
+    self.trailing = trailing()
+  }
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Text(text)
+        .font(.system(size: 12))
+        .foregroundStyle(theme.ink.secondary.color)
+      Spacer(minLength: 8)
+      trailing
+    }
+    .padding(.horizontal, 4)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
-private struct ForgeWorkspaceCanvasModifier: ViewModifier {
-  let cornerRadius: CGFloat
+/// Compact transient notice bar (borderless tonal strip).
+struct ForgeInlineNoticeBanner: View {
+  let text: String
+  var tone: ForgeNeutralTone = .positive
+  let onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
 
-  func body(content: Content) -> some View {
-    content
-      .background(
-        theme.surfaces.canvasOpaque.color,
-        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-      )
-      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-      .overlay {
-        ForgeSpecularEdgeOverlay(cornerRadius: cornerRadius)
+  var body: some View {
+    let tint = tone.color(in: theme)
+    HStack(spacing: 8) {
+      Circle()
+        .fill(tint)
+        .frame(width: 6, height: 6)
+        .accessibilityHidden(true)
+      Text(text)
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.primary.color)
+        .lineLimit(2)
+      Spacer(minLength: 8)
+      Button(action: onDismiss) {
+        Image(systemName: "xmark")
+          .font(.system(size: 10, weight: .semibold))
+          .foregroundStyle(theme.ink.secondary.color)
+          .frame(width: 20, height: 20)
       }
-      .shadow(color: theme.isDark ? Color.black.opacity(0.28) : Color(red: 0.06, green: 0.09, blue: 0.16, opacity: 0.07), radius: theme.isDark ? 14 : 10, y: theme.isDark ? 6 : 3)
+      .buttonStyle(.plain)
+      .accessibilityLabel("关闭提示")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 7)
+    .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
   }
 }

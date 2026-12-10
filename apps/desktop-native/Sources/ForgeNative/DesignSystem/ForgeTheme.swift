@@ -229,8 +229,8 @@ struct ForgeTheme: Equatable, Sendable {
     )
   )
 
-  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Soft Matte Porcelain Canvas).
-  /// Calibrated so the content canvas stays calm and glare-free relative to the frosted tool rails.
+  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Clean Matte Porcelain Canvas).
+  /// Calibrated for pure surface-step hierarchy with ultra-quiet hairlines and zero muddy borders.
   static let precisionPorcelain = ForgeTheme(
     id: "precision-porcelain",
     name: "Precision Porcelain",
@@ -239,20 +239,20 @@ struct ForgeTheme: Equatable, Sendable {
       windowBackdrop: ForgeColorSpec(hex: 0xEAECEF, alpha: 0.30),
       sidebarGlassTint: ForgeColorSpec(hex: 0xF4F5F7, alpha: 0.22),
       sidebarSelection: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.085),
-      sidebarHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.05),
-      canvasOpaque: ForgeColorSpec(hex: 0xEFEFF3, alpha: 1.0),
-      canvasRecessed: ForgeColorSpec(hex: 0xE5E7EC, alpha: 1.0),
-      card: ForgeColorSpec(hex: 0xF7F8FA, alpha: 1.0),
-      cardElevated: ForgeColorSpec(hex: 0xEAECEF, alpha: 1.0),
-      input: ForgeColorSpec(hex: 0xF7F8FA, alpha: 1.0),
-      userBubble: ForgeColorSpec(hex: 0xE4E8F7, alpha: 1.0),
+      sidebarHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.045),
+      canvasOpaque: ForgeColorSpec(hex: 0xF3F4F6, alpha: 1.0),
+      canvasRecessed: ForgeColorSpec(hex: 0xE9ECEF, alpha: 1.0),
+      card: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
+      cardElevated: ForgeColorSpec(hex: 0xECEEF2, alpha: 1.0),
+      input: ForgeColorSpec(hex: 0xE9ECEF, alpha: 1.0),
+      userBubble: ForgeColorSpec(hex: 0xE6E9F8, alpha: 1.0),
       controlSecondary: ForgeColorSpec(hex: 0x0F172A, alpha: 0.05),
-      controlHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.09)
+      controlHover: ForgeColorSpec(hex: 0x0F172A, alpha: 0.085)
     ),
     strokes: Strokes(
-      hairline: ForgeColorSpec(hex: 0x0F172A, alpha: 0.095),
-      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.65),
-      focusRing: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.55)
+      hairline: ForgeColorSpec(hex: 0x0F172A, alpha: 0.06),
+      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.0),
+      focusRing: ForgeColorSpec(hex: 0x4F46E5, alpha: 0.50)
     ),
     ink: Ink(
       primary: ForgeColorSpec(hex: 0x0F172A, alpha: 1.0),
@@ -293,5 +293,105 @@ extension EnvironmentValues {
   var forgeTheme: ForgeTheme {
     get { self[ForgeThemeEnvironmentKey.self] }
     set { self[ForgeThemeEnvironmentKey.self] = newValue }
+  }
+}
+
+/// AppKit behind-window vibrancy host for translucent sidebar and window backdrop.
+struct ForgeVisualEffectView: NSViewRepresentable {
+  var material: NSVisualEffectView.Material = .sidebar
+  var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let view = NSVisualEffectView()
+    view.material = material
+    view.blendingMode = blendingMode
+    view.state = .followsWindowActiveState
+    view.isEmphasized = true
+    return view
+  }
+
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+    nsView.material = material
+    nsView.blendingMode = blendingMode
+  }
+}
+
+/// Configures the hosting NSWindow for transparent behind-window vibrancy and dual-theme appearance.
+struct ForgeWindowConfigurator: NSViewRepresentable {
+  var appearanceMode: ForgeAppearanceMode = .system
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView(frame: .zero)
+    DispatchQueue.main.async {
+      apply(to: view.window)
+    }
+    return view
+  }
+
+  func updateNSView(_ nsView: NSView, context: Context) {
+    DispatchQueue.main.async {
+      apply(to: nsView.window)
+    }
+  }
+
+  private func apply(to window: NSWindow?) {
+    guard let window else { return }
+    window.appearance = appearanceMode.nsAppearance
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+  }
+}
+
+struct ForgeHoverFillModifier: ViewModifier {
+  var cornerRadius: CGFloat = 7
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hovering = false
+
+  func body(content: Content) -> some View {
+    content
+      .background(
+        hovering ? theme.surfaces.controlSecondary.color : .clear,
+        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      )
+      .onHover { hovering = $0 }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+  }
+}
+
+extension View {
+  func forgeHoverFill(cornerRadius: CGFloat = 7) -> some View {
+    modifier(ForgeHoverFillModifier(cornerRadius: cornerRadius))
+  }
+
+  @ViewBuilder
+  func forgeTransparentWindowContainer() -> some View {
+    if #available(macOS 15.0, *) {
+      self.containerBackground(.clear, for: .window)
+    } else {
+      self
+    }
+  }
+
+  func forgeWindowMaterial(theme: ForgeTheme) -> some View {
+    background {
+      ZStack {
+        ForgeVisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
+          .ignoresSafeArea()
+        theme.surfaces.windowBackdrop.color.ignoresSafeArea()
+      }
+    }
+  }
+
+  func forgeSidebarGlass(theme: ForgeTheme) -> some View {
+    background {
+      ZStack {
+        ForgeVisualEffectView(material: .sidebar, blendingMode: .behindWindow)
+          .ignoresSafeArea()
+        theme.surfaces.sidebarGlassTint.color.ignoresSafeArea()
+      }
+    }
   }
 }

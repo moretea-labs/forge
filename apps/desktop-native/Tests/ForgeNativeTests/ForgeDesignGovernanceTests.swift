@@ -2,10 +2,12 @@ import XCTest
 
 @testable import ForgeNative
 
-/// Automated sustainable-refactoring design governance gate:
-/// - Prevents hardcoded dark-only appearance locks in app/window entrypoints
-/// - Enforces ZERO legacy beveled `.bordered` / `.borderedProminent` buttons across the entire app
-/// - Enforces ZERO native beveled `.pickerStyle(.segmented)` across the entire app
+/// Automated design governance gate for Forge Client V3:
+/// - Zero hardcoded dark-only appearance locks
+/// - Zero legacy ForgePalette / ForgeGlyph / ForgeSurfaceCard / ForgeDisclosureCard
+/// - Zero legacy beveled buttons, segmented pickers, checkboxes, roundedBorder text fields, or SwiftUI materials
+/// - Zero legacy dual-router overrides (detaillessSurfaceOverride, ForgeSidebarDestination)
+/// - Single unified ForgePageShell across all destinations
 final class ForgeDesignGovernanceTests: XCTestCase {
   private var sourceRoot: URL {
     URL(fileURLWithPath: #filePath)
@@ -29,53 +31,31 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     return files.sorted { $0.path < $1.path }
   }
 
-  func testAppAndWindowDoNotHardcodeDarkOnlyAppearance() throws {
+  func testAppAndThemeSupportDualAppearance() throws {
     let appSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("ForgeNativeApp.swift"),
       encoding: .utf8
     )
     XCTAssertFalse(appSource.contains(".preferredColorScheme(.dark)"))
     XCTAssertTrue(appSource.contains("ForgeAppearanceStore"))
-
-    let designSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("ForgeClientDesign.swift"),
-      encoding: .utf8
-    )
-    XCTAssertFalse(designSource.contains("window.appearance = NSAppearance(named: .darkAqua)"))
+    XCTAssertTrue(appSource.contains("ForgeShellView"))
   }
 
-  func testEntireAppContainsZeroLegacyBeveledButtonsOrSegmentedPickers() throws {
-    let forbiddenButtonStyles = [
+  func testZeroLegacyVisualTokensCardsAndControls() throws {
+    let forbiddenTokens = [
+      "ForgePalette.",
+      "ForgeSurfaceCard",
+      "ForgeDisclosureCard",
+      "ForgeGlyph",
+      "ForgeSidebarDestination",
+      "detaillessSurfaceOverride",
       ".buttonStyle(.bordered)",
       ".buttonStyle(.borderedProminent)",
       ".buttonStyle(.borderless)",
       ".buttonStyle(.link)",
-    ]
-    for file in try allSwiftFiles() {
-      let rel = file.path.replacingOccurrences(of: sourceRoot.path + "/", with: "")
-      let text = try String(contentsOf: file, encoding: .utf8)
-      for style in forbiddenButtonStyles {
-        XCTAssertFalse(text.contains(style), "Legacy button style \(style) in \(rel)")
-      }
-      XCTAssertFalse(text.contains(".pickerStyle(.segmented)"), "Legacy segmented picker in \(rel)")
-      XCTAssertFalse(text.contains(".toggleStyle(.checkbox)"), "Legacy beveled checkbox toggle in \(rel)")
-      XCTAssertFalse(text.contains(".textFieldStyle(.roundedBorder)"), "Legacy roundedBorder TextField in \(rel)")
-    }
-  }
-
-  func testUnifiedShellContainsNoDeadLegacyTwoColumnSidebarViews() throws {
-    let shellSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("ForgeClientShell.swift"),
-      encoding: .utf8
-    )
-    XCTAssertFalse(shellSource.contains("private var iconRail"))
-    XCTAssertFalse(shellSource.contains("private var listColumn"))
-    XCTAssertFalse(shellSource.contains("private var contextualSidebar"))
-    XCTAssertFalse(shellSource.contains("private var settingsRailButton"))
-  }
-
-  func testEntireAppContainsZeroLegacySwiftUIMaterialsInCanvasViews() throws {
-    let forbiddenMaterials = [
+      ".pickerStyle(.segmented)",
+      ".toggleStyle(.checkbox)",
+      ".textFieldStyle(.roundedBorder)",
       ".ultraThinMaterial",
       ".thinMaterial",
       ".regularMaterial",
@@ -85,36 +65,86 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     for file in try allSwiftFiles() {
       let rel = file.path.replacingOccurrences(of: sourceRoot.path + "/", with: "")
       let text = try String(contentsOf: file, encoding: .utf8)
-      let codeLines = text.components(separatedBy: .newlines).filter {
-        !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
+      let code = text.components(separatedBy: .newlines)
+        .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        .joined(separator: "\n")
+      for token in forbiddenTokens {
+        XCTAssertFalse(code.contains(token), "Forbidden legacy token '\(token)' in \(rel)")
       }
-      let code = codeLines.joined(separator: "\n")
-      for material in forbiddenMaterials {
-        XCTAssertFalse(code.contains(material), "Legacy SwiftUI material \(material) in \(rel)")
+      if !rel.hasPrefix("DesignSystem/") {
+        XCTAssertFalse(code.contains("Color(red:"), "Hardcoded RGB Color(red:) outside DesignSystem in \(rel)")
       }
     }
   }
 
-  func testNoHardcodedRGBColorsOutsideDesignSystem() throws {
-    for file in try allSwiftFiles() {
-      let rel = file.path.replacingOccurrences(of: sourceRoot.path + "/", with: "")
-      if rel.hasPrefix("DesignSystem/") { continue }
-      let text = try String(contentsOf: file, encoding: .utf8)
-      XCTAssertFalse(text.contains("Color(red:"), "Hardcoded RGB Color(red:) outside DesignSystem in \(rel)")
+  func testAllPrimaryViewsUseUnifiedForgePageShell() throws {
+    let uiFiles = [
+      "UI/BotWorkspaceView.swift",
+      "UI/ActivityWorkspaceView.swift",
+      "UI/InboxWorkspaceView.swift",
+      "UI/ProjectWorkspaceView.swift",
+      "UI/WorkflowsWorkspaceView.swift",
+      "UI/LibraryWorkspaceViews.swift",
+      "UI/SettingsWorkspaceView.swift",
+    ]
+    for rel in uiFiles {
+      let text = try String(contentsOf: sourceRoot.appendingPathComponent(rel), encoding: .utf8)
+      XCTAssertTrue(text.contains("ForgePageShell("), "\(rel) must use unified ForgePageShell")
     }
   }
 
-  func testAppNavigationMenuRoutesThroughUnifiedDetaillessDestinations() throws {
+  func testAppNavigationMenuCoversAllDestinations() throws {
     let appSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("ForgeNativeApp.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(appSource.contains("forgeNavigateDestination"))
     for destination in DetaillessDestination.allCases {
       XCTAssertTrue(
         appSource.contains("DetaillessDestination.\(destination.rawValue)"),
-        "ForgeNativeApp.swift missing navigation command for \(destination.rawValue)"
+        "ForgeNativeApp.swift missing menu command for \(destination.rawValue)"
       )
     }
+  }
+
+  func testClientWiresComponentsAndSubsystemsEndToEnd() throws {
+    let botSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(botSource.contains("ForgeComponentHostBlockView"))
+    XCTAssertTrue(botSource.contains("ForgeMermaidBlockView"))
+    XCTAssertTrue(botSource.contains("resolveActiveComponent"))
+    XCTAssertTrue(botSource.contains("forgeOpenSubsystem"))
+
+    let shellSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ForgeShellView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(shellSource.contains("SubsystemDirectWorkspaceView"))
+    XCTAssertTrue(shellSource.contains("enabledSubsystems"))
+  }
+
+  func testAssistantFirstNavigationAndInspectorContract() throws {
+    XCTAssertEqual(
+      DetaillessDestination.primaryCases,
+      [.bot, .activity, .workflows, .inbox]
+    )
+
+    let botSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    for tab in ["case progress", "case attachments", "case changes", "case knowledge", "case capabilities"] {
+      XCTAssertTrue(botSource.contains(tab), "BotWorkspaceView missing inspector tab \(tab)")
+    }
+    XCTAssertTrue(botSource.contains("inlineActivityStrip"))
+
+    let activitySource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ActivityWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(activitySource.contains("ActivityDetailMode"))
+    XCTAssertTrue(activitySource.contains("activityTreeView"))
+    XCTAssertTrue(activitySource.contains("activityTimelineView"))
   }
 }

@@ -1,54 +1,32 @@
-# Forge Desktop Design System
+# Forge Client Design System (Single Authority)
 
-This file is the visual authority for Forge Desktop. New UI must reuse shared tokens and modifiers in `ForgeClientDesign.swift` before introducing local styling.
+Authority: #743 (Detailless Task-first Autonomous Work System) & #649.
+This document is the **sole** UI & visual contract for `apps/desktop-native`.
 
-## Character
-Forge is content-first, compact, native, translucent, and quiet. The target is Cursor/Codex-class desktop chrome, not a dashboard full of cards.
+## 1. Core Principles
+- **Detailless by default, observable on demand.** Show L0/L1 outcomes, current stage, blockers, and direct decisions first; fold L2–L4 plans, timelines, and diagnostics into `ForgeDisclosureRow` or on-demand Inspector.
+- **Cursor / Linear-class macOS native chrome.** Content-first, quiet, flat, dual-theme symmetric (`Precision Porcelain` Light + `Precision Graphite` Dark), Canvas-on-Glass (translucent sidebar + clean matte workspace canvas).
+- **Zero SaaS card walls.** No stacked `ForgeSurfaceCard` boxes, no drop shadows on layout containers, no double tab bars, no legacy beveled AppKit buttons/pickers.
+- **Single language & single icon family.** Unified Chinese UI copy across navigation, headers, and controls; native macOS SF Symbols (`12.5–13pt`, `.regular`/`.medium`) exclusively.
 
-## Navigation
-- Activity rail is icon-only. Persistent text labels are prohibited; use tooltip and accessibility text.
-- Rail icons use one optical size and stroke family.
-- Selection is a faint wash, never a dark tile or colored button.
-- Secondary actions are icon-first when the symbol is conventional.
-- Dropdown triggers are flat: no bezel, persistent fill, raised popup button, or nested glass capsule. Use ForgeMenuTriggerLabel or an equivalent hover-only trigger; the popup menu itself remains native macOS.
-- Text entry uses `forgeInputSurface`: plain text field, subtle semantic fill, 0.5pt hairline, no AppKit-style `.roundedBorder` bezel.
-- Do not duplicate an Inspector/open-panel action in adjacent toolbars or Composer.
+## 2. Shell & Navigation Invariants
+- **Single router (`DetaillessDestination`)**:
+  - 工作区：`对话` (`bot`)、`活动` (`activity`)、`项目` (`project`)、`收件箱` (`inbox`)
+  - 资源：`知识` (`knowledge`)、`扩展` (`plugins`)、`用量` (`usage`)
+  - 底部固定：`设置` (`settings`)
+- **Unified 44pt single-row top bar (`ForgePageShell`)** across **every** destination including `对话` — left page/thread title + optional single neutral badge or task pill, right compact actions. Zero two-row breadcrumb headers.
+- **On-demand Inspector (`⌘]`)** on `对话`: closed by default, trailing overlay/split only when opened (`改动` / `记忆` / `能力`).
 
-## Glass and color
-- Window, sidebar, Inspector, search, and Composer share one translucent material family.
-- Prefer material and spacing hierarchy over separators, opaque slabs, thick strokes, cards, or shadows.
-- Use semantic system colors plus ForgePalette tokens only.
-- Accent color communicates action/status, not structure.
-- Light and dark appearances must preserve the same hierarchy.
+## 3. Five Golden Primitives (`Sources/ForgeNative/DesignSystem/`)
+1. `ForgePageShell` — unified 44pt single-row header + matte `canvasOpaque` container.
+2. `ForgeListContainer` + `ForgeListRow` + `ForgeSectionHeader` — hairline-separated open-canvas rows.
+3. `ForgeOpenSection` — borderless, cardless form/settings section.
+4. `ForgeDisclosureRow` — hairline-separated L0/L1 row with inline L2–L4 expansion.
+5. `ForgeMetaBadge` (non-task metadata) / `ForgeStatusPill` (task execution only) + `ForgeInlineEmptyNotice`.
 
-## Density and typography
-- Desktop chrome stays compact; avoid stacked title bars.
-- Use ForgeClientDesign spacing and typography metrics.
-- Strong weight is reserved for hierarchy, not every selected row.
-- Project/task metadata is smaller and quieter than primary content.
-- Utility panes should not use oversized titles.
-
-## Inspector
-- One global entry point opens the work surface.
-- Once open, the Inspector header owns close/maximize.
-- Inspector tabs are compact and must not resemble a second app toolbar.
-
-## Motion
-- Chrome state changes use short ease-out transitions, roughly 120–180ms.
-- Ordinary navigation must not use large page slide/fade effects.
-- Respect Reduce Motion.
-
-## Responsive review
-- Prefer continuous adaptation over hard jumps.
-- Reclaim navigation width before compressing reading content.
-- Toolbars may simplify or wrap but must not overlap or truncate into partial labels.
-- Shell changes are visually checked near 720px, 900px, and wide desktop widths.
-
-## Acceptance
-1. No local color, spacing, or font system added.
-2. No duplicate navigation or Inspector action added.
-3. Rail remains icon-only and tooltip-accessible.
-4. Selection remains subtle in light and dark mode.
-5. Compact window stays readable.
-6. Empty states and metadata do not dominate.
-7. A built-client screenshot is required; compilation alone is not visual acceptance.
+## 4. Automated Governance Gates (`ForgeDesignGovernanceTests`)
+- Zero `ForgePalette` references (100% `ForgeTheme`).
+- Zero `ForgeSurfaceCard` / `ForgeDisclosureCard` containers.
+- Zero `ForgeGlyph` / Tabler SVG split.
+- Zero legacy `.buttonStyle(.bordered/.borderedProminent/.borderless/.link)`, `.pickerStyle(.segmented)`, `.toggleStyle(.checkbox)`, `.textFieldStyle(.roundedBorder)`, or SwiftUI `.ultraThinMaterial`/`.regularMaterial` slabs.
+- Zero legacy dual routers (`detaillessSurfaceOverride`, `ForgeSidebarDestination`).

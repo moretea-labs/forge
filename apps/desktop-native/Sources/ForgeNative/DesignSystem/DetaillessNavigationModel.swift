@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// #743 primary Detailless IA + first-class Library destinations.
-/// - Workspace (4): Bot · Activity · Project · Inbox
-/// - Library (3): Knowledge · Plugins · Usage (never buried inside Settings)
-/// - System (1): Settings (Appearance, Model Routing, Accounts, Runtime)
+/// Single authoritative navigation model for Forge Desktop (#743).
+/// - 个人助手核心 (4): 对话 · 活动 · 工作流 · 待我确认
+/// - 更多资源 (4): 工作区 · 知识 · 扩展 · 用量
+/// - 系统 (1): 设置
 enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Sendable {
   case bot
   case activity
   case project
   case inbox
+  case workflows
   case knowledge
   case plugins
   case usage
@@ -16,24 +17,25 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
 
   var id: String { rawValue }
 
-  static let primaryCases: [DetaillessDestination] = [.bot, .activity, .project, .inbox]
-  static let libraryCases: [DetaillessDestination] = [.knowledge, .plugins, .usage]
+  static let primaryCases: [DetaillessDestination] = [.bot, .activity, .workflows, .inbox]
+  static let libraryCases: [DetaillessDestination] = [.project, .knowledge, .plugins, .usage]
   static let utilityCases: [DetaillessDestination] = [.settings]
 
   var title: String {
     switch self {
-    case .bot: return "Bot"
-    case .activity: return "Activity"
-    case .project: return "Project"
-    case .inbox: return "Inbox"
-    case .knowledge: return "Knowledge"
-    case .plugins: return "Plugins"
-    case .usage: return "Usage"
-    case .settings: return "Settings"
+    case .bot: return "对话"
+    case .activity: return "活动"
+    case .project: return "工作区"
+    case .inbox: return "待我确认"
+    case .workflows: return "工作流"
+    case .knowledge: return "知识"
+    case .plugins: return "扩展"
+    case .usage: return "用量"
+    case .settings: return "设置"
     }
   }
 
-  var accessibilityIdentifier: String { "forge.detailless.nav.\(rawValue)" }
+  var accessibilityIdentifier: String { "forge.nav.\(rawValue)" }
 
   var systemSymbol: String {
     switch self {
@@ -41,40 +43,16 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     case .activity: return "waveform.path.ecg"
     case .project: return "folder"
     case .inbox: return "tray"
+    case .workflows: return "point.3.connected.trianglepath.dotted"
     case .knowledge: return "books.vertical"
     case .plugins: return "puzzlepiece.extension"
     case .usage: return "chart.bar"
     case .settings: return "gearshape"
     }
   }
-
-  /// Bridge to legacy `ForgeSidebarDestination` during incremental shell migration.
-  var legacySidebarDestination: ForgeSidebarDestination {
-    switch self {
-    case .bot: return .agent
-    case .activity: return .workbench
-    case .project: return .projects
-    case .inbox: return .workbench
-    case .knowledge: return .resources
-    case .plugins: return .resources
-    case .usage: return .analytics
-    case .settings: return .settings
-    }
-  }
-
-  static func from(legacy: ForgeSidebarDestination) -> DetaillessDestination {
-    switch legacy {
-    case .agent: return .bot
-    case .projects: return .project
-    case .workbench, .automations: return .activity
-    case .resources: return .knowledge
-    case .analytics: return .usage
-    case .settings: return .settings
-    }
-  }
 }
 
-/// Reusable Canvas-on-Glass sidebar destination row with indigo active state & badge.
+/// Reusable Canvas-on-Glass sidebar destination row with quiet wash selection.
 struct DetaillessSidebarRow: View {
   let destination: DetaillessDestination
   let selected: Bool
@@ -104,7 +82,7 @@ struct DetaillessSidebarRow: View {
             .background(theme.semantic.accent.color, in: Capsule())
         } else if activeDot {
           Circle()
-            .fill(theme.semantic.accent.color)
+            .fill(theme.semantic.running.color)
             .frame(width: 6, height: 6)
         }
       }
@@ -116,26 +94,22 @@ struct DetaillessSidebarRow: View {
           : (hovering ? theme.surfaces.sidebarHover.color : .clear),
         in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
       )
-      .overlay {
-        if selected {
-          RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-            .strokeBorder(theme.semantic.accent.color.opacity(0.14), lineWidth: 0.75)
-        }
-      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
-    .animation(.easeOut(duration: 0.14), value: hovering)
+    .animation(.easeOut(duration: 0.12), value: hovering)
     .accessibilityIdentifier(destination.accessibilityIdentifier)
   }
 }
 
 extension Notification.Name {
   static let forgeNavigateDestination = Notification.Name("forge.navigate.destination")
-  static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
-  static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
   static let forgeToggleCommandPalette = Notification.Name("forge.toggle.command.palette")
   static let forgeToggleSidebar = Notification.Name("forge.toggle.sidebar")
   static let forgeToggleInspector = Notification.Name("forge.toggle.inspector")
+  static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
+  static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
+  static let forgeOpenSubsystem = Notification.Name("forge.open.subsystem")
+  static let forgeOpenExtensionsTab = Notification.Name("forge.open.extensions.tab")
 }

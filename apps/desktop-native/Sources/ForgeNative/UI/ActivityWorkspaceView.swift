@@ -1,0 +1,438 @@
+import SwiftUI
+
+enum ActivityFilterTab: String, CaseIterable, Identifiable {
+  case all = "全部"
+  case running = "推进中"
+  case decision = "待确认"
+  case schedules = "定时任务"
+  case delivered = "已交付"
+  var id: String { rawValue }
+}
+
+enum ActivityDetailMode: String, CaseIterable, Identifiable {
+  case timeline = "时间轴"
+  case tree = "执行树"
+  var id: String { rawValue }
+}
+
+/// Global Activity Mission Control:
+/// Left open-canvas activity list + 0.5pt hairline + full-height right detail pane
+/// supporting both longitudinal Timeline and on-demand Execution Tree views.
+struct ActivityWorkspaceView: View {
+  @ObservedObject var model: NativeWorkspace
+  @Binding var sidebarCollapsed: Bool
+  @Binding var filter: ActivityFilterTab
+  let onContinueInBot: (String) -> Void
+  @State private var selectedItemId: String?
+  @State private var detailMode: ActivityDetailMode = .timeline
+  @Environment(\.forgeTheme) private var theme
+
+  private var allItems: [DetaillessActivityItem] {
+    DetaillessActivityProjectionEngine.build(
+      records: model.records,
+      autopilotStatuses: model.planningAutopilotStatuses,
+      projectName: model.semanticProject?.displayName ?? model.project?.displayName
+    )
+  }
+
+  private var filteredItems: [DetaillessActivityItem] {
+    switch filter {
+    case .all:
+      return allItems
+    case .running:
+      return allItems.filter { $0.actuallyRunning }
+    case .decision:
+      return allItems.filter { $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed }
+    case .delivered:
+      return allItems.filter { $0.status == .delivered }
+    case .schedules:
+      return []
+    }
+  }
+
+  private var selectedItem: DetaillessActivityItem? {
+    if let selectedItemId, let match = filteredItems.first(where: { $0.id == selectedItemId }) {
+      return match
+    }
+    return filteredItems.first
+  }
+
+  private var runningCount: Int { allItems.filter(\.actuallyRunning).count }
+
+  var body: some View {
+    ForgePageShell(
+      title: "活动",
+      statusPill: runningCount > 0 ? (.running, "\(runningCount) 项推进中") : nil,
+      leadingExtra: {
+        if sidebarCollapsed {
+          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
+            sidebarCollapsed = false
+          }
+        }
+      },
+      trailing: {
+        HStack(spacing: 8) {
+          ForgeInlineTabBar(
+            options: ActivityFilterTab.allCases,
+            selection: $filter,
+            title: { $0.rawValue }
+          )
+          Button("工作流") {
+            NotificationCenter.default.post(
+              name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
+          }
+          .buttonStyle(.forgeGhost)
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise",
+            helpText: "刷新活动",
+            isLoading: filter == .schedules ? model.schedulesLoading : false
+          ) {
+            Task { await reloadActiveTab() }
+          }
+        }
+      }
+    ) {
+      if filter == .schedules {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 16) {
+            schedulesSection
+          }
+          .frame(maxWidth: 920, alignment: .leading)
+          .padding(theme.metrics.canvasPadding)
+        }
+        .task(id: filter) { await reloadActiveTab() }
+      } else if filteredItems.isEmpty {
+        ScrollView {
+          ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
+            Button("在对话中交代新任务") {
+              onContinueInBot("")
+            }
+            .buttonStyle(.forgeSecondary)
+          }
+          .padding(theme.metrics.canvasPadding)
+        }
+        .task(id: filter) { await reloadActiveTab() }
+      } else {
+        HStack(spacing: 0) {
+          ScrollView {
+            ForgeListContainer {
+              ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
+                let isSelected = selectedItem?.id == item.id
+                Button {
+                  selectedItemId = item.id
+                } label: {
+                  ForgeListRow(
+                    showDivider: idx < filteredItems.count - 1,
+                    selected: isSelected,
+                    verticalPadding: 10
+                  ) {
+                    HStack(spacing: 10) {
+                      ForgeStatusDot(status: item.status)
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                          .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                          .foregroundStyle(theme.ink.primary.color)
+                          .lineLimit(1)
+                        Text(item.blocker ?? item.stageSummary)
+                          .font(.system(size: 11.5))
+                          .foregroundStyle(
+                            item.blocker != nil ? theme.semantic.decision.color : theme.ink.secondary.color
+                          )
+                          .lineLimit(1)
+                      }
+                      Spacer(minLength: 8)
+                      ForgeStatusPill(status: item.status)
+                    }
+                  }
+                }
+                .buttonStyle(.plain)
+              }
+            }
+            .padding(theme.metrics.canvasPadding)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+          if let detail = selectedItem {
+            Rectangle()
+              .fill(theme.strokes.hairline.color)
+              .frame(width: 0.5)
+            activityDetailPane(detail)
+              .frame(width: 390)
+              .frame(maxHeight: .infinity)
+          }
+        }
+        .task(id: filter) { await reloadActiveTab() }
+      }
+    }
+  }
+
+  private func activityDetailPane(_ item: DetaillessActivityItem) -> some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Text(item.title)
+          .font(.system(size: 12.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        Spacer()
+        ForgeInlineTabBar(
+          options: ActivityDetailMode.allCases,
+          selection: $detailMode,
+          title: { $0.rawValue }
+        )
+      }
+      .padding(.horizontal, 14)
+      .frame(height: 40)
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          HStack(spacing: 8) {
+            ForgeStatusPill(status: item.status)
+            Text(item.taskRef)
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+
+          if detailMode == .tree {
+            activityTreeView(item)
+          } else {
+            activityTimelineView(item)
+          }
+
+          Rectangle()
+            .fill(theme.strokes.hairline.color)
+            .frame(height: 0.5)
+
+          VStack(alignment: .leading, spacing: 6) {
+            if let projectName = item.projectName { detailLine("工作区", projectName) }
+            detailLine("阶段", item.stageSummary)
+            if let blocker = item.blocker { detailLine("阻塞", blocker) }
+            if let planId = item.currentPlanId { detailLine("计划", planId) }
+            if let runId = item.runId { detailLine("执行", runId) }
+          }
+        }
+        .padding(14)
+      }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+
+      HStack {
+        Button("回到对应对话 →") {
+          onContinueInBot("继续处理任务 \(item.title) (\(item.taskRef))")
+        }
+        .buttonStyle(.forgePrimary)
+        Spacer()
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 10)
+    }
+    .background(theme.surfaces.canvasRecessed.color)
+  }
+
+  private func activityTimelineView(_ item: DetaillessActivityItem) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      timelineStepRow(
+        title: "1. 任务受理与上下文解析",
+        subtitle: item.projectName.map { "绑定工作区：\($0)" } ?? "个人助手上下文就绪",
+        done: true
+      )
+      timelineStepRow(
+        title: "2. 阶段推进",
+        subtitle: item.stageSummary,
+        done: item.status == .delivered,
+        active: item.actuallyRunning
+      )
+      if let blocker = item.blocker, !blocker.isEmpty {
+        timelineStepRow(
+          title: "3. 等待决策 / 阻塞点",
+          subtitle: blocker,
+          done: false,
+          warning: true
+        )
+      } else {
+        timelineStepRow(
+          title: item.status == .delivered ? "3. 已交付结果" : "3. 交付与归档",
+          subtitle: item.status == .delivered ? "已完成输出并同步状态" : "待当前阶段完成后进入",
+          done: item.status == .delivered
+        )
+      }
+    }
+  }
+
+  private func timelineStepRow(
+    title: String,
+    subtitle: String,
+    done: Bool,
+    active: Bool = false,
+    warning: Bool = false
+  ) -> some View {
+    HStack(alignment: .top, spacing: 10) {
+      Circle()
+        .fill(
+          warning
+            ? theme.semantic.decision.color
+            : (done ? theme.semantic.delivered.color : (active ? theme.semantic.accent.color : theme.ink.tertiary.color))
+        )
+        .frame(width: 7, height: 7)
+        .padding(.top, 5)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+        Text(subtitle)
+          .font(.system(size: 11.5))
+          .foregroundStyle(warning ? theme.semantic.decision.color : theme.ink.secondary.color)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private func activityTreeView(_ item: DetaillessActivityItem) -> some View {
+    VStack(spacing: 10) {
+      treeNodeBox(
+        title: item.title,
+        meta: item.taskRef,
+        tone: .accent
+      )
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(width: 1, height: 12)
+      HStack(spacing: 8) {
+        treeNodeBox(
+          title: "上下文与计划",
+          meta: item.currentPlanId ?? "自动规划",
+          tone: .positive
+        )
+        treeNodeBox(
+          title: "当前阶段",
+          meta: item.actuallyRunning ? "运行中" : item.status.label,
+          tone: item.blocker != nil ? .caution : .neutral
+        )
+      }
+      if let blocker = item.blocker, !blocker.isEmpty {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(width: 1, height: 12)
+        treeNodeBox(
+          title: "人工确认 / 阻塞门禁",
+          meta: blocker,
+          tone: .caution
+        )
+      }
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity)
+    .background(
+      theme.surfaces.canvasOpaque.color,
+      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    )
+  }
+
+  private func treeNodeBox(title: String, meta: String, tone: ForgeNeutralTone) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title)
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(theme.ink.primary.color)
+        .lineLimit(1)
+      Text(meta)
+        .font(.system(size: 10.5, design: .monospaced))
+        .foregroundStyle(tone == .caution ? theme.semantic.decision.color : theme.ink.tertiary.color)
+        .lineLimit(2)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      theme.surfaces.canvasRecessed.color,
+      in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+    )
+  }
+
+  private func reloadActiveTab() async {
+    if filter == .schedules {
+      model.page = .schedule
+      await model.loadSchedulePage()
+    } else {
+      model.page = .requirement
+      await model.loadPage()
+      await model.refreshPlanningAutopilotStatuses()
+    }
+  }
+
+  @ViewBuilder
+  private var schedulesSection: some View {
+    if model.schedules.isEmpty {
+      ForgeInlineEmptyNotice("当前还没有配置定时任务。") {
+        Button("前往工作流配置") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
+        }
+        .buttonStyle(.forgeSecondary)
+      }
+    } else {
+      ForgeSectionHeader("定时任务", count: model.schedules.count)
+      ForgeListContainer {
+        ForEach(Array(model.schedules.enumerated()), id: \.element.id) { idx, item in
+          ForgeListRow(showDivider: idx < model.schedules.count - 1, verticalPadding: 10) {
+            HStack(spacing: 12) {
+              VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                  Text(item.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                  ForgeMetaBadge(
+                    text: item.enabled ? "已启用" : "已暂停",
+                    tone: item.enabled ? .positive : .neutral,
+                    showDot: true
+                  )
+                }
+                Text("\(item.trigger) · \(item.operation)")
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(theme.ink.secondary.color)
+                if let next = item.nextEligibleAt ?? item.lastTriggeredAt, !next.isEmpty {
+                  Text(item.nextEligibleAt != nil ? "下次执行：\(next)" : "最近触发：\(next)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+              }
+              Spacer()
+              HStack(spacing: 6) {
+                Button("立即触发") {
+                  model.page = .schedule
+                  Task { await model.controlSchedule(item, action: .trigger) }
+                }
+                .buttonStyle(.forgeGhost)
+                .disabled(model.schedulesLoading)
+
+                Button(item.enabled ? "暂停" : "恢复") {
+                  model.page = .schedule
+                  Task { await model.controlSchedule(item, action: item.enabled ? .pause : .resume) }
+                }
+                .buttonStyle(.forgeSecondary)
+                .disabled(model.schedulesLoading)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func detailLine(_ label: String, _ value: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Text(label)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .frame(width: 44, alignment: .leading)
+      Text(value)
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.secondary.color)
+        .textSelection(.enabled)
+    }
+  }
+}

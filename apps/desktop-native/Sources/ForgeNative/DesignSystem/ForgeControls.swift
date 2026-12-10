@@ -90,14 +90,7 @@ struct ForgeFlatButtonStyle: ButtonStyle {
   }
 
   private var borderColor: Color? {
-    switch variant {
-    case .primary, .ghost:
-      return nil
-    case .secondary:
-      return theme.strokes.hairline.color
-    case .destructive:
-      return theme.semantic.failed.color.opacity(0.28)
-    }
+    nil
   }
 }
 
@@ -116,7 +109,8 @@ extension ButtonStyle where Self == ForgeFlatButtonStyle {
   }
 }
 
-/// Strictly flat segmented control replacing macOS native beveled segmented pickers.
+/// Flat segmented control: soft light-grey outer wrapper with distinct flat selected fill,
+/// zero borders, zero wireframes, zero drop shadows.
 struct ForgeSegmentedControl<Option: Hashable>: View {
   let options: [Option]
   @Binding var selection: Option
@@ -124,6 +118,7 @@ struct ForgeSegmentedControl<Option: Hashable>: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Namespace private var indicatorNamespace
+  @State private var hoveredOption: Option?
 
   init(
     options: [Option],
@@ -139,45 +134,110 @@ struct ForgeSegmentedControl<Option: Hashable>: View {
     HStack(spacing: 2) {
       ForEach(options, id: \.self) { option in
         let isSelected = option == selection
+        let isHovered = hoveredOption == option
         Button {
           if reduceMotion {
             selection = option
           } else {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(.easeOut(duration: 0.14)) {
               selection = option
             }
           }
         } label: {
           Text(titleForOption(option))
             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-            .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+            .foregroundStyle(
+              isSelected || isHovered ? theme.ink.primary.color : theme.ink.secondary.color
+            )
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background {
               if isSelected {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                   .fill(theme.surfaces.card.color)
-                  .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                      .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
-                  }
                   .matchedGeometryEffect(id: "forge.segmented.pill", in: indicatorNamespace)
               }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+          hoveredOption = inside ? option : (hoveredOption == option ? nil : hoveredOption)
+        }
       }
     }
-    .padding(2)
+    .padding(3)
     .background(
-      theme.surfaces.canvasRecessed.color,
-      in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+      theme.surfaces.controlSecondary.color.opacity(0.8),
+      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
     )
-    .overlay {
-      RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
+  }
+}
+
+/// Flat tab switcher wrapped in a soft light-grey container with a distinct flat selected fill,
+/// zero underline, zero borders, zero shadows.
+struct ForgeInlineTabBar<Option: Hashable>: View {
+  let options: [Option]
+  @Binding var selection: Option
+  let titleForOption: (Option) -> String
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Namespace private var tabNamespace
+  @State private var hoveredOption: Option?
+
+  init(
+    options: [Option],
+    selection: Binding<Option>,
+    title: @escaping (Option) -> String
+  ) {
+    self.options = options
+    self._selection = selection
+    self.titleForOption = title
+  }
+
+  var body: some View {
+    HStack(spacing: 2) {
+      ForEach(options, id: \.self) { option in
+        let isSelected = option == selection
+        let isHovered = hoveredOption == option
+        Button {
+          if reduceMotion {
+            selection = option
+          } else {
+            withAnimation(.easeOut(duration: 0.14)) {
+              selection = option
+            }
+          }
+        } label: {
+          Text(titleForOption(option))
+            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+            .foregroundStyle(
+              isSelected || isHovered ? theme.ink.primary.color : theme.ink.secondary.color
+            )
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background {
+              if isSelected {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                  .fill(theme.surfaces.card.color)
+                  .matchedGeometryEffect(id: "forge.inlineTab.pill", in: tabNamespace)
+              }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+          hoveredOption = inside ? option : (hoveredOption == option ? nil : hoveredOption)
+        }
+      }
     }
+    .padding(3)
+    .background(
+      theme.surfaces.controlSecondary.color.opacity(0.8),
+      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    )
   }
 }
 
@@ -217,32 +277,93 @@ struct ForgeFlatIconButton: View {
   }
 }
 
-/// Reusable empty state card for flat, zero-chrome pages.
-struct ForgeEmptyStateCard: View {
-  let icon: String
-  let title: String
-  let message: String
-  var tint: Color? = nil
+/// Canonical flat 28pt search field (zero AppKit bezel, quiet 0.75pt hairline).
+struct ForgeSearchField: View {
+  let placeholder: String
+  @Binding var text: String
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
-    ForgeSurfaceCard {
-      HStack(spacing: 12) {
-        Image(systemName: icon)
-          .font(.system(size: 16, weight: .medium))
-          .foregroundStyle(tint ?? theme.semantic.accent.color)
-          .frame(width: 32, height: 32)
-          .background((tint ?? theme.semantic.accent.color).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          Text(message)
-            .font(.system(size: 11.5))
-            .foregroundStyle(theme.ink.secondary.color)
-            .fixedSize(horizontal: false, vertical: true)
+    HStack(spacing: 6) {
+      Image(systemName: "magnifyingglass")
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.tertiary.color)
+      TextField(placeholder, text: $text)
+        .textFieldStyle(.plain)
+        .font(.system(size: 12))
+        .foregroundStyle(theme.ink.primary.color)
+      if !text.isEmpty {
+        Button {
+          text = ""
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("清空搜索")
       }
     }
+    .padding(.horizontal, 9)
+    .frame(height: 28)
+    .background(
+      theme.surfaces.input.color,
+      in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+    )
+  }
+}
+
+/// Strictly flat hover-only menu trigger (no bezel, no persistent fill, no blue popup link).
+/// Enforces DESIGN_SYSTEM.md: "Dropdown triggers are flat: no bezel, persistent fill, raised popup button."
+struct ForgeFlatMenuTrigger<MenuContent: View>: View {
+  let systemName: String
+  let helpText: String
+  var title: String? = nil
+  @ViewBuilder let menuContent: MenuContent
+  @Environment(\.forgeTheme) private var theme
+  @State private var hovering = false
+
+  init(
+    systemName: String = "ellipsis",
+    helpText: String,
+    title: String? = nil,
+    @ViewBuilder menuContent: () -> MenuContent
+  ) {
+    self.systemName = systemName
+    self.helpText = helpText
+    self.title = title
+    self.menuContent = menuContent()
+  }
+
+  var body: some View {
+    Menu {
+      menuContent
+    } label: {
+      HStack(spacing: 4) {
+        Image(systemName: systemName)
+          .font(.system(size: 12, weight: .medium))
+        if let title {
+          Text(title)
+            .font(.system(size: 11.5, weight: .medium))
+          Image(systemName: "chevron.down")
+            .font(.system(size: 8.5, weight: .semibold))
+        }
+      }
+      .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
+      .padding(.horizontal, title == nil ? 0 : 8)
+      .frame(minWidth: 28, minHeight: 28)
+      .frame(height: 28)
+      .background(
+        hovering ? theme.surfaces.controlSecondary.color : .clear,
+        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(helpText)
+    .accessibilityLabel(helpText)
+    .onHover { hovering = $0 }
   }
 }

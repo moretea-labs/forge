@@ -17,9 +17,10 @@ final class ForgeDesignSystemTests: XCTestCase {
     XCTAssertFalse(light.isDark)
     XCTAssertEqual(light.surfaces.canvasOpaque.alpha, 1.0, accuracy: 0.001)
     XCTAssertLessThan(light.surfaces.sidebarGlassTint.alpha, 0.35)
-    // Soft matte porcelain canvas avoids stark pure-white glare against frosted tool rails.
+    // Soft matte porcelain canvas avoids stark pure-white glare against frosted tool rails,
+    // while crisp white cards/stages separate via pure tonal step without borders or shadows.
     XCTAssertLessThan(light.surfaces.canvasOpaque.relativeLuminance, 0.96)
-    XCTAssertLessThan(light.surfaces.card.relativeLuminance, 0.98)
+    XCTAssertGreaterThan(light.surfaces.card.relativeLuminance, light.surfaces.canvasOpaque.relativeLuminance)
     XCTAssertGreaterThan(light.surfaces.canvasOpaque.relativeLuminance, light.ink.primary.relativeLuminance + 0.5)
     XCTAssertEqual(light.radii.shell, 16)
     XCTAssertEqual(light.radii.card, 12)
@@ -27,7 +28,7 @@ final class ForgeDesignSystemTests: XCTestCase {
   }
 
   func testDetaillessNavigationPromotesLibraryOutOfSettings() {
-    XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .activity, .project, .inbox])
+    XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .activity, .project, .workflows, .inbox])
     XCTAssertEqual(DetaillessDestination.libraryCases, [.knowledge, .plugins, .usage])
     XCTAssertEqual(DetaillessDestination.utilityCases, [.settings])
   }
