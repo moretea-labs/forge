@@ -1,4 +1,9 @@
 import {
+  recordUserRequest,
+  type UserRequest,
+  type UserRequestTargetScope,
+} from '../../../packages/kernel/identity/api/index';
+import {
   assertCredentialUseAuthorized,
   authorizeCredentialUse,
   credentialUseStatus,
@@ -95,6 +100,8 @@ export interface BrokeredCredentialExecutionInput<TResult> {
   humanApprovalConfirmed?: boolean;
   autoRefreshBeforeExpiryMinutes?: number;
   autoRefreshTtlMinutes?: number;
+  recordInboxHandoffOnBlock?: boolean;
+  inboxTargetScope?: UserRequestTargetScope;
   resolveSecret: () => Promise<string> | string;
   execute: (secretMaterial: string, binding: CredentialConnectionBindingV1) => Promise<TResult> | TResult;
 }
@@ -426,6 +433,30 @@ function maybeAutoRefreshActiveGrant(params: {
 export async function executeWithBrokeredCredential<TResult>(
   input: BrokeredCredentialExecutionInput<TResult>,
 ): Promise<BrokeredCredentialExecutionResult<TResult>> {
+  try {
+    return await executeWithBrokeredCredentialInner(input);
+  } catch (error) {
+    if (input.recordInboxHandoffOnBlock) {
+      let normalizedOrigin: string | undefined;
+      try {
+        normalizedOrigin = normalizeCredentialOrigin(input.endpoint);
+      } catch {
+        normalizedOrigin = undefined;
+      }
+      recordUnattendedCredentialHandoff(input.controllerHome, error, {
+        credentialRef: input.credentialRef,
+        origin: normalizedOrigin,
+        businessScope: input.businessScope,
+        targetScope: input.inboxTargetScope,
+      });
+    }
+    throw error;
+  }
+}
+
+async function executeWithBrokeredCredentialInner<TResult>(
+  input: BrokeredCredentialExecutionInput<TResult>,
+): Promise<BrokeredCredentialExecutionResult<TResult>> {
   const credentialRef = input.credentialRef.trim();
   if (!credentialRef) throw new Error('CREDENTIAL_REF_REQUIRED');
   const executionNodeId = input.executionNodeId.trim();
@@ -577,4 +608,31 @@ export function buildUnattendedCredentialHandoff(
     };
   }
   return null;
+}
+
+export function recordUnattendedCredentialHandoff(
+  controllerHome: string,
+  error: unknown,
+  context: {
+    credentialRef: string;
+    origin?: string;
+    businessScope?: CredentialBusinessScope;
+    targetScope?: UserRequestTargetScope;
+  },
+): UserRequest | null {
+  const handoff = buildUnattendedCredentialHandoff(error, context);
+  if (!handoff) return null;
+  return recordUserRequest(controllerHome, {
+    kind: handoff.requestKind,
+    rootCauseKey: handoff.rootCauseKey,
+    title: handoff.title,
+    summary: handoff.summary,
+    actionRequired: handoff.actionRequired,
+    targetScope: context.targetScope,
+    presentation: {
+      severity: 'blocked',
+      creationReason: handoff.reason,
+      reason: handoff.reason,
+    },
+  });
 }

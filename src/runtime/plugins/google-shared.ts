@@ -1,13 +1,18 @@
 import { createHash } from 'crypto';
-import type {
-  AssistantPluginHealth,
-  AssistantPluginLifecycleState,
-  AssistantPluginPermissionScope,
-} from './types';
+import type { AssistantPluginHealth, AssistantPluginLifecycleState, AssistantPluginPermissionScope } from './types';
 import { AssistantPluginError, toAssistantPluginError } from './errors';
 import { bootstrapManagedRuntimeEnv } from '../shared/managed-env';
-import { readStoredGoogleClientSecret, readStoredGoogleRefreshToken } from '../safe-tooling/google-credential-store';
-import { readControllerPluginConfig, writeControllerPluginConfig, type PluginConfigAdapterContext } from './config-store';
+import {
+  GoogleCredentialStoreError,
+  readStoredGoogleClientSecret,
+  readStoredGoogleRefreshToken,
+} from '../safe-tooling/google-credential-store';
+import { recordUnattendedCredentialHandoff } from '../safe-tooling/brokered-connection-authorization';
+import {
+  readControllerPluginConfig,
+  writeControllerPluginConfig,
+  type PluginConfigAdapterContext,
+} from './config-store';
 
 export type GoogleProviderKind = 'mock' | 'google-workspace';
 export type GoogleService = 'gmail' | 'calendar' | 'tasks';
@@ -44,6 +49,7 @@ export interface GoogleAuthState {
   credentialSource?: string;
   accessToken?: string;
   refreshReady?: boolean;
+  keychainLocked?: boolean;
   errors: string[];
   warnings: string[];
 }
@@ -108,7 +114,8 @@ function clientIdEnvNames(service: GoogleService): string[] {
     `FORGE_${service.toUpperCase()}_CLIENT_ID`,
     service === 'calendar' ? 'FORGE_GOOGLE_CALENDAR_CLIENT_ID' : '',
     service === 'tasks' ? 'FORGE_GOOGLE_TASKS_CLIENT_ID' : '',
-    'FORGE_GOOGLE_WORKSPACE_CLIENT_ID', 'FORGE_GOOGLE_CLIENT_ID',
+    'FORGE_GOOGLE_WORKSPACE_CLIENT_ID',
+    'FORGE_GOOGLE_CLIENT_ID',
   ].filter(Boolean);
 }
 
@@ -117,7 +124,8 @@ function clientSecretEnvNames(service: GoogleService): string[] {
     `FORGE_${service.toUpperCase()}_CLIENT_SECRET`,
     service === 'calendar' ? 'FORGE_GOOGLE_CALENDAR_CLIENT_SECRET' : '',
     service === 'tasks' ? 'FORGE_GOOGLE_TASKS_CLIENT_SECRET' : '',
-    'FORGE_GOOGLE_WORKSPACE_CLIENT_SECRET', 'FORGE_GOOGLE_CLIENT_SECRET',
+    'FORGE_GOOGLE_WORKSPACE_CLIENT_SECRET',
+    'FORGE_GOOGLE_CLIENT_SECRET',
   ].filter(Boolean);
 }
 
@@ -139,7 +147,12 @@ function refreshCredentialsReady(service: GoogleService): boolean {
   return Boolean(refreshCredential(service) && firstEnv(clientIdEnvNames(service)));
 }
 
-export function installGoogleAccessToken(service: GoogleService, accessToken: string, expiresInSeconds = 3600, source = 'oauth'): void {
+export function installGoogleAccessToken(
+  service: GoogleService,
+  accessToken: string,
+  expiresInSeconds = 3600,
+  source = 'oauth',
+): void {
   const token = accessToken.trim();
   if (!token) throw new Error('GOOGLE_ACCESS_TOKEN_REQUIRED');
   GOOGLE_ACCESS_TOKEN_CACHE.set(service, {
@@ -194,7 +207,9 @@ export function defaultGoogleCalendarPluginConfig(): GoogleCalendarPluginConfig 
   };
 }
 
-export function normalizeGoogleCalendarPluginConfig(raw: Partial<GoogleCalendarPluginConfig>): GoogleCalendarPluginConfig {
+export function normalizeGoogleCalendarPluginConfig(
+  raw: Partial<GoogleCalendarPluginConfig>,
+): GoogleCalendarPluginConfig {
   return {
     ...normalizeBaseConfig(raw),
     calendarId: stringValue(raw.calendarId) ?? 'primary',
@@ -249,19 +264,34 @@ export function loadGoogleCalendarPluginConfig(
   repoRoot: string,
   context?: Pick<PluginConfigAdapterContext, 'controllerHome' | 'repoId'>,
 ): GoogleCalendarPluginConfig {
-  return loadPluginConfig(repoRoot, context, 'google-calendar', normalizeGoogleCalendarPluginConfig, defaultGoogleCalendarPluginConfig);
+  return loadPluginConfig(
+    repoRoot,
+    context,
+    'google-calendar',
+    normalizeGoogleCalendarPluginConfig,
+    defaultGoogleCalendarPluginConfig,
+  );
 }
 
 export function loadGoogleTasksPluginConfig(
   repoRoot: string,
   context?: Pick<PluginConfigAdapterContext, 'controllerHome' | 'repoId'>,
 ): GoogleTasksPluginConfig {
-  return loadPluginConfig(repoRoot, context, 'google-tasks', normalizeGoogleTasksPluginConfig, defaultGoogleTasksPluginConfig);
+  return loadPluginConfig(
+    repoRoot,
+    context,
+    'google-tasks',
+    normalizeGoogleTasksPluginConfig,
+    defaultGoogleTasksPluginConfig,
+  );
 }
 
 export type GooglePluginConfigPatch<T extends GooglePluginConfig> = Partial<Omit<T, 'schemaVersion'>>;
 
-export function saveGmailPluginConfig(context: PluginConfigAdapterContext, patch: GooglePluginConfigPatch<GmailPluginConfig>): GmailPluginConfig {
+export function saveGmailPluginConfig(
+  context: PluginConfigAdapterContext,
+  patch: GooglePluginConfigPatch<GmailPluginConfig>,
+): GmailPluginConfig {
   const current = loadGmailPluginConfig(context.repoRoot, context);
   return writePluginConfig(context, 'gmail', normalizeGmailPluginConfig({ ...current, ...patch }));
 }
@@ -301,8 +331,13 @@ export function resolveGoogleAuth(
   bootstrapManagedRuntimeEnv({ repoRoot: options.repoRoot, controllerHome: options.controllerHome });
   if (config.provider === 'mock') {
     return {
-      provider: 'mock', ready: true, authenticated: true, probed: true,
-      credentialSource: 'mock', refreshReady: false, errors: [],
+      provider: 'mock',
+      ready: true,
+      authenticated: true,
+      probed: true,
+      credentialSource: 'mock',
+      refreshReady: false,
+      errors: [],
       warnings: ['Mock provider enabled. No external credentials are persisted or required.'],
     };
   }
@@ -310,8 +345,26 @@ export function resolveGoogleAuth(
   const configured = firstEnv(tokenEnvNames(service));
   const token = cached?.accessToken ?? configured?.value;
   const probed = Boolean(token && verifiedToken(token));
-  const refreshReady = refreshCredentialsReady(service);
+  let refreshReady = false;
+  let keychainLocked = false;
+  let keychainLockError: GoogleCredentialStoreError | undefined;
+  try {
+    refreshReady = refreshCredentialsReady(service);
+  } catch (error) {
+    if (error instanceof GoogleCredentialStoreError && error.code === 'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED') {
+      keychainLocked = true;
+      keychainLockError = error;
+    } else {
+      throw error;
+    }
+  }
   if (token) {
+    const warnings = probed ? [] : ['Google access token is configured but has not passed a live provider probe yet.'];
+    if (keychainLocked) {
+      warnings.push(
+        'macOS Login Keychain is locked; unattended refresh token reads will fail until Keychain is unlocked.',
+      );
+    }
     return {
       provider: 'google-workspace',
       ready: true,
@@ -320,22 +373,53 @@ export function resolveGoogleAuth(
       credentialSource: cached?.source ?? `env:${configured?.name}`,
       accessToken: token,
       refreshReady,
+      ...(keychainLocked ? { keychainLocked: true } : {}),
       errors: [],
-      warnings: probed ? [] : ['Google access token is configured but has not passed a live provider probe yet.'],
+      warnings,
+    };
+  }
+  if (keychainLocked && keychainLockError) {
+    if (options.controllerHome) {
+      recordUnattendedCredentialHandoff(options.controllerHome, keychainLockError, {
+        credentialRef: `google:${service}`,
+        origin: 'https://oauth2.googleapis.com',
+      });
+    }
+    return {
+      provider: 'google-workspace',
+      ready: false,
+      authenticated: false,
+      probed: false,
+      refreshReady: false,
+      keychainLocked: true,
+      errors: [keychainLockError.message],
+      warnings: [
+        'macOS Login Keychain is locked; unlock Login Keychain to resume unattended Google Workspace token refresh.',
+      ],
     };
   }
   if (refreshReady) {
     const refresh = refreshCredential(service);
     return {
-      provider: 'google-workspace', ready: true, authenticated: true, probed: false, refreshReady: true,
+      provider: 'google-workspace',
+      ready: true,
+      authenticated: true,
+      probed: false,
+      refreshReady: true,
       credentialSource: refresh?.name,
       accessToken: REFRESH_REQUIRED_ACCESS_TOKEN,
       errors: [],
-      warnings: ['A refresh token is stored, but Google has not verified it. A matching OAuth client secret may also be required by the provider.'],
+      warnings: [
+        'A refresh token is stored, but Google has not verified it. A matching OAuth client secret may also be required by the provider.',
+      ],
     };
   }
   return {
-    provider: 'google-workspace', ready: false, authenticated: false, probed: false, refreshReady: false,
+    provider: 'google-workspace',
+    ready: false,
+    authenticated: false,
+    probed: false,
+    refreshReady: false,
     errors: [`Complete workspace_auth_login_prepare or set one of ${tokenEnvNames(service).join(', ')}.`],
     warnings: [],
   };
@@ -343,6 +427,7 @@ export function resolveGoogleAuth(
 
 export type GoogleReadinessMode =
   | 'disabled'
+  | 'keychain_locked'
   | 'missing_token'
   | 'live_token_unverified'
   | 'mock_provider_ready'
@@ -353,25 +438,32 @@ export function resolveGoogleReadinessMode(config: GooglePluginConfig, auth: Goo
   if (config.provider === 'mock' && auth.ready) return 'mock_provider_ready';
   if (config.provider === 'google-workspace' && auth.ready && auth.probed) return 'live_provider_ready';
   if (config.provider === 'google-workspace' && auth.authenticated) return 'live_token_unverified';
+  if (config.provider === 'google-workspace' && auth.keychainLocked) return 'keychain_locked';
   return 'missing_token';
 }
 
-export function pluginStateFromGoogleAuth(config: GooglePluginConfig, auth: GoogleAuthState): {
+export function pluginStateFromGoogleAuth(
+  config: GooglePluginConfig,
+  auth: GoogleAuthState,
+): {
   lifecycleState: AssistantPluginLifecycleState;
   health: AssistantPluginHealth;
 } {
   const readinessMode = resolveGoogleReadinessMode(config, auth);
   const ready = readinessMode === 'mock_provider_ready' || readinessMode === 'live_provider_ready';
   const lifecycleState: AssistantPluginLifecycleState = !config.enabled ? 'disabled' : ready ? 'enabled' : 'degraded';
-  const userFacingStatus = readinessMode === 'disabled'
-    ? 'disabled'
-    : readinessMode === 'mock_provider_ready'
-      ? 'mock ready'
-      : readinessMode === 'live_provider_ready'
-        ? 'ready'
-        : readinessMode === 'live_token_unverified'
-          ? 'live token unverified'
-          : 'live token missing';
+  const userFacingStatus =
+    readinessMode === 'disabled'
+      ? 'disabled'
+      : readinessMode === 'mock_provider_ready'
+        ? 'mock ready'
+        : readinessMode === 'live_provider_ready'
+          ? 'ready'
+          : readinessMode === 'live_token_unverified'
+            ? 'live token unverified'
+            : readinessMode === 'keychain_locked'
+              ? 'keychain locked'
+              : 'live token missing';
   return {
     lifecycleState,
     health: {
@@ -387,7 +479,8 @@ export function pluginStateFromGoogleAuth(config: GooglePluginConfig, auth: Goog
         provider: config.provider,
         accountEmail: config.accountEmail,
         credentialSource: auth.credentialSource,
-        credentialPersistence: 'tokens are loaded from managed process secrets and are never written to repository state',
+        credentialPersistence:
+          'tokens are loaded from managed process secrets and are never written to repository state',
         refreshReady: auth.refreshReady === true,
         readinessMode,
         userFacingStatus,
@@ -454,18 +547,27 @@ async function refreshGoogleAccessToken(service: GoogleService, timeoutMs: numbe
     });
     const raw = await response.text();
     let parsed: Record<string, unknown> = {};
-    try { parsed = raw ? JSON.parse(raw) as Record<string, unknown> : {}; } catch { parsed = { raw }; }
+    try {
+      parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      parsed = { raw };
+    }
     const accessToken = typeof parsed.access_token === 'string' ? parsed.access_token.trim() : '';
     if (!response.ok || !accessToken) {
-      const missingSecret = parsed.error === 'invalid_request'
-        && typeof parsed.error_description === 'string'
-        && /client_secret is missing/i.test(parsed.error_description);
-      throw new AssistantPluginError('PLUGIN_AUTH_FAILED', missingSecret
-        ? 'Google OAuth client secret is missing for the configured client. Restore its matching secret in macOS Keychain, or reauthorize with a new OAuth client.'
-        : 'Google refresh token exchange failed.', {
-        retryable: false,
-        details: { service, status: response.status, providerError: parsed },
-      });
+      const missingSecret =
+        parsed.error === 'invalid_request' &&
+        typeof parsed.error_description === 'string' &&
+        /client_secret is missing/i.test(parsed.error_description);
+      throw new AssistantPluginError(
+        'PLUGIN_AUTH_FAILED',
+        missingSecret
+          ? 'Google OAuth client secret is missing for the configured client. Restore its matching secret in macOS Keychain, or reauthorize with a new OAuth client.'
+          : 'Google refresh token exchange failed.',
+        {
+          retryable: false,
+          details: { service, status: response.status, providerError: parsed },
+        },
+      );
     }
     const expiresIn = typeof parsed.expires_in === 'number' ? Math.max(60, parsed.expires_in) : 3600;
     installGoogleAccessToken(service, accessToken, expiresIn, `refresh:${refreshToken.name}`);
@@ -475,7 +577,10 @@ async function refreshGoogleAccessToken(service: GoogleService, timeoutMs: numbe
   }
 }
 
-async function googleFetch(options: GoogleApiRequestOptions, accessToken: string): Promise<{ response: Response; parsed: Record<string, unknown> }> {
+async function googleFetch(
+  options: GoogleApiRequestOptions,
+  accessToken: string,
+): Promise<{ response: Response; parsed: Record<string, unknown> }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 60_000);
   const url = `${serviceBaseUrl(options.service)}${options.path}${buildQueryString(options.query ?? {})}`;
@@ -492,7 +597,11 @@ async function googleFetch(options: GoogleApiRequestOptions, accessToken: string
     });
     const raw = await response.text();
     let parsed: Record<string, unknown> = {};
-    try { parsed = raw ? JSON.parse(raw) as Record<string, unknown> : {}; } catch { parsed = { raw }; }
+    try {
+      parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      parsed = { raw };
+    }
     return { response, parsed };
   } finally {
     clearTimeout(timeout);
@@ -509,10 +618,13 @@ export async function googleApiRequest<T>(options: GoogleApiRequestOptions): Pro
     const cached = cachedGoogleToken(options.service);
     let accessToken = cached?.accessToken ?? options.accessToken;
     if (accessToken === REFRESH_REQUIRED_ACCESS_TOKEN && refreshCredentialsReady(options.service)) {
-      accessToken = await refreshGoogleAccessToken(options.service, options.timeoutMs ?? 60_000) ?? accessToken;
+      accessToken = (await refreshGoogleAccessToken(options.service, options.timeoutMs ?? 60_000)) ?? accessToken;
     }
     let attempt = await googleFetch(options, accessToken);
-    if ((attempt.response.status === 401 || attempt.response.status === 403) && refreshCredentialsReady(options.service)) {
+    if (
+      (attempt.response.status === 401 || attempt.response.status === 403) &&
+      refreshCredentialsReady(options.service)
+    ) {
       const refreshed = await refreshGoogleAccessToken(options.service, options.timeoutMs ?? 60_000);
       if (refreshed) {
         accessToken = refreshed;
@@ -523,13 +635,23 @@ export async function googleApiRequest<T>(options: GoogleApiRequestOptions): Pro
     if (response.status === 401 || response.status === 403) {
       throw new AssistantPluginError('PLUGIN_AUTH_FAILED', 'Google provider rejected the access token.', {
         retryable: false,
-        details: { service: options.service, status: response.status, providerError: parsed, refreshReady: refreshCredentialsReady(options.service) },
+        details: {
+          service: options.service,
+          status: response.status,
+          providerError: parsed,
+          refreshReady: refreshCredentialsReady(options.service),
+        },
       });
     }
     if (response.status === 429) {
       throw new AssistantPluginError('PLUGIN_RATE_LIMITED', 'Google provider rate limited the request.', {
         retryable: true,
-        details: { service: options.service, status: response.status, retryAfter: response.headers.get('retry-after') ?? undefined, providerError: parsed },
+        details: {
+          service: options.service,
+          status: response.status,
+          retryAfter: response.headers.get('retry-after') ?? undefined,
+          providerError: parsed,
+        },
       });
     }
     if (response.status >= 500) {
@@ -546,9 +668,19 @@ export async function googleApiRequest<T>(options: GoogleApiRequestOptions): Pro
     }
     VERIFIED_GOOGLE_TOKEN_FINGERPRINTS.set(tokenFingerprint(accessToken), Date.now());
     const current = cachedGoogleToken(options.service);
-    if (current?.accessToken === accessToken) GOOGLE_ACCESS_TOKEN_CACHE.set(options.service, { ...current, expiresAt: Math.max(current.expiresAt, Date.now() + 60_000) });
+    if (current?.accessToken === accessToken)
+      GOOGLE_ACCESS_TOKEN_CACHE.set(options.service, {
+        ...current,
+        expiresAt: Math.max(current.expiresAt, Date.now() + 60_000),
+      });
     return parsed as T;
   } catch (error) {
+    if (error instanceof GoogleCredentialStoreError && error.code === 'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED') {
+      throw new AssistantPluginError('PLUGIN_AUTH_FAILED', error.message, {
+        retryable: false,
+        details: { service: options.service, keychainLocked: true, code: error.code },
+      });
+    }
     if (error instanceof Error && error.name === 'AbortError') {
       throw new AssistantPluginError('PLUGIN_PROVIDER_TIMEOUT', 'Google provider request timed out.', {
         retryable: true,
@@ -556,17 +688,16 @@ export async function googleApiRequest<T>(options: GoogleApiRequestOptions): Pro
       });
     }
     throw toAssistantPluginError(error, {
-      code: 'PLUGIN_PROVIDER_ERROR', message: 'Google provider request failed.', retryable: true, details: { service: options.service },
+      code: 'PLUGIN_PROVIDER_ERROR',
+      message: 'Google provider request failed.',
+      retryable: true,
+      details: { service: options.service },
     });
   }
 }
 
 export function encodeBase64Url(value: string): string {
-  return Buffer.from(value, 'utf-8')
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
+  return Buffer.from(value, 'utf-8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 export function stableMockId(prefix: string, payload: Record<string, unknown>): string {

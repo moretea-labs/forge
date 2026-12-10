@@ -6,6 +6,13 @@ import {
   executeBrokeredHttpApiConnector,
   type HttpApiConnectorConfig,
 } from '../../src/runtime/plugins/http-api-connector';
+import { listUserRequests } from '../../packages/kernel/identity/api/index';
+import {
+  clearGoogleAuthCachesForTest,
+  pluginStateFromGoogleAuth,
+  resolveGoogleAuth,
+  resolveGoogleReadinessMode,
+} from '../../src/runtime/plugins/google-shared';
 import {
   GoogleCredentialStoreError,
   isMacKeychainLockedError,
@@ -18,6 +25,7 @@ import {
   enrollBrokeredCredentialConnection,
   executeWithBrokeredCredential,
   listBrokeredCredentialConnections,
+  recordUnattendedCredentialHandoff,
   normalizeCredentialOrigin,
   readBrokeredCredentialBinding,
   refreshBrokeredCredentialConnection,
@@ -582,5 +590,134 @@ describe('Unattended credential resilience (#288)', () => {
     });
     expect(approvalHandoff?.actionRequired).toBe('grant_permission');
     expect(approvalHandoff?.requestKind).toBe('user_decision_request');
+  });
+
+  test('auto-records deduplicated secret-free rh_inbox UserRequests on unattended credential blocks', async () => {
+    const controllerHome = home();
+    enrollBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'google:gmail:autopilot',
+      endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages',
+      protocol: 'oauth2',
+      executionNodeId: 'node-mac-1',
+      allowedBusinessScopes: ['read', 'publish'],
+      mfaOrHumanGateRequiredForHighRisk: true,
+      confirmAuthorization: true,
+      expiresInMinutes: 60,
+    });
+
+    const secret = 'oauth-super-secret-value-999';
+    await expect(
+      executeWithBrokeredCredential({
+        controllerHome,
+        credentialRef: 'google:gmail:autopilot',
+        endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages',
+        executionNodeId: 'node-mac-1',
+        businessScope: 'read',
+        challengeState: 'mfa_required',
+        recordInboxHandoffOnBlock: true,
+        resolveSecret: () => secret,
+        execute: () => 'never',
+      }),
+    ).rejects.toThrow('CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED');
+
+    await expect(
+      executeWithBrokeredCredential({
+        controllerHome,
+        credentialRef: 'google:gmail:autopilot',
+        endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages',
+        executionNodeId: 'node-mac-1',
+        businessScope: 'read',
+        challengeState: 'mfa_required',
+        recordInboxHandoffOnBlock: true,
+        resolveSecret: () => secret,
+        execute: () => 'never',
+      }),
+    ).rejects.toThrow('CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED');
+
+    await expect(
+      executeWithBrokeredCredential({
+        controllerHome,
+        credentialRef: 'google:gmail:autopilot',
+        endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages',
+        executionNodeId: 'node-mac-1',
+        businessScope: 'read',
+        recordInboxHandoffOnBlock: true,
+        resolveSecret: () => {
+          throw new GoogleCredentialStoreError(
+            'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED',
+            'gmail',
+            'refresh-token',
+            'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED: User interaction is not allowed.',
+          );
+        },
+        execute: () => 'never',
+      }),
+    ).rejects.toThrow('GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED');
+
+    const requests = listUserRequests(controllerHome);
+    expect(requests.length).toBe(2);
+    expect(requests.some((req) => req.presentation?.reason === 'CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED')).toBe(true);
+    expect(requests.some((req) => req.presentation?.reason === 'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED')).toBe(true);
+    expect(JSON.stringify(requests)).not.toContain(secret);
+
+    const direct = recordUnattendedCredentialHandoff(controllerHome, new Error('CREDENTIAL_HUMAN_APPROVAL_REQUIRED'), {
+      credentialRef: 'google:gmail:autopilot',
+      origin: 'https://gmail.googleapis.com',
+      businessScope: 'publish',
+    });
+    expect(direct?.kind).toBe('user_decision_request');
+    expect(direct?.actionRequired).toBe('grant_permission');
+  });
+
+  test('surfaces keychain_locked readiness in resolveGoogleAuth and records an inbox handoff request', () => {
+    const controllerHome = home();
+    clearGoogleAuthCachesForTest();
+    const savedEnv = {
+      FORGE_GMAIL_ACCESS_TOKEN: process.env.FORGE_GMAIL_ACCESS_TOKEN,
+      FORGE_GOOGLE_WORKSPACE_ACCESS_TOKEN: process.env.FORGE_GOOGLE_WORKSPACE_ACCESS_TOKEN,
+      FORGE_GOOGLE_ACCESS_TOKEN: process.env.FORGE_GOOGLE_ACCESS_TOKEN,
+      FORGE_GMAIL_REFRESH_TOKEN: process.env.FORGE_GMAIL_REFRESH_TOKEN,
+      FORGE_GOOGLE_WORKSPACE_REFRESH_TOKEN: process.env.FORGE_GOOGLE_WORKSPACE_REFRESH_TOKEN,
+      FORGE_GOOGLE_REFRESH_TOKEN: process.env.FORGE_GOOGLE_REFRESH_TOKEN,
+    };
+    for (const key of Object.keys(savedEnv)) {
+      delete process.env[key];
+    }
+
+    setGoogleCredentialStoreAdapterForTest({
+      available: () => true,
+      read: () => {
+        throw new GoogleCredentialStoreError(
+          'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED',
+          'gmail',
+          'refresh-token',
+          'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED: macOS Login Keychain is locked.',
+        );
+      },
+      write: () => {},
+    });
+
+    try {
+      const config = { schemaVersion: 1 as const, enabled: true, provider: 'google-workspace' as const };
+      const auth = resolveGoogleAuth('gmail', config, { controllerHome });
+      expect(auth.ready).toBe(false);
+      expect(auth.keychainLocked).toBe(true);
+      expect(resolveGoogleReadinessMode(config, auth)).toBe('keychain_locked');
+      const state = pluginStateFromGoogleAuth(config, auth);
+      expect(state.health.details?.userFacingStatus).toBe('keychain locked');
+
+      const requests = listUserRequests(controllerHome);
+      expect(requests.length).toBe(1);
+      expect(requests[0]?.actionRequired).toBe('login');
+      expect(requests[0]?.presentation?.reason).toBe('GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED');
+    } finally {
+      setGoogleCredentialStoreAdapterForTest(undefined);
+      clearGoogleAuthCachesForTest();
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
