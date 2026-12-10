@@ -10,6 +10,7 @@ import {
   getBotToolDescriptors,
   getComponent,
   getSubsystem,
+  getSubsystemUiFile,
   importExtensionBackup,
   invokeSubsystemAction,
   listExtensions,
@@ -18,12 +19,17 @@ import {
   saveSubsystem,
   setExtensionEnabled,
 } from '../../../src/runtime/extensions';
+import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/presets/investment-tracker';
 import { result } from './result-adapter';
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function parseActionParams(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
 export function executeControllerExtensionsAction(
@@ -49,15 +55,48 @@ export function executeControllerExtensionsAction(
         botTools: getBotToolDescriptors(controllerHome),
       });
     }
-    case 'invoke_subsystem': {
+    case 'get_subsystem_ui': {
+      const id = String(input.id ?? input.extensionId ?? '').trim();
+      const relativePath = typeof input.relativePath === 'string' ? input.relativePath : undefined;
+      return result(getSubsystemUiFile(id, relativePath, controllerHome));
+    }
+    case 'query_subsystem': {
       const id = String(input.id ?? input.extensionId ?? '').trim();
       const actionName = String(input.actionName ?? input.action ?? '').trim();
-      const params = Array.isArray(input.params) ? input.params : [];
+      const params = parseActionParams(input.params);
       return result({
         id,
         actionName,
         data: invokeSubsystemAction(id, actionName, params, controllerHome),
       });
+    }
+    case 'invoke_subsystem': {
+      const id = String(input.id ?? input.extensionId ?? '').trim();
+      const actionName = String(input.actionName ?? input.action ?? '').trim();
+      const params = parseActionParams(input.params);
+      return result({
+        id,
+        actionName,
+        data: invokeSubsystemAction(id, actionName, params, controllerHome),
+      });
+    }
+    case 'install_preset': {
+      const presetId = String(input.presetId ?? '').trim();
+      if (presetId === 'investment-tracker') {
+        return result({
+          presetId,
+          installed: installInvestmentTrackerPreset(controllerHome),
+        });
+      }
+      return result(
+        {
+          error: {
+            code: 'EXTENSION_PRESET_UNSUPPORTED',
+            message: `Unsupported extension preset: ${presetId || '<empty>'}`,
+          },
+        },
+        true,
+      );
     }
     case 'save_component': {
       const manifest = asObject(input.manifest) as unknown as ComponentManifest;

@@ -612,7 +612,10 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
       executeWith: 'capability_execute',
       actions: {
         catalog: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        get_subsystem_ui: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        query_subsystem: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
         invoke_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        install_preset: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         save_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         save_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         set_enabled: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },

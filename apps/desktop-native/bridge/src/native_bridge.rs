@@ -839,6 +839,18 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "ext_subsystem_ui" => {
+            call_runtime_tool(
+                "capability_execute",
+                json!({
+                    "capability_id": "controller.extensions",
+                    "action": "get_subsystem_ui",
+                    "arguments": args,
+                    "request_id": request_id("native-ext-subsystem-ui")
+                }),
+            )
+            .await
+        }
         "ext_invoke" => {
             call_runtime_tool(
                 "capability_execute",
@@ -854,7 +866,11 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "ext_mutate_def" => {
             let ext_action = required_bounded(args, "action", 64)?;
             match ext_action.as_str() {
-                "save_component" | "save_subsystem" | "set_enabled" | "rollback_component" => {
+                "save_component"
+                | "save_subsystem"
+                | "set_enabled"
+                | "rollback_component"
+                | "install_preset" => {
                     call_runtime_tool(
                         "capability_execute",
                         json!({

@@ -490,3 +490,27 @@ export function importExtensionBackup(options: { bundleDir: string; controllerHo
     pendingRestartIds: [...pendingRestartIds],
   };
 }
+
+export function getSubsystemUiFile(
+  id: string,
+  relativePath: string | undefined,
+  controllerHome?: string,
+): { path: string; content: string } {
+  const manifest = getSubsystem(id, controllerHome);
+  if (!manifest) {
+    throw new Error(`SUBSYSTEM_NOT_FOUND: ${id}`);
+  }
+  const rel = relativePath?.trim() || manifest.ui?.entry || 'index.html';
+  const uiRoot = resolve(join(subsystemDir(id, controllerHome), 'ui'));
+  const resolved = resolve(uiRoot, rel);
+  if (!resolved.startsWith(uiRoot + '/') && resolved !== uiRoot) {
+    throw new Error(`INVALID_UI_RELATIVE_PATH: ${rel}`);
+  }
+  if (!existsSync(resolved)) {
+    throw new Error(`SUBSYSTEM_UI_FILE_NOT_FOUND: ${id}:${rel}`);
+  }
+  return {
+    path: rel,
+    content: readFileSync(resolved, 'utf8'),
+  };
+}
