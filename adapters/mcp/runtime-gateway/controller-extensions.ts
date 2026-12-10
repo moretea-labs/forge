@@ -318,7 +318,9 @@ export function executeControllerExtensionsAction(
       const outputDir =
         typeof input.outputDir === 'string' && input.outputDir.trim() ? input.outputDir.trim() : undefined;
       const filterKind =
-        input.kind === 'component' || input.kind === 'subsystem' || input.kind === 'plugin' ? (input.kind as ExtensionKind) : undefined;
+        input.kind === 'component' || input.kind === 'subsystem' || input.kind === 'plugin'
+          ? (input.kind as ExtensionKind)
+          : undefined;
       const filterId = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : undefined;
       const filter = filterKind && filterId ? { kind: filterKind, id: filterId } : undefined;
       return result(exportExtensionBackup({ mode, outputDir, controllerHome, filter }));
@@ -424,8 +426,7 @@ export async function executeControllerExtensionsActionAsync(
     const actionName = String(input.actionName ?? input.action ?? '').trim();
     const manifest = getUserPlugin(id, controllerHome);
     const credRef = manifest?.credentialRef?.trim();
-    const resolveSecret =
-      credRef && deps?.resolveSecret ? () => deps.resolveSecret!(credRef) : undefined;
+    const resolveSecret = credRef && deps?.resolveSecret ? () => deps.resolveSecret!(credRef) : undefined;
     const challengeState =
       input.challengeState === 'none' ||
       input.challengeState === 'mfa_required' ||

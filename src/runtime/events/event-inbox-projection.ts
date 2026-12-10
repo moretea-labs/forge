@@ -10,18 +10,12 @@
  * - Scrubs credential-like tokens (#288 boundary) and validates assertMobileReadyClientPayload.
  */
 
-import {
-  assertMobileReadyClientPayload,
-  type DetaillessInboxItem,
-} from '../../../packages/protocols/client';
+import { assertMobileReadyClientPayload, type DetaillessInboxItem } from '../../../packages/protocols/client';
 import {
   projectDetaillessInbox,
   type RawClientSignalEvent,
 } from '../control-plane/facade/detailless-client-projection';
-import type {
-  EventIngressDispatchTraceEntryV1,
-  ProcessEventIngressResult,
-} from './event-ingress-pipeline';
+import type { EventIngressDispatchTraceEntryV1, ProcessEventIngressResult } from './event-ingress-pipeline';
 
 export interface EventInboxTraceAuditEntry {
   eventId: string;

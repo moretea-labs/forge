@@ -37,37 +37,43 @@ describe('controller.backup memory and plugins providers', () => {
       const payloadRef = putCognitivePayload(sourceHome, 'Detailed architectural decision record for Forge backup.');
       const store = cognitionMemoryStore(sourceHome);
       store.transaction(() => {
-        store.write({
-          schemaVersion: 1,
-          id: 'mem-backup-1',
-          revision: 1,
-          scope,
-          facets: ['architecture', 'backup'],
-          canonicalText: 'Forge backup preserves canonical cognition units and rebuilds derived indexes on restore.',
-          concepts: ['forge-backup', 'cognition'],
-          payloadRef,
-          provenance: { sourceKind: 'knowledge', sourceId: 'adr-001', recordedAt: now, evidenceRefs: ['ev-1'] },
-          confidence: 0.95,
-          utility: 0.9,
-          tier: 'warm',
-          validFrom: now,
-          counterEvidenceRefs: [],
-        }, null);
-        store.write({
-          schemaVersion: 1,
-          id: 'mem-backup-2',
-          revision: 1,
-          scope,
-          facets: ['plugins'],
-          canonicalText: 'Plugin backups only store declarative manifests without secrets.',
-          concepts: ['forge-backup', 'plugins'],
-          provenance: { sourceKind: 'experience', recordedAt: now, evidenceRefs: ['ev-2'] },
-          confidence: 0.9,
-          utility: 0.85,
-          tier: 'warm',
-          validFrom: now,
-          counterEvidenceRefs: [],
-        }, null);
+        store.write(
+          {
+            schemaVersion: 1,
+            id: 'mem-backup-1',
+            revision: 1,
+            scope,
+            facets: ['architecture', 'backup'],
+            canonicalText: 'Forge backup preserves canonical cognition units and rebuilds derived indexes on restore.',
+            concepts: ['forge-backup', 'cognition'],
+            payloadRef,
+            provenance: { sourceKind: 'knowledge', sourceId: 'adr-001', recordedAt: now, evidenceRefs: ['ev-1'] },
+            confidence: 0.95,
+            utility: 0.9,
+            tier: 'warm',
+            validFrom: now,
+            counterEvidenceRefs: [],
+          },
+          null,
+        );
+        store.write(
+          {
+            schemaVersion: 1,
+            id: 'mem-backup-2',
+            revision: 1,
+            scope,
+            facets: ['plugins'],
+            canonicalText: 'Plugin backups only store declarative manifests without secrets.',
+            concepts: ['forge-backup', 'plugins'],
+            provenance: { sourceKind: 'experience', recordedAt: now, evidenceRefs: ['ev-2'] },
+            confidence: 0.9,
+            utility: 0.85,
+            tier: 'warm',
+            validFrom: now,
+            counterEvidenceRefs: [],
+          },
+          null,
+        );
         store.writeEdge({
           schemaVersion: 1,
           id: 'edge-1',
