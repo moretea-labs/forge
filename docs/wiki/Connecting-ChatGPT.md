@@ -8,6 +8,14 @@ Run `forge chatgpt login` on the machine and under the OS user that runs Codex f
 
 Forge uses the existing Codex executable selection (`FORGE_CODEX_EXECUTABLE` or `PATH`). Codex owns the credentials. Use the same `CODEX_HOME` as the local executor if you have configured a custom one.
 
+Run a task through the Codex App Server after signing in:
+
+```bash
+forge chatgpt run --repo . --prompt "Inspect the test suite and summarize the next improvement."
+```
+
+Runs are read-only by default. Add `--write` to allow edits in the selected workspace. The command returns a JSON receipt with the thread and turn IDs, completed command and file-change counts, and the agent's response. After a timeout or connection loss, inspect the checkout before resubmitting a write task.
+
 ## 1. Check ChatGPT availability first
 
 ChatGPT MCP availability is controlled by your ChatGPT plan/workspace and can change independently of Forge. Check OpenAI's current [Developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta) documentation before setup.

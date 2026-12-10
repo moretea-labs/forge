@@ -8,6 +8,14 @@
 
 Forge 沿用现有 Codex 可执行文件选择规则（`FORGE_CODEX_EXECUTABLE` 或 `PATH`），由 Codex 管理凭据。若执行器配置了自定义 `CODEX_HOME`，登录时也使用同一个目录。
 
+登录后，可以通过 Codex App Server 执行任务：
+
+```bash
+forge chatgpt run --repo . --prompt "检查现有测试，给出下一处可优化的地方。"
+```
+
+命令默认只读。添加 `--write` 可允许 Codex 编辑所选工作目录。JSON 回执包含线程和执行轮次 ID、已完成的命令与文件变更数，以及 Codex 的答复。写入任务超时或断开后，请先检查工作区的实际变更，再决定是否重试。
+
 ## 1. 先确认 ChatGPT 当前支持范围
 
 ChatGPT 的 MCP 能力由套餐、工作区和管理员策略决定，会独立于 Forge 变化。开始前请查看 OpenAI 当前的[开发者模式和 MCP 应用](https://help.openai.com/zh-hans-cn/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt-beta)说明。

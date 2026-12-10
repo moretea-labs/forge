@@ -1,0 +1,220 @@
+import { describe, expect, test } from 'bun:test';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { runCodexTurn } from '../../src/runtime/agents/codex-app-server';
+
+const CLI = join(import.meta.dir, '../../src/cli/index.ts');
+
+function createFakeCodex(root: string, mode: string): string {
+  const scriptPath = join(root, 'fake-codex');
+  const script = `#!/usr/bin/env bun
+import { createInterface } from 'node:readline';
+
+const mode = process.env.FAKE_CODEX_MODE || 'success';
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  console.log('codex 0.1.0-fake');
+  process.exit(0);
+}
+
+const send = (payload) => process.stdout.write(JSON.stringify(payload) + '\\n');
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+let receivedClientError = false;
+let sandboxSeen = '';
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+
+  if (msg.id === 'srv-req-1' && msg.error?.code === -32601) {
+    receivedClientError = true;
+    return;
+  }
+
+  if (msg.method === 'initialize') {
+    send({ id: msg.id, result: { protocolVersion: '1' } });
+    return;
+  }
+
+  if (msg.method === 'account/read') {
+    const accountType = mode === 'no-chatgpt' ? 'api_key' : 'chatgpt';
+    send({ id: msg.id, result: { account: { type: accountType } } });
+    return;
+  }
+
+  if (msg.method === 'thread/start') {
+    sandboxSeen = msg.params?.sandbox || '';
+    send({ id: msg.id, result: { thread: { id: 'thr_1' } } });
+    return;
+  }
+
+  if (msg.method === 'turn/start') {
+    send({ id: msg.id, result: { turn: { id: 'turn_1' } } });
+
+    if (mode === 'disconnect-mid-turn') {
+      process.exit(0);
+    }
+
+    if (mode === 'failed-turn') {
+      send({
+        method: 'turn/completed',
+        params: { threadId: 'thr_1', turn: { id: 'turn_1', status: 'failed' } },
+      });
+      return;
+    }
+
+    // Exercise server-to-client unsupported request handling (-32601).
+    send({ id: 'srv-req-1', method: 'client/unsupportedProbe', params: {} });
+
+    setTimeout(() => {
+      send({
+        method: 'item/completed',
+        params: {
+          threadId: 'thr_1',
+          turnId: 'turn_1',
+          item: { type: 'agentMessage', phase: 'commentary', text: 'thinking aloud' },
+        },
+      });
+      send({
+        method: 'item/completed',
+        params: {
+          threadId: 'thr_1',
+          turnId: 'turn_1',
+          item: { type: 'commandExecution', status: 'completed' },
+        },
+      });
+      send({
+        method: 'item/completed',
+        params: {
+          threadId: 'thr_1',
+          turnId: 'turn_1',
+          item: { type: 'commandExecution', status: 'failed' },
+        },
+      });
+      send({
+        method: 'item/completed',
+        params: {
+          threadId: 'thr_1',
+          turnId: 'turn_1',
+          item: { type: 'fileChange', status: 'completed' },
+        },
+      });
+      send({
+        method: 'item/completed',
+        params: {
+          threadId: 'thr_1',
+          turnId: 'turn_1',
+          item: {
+            type: 'agentMessage',
+            phase: 'final',
+            text: \`ok:\${sandboxSeen}:rpc_err=\${receivedClientError}\`,
+          },
+        },
+      });
+      send({
+        method: 'turn/completed',
+        params: { threadId: 'thr_1', turn: { id: 'turn_1', status: 'completed' } },
+      });
+    }, 25);
+  }
+});
+`;
+  writeFileSync(scriptPath, script, 'utf8');
+  chmodSync(scriptPath, 0o755);
+  return scriptPath;
+}
+
+async function withFakeCodex<T>(mode: string, fn: (root: string) => Promise<T>): Promise<T> {
+  const root = mkdtempSync(join(tmpdir(), 'forge-codex-app-server-'));
+  const prevExec = process.env.FORGE_CODEX_EXECUTABLE;
+  const prevMode = process.env.FAKE_CODEX_MODE;
+  try {
+    process.env.FORGE_CODEX_EXECUTABLE = createFakeCodex(root, mode);
+    process.env.FAKE_CODEX_MODE = mode;
+    return await fn(root);
+  } finally {
+    if (prevExec === undefined) delete process.env.FORGE_CODEX_EXECUTABLE;
+    else process.env.FORGE_CODEX_EXECUTABLE = prevExec;
+    if (prevMode === undefined) delete process.env.FAKE_CODEX_MODE;
+    else process.env.FAKE_CODEX_MODE = prevMode;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe('codex-app-server runCodexTurn', () => {
+  test('completes read-only and workspace-write turns, counts completed items, ignores commentary, and rejects server requests', async () => {
+    await withFakeCodex('success', async (root) => {
+      const readOnly = await runCodexTurn({
+        cwd: root,
+        prompt: 'Inspect repo',
+        write: false,
+        timeoutMs: 10_000,
+      });
+      expect(readOnly).toEqual({
+        threadId: 'thr_1',
+        turnId: 'turn_1',
+        status: 'completed',
+        commandsCompleted: 1,
+        fileChangesCompleted: 1,
+        response: 'ok:read-only:rpc_err=true',
+      });
+
+      const writeTurn = await runCodexTurn({
+        cwd: root,
+        prompt: 'Apply edit',
+        write: true,
+        timeoutMs: 10_000,
+      });
+      expect(writeTurn.response).toBe('ok:workspace-write:rpc_err=true');
+    });
+  });
+
+  test('fails closed when local Codex account is not signed in with ChatGPT', async () => {
+    await withFakeCodex('no-chatgpt', async (root) => {
+      await expect(
+        runCodexTurn({ cwd: root, prompt: 'Inspect', write: false, timeoutMs: 10_000 }),
+      ).rejects.toThrow('ChatGPT sign-in is required');
+    });
+  });
+
+  test('adds checkout inspection warning when app-server disconnects mid-turn', async () => {
+    await withFakeCodex('disconnect-mid-turn', async (root) => {
+      await expect(
+        runCodexTurn({ cwd: root, prompt: 'Edit', write: true, timeoutMs: 10_000 }),
+      ).rejects.toThrow('Inspect the checkout before retrying.');
+    });
+  });
+
+  test('throws turn failure without checkout-disconnect warning when turn ends with non-completed status', async () => {
+    await withFakeCodex('failed-turn', async (root) => {
+      let message = '';
+      try {
+        await runCodexTurn({ cwd: root, prompt: 'Inspect', write: false, timeoutMs: 10_000 });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toContain('Codex turn turn_1 ended with status failed.');
+      expect(message).not.toContain('Inspect the checkout before retrying.');
+    });
+  });
+
+  test('CLI chatgpt run validates empty prompt and excessive timeout-ms', () => {
+    const emptyPrompt = spawnSync('bun', [CLI, 'chatgpt', 'run', '--prompt', '   '], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(emptyPrompt.status).toBe(2);
+    expect(emptyPrompt.stderr).toContain('--prompt must not be empty.');
+
+    const hugeTimeout = spawnSync(
+      'bun',
+      [CLI, 'chatgpt', 'run', '--prompt', 'hello', '--timeout-ms', '9999999999'],
+      { encoding: 'utf8', timeout: 15_000 },
+    );
+    expect(hugeTimeout.status).toBe(2);
+    expect(hugeTimeout.stderr).toContain('2147483647');
+  });
+});

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
+import { runCodexTurn } from '../../runtime/agents/codex-app-server';
 import { agentProcessEnv, resolveAgentExecutable } from '../../runtime/agents/executable-resolver';
 import {
   browserDoctor,
@@ -186,6 +187,30 @@ export function buildChatgptCommand(): Command {
     .command('login-status')
     .description('Show the local Codex sign-in status')
     .action(() => runChatgptAction(() => runCodexLogin(['status'], 10_000)));
+
+  chatgpt
+    .command('run')
+    .description('Run a Codex agent turn using the local ChatGPT sign-in')
+    .requiredOption('--prompt <text>', 'Task for Codex')
+    .option('--repo <path>', 'Working directory for Codex', '.')
+    .option('--write', 'Allow Codex to edit files in the workspace')
+    .option('--timeout-ms <ms>', 'Maximum duration for the run', '600000')
+    .action((opts: { prompt: string; repo: string; write?: boolean; timeoutMs: string }) =>
+      runChatgptAction(async () => {
+        if (!opts.prompt.trim()) throw new Error('--prompt must not be empty.');
+        const timeoutMs = parsePositiveInteger('timeout-ms', opts.timeoutMs) ?? 600_000;
+        if (timeoutMs > 2_147_483_647) {
+          throw new Error('--timeout-ms must not exceed 2147483647 (Node timer maximum).');
+        }
+        const result = await runCodexTurn({
+          cwd: resolveRepoRoot(opts.repo),
+          prompt: opts.prompt,
+          write: opts.write === true,
+          timeoutMs,
+        });
+        console.log(JSON.stringify(result, null, 2));
+      }),
+    );
 
   chatgpt
     .command('browser-setup')
