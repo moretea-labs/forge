@@ -170,6 +170,10 @@ describe('controller.backup memory and plugins providers', () => {
             confirmation: 'none',
             scopes: ['weather.read'],
             argumentsSchema: { type: 'object' },
+            defaultTimeoutMs: 10_000,
+            cancellable: false,
+            idempotent: true,
+            resourceClaims: [],
           },
         ],
       });

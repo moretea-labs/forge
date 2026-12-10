@@ -102,7 +102,7 @@ export function projectEventIngressToClientInbox(
       continue;
     }
 
-    const timestamp = res.receipt.value.updatedAt || res.receipt.value.receivedAt;
+    const timestamp = res.receipt.updatedAt || res.receipt.value.receivedAt;
     for (const dispatch of res.trace.dispatches) {
       const { kind, actionRequired } = classifyDispatchSignal(dispatch);
       const projectId = dispatch.scopeId ? options?.projectIdByScopeId?.[dispatch.scopeId] : undefined;

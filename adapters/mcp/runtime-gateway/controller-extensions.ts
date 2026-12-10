@@ -389,7 +389,7 @@ export async function executeControllerExtensionsActionAsync(
       receivedAt: typeof input.receivedAt === 'string' ? input.receivedAt : undefined,
       nowMs: typeof input.nowMs === 'number' ? input.nowMs : undefined,
     });
-    return result(outcome);
+    return result(outcome as unknown as Record<string, unknown>);
   }
   if (action === 'query_bot_tool' || action === 'invoke_bot_tool') {
     const toolName = String(input.toolName ?? input.tool ?? '').trim();
@@ -417,7 +417,7 @@ export async function executeControllerExtensionsActionAsync(
       resolveSecret: deps?.resolveSecret,
       fetchImpl: deps?.fetchImpl,
     });
-    return result(invocation);
+    return result(invocation as unknown as Record<string, unknown>);
   }
   if (action === 'query_plugin' || action === 'invoke_plugin') {
     const id = String(input.id ?? input.extensionId ?? '').trim();
@@ -450,7 +450,7 @@ export async function executeControllerExtensionsActionAsync(
       resolveSecret,
       fetchImpl: deps?.fetchImpl,
     });
-    return result(invocation);
+    return result(invocation as unknown as Record<string, unknown>);
   }
   return executeControllerExtensionsAction(controllerHome, action, input);
 }
