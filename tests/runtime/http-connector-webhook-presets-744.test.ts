@@ -8,7 +8,10 @@ import {
   executeControllerExtensionsActionAsync,
 } from '../../adapters/mcp/runtime-gateway/controller-extensions';
 import { setExtensionEnabled, verifyAndIngestUserPluginWebhook } from '../../src/runtime/extensions';
-import { enrollBrokeredCredentialConnection } from '../../src/runtime/safe-tooling/brokered-connection-authorization';
+import {
+  enrollBrokeredCredentialConnection,
+  revokeBrokeredCredentialConnection,
+} from '../../src/runtime/safe-tooling/brokered-connection-authorization';
 
 const dirs: string[] = [];
 
@@ -210,5 +213,111 @@ describe('HTTP Connector presets & HMAC-SHA256 webhook ingress (#744 P2-12 + #71
         nowMs,
       }),
     ).rejects.toThrow('USER_PLUGIN_UNAVAILABLE');
+  });
+
+  test('surfaces zero-probe dimensional service status and actionable repair hints via extension_status and ingest_plugin_webhook gateway action', async () => {
+    const home = tempHome();
+    executeControllerExtensionsAction(home, 'install_preset', { presetId: 'gitlab-ci' });
+
+    // Before credential enrollment -> credential_missing with actionable repairHint
+    const beforeRes = executeControllerExtensionsAction(home, 'extension_status', {
+      kind: 'plugin',
+      id: 'gitlab-ci',
+    });
+    const before = JSON.parse((beforeRes.content[0] as { text: string }).text) as {
+      statuses: Array<{
+        id: string;
+        serviceGroup: string;
+        readiness: string;
+        credentialStatus: string;
+        webhookConfigured?: boolean;
+        repairHint?: string;
+      }>;
+    };
+    expect(before.statuses.length).toBe(1);
+    expect(before.statuses[0].serviceGroup).toBe('connected_services');
+    expect(before.statuses[0].readiness).toBe('credential_missing');
+    expect(before.statuses[0].credentialStatus).toBe('missing');
+    expect(before.statuses[0].webhookConfigured).toBe(true);
+    expect(before.statuses[0].repairHint).toContain('cred-gitlab-api');
+
+    // Enroll credential -> readiness flips immediately to ready
+    enrollBrokeredCredentialConnection({
+      controllerHome: home,
+      credentialRef: 'cred-gitlab-api',
+      endpoint: 'https://gitlab.com',
+      protocol: 'api_key',
+      executionNodeId: 'controller-local',
+      allowedBusinessScopes: ['read', 'write'],
+      confirmAuthorization: true,
+    });
+    const activeRes = executeControllerExtensionsAction(home, 'extension_status', {
+      kind: 'plugin',
+      id: 'gitlab-ci',
+    });
+    const active = JSON.parse((activeRes.content[0] as { text: string }).text) as {
+      statuses: Array<{ readiness: string; credentialStatus: string; repairHint?: string }>;
+    };
+    expect(active.statuses[0].readiness).toBe('ready');
+    expect(active.statuses[0].credentialStatus).toBe('active');
+    expect(active.statuses[0].repairHint).toBeUndefined();
+
+    // Gateway ingest_plugin_webhook works end-to-end
+    const secret = 'whsec_gateway_test_999';
+    const rawBody = JSON.stringify({ pipeline_id: 77 });
+    const nowMs = Date.parse('2026-12-10T16:00:00.000Z');
+    const tsSec = String(Math.floor(nowMs / 1000));
+    const sigHex = createHmac('sha256', secret).update(`${tsSec}.${rawBody}`, 'utf8').digest('hex');
+    const hookRes = await executeControllerExtensionsActionAsync(
+      home,
+      'ingest_plugin_webhook',
+      {
+        id: 'gitlab-ci',
+        eventType: 'ci.pipeline.succeeded',
+        rawBody,
+        headers: {
+          'x-forge-signature-256': `sha256=${sigHex}`,
+          'x-forge-timestamp': tsSec,
+        },
+        deliveryId: 'gw-deliv-77',
+        nowMs,
+      },
+      { resolveWebhookSecret: () => secret },
+    );
+    const hookParsed = JSON.parse((hookRes.content[0] as { text: string }).text) as {
+      ingested: unknown[];
+      requiresModelWakeup: boolean;
+    };
+    expect(hookParsed.ingested.length).toBe(1);
+    expect(hookParsed.requiresModelWakeup).toBe(false);
+
+    // Revoke credential -> readiness flips to credential_inactive
+    revokeBrokeredCredentialConnection({
+      controllerHome: home,
+      credentialRef: 'cred-gitlab-api',
+      reason: 'rotated',
+    });
+    const revokedRes = executeControllerExtensionsAction(home, 'extension_status', {
+      kind: 'plugin',
+      id: 'gitlab-ci',
+    });
+    const revoked = JSON.parse((revokedRes.content[0] as { text: string }).text) as {
+      statuses: Array<{ readiness: string; credentialStatus: string; repairHint?: string }>;
+    };
+    expect(revoked.statuses[0].readiness).toBe('credential_inactive');
+    expect(revoked.statuses[0].credentialStatus).toBe('inactive');
+    expect(revoked.statuses[0].repairHint).toContain('Re-authorize');
+
+    // Disabling preserves user config as disabled
+    setExtensionEnabled('plugin', 'gitlab-ci', false, home);
+    const disabledRes = executeControllerExtensionsAction(home, 'extension_status', {
+      kind: 'plugin',
+      id: 'gitlab-ci',
+    });
+    const disabled = JSON.parse((disabledRes.content[0] as { text: string }).text) as {
+      statuses: Array<{ readiness: string; enabled: boolean }>;
+    };
+    expect(disabled.statuses[0].enabled).toBe(false);
+    expect(disabled.statuses[0].readiness).toBe('disabled');
   });
 });

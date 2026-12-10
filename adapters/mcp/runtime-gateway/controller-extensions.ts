@@ -22,6 +22,7 @@ import {
   invokeSubsystemAction,
   invokeUserPluginAction,
   listExtensions,
+  listUnifiedExtensionServiceStatuses,
   revokeSubsystemCapabilities,
   rollbackComponentVersion,
   rollbackSubsystemVersion,
@@ -31,6 +32,7 @@ import {
   saveUserPlugin,
   setExtensionEnabled,
   uninstallExtension,
+  verifyAndIngestUserPluginWebhook,
 } from '../../../src/runtime/extensions';
 import {
   installGitLabCiPluginPreset,
@@ -45,6 +47,7 @@ import { result } from './result-adapter';
 
 export interface ControllerExtensionsRuntimeDeps {
   resolveSecret?: (credentialRef: string) => Promise<string> | string;
+  resolveWebhookSecret?: (pluginId: string) => Promise<string> | string;
   fetchImpl?: HttpConnectorFetch;
 }
 
@@ -117,7 +120,21 @@ export function executeControllerExtensionsAction(
         subsystems,
         userPlugins,
         installedPlugins,
+        extensionStatuses: listUnifiedExtensionServiceStatuses(controllerHome),
         botTools: getBotToolDescriptors(controllerHome),
+      });
+    }
+    case 'extension_status': {
+      const filterKind =
+        input.kind === 'component' || input.kind === 'subsystem' || input.kind === 'plugin'
+          ? (input.kind as ExtensionKind)
+          : undefined;
+      const filterId = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : undefined;
+      return result({
+        statuses: listUnifiedExtensionServiceStatuses(
+          controllerHome,
+          filterKind || filterId ? { kind: filterKind, id: filterId } : undefined,
+        ),
       });
     }
     case 'get_subsystem_ui': {
@@ -349,6 +366,31 @@ export async function executeControllerExtensionsActionAsync(
   input: Record<string, unknown>,
   deps?: ControllerExtensionsRuntimeDeps,
 ): Promise<CallToolResult> {
+  if (action === 'ingest_plugin_webhook') {
+    const id = String(input.id ?? input.extensionId ?? '').trim();
+    const eventType = String(input.eventType ?? '').trim();
+    const rawBody = typeof input.rawBody === 'string' ? input.rawBody : JSON.stringify(input.body ?? {});
+    const headers = asStringRecord(input.headers) ?? {};
+    const signingSecret = deps?.resolveWebhookSecret
+      ? await deps.resolveWebhookSecret(id)
+      : typeof input.signingSecret === 'string'
+        ? input.signingSecret
+        : '';
+    const outcome = await verifyAndIngestUserPluginWebhook({
+      id,
+      controllerHome,
+      eventType,
+      rawBody,
+      headers,
+      signingSecret,
+      deliveryId: typeof input.deliveryId === 'string' ? input.deliveryId : undefined,
+      subjectKind: typeof input.subjectKind === 'string' ? input.subjectKind : undefined,
+      subjectId: typeof input.subjectId === 'string' ? input.subjectId : undefined,
+      receivedAt: typeof input.receivedAt === 'string' ? input.receivedAt : undefined,
+      nowMs: typeof input.nowMs === 'number' ? input.nowMs : undefined,
+    });
+    return result(outcome);
+  }
   if (action === 'query_bot_tool' || action === 'invoke_bot_tool') {
     const toolName = String(input.toolName ?? input.tool ?? '').trim();
     const challengeState =
