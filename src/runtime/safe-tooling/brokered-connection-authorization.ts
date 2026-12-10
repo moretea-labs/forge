@@ -46,6 +46,9 @@ export interface CredentialConnectionBindingV1 {
   expiresAt: string;
   updatedAt: string;
   refreshCount?: number;
+  autoRefreshEnabled?: boolean;
+  autoRefreshWindowMinutes?: number;
+  autoRefreshTtlMinutes?: number;
 }
 
 export interface EnrollCredentialConnectionInput {
@@ -61,6 +64,9 @@ export interface EnrollCredentialConnectionInput {
   confirmAuthorization: boolean;
   expiresInMinutes?: number;
   principalId?: string;
+  autoRefreshEnabled?: boolean;
+  autoRefreshWindowMinutes?: number;
+  autoRefreshTtlMinutes?: number;
 }
 
 export interface BrokeredCredentialConnectionMetadata extends CredentialConnectionBindingV1 {
@@ -87,6 +93,8 @@ export interface BrokeredCredentialExecutionInput<TResult> {
   browserFallbackReason?: string;
   challengeState?: CredentialChallengeState;
   humanApprovalConfirmed?: boolean;
+  autoRefreshBeforeExpiryMinutes?: number;
+  autoRefreshTtlMinutes?: number;
   resolveSecret: () => Promise<string> | string;
   execute: (secretMaterial: string, binding: CredentialConnectionBindingV1) => Promise<TResult> | TResult;
 }
@@ -101,8 +109,18 @@ export interface BrokeredCredentialExecutionResult<TResult> {
     executionNodeId: string;
     businessScope: CredentialBusinessScope;
     executionChannel: CredentialExecutionChannel;
+    grantRefreshed?: boolean;
     credentialMaterialReturned: false;
   };
+}
+
+export interface UnattendedCredentialHandoff {
+  requestKind: 'user_action_request' | 'user_decision_request';
+  actionRequired: 'login' | 'grant_permission';
+  rootCauseKey: string;
+  title: string;
+  summary: string;
+  reason: string;
 }
 
 export function normalizeCredentialOrigin(endpoint: string): string {
@@ -185,6 +203,13 @@ export function enrollBrokeredCredentialConnection(
     grantId: enrolled.grant.grantId,
     expiresAt: enrolled.grant.expiresAt,
     updatedAt: new Date().toISOString(),
+    ...(input.autoRefreshEnabled !== undefined ? { autoRefreshEnabled: input.autoRefreshEnabled } : {}),
+    ...(input.autoRefreshWindowMinutes !== undefined
+      ? { autoRefreshWindowMinutes: Math.max(1, Math.floor(input.autoRefreshWindowMinutes)) }
+      : {}),
+    ...(input.autoRefreshTtlMinutes !== undefined
+      ? { autoRefreshTtlMinutes: Math.max(5, Math.floor(input.autoRefreshTtlMinutes)) }
+      : {}),
   };
 
   return withControlPlaneTransaction(input.controllerHome, (database) => {
@@ -357,6 +382,47 @@ export function refreshBrokeredCredentialConnection(
   };
 }
 
+function maybeAutoRefreshActiveGrant(params: {
+  controllerHome: string;
+  credentialRef: string;
+  executionNodeId: string;
+  origin: string;
+  binding: CredentialConnectionBindingV1;
+  activeGrant: ReturnType<typeof assertCredentialUseAuthorized>;
+  autoRefreshBeforeExpiryMinutes?: number;
+  autoRefreshTtlMinutes?: number;
+}): {
+  activeGrant: ReturnType<typeof assertCredentialUseAuthorized>;
+  activeBinding: CredentialConnectionBindingV1;
+  grantRefreshed: boolean;
+} {
+  const windowMinutes =
+    params.autoRefreshBeforeExpiryMinutes ??
+    (params.binding.autoRefreshEnabled ? (params.binding.autoRefreshWindowMinutes ?? 15) : 0);
+  if (windowMinutes <= 0) {
+    return { activeGrant: params.activeGrant, activeBinding: params.binding, grantRefreshed: false };
+  }
+  const remainingMs = Date.parse(params.activeGrant.expiresAt) - Date.now();
+  if (remainingMs <= 0 || remainingMs > windowMinutes * 60_000) {
+    return { activeGrant: params.activeGrant, activeBinding: params.binding, grantRefreshed: false };
+  }
+  const renewed = refreshBrokeredCredentialConnection({
+    controllerHome: params.controllerHome,
+    credentialRef: params.credentialRef,
+    executionNodeId: params.executionNodeId,
+    expiresInMinutes: params.autoRefreshTtlMinutes ?? params.binding.autoRefreshTtlMinutes ?? 120,
+    reason: 'sliding auto-refresh before grant expiry',
+  });
+  const refreshedGrant = assertCredentialUseAuthorized({
+    controllerHome: params.controllerHome,
+    credentialRef: params.credentialRef,
+    endpoint: params.origin,
+    provider: renewed.binding.provider,
+    account: renewed.binding.account,
+  });
+  return { activeGrant: refreshedGrant, activeBinding: renewed.binding, grantRefreshed: true };
+}
+
 export async function executeWithBrokeredCredential<TResult>(
   input: BrokeredCredentialExecutionInput<TResult>,
 ): Promise<BrokeredCredentialExecutionResult<TResult>> {
@@ -409,12 +475,22 @@ export async function executeWithBrokeredCredential<TResult>(
     throw new Error(`CREDENTIAL_HUMAN_APPROVAL_REQUIRED: ${input.businessScope} requires explicit human approval`);
   }
 
-  const grant = assertCredentialUseAuthorized({
+  const initialGrant = assertCredentialUseAuthorized({
     controllerHome: input.controllerHome,
     credentialRef,
     endpoint: origin,
     provider: binding.provider,
     account: binding.account,
+  });
+  const { activeGrant, activeBinding, grantRefreshed } = maybeAutoRefreshActiveGrant({
+    controllerHome: input.controllerHome,
+    credentialRef,
+    executionNodeId,
+    origin,
+    binding,
+    activeGrant: initialGrant,
+    autoRefreshBeforeExpiryMinutes: input.autoRefreshBeforeExpiryMinutes,
+    autoRefreshTtlMinutes: input.autoRefreshTtlMinutes,
   });
 
   const secretMaterial = await input.resolveSecret();
@@ -423,7 +499,7 @@ export async function executeWithBrokeredCredential<TResult>(
   }
 
   try {
-    const result = await input.execute(secretMaterial, binding);
+    const result = await input.execute(secretMaterial, activeBinding);
     if (containsSecretMaterial(result, secretMaterial)) {
       throw new Error('CREDENTIAL_SECRET_LEAK_BLOCKED: execution result attempted to return secret material');
     }
@@ -431,12 +507,13 @@ export async function executeWithBrokeredCredential<TResult>(
       result,
       receipt: {
         credentialRef,
-        grantId: grant.grantId,
+        grantId: activeGrant.grantId,
         origin,
-        protocol: binding.protocol,
+        protocol: activeBinding.protocol,
         executionNodeId,
         businessScope: input.businessScope,
         executionChannel,
+        ...(grantRefreshed ? { grantRefreshed: true } : {}),
         credentialMaterialReturned: false,
       },
     };
@@ -444,4 +521,60 @@ export async function executeWithBrokeredCredential<TResult>(
     const rawMessage = error instanceof Error ? error.message : String(error);
     throw new Error(scrubSecretFromText(rawMessage, secretMaterial));
   }
+}
+
+export function buildUnattendedCredentialHandoff(
+  error: unknown,
+  context: {
+    credentialRef: string;
+    origin?: string;
+    businessScope?: CredentialBusinessScope;
+  },
+): UnattendedCredentialHandoff | null {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const ref = context.credentialRef.trim() || 'unknown-credential';
+  const targetLabel = context.origin ? `${ref} (${context.origin})` : ref;
+
+  if (message.includes('GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED')) {
+    return {
+      requestKind: 'user_action_request',
+      actionRequired: 'login',
+      rootCauseKey: `credential:keychain_locked:${ref}`,
+      title: `需要解锁本机 Keychain 以恢复 ${ref}`,
+      summary: `后台任务读取 ${targetLabel} 的 OAuth 凭证时检测到 macOS Login Keychain 已锁定，请解锁本机后继续。`,
+      reason: 'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED',
+    };
+  }
+  if (message.includes('CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED')) {
+    return {
+      requestKind: 'user_action_request',
+      actionRequired: 'login',
+      rootCauseKey: `credential:challenge:${ref}`,
+      title: `需要完成人工验证（MFA / CAPTCHA）：${ref}`,
+      summary: `${targetLabel} 触发了 MFA 或 CAPTCHA 挑战，后台已暂停等待人工完成验证后恢复。`,
+      reason: 'CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED',
+    };
+  }
+  if (message.includes('CREDENTIAL_HUMAN_APPROVAL_REQUIRED')) {
+    const scope = context.businessScope ?? 'high_risk';
+    return {
+      requestKind: 'user_decision_request',
+      actionRequired: 'grant_permission',
+      rootCauseKey: `credential:high_risk_approval:${ref}:${scope}`,
+      title: `需要确认高风险操作（${scope}）：${ref}`,
+      summary: `${targetLabel} 请求执行高风险范围 '${scope}'，等待明确审批后再继续执行。`,
+      reason: 'CREDENTIAL_HUMAN_APPROVAL_REQUIRED',
+    };
+  }
+  if (message.includes('CREDENTIAL_USE_NOT_AUTHORIZED')) {
+    return {
+      requestKind: 'user_action_request',
+      actionRequired: 'grant_permission',
+      rootCauseKey: `credential:reauthorize:${ref}`,
+      title: `需要重新授权凭证：${ref}`,
+      summary: `${targetLabel} 的授权已过期或已撤销，请重新确认授权以恢复后台自动化。`,
+      reason: 'CREDENTIAL_USE_NOT_AUTHORIZED',
+    };
+  }
+  return null;
 }

@@ -1,5 +1,8 @@
 import {
+  type BrokeredCredentialExecutionResult,
   type CredentialBusinessScope,
+  type CredentialChallengeState,
+  executeWithBrokeredCredential,
   normalizeCredentialOrigin,
   scrubSecretFromText,
 } from '../safe-tooling/brokered-connection-authorization.js';
@@ -501,4 +504,61 @@ export async function executeHttpApiConnector(
     bodyText: text,
     ...(bodyJson !== undefined ? { bodyJson } : {}),
   };
+}
+
+export interface BrokeredHttpConnectorExecuteInput
+  extends Omit<HttpConnectorExecuteInput, 'auth' | 'grantedScopes' | 'explicitConfirmation'> {
+  controllerHome: string;
+  credentialRef: string;
+  executionNodeId: string;
+  account?: string;
+  authScheme?: 'bearer' | 'header';
+  authHeaderName?: string;
+  challengeState?: CredentialChallengeState;
+  humanApprovalConfirmed?: boolean;
+  resolveSecret: () => Promise<string> | string;
+}
+
+export async function executeBrokeredHttpApiConnector(
+  config: HttpApiConnectorConfig,
+  input: BrokeredHttpConnectorExecuteInput,
+): Promise<BrokeredCredentialExecutionResult<HttpConnectorExecutionResult>> {
+  const endpoint = config.endpoints[input.endpointId];
+  if (!endpoint) {
+    throw new HttpApiConnectorError(
+      'HTTP_CONNECTOR_ENDPOINT_UNKNOWN',
+      `Unknown endpoint '${input.endpointId}' on connector '${config.connectorId}'.`,
+    );
+  }
+  const authScheme = input.authScheme ?? 'bearer';
+  return executeWithBrokeredCredential({
+    controllerHome: input.controllerHome,
+    credentialRef: input.credentialRef,
+    endpoint: input.baseOrigin,
+    executionNodeId: input.executionNodeId,
+    businessScope: endpoint.scope,
+    account: input.account,
+    executionChannel: 'direct_api',
+    challengeState: input.challengeState,
+    humanApprovalConfirmed: input.humanApprovalConfirmed,
+    resolveSecret: input.resolveSecret,
+    execute: (secretMaterial, binding) =>
+      executeHttpApiConnector(config, {
+        endpointId: input.endpointId,
+        baseOrigin: input.baseOrigin,
+        pathParams: input.pathParams,
+        query: input.query,
+        headers: input.headers,
+        body: input.body,
+        idempotencyKey: input.idempotencyKey,
+        grantedScopes: binding.allowedBusinessScopes,
+        explicitConfirmation: input.humanApprovalConfirmed,
+        auth: {
+          type: authScheme,
+          ...(input.authHeaderName ? { headerName: input.authHeaderName } : {}),
+          secretMaterial,
+        },
+        fetchImpl: input.fetchImpl,
+      }),
+  });
 }

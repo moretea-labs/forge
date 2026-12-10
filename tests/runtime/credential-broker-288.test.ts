@@ -3,6 +3,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  executeBrokeredHttpApiConnector,
+  type HttpApiConnectorConfig,
+} from '../../src/runtime/plugins/http-api-connector';
+import {
+  GoogleCredentialStoreError,
+  isMacKeychainLockedError,
+  readStoredGoogleCredentialWithStatus,
+  readStoredGoogleRefreshToken,
+  setGoogleCredentialStoreAdapterForTest,
+} from '../../src/runtime/safe-tooling/google-credential-store';
+import {
+  buildUnattendedCredentialHandoff,
   enrollBrokeredCredentialConnection,
   executeWithBrokeredCredential,
   listBrokeredCredentialConnections,
@@ -356,5 +368,219 @@ describe('Forge Credentials & Connections broker (#288)', () => {
         expiresInMinutes: 60,
       }),
     ).toThrow('CREDENTIAL_USE_NOT_AUTHORIZED');
+  });
+
+  test('bridges HTTP API connector through brokered credential enforcement and secret-free receipts', async () => {
+    const controllerHome = home();
+    const apiToken = 'forge-secret-http-broker-token-9911';
+    const connector: HttpApiConnectorConfig = {
+      connectorId: 'vercel-ops',
+      displayName: 'Vercel Ops Connector',
+      kind: 'rest',
+      allowedOrigins: ['https://api.vercel.com'],
+      endpoints: {
+        listDeployments: {
+          id: 'listDeployments',
+          method: 'GET',
+          pathTemplate: '/v6/deployments',
+          scope: 'read',
+          idempotent: true,
+        },
+        promoteRelease: {
+          id: 'promoteRelease',
+          method: 'POST',
+          pathTemplate: '/v10/deployments/{id}/promote',
+          scope: 'publish',
+          idempotent: false,
+          requireIdempotencyKey: true,
+        },
+      },
+    };
+
+    enrollBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'cred:vercel:prod-ops',
+      endpoint: 'https://api.vercel.com',
+      protocol: 'api_key',
+      executionNodeId: 'mac-studio-primary',
+      allowedBusinessScopes: ['read', 'publish'],
+      confirmAuthorization: true,
+      expiresInMinutes: 60,
+    });
+
+    let capturedAuthHeader = '';
+    const okFetch = async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      capturedAuthHeader = headers.get('authorization') ?? '';
+      return new Response(JSON.stringify({ deployments: [{ id: 'dpl_123' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const readRes = await executeBrokeredHttpApiConnector(connector, {
+      controllerHome,
+      credentialRef: 'cred:vercel:prod-ops',
+      executionNodeId: 'mac-studio-primary',
+      endpointId: 'listDeployments',
+      baseOrigin: 'https://api.vercel.com',
+      resolveSecret: () => apiToken,
+      fetchImpl: okFetch,
+    });
+
+    expect(capturedAuthHeader).toBe(`Bearer ${apiToken}`);
+    expect(readRes.result.status).toBe(200);
+    expect(readRes.receipt.credentialMaterialReturned).toBe(false);
+    expect(readRes.receipt.businessScope).toBe('read');
+    expect(JSON.stringify(readRes)).not.toContain(apiToken);
+
+    // High-risk publish scope requires explicit human approval even when authorized on the binding.
+    await expect(
+      executeBrokeredHttpApiConnector(connector, {
+        controllerHome,
+        credentialRef: 'cred:vercel:prod-ops',
+        executionNodeId: 'mac-studio-primary',
+        endpointId: 'promoteRelease',
+        baseOrigin: 'https://api.vercel.com',
+        pathParams: { id: 'dpl_123' },
+        idempotencyKey: 'idem-promote-1',
+        resolveSecret: () => apiToken,
+        fetchImpl: okFetch,
+      }),
+    ).rejects.toThrow('CREDENTIAL_HUMAN_APPROVAL_REQUIRED');
+
+    // Secret echoed back by upstream must be blocked before returning to caller/model.
+    await expect(
+      executeBrokeredHttpApiConnector(connector, {
+        controllerHome,
+        credentialRef: 'cred:vercel:prod-ops',
+        executionNodeId: 'mac-studio-primary',
+        endpointId: 'listDeployments',
+        baseOrigin: 'https://api.vercel.com',
+        resolveSecret: () => apiToken,
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ echoed: apiToken }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      }),
+    ).rejects.toThrow('Blocked response because raw secret material was echoed in response payload.');
+  });
+});
+
+describe('Unattended credential resilience (#288)', () => {
+  afterEach(() => {
+    setGoogleCredentialStoreAdapterForTest(undefined);
+  });
+
+  test('auto-refreshes active grants approaching expiry during unattended execution without resurrecting revoked grants', async () => {
+    const controllerHome = home();
+    const secretToken = 'forge-secret-unattended-sliding-4455';
+
+    const enrolled = enrollBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'cred:unattended:cron-sync',
+      endpoint: 'https://api.github.com',
+      protocol: 'api_key',
+      executionNodeId: 'mac-studio-primary',
+      allowedBusinessScopes: ['read'],
+      confirmAuthorization: true,
+      expiresInMinutes: 5,
+      autoRefreshEnabled: true,
+      autoRefreshWindowMinutes: 10,
+      autoRefreshTtlMinutes: 90,
+    });
+
+    const run = await executeWithBrokeredCredential({
+      controllerHome,
+      credentialRef: 'cred:unattended:cron-sync',
+      endpoint: 'https://api.github.com/repos/moretea-labs/forge',
+      executionNodeId: 'mac-studio-primary',
+      businessScope: 'read',
+      resolveSecret: () => secretToken,
+      execute: (_secret, binding) => ({ ok: true, refreshCount: binding.refreshCount }),
+    });
+
+    expect(run.receipt.grantRefreshed).toBe(true);
+    expect(run.receipt.grantId).not.toBe(enrolled.value.grantId);
+    expect(run.result.refreshCount).toBe(1);
+    expect(readBrokeredCredentialBinding(controllerHome, 'cred:unattended:cron-sync')?.refreshCount).toBe(1);
+
+    // Revoking immediately blocks unattended execution even when autoRefreshEnabled is true.
+    revokeBrokeredCredentialConnection({
+      controllerHome,
+      credentialRef: 'cred:unattended:cron-sync',
+      reason: 'revoked by user',
+    });
+    await expect(
+      executeWithBrokeredCredential({
+        controllerHome,
+        credentialRef: 'cred:unattended:cron-sync',
+        endpoint: 'https://api.github.com/repos/moretea-labs/forge',
+        executionNodeId: 'mac-studio-primary',
+        businessScope: 'read',
+        resolveSecret: () => secretToken,
+        execute: () => ({ ok: true }),
+      }),
+    ).rejects.toThrow('CREDENTIAL_USE_NOT_AUTHORIZED');
+  });
+
+  test('distinguishes macOS Keychain lock from missing token and builds secret-free inbox handoff signals', () => {
+    expect(isMacKeychainLockedError({ status: 36 })).toBe(true);
+    expect(
+      isMacKeychainLockedError({ stderr: 'security: SecKeychainSearchCopyNext: User interaction is not allowed.' }),
+    ).toBe(true);
+    expect(
+      isMacKeychainLockedError({ status: 44, stderr: 'The specified item could not be found in the keychain.' }),
+    ).toBe(false);
+
+    setGoogleCredentialStoreAdapterForTest({
+      available: () => true,
+      read: (service, kind = 'refresh-token') => {
+        throw new GoogleCredentialStoreError(
+          'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED',
+          service,
+          kind,
+          'Keychain is locked while Mac is asleep.',
+        );
+      },
+      write: () => {},
+    });
+
+    const status = readStoredGoogleCredentialWithStatus('gmail', 'refresh-token');
+    expect(status).toEqual({
+      status: 'keychain_locked',
+      service: 'gmail',
+      kind: 'refresh-token',
+      errorCode: 'GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED',
+    });
+
+    let caught: unknown;
+    try {
+      readStoredGoogleRefreshToken('gmail');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(GoogleCredentialStoreError);
+
+    const keychainHandoff = buildUnattendedCredentialHandoff(caught, {
+      credentialRef: 'cred:google:gmail-primary',
+      origin: 'https://gmail.googleapis.com',
+    });
+    expect(keychainHandoff?.actionRequired).toBe('login');
+    expect(keychainHandoff?.reason).toBe('GOOGLE_CREDENTIAL_KEYCHAIN_LOCKED');
+
+    const mfaHandoff = buildUnattendedCredentialHandoff(new Error('CREDENTIAL_CHALLENGE_HANDOFF_REQUIRED'), {
+      credentialRef: 'cred:apple:asc',
+    });
+    expect(mfaHandoff?.actionRequired).toBe('login');
+    expect(mfaHandoff?.requestKind).toBe('user_action_request');
+
+    const approvalHandoff = buildUnattendedCredentialHandoff(new Error('CREDENTIAL_HUMAN_APPROVAL_REQUIRED'), {
+      credentialRef: 'cred:vercel:prod',
+      businessScope: 'publish',
+    });
+    expect(approvalHandoff?.actionRequired).toBe('grant_permission');
+    expect(approvalHandoff?.requestKind).toBe('user_decision_request');
   });
 });
