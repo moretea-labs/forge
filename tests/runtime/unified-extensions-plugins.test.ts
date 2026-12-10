@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executeControllerExtensionsAction } from '../../adapters/mcp/runtime-gateway/controller-extensions';
+import {
+  executeControllerExtensionsAction,
+  executeControllerExtensionsActionAsync,
+} from '../../adapters/mcp/runtime-gateway/controller-extensions';
 import {
   createUserPluginScaffold,
   type UserPluginManifest,
@@ -17,6 +20,7 @@ import {
   uninstallExtension,
 } from '../../src/runtime/extensions';
 import { installInvestmentTrackerPreset } from '../../src/runtime/extensions/presets/investment-tracker';
+import { enrollBrokeredCredentialConnection } from '../../src/runtime/safe-tooling/brokered-connection-authorization';
 
 const dirs: string[] = [];
 
@@ -148,5 +152,277 @@ describe('Unified Extensions entrypoint: Components + Subsystems + User-Authored
 
     const saved = saveUserPlugin(socketPlugin, home);
     expect(saved.pendingRestart).toBe(true);
+  });
+
+  test('executes unauthenticated http_connector actions via query_plugin / invoke_plugin with readOnly, origin, redirect, and permission guards', async () => {
+    const home = tempHome();
+    const manifest: UserPluginManifest = {
+      ...createUserPluginScaffold({
+        id: 'weather-feed',
+        title: 'Weather Feed',
+        allowedOrigins: ['https://api.weather.test'],
+      }),
+      actions: [
+        {
+          name: 'get_forecast',
+          description: 'Fetch weather forecast',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: { city: { type: 'string' } } },
+          outputSchema: {
+            type: 'object',
+            required: ['city', 'tempC'],
+            properties: {
+              city: { type: 'string' },
+              tempC: { type: 'number' },
+            },
+          },
+          httpEndpoint: {
+            method: 'GET',
+            pathTemplate: '/v1/forecast/{city}',
+            scope: 'read',
+            idempotent: true,
+            allowedQueryKeys: ['days'],
+          },
+        },
+        {
+          name: 'submit_report',
+          description: 'Submit crowd weather report',
+          readOnly: false,
+          inputSchema: { type: 'object', properties: { note: { type: 'string' } } },
+          httpEndpoint: {
+            method: 'POST',
+            pathTemplate: '/v1/reports',
+            scope: 'write',
+            idempotent: false,
+          },
+        },
+      ],
+    };
+    saveUserPlugin(manifest, home);
+
+    const seenUrls: string[] = [];
+    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.includes('/redirect')) {
+        return new Response(null, { status: 302, headers: { location: 'https://evil.test' } });
+      }
+      if (url.includes('/v1/forecast/bad-schema')) {
+        return new Response(JSON.stringify({ city: 'Tokyo', tempC: 'not-a-number' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ city: 'Tokyo', tempC: 19 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const queryRes = await executeControllerExtensionsActionAsync(
+      home,
+      'query_plugin',
+      {
+        id: 'weather-feed',
+        actionName: 'get_forecast',
+        pathParams: { city: 'Tokyo' },
+        query: { days: 3 },
+      },
+      { fetchImpl: mockFetch },
+    );
+    const parsed = JSON.parse((queryRes.content[0] as { text: string }).text) as {
+      brokered: boolean;
+      data: { status: number; bodyJson: { city: string; tempC: number } };
+    };
+    expect(parsed.brokered).toBe(false);
+    expect(parsed.data.status).toBe(200);
+    expect(parsed.data.bodyJson).toEqual({ city: 'Tokyo', tempC: 19 });
+    expect(seenUrls[0]).toBe('https://api.weather.test/v1/forecast/Tokyo?days=3');
+
+    // query_plugin rejects non-readOnly action
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'query_plugin',
+        { id: 'weather-feed', actionName: 'submit_report', body: { note: 'sunny' } },
+        { fetchImpl: mockFetch },
+      ),
+    ).rejects.toThrow('USER_PLUGIN_ACTION_NOT_READONLY');
+
+    // Disallowed origin blocked
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'invoke_plugin',
+        {
+          id: 'weather-feed',
+          actionName: 'get_forecast',
+          baseOrigin: 'https://evil.test',
+          pathParams: { city: 'Tokyo' },
+        },
+        { fetchImpl: mockFetch },
+      ),
+    ).rejects.toThrow('outside configured allowedOrigins');
+
+    // outputSchema validation blocks invalid response payload
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'query_plugin',
+        { id: 'weather-feed', actionName: 'get_forecast', pathParams: { city: 'bad-schema' } },
+        { fetchImpl: mockFetch },
+      ),
+    ).rejects.toThrow('SUBSYSTEM_ACTION_OUTPUT_INVALID');
+
+    // Disabling plugin blocks invocation
+    setExtensionEnabled('plugin', 'weather-feed', false, home);
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'query_plugin',
+        { id: 'weather-feed', actionName: 'get_forecast', pathParams: { city: 'Tokyo' } },
+        { fetchImpl: mockFetch },
+      ),
+    ).rejects.toThrow('USER_PLUGIN_UNAVAILABLE');
+  });
+
+  test('executes brokered-credential (#288) http_connector actions with secret injection, leak block, and high-risk confirmation gate', async () => {
+    const home = tempHome();
+    const secretToken = 'acme_live_secret_987654321';
+
+    enrollBrokeredCredentialConnection({
+      controllerHome: home,
+      credentialRef: 'cred-acme-api',
+      endpoint: 'https://api.acme.test',
+      protocol: 'api_key',
+      executionNodeId: 'controller-local',
+      allowedBusinessScopes: ['read', 'publish'],
+      mfaOrHumanGateRequiredForHighRisk: true,
+      confirmAuthorization: true,
+    });
+
+    const manifest: UserPluginManifest = {
+      ...createUserPluginScaffold({
+        id: 'acme-publisher',
+        title: 'Acme Publisher',
+        allowedOrigins: ['https://api.acme.test'],
+        credentialRef: 'cred-acme-api',
+      }),
+      actions: [
+        {
+          name: 'list_items',
+          description: 'List published items',
+          readOnly: true,
+          inputSchema: { type: 'object', properties: {} },
+          httpEndpoint: {
+            method: 'GET',
+            pathTemplate: '/v1/items',
+            scope: 'read',
+            idempotent: true,
+          },
+        },
+        {
+          name: 'publish_release',
+          description: 'Publish a release artifact',
+          readOnly: false,
+          inputSchema: { type: 'object', properties: { tag: { type: 'string' } } },
+          httpEndpoint: {
+            method: 'POST',
+            pathTemplate: '/v1/releases',
+            scope: 'publish',
+            idempotent: false,
+          },
+        },
+      ],
+    };
+    saveUserPlugin(manifest, home);
+
+    let capturedAuthHeader = '';
+    let echoSecret = false;
+    const mockFetch = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      capturedAuthHeader = headers.Authorization ?? '';
+      if (echoSecret) {
+        return new Response(JSON.stringify({ leaked: secretToken }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, count: 2 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const readRes = await executeControllerExtensionsActionAsync(
+      home,
+      'query_plugin',
+      { id: 'acme-publisher', actionName: 'list_items' },
+      {
+        resolveSecret: () => secretToken,
+        fetchImpl: mockFetch,
+      },
+    );
+    const readText = (readRes.content[0] as { text: string }).text;
+    expect(readText).not.toContain(secretToken);
+    expect(capturedAuthHeader).toBe(`Bearer ${secretToken}`);
+    const parsedRead = JSON.parse(readText) as {
+      brokered: boolean;
+      receipt: { credentialMaterialReturned: boolean; businessScope: string };
+      data: { bodyJson: { ok: boolean; count: number } };
+    };
+    expect(parsedRead.brokered).toBe(true);
+    expect(parsedRead.receipt.credentialMaterialReturned).toBe(false);
+    expect(parsedRead.receipt.businessScope).toBe('read');
+    expect(parsedRead.data.bodyJson).toEqual({ ok: true, count: 2 });
+
+    // Secret echo in upstream response is blocked
+    echoSecret = true;
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'query_plugin',
+        { id: 'acme-publisher', actionName: 'list_items' },
+        {
+          resolveSecret: () => secretToken,
+          fetchImpl: mockFetch,
+        },
+      ),
+    ).rejects.toThrow('raw secret material was echoed');
+    echoSecret = false;
+
+    // High-risk publish scope requires explicit humanApprovalConfirmed
+    await expect(
+      executeControllerExtensionsActionAsync(
+        home,
+        'invoke_plugin',
+        { id: 'acme-publisher', actionName: 'publish_release', body: { tag: 'v1.0.0' } },
+        {
+          resolveSecret: () => secretToken,
+          fetchImpl: mockFetch,
+        },
+      ),
+    ).rejects.toThrow('CREDENTIAL_HUMAN_APPROVAL_REQUIRED');
+
+    const pubRes = await executeControllerExtensionsActionAsync(
+      home,
+      'invoke_plugin',
+      {
+        id: 'acme-publisher',
+        actionName: 'publish_release',
+        body: { tag: 'v1.0.0' },
+        humanApprovalConfirmed: true,
+      },
+      {
+        resolveSecret: () => secretToken,
+        fetchImpl: mockFetch,
+      },
+    );
+    const parsedPub = JSON.parse((pubRes.content[0] as { text: string }).text) as {
+      brokered: boolean;
+      receipt: { businessScope: string };
+    };
+    expect(parsedPub.brokered).toBe(true);
+    expect(parsedPub.receipt.businessScope).toBe('publish');
   });
 });

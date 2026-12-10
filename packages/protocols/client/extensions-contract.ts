@@ -256,6 +256,8 @@ export interface UserPluginHttpEndpointSpec {
   idempotent: boolean;
   requireIdempotencyKey?: boolean;
   allowedQueryKeys?: string[];
+  maxResponseBytes?: number;
+  timeoutMs?: number;
 }
 
 export interface UserPluginActionSpec {
@@ -281,6 +283,10 @@ export interface UserPluginManifest {
   allowedOrigins?: string[];
   /** Reference to a brokered credential in Forge Credentials (#288); never store raw secrets. */
   credentialRef?: string;
+  /** How the brokered credential secret is injected into outbound HTTP requests. */
+  authScheme?: 'bearer' | 'header';
+  /** Header name used when authScheme === 'header' (defaults to 'X-API-Key'). */
+  authHeaderName?: string;
   permissions: ExtensionPermissionScope;
   actions: UserPluginActionSpec[];
   trust?: NativeBundleTrustSpec;

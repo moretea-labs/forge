@@ -19,6 +19,7 @@ import {
   getUserPlugin,
   importExtensionBackup,
   invokeSubsystemAction,
+  invokeUserPluginAction,
   listExtensions,
   revokeSubsystemCapabilities,
   rollbackComponentVersion,
@@ -31,8 +32,16 @@ import {
   uninstallExtension,
 } from '../../../src/runtime/extensions';
 import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/presets/investment-tracker';
-import { readControllerPluginManagement } from './controller-plugins';
+import type { HttpConnectorFetch } from '../../../src/runtime/plugins/http-api-connector';
+import type { CredentialChallengeState } from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
+import { listCanonicalPluginCapabilityAuthorizations } from '../../../src/runtime/plugins/capability-authorization-grants';
+import { listExternalPluginRegistrations } from '../../../src/runtime/plugins/external-registration';
 import { result } from './result-adapter';
+
+export interface ControllerExtensionsRuntimeDeps {
+  resolveSecret?: (credentialRef: string) => Promise<string> | string;
+  fetchImpl?: HttpConnectorFetch;
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -64,9 +73,36 @@ export function executeControllerExtensionsAction(
         .filter((item) => item.kind === 'plugin')
         .map((item) => getUserPlugin(item.id, controllerHome))
         .filter((item): item is UserPluginManifest => Boolean(item));
-      let installedPlugins: ReturnType<typeof readControllerPluginManagement>['plugins'] = [];
+      const now = Date.now();
+      let installedPlugins: Array<{
+        pluginId: string;
+        name: string;
+        version: string;
+        enabled: boolean;
+        transportKind: string;
+        authorizationCount: number;
+        authorizationExpiresAt?: string;
+      }> = [];
       try {
-        installedPlugins = readControllerPluginManagement(controllerHome).plugins;
+        const activeGrants = listCanonicalPluginCapabilityAuthorizations(controllerHome).filter(
+          (grant) => !grant.revokedAt && Date.parse(grant.expiresAt) > now,
+        );
+        installedPlugins = listExternalPluginRegistrations(controllerHome).map((reg) => {
+          const grants = activeGrants.filter((grant) => grant.pluginId === reg.pluginId);
+          const expiresAt = grants
+            .map((grant) => grant.expiresAt)
+            .sort()
+            .at(-1);
+          return {
+            pluginId: reg.pluginId,
+            name: reg.displayName ?? reg.pluginId,
+            version: reg.pluginVersion,
+            enabled: reg.enabled,
+            transportKind: reg.transport.kind,
+            authorizationCount: grants.length,
+            ...(expiresAt ? { authorizationExpiresAt: expiresAt } : {}),
+          };
+        });
       } catch {
         installedPlugins = [];
       }
@@ -262,4 +298,66 @@ export function executeControllerExtensionsAction(
         true,
       );
   }
+}
+
+function asStringRecord(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
+function asQueryRecord(value: unknown): Record<string, string | number | boolean | undefined> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: Record<string, string | number | boolean | undefined> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export async function executeControllerExtensionsActionAsync(
+  controllerHome: string,
+  action: string,
+  input: Record<string, unknown>,
+  deps?: ControllerExtensionsRuntimeDeps,
+): Promise<CallToolResult> {
+  if (action === 'query_plugin' || action === 'invoke_plugin') {
+    const id = String(input.id ?? input.extensionId ?? '').trim();
+    const actionName = String(input.actionName ?? input.action ?? '').trim();
+    const manifest = getUserPlugin(id, controllerHome);
+    const credRef = manifest?.credentialRef?.trim();
+    const resolveSecret =
+      credRef && deps?.resolveSecret ? () => deps.resolveSecret!(credRef) : undefined;
+    const challengeState =
+      input.challengeState === 'none' ||
+      input.challengeState === 'mfa_required' ||
+      input.challengeState === 'captcha_required'
+        ? (input.challengeState as CredentialChallengeState)
+        : undefined;
+    const invocation = await invokeUserPluginAction({
+      id,
+      actionName,
+      controllerHome,
+      baseOrigin: typeof input.baseOrigin === 'string' ? input.baseOrigin : undefined,
+      pathParams: asStringRecord(input.pathParams),
+      query: asQueryRecord(input.query),
+      headers: asStringRecord(input.headers),
+      body: input.body,
+      idempotencyKey: typeof input.idempotencyKey === 'string' ? input.idempotencyKey : undefined,
+      requireReadOnly: action === 'query_plugin',
+      executionNodeId: typeof input.executionNodeId === 'string' ? input.executionNodeId : undefined,
+      account: typeof input.account === 'string' ? input.account : undefined,
+      humanApprovalConfirmed: input.humanApprovalConfirmed === true,
+      challengeState,
+      resolveSecret,
+      fetchImpl: deps?.fetchImpl,
+    });
+    return result(invocation);
+  }
+  return executeControllerExtensionsAction(controllerHome, action, input);
 }

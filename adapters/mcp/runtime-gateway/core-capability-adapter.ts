@@ -20,7 +20,7 @@ import {
   repairControllerConnection,
 } from './controller-connection';
 import { installControllerOfficialPlugin, readControllerPluginManagement } from './controller-plugins';
-import { executeControllerExtensionsAction } from './controller-extensions';
+import { executeControllerExtensionsActionAsync } from './controller-extensions';
 import { executeControllerBackupAction } from './controller-backup';
 import {
   getWorkflowCatalogEntry,
@@ -174,7 +174,7 @@ export async function callCoreCapabilityAdapter(
       );
     }
     if (capabilityId === 'controller.extensions') {
-      return executeControllerExtensionsAction(ctx.controllerHome, action, input);
+      return await executeControllerExtensionsActionAsync(ctx.controllerHome, action, input);
     }
     if (capabilityId === 'controller.backup') {
       return executeControllerBackupAction(ctx.controllerHome, action, input);

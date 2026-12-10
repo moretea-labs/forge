@@ -92,7 +92,7 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
-      'Manage user-scoped client presentation components and embedded subsystems with isolated SQLite data, version rollback, Bot tool discovery, and backup/restore.',
+      'Manage user-scoped client presentation components, embedded subsystems, and user-authored plugins under one unified entrypoint with CAS versioning, rollback, Bot tool discovery, brokered HTTP execution, and backup/restore.',
   },
   {
     capabilityId: 'controller.backup',
@@ -631,6 +631,8 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
         save_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         scaffold_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
         save_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
+        query_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
+        invoke_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         check_subsystem_permission: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
         set_enabled: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
         rollback_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
