@@ -2136,9 +2136,98 @@ async function currentUid(): Promise<number | undefined> {
   return result.ok && Number.isInteger(value) ? value : undefined;
 }
 
+interface LaunchdPrintState {
+  status: 'running' | 'stopped' | 'transitioning' | 'absent' | 'loaded_unknown' | 'unknown';
+  stateText?: string;
+  pid?: number;
+}
+
+function parseLaunchdPrintState(printed: CommandResult): LaunchdPrintState {
+  if (!printed.ok) {
+    return launchdServiceIsAbsent(printed) ? { status: 'absent' } : { status: 'unknown' };
+  }
+  const pidMatch = printed.stdout.match(/\bpid\s*=\s*(\d+)/i);
+  const pid = pidMatch ? Number(pidMatch[1]) : undefined;
+  const stateMatch = printed.stdout.match(/\bstate\s*=\s*([^\n\r]+)/i);
+  const stateText = stateMatch?.[1]?.trim().toLowerCase();
+  if (stateText) {
+    if (stateText === 'running') return { status: 'running', stateText, pid };
+    if (stateText === 'not running' || stateText === 'stopped' || stateText === 'exited') {
+      return { status: 'stopped', stateText, pid };
+    }
+    if (/shutting down|terminating|draining|spawn scheduled|starting/.test(stateText)) {
+      return { status: 'transitioning', stateText, pid };
+    }
+  }
+  if (pid && Number.isInteger(pid)) return { status: 'running', pid };
+  return { status: 'loaded_unknown' };
+}
+
+async function reconcileLaunchdAfterKickstart(input: {
+  service: LaunchdService;
+  runCommand: CommandRunner;
+  previousPid?: number;
+  timedOut: boolean;
+  alreadyInProgress: boolean;
+  kickstartTimeoutMs: number;
+  reconcileTimeoutMs: number;
+  now: () => number;
+  wait: (ms: number) => Promise<void>;
+}): Promise<{ ok: boolean; detail: string; repairRegistration?: boolean }> {
+  const { service, runCommand, previousPid, timedOut, alreadyInProgress } = input;
+  const deadline = input.now() + input.reconcileTimeoutMs;
+  let lastPrint = parseLaunchdPrintState(await runCommand('launchctl', ['print', service.target], 5_000));
+
+  while (true) {
+    if (lastPrint.status === 'absent') {
+      return { ok: false, detail: `launchd service ${service.target} is not loaded`, repairRegistration: true };
+    }
+    if (lastPrint.status === 'loaded_unknown' && alreadyInProgress && !timedOut) {
+      return { ok: true, detail: service.target };
+    }
+    if (lastPrint.status === 'running') {
+      if (previousPid === undefined || (lastPrint.pid !== undefined && lastPrint.pid !== previousPid)) {
+        return { ok: true, detail: service.target };
+      }
+    }
+    if (lastPrint.status === 'stopped') {
+      const restarted = await runCommand('launchctl', ['kickstart', service.target], input.kickstartTimeoutMs);
+      const restartDetail = `${restarted.stderr}\n${restarted.stdout}`.trim();
+      if (restarted.ok) return { ok: true, detail: service.target };
+      const after = parseLaunchdPrintState(await runCommand('launchctl', ['print', service.target], 5_000));
+      if (after.status === 'running' && (previousPid === undefined || after.pid !== previousPid)) {
+        return { ok: true, detail: service.target };
+      }
+      return {
+        ok: false,
+        detail:
+          `launchd kickstart ${timedOut ? 'timed out' : 'returned in-progress'} while ${service.target} drained to stopped; follow-up kickstart failed: ` +
+          (restartDetail || String(restarted.status ?? 'timeout')),
+      };
+    }
+    if (input.now() >= deadline) {
+      const stateLabel = lastPrint.stateText ?? lastPrint.status;
+      return {
+        ok: false,
+        detail: `launchd kickstart ${timedOut ? `timed out after ${input.kickstartTimeoutMs}ms` : 'remained in progress'} while ${service.target} was ${stateLabel}`,
+      };
+    }
+    await input.wait(500);
+    lastPrint = parseLaunchdPrintState(await runCommand('launchctl', ['print', service.target], 5_000));
+  }
+}
+
+export interface LaunchdStartOptions {
+  kickstartTimeoutMs?: number;
+  reconcileTimeoutMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 async function ensureLaunchdServiceStarted(
   service: LaunchdService,
   runCommand: CommandRunner = command,
+  options: LaunchdStartOptions = {},
 ): Promise<{ ok: boolean; detail: string }> {
   const proveRegistered = async (): Promise<CommandResult> => runCommand('launchctl', ['print', service.target], 5_000);
 
@@ -2184,14 +2273,20 @@ async function ensureLaunchdServiceStarted(
     return { ok: true, detail: service.target };
   };
 
+  const kickstartTimeoutMs = options.kickstartTimeoutMs ?? 45_000;
+  const reconcileTimeoutMs = options.reconcileTimeoutMs ?? 15_000;
+  const now = options.now ?? Date.now;
+  const wait = options.sleep ?? sleep;
+
   const printed = await proveRegistered();
   if (!printed.ok) {
     const registered = await registerExactService('initial');
     if (!registered.ok) return registered;
   }
+  const previousPid = printed.ok ? parseLaunchdPrintState(printed).pid : undefined;
 
   const kickstart = async (): Promise<CommandResult> =>
-    runCommand('launchctl', ['kickstart', '-k', service.target], 15_000);
+    runCommand('launchctl', ['kickstart', '-k', service.target], kickstartTimeoutMs);
   let started = await kickstart();
   let kickstartDetail = started.stderr + '\n' + started.stdout;
   let serviceNotFound = /could not find service|service could not be found/i.test(kickstartDetail);
@@ -2251,7 +2346,23 @@ async function ensureLaunchdServiceStarted(
     }
   }
 
-  if (!started.ok && !alreadyInProgress) {
+  const timedOut = !started.ok && !serviceNotFound && (started.status === null || /timed out/i.test(kickstartDetail));
+  if ((!started.ok && timedOut) || alreadyInProgress) {
+    const reconciled = await reconcileLaunchdAfterKickstart({
+      service,
+      runCommand,
+      previousPid,
+      timedOut,
+      alreadyInProgress,
+      kickstartTimeoutMs,
+      reconcileTimeoutMs,
+      now,
+      wait,
+    });
+    if (reconciled.ok) return { ok: true, detail: reconciled.detail };
+    return { ok: false, detail: reconciled.detail };
+  }
+  if (!started.ok) {
     return { ok: false, detail: 'launchd kickstart failed: ' + (started.stderr || started.stdout || started.status) };
   }
   return { ok: true, detail: service.target };
@@ -2513,8 +2624,9 @@ function primaryConnectorServiceOwner(
 async function ensurePrimaryConnectorServiceStarted(
   owner: PrimaryConnectorServiceOwner,
   runCommand: CommandRunner,
+  options: LaunchdStartOptions = {},
 ): Promise<{ ok: boolean; detail: string }> {
-  if (owner.platform === 'launchd') return ensureLaunchdServiceStarted(owner.launchd!, runCommand);
+  if (owner.platform === 'launchd') return ensureLaunchdServiceStarted(owner.launchd!, runCommand, options);
   const restarted = await runCommand('systemctl', ['--user', 'restart', owner.unitName!], 15_000);
   return restarted.ok
     ? { ok: true, detail: owner.target }
@@ -2897,7 +3009,12 @@ export async function restartPrimaryConnector(
       const restartConnector =
         forceHealthyRestart || !localConnector?.ok || !connectorOwnership?.ok || !tunnelConfigured;
       if (restartConnector) {
-        const restarted = await ensurePrimaryConnectorServiceStarted(service, runCommand);
+        const restarted = await ensurePrimaryConnectorServiceStarted(service, runCommand, {
+          kickstartTimeoutMs: 45_000,
+          reconcileTimeoutMs: 15_000,
+          now,
+          sleep: wait,
+        });
         if (!restarted.ok) {
           audit(config, 'primary_connector_restart_failed', {
             serviceTarget: service.target,
@@ -4680,7 +4797,7 @@ async function activateRuntimeReleaseInternal(
               return { ok: false, detail };
             },
           });
-      let after = activated.verify;
+      const after = activated.verify;
       if (activated.ok && after.releases.active?.revision === candidate.manifest.releaseId) {
         audit(config, 'runtime_release_activation_succeeded', {
           serviceTarget: service.target,
