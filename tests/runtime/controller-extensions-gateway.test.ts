@@ -100,5 +100,31 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
     });
     const preset = JSON.parse((presetRes.content[0] as { text: string }).text) as { presetId: string };
     expect(preset.presetId).toBe('investment-tracker');
+
+    // query_subsystem enforces readOnly
+    expect(() =>
+      executeControllerExtensionsAction(home, 'query_subsystem', {
+        id: 'investment-tracker',
+        actionName: 'record_entry',
+        params: ['MSFT', 'equity', 'buy', 100, 'USD', '2026-12-02', 'Should fail'],
+      }),
+    ).toThrow('SUBSYSTEM_ACTION_NOT_READONLY');
+
+    // revoke_subsystem_capabilities & uninstall_extension via gateway
+    const revokedRes = executeControllerExtensionsAction(home, 'revoke_subsystem_capabilities', {
+      id: 'investment-tracker',
+      capabilities: ['finance.quote'],
+    });
+    const revoked = JSON.parse((revokedRes.content[0] as { text: string }).text) as {
+      manifest: { permissions: { allowedCapabilities: string[] } };
+    };
+    expect(revoked.manifest.permissions.allowedCapabilities).not.toContain('finance.quote');
+
+    const uninstalledRes = executeControllerExtensionsAction(home, 'uninstall_extension', {
+      kind: 'subsystem',
+      id: 'investment-tracker',
+    });
+    const uninstalled = JSON.parse((uninstalledRes.content[0] as { text: string }).text) as { removed: boolean };
+    expect(uninstalled.removed).toBe(true);
   });
 });

@@ -14,10 +14,13 @@ import {
   importExtensionBackup,
   invokeSubsystemAction,
   listExtensions,
+  revokeSubsystemCapabilities,
   rollbackComponentVersion,
+  rollbackSubsystemVersion,
   saveComponent,
   saveSubsystem,
   setExtensionEnabled,
+  uninstallExtension,
 } from '../../../src/runtime/extensions';
 import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/presets/investment-tracker';
 import { result } from './result-adapter';
@@ -26,8 +29,10 @@ function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-function parseActionParams(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
+function parseActionParams(value: unknown): unknown[] | Record<string, unknown> {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object') return value as Record<string, unknown>;
+  return [];
 }
 
 export function executeControllerExtensionsAction(
@@ -65,7 +70,7 @@ export function executeControllerExtensionsAction(
       return result({
         id,
         actionName,
-        data: invokeSubsystemAction(id, actionName, params, controllerHome),
+        data: invokeSubsystemAction(id, actionName, params, controllerHome, { requireReadOnly: true }),
       });
     }
     case 'invoke_subsystem': {
@@ -120,6 +125,27 @@ export function executeControllerExtensionsAction(
       return result({
         manifest: rollbackComponentVersion(id, targetVersion, controllerHome),
       });
+    }
+    case 'rollback_subsystem': {
+      const id = String(input.id ?? '').trim();
+      const targetVersion = Number(input.targetVersion);
+      return result({
+        manifest: rollbackSubsystemVersion(id, targetVersion, controllerHome),
+      });
+    }
+    case 'revoke_subsystem_capabilities': {
+      const id = String(input.id ?? '').trim();
+      const capabilities = Array.isArray(input.capabilities)
+        ? input.capabilities.filter((item): item is string => typeof item === 'string')
+        : [];
+      return result({
+        manifest: revokeSubsystemCapabilities(id, capabilities, controllerHome),
+      });
+    }
+    case 'uninstall_extension': {
+      const kind = String(input.kind ?? '') as ExtensionKind;
+      const id = String(input.id ?? '').trim();
+      return result(uninstallExtension(kind, id, controllerHome));
     }
     case 'export_backup': {
       const mode = (input.mode === 'design_only' ? 'design_only' : 'full_backup') as ExtensionBackupMode;
