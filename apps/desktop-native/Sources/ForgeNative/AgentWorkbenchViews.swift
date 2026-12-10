@@ -258,6 +258,11 @@ struct AgentPane: View {
                 openWorkSurface(AgentWorkSurface.preferredTab(selected:selectedWorkSurface,available:available))
             }
         }
+        .task {
+            if model.extensionHost.entries.isEmpty {
+                await model.refreshExtensionCatalog()
+            }
+        }
         .task(id: workSurfaceVisible && selectedWorkSurface == .changes
               ? model.checkoutId : nil) {
             // Right pane stays hidden until Changes/Files is opened.
@@ -682,6 +687,7 @@ struct AgentPane: View {
                                                 }
                                                 pendingAgentCommand = command
                                             },
+                                            componentResolver: { model.extensionHost.resolveActiveComponent(id: $0) },
                                             onReplySelection: { reply in
                                                 guard !model.busy,!model.zenRefinementActive else { return }
                                                 model.draft += model.draft.isEmpty ? reply : "\n\n" + reply
@@ -915,7 +921,8 @@ struct AgentPane: View {
                                 if !streamState.streamedAnswer.isEmpty {
                                     AgentAssistantMessageBody(
                                         text:streamState.streamedAnswer,
-                                        accessibilityIdentifierPrefix:"agent.streaming-response"
+                                        accessibilityIdentifierPrefix:"agent.streaming-response",
+                                        componentResolver: { model.extensionHost.resolveActiveComponent(id: $0) }
                                     )
                                         .accessibilityIdentifier("agent.streaming-response")
                                 }
