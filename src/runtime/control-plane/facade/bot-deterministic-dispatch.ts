@@ -20,6 +20,11 @@ import type {
   RoutableModelCandidate,
 } from '../../autopilot/model-routing';
 import type { ScopedAutopilotRunSummary } from '../../autopilot/read-model';
+import {
+  resolveIntentFirstContext,
+  type EntityRepositoryHintInput,
+  type IntentFirstContextResolution,
+} from '../../context/intent-context-resolver';
 import { createBotDelegationPlan } from './detailless-client-projection';
 
 export interface ProjectDeliveryRegistryEntry {
@@ -64,6 +69,8 @@ export interface BotDeterministicCommandInput {
   workTypePreference?: Partial<Record<ModelWorkType, ModelSelectionDirective>>;
   globalPreference?: ModelSelectionDirective;
   autoOptimizeFor?: ModelRoutingRequest['autoOptimizeFor'];
+  controllerHome?: string;
+  authorizedRepositories?: readonly EntityRepositoryHintInput[];
   nowIso?: string;
 }
 
@@ -83,6 +90,7 @@ export interface BotDeterministicCommandResult {
     requiresExactRevisionApproval: boolean;
   };
   delegationReceipt?: DetaillessBotDelegationReceipt;
+  intentContext?: IntentFirstContextResolution;
   summary: string;
   overhead: DeterministicOverheadMetrics;
 }
@@ -317,7 +325,6 @@ export function resolveBotCommandDeterministically(input: BotDeterministicComman
   // avoid model calls when already_running, blocked, completed, or no_target.
   if (intent === 'continue_delivery') {
     if (!entry || !deliveryResolution || deliveryResolution.outcome !== 'dispatch_next') {
-      const outcome = deliveryResolution?.outcome ?? 'no_target';
       const result: BotDeterministicCommandResult = {
         schemaVersion: 1,
         intent,
@@ -445,8 +452,24 @@ export function reconcileAndDispatchBotCommand(input: BotDeterministicCommandInp
       activeTarget: target,
     };
   });
-  return resolveBotCommandDeterministically({
+  const intentContext = input.controllerHome
+    ? resolveIntentFirstContext({
+        controllerHome: input.controllerHome,
+        query: input.utterance,
+        authorizedRepositories: input.authorizedRepositories,
+      })
+    : undefined;
+  const dispatchResult = resolveBotCommandDeterministically({
     ...input,
     projects: reconciledProjects,
   });
+  if (!intentContext) {
+    return dispatchResult;
+  }
+  const enriched: BotDeterministicCommandResult = {
+    ...dispatchResult,
+    intentContext,
+  };
+  assertMobileReadyClientPayload(enriched);
+  return enriched;
 }

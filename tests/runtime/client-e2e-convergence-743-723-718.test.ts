@@ -188,6 +188,24 @@ describe('Client E2E Convergence: #743 Bot + #723 Reconciler + #718 Unified Inbo
       expect(ctx.entityResolution.resolved?.projectId).toBe('proj-avela');
       expect(ctx.items.length).toBeGreaterThan(0);
 
+      const unifiedAvelaCmd = reconcileAndDispatchBotCommand({
+        utterance: '继续推进 Avela Duo sync 修复',
+        controllerHome,
+        authorizedRepositories: [{ repositoryId: 'repo_avela', displayName: 'Avela', enabled: true }],
+        projects: [
+          {
+            projectId: 'proj-avela',
+            displayName: 'Avela',
+            aliases: ['药准时', 'avela'],
+            authority: avelaCmd.authority!,
+            activeTarget: avelaCmd.deliveryResolution?.target,
+          },
+        ],
+      });
+      expect(unifiedAvelaCmd.intentContext?.advisoryOnly).toBe(true);
+      expect(unifiedAvelaCmd.intentContext?.entityResolution.mode).toBe('intent_resolved');
+      expect(unifiedAvelaCmd.intentContext?.layered.knowledge.length).toBeGreaterThan(0);
+
       // 3. #718 Event ingress (mail + non-mail) merged with direct client signals into Inbox
       createEventRule(controllerHome, {
         schemaVersion: 1,
