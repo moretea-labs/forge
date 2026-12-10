@@ -569,12 +569,28 @@ struct BotWorkspaceView: View {
         ) {
           Button {
             oneOffModelOverride = nil
+            if model.selectedProvider == "codex_chatgpt",
+              let apiProvider = model.localApiSettings?.defaultApiProfile?.providerId
+            {
+              model.selectThreadProvider(apiProvider)
+            }
           } label: {
-            if oneOffModelOverride == nil {
+            if oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt" {
               Label(
                 "Auto 智能路由（\(routingStore.policy.selectionMode.label)）", systemImage: "checkmark")
             } else {
               Text("Auto 智能路由（\(routingStore.policy.selectionMode.label)）")
+            }
+          }
+          Divider()
+          Button {
+            model.selectThreadProvider("codex_chatgpt")
+            oneOffModelOverride = "codex-chatgpt"
+          } label: {
+            if model.selectedProvider == "codex_chatgpt" {
+              Label("ChatGPT（Codex 订阅额度）", systemImage: "checkmark")
+            } else {
+              Text("ChatGPT（Codex 订阅额度）")
             }
           }
           if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
@@ -692,6 +708,9 @@ struct BotWorkspaceView: View {
   }
 
   private var activeRoutingTitle: String {
+    if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
+      return "ChatGPT · Codex"
+    }
     let profiles = model.localApiSettings?.profiles ?? []
     let availableModelIds = profiles.map(\.model).filter { !$0.isEmpty }
     let resolved = routingStore.policy.resolveEffectiveSelection(

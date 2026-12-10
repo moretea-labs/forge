@@ -1857,7 +1857,7 @@ fn normalize_local_api_config(value: Value) -> Result<Value, String> {
         }
         let configured_default = value.get("defaultProvider").and_then(Value::as_str).unwrap_or("api");
         let default_provider = if configured_default == "codex" { "api" } else { configured_default };
-        if default_provider != "api" && api_profile_id(default_provider).is_none() {
+        if default_provider != "api" && default_provider != "codex_chatgpt" && api_profile_id(default_provider).is_none() {
             return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
         }
         if let Some(id) = api_profile_id(default_provider) {
@@ -4969,6 +4969,523 @@ fn contextualize_api_turn_error(error: String, last_effect_request_id: Option<&s
     format!("FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL:{request_id}:{error}")
 }
 
+fn resolve_codex_executable() -> Result<String, String> {
+    if let Ok(explicit) = env::var("FORGE_CODEX_EXECUTABLE") {
+        let trimmed = explicit.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let candidate = dir.join("codex");
+            if candidate.is_file() {
+                return Ok(candidate.to_string_lossy().to_string());
+            }
+        }
+    }
+    let home = env::var("HOME").ok().map(PathBuf::from);
+    let mut fallbacks = vec![
+        PathBuf::from("/opt/homebrew/bin/codex"),
+        PathBuf::from("/usr/local/bin/codex"),
+        PathBuf::from("/usr/bin/codex"),
+    ];
+    if let Some(home_dir) = home {
+        fallbacks.push(home_dir.join(".npm-global/bin/codex"));
+        fallbacks.push(home_dir.join(".local/bin/codex"));
+        fallbacks.push(home_dir.join(".bun/bin/codex"));
+    }
+    for candidate in fallbacks {
+        if candidate.is_file() {
+            return Ok(candidate.to_string_lossy().to_string());
+        }
+    }
+    Err("FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())
+}
+
+async fn read_codex_chatgpt_status() -> Result<Value, String> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let codex_bin = match resolve_codex_executable() {
+        Ok(path) => path,
+        Err(_) => {
+            return Ok(json!({
+                "installed": false,
+                "signedIn": false,
+                "accountType": Value::Null,
+                "email": Value::Null,
+                "planType": Value::Null,
+                "executable": Value::Null,
+            }));
+        }
+    };
+    let mut cmd = tokio::process::Command::new(&codex_bin);
+    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "app-server", "--listen", "stdio://"])
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENAI_BASE_URL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => {
+            return Ok(json!({
+                "installed": false,
+                "signedIn": false,
+                "accountType": Value::Null,
+                "email": Value::Null,
+                "planType": Value::Null,
+                "executable": codex_bin,
+            }));
+        }
+    };
+    let mut stdin = child.stdin.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
+    let stdout = child.stdout.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let probe = async {
+        let init = serde_json::to_string(&json!({
+            "id": 1,
+            "method": "initialize",
+            "params": { "clientInfo": { "name": "forge-desktop", "title": "Forge Desktop", "version": "0.1.0" } }
+        })).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+        stdin.write_all(format!("{init}\n").as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        loop {
+            let Some(line) = lines.next_line().await.map_err(|_| "FORGE_DESKTOP_CODEX_READ_FAILED")? else {
+                return Err("FORGE_DESKTOP_CODEX_DISCONNECTED".to_string());
+            };
+            if line.trim().is_empty() { continue; }
+            let msg: Value = serde_json::from_str(&line).map_err(|_| "FORGE_DESKTOP_CODEX_PROTOCOL_INVALID")?;
+            if msg.get("id").and_then(Value::as_u64) == Some(1) && msg.get("method").is_none() {
+                if msg.get("error").is_some() { return Err("FORGE_DESKTOP_CODEX_INIT_REJECTED".into()); }
+                break;
+            }
+        }
+        let inited = serde_json::to_string(&json!({ "method": "initialized" })).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+        stdin.write_all(format!("{inited}\n").as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        let acct_req = serde_json::to_string(&json!({
+            "id": 2,
+            "method": "account/read",
+            "params": { "refreshToken": false }
+        })).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+        stdin.write_all(format!("{acct_req}\n").as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        loop {
+            let Some(line) = lines.next_line().await.map_err(|_| "FORGE_DESKTOP_CODEX_READ_FAILED")? else {
+                return Err("FORGE_DESKTOP_CODEX_DISCONNECTED".to_string());
+            };
+            if line.trim().is_empty() { continue; }
+            let msg: Value = serde_json::from_str(&line).map_err(|_| "FORGE_DESKTOP_CODEX_PROTOCOL_INVALID")?;
+            if msg.get("id").and_then(Value::as_u64) == Some(2) && msg.get("method").is_none() {
+                let account = msg.pointer("/result/account").cloned().unwrap_or(Value::Null);
+                let acct_type = account.get("type").and_then(Value::as_str).map(str::to_owned);
+                let email = account.get("email").and_then(Value::as_str).map(str::to_owned);
+                let plan_type = account.get("planType").and_then(Value::as_str).map(str::to_owned);
+                let signed_in = acct_type.as_deref() == Some("chatgpt");
+                return Ok(json!({
+                    "installed": true,
+                    "signedIn": signed_in,
+                    "accountType": acct_type,
+                    "email": email,
+                    "planType": plan_type,
+                    "executable": codex_bin,
+                }));
+            }
+        }
+    };
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), probe).await;
+    let _ = child.kill().await;
+    match result {
+        Ok(res) => res,
+        Err(_) => Err("FORGE_DESKTOP_CODEX_STATUS_TIMEOUT".to_string()),
+    }
+}
+
+async fn login_codex_chatgpt() -> Result<Value, String> {
+    use std::process::Stdio;
+    let codex_bin = resolve_codex_executable()?;
+    let mut cmd = tokio::process::Command::new(&codex_bin);
+    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "login"])
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENAI_BASE_URL")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|_| "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())?;
+    let status = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait())
+        .await
+        .map_err(|_| "FORGE_DESKTOP_CODEX_LOGIN_TIMEOUT".to_string())?
+        .map_err(|_| "FORGE_DESKTOP_CODEX_LOGIN_FAILED".to_string())?;
+    if !status.success() {
+        return Err("FORGE_DESKTOP_CODEX_LOGIN_FAILED".to_string());
+    }
+    read_codex_chatgpt_status().await
+}
+
+async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
+    host: &H,
+    history: &[Value],
+    system_instruction: &str,
+    available_tools: &[Value],
+    local_tool_session: &mut Option<LocalToolSession>,
+    repo_id: Option<String>,
+    checkout_id: Option<String>,
+    conversation_id: String,
+    repository_effect_access: bool,
+    cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Value, String> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let codex_bin = resolve_codex_executable()?;
+    let thread_cwd = env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("/tmp"))
+        .to_string_lossy()
+        .to_string();
+
+    let mut cmd = tokio::process::Command::new(&codex_bin);
+    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "app-server", "--listen", "stdio://"])
+        .current_dir(&thread_cwd)
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENAI_BASE_URL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    let mut child = cmd.spawn().map_err(|_| "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())?;
+    let mut stdin = child.stdin.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
+    let stdout = child.stdout.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let mut tool_events: Vec<Value> = Vec::new();
+    let mut total_calls = 0usize;
+    let mut last_effect_request_id: Option<String> = None;
+    let provider_timings = LocalProviderTimingTotals::default();
+    let token_totals = LocalTokenTotals::default();
+
+    let dynamic_tools: Vec<Value> = available_tools.iter().filter_map(|tool| {
+        let name = tool.pointer("/function/name").and_then(Value::as_str)?;
+        let description = tool.pointer("/function/description").and_then(Value::as_str).unwrap_or("");
+        let parameters = tool.pointer("/function/parameters").cloned().unwrap_or_else(|| json!({ "type": "object" }));
+        Some(json!({ "name": name, "description": description, "inputSchema": parameters }))
+    }).collect();
+
+    let mut sequence: u64 = 0;
+    macro_rules! codex_send {
+        ($payload:expr) => {{
+            let mut raw = serde_json::to_string(&$payload).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+            raw.push('\n');
+            stdin.write_all(raw.as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+            stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        }};
+    }
+
+    async fn read_rpc_message(
+        lines: &mut tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+        cancel_receiver: &mut tokio::sync::watch::Receiver<bool>,
+        last_effect_request_id: Option<&str>,
+    ) -> Result<Value, String> {
+        loop {
+            tokio::select! {
+                _ = cancel_receiver.changed() => {
+                    if *cancel_receiver.borrow() {
+                        return Err(contextualize_api_turn_error(
+                            "FORGE_DESKTOP_API_TURN_CANCELLED".into(),
+                            last_effect_request_id,
+                        ));
+                    }
+                }
+                line = lines.next_line() => {
+                    match line {
+                        Ok(Some(text)) => {
+                            if text.trim().is_empty() { continue; }
+                            let parsed: Value = serde_json::from_str(&text)
+                                .map_err(|_| "FORGE_DESKTOP_CODEX_PROTOCOL_INVALID".to_string())?;
+                            return Ok(parsed);
+                        }
+                        Ok(None) => return Err(contextualize_api_turn_error(
+                            "FORGE_DESKTOP_CODEX_DISCONNECTED".into(),
+                            last_effect_request_id,
+                        )),
+                        Err(_) => return Err(contextualize_api_turn_error(
+                            "FORGE_DESKTOP_CODEX_READ_FAILED".into(),
+                            last_effect_request_id,
+                        )),
+                    }
+                }
+            }
+        }
+    }
+
+    // 1. initialize
+    sequence += 1;
+    let init_id = sequence;
+    let mut init_params = json!({ "clientInfo": { "name": "forge-desktop", "title": "Forge Desktop", "version": "0.1.0" } });
+    if !dynamic_tools.is_empty() {
+        init_params["capabilities"] = json!({ "experimentalApi": true });
+    }
+    codex_send!(json!({ "id": init_id, "method": "initialize", "params": init_params }));
+    loop {
+        let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+        if msg.get("id").and_then(Value::as_u64) == Some(init_id) && msg.get("method").is_none() {
+            if msg.get("error").is_some() { return Err("FORGE_DESKTOP_CODEX_INIT_REJECTED".into()); }
+            break;
+        }
+    }
+    codex_send!(json!({ "method": "initialized" }));
+
+    // 2. account/read
+    sequence += 1;
+    let acct_id = sequence;
+    codex_send!(json!({ "id": acct_id, "method": "account/read", "params": { "refreshToken": false } }));
+    loop {
+        let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+        if msg.get("id").and_then(Value::as_u64) == Some(acct_id) && msg.get("method").is_none() {
+            let acct_type = msg.pointer("/result/account/type").and_then(Value::as_str);
+            if acct_type != Some("chatgpt") {
+                return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
+            }
+            break;
+        }
+    }
+
+    // 3. thread/start (sandbox locked to read-only so all tool actions go through Forge)
+    sequence += 1;
+    let thread_req_id = sequence;
+    let mut thread_params = json!({
+        "cwd": thread_cwd,
+        "modelProvider": "openai",
+        "approvalPolicy": "never",
+        "sandbox": "read-only",
+        "developerInstructions": system_instruction,
+    });
+    if !dynamic_tools.is_empty() {
+        thread_params["dynamicTools"] = Value::Array(dynamic_tools);
+    }
+    codex_send!(json!({ "id": thread_req_id, "method": "thread/start", "params": thread_params }));
+    let thread_id = loop {
+        let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+        if msg.get("id").and_then(Value::as_u64) == Some(thread_req_id) && msg.get("method").is_none() {
+            if msg.get("error").is_some() { return Err("FORGE_DESKTOP_CODEX_THREAD_REJECTED".into()); }
+            let id = msg.pointer("/result/thread/id").and_then(Value::as_str)
+                .ok_or("FORGE_DESKTOP_CODEX_THREAD_INVALID")?;
+            break id.to_string();
+        }
+    };
+
+    // 4. turn/start
+    let prompt_text = if history.len() == 1 {
+        history[0].get("content").and_then(Value::as_str).unwrap_or("").to_string()
+    } else {
+        history.iter().filter_map(|item| {
+            let role = item.get("role").and_then(Value::as_str)?;
+            let content = item.get("content").and_then(Value::as_str)?;
+            Some(format!("[{role}]: {content}"))
+        }).collect::<Vec<_>>().join("\n\n")
+    };
+    sequence += 1;
+    let turn_req_id = sequence;
+    codex_send!(json!({
+        "id": turn_req_id,
+        "method": "turn/start",
+        "params": { "threadId": thread_id, "input": [{ "type": "text", "text": prompt_text }] }
+    }));
+    let turn_id = loop {
+        let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+        if msg.get("id").and_then(Value::as_u64) == Some(turn_req_id) && msg.get("method").is_none() {
+            if msg.get("error").is_some() { return Err("FORGE_DESKTOP_CODEX_TURN_REJECTED".into()); }
+            let id = msg.pointer("/result/turn/id").and_then(Value::as_str)
+                .ok_or("FORGE_DESKTOP_CODEX_TURN_INVALID")?;
+            break id.to_string();
+        }
+    };
+
+    host.emit_model_progress(json!({
+        "conversationId": conversation_id, "phase": "started", "provider": "codex_chatgpt"
+    }));
+
+    let mut final_response = String::new();
+    loop {
+        let msg = read_rpc_message(&mut lines, cancel_receiver, last_effect_request_id.as_deref()).await?;
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+
+        // Server-to-client RPC requests
+        if let Some(rpc_id) = msg.get("id").filter(|_| !method.is_empty()).cloned() {
+            if method == "item/tool/call" {
+                let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+                let name = params.get("tool").and_then(Value::as_str).unwrap_or("").to_string();
+                let call_id = params.get("callId").and_then(Value::as_str).unwrap_or("").to_string();
+                let mut args = match params.get("arguments") {
+                    Some(Value::String(raw)) => serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!({})),
+                    Some(other) if other.is_object() => other.clone(),
+                    _ => json!({}),
+                };
+                if repo_id.is_none() {
+                    codex_send!(json!({
+                        "id": rpc_id,
+                        "result": { "contentItems": [{ "type": "inputText", "text": "No repository attached." }], "success": false }
+                    }));
+                    continue;
+                }
+                let effectful = matches!(name.as_str(), "apply_patch" | "run_command" | "git_commit" | "process_cancel" | "record_learning" | "memory_feedback" | "forge_capability_execute");
+                let command_budget_ms = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(60_000).clamp(1_000, 600_000);
+                let effect_request_id = if name == "process_cancel" {
+                    args.get("process_id").and_then(Value::as_str).map(|pid| format!("process-cancel:{pid}"))
+                } else if effectful {
+                    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+                    let rid = format!("forge-desktop-codex-{}-{nonce}", std::process::id());
+                    args["request_id"] = Value::String(rid.clone());
+                    Some(rid)
+                } else { None };
+                host.emit_tool_progress(json!({
+                    "conversationId": conversation_id, "name": name, "phase": "started",
+                    "requestId": effect_request_id, "toolCallId": call_id,
+                }));
+                let tool_res = run_local_forge_tool(
+                    host, local_tool_session, repo_id.clone().unwrap_or_default(), checkout_id.clone(),
+                    conversation_id.clone(), name.clone(), args, repository_effect_access,
+                ).await;
+                let result = match tool_res {
+                    Ok(receipt) => receipt,
+                    Err(err) => {
+                        host.emit_tool_progress(json!({
+                            "conversationId": conversation_id, "name": name,
+                            "phase": local_tool_failure_phase(&err),
+                            "requestId": effect_request_id, "toolCallId": call_id,
+                        }));
+                        codex_send!(json!({
+                            "id": rpc_id,
+                            "result": { "contentItems": [{ "type": "inputText", "text": err }], "success": false }
+                        }));
+                        continue;
+                    }
+                };
+                let result = if name == "run_command" {
+                    if let Some(process_id) = local_running_process_id(&result) {
+                        host.emit_tool_progress(json!({
+                            "conversationId": conversation_id, "name": name, "phase": "running",
+                            "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id,
+                        }));
+                        match local_wait_running_process(
+                            host, local_tool_session, repo_id.as_deref().unwrap_or_default(), checkout_id.as_deref(),
+                            &conversation_id, process_id, command_budget_ms, cancel_receiver,
+                        ).await {
+                            Some(terminal) => terminal,
+                            None => {
+                                tool_events.push(json!({
+                                    "name": name, "ok": false, "status": "running",
+                                    "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id
+                                }));
+                                let _ = child.kill().await;
+                                return Ok(with_local_turn_receipts(
+                                    local_api_process_pause(process_id, total_calls + 1, &tool_events),
+                                    &token_totals, &provider_timings,
+                                ));
+                            }
+                        }
+                    } else { result }
+                } else { result };
+                let effect_outcome = effectful.then(|| local_effect_outcome(&name, &result));
+                let ok = match effect_outcome {
+                    Some(LocalEffectOutcome::Succeeded) => true,
+                    Some(LocalEffectOutcome::TerminalFailure | LocalEffectOutcome::Unknown) => false,
+                    None => result.get("ok").and_then(Value::as_bool) == Some(true),
+                };
+                let process_id = result.pointer("/result/processId").and_then(Value::as_str);
+                total_calls += 1;
+                if effectful {
+                    last_effect_request_id = effect_request_id.clone();
+                }
+                let serialized = result.to_string();
+                let bounded = if serialized.chars().count() > LOCAL_API_TOOL_RESULT_MAX_CHARS {
+                    format!("{}...[truncated; re-read from Forge if needed]",
+                        serialized.chars().take(LOCAL_API_TOOL_RESULT_MAX_CHARS - 60).collect::<String>())
+                } else { serialized };
+                let timing = local_tool_timing(&result);
+                host.emit_tool_progress(json!({
+                    "conversationId": conversation_id, "name": name, "phase": "output",
+                    "output": local_api_tool_output(&name, &result),
+                    "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id,
+                    "serverDurationMs": timing.server_duration_ms,
+                    "canonicalDurationMs": timing.canonical_duration_ms,
+                }));
+                host.emit_tool_progress(json!({
+                    "conversationId": conversation_id, "name": name,
+                    "phase": if ok { "completed" } else { "failed" },
+                    "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id,
+                    "serverDurationMs": timing.server_duration_ms,
+                    "canonicalDurationMs": timing.canonical_duration_ms,
+                }));
+                tool_events.push(json!({
+                    "name": name, "ok": ok, "processId": process_id,
+                    "requestId": effect_request_id, "toolCallId": call_id,
+                    "serverDurationMs": timing.server_duration_ms,
+                    "canonicalDurationMs": timing.canonical_duration_ms,
+                }));
+                codex_send!(json!({
+                    "id": rpc_id,
+                    "result": { "contentItems": [{ "type": "inputText", "text": bounded }], "success": ok }
+                }));
+            } else if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
+                codex_send!(json!({ "id": rpc_id, "result": { "decision": "decline" } }));
+            } else {
+                codex_send!(json!({ "id": rpc_id, "error": { "code": -32601, "message": "Client requests are unsupported." } }));
+            }
+            continue;
+        }
+
+        let params = msg.get("params");
+        if params.and_then(|p| p.get("threadId")).and_then(Value::as_str) != Some(thread_id.as_str()) {
+            continue;
+        }
+        if method == "item/agentMessage/delta" {
+            if let Some(delta) = params.and_then(|p| p.get("delta")).and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                host.emit_model_progress(json!({
+                    "conversationId": conversation_id, "phase": "delta", "delta": delta
+                }));
+            }
+        } else if method == "item/completed" && params.and_then(|p| p.get("turnId")).and_then(Value::as_str) == Some(turn_id.as_str()) {
+            if let Some(item) = params.and_then(|p| p.get("item")) {
+                if item.get("type").and_then(Value::as_str) == Some("agentMessage")
+                    && item.get("phase").and_then(Value::as_str) != Some("commentary")
+                {
+                    if let Some(text) = item.get("text").and_then(Value::as_str) {
+                        final_response = text.to_string();
+                    }
+                }
+            }
+        } else if method == "turn/completed" {
+            if params.and_then(|p| p.pointer("/turn/id")).and_then(Value::as_str) == Some(turn_id.as_str()) {
+                let status = params.and_then(|p| p.pointer("/turn/status")).and_then(Value::as_str).unwrap_or("unknown");
+                let _ = child.kill().await;
+                if status != "completed" {
+                    return Err(contextualize_api_turn_error(
+                        format!("FORGE_DESKTOP_CODEX_TURN_FAILED:{status}"),
+                        last_effect_request_id.as_deref(),
+                    ));
+                }
+                if final_response.trim().is_empty() {
+                    return Err(contextualize_api_turn_error(
+                        "FORGE_DESKTOP_API_RESPONSE_MISSING".into(),
+                        last_effect_request_id.as_deref(),
+                    ));
+                }
+                return Ok(with_local_turn_receipts(
+                    json!({ "output": final_response, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                    &token_totals,
+                    &provider_timings,
+                ));
+            }
+        }
+    }
+}
+
 async fn run_local_api_turn<H: LocalApiHost + Sync>(
     host: &H,
     messages: Vec<Value>,
@@ -5008,6 +5525,11 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         return Err("FORGE_DESKTOP_API_THREAD_PROFILE_UNPINNED".into());
     }
     let resolved_provider = requested_provider.to_string();
+    let is_codex_chatgpt = resolved_provider == "codex_chatgpt";
+    let (endpoint, protocol, key, model_owned) = if is_codex_chatgpt {
+        let model_name = model_override.as_deref().unwrap_or("codex-chatgpt").trim().to_string();
+        (String::new(), "codex_chatgpt", None, model_name)
+    } else {
     if api_profile_id(&resolved_provider).is_none() {
         return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
     }
@@ -5040,6 +5562,9 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
     if model.is_empty() || model.len() > 120 {
         return Err("FORGE_DESKTOP_API_MODEL_INVALID".into());
     }
+        (endpoint, protocol, key, model.to_string())
+    };
+    let model = model_owned.as_str();
     if conversation_id.len() > 160 || conversation_id.is_empty()
         || !conversation_id.chars().all(|char| char.is_ascii_alphanumeric() || "._:-".contains(char)) {
         return Err("FORGE_DESKTOP_API_CONVERSATION_INVALID".into());
@@ -5089,6 +5614,20 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         "{system_instruction} If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Use ordinary Markdown for text, tables, lists, and fenced code. Do not fabricate private reasoning content."
     );
     compact_local_api_history(&mut history);
+    if is_codex_chatgpt {
+        return run_codex_chatgpt_turn(
+            host,
+            &history,
+            &system_instruction,
+            &available_tools,
+            &mut local_tool_session,
+            repo_id,
+            checkout_id,
+            conversation_id,
+            repository_effect_access,
+            cancel_receiver,
+        ).await;
+    }
     let mut tool_events: Vec<Value> = Vec::new();
     let mut total_calls = 0usize;
     let mut last_effect_request_id: Option<String> = None;
@@ -5449,7 +5988,7 @@ async fn send_local_api_conversation(
     let terminal_conversation_id = conversation_id.clone();
     let result = async {
         let provider = provider.unwrap_or_else(|| "api".to_string());
-        if provider != "api" && api_profile_id(&provider).is_none() {
+        if provider != "api" && provider != "codex_chatgpt" && api_profile_id(&provider).is_none() {
             return Err("FORGE_DESKTOP_API_PROVIDER_INVALID".into());
         }
         let repository_effect_access = resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref()).await?;
@@ -8257,6 +8796,16 @@ mod tests {
             "apiProfiles": []
         })).unwrap();
         assert_eq!(migrated["defaultProvider"], "api");
+    }
+
+    #[test]
+    fn codex_chatgpt_provider_is_preserved_without_api_profiles() {
+        let normalized = normalize_local_api_config(json!({
+            "schemaVersion": LOCAL_API_CONFIG_SCHEMA_VERSION,
+            "defaultProvider": "codex_chatgpt",
+            "apiProfiles": []
+        })).unwrap();
+        assert_eq!(normalized["defaultProvider"], "codex_chatgpt");
     }
 
     #[test]

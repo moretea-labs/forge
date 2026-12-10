@@ -301,14 +301,47 @@ struct WorkflowsWorkspaceView: View {
           }
 
           HStack(spacing: 6) {
-            ForgeMetaBadge(
-              text: policy.allowAutoLogin ? "允许自动登录" : "禁止自动登录",
-              tone: policy.allowAutoLogin ? .caution : .neutral
-            )
-            ForgeMetaBadge(
-              text: policy.requireApprovalBeforeExternalWrite ? "外发前人工确认" : "外发免确认",
-              tone: policy.requireApprovalBeforeExternalWrite ? .positive : .caution
-            )
+            Button {
+              togglingWorkflowId = wf.workflowId
+              Task {
+                await model.saveWorkflowPolicy(
+                  workflowId: wf.workflowId,
+                  allowAutoLogin: !policy.allowAutoLogin,
+                  requireApprovalBeforeExternalWrite: policy.requireApprovalBeforeExternalWrite,
+                  notes: policy.notes
+                )
+                togglingWorkflowId = nil
+              }
+            } label: {
+              ForgeMetaBadge(
+                text: policy.allowAutoLogin ? "允许自动登录" : "禁止自动登录",
+                tone: policy.allowAutoLogin ? .caution : .neutral
+              )
+            }
+            .buttonStyle(.forgeGhost)
+            .disabled(isBusy)
+            .help("点击切换是否允许此工作流自动登录")
+
+            Button {
+              togglingWorkflowId = wf.workflowId
+              Task {
+                await model.saveWorkflowPolicy(
+                  workflowId: wf.workflowId,
+                  allowAutoLogin: policy.allowAutoLogin,
+                  requireApprovalBeforeExternalWrite: !policy.requireApprovalBeforeExternalWrite,
+                  notes: policy.notes
+                )
+                togglingWorkflowId = nil
+              }
+            } label: {
+              ForgeMetaBadge(
+                text: policy.requireApprovalBeforeExternalWrite ? "外发前人工确认" : "外发免确认",
+                tone: policy.requireApprovalBeforeExternalWrite ? .positive : .caution
+              )
+            }
+            .buttonStyle(.forgeGhost)
+            .disabled(isBusy)
+            .help("点击切换外发写操作前是否需要人工确认")
           }
         }
 

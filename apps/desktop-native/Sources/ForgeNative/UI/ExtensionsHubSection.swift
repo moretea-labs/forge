@@ -41,6 +41,7 @@ struct ForgeExtensionsGalleryView: View {
   @State private var searchQuery = ""
   @State private var filter: ExtensionGalleryFilter = .all
   @State private var loading = false
+  @State private var confirmingUninstallKey: String?
   @State private var statusBanner: (text: String, isError: Bool)?
   @Environment(\.forgeTheme) private var theme
 
@@ -168,7 +169,7 @@ struct ForgeExtensionsGalleryView: View {
             openInBotDraft("请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移）：")
           },
           onExportBackup: { _ in
-            Task { await exportBackup(mode: "full_backup") }
+            Task { await exportBlueprint(kind: .subsystem, id: manifest.id) }
           }
         )
       }
@@ -232,20 +233,12 @@ struct ForgeExtensionsGalleryView: View {
       Spacer()
 
       Button {
-        Task { await exportBackup(mode: "full_backup") }
+        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.backup)
       } label: {
-        Label("导出备份", systemImage: "square.and.arrow.up")
+        Label("数据与备份", systemImage: "externaldrive.badge.timemachine")
       }
       .buttonStyle(.forgeSecondary)
-      .disabled(loading)
-
-      Button {
-        chooseAndImportBackup()
-      } label: {
-        Label("导入恢复", systemImage: "square.and.arrow.down")
-      }
-      .buttonStyle(.forgeSecondary)
-      .disabled(loading)
+      .help("前往「设置 → 数据与备份」进行全局导出与安全恢复")
     }
   }
 
@@ -323,6 +316,27 @@ struct ForgeExtensionsGalleryView: View {
           .lineLimit(2)
           .frame(minHeight: 30, alignment: .topLeading)
 
+        if filterKind == .subsystem,
+          let caps = subsystem?.permissions?.allowedCapabilities,
+          !caps.isEmpty
+        {
+          HStack(spacing: 4) {
+            ForEach(caps.prefix(3), id: \.self) { cap in
+              Button {
+                Task { await revokeSubsystemCapability(id: entry.id, capability: cap) }
+              } label: {
+                ForgeMetaBadge(text: "\(cap) ×", tone: .caution)
+              }
+              .buttonStyle(.forgeGhost)
+              .disabled(loading)
+              .help("点击撤销子系统权限：\(cap)")
+            }
+            if caps.count > 3 {
+              ForgeMetaBadge(text: "+\(caps.count - 3)", tone: .neutral)
+            }
+          }
+        }
+
         HStack(spacing: 6) {
           if filterKind == .subsystem && entry.enabled {
             Button("打开") {
@@ -337,15 +351,43 @@ struct ForgeExtensionsGalleryView: View {
           .buttonStyle(.forgeSecondary)
           .disabled(loading)
 
-          if filterKind == .component, entry.activeVersion > 1 {
+          if entry.activeVersion > 1 {
             Button("回退 v\(entry.activeVersion - 1)") {
-              Task { await rollbackComponent(id: entry.id, targetVersion: entry.activeVersion - 1) }
+              Task { await rollbackExtension(entry, targetVersion: entry.activeVersion - 1) }
+            }
+            .buttonStyle(.forgeGhost)
+            .disabled(loading)
+          }
+
+          let uninstallKey = "\(entry.kind.rawValue):\(entry.id)"
+          if confirmingUninstallKey == uninstallKey {
+            Button("确认卸载") {
+              confirmingUninstallKey = nil
+              Task { await uninstallExtension(entry) }
+            }
+            .buttonStyle(.forgeSecondary)
+            .disabled(loading)
+
+            Button("取消") {
+              confirmingUninstallKey = nil
+            }
+            .buttonStyle(.forgeGhost)
+          } else {
+            Button("卸载") {
+              confirmingUninstallKey = uninstallKey
             }
             .buttonStyle(.forgeGhost)
             .disabled(loading)
           }
 
           Spacer(minLength: 0)
+
+          Button("导出蓝图") {
+            Task { await exportBlueprint(kind: entry.kind, id: entry.id) }
+          }
+          .buttonStyle(.forgeGhost)
+          .disabled(loading)
+          .help("仅导出该扩展的设计蓝图（不含个人业务数据），方便分享与复用")
 
           Button("AI 调整") {
             let kindLabel = filterKind == .component ? "组件" : "子系统"
@@ -533,61 +575,81 @@ struct ForgeExtensionsGalleryView: View {
     }
   }
 
-  private func rollbackComponent(id: String, targetVersion: Int) async {
+  private func rollbackExtension(_ entry: ForgeExtensionRegistryEntry, targetVersion: Int) async {
     loading = true
     defer { loading = false }
+    let action = entry.kind == .subsystem ? "rollback_subsystem" : "rollback_component"
+    let kindLabel = entry.kind == .subsystem ? "子系统" : "组件"
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
-        ["action": "rollback_component", "id": id, "targetVersion": targetVersion]
+        ["action": action, "id": entry.id, "targetVersion": targetVersion]
       )
-      statusBanner = ("已将组件 \(id) 回退至 v\(targetVersion)", false)
+      statusBanner = ("已将\(kindLabel) \(entry.id) 回退至 v\(targetVersion)", false)
       await loadCatalog()
     } catch {
       statusBanner = ("版本回退失败：\(error.localizedDescription)", true)
     }
   }
 
-  private func exportBackup(mode: String) async {
+  private func uninstallExtension(_ entry: ForgeExtensionRegistryEntry) async {
+    loading = true
+    defer { loading = false }
+    let kindLabel = entry.kind == .subsystem ? "子系统" : "组件"
+    do {
+      _ = try await ForgeBridge.request(
+        "ext_mutate_def",
+        [
+          "action": "uninstall_extension",
+          "kind": entry.kind.rawValue,
+          "id": entry.id,
+        ]
+      )
+      if selectedSubsystemID == entry.id {
+        selectedSubsystemID = nil
+        selectedSubsystemHTML = nil
+      }
+      statusBanner = ("已卸载\(kindLabel)：\(entry.title)", false)
+      await loadCatalog()
+    } catch {
+      statusBanner = ("卸载失败：\(error.localizedDescription)", true)
+    }
+  }
+
+  private func revokeSubsystemCapability(id: String, capability: String) async {
+    loading = true
+    defer { loading = false }
+    do {
+      _ = try await ForgeBridge.request(
+        "ext_mutate_def",
+        [
+          "action": "revoke_subsystem_capabilities",
+          "id": id,
+          "capabilities": [capability],
+        ]
+      )
+      statusBanner = ("已撤销子系统 \(id) 权限：\(capability)", false)
+      await loadCatalog()
+    } catch {
+      statusBanner = ("撤销权限失败：\(error.localizedDescription)", true)
+    }
+  }
+
+  private func exportBlueprint(kind: ForgeExtensionKind, id: String) async {
     loading = true
     defer { loading = false }
     do {
       let raw = try await ForgeBridge.request(
-        "ext_backup", ["action": "export_backup", "mode": mode])
+        "ext_backup",
+        ["action": "export_backup", "mode": "design_only", "kind": kind.rawValue, "id": id]
+      )
       if let path = raw["bundleDir"] as? String {
-        statusBanner = ("备份已导出：\(path)", false)
+        statusBanner = ("已导出单品蓝图（不含隐私数据）：\(path)", false)
       } else {
-        statusBanner = ("备份导出完成", false)
+        statusBanner = ("单品蓝图导出完成", false)
       }
     } catch {
-      statusBanner = ("导出备份失败：\(error.localizedDescription)", true)
-    }
-  }
-
-  private func chooseAndImportBackup() {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.allowsMultipleSelection = false
-    panel.prompt = "选择备份目录恢复"
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    Task {
-      loading = true
-      defer { loading = false }
-      do {
-        let raw = try await ForgeBridge.request(
-          "ext_backup", ["action": "import_backup", "bundleDir": url.path])
-        let pending = (raw["pendingRestartIds"] as? [String]) ?? []
-        statusBanner = (
-          pending.isEmpty
-            ? "已成功从备份恢复组件与子系统"
-            : "恢复完成，以下高阶扩展重启后生效：\(pending.joined(separator: ", "))",
-          false
-        )
-        await loadCatalog()
-      } catch {
-        statusBanner = ("导入备份失败：\(error.localizedDescription)", true)
-      }
+      statusBanner = ("导出蓝图失败：\(error.localizedDescription)", true)
     }
   }
 }
@@ -669,10 +731,17 @@ struct SubsystemDirectWorkspaceView: View {
           Task {
             do {
               let raw = try await ForgeBridge.request(
-                "ext_backup", ["action": "export_backup", "mode": "full_backup"])
-              statusText = (raw["bundleDir"] as? String).map { "已导出：\($0)" } ?? "已导出备份"
+                "ext_backup",
+                [
+                  "action": "export_backup",
+                  "mode": "design_only",
+                  "kind": "subsystem",
+                  "id": subsystemId,
+                ]
+              )
+              statusText = (raw["bundleDir"] as? String).map { "已导出蓝图：\($0)" } ?? "已导出蓝图"
             } catch {
-              statusText = "导出失败：\(error.localizedDescription)"
+              statusText = "导出蓝图失败：\(error.localizedDescription)"
             }
           }
         }

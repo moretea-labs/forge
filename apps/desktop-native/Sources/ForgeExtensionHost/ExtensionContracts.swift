@@ -111,6 +111,14 @@ public struct ForgeSubsystemUISpec: Codable, Sendable, Equatable {
   }
 }
 
+public struct ForgeSubsystemPermissions: Codable, Sendable, Equatable {
+  public var allowedCapabilities: [String]
+
+  public init(allowedCapabilities: [String] = []) {
+    self.allowedCapabilities = allowedCapabilities
+  }
+}
+
 public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable {
   public let schemaVersion: Int
   public let kind: ForgeExtensionKind
@@ -122,6 +130,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
   public var description: String
   public var ui: ForgeSubsystemUISpec
   public var linkedComponentIds: [String]
+  public var permissions: ForgeSubsystemPermissions?
   public var updatedAt: String
 
   public init(
@@ -135,6 +144,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
     description: String,
     ui: ForgeSubsystemUISpec,
     linkedComponentIds: [String] = [],
+    permissions: ForgeSubsystemPermissions? = nil,
     updatedAt: String
   ) {
     self.schemaVersion = schemaVersion
@@ -147,6 +157,7 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
     self.description = description
     self.ui = ui
     self.linkedComponentIds = linkedComponentIds
+    self.permissions = permissions
     self.updatedAt = updatedAt
   }
 }

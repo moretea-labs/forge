@@ -169,6 +169,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(settingsSource.contains("preferredModelId"))
     XCTAssertTrue(settingsSource.contains("fallbackModelId"))
+    XCTAssertTrue(settingsSource.contains("case backup"))
+    XCTAssertTrue(settingsSource.contains("global_backup"))
 
     let projectSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ProjectWorkspaceView.swift"),
@@ -183,5 +185,23 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(inboxSource.contains("ForgeSearchField"))
     XCTAssertTrue(inboxSource.contains("includeResolved:"))
     XCTAssertTrue(inboxSource.contains("decision: \"rejected\""))
+    XCTAssertTrue(inboxSource.contains("batchResolve"))
+    XCTAssertTrue(inboxSource.contains("userRequestsError"))
+
+    let extSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ExtensionsHubSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(extSource.contains("rollback_subsystem"))
+    XCTAssertTrue(extSource.contains("uninstall_extension"))
+    XCTAssertTrue(extSource.contains("revoke_subsystem_capabilities"))
+    XCTAssertTrue(extSource.contains("SettingsTab.backup"))
+    XCTAssertTrue(extSource.contains("exportBlueprint"))
+
+    let workflowsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/WorkflowsWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(workflowsSource.contains("saveWorkflowPolicy"))
   }
 }

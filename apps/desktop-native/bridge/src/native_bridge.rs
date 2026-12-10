@@ -762,6 +762,8 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             .await
         }
         "read_local_api_settings" => read_local_api_settings(),
+        "read_codex_chatgpt_status" => read_codex_chatgpt_status().await,
+        "login_codex_chatgpt" => login_codex_chatgpt().await,
         "save_local_api_settings" => save_local_api_settings(
             required(args, "defaultProvider")?,
             args.get("profiles").cloned().unwrap_or_else(|| json!([])),
@@ -872,6 +874,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 | "save_subsystem"
                 | "set_enabled"
                 | "rollback_component"
+                | "rollback_subsystem"
+                | "revoke_subsystem_capabilities"
+                | "uninstall_extension"
                 | "install_preset" => {
                     call_runtime_tool(
                         "capability_execute",
@@ -903,6 +908,24 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     .await
                 }
                 _ => Err("FORGE_NATIVE_BRIDGE_EXT_BACKUP_UNSUPPORTED".into()),
+            }
+        }
+        "global_backup" => {
+            let backup_action = required_bounded(args, "action", 64)?;
+            match backup_action.as_str() {
+                "inspect" | "export" | "preview_restore" | "restore" => {
+                    call_runtime_tool(
+                        "capability_execute",
+                        json!({
+                            "capability_id": "controller.backup",
+                            "action": backup_action,
+                            "arguments": args,
+                            "request_id": request_id("native-global-backup")
+                        }),
+                    )
+                    .await
+                }
+                _ => Err("FORGE_NATIVE_BRIDGE_GLOBAL_BACKUP_UNSUPPORTED".into()),
             }
         }
         _ => Err("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED".into()),

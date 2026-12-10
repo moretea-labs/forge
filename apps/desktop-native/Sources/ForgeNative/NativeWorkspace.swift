@@ -206,6 +206,9 @@ final class NativeWorkspace: ObservableObject {
   @Published var knowledgeLoading = false
   private(set) var knowledgeSearchRequestGeneration = 0
   @Published var localApiSettings: LocalApiSettingsDetail?
+  @Published var codexChatgptStatus: CodexChatgptStatus?
+  @Published var codexChatgptChecking = false
+  @Published var codexChatgptLoggingIn = false
   @Published private(set) var managedApiCredentials: [ManagedApiCredentialDetail] = []
   @Published var settingsLoading = false
   @Published var initialRefreshCompleted = false
@@ -335,6 +338,7 @@ final class NativeWorkspace: ObservableObject {
       && !profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
   var selectedProviderReady: Bool {
+    if selectedProvider == "codex_chatgpt" { return true }
     if selectedProvider.hasPrefix("api:") || selectedProvider == "api" {
       return selectedApiProfile?.endpointReady == true && !selectedApiModel.isEmpty
     }
@@ -463,6 +467,7 @@ final class NativeWorkspace: ObservableObject {
       ? ""
       : (thread?.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     if Self.matchesExternalProvider(selectedProvider) && !threadModel.isEmpty { return threadModel }
+    if selectedProvider == "codex_chatgpt" { return "codex-chatgpt" }
     return selectedApiProfile?.model.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
   var selectedProviderSupportsImages: Bool { false }
@@ -527,7 +532,7 @@ final class NativeWorkspace: ObservableObject {
       readOnlyRepoId: readOnly ? repoId : nil,
       readOnlyCheckoutId: readOnly ? checkoutId : nil,
       provider: provider,
-      model: profile?.model
+      model: provider == "codex_chatgpt" ? "codex-chatgpt" : profile?.model
     )
     threads.insert(item, at: 0)
     // A new conversation must be immediately visible, even when launched
@@ -742,11 +747,12 @@ final class NativeWorkspace: ObservableObject {
   }
 
   private func matchesProvider(_ value: String) -> Bool {
+    if value == "codex_chatgpt" { return true }
     return value.hasPrefix("api:") && localApiSettings?.profile(providerId: value) != nil
   }
 
   nonisolated static func matchesExternalProvider(_ value: String) -> Bool {
-    value == "api" || value.hasPrefix("api:")
+    value == "api" || value.hasPrefix("api:") || value == "codex_chatgpt"
   }
 
   nonisolated static func initialAgentActivityText(
@@ -2867,6 +2873,7 @@ final class NativeWorkspace: ObservableObject {
     defer { settingsLoading = false }
 
     async let runtimeRefresh: Void = loadRuntimePage()
+    async let codexRefresh: Void = refreshCodexChatgptStatus()
     async let settingsRequest = ForgeBridge.request("read_local_api_settings")
     async let credentialRequest = ForgeBridge.request(
       "managed_api_credential_control", ["operation": "list"])
@@ -2891,7 +2898,8 @@ final class NativeWorkspace: ObservableObject {
       failures.append("密钥：\(error.localizedDescription)")
     }
 
-    _ = await runtimeRefresh
+_ = await runtimeRefresh
+    _ = await codexRefresh
     if !failures.isEmpty { self.error = failures.joined(separator: "\n") }
   }
 
@@ -5625,6 +5633,12 @@ final class NativeWorkspace: ObservableObject {
       return ("\(tool) 的本地运行器异常退出；本次未自动重试。", false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE":
       return ("本地 Forge 工具运行器不可用；请检查已安装的 Forge Helper。", false)
+    case "FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED":
+      return ("未检测到 ChatGPT 登录态；请前往「设置 → 模型服务」点击「登录 ChatGPT」，或运行 forge chatgpt login。", false)
+    case "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING":
+      return ("未找到本地 codex 可执行文件；请先安装 Codex CLI 或设置 FORGE_CODEX_EXECUTABLE。", false)
+    case "FORGE_DESKTOP_CODEX_DISCONNECTED":
+      return ("Codex App Server 连接中断；请重试，若持续出现请重新登录 ChatGPT。", false)
     default:
       return (raw, true)
     }
@@ -5660,6 +5674,55 @@ final class NativeWorkspace: ObservableObject {
     }
     // No repository binding, tool authority or persisted conversation.
     let turn = try ForgeBridge.startApiTurn(Self.apiProfileProbeArguments(profile: profile))
+    let response = try await turn.wait(onProgress: { _ in })
+    guard Self.apiProfileProbeSucceeded(response) else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_API_RESPONSE_MISSING")
+    }
+  }
+
+  private static func parseCodexChatgptStatus(_ raw: [String: Any]) -> CodexChatgptStatus {
+    CodexChatgptStatus(
+      installed: raw["installed"] as? Bool == true,
+      signedIn: raw["signedIn"] as? Bool == true,
+      accountType: raw["accountType"] as? String,
+      email: raw["email"] as? String,
+      planType: raw["planType"] as? String,
+      executable: raw["executable"] as? String
+    )
+  }
+
+  func refreshCodexChatgptStatus() async {
+    guard !codexChatgptChecking else { return }
+    codexChatgptChecking = true
+    defer { codexChatgptChecking = false }
+    do {
+      let raw = try await ForgeBridge.request("read_codex_chatgpt_status")
+      codexChatgptStatus = Self.parseCodexChatgptStatus(raw)
+    } catch {
+      codexChatgptStatus = CodexChatgptStatus(
+        installed: false, signedIn: false, accountType: nil, email: nil, planType: nil,
+        executable: nil
+      )
+    }
+  }
+
+  func loginCodexChatgpt() async throws {
+    guard !codexChatgptLoggingIn else { return }
+    codexChatgptLoggingIn = true
+    defer { codexChatgptLoggingIn = false }
+    let raw = try await ForgeBridge.request("login_codex_chatgpt")
+    codexChatgptStatus = Self.parseCodexChatgptStatus(raw)
+  }
+
+  func testCodexChatgpt() async throws {
+    let args: [String: Any] = [
+      "conversationId": "codex-check-\(UUID().uuidString)",
+      "provider": "codex_chatgpt",
+      "model": "codex-chatgpt",
+      "allowEffects": false,
+      "messages": [["role": "user", "content": "Reply with OK."]],
+    ]
+    let turn = try ForgeBridge.startApiTurn(args)
     let response = try await turn.wait(onProgress: { _ in })
     guard Self.apiProfileProbeSucceeded(response) else {
       throw ForgeBridgeError.remote("FORGE_DESKTOP_API_RESPONSE_MISSING")

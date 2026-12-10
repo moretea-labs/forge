@@ -13,6 +13,8 @@ struct InboxWorkspaceView: View {
   let onContinueInBot: (String) -> Void
   @State private var filter: InboxFilterTab = .pending
   @State private var searchQuery = ""
+  @State private var batchResolving = false
+  @State private var confirmingBatchDismiss = false
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessInboxDedupeItem] {
@@ -65,6 +67,23 @@ struct InboxWorkspaceView: View {
     ) {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
+          if let err = model.userRequestsError, !err.isEmpty {
+            HStack(spacing: 8) {
+              Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.semantic.decision.color)
+              Text(err)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+              theme.surfaces.canvasRecessed.color,
+              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+            )
+          }
           if items.isEmpty {
             let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -100,6 +119,39 @@ struct InboxWorkspaceView: View {
                 ForgeMetaBadge(text: "匹配 \(items.count) / \(allItems.count)", tone: .neutral)
               }
               Spacer()
+              if filter == .pending {
+                let pendingDeliveries = items.filter {
+                  $0.category == .delivery && $0.primaryRequest.status == "pending"
+                }
+                if pendingDeliveries.count > 1 {
+                  Button("全部验收 (\(pendingDeliveries.count))") {
+                    Task { await batchResolve(pendingDeliveries, decision: "approved", dismiss: false) }
+                  }
+                  .buttonStyle(.forgeSecondary)
+                  .disabled(batchResolving)
+                }
+                let pendingAll = items.filter { $0.primaryRequest.status == "pending" }
+                if pendingAll.count > 1 {
+                  if confirmingBatchDismiss {
+                    Button("确认全部忽略") {
+                      confirmingBatchDismiss = false
+                      Task { await batchResolve(pendingAll, decision: "dismissed", dismiss: true) }
+                    }
+                    .buttonStyle(.forgeSecondary)
+                    .disabled(batchResolving)
+                    Button("取消") {
+                      confirmingBatchDismiss = false
+                    }
+                    .buttonStyle(.forgeGhost)
+                  } else {
+                    Button("全部忽略") {
+                      confirmingBatchDismiss = true
+                    }
+                    .buttonStyle(.forgeGhost)
+                    .disabled(batchResolving)
+                  }
+                }
+              }
             }
             ForgeListContainer {
               ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
@@ -202,6 +254,18 @@ struct InboxWorkspaceView: View {
         .frame(maxWidth: 920, alignment: .leading)
         .padding(theme.metrics.canvasPadding)
       }
+    }
+  }
+
+  private func batchResolve(
+    _ targets: [DetaillessInboxDedupeItem],
+    decision: String,
+    dismiss: Bool
+  ) async {
+    batchResolving = true
+    defer { batchResolving = false }
+    for item in targets {
+      await model.resolveUserRequest(item.primaryRequest, decision: decision, dismiss: dismiss)
     }
   }
 }

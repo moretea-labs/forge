@@ -1281,3 +1281,12 @@ func resolveLocalContextFileURL(rootPath: String?, relativePath: String) -> URL?
   else { return nil }
   return candidate
 }
+
+struct CodexChatgptStatus: Equatable {
+  let installed: Bool
+  let signedIn: Bool
+  let accountType: String?
+  let email: String?
+  let planType: String?
+  let executable: String?
+}
