@@ -375,8 +375,31 @@ describe('Forge Context Continuity (#750)', () => {
     expect(unauthorized.data.repoId).toBeNull();
     expect(unauthorized.data.entityResolution?.mode).toBe('unauthorized');
     expect(unauthorized.data.entityResolution?.resolved).toBeUndefined();
+    expect(unauthorized.data.entityResolution?.candidates).toHaveLength(0);
     expect(unauthorized.data.learningRecall?.items).toHaveLength(0);
     expect(unauthorized.data.learningRecall?.gaps).toContain('entity_match_unauthorized');
+
+    // Empty authorizedRepositories blocks no-placement projects and workspace fallback
+    createProjectIdentity({
+      controllerHome,
+      value: {
+        projectId: 'unplaced-project',
+        workspaceId: 'workspace-personal',
+        displayName: 'UnplacedProject',
+        aliases: ['未挂载项目'],
+        tags: ['misc'],
+        status: 'active',
+      },
+    });
+    const emptyAuth = resolveIntentFirstContext({
+      controllerHome,
+      query: 'UnplacedProject',
+      authorizedRepositories: [],
+    });
+    expect(emptyAuth.entityResolution.mode).toBe('unauthorized');
+    expect(emptyAuth.entityResolution.candidates).toHaveLength(0);
+    expect(emptyAuth.scopes).toHaveLength(0);
+    expect(emptyAuth.items).toHaveLength(0);
 
     // Bounded maxItems and non-authoritative prompt-injection framing
     const bounded = resolveIntentFirstContext({
@@ -426,5 +449,44 @@ describe('Forge Context Continuity (#750)', () => {
     expect(exactMatches / durations.length).toBeGreaterThanOrEqual(0.99);
     expect(recallHits / durations.length).toBeGreaterThanOrEqual(0.9);
     expect(p95).toBeLessThan(100);
+  });
+
+  test('knowledge-only query does not starve behind high-scoring memory items', () => {
+    const { controllerHome, repos } = setupContinuityFixture();
+    const store = cognitionMemoryStore(controllerHome);
+    const authority: CognitiveWriteAuthorityPort = {
+      assertMemoryWrite() {},
+      assertEdgeWrite() {},
+      evidenceAvailable() {
+        return true;
+      },
+    };
+    const now = '2026-12-10T06:10:00.000Z';
+    for (let i = 0; i < 20; i += 1) {
+      recordCognitiveMemory(store, authority, {
+        id: `mem-avela-flood-${i}`,
+        scope: { schemaVersion: 1, kind: 'project', id: 'avela' },
+        facets: ['observation'],
+        canonicalText: `Avela 服药提醒 高分经验记录 #${i}`,
+        concepts: ['avela', 'medication-reminder'],
+        provenance: { sourceKind: 'experience', sourceId: `session:flood-${i}`, recordedAt: now, evidenceRefs: [`E-FLOOD-${i}`] },
+        confidence: 0.99,
+        utility: 0.99,
+        tier: 'hot',
+        validFrom: now,
+        counterEvidenceRefs: [],
+      });
+    }
+
+    const knowledgeOnly = resolveIntentFirstContext({
+      controllerHome,
+      query: 'Avela 服药提醒',
+      authorizedRepositories: repos.map((r) => ({ repositoryId: r.repoId, displayName: r.displayName, enabled: r.enabled })),
+      layerFilter: 'knowledge',
+      maxItems: 4,
+    });
+    expect(knowledgeOnly.items.length).toBeGreaterThan(0);
+    expect(knowledgeOnly.items.every((item) => item.layer === 'knowledge')).toBe(true);
+    expect(knowledgeOnly.layered.knowledge.some((k) => k.memoryId.includes('know-avela-design-spec'))).toBe(true);
   });
 });

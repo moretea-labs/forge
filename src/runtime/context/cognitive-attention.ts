@@ -4,6 +4,7 @@ import {
   parseMemoryAddressKey,
   type ActivationPack,
   type CognitiveUsageFeedback,
+  type MemorySourceKind,
   type MemoryUnit,
 } from '../../../packages/kernel/cognition/api/index';
 import {
@@ -55,6 +56,7 @@ export function resolveCognitiveAttention(input: {
   usageFeedback?: readonly CognitiveUsageFeedback[];
   maxItems?: number;
   maxBytes?: number;
+  sourceKinds?: readonly MemorySourceKind[];
 }): ActivationPack {
   return activateCognitiveMemory(input.controllerHome, input.scopes, input.query, {
     now: input.now,
@@ -66,6 +68,7 @@ export function resolveCognitiveAttention(input: {
     queryVariants: input.queryVariants,
     transientMemories: input.transientMemories ?? [],
     usageFeedback: input.usageFeedback ?? [],
+    sourceKinds: input.sourceKinds,
     // Scope is a relevance prior only. Every reachable scope contributes candidates.
     scopePriors: { requirement: 0.1, plan_step: 0.08, plan: 0.07, project: 0.05, workspace: 0 },
   });

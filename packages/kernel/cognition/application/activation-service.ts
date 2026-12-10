@@ -9,6 +9,7 @@ import {
   type ActivationReason,
   type MemoryAddress,
   type MemoryEdge,
+  type MemorySourceKind,
   type MemoryUnit,
 } from '../domain/memory';
 
@@ -45,6 +46,8 @@ export interface ActivationOptions {
   usageFeedback?: readonly CognitiveUsageFeedback[];
   /** Small relevance prior; all scopes still compete in one candidate set. */
   scopePriors?: Partial<Record<ScopeRef['kind'], number>>;
+  /** Optional sourceKind filter applied before maxItems/maxBytes budget packing. */
+  sourceKinds?: readonly MemorySourceKind[];
 }
 
 const DEFAULT_ITEMS = 16;
@@ -429,7 +432,12 @@ export function activateMemory(
     b.score - a.score
     || b.memory.provenance.recordedAt.localeCompare(a.memory.provenance.recordedAt)
     || memoryAddressKey(memoryAddressOf(a.memory)).localeCompare(memoryAddressKey(memoryAddressOf(b.memory))));
-  const eligible = ranked.filter(item => retrievalCueScore(item, queryGroups) >= minCueScore);
+  const sourceKindFilter = options.sourceKinds?.length ? new Set(options.sourceKinds) : undefined;
+  const eligible = ranked.filter(
+    item =>
+      (!sourceKindFilter || sourceKindFilter.has(item.memory.provenance.sourceKind))
+      && retrievalCueScore(item, queryGroups) >= minCueScore,
+  );
   const items: ActivationItem[] = [];
   const seenFamilies = new Set<string>();
   // Equivalent learned statements may have been recorded by multiple rounds

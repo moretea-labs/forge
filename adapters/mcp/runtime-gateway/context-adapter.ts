@@ -309,10 +309,17 @@ function rhContextLearningRecall(
   query: string,
   queryVariants: readonly string[] = [],
   limit = RH_CONTEXT_AUTOMATIC_RECALL_LIMIT,
+  layerFilter?: ContextMemoryLayer,
 ): Record<string, unknown> {
   const resolved = rhContextKnowledgeScopes(ctx, repository);
   if (!query.trim() || resolved.scopes.length === 0) {
-    return { advisoryOnly: true, scopes: resolved.scopes, items: [], gaps: resolved.gaps };
+    return {
+      advisoryOnly: true,
+      scopes: resolved.scopes,
+      items: [],
+      layered: { memory: [], knowledge: [] },
+      gaps: resolved.gaps,
+    };
   }
   const usage = cognitiveUsageFeedbackForContext({
     controllerHome: ctx.controllerHome,
@@ -320,6 +327,12 @@ function rhContextLearningRecall(
     scopes: resolved.scopes,
     ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
   });
+  const sourceKinds =
+    layerFilter === 'knowledge'
+      ? (['knowledge'] as const)
+      : layerFilter === 'memory'
+        ? (['experience', 'outcome', 'controller', 'system', 'external'] as const)
+        : undefined;
   const activation = resolveCognitiveAttention({
     controllerHome: ctx.controllerHome,
     scopes: resolved.scopes,
@@ -328,37 +341,43 @@ function rhContextLearningRecall(
     now: new Date().toISOString(),
     maxItems: Math.min(8, Math.max(1, limit)),
     maxBytes: 12 * 1024,
+    sourceKinds,
     usageFeedback: usage,
   });
   const usageByAddress = new Map(usage.map((item) => [memoryAddressKey(item.address), item]));
+  const items = activation.items.map((entry) => {
+    const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
+    return {
+      memoryId: address,
+      layer: classifyMemoryLayer(entry.memory.provenance.sourceKind),
+      scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
+      revision: entry.memory.revision,
+      text: entry.memory.canonicalText,
+      score: entry.score,
+      reasons: entry.reasons,
+      activationPath: entry.activationPath,
+      facets: entry.memory.facets,
+      concepts: entry.memory.concepts,
+      provenance: entry.memory.provenance,
+      ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
+      ...(entry.memory.retractedAt ? { retractedAt: entry.memory.retractedAt } : {}),
+      // Rejected/stale memory can still have a high lexical match score.
+      // Present actual feedback to the model; do not make Forge a semantic
+      // supersession judge or silently erase historically useful advice.
+      recentUsage: usageByAddress.get(address),
+    };
+  });
   return {
     advisoryOnly: true,
     authorityBoundary:
       'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.',
     scopePolicy: 'unified_relevance_with_narrow_scope_prior',
     scopes: resolved.scopes,
-    items: activation.items.map((entry) => {
-      const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
-      return {
-        memoryId: address,
-        layer: classifyMemoryLayer(entry.memory.provenance.sourceKind),
-        scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
-        revision: entry.memory.revision,
-        text: entry.memory.canonicalText,
-        score: entry.score,
-        reasons: entry.reasons,
-        activationPath: entry.activationPath,
-        facets: entry.memory.facets,
-        concepts: entry.memory.concepts,
-        provenance: entry.memory.provenance,
-        ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
-        ...(entry.memory.retractedAt ? { retractedAt: entry.memory.retractedAt } : {}),
-        // Rejected/stale memory can still have a high lexical match score.
-        // Present actual feedback to the model; do not make Forge a semantic
-        // supersession judge or silently erase historically useful advice.
-        recentUsage: usageByAddress.get(address),
-      };
-    }),
+    items,
+    layered: {
+      memory: items.filter((item) => item.layer === 'memory'),
+      knowledge: items.filter((item) => item.layer === 'knowledge'),
+    },
     gaps: [...resolved.gaps, ...activation.gaps],
     progressiveAttention: {
       workingSetBounded: true,
@@ -892,7 +911,7 @@ export async function callContextAdapter(
       repository && knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
     const learningRecall = repository
       ? recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
-        ? rhContextLearningRecall(ctx, repository, recallQuery, queryVariants)
+        ? rhContextLearningRecall(ctx, repository, recallQuery, queryVariants, RH_CONTEXT_AUTOMATIC_RECALL_LIMIT, layerFilter)
         : undefined
       : repoFreeResolution && args.include_learning_recall !== false
         ? {
