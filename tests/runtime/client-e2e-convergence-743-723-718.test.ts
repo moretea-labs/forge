@@ -208,10 +208,12 @@ describe('Client E2E Convergence: #743 Bot + #723 Reconciler + #718 Unified Inbo
                 anchorRef: 'REQ-AVELA-IOS-IPHONE-DUO-20261110',
                 ledgerPaths: ['docs/testing/ios-1.0.6-release-regression-ledger.md'],
               },
-              markdownLedger: {
-                markdown: avelaLedger,
-                sourcePath: 'docs/testing/ios-1.0.6-release-regression-ledger.md',
-              },
+              markdownLedgers: [
+                {
+                  markdown: avelaLedger,
+                  sourcePath: 'docs/testing/ios-1.0.6-release-regression-ledger.md',
+                },
+              ],
             },
           },
         ],
