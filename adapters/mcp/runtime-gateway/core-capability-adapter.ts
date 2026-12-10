@@ -40,6 +40,8 @@ import {
   listEventRules,
   readEventRule,
 } from '../../../src/runtime/events/event-rule-store';
+import { processEventIngressWithRules } from '../../../src/runtime/events/event-ingress-pipeline';
+import { getRepository } from '../../../src/runtime/repositories/registry';
 import {
   listEventActionDefinitions,
   readEventActionDefinition,
@@ -207,6 +209,26 @@ export async function callCoreCapabilityAdapter(
           event,
           matches: evaluatePersistedEventRules(ctx.controllerHome, event, { facts: eventFacts(input) }),
           execution: 'not_executed',
+        });
+      }
+      if (action === 'ingest') {
+        const event = validateEventEnvelopeV1(input.event ?? input.envelope);
+        const repoId = typeof input.repo_id === 'string' && input.repo_id.trim() ? input.repo_id.trim() : undefined;
+        const repository = repoId ? getRepository(repoId, ctx.controllerHome) : undefined;
+        const timeoutMs =
+          typeof input.timeout_ms === 'number' && Number.isFinite(input.timeout_ms) && input.timeout_ms > 0
+            ? Math.trunc(input.timeout_ms)
+            : undefined;
+        const outcome = await processEventIngressWithRules({
+          controllerHome: ctx.controllerHome,
+          event,
+          evaluationContext: { facts: eventFacts(input) },
+          ...(repository ? { repository } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
+        return result({
+          ...outcome,
+          execution: 'executed',
         });
       }
       if (action === 'apply') {

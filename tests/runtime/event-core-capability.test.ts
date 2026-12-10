@@ -230,4 +230,44 @@ describe('event.automation core capability', () => {
     );
     expect(JSON.stringify(denied)).toContain('EVENT_RULE_AUTHORING_ENABLE_NOT_AUTHORIZED');
   });
+
+  test('ingests a canonical event through event.automation ingest, acknowledges receipt, and deduplicates replays (#718)', async () => {
+    const h = home();
+    registerInspectAction(h);
+    content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'event.automation',
+        action: 'apply',
+        request_id: 'event-enable-ingest',
+        arguments: { proposal: proposal(), allow_enable: true },
+      }),
+    );
+
+    const first = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'event.automation',
+        action: 'ingest',
+        request_id: 'event-ingest-1',
+        arguments: { event: githubEvent(), facts: {} },
+      }),
+    );
+    expect(first.execution).toBe('executed');
+    expect(first.receiptKind).toBe('received');
+    expect(first.receipt.value.state).toBe('acknowledged');
+    expect(first.matchedRuleCount).toBe(1);
+    expect(first.metrics.modelCallCount).toBe(0);
+
+    const replay = content(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'event.automation',
+        action: 'ingest',
+        request_id: 'event-ingest-2',
+        arguments: { event: githubEvent(), facts: {} },
+      }),
+    );
+    expect(replay.execution).toBe('executed');
+    expect(replay.receiptKind).toBe('duplicate');
+    expect(replay.matchedRuleCount).toBe(0);
+    expect(replay.metrics.modelCallCount).toBe(0);
+  });
 });

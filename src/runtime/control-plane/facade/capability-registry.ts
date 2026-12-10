@@ -720,6 +720,21 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
             },
           },
         },
+        ingest: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['event'],
+            properties: {
+              event: { type: 'object', additionalProperties: true },
+              facts: { type: 'object', additionalProperties: true },
+              repo_id: identifier,
+              timeout_ms: { type: 'integer', minimum: 100, maximum: 600000 },
+            },
+          },
+        },
         apply: {
           readOnly: false,
           risk: 'workspace_write',

@@ -3,8 +3,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEventEnvelope } from '../../packages/kernel/events';
+import { agentMailWatchEventAdapter } from '../../src/runtime/events/adapters/agentmail-watch';
+import { githubIssueWatchEventAdapter } from '../../src/runtime/events/adapters/github-issue-watch';
+import {
+  acknowledgeEventIngress,
+  markEventIngressReconcileRequired,
+  recordEventIngress,
+} from '../../src/runtime/events/event-ingress-receipt';
 import { processEventIngressWithRules } from '../../src/runtime/events/event-ingress-pipeline';
 import { createEventRule } from '../../src/runtime/events/event-rule-store';
+import { ingestAndProcessPluginEventObservation } from '../../src/runtime/plugins/plugin-event-contract';
 
 const roots: string[] = [];
 
@@ -187,5 +195,289 @@ describe('Event-driven automation ingress pipeline (#718)', () => {
     expect(ghResult.trace.dispatches[0]?.inboxResultRef).toContain('inbox:event:evt-gh-p0-1:');
     expect(ghResult.metrics.modelCallCount).toBe(0);
     expect(ghResult.metrics.totalTokens).toBe(0);
+  });
+
+  test('normalizes real mail and non-mail adapters through same pipeline with late event, replay, and lost ACK reconciliation safety', async () => {
+    const controllerHome = home();
+
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-adapter-mail',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['agentmail.watch'], providers: ['agentmail'] },
+      condition: { kind: 'fact', key: 'mail.sender_domain', operator: 'equals', value: 'apple.com' },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-mail-inbox',
+          action: { actionRef: 'notification.owner', inputs: { message: { kind: 'fact', key: 'mail.sender_domain' } } },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-adapter-gh',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['github.issue_watch'], providers: ['github'] },
+      condition: { kind: 'fact', key: 'issue.number', operator: 'equals', value: 718 },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-gh-inbox',
+          action: { actionRef: 'notification.owner', inputs: { message: { kind: 'fact', key: 'issue.title' } } },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    const [mailEnvelope] = agentMailWatchEventAdapter.normalize(
+      {
+        source: 'mail.watch.matched',
+        event_id: 'am-evt-1001',
+        observed_at: '2026-12-10T09:00:00.000Z',
+        ref: {
+          provider: 'agentmail',
+          account_id: '11111111-1111-4111-8111-111111111111',
+          provider_message_id: 'msg-apple-1001',
+        },
+        summary: {
+          rule_id: '22222222-2222-4222-8222-222222222222',
+          sender_email: 'review@apple.com',
+        },
+      },
+      { receivedAt: '2026-12-10T09:00:02.000Z' },
+    );
+
+    const [lateGhEnvelope] = githubIssueWatchEventAdapter.normalize(
+      {
+        repository: 'moretea-labs/forge',
+        scheduleId: 'sch-gh-718',
+        occurrenceId: 'occ-1',
+        changedOpenIssues: [
+          {
+            number: 718,
+            title: 'Forge Event-Driven Automation',
+            state: 'open',
+            updatedAt: '2026-12-10T08:30:00.000Z', // late/earlier occurredAt than mail event
+            url: 'https://github.com/moretea-labs/forge/issues/718',
+          },
+        ],
+      },
+      { receivedAt: '2026-12-10T09:01:00.000Z' },
+    );
+
+    const mailOutcome = await processEventIngressWithRules({
+      controllerHome,
+      event: mailEnvelope!,
+      evaluationContext: { facts: { 'mail.sender_domain': 'apple.com' } },
+    });
+    expect(mailOutcome.receiptKind).toBe('received');
+    expect(mailOutcome.trace.matchedRules[0]?.ruleRevision).toBe(1);
+
+    const ghOutcome = await processEventIngressWithRules({
+      controllerHome,
+      event: lateGhEnvelope!,
+      evaluationContext: { facts: { 'issue.number': 718, 'issue.title': 'Forge Event-Driven Automation' } },
+    });
+    expect(ghOutcome.receiptKind).toBe('received');
+    expect(ghOutcome.trace.matchedRules[0]?.ruleRevision).toBe(1);
+
+    // Simulated disconnect/restart + lost ACK: a fresh in-flight receipt ('received') is marked
+    // reconcile_required before ACK completes, replayed once, acknowledged, and replayed again.
+    const inflightEnvelope = createEventEnvelope({
+      eventId: 'evt-reconcile-inflight-1',
+      source: 'mail.watch.matched',
+      provider: 'agentmail',
+      eventType: 'mail.message.matched',
+      occurredAt: '2026-12-10T09:02:00.000Z',
+      receivedAt: '2026-12-10T09:02:01.000Z',
+      scope: { kind: 'workspace', id: 'ws-local-718' },
+      subject: { kind: 'mail.message', id: 'msg-reconcile-1001' },
+      idempotencyKey: 'mail-reconcile-1001',
+      payloadRef: {
+        store: 'forge',
+        key: 'forge://events/mail-reconcile-1001',
+        mediaType: 'application/json',
+        schemaVersion: 1,
+        digest: { algorithm: 'sha256', value: 'e'.repeat(64), bytes: 64 },
+      },
+    });
+    const inflightIngress = recordEventIngress(controllerHome, inflightEnvelope);
+    expect(inflightIngress.kind).toBe('received');
+    expect(inflightIngress.record.value.state).toBe('received');
+
+    const reconcileHeld = markEventIngressReconcileRequired(
+      controllerHome,
+      inflightIngress.record.key,
+      inflightIngress.record.revision,
+    );
+    expect(reconcileHeld.value.state).toBe('reconcile_required');
+
+    const replayDuringReconcile = await processEventIngressWithRules({
+      controllerHome,
+      event: { ...inflightEnvelope, receivedAt: '2026-12-10T09:05:00.000Z' },
+    });
+    expect(replayDuringReconcile.receiptKind).toBe('duplicate');
+    expect(replayDuringReconcile.reconcileRequired).toBe(true);
+    expect(replayDuringReconcile.metrics.modelCallCount).toBe(0);
+
+    const acked = acknowledgeEventIngress(controllerHome, reconcileHeld.key, reconcileHeld.revision);
+    expect(acked.value.state).toBe('acknowledged');
+
+    const replayAfterAck = await processEventIngressWithRules({
+      controllerHome,
+      event: { ...inflightEnvelope, receivedAt: '2026-12-10T09:06:00.000Z' },
+    });
+    expect(replayAfterAck.receiptKind).toBe('duplicate');
+    expect(replayAfterAck.reconcileRequired).toBe(false);
+    expect(replayAfterAck.receipt.value.state).toBe('acknowledged');
+  });
+
+  test('recovers crash after received insert before dispatch (received != completed) without dropping event', async () => {
+    const controllerHome = home();
+
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-crash-recovery-718',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['agentmail.watch'], providers: ['agentmail'] },
+      condition: { kind: 'fact', key: 'mail.sender_domain', operator: 'equals', value: 'apple.com' },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-crash-notify',
+          action: { actionRef: 'notification.owner', inputs: { message: { kind: 'fact', key: 'mail.subject' } } },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    const event = createEventEnvelope({
+      eventId: 'evt-crash-after-insert-1',
+      source: 'agentmail.watch',
+      provider: 'agentmail',
+      eventType: 'mail.received',
+      occurredAt: '2026-12-10T10:00:00.000Z',
+      receivedAt: '2026-12-10T10:00:01.000Z',
+      scope: { kind: 'account', id: 'ops@moretea-lab.tech' },
+      subject: { kind: 'mail.message', id: 'msg-crash-001' },
+      idempotencyKey: 'mail-crash-001',
+      payloadRef: {
+        store: 'forge',
+        key: 'forge://events/mail-crash-001',
+        mediaType: 'application/json',
+        schemaVersion: 1,
+        digest: { algorithm: 'sha256', value: 'd'.repeat(64), bytes: 64 },
+      },
+    });
+
+    // Simulate crash immediately after recordEventIngress persists 'received' before rule eval/dispatch.
+    const preInserted = recordEventIngress(controllerHome, event);
+    expect(preInserted.kind).toBe('received');
+    expect(preInserted.record.value.state).toBe('received');
+
+    // Re-delivery MUST recover and execute rules instead of short-circuiting as duplicate.
+    const recovered = await processEventIngressWithRules({
+      controllerHome,
+      event: { ...event, receivedAt: '2026-12-10T10:01:00.000Z' },
+      evaluationContext: { facts: { 'mail.sender_domain': 'apple.com', 'mail.subject': 'Recovered Mail' } },
+    });
+    expect(recovered.receiptKind).toBe('recovered');
+    expect(recovered.matchedRuleCount).toBe(1);
+    expect(recovered.receipt.value.state).toBe('acknowledged');
+    expect(recovered.trace.matchedRules[0]?.ruleId).toBe('rule-crash-recovery-718');
+    expect(recovered.metrics.modelCallCount).toBe(0);
+
+    // Subsequent replay after ACK must short-circuit as duplicate with zero model calls.
+    const replay = await processEventIngressWithRules({
+      controllerHome,
+      event: { ...event, receivedAt: '2026-12-10T10:02:00.000Z' },
+      evaluationContext: { facts: { 'mail.sender_domain': 'apple.com', 'mail.subject': 'Recovered Mail' } },
+    });
+    expect(replay.receiptKind).toBe('duplicate');
+    expect(replay.matchedRuleCount).toBe(0);
+    expect(replay.receipt.value.state).toBe('acknowledged');
+    expect(replay.metrics.modelCallCount).toBe(0);
+  });
+
+  test('converges plugin adapters through ingestAndProcessPluginEventObservation with zero idle model calls', async () => {
+    const controllerHome = home();
+
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-plugin-converged-mail',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['agentmail.watch'], providers: ['agentmail'] },
+      condition: { kind: 'fact', key: 'mail.sender_domain', operator: 'equals', value: 'apple.com' },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-plugin-mail',
+          action: { actionRef: 'notification.owner', inputs: { message: { kind: 'fact', key: 'mail.sender_domain' } } },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    const first = await ingestAndProcessPluginEventObservation({
+      controllerHome,
+      adapter: agentMailWatchEventAdapter,
+      observation: {
+        source: 'mail.watch.matched',
+        event_id: 'am-converged-1',
+        observed_at: '2026-12-10T10:10:00.000Z',
+        ref: {
+          provider: 'agentmail',
+          account_id: '11111111-1111-4111-8111-111111111111',
+          provider_message_id: 'msg-converged-1',
+        },
+        summary: {
+          rule_id: '22222222-2222-4222-8222-222222222222',
+          sender_email: 'review@apple.com',
+        },
+      },
+      receivedAt: '2026-12-10T10:10:01.000Z',
+      scopeKey: 'mail:ops',
+      evaluationContext: { facts: { 'mail.sender_domain': 'apple.com' } },
+    });
+
+    expect(first.ingested).toHaveLength(1);
+    expect(first.ingested[0]?.value.state).toBe('acknowledged');
+    expect(first.pipelineResults).toHaveLength(1);
+    expect(first.pipelineResults[0]?.matchedRuleCount).toBe(1);
+    expect(first.requiresModelWakeup).toBe(false);
+
+    const replay = await ingestAndProcessPluginEventObservation({
+      controllerHome,
+      adapter: agentMailWatchEventAdapter,
+      observation: {
+        source: 'mail.watch.matched',
+        event_id: 'am-converged-1',
+        observed_at: '2026-12-10T10:10:00.000Z',
+        ref: {
+          provider: 'agentmail',
+          account_id: '11111111-1111-4111-8111-111111111111',
+          provider_message_id: 'msg-converged-1',
+        },
+        summary: {
+          rule_id: '22222222-2222-4222-8222-222222222222',
+          sender_email: 'review@apple.com',
+        },
+      },
+      receivedAt: '2026-12-10T10:11:00.000Z',
+      scopeKey: 'mail:ops',
+      evaluationContext: { facts: { 'mail.sender_domain': 'apple.com' } },
+    });
+
+    expect(replay.ingested).toHaveLength(0);
+    expect(replay.duplicates).toHaveLength(1);
+    expect(replay.skippedUnchanged).toBe(true);
+    expect(replay.requiresModelWakeup).toBe(false);
   });
 });

@@ -72,7 +72,7 @@ export interface EventIngressMetricsV1 {
 }
 
 export interface ProcessEventIngressResult {
-  receiptKind: 'received' | 'duplicate';
+  receiptKind: 'received' | 'recovered' | 'duplicate';
   receipt: ControlPlaneRecord<EventIngressReceiptV1>;
   matchedRuleCount: number;
   plans: EventAutomationActionPlanV1[];
@@ -173,31 +173,48 @@ async function dispatchAutomationPlans(
     }
 
     if (plan.handler?.kind === 'workflow' && input.repository) {
-      const execResult = await executeEventWorkflowAutomation({
-        controllerHome: input.controllerHome,
-        event: input.event,
-        plan,
-        repository: input.repository,
-        timeoutMs: input.timeoutMs,
-        dependencies: input.dependencies,
-      });
-      executions.push(execResult);
-      if (execResult.status === 'reconcile_required') {
+      try {
+        const execResult = await executeEventWorkflowAutomation({
+          controllerHome: input.controllerHome,
+          event: input.event,
+          plan,
+          repository: input.repository,
+          timeoutMs: input.timeoutMs,
+          dependencies: input.dependencies,
+        });
+        executions.push(execResult);
+        if (execResult.status === 'reconcile_required') {
+          anyReconcileRequired = true;
+        }
+        dispatches.push({
+          ruleId: plan.ruleId,
+          ruleRevision: plan.ruleRevision,
+          routeId: plan.routeId,
+          actionRef: plan.actionRef,
+          handlerKind: 'workflow',
+          readiness: 'ready',
+          workflowId: execResult.workflowId,
+          runId: execResult.runId,
+          scopeId: execResult.scopeId,
+          status: execResult.status,
+          inboxResultRef: `inbox:event:${input.event.eventId}:run:${execResult.runId}`,
+        });
+      } catch (err) {
+        // Partial dispatch / lost ACK / unknown remote effect must transition the receipt to
+        // reconcile_required rather than silently acknowledging or blindly replaying.
         anyReconcileRequired = true;
+        dispatches.push({
+          ruleId: plan.ruleId,
+          ruleRevision: plan.ruleRevision,
+          routeId: plan.routeId,
+          actionRef: plan.actionRef,
+          handlerKind: 'workflow',
+          readiness: 'ready',
+          workflowId: plan.handler.workflowId,
+          status: `reconcile_required:${err instanceof Error ? err.message : String(err)}`,
+          inboxResultRef: `inbox:event:${input.event.eventId}:reconcile:${plan.routeId}`,
+        });
       }
-      dispatches.push({
-        ruleId: plan.ruleId,
-        ruleRevision: plan.ruleRevision,
-        routeId: plan.routeId,
-        actionRef: plan.actionRef,
-        handlerKind: 'workflow',
-        readiness: 'ready',
-        workflowId: execResult.workflowId,
-        runId: execResult.runId,
-        scopeId: execResult.scopeId,
-        status: execResult.status,
-        inboxResultRef: `inbox:event:${input.event.eventId}:run:${execResult.runId}`,
-      });
       continue;
     }
 
@@ -228,7 +245,11 @@ export async function processEventIngressWithRules(
 ): Promise<ProcessEventIngressResult> {
   const startedAt = performance.now();
   const ingress = recordEventIngress(input.controllerHome, input.event);
-  if (ingress.kind === 'duplicate') {
+  // Crash-recovery invariant (#718): received != completed.
+  // Only terminal or reconcile-held receipts short-circuit as duplicate; an existing 'received'
+  // receipt means a prior crash (or adapter pre-insert) stopped before dispatch/ack completed
+  // and MUST resume rule evaluation & deterministic dispatch rather than silently dropping.
+  if (ingress.kind === 'duplicate' && ingress.record.value.state !== 'received') {
     const state = ingress.record.value.state;
     const totalLatencyMs = roundMs(performance.now() - startedAt);
     return {
@@ -253,6 +274,7 @@ export async function processEventIngressWithRules(
     };
   }
 
+  const receiptKind: 'received' | 'recovered' = ingress.kind === 'duplicate' ? 'recovered' : 'received';
   let currentReceipt = ingress.record;
   try {
     const ruleEvalStart = performance.now();
@@ -267,7 +289,7 @@ export async function processEventIngressWithRules(
       currentReceipt = acknowledgeEventIngress(input.controllerHome, currentReceipt.key, currentReceipt.revision);
       const totalLatencyMs = roundMs(performance.now() - startedAt);
       return {
-        receiptKind: 'received',
+        receiptKind,
         receipt: currentReceipt,
         matchedRuleCount: 0,
         plans: [],
@@ -300,7 +322,7 @@ export async function processEventIngressWithRules(
 
     const totalLatencyMs = roundMs(performance.now() - startedAt);
     return {
-      receiptKind: 'received',
+      receiptKind,
       receipt: currentReceipt,
       matchedRuleCount: matches.length,
       plans,
