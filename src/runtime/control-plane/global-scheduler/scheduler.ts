@@ -188,8 +188,8 @@ export class GlobalScheduler {
   async tick(): Promise<{ activeJobs: number }> {
     const now = Date.now();
     this.lastHeartbeatAt = new Date(now).toISOString();
-    this.lastTickAt = this.lastHeartbeatAt;
     this.persistState();
+    let dispatchedActiveRequirements = 0;
     const repositories = this.repositoryList(this.controllerHome).filter((repo) => repo.enabled && !repo.removedAt);
     if (now - this.lastCleanupAt >= RUNTIME_CLEANUP_INTERVAL_MS) {
       // Advance the interval before cleanup so a failing pass cannot create a
@@ -214,6 +214,11 @@ export class GlobalScheduler {
     if (now - this.lastReconcile >= SCHEDULER_RECONCILIATION_INTERVAL_MS) {
       this.lastReconcile = now;
       this.lastReconcileAt = new Date(now).toISOString();
+      try {
+        cleanupExpiredResourceTasks(this.controllerHome, now);
+      } catch (error) {
+        console.error('[forge scheduler] Resource task reconciliation deferred:', error);
+      }
     }
     // Dispatch Requirements before best-effort Git projection sampling. A
     // stale/slow projection for one repository must not starve independent
@@ -230,7 +235,9 @@ export class GlobalScheduler {
           repositories,
           nowMs: now,
         });
-        if (dispatch.startedRequirementIds.length > 0 || dispatch.resumedRequirementIds.length > 0) {
+        dispatchedActiveRequirements =
+          dispatch.startedRequirementIds.length + dispatch.resumedRequirementIds.length;
+        if (dispatchedActiveRequirements > 0) {
           console.info(
             '[forge scheduler] Requirement Autopilot dispatch:',
             `started=${dispatch.startedRequirementIds.length}`,
@@ -268,9 +275,19 @@ export class GlobalScheduler {
       projectionRefreshRepoIds: new Set<string>(),
       controllerPid: this.controllerPid,
     });
-    this.lastHeartbeatAt = new Date().toISOString();
+    const completedAt = new Date().toISOString();
+    this.lastHeartbeatAt = completedAt;
+    this.lastTickAt = completedAt;
     this.persistState();
-    return { activeJobs: 0 };
+    let activeResourceTasks = 0;
+    try {
+      const telemetry = this.getResourceTelemetry(Date.now());
+      activeResourceTasks = telemetry.counts.running + telemetry.counts.queued;
+    } catch {
+      activeResourceTasks = 0;
+    }
+    const activeJobs = activeResourceTasks + dispatchedActiveRequirements + this.maintenanceChildren.size;
+    return { activeJobs };
   }
 
   async run(signal?: AbortSignal): Promise<void> {
@@ -286,10 +303,8 @@ export class GlobalScheduler {
     this.persistState(true);
     const heartbeatTimer = setInterval(() => {
       this.lastHeartbeatAt = new Date().toISOString();
-      // Upgrade bridge: Supervisors released before lastHeartbeatAt existed
-      // still evaluate lastTickAt with a five-second timeout. Mirror the
-      // process heartbeat until those readers have been replaced.
-      this.lastTickAt = this.lastHeartbeatAt;
+      // Do NOT mirror heartbeat into lastTickAt: lastTickAt must strictly
+      // reflect completed ticks so stalled tick loops are observable (#746).
       this.persistState(true);
     }, this.config.heartbeatIntervalMs);
     heartbeatTimer.unref?.();
@@ -303,7 +318,6 @@ export class GlobalScheduler {
           if (this.fatalOnTickError) throw error;
           tickFailed = true;
           this.lastHeartbeatAt = new Date().toISOString();
-          this.lastTickAt = this.lastHeartbeatAt;
           this.persistState(true);
           console.error('[forge scheduler] tick failed:', error);
         }

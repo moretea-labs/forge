@@ -307,4 +307,33 @@ describe('Resource task scheduler, preemption, cancellation, and telemetry', () 
 
     releaseExecutionLeases(home, 'repo-ext', 'external-job', external.leases, EPHEMERAL_OPTIONS);
   });
+
+  test('GlobalScheduler.tick reports real activeJobs from running/queued resource tasks and reconciles stale tasks (#746)', async () => {
+    const home = createHome();
+    const nowMs = Date.now();
+
+    // Admit one active running resource task (with live lease)
+    const active = submitResourceTask(home, {
+      taskId: 'active-build-746',
+      repoId: 'repo-746',
+      kind: 'ios.build',
+      priority: 'normal',
+      claims: [{ resourceKey: 'host-service:ios-build', mode: 'write' }],
+      nowMs,
+      leaseOptions: { ...EPHEMERAL_OPTIONS, ttlMs: 60_000 },
+    });
+    expect(active.admitted).toBe(true);
+
+    const scheduler = new GlobalScheduler(home, { pollIntervalMs: 50 });
+    const firstTick = await scheduler.tick();
+    expect(firstTick.activeJobs).toBeGreaterThanOrEqual(1);
+
+    // Release lease externally so the running task becomes stale; next tick after reconciliation clears it.
+    releaseExecutionLeases(home, 'repo-746', active.task.ownerJobId, active.task.leaseRefs, EPHEMERAL_OPTIONS);
+    const cleaned = cleanupExpiredResourceTasks(home, Date.now(), { leaseOptions: EPHEMERAL_OPTIONS });
+    expect(cleaned.staleRunningCleaned).toBe(1);
+
+    const idleTick = await scheduler.tick();
+    expect(idleTick.activeJobs).toBe(0);
+  });
 });
