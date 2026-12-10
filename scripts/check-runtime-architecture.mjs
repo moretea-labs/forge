@@ -583,6 +583,10 @@ requireText('src/runtime/extensions/store.ts', 'assertSafeCapabilities');
 requireText('src/runtime/extensions/store.ts', "db.exec('PRAGMA query_only = ON')");
 requireText('src/runtime/extensions/store.ts', 'validateNamedActionParams');
 requireText('adapters/mcp/runtime-gateway/controller-extensions.ts', 'requireReadOnly: true');
+requireText('adapters/mcp/runtime-gateway/controller-extensions.ts', 'projectClientSettingsServiceGroups');
+requireText('adapters/mcp/runtime-gateway/context-adapter.ts', 'resolveIntentFirstContext');
+requireText('src/runtime/control-plane/facade/bot-deterministic-dispatch.ts', 'resolveIntentFirstContext');
+requireText('src/runtime/context/intent-context-resolver.ts', 'advisoryOnly: true');
 
 if (failures.length) {
     console.error('[mcp-runtime-adapter-boundary-guardrail] FAILED');

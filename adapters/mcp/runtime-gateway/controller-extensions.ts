@@ -127,7 +127,7 @@ export function executeControllerExtensionsAction(
       });
     }
     case 'service_groups': {
-      return result(projectClientSettingsServiceGroups(controllerHome));
+      return result({ ...projectClientSettingsServiceGroups(controllerHome) });
     }
     case 'extension_status': {
       const filterKind =
