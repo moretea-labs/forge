@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
+import { MAX_PLUGIN_ACTION_TIMEOUT_MS } from '../../../packages/plugin-runtime/external/index';
 import { join } from 'path';
 import type { RepositoryRecord } from '../../core/repository/types';
 import {
@@ -852,7 +853,7 @@ async function withAssistantPluginResourceLeases<T>(
   // first invocation's declared resource instead of silently accumulating a
   // second same-owner lease and then failing exact release with LEASE_SET_MISMATCH.
   const ownerJobId = `plugin:${request.requestId}:${randomUUID()}`;
-  const timeoutMs = Math.max(5_000, Math.min(10 * 60_000, request.timeoutMs ?? action.defaultTimeoutMs));
+  const timeoutMs = Math.max(5_000, clampPluginActionTimeoutMs(request.timeoutMs, action.defaultTimeoutMs));
   const acquisition = await acquireExecutionLeasesAsync(controllerHome, scope.scopeKey, ownerJobId, claims, {
     ttlMs: timeoutMs + 60_000,
     // This lease exists only to fence concurrent invocations of one external
@@ -1467,6 +1468,65 @@ export function removeAssistantPluginManifestProjection(
   return next;
 }
 
+export function clampPluginActionTimeoutMs(requestedTimeoutMs: number | undefined, defaultTimeoutMs: number): number {
+  const effective = Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs! : defaultTimeoutMs;
+  return Math.min(Math.max(1_000, Math.trunc(effective)), MAX_PLUGIN_ACTION_TIMEOUT_MS);
+}
+
+function resolveRepositoryPluginActionScope(
+  controllerHome: string,
+  repository: RepositoryRecord,
+  request: AssistantPluginActionRequest,
+): PluginActionScopeContext {
+  const adapter = resolvePluginAdapter(controllerHome, request.pluginId);
+  if (!repositoryComputerPhysicalAction(adapter, request)) ensureControllerPluginStateMigrated(controllerHome);
+  return adapter && adapterMatchesController(adapter) && adapter.repositorySurface !== true
+    ? controllerPluginActionScope(controllerHome)
+    : repositoryPluginActionScope(repository);
+}
+
+interface PreparedPluginActionExecution {
+  adapter: AssistantPluginAdapter;
+  manifestLookup: { manifest: AssistantPluginManifest; providerIdentityPrevalidated: boolean };
+  manifest: AssistantPluginManifest;
+  action: AssistantPluginActionDescriptor;
+  normalizedArgs: Record<string, unknown>;
+  timeoutMs: number;
+}
+
+function preparePluginActionExecution(
+  controllerHome: string,
+  scope: PluginActionScopeContext,
+  input: {
+    pluginId: string;
+    actionId: string;
+    args: Record<string, unknown>;
+    timeoutMs?: number;
+    enforceFirstPartyDisabledError?: boolean;
+  },
+): PreparedPluginActionExecution {
+  const adapter = resolvePluginAdapter(controllerHome, input.pluginId);
+  if (!adapter) throw new Error(`PLUGIN_NOT_FOUND: ${input.pluginId}`);
+  const manifestLookup =
+    scope.kind === 'controller'
+      ? getControllerPluginManifestForExecution(controllerHome, input.pluginId, adapter)
+      : getAssistantPluginManifestForExecution(controllerHome, scope.repository!, input.pluginId, adapter);
+  const manifest = manifestLookup.manifest;
+  const action = actionForManifest(manifest, input.actionId);
+  if (!manifest.enabled && action.actionId !== 'configure') {
+    if (input.enforceFirstPartyDisabledError) {
+      if (PLUGIN_ADAPTERS.has(input.pluginId)) {
+        throw new AssistantPluginError('PLUGIN_DISABLED', `${input.pluginId} is disabled.`, { retryable: false });
+      }
+    } else {
+      throw new Error(`PLUGIN_DISABLED: ${input.pluginId} is disabled`);
+    }
+  }
+  const normalizedArgs = validateActionArguments(action, input.args);
+  const timeoutMs = clampPluginActionTimeoutMs(input.timeoutMs, action.defaultTimeoutMs);
+  return { adapter, manifestLookup, manifest, action, normalizedArgs, timeoutMs };
+}
+
 export function isDirectPluginReadAction(action: AssistantPluginActionDescriptor): boolean {
   return (
     action.executionMode !== 'direct_non_persistent' &&
@@ -1562,7 +1622,7 @@ async function executePluginDirectNonPersistentInScope(
     requestId: request.requestId,
     args: normalizedArgs,
     origin: request.origin,
-    timeoutMs: request.timeoutMs,
+    timeoutMs: clampPluginActionTimeoutMs(request.timeoutMs, action.defaultTimeoutMs),
     signal: request.signal,
     authorizationGrantRefs: request.authorizationGrantRefs,
     providerIdentityPrevalidated: manifestLookup.providerIdentityPrevalidated,
@@ -1575,13 +1635,9 @@ export function executeAssistantPluginDirectNonPersistent(
   repository: RepositoryRecord,
   request: AssistantPluginActionRequest,
 ) {
-  const adapter = resolvePluginAdapter(controllerHome, request.pluginId);
-  if (!repositoryComputerPhysicalAction(adapter, request)) ensureControllerPluginStateMigrated(controllerHome);
   return executePluginDirectNonPersistentInScope(
     controllerHome,
-    adapter && adapterMatchesController(adapter) && adapter.repositorySurface !== true
-      ? controllerPluginActionScope(controllerHome)
-      : repositoryPluginActionScope(repository),
+    resolveRepositoryPluginActionScope(controllerHome, repository, request),
     request,
   );
 }
@@ -1605,31 +1661,33 @@ async function executePluginReadDirectInScope(
   receipt: PluginActionReceipt;
 }> {
   assertPublicPlugin(controllerHome, request.pluginId);
-  const manifest =
-    scope.kind === 'controller'
-      ? getControllerPluginManifest(controllerHome, request.pluginId)
-      : getAssistantPluginManifestForAction(controllerHome, scope.repository!, request);
-  const action = actionForManifest(manifest, request.actionId);
-  if (!manifest.enabled && action.actionId !== 'configure') {
-    throw new Error(`PLUGIN_DISABLED: ${request.pluginId} is disabled`);
-  }
+  const prepared = preparePluginActionExecution(controllerHome, scope, {
+    pluginId: request.pluginId,
+    actionId: request.actionId,
+    args: request.args ?? {},
+    timeoutMs: request.timeoutMs,
+  });
+  const { manifest, action, normalizedArgs, timeoutMs } = prepared;
   if (!isDirectPluginReadAction(action)) {
     throw new Error(`PLUGIN_DIRECT_READ_NOT_ALLOWED: ${request.pluginId}/${request.actionId}`);
   }
-  const normalizedArgs = validateActionArguments(action, request.args ?? {});
   enforceConfirmation(action, { ...request, args: normalizedArgs });
-  const result = await executePluginActionInScope(scope, {
-    controllerHome,
-    ...pluginActionExecutionFields(scope),
-    pluginId: request.pluginId,
-    actionId: request.actionId,
-    requestId: request.requestId,
-    args: normalizedArgs,
-    origin: request.origin,
-    timeoutMs: request.timeoutMs,
-    signal: request.signal,
-    authorizationGrantRefs: request.authorizationGrantRefs,
-  });
+  const result = await executePluginActionInScope(
+    scope,
+    {
+      controllerHome,
+      ...pluginActionExecutionFields(scope),
+      pluginId: request.pluginId,
+      actionId: request.actionId,
+      requestId: request.requestId,
+      args: normalizedArgs,
+      origin: request.origin,
+      timeoutMs,
+      signal: request.signal,
+      authorizationGrantRefs: request.authorizationGrantRefs,
+    },
+    prepared,
+  );
   const createdAt = new Date().toISOString();
   const resultDigest = createHash('sha256').update(JSON.stringify(result)).digest('hex');
   const observationSemanticKey = semanticKey(scope, request.pluginId, request.actionId, normalizedArgs);
@@ -1666,13 +1724,9 @@ export function executeAssistantPluginReadDirect(
   repository: RepositoryRecord,
   request: AssistantPluginActionRequest,
 ) {
-  const adapter = resolvePluginAdapter(controllerHome, request.pluginId);
-  if (!repositoryComputerPhysicalAction(adapter, request)) ensureControllerPluginStateMigrated(controllerHome);
   return executePluginReadDirectInScope(
     controllerHome,
-    adapter && adapterMatchesController(adapter) && adapter.repositorySurface !== true
-      ? controllerPluginActionScope(controllerHome)
-      : repositoryPluginActionScope(repository),
+    resolveRepositoryPluginActionScope(controllerHome, repository, request),
     request,
   );
 }
@@ -2473,6 +2527,7 @@ async function submitPluginAction(
         );
       }
       claimedBeforeDispatch = true;
+      const effectiveTimeoutMs = clampPluginActionTimeoutMs(request.timeoutMs, action.defaultTimeoutMs);
       return executePluginActionInScope(scope, {
         controllerHome,
         ...pluginActionExecutionFields(scope),
@@ -2482,13 +2537,12 @@ async function submitPluginAction(
         args: normalizedArgs,
         origin: request.origin,
         jobId: receiptId,
-        timeoutMs: request.timeoutMs,
+        timeoutMs: effectiveTimeoutMs,
         signal: request.signal,
         authorizationGrantRefs: request.authorizationGrantRefs,
         authorizedTarget: activeAuthorizationGrant?.target ?? authorizationContext?.target,
         executionPorts,
-        deadlineAtMs:
-          typeof request.timeoutMs === 'number' ? Date.now() + Math.max(1, Math.trunc(request.timeoutMs)) : undefined,
+        deadlineAtMs: Date.now() + effectiveTimeoutMs,
       });
     });
     providerCompleted = true;
@@ -2649,17 +2703,12 @@ export function submitAssistantPluginAction(
   request: AssistantPluginActionRequest,
   executionPorts?: AssistantPluginActionExecutionPorts,
 ) {
-  const adapter = resolvePluginAdapter(controllerHome, request.pluginId);
-  // Keep Controller migration for every other action; phone receipts, grants and
-  // exact request replay remain repository-scoped and are still checked below.
-  if (!repositoryComputerPhysicalAction(adapter, request)) ensureControllerPluginStateMigrated(controllerHome);
-  // A controller-scoped adapter with a repository surface keeps repository-
-  // bound actions (computer physical_device_*) on the repository action
-  // scope; diverting them to the controller scope hides those actions.
-  if (adapter && adapterMatchesController(adapter) && adapter.repositorySurface !== true) {
-    return submitPluginAction(controllerHome, controllerPluginActionScope(controllerHome), request, executionPorts);
-  }
-  return submitPluginAction(controllerHome, repositoryPluginActionScope(repository), request, executionPorts);
+  return submitPluginAction(
+    controllerHome,
+    resolveRepositoryPluginActionScope(controllerHome, repository, request),
+    request,
+    executionPorts,
+  );
 }
 
 export function submitControllerPluginAction(
@@ -2674,22 +2723,21 @@ export function submitControllerPluginAction(
 async function executePluginActionInScope(
   scope: PluginActionScopeContext,
   input: AssistantPluginActionExecutionInput,
+  preResolved?: PreparedPluginActionExecution,
 ): Promise<Record<string, unknown>> {
-  const adapter = resolvePluginAdapter(input.controllerHome, input.pluginId);
-  if (!adapter) throw new Error(`PLUGIN_NOT_FOUND: ${input.pluginId}`);
-  const manifestLookup =
-    scope.kind === 'controller'
-      ? getControllerPluginManifestForExecution(input.controllerHome, input.pluginId, adapter)
-      : getAssistantPluginManifestForExecution(input.controllerHome, scope.repository!, input.pluginId, adapter);
-  const manifest = manifestLookup.manifest;
-  const action = actionForManifest(manifest, input.actionId);
-  if (PLUGIN_ADAPTERS.has(input.pluginId) && !manifest.enabled && action.actionId !== 'configure') {
-    throw new AssistantPluginError('PLUGIN_DISABLED', `${input.pluginId} is disabled.`, { retryable: false });
-  }
+  const prepared =
+    preResolved ??
+    preparePluginActionExecution(input.controllerHome, scope, {
+      pluginId: input.pluginId,
+      actionId: input.actionId,
+      args: input.args,
+      timeoutMs: input.timeoutMs,
+      enforceFirstPartyDisabledError: true,
+    });
+  const { adapter, manifestLookup, manifest, action, normalizedArgs, timeoutMs } = prepared;
   if (action.executionMode === 'direct_non_persistent') {
     throw new Error(`PLUGIN_DIRECT_NON_PERSISTENT_APPLICATION_PATH_REQUIRED: ${input.pluginId}/${input.actionId}`);
   }
-  const normalizedArgs = validateActionArguments(action, input.args);
   if (requiresAutomatedWriteAuthorization(input.origin)) {
     await resolveAutomatedWriteAuthorization({
       controllerHome: input.controllerHome,
@@ -2709,6 +2757,7 @@ async function executePluginActionInScope(
       ...input,
       ...pluginActionExecutionFields(scope),
       args: normalizedArgs,
+      timeoutMs,
       providerIdentityPrevalidated: manifestLookup.providerIdentityPrevalidated,
     });
     for (const affectedPluginId of adapter.affectedPluginIdsAfterAction?.(input.actionId, result) ?? []) {

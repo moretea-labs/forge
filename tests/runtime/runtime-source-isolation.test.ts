@@ -36,8 +36,6 @@ import {
 } from '../../src/runtime/plugins/action-application';
 import {
   resolveLightweightPluginActionRuntimeInvocation,
-  startLightweightPluginAction,
-  waitLightweightPluginAction,
   startManagedControllerPluginAction,
   waitManagedControllerPluginAction,
   startManagedPluginAction,

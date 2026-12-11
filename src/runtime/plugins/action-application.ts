@@ -1,4 +1,3 @@
-import { MAX_PLUGIN_ACTION_TIMEOUT_MS } from '../../../packages/plugin-runtime/external/index';
 import type { RepositoryRecord } from '../../core/repository/types';
 import type { ProcessHandle } from '../execution/process-runtime/types';
 import {
@@ -8,6 +7,7 @@ import {
   waitManagedPluginAction,
 } from './lightweight-action';
 import {
+  clampPluginActionTimeoutMs,
   executeAssistantPluginDirectNonPersistent,
   executeAssistantPluginReadDirect,
   executeControllerPluginDirectNonPersistent,
@@ -26,10 +26,7 @@ export const PLUGIN_ACTION_SIDECAR_SETTLEMENT_GRACE_MS = 30_000;
 
 export type PluginActionExecutionRoute = 'direct_read' | 'direct_non_persistent' | 'runtime' | 'managed' | 'submitted';
 
-export function clampPluginActionTimeoutMs(requestedTimeoutMs: number | undefined, defaultTimeoutMs: number): number {
-  const effective = Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs! : defaultTimeoutMs;
-  return Math.min(Math.max(1_000, Math.trunc(effective)), MAX_PLUGIN_ACTION_TIMEOUT_MS);
-}
+export { clampPluginActionTimeoutMs };
 
 export function resolvePluginActionExecutionRoute(
   action: AssistantPluginActionDescriptor | undefined,
@@ -167,14 +164,14 @@ export async function executeAssistantPluginActionApplication(input: {
       input.scope.kind === 'controller'
         ? await startManagedControllerPluginAction({
             controllerHome: input.controllerHome,
-            request: input.request,
+            request: effectiveRequest,
             interactiveWaitMs: input.interactiveWaitMs,
             timeoutMs: sidecarTimeoutMs,
           })
         : await startManagedPluginAction({
             controllerHome: input.controllerHome,
             repository: input.scope.repository,
-            request: input.request,
+            request: effectiveRequest,
             interactiveWaitMs: input.interactiveWaitMs,
             timeoutMs: sidecarTimeoutMs,
           });

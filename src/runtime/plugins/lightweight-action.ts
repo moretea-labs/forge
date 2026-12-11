@@ -3,13 +3,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join, resolve } from 'path';
 import type { RepositoryRecord } from '../../core/repository/types';
 import { controllerSystemRoot, repositoryControllerRoot } from '../../effects/controller-home';
-import { resolveTrustedNodeExecutable } from '../shared/trusted-node-executable';
-import { startLightweightInternalProcess, waitForLightweightProcess } from '../execution/process-runtime/lightweight-managed';
+import type { ResolvedExecutionIdentity } from '../control-plane/execution/execution-identity';
+import { FORGE_INSTANCE_PROCESS_SCOPE_KEY } from '../execution/process-runtime/process-scope';
 import { getProcessHandle, spawnManagedProcess, waitForProcess } from '../execution/process-runtime/runtime';
 import { getProcessRecord, getProcessRequestBinding } from '../execution/process-runtime/store';
 import type { ProcessHandle } from '../execution/process-runtime/types';
-import { FORGE_INSTANCE_PROCESS_SCOPE_KEY } from '../execution/process-runtime/process-scope';
-import type { ResolvedExecutionIdentity } from '../control-plane/execution/execution-identity';
+import { resolveTrustedNodeExecutable } from '../shared/trusted-node-executable';
 import type { AssistantPluginActionRequest } from './types';
 
 interface LightweightPluginActionEnvelope {
@@ -28,26 +27,27 @@ function privateAtomicWrite(path: string, content: string): void {
   renameSync(temporary, path);
 }
 
-function envelopeBytes(controllerHome: string, repository: RepositoryRecord, request: AssistantPluginActionRequest): string {
+function serializePluginActionEnvelope(
+  controllerHome: string,
+  scope: { kind: 'controller' } | { kind: 'repository'; repository: RepositoryRecord },
+  request: AssistantPluginActionRequest,
+): string {
   const { signal: _signal, ...serializableRequest } = request;
-  const envelope: LightweightPluginActionEnvelope = {
-    schemaVersion: 1,
-    controllerHome,
-    repoId: repository.repoId,
-    scope: { kind: 'repository', repoId: repository.repoId },
-    request: serializableRequest,
-  };
-  return `${JSON.stringify(envelope)}\n`;
-}
-
-function controllerEnvelopeBytes(controllerHome: string, request: AssistantPluginActionRequest): string {
-  const { signal: _signal, ...serializableRequest } = request;
-  const envelope: LightweightPluginActionEnvelope = {
-    schemaVersion: 1,
-    controllerHome,
-    scope: { kind: 'controller' },
-    request: serializableRequest,
-  };
+  const envelope: LightweightPluginActionEnvelope =
+    scope.kind === 'controller'
+      ? {
+          schemaVersion: 1,
+          controllerHome,
+          scope: { kind: 'controller' },
+          request: serializableRequest,
+        }
+      : {
+          schemaVersion: 1,
+          controllerHome,
+          repoId: scope.repository.repoId,
+          scope: { kind: 'repository', repoId: scope.repository.repoId },
+          request: serializableRequest,
+        };
   return `${JSON.stringify(envelope)}\n`;
 }
 
@@ -65,17 +65,16 @@ export interface LightweightPluginActionRuntimeInvocation {
 function trustedNodeExecutable(explicit?: string): string {
   const executable = explicit?.trim() || resolveTrustedNodeExecutable().executable;
   if (!executable) {
-    throw new Error('NODE_EXECUTABLE_UNAVAILABLE: plugin sidecar requires a bundled sidecar or trusted Node executable');
+    throw new Error(
+      'NODE_EXECUTABLE_UNAVAILABLE: plugin sidecar requires a bundled sidecar or trusted Node executable',
+    );
   }
   return executable;
 }
 
-export function resolveLightweightPluginActionRuntimeInvocation(options: {
-  releasePath?: string;
-  execPath?: string;
-  sourceDir?: string;
-  nodeExecutable?: string;
-} = {}): LightweightPluginActionRuntimeInvocation {
+export function resolveLightweightPluginActionRuntimeInvocation(
+  options: { releasePath?: string; execPath?: string; sourceDir?: string; nodeExecutable?: string } = {},
+): LightweightPluginActionRuntimeInvocation {
   const releasePath = (options.releasePath ?? process.env.FORGE_RELEASE_PATH)?.trim();
   if (releasePath) {
     const releaseRoot = resolve(releasePath);
@@ -92,7 +91,9 @@ export function resolveLightweightPluginActionRuntimeInvocation(options: {
         identity: 'package_release_node',
       };
     }
-    throw new Error(`RUNTIME_PLUGIN_ACTION_SIDECAR_UNAVAILABLE: immutable Runtime release has no plugin action sidecar: ${releaseRoot}`);
+    throw new Error(
+      `RUNTIME_PLUGIN_ACTION_SIDECAR_UNAVAILABLE: immutable Runtime release has no plugin action sidecar: ${releaseRoot}`,
+    );
   }
 
   const execPath = options.execPath ?? process.execPath;
@@ -111,49 +112,111 @@ export function resolveLightweightPluginActionRuntimeInvocation(options: {
       identity: 'source_node',
     };
   }
-  throw new Error(`RUNTIME_PLUGIN_ACTION_SIDECAR_UNAVAILABLE: no CLI-composed plugin action sidecar or loader is available from ${sourceDir}`);
+  throw new Error(
+    `RUNTIME_PLUGIN_ACTION_SIDECAR_UNAVAILABLE: no CLI-composed plugin action sidecar or loader is available from ${sourceDir}`,
+  );
 }
 
-export async function startLightweightPluginAction(input: {
+async function startManagedPluginActionInScope(input: {
   controllerHome: string;
-  repository: RepositoryRecord;
+  scope: { kind: 'controller' } | { kind: 'repository'; repository: RepositoryRecord };
   request: AssistantPluginActionRequest;
   interactiveWaitMs?: number;
   timeoutMs: number;
 }): Promise<LightweightPluginActionStart> {
+  const repository = input.scope.kind === 'repository' ? input.scope.repository : undefined;
+  const scopeKey = repository ? repository.repoId : FORGE_INSTANCE_PROCESS_SCOPE_KEY;
+  const checkoutId = repository?.activeCheckoutId;
+  const scopeRoot = repository
+    ? repositoryControllerRoot(input.controllerHome, repository.repoId)
+    : controllerSystemRoot(input.controllerHome);
+  const cwd = repository ? repository.canonicalRoot : scopeRoot;
+
   const requestToken = createHash('sha256')
-    .update(`${input.repository.repoId}\u0000${input.request.requestId}`)
+    .update(`${scopeKey}\u0000${input.request.requestId}`)
     .digest('hex')
     .slice(0, 24);
-  const requestRoot = join(repositoryControllerRoot(input.controllerHome, input.repository.repoId), 'plugin-action-processes');
+  const requestRoot = join(scopeRoot, 'plugin-action-processes');
   const requestPath = join(requestRoot, `${requestToken}.request.json`);
-  const bytes = envelopeBytes(input.controllerHome, input.repository, input.request);
+  const bytes = serializePluginActionEnvelope(input.controllerHome, input.scope, input.request);
   const requestSha256 = createHash('sha256').update(bytes).digest('hex');
-  if (existsSync(requestPath)) {
-    const existing = readFileSync(requestPath, 'utf8');
-    const existingSha256 = createHash('sha256').update(existing).digest('hex');
-    if (existingSha256 !== requestSha256) {
-      throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
+
+  const assertRequestFileMatches = (): void => {
+    if (!existsSync(requestPath)) return;
+    const existingBytes = readFileSync(requestPath, 'utf8');
+    if (createHash('sha256').update(existingBytes).digest('hex') !== requestSha256) {
+      throw new Error(
+        `PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`,
+      );
     }
+  };
+
+  const existingBinding = getProcessRequestBinding(input.controllerHome, scopeKey, checkoutId, input.request.requestId);
+  if (existingBinding) {
+    assertRequestFileMatches();
+    const existing = getProcessHandle(input.controllerHome, scopeKey, existingBinding.processId);
+    if (!existing) {
+      throw new Error(
+        `PROCESS_REQUEST_INCOMPLETE: plugin request ${input.request.requestId} is bound to missing process ${existingBinding.processId}; refusing re-execution`,
+      );
+    }
+    const processRecord = getProcessRecord(input.controllerHome, scopeKey, existingBinding.processId);
+    if (
+      processRecord?.origin?.requestSemanticFingerprint &&
+      processRecord.origin.requestSemanticFingerprint !== requestSha256
+    ) {
+      throw new Error(
+        `PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`,
+      );
+    }
+    return { handle: { ...existing, deduplicated: true, requestId: input.request.requestId }, requestSha256 };
+  }
+
+  if (existsSync(requestPath)) {
+    assertRequestFileMatches();
   } else {
     privateAtomicWrite(requestPath, bytes);
   }
 
   const invocation = resolveLightweightPluginActionRuntimeInvocation();
-  const { handle } = await startLightweightInternalProcess({
+  const executionIdentity: ResolvedExecutionIdentity = !repository
+    ? Object.freeze({
+        schemaVersion: 1 as const,
+        authority: 'forge_instance' as const,
+        repositoryId: scopeKey,
+        checkoutId: scopeKey,
+        canonicalRoot: cwd,
+      })
+    : Object.freeze({
+        schemaVersion: 1 as const,
+        authority: 'ephemeral_workspace' as const,
+        repositoryId: scopeKey,
+        checkoutId: checkoutId!,
+        canonicalRoot: cwd,
+      });
+  const handle = await spawnManagedProcess({
     controllerHome: input.controllerHome,
-    repoId: input.repository.repoId,
-    executable: invocation.executable,
-    args: [
-      ...invocation.argsPrefix,
-      '--request', requestPath,
-      '--expected-sha256', requestSha256,
-    ],
-    cwd: input.repository.canonicalRoot,
+    repoId: scopeKey,
+    ...(checkoutId ? { checkoutId } : {}),
+    principalId: input.request.origin.actor?.trim() || undefined,
+    executionIdentity,
+    commandId: `plugin-action:${input.request.requestId}`,
+    trustedRuntimeChild: 'plugin_action_sidecar',
+    command: {
+      kind: 'argv',
+      executable: invocation.executable,
+      args: [...invocation.argsPrefix, '--request', requestPath, '--expected-sha256', requestSha256],
+      cwd,
+    },
     interactiveWaitMs: Math.max(0, input.interactiveWaitMs ?? 750),
     timeoutMs: input.timeoutMs,
-    commandId: `plugin-action:${input.request.requestId}`,
     maxOutputBytes: 64 * 1024,
+    origin: {
+      surface: 'mcp',
+      toolName: 'plugin_action_execute',
+      requestId: input.request.requestId,
+      requestSemanticFingerprint: requestSha256,
+    },
     signal: input.request.signal,
   });
   return { handle, requestSha256 };
@@ -165,73 +228,13 @@ export async function startManagedControllerPluginAction(input: {
   interactiveWaitMs?: number;
   timeoutMs: number;
 }): Promise<LightweightPluginActionStart> {
-  const scopeKey = FORGE_INSTANCE_PROCESS_SCOPE_KEY;
-  const requestToken = createHash('sha256')
-    .update(`${scopeKey}\u0000${input.request.requestId}`)
-    .digest('hex')
-    .slice(0, 24);
-  const instanceRoot = controllerSystemRoot(input.controllerHome);
-  const requestRoot = join(instanceRoot, 'plugin-action-processes');
-  const requestPath = join(requestRoot, `${requestToken}.request.json`);
-  const bytes = controllerEnvelopeBytes(input.controllerHome, input.request);
-  const requestSha256 = createHash('sha256').update(bytes).digest('hex');
-  const existingBinding = getProcessRequestBinding(input.controllerHome, scopeKey, undefined, input.request.requestId);
-  if (existingBinding) {
-    if (existsSync(requestPath)) {
-      const existingBytes = readFileSync(requestPath, 'utf8');
-      if (createHash('sha256').update(existingBytes).digest('hex') !== requestSha256) {
-        throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
-      }
-    }
-    const existing = getProcessHandle(input.controllerHome, scopeKey, existingBinding.processId);
-    if (!existing) throw new Error(`PROCESS_REQUEST_INCOMPLETE: plugin request ${input.request.requestId} is bound to missing process ${existingBinding.processId}; refusing re-execution`);
-    const processRecord = getProcessRecord(input.controllerHome, scopeKey, existingBinding.processId);
-    if (processRecord?.origin?.requestSemanticFingerprint && processRecord.origin.requestSemanticFingerprint !== requestSha256) {
-      throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
-    }
-    return { handle: { ...existing, deduplicated: true, requestId: input.request.requestId }, requestSha256 };
-  }
-  if (existsSync(requestPath)) {
-    const existingBytes = readFileSync(requestPath, 'utf8');
-    if (createHash('sha256').update(existingBytes).digest('hex') !== requestSha256) {
-      throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
-    }
-  } else {
-    privateAtomicWrite(requestPath, bytes);
-  }
-  const invocation = resolveLightweightPluginActionRuntimeInvocation();
-  const executionIdentity: ResolvedExecutionIdentity = Object.freeze({
-    schemaVersion: 1 as const,
-    authority: 'forge_instance' as const,
-    repositoryId: scopeKey,
-    checkoutId: scopeKey,
-    canonicalRoot: instanceRoot,
-  });
-  const handle = await spawnManagedProcess({
+  return startManagedPluginActionInScope({
     controllerHome: input.controllerHome,
-    repoId: scopeKey,
-    principalId: input.request.origin.actor?.trim() || undefined,
-    executionIdentity,
-    commandId: `plugin-action:${input.request.requestId}`,
-    trustedRuntimeChild: 'plugin_action_sidecar',
-    command: {
-      kind: 'argv',
-      executable: invocation.executable,
-      args: [...invocation.argsPrefix, '--request', requestPath, '--expected-sha256', requestSha256],
-      cwd: instanceRoot,
-    },
-    interactiveWaitMs: Math.max(0, input.interactiveWaitMs ?? 750),
+    scope: { kind: 'controller' },
+    request: input.request,
+    interactiveWaitMs: input.interactiveWaitMs,
     timeoutMs: input.timeoutMs,
-    maxOutputBytes: 64 * 1024,
-    origin: {
-      surface: 'mcp',
-      toolName: 'plugin_action_execute',
-      requestId: input.request.requestId,
-      requestSemanticFingerprint: requestSha256,
-    },
-    signal: input.request.signal,
   });
-  return { handle, requestSha256 };
 }
 
 export async function startManagedPluginAction(input: {
@@ -241,87 +244,13 @@ export async function startManagedPluginAction(input: {
   interactiveWaitMs?: number;
   timeoutMs: number;
 }): Promise<LightweightPluginActionStart> {
-  const requestToken = createHash('sha256')
-    .update(`${input.repository.repoId}\u0000${input.request.requestId}`)
-    .digest('hex')
-    .slice(0, 24);
-  const requestRoot = join(repositoryControllerRoot(input.controllerHome, input.repository.repoId), 'plugin-action-processes');
-  const requestPath = join(requestRoot, `${requestToken}.request.json`);
-  const bytes = envelopeBytes(input.controllerHome, input.repository, input.request);
-  const requestSha256 = createHash('sha256').update(bytes).digest('hex');
-
-  const existingBinding = getProcessRequestBinding(
-    input.controllerHome,
-    input.repository.repoId,
-    input.repository.activeCheckoutId,
-    input.request.requestId,
-  );
-  if (existingBinding) {
-    if (existsSync(requestPath)) {
-      const existingBytes = readFileSync(requestPath, 'utf8');
-      const existingSha256 = createHash('sha256').update(existingBytes).digest('hex');
-      if (existingSha256 !== requestSha256) {
-        throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
-      }
-    }
-    const existing = getProcessHandle(input.controllerHome, input.repository.repoId, existingBinding.processId);
-    if (!existing) {
-      throw new Error(`PROCESS_REQUEST_INCOMPLETE: plugin request ${input.request.requestId} is bound to missing process ${existingBinding.processId}; refusing re-execution`);
-    }
-    const processRecord = getProcessRecord(input.controllerHome, input.repository.repoId, existingBinding.processId);
-    if (processRecord?.origin?.requestSemanticFingerprint && processRecord.origin.requestSemanticFingerprint !== requestSha256) {
-      throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
-    }
-    return { handle: { ...existing, deduplicated: true, requestId: input.request.requestId }, requestSha256 };
-  }
-
-  if (existsSync(requestPath)) {
-    const existingBytes = readFileSync(requestPath, 'utf8');
-    const existingSha256 = createHash('sha256').update(existingBytes).digest('hex');
-    if (existingSha256 !== requestSha256) {
-      throw new Error(`PROCESS_REQUEST_CONFLICT: plugin request ${input.request.requestId} already has different arguments`);
-    }
-  } else {
-    privateAtomicWrite(requestPath, bytes);
-  }
-
-  const invocation = resolveLightweightPluginActionRuntimeInvocation();
-  const executionIdentity: ResolvedExecutionIdentity = Object.freeze({
-    schemaVersion: 1 as const,
-    authority: 'ephemeral_workspace' as const,
-    repositoryId: input.repository.repoId,
-    checkoutId: input.repository.activeCheckoutId,
-    canonicalRoot: input.repository.canonicalRoot,
-  });
-  const handle = await spawnManagedProcess({
+  return startManagedPluginActionInScope({
     controllerHome: input.controllerHome,
-    repoId: input.repository.repoId,
-    checkoutId: input.repository.activeCheckoutId,
-    executionIdentity,
-    commandId: `plugin-action:${input.request.requestId}`,
-    trustedRuntimeChild: 'plugin_action_sidecar',
-    command: {
-      kind: 'argv',
-      executable: invocation.executable,
-      args: [
-        ...invocation.argsPrefix,
-        '--request', requestPath,
-        '--expected-sha256', requestSha256,
-      ],
-      cwd: input.repository.canonicalRoot,
-    },
-    interactiveWaitMs: Math.max(0, input.interactiveWaitMs ?? 750),
+    scope: { kind: 'repository', repository: input.repository },
+    request: input.request,
+    interactiveWaitMs: input.interactiveWaitMs,
     timeoutMs: input.timeoutMs,
-    maxOutputBytes: 64 * 1024,
-    origin: {
-      surface: 'mcp',
-      toolName: 'plugin_action_execute',
-      requestId: input.request.requestId,
-      requestSemanticFingerprint: requestSha256,
-    },
-    signal: input.request.signal,
   });
-  return { handle, requestSha256 };
 }
 
 export async function waitManagedControllerPluginAction(
@@ -341,14 +270,4 @@ export async function waitManagedPluginAction(
   signal?: AbortSignal,
 ): Promise<ProcessHandle> {
   return waitForProcess(controllerHome, repoId, processId, { timeoutMs, signal });
-}
-
-export async function waitLightweightPluginAction(
-  controllerHome: string,
-  repoId: string,
-  processId: string,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<ProcessHandle> {
-  return waitForLightweightProcess(controllerHome, repoId, processId, { timeoutMs, signal });
 }

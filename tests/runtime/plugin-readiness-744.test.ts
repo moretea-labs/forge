@@ -13,6 +13,7 @@ import {
   resetPluginReadinessStateForTests,
   type PluginReadinessTransitionEvent,
 } from '../../src/runtime/plugins/readiness';
+import { clampPluginActionTimeoutMs as storeClampPluginActionTimeoutMs } from '../../src/runtime/plugins/store';
 import {
   clampPluginActionTimeoutMs,
   resolvePluginActionExecutionRoute,
@@ -583,7 +584,9 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
       }),
     ).toThrow('PLUGIN_DIRECT_NON_PERSISTENT_CONTRACT_INVALID');
 
+    expect(clampPluginActionTimeoutMs).toBe(storeClampPluginActionTimeoutMs);
     expect(clampPluginActionTimeoutMs(undefined, 5_000)).toBe(5_000);
+    expect(clampPluginActionTimeoutMs(Number.NaN, 5_000)).toBe(5_000);
     expect(clampPluginActionTimeoutMs(250, 5_000)).toBe(1_000);
     expect(clampPluginActionTimeoutMs(99_999_999, 5_000)).toBeLessThanOrEqual(600_000);
   });
