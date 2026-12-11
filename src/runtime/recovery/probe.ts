@@ -230,6 +230,8 @@ export function buildCapabilityRecoverySnapshot(input: CapabilityRecoveryInput):
       capabilities.push(capability(at, `plugin.${plugin.pluginId}`, `${plugin.pluginId} plugin`, 'degraded', 'user_action_required', 'Plugin is disabled.', [], { state }));
     } else if (plugin.ready === true || state === 'ready') {
       capabilities.push(capability(at, `plugin.${plugin.pluginId}`, `${plugin.pluginId} plugin`, 'ready', 'unknown', 'Plugin is ready.', [], { state }));
+    } else if (state === 'unprobed') {
+      capabilities.push(capability(at, `plugin.${plugin.pluginId}`, `${plugin.pluginId} plugin`, 'ready', 'unknown', 'Plugin is enabled; live readiness is verified on demand.', [], { state }));
     } else if ((plugin.errors ?? []).some((error) => classifyFailure(error) === 'auth_required')) {
       capabilities.push(capability(at, `plugin.${plugin.pluginId}`, `${plugin.pluginId} plugin`, 'degraded', 'auth_required', 'Plugin requires authorization or token refresh.', [RECOVERY_ACTIONS.workspaceAuthLoginPrepare], { state, errors: plugin.errors }));
     } else {

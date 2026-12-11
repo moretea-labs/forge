@@ -13,6 +13,7 @@ import { buildRuntimeOperationalView } from '../../../src/runtime/health';
 import { listHandoffItems } from '../../../src/runtime/control-plane/facade';
 import { listLocalBridgeJobSnapshots } from '../../../src/runtime/local-bridge/read-model';
 import { listAssistantPluginManifests } from '../../../src/runtime/plugins/store';
+import { deriveEffectivePluginHealthState } from '../../../src/runtime/plugins/readiness';
 import { readRepositoryProjectionSnapshot } from '../../../src/runtime/projections/materialized-view';
 import {
   controllerContextProjectionNeedsRefresh,
@@ -146,7 +147,7 @@ async function capabilityRecoveryInput(
     pluginStates: plugins.map((plugin) => ({
       pluginId: plugin.pluginId,
       enabled: plugin.enabled,
-      healthState: plugin.health.state,
+      healthState: deriveEffectivePluginHealthState(plugin),
       ready: plugin.health.ready,
       errors: plugin.health.errors,
       warnings: plugin.health.warnings,

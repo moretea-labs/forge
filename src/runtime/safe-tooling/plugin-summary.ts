@@ -1,4 +1,5 @@
 import type { AssistantPluginManifest } from '../plugins/types';
+import { deriveEffectivePluginHealthState } from '../plugins/readiness';
 import type { SafeActionSummary, SafePluginSummary } from './types';
 
 function schemaArgumentKeys(schema: Record<string, unknown>): string[] {
@@ -25,7 +26,7 @@ export function summarizePluginForLowInterception(manifest: AssistantPluginManif
     provider: manifest.provider,
     enabled: manifest.enabled,
     lifecycleState: manifest.lifecycle.state,
-    healthState: manifest.health.state,
+    healthState: deriveEffectivePluginHealthState(manifest),
     ready: manifest.health.ready,
     warnings: [...manifest.health.warnings],
     errors: [...manifest.health.errors],

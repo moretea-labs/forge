@@ -259,6 +259,31 @@ describe('capability recovery probe', () => {
     expect(snapshot.recommendedActions.map((action) => action.id)).toContain('recovery.workspace_auth_login_prepare');
   });
 
+  it('treats enabled unprobed plugins as ready on-demand rather than plugin_configuration_error', () => {
+    const snapshot = buildCapabilityRecoverySnapshot({
+      generatedAt: '2026-07-05T00:00:00.000Z',
+      daemonStatus: 'ready',
+      schedulerStatus: 'ready',
+      localBridgeRunning: true,
+      connectorHealthy: true,
+      pluginStates: [
+        {
+          pluginId: 'computer',
+          enabled: true,
+          healthState: 'unprobed',
+          ready: false,
+          errors: [],
+          warnings: ['Discovery-only Computer manifest; live Desktop/Browser readiness is verified on demand.'],
+        },
+      ],
+    });
+
+    const computerCap = snapshot.capabilities.find((capability) => capability.id === 'plugin.computer');
+    expect(computerCap?.state).toBe('ready');
+    expect(computerCap?.class).toBe('unknown');
+    expect(snapshot.overallState).toBe('ready');
+  });
+
   it('detects stale worker state as recoverable runtime state', () => {
     const snapshot = buildCapabilityRecoverySnapshot({
       generatedAt: '2026-07-05T00:00:00.000Z',

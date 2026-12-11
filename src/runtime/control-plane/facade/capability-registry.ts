@@ -4,7 +4,7 @@ import {
   COMPUTER_OBSERVE_CAPABILITY,
 } from '../../../../packages/protocols/computer/index';
 import type { AssistantPluginManifest } from '../../plugins/types';
-import { derivePluginReadiness } from '../../plugins/readiness';
+import { deriveEffectivePluginHealthState, derivePluginReadiness } from '../../plugins/readiness';
 import { EDIT_OPERATION_INPUT_SCHEMA } from '../../editing/edit-operation-contract';
 import {
   FACADE_TOOLS,
@@ -1211,6 +1211,7 @@ export function getPluginActionCapabilitySchema(
   for (const manifest of manifests) {
     for (const action of manifest.actions) {
       if (`plugin.${manifest.pluginId}.${action.actionId}` !== capabilityId) continue;
+      const readiness = derivePluginReadiness(manifest, { actionId: action.actionId });
       return {
         capabilityId,
         pluginId: manifest.pluginId,
@@ -1218,8 +1219,8 @@ export function getPluginActionCapabilitySchema(
         pluginVersion: manifest.pluginVersion,
         pluginEnabled: manifest.enabled,
         lifecycleState: manifest.lifecycle.state,
-        healthState: manifest.health.state,
-        readiness: derivePluginReadiness(manifest, { actionId: action.actionId }),
+        healthState: deriveEffectivePluginHealthState(manifest, readiness),
+        readiness,
         actionId: action.actionId,
         title: action.title,
         description: action.description,

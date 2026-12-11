@@ -24,6 +24,7 @@ import { processRuntimeResourceDiagnostics } from '../execution/process-runtime'
 import { readSchedulerHealthSnapshot } from '../control-plane/global-scheduler/scheduler';
 import { readForgeRuntimeStatus } from '../control-plane/runtime-status-client';
 import { listAssistantPluginManifests } from '../plugins/store';
+import { deriveEffectivePluginHealthState } from '../plugins/readiness';
 import { readRecentMcpTimingSummary } from './mcp-timing';
 
 export const READ_ONLY_DIAGNOSTIC_TOOLS = [
@@ -178,7 +179,7 @@ async function recoveryProbe(
     pluginStates: plugins.map((plugin) => ({
       pluginId: plugin.pluginId,
       enabled: plugin.enabled,
-      healthState: plugin.health.state,
+      healthState: deriveEffectivePluginHealthState(plugin),
       ready: plugin.health.ready,
       errors: plugin.health.errors,
       warnings: plugin.health.warnings,

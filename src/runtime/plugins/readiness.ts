@@ -1,5 +1,6 @@
 import type {
   AssistantPluginAuthorizationReadiness,
+  AssistantPluginHealthState,
   AssistantPluginInstallationReadiness,
   AssistantPluginManifest,
   AssistantPluginProviderReadiness,
@@ -382,6 +383,18 @@ export function derivePluginReadiness(
     ...(options.circuitBreaker ? { circuitBreaker: options.circuitBreaker } : {}),
     ...(actionReadiness ? { actionReadiness } : {}),
   };
+}
+
+export type AssistantPluginEffectiveHealthState = AssistantPluginHealthState | 'unprobed';
+
+export function deriveEffectivePluginHealthState(
+  manifest: AssistantPluginManifest,
+  readiness?: AssistantPluginReadinessDimensions,
+): AssistantPluginEffectiveHealthState {
+  if (!manifest.enabled) return 'disabled';
+  const effectiveReadiness = readiness ?? manifest.readiness ?? derivePluginReadiness(manifest);
+  if (effectiveReadiness.failureKind === 'unprobed') return 'unprobed';
+  return manifest.health.state;
 }
 
 function circuitKey(scopeKey: string, pluginId: string, targetKey?: string): string {
