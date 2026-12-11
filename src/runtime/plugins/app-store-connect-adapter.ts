@@ -17,6 +17,13 @@ import type {
 import { AssistantPluginError, toAssistantPluginError } from './errors';
 import { readControllerPluginConfig, writeControllerPluginConfig } from './config-store';
 import { buildQueryString, encodeBase64Url, stableMockId } from './google-shared';
+import {
+  type AscProductionWorkflowKind,
+  AscWorkflowError,
+  auditAscMetadataAndAso,
+  executeAscProductionReleaseAction,
+  monitorAscReviewAndFeedback,
+} from './app-store-connect-workflows';
 
 const APP_STORE_CONNECT_PLUGIN_ID = 'app_store_connect';
 const API_BASE_URL = 'https://api.appstoreconnect.apple.com';
@@ -104,7 +111,7 @@ function saveConfig(
   controllerHome?: string,
   _repoId?: string,
 ): AppStoreConnectPluginConfig {
-  if (!controllerHome) throw new Error('APP_STORE_CONNECT_CONTROLLER_CONTEXT_REQUIRED');
+  if (!controllerHome) throw new AssistantPluginError('PLUGIN_CONFIGURATION_INVALID', 'APP_STORE_CONNECT_CONTROLLER_CONTEXT_REQUIRED', { retryable: false });
   const next = normalizeConfig({ ...readControllerPluginConfig<Partial<AppStoreConnectPluginConfig>>(controllerHome, APP_STORE_CONNECT_PLUGIN_ID), ...definedPatch(patch) });
   return writeControllerPluginConfig(controllerHome, APP_STORE_CONNECT_PLUGIN_ID, next);
 }
@@ -293,19 +300,19 @@ function readLength(buffer: Buffer, offset: number): { length: number; next: num
 function derIntegerToJose(buffer: Buffer): Buffer {
   let value = buffer;
   while (value.length > 32 && value[0] === 0) value = value.subarray(1);
-  if (value.length > 32) throw new Error('Invalid ES256 signature integer length.');
+  if (value.length > 32) throw new AssistantPluginError('PLUGIN_AUTH_INVALID', 'Invalid ES256 signature integer length.', { retryable: false });
   if (value.length === 32) return value;
   return Buffer.concat([Buffer.alloc(32 - value.length), value]);
 }
 
 function derSignatureToJose(signature: Buffer): string {
-  if (signature[0] !== 0x30) throw new Error('Invalid DER signature sequence.');
+  if (signature[0] !== 0x30) throw new AssistantPluginError('PLUGIN_AUTH_INVALID', 'Invalid DER signature sequence.', { retryable: false });
   let cursor = readLength(signature, 1).next;
-  if (signature[cursor] !== 0x02) throw new Error('Invalid DER signature R marker.');
+  if (signature[cursor] !== 0x02) throw new AssistantPluginError('PLUGIN_AUTH_INVALID', 'Invalid DER signature R marker.', { retryable: false });
   const rLength = readLength(signature, cursor + 1);
   const r = signature.subarray(rLength.next, rLength.next + rLength.length);
   cursor = rLength.next + rLength.length;
-  if (signature[cursor] !== 0x02) throw new Error('Invalid DER signature S marker.');
+  if (signature[cursor] !== 0x02) throw new AssistantPluginError('PLUGIN_AUTH_INVALID', 'Invalid DER signature S marker.', { retryable: false });
   const sLength = readLength(signature, cursor + 1);
   const s = signature.subarray(sLength.next, sLength.next + sLength.length);
   return Buffer.concat([derIntegerToJose(r), derIntegerToJose(s)]).toString('base64url');
@@ -1366,7 +1373,7 @@ function capabilities(): AssistantPluginCapability[] {
       title: 'Release Operations',
       description: 'Create App Store versions and gated review submissions with strong confirmation.',
       scopes: ['appstoreconnect.release.write'],
-      actions: ['create_app_store_version', 'create_review_submission', 'submit_for_review', 'set_app_store_version_build', 'add_review_submission_item', 'get_app_store_version', 'get_app_store_version_build', 'get_review_submission', 'list_review_submission_items', 'get_app_store_review_detail', 'get_app_store_review_detail_by_id', 'list_app_store_review_attachments', 'get_app_store_review_attachment', 'list_app_store_review_attachment_ids', 'get_review_submission_item', 'list_review_submission_item_ids', 'get_app_store_version_phased_release', 'create_app_store_version_phased_release', 'update_app_store_version_phased_release', 'delete_app_store_version_phased_release', 'update_app_store_review_detail', 'check_release_readiness'],
+      actions: ['create_app_store_version', 'create_review_submission', 'submit_for_review', 'set_app_store_version_build', 'add_review_submission_item', 'get_app_store_version', 'get_app_store_version_build', 'get_review_submission', 'list_review_submission_items', 'get_app_store_review_detail', 'get_app_store_review_detail_by_id', 'list_app_store_review_attachments', 'get_app_store_review_attachment', 'list_app_store_review_attachment_ids', 'get_review_submission_item', 'list_review_submission_item_ids', 'get_app_store_version_phased_release', 'create_app_store_version_phased_release', 'update_app_store_version_phased_release', 'delete_app_store_version_phased_release', 'update_app_store_review_detail', 'check_release_readiness', 'execute_production_release_workflow'],
       // Additional release/version reads are advertised in the commerce and ASO groups below.
     },
     {capabilityId:'app-asset-library',title:'App Asset Library',description:'Read reusable assets, upload pinned images and place/order approved assets through official Apple endpoints.',scopes:['appstoreconnect.apps.read','appstoreconnect.assets.write'],actions:['get_app_asset_library','list_app_asset_library_reference_data','list_app_asset_library_images','get_app_asset_library_image','list_app_asset_library_image_placements','get_asset_library_placement','list_version_asset_library_placements','upload_asset_library_image','upload_asset_library_video','create_asset_library_placement','order_asset_library_placements','delete_asset_library_placement','update_asset_library_image','delete_asset_library_image','update_asset_library_video','delete_asset_library_video','list_app_asset_library_video_placements','list_asset_library_video_placement_ids']},
@@ -1374,9 +1381,9 @@ function capabilities(): AssistantPluginCapability[] {
     {capabilityId:'webhooks-read',title:'Webhook Delivery Diagnostics',description:'Read Apple webhook configuration and delivery state.',scopes:['appstoreconnect.webhooks.read'],actions:additionalAscReads.filter(s=>s.scope==='appstoreconnect.webhooks.read').map(s=>s.id)},
     {capabilityId:'performance-read',title:'Power and Performance Metrics',description:'Read Apple App and build performance metrics.',scopes:['appstoreconnect.diagnostics.read'],actions:additionalAscReads.filter(s=>s.scope==='appstoreconnect.diagnostics.read').map(s=>s.id)},
     { capabilityId: 'sales-finance', title: 'Sales and Finance Reports', description: 'Download bounded official TSV reports.', scopes: ['appstoreconnect.reports.read', 'appstoreconnect.analytics.read'], actions: ['read_sales_report', 'read_finance_report', 'read_analytics_segment_data'] },
-    { capabilityId: 'analytics-and-aso', title: 'Analytics and ASO', description: 'Read Apple Analytics reports, historical snapshots, keyword configuration, and store discovery.', scopes: ['appstoreconnect.analytics.read','appstoreconnect.analytics.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.analytics.read').map(s => s.id), 'request_analytics_report','delete_analytics_report_request','read_analytics_segment_data','summarize_analytics_segment','summarize_analytics_instance'] },
+    { capabilityId: 'analytics-and-aso', title: 'Analytics and ASO', description: 'Read Apple Analytics reports, historical snapshots, keyword configuration, and store discovery.', scopes: ['appstoreconnect.analytics.read','appstoreconnect.analytics.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.analytics.read').map(s => s.id), 'request_analytics_report','delete_analytics_report_request','read_analytics_segment_data','summarize_analytics_segment','summarize_analytics_instance','audit_metadata_and_aso'] },
     { capabilityId: 'commerce', title: 'In-App Purchases and Subscriptions', description: 'Read products, subscriptions and manage IAP v2.', scopes: ['appstoreconnect.commerce.read','appstoreconnect.commerce.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.commerce.read').map(s => s.id), ...['create_in_app_purchase','update_in_app_purchase','create_in_app_purchase_version','create_in_app_purchase_version_localization','update_in_app_purchase_version_localization','create_subscription_group','create_subscription','create_subscription_version','create_subscription_version_localization','create_subscription_group_version','create_subscription_group_version_localization','create_subscription_price','create_in_app_purchase_price_schedule']] },
-    { capabilityId: 'customer-reviews', title: 'Customer Reviews', description: 'Read ratings and response to reviews.', scopes: ['appstoreconnect.reviews.read','appstoreconnect.reviews.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.reviews.read').map(s => s.id), 'create_customer_review_response'] },
+    { capabilityId: 'customer-reviews', title: 'Customer Reviews', description: 'Read ratings and response to reviews.', scopes: ['appstoreconnect.reviews.read','appstoreconnect.reviews.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.reviews.read').map(s => s.id), 'create_customer_review_response', 'monitor_review_and_feedback'] },
     {
       capabilityId: 'xcode-cloud-workflows',
       title: 'Xcode Cloud Workflows',
@@ -1467,6 +1474,89 @@ function actions(): AssistantPluginActionDescriptor[] {
       readOnly: false, risk: 'remote_write', confirmation: 'strong_confirmation', requiredConfirmationText: 'submit-app-review',
       defaultTimeoutMs: 60_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.release.write'], resourceClaims: writeRemote,
       argumentsSchema: { type: 'object', properties: { review_submission_id: { type: 'string' }, dry_run: { type: 'boolean' } }, required: ['review_submission_id'], additionalProperties: false },
+    },
+    {
+      actionId: 'monitor_review_and_feedback',
+      title: 'Monitor App Review submission and customer feedback',
+      description: 'Compose review submission state, item rejections, and recent customer review ratings strictly over atomic App Store Connect read actions.',
+      readOnly: true,
+      risk: 'readonly',
+      confirmation: 'none',
+      defaultTimeoutMs: 90_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['appstoreconnect.apps.read', 'appstoreconnect.reviews.read'],
+      resourceClaims: readRemote,
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          review_submission_id: { type: 'string' },
+          app_id: { type: 'string' },
+          low_rating_threshold: { type: 'number', minimum: 1, maximum: 5 },
+        },
+        required: ['review_submission_id'],
+        additionalProperties: false,
+      },
+    },
+    {
+      actionId: 'audit_metadata_and_aso',
+      title: 'Audit localized App Store metadata and ASO compliance',
+      description: 'Compose localized version description, app name/subtitle length checks, and search keywords strictly over atomic App Store Connect read actions.',
+      readOnly: true,
+      risk: 'readonly',
+      confirmation: 'none',
+      defaultTimeoutMs: 90_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['appstoreconnect.analytics.read'],
+      resourceClaims: readRemote,
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          version_localization_id: { type: 'string' },
+          app_info_localization_id: { type: 'string' },
+        },
+        required: ['version_localization_id', 'app_info_localization_id'],
+        additionalProperties: false,
+      },
+    },
+    {
+      actionId: 'execute_production_release_workflow',
+      title: 'Execute gated App Store production release workflow',
+      description: 'Run a production release workflow (submit_for_review, release_phased_update, distribute_testflight) over an allowlisted atomic action with dry_run default, explicit CONFIRM PRODUCTION phrase gating, and unknown-effect error semantics.',
+      readOnly: false,
+      risk: 'remote_write',
+      confirmation: 'strong_confirmation',
+      requiredConfirmationText: 'execute-production-release-workflow',
+      defaultTimeoutMs: 90_000,
+      cancellable: false,
+      idempotent: false,
+      scopes: ['appstoreconnect.release.write', 'appstoreconnect.testflight.write'],
+      resourceClaims: writeRemote,
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['submit_for_review', 'release_phased_update', 'distribute_testflight'] },
+          version_id: { type: 'string' },
+          atomic_action_id: {
+            type: 'string',
+            enum: [
+              'create_review_submission',
+              'submit_for_review',
+              'create_app_store_version_phased_release',
+              'update_app_store_version_phased_release',
+              'assign_build_to_beta_group',
+              'submit_beta_app_review',
+            ],
+          },
+          atomic_args: { type: 'object' },
+          dry_run: { type: 'boolean' },
+          confirm_production: { type: 'boolean' },
+          confirmation_phrase: { type: 'string' },
+        },
+        required: ['kind', 'version_id', 'atomic_action_id', 'atomic_args'],
+        additionalProperties: false,
+      },
     },
     ...additionalAscActions(),
   ];
@@ -2167,6 +2257,117 @@ export function buildAppStoreConnectPluginManifest(previousRevision = 0, previou
   return buildAppStoreConnectManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, false);
 }
 
+const ASC_HIGH_LEVEL_WORKFLOW_ACTION_IDS = new Set([
+  'monitor_review_and_feedback',
+  'audit_metadata_and_aso',
+  'execute_production_release_workflow',
+]);
+
+const ASC_PRODUCTION_WORKFLOW_ALLOWLIST: Record<AscProductionWorkflowKind, readonly string[]> = {
+  submit_for_review: ['create_review_submission', 'submit_for_review'],
+  release_phased_update: [
+    'create_app_store_version_phased_release',
+    'update_app_store_version_phased_release',
+  ],
+  distribute_testflight: ['assign_build_to_beta_group', 'submit_beta_app_review'],
+};
+
+function isAscProductionWorkflowKind(value: unknown): value is AscProductionWorkflowKind {
+  return value === 'submit_for_review' || value === 'release_phased_update' || value === 'distribute_testflight';
+}
+
+function asPlainObject(value: unknown, fieldName: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `${fieldName} must be an object.`, {
+      retryable: false,
+    });
+  }
+  return value as Record<string, unknown>;
+}
+
+function toTypedAscWorkflowError(error: unknown): never {
+  if (error instanceof AscWorkflowError) {
+    throw new AssistantPluginError(error.code, error.message, {
+      retryable: error.retryable,
+      effectOutcome: error.unknownEffect ? 'outcome_unknown' : 'failed',
+    });
+  }
+  throw toAssistantPluginError(error, { code: 'PLUGIN_PROVIDER_ERROR', message: 'App Store Connect workflow failed.', retryable: false });
+}
+
+async function executeHighLevelAscWorkflow(
+  input: AssistantPluginActionExecutionInput,
+): Promise<Record<string, unknown>> {
+  const executeAtomic = (actionId: string, args: Record<string, unknown>) =>
+    executeAppStoreConnectPluginAction({
+      ...input,
+      actionId,
+      args,
+    });
+
+  try {
+    if (input.actionId === 'monitor_review_and_feedback') {
+      const lowRatingRaw = input.args.low_rating_threshold;
+      let lowRatingThreshold: number | undefined;
+      if (lowRatingRaw !== undefined) {
+        if (typeof lowRatingRaw !== 'number' || !Number.isFinite(lowRatingRaw) || lowRatingRaw < 1 || lowRatingRaw > 5) {
+          throw new AssistantPluginError(
+            'PLUGIN_ACTION_ARGUMENT_INVALID',
+            'low_rating_threshold must be a number between 1 and 5.',
+            { retryable: false },
+          );
+        }
+        lowRatingThreshold = lowRatingRaw;
+      }
+      return (await monitorAscReviewAndFeedback(executeAtomic, {
+        reviewSubmissionId: requiredArg(input.args, 'review_submission_id'),
+        appId: stringValue(input.args.app_id),
+        lowRatingThreshold,
+      })) as unknown as Record<string, unknown>;
+    }
+
+    if (input.actionId === 'audit_metadata_and_aso') {
+      return (await auditAscMetadataAndAso(executeAtomic, {
+        versionLocalizationId: requiredArg(input.args, 'version_localization_id'),
+        appInfoLocalizationId: requiredArg(input.args, 'app_info_localization_id'),
+      })) as unknown as Record<string, unknown>;
+    }
+
+    const kindRaw = input.args.kind;
+    if (!isAscProductionWorkflowKind(kindRaw)) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'kind must be one of submit_for_review, release_phased_update, or distribute_testflight.',
+        { retryable: false },
+      );
+    }
+    const versionId = requiredArg(input.args, 'version_id');
+    const atomicActionId = requiredArg(input.args, 'atomic_action_id');
+    if (!ASC_PRODUCTION_WORKFLOW_ALLOWLIST[kindRaw].includes(atomicActionId)) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        `atomic_action_id "${atomicActionId}" is not allowed for production workflow "${kindRaw}".`,
+        { retryable: false },
+      );
+    }
+    const atomicArgs = asPlainObject(input.args.atomic_args, 'atomic_args');
+    const dryRun = typeof input.args.dry_run === 'boolean' ? input.args.dry_run : true;
+    const confirmProduction = input.args.confirm_production === true;
+    const confirmationPhrase = stringValue(input.args.confirmation_phrase);
+    return (await executeAscProductionReleaseAction(executeAtomic, {
+      kind: kindRaw,
+      versionId,
+      atomicActionId,
+      atomicArgs,
+      dryRun,
+      confirmProduction,
+      confirmationPhrase,
+    })) as unknown as Record<string, unknown>;
+  } catch (error) {
+    return toTypedAscWorkflowError(error);
+  }
+}
+
 export async function executeAppStoreConnectPluginAction(input: AssistantPluginActionExecutionInput): Promise<Record<string, unknown>> {
   const config = loadConfig(input.repoRoot, input.controllerHome, input.repoId);
   if (input.actionId === 'configure') {
@@ -2183,6 +2384,19 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
       defaultTimeoutMs: boundedTimeout(args.default_timeout_ms),
     }, input.controllerHome, input.repoId);
     return { config: next, auth: resolveAuth(next) };
+  }
+
+  if (ASC_HIGH_LEVEL_WORKFLOW_ACTION_IDS.has(input.actionId)) {
+    if (config.provider !== 'mock') {
+      const workflowAuth = resolveAuth(config);
+      if (!config.enabled || !workflowAuth.ready) {
+        throw new AssistantPluginError('PLUGIN_NOT_READY', 'App Store Connect plugin is not ready.', {
+          retryable: false,
+          details: { enabled: config.enabled, errors: workflowAuth.errors },
+        });
+      }
+    }
+    return executeHighLevelAscWorkflow(input);
   }
 
   if (config.provider === 'mock') return mockResponse(input.actionId, input.args, config);

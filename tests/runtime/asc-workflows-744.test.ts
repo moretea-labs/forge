@@ -1,3 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  buildAppStoreConnectDiscoveryManifest,
+  executeAppStoreConnectPluginAction,
+} from '../../src/runtime/plugins/app-store-connect-adapter';
+import { validatePluginManifestConformance } from '../../src/runtime/plugins/contract-conformance';
+import { AssistantPluginError } from '../../src/runtime/plugins/errors';
 import { describe, expect, test } from 'bun:test';
 import {
   type AscAtomicActionExecutor,
@@ -137,5 +146,143 @@ describe('ASC High-Level Workflows (#744 item 09)', () => {
         confirmationPhrase: requiredAscProductionConfirmationPhrase('ver-9'),
       }),
     ).rejects.toBeInstanceOf(AscWorkflowError);
+  });
+});
+
+function makeAscActionInput(
+  controllerHome: string,
+  actionId: string,
+  args: Record<string, unknown>,
+  requestId = `req-asc-wf-${actionId}`,
+) {
+  return {
+    controllerHome,
+    repoId: 'controller:global',
+    repoRoot: controllerHome,
+    pluginId: 'app_store_connect',
+    actionId,
+    requestId,
+    args,
+    origin: { surface: 'mcp' as const, actor: 'test' },
+  };
+}
+
+describe('ASC Adapter High-Level Workflow Wiring (#744 item 09)', () => {
+  test('discovery manifest advertises high-level workflow actions and passes contract conformance', () => {
+    const manifest = buildAppStoreConnectDiscoveryManifest();
+    const conformance = validatePluginManifestConformance(manifest);
+    expect(conformance.ok).toBe(true);
+    expect(conformance.violations).toEqual([]);
+
+    const actionIds = new Set(manifest.actions.map((a) => a.actionId));
+    expect(actionIds.has('monitor_review_and_feedback')).toBe(true);
+    expect(actionIds.has('audit_metadata_and_aso')).toBe(true);
+    expect(actionIds.has('execute_production_release_workflow')).toBe(true);
+
+    const execDesc = manifest.actions.find((a) => a.actionId === 'execute_production_release_workflow');
+    expect(execDesc?.risk).toBe('remote_write');
+    expect(execDesc?.confirmation).toBe('strong_confirmation');
+    expect(execDesc?.readOnly).toBe(false);
+  });
+
+  test('executes read and gated production workflows over atomic actions with typed error mapping', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-asc-wf-744-'));
+    try {
+      await executeAppStoreConnectPluginAction(
+        makeAscActionInput(controllerHome, 'configure', { enabled: true, provider: 'mock', default_app_id: 'app-123' }),
+      );
+
+      const reviewReport = await executeAppStoreConnectPluginAction(
+        makeAscActionInput(controllerHome, 'monitor_review_and_feedback', {
+          review_submission_id: 'sub-1',
+          app_id: 'app-123',
+        }),
+      );
+      expect(reviewReport.ok).toBe(true);
+      expect(reviewReport.atomicActionsInvoked).toEqual([
+        'get_review_submission',
+        'list_review_submission_items',
+        'list_customer_reviews',
+      ]);
+
+      const asoReport = await executeAppStoreConnectPluginAction(
+        makeAscActionInput(controllerHome, 'audit_metadata_and_aso', {
+          version_localization_id: 'vloc-1',
+          app_info_localization_id: 'iloc-1',
+        }),
+      );
+      expect(asoReport.ok).toBe(true);
+      expect(asoReport.atomicActionsInvoked).toEqual([
+        'get_app_store_version_localization',
+        'get_app_info_localization',
+        'list_version_localization_search_keywords',
+      ]);
+
+      await expect(
+        executeAppStoreConnectPluginAction(
+          makeAscActionInput(controllerHome, 'execute_production_release_workflow', {
+            kind: 'submit_for_review',
+            version_id: 'ver-1',
+            atomic_action_id: 'assign_build_to_beta_group',
+            atomic_args: { build_id: 'b1', beta_group_id: 'g1' },
+          }),
+        ),
+      ).rejects.toMatchObject({ name: 'AssistantPluginError', code: 'PLUGIN_ACTION_ARGUMENT_INVALID' });
+
+      const dryRunResult = await executeAppStoreConnectPluginAction(
+        makeAscActionInput(controllerHome, 'execute_production_release_workflow', {
+          kind: 'submit_for_review',
+          version_id: 'ver-42',
+          atomic_action_id: 'submit_for_review',
+          atomic_args: { review_submission_id: 'sub-42' },
+        }),
+      );
+      expect(dryRunResult.ok).toBe(true);
+      expect(dryRunResult.dryRun).toBe(true);
+
+      let confirmationErr: unknown;
+      try {
+        await executeAppStoreConnectPluginAction(
+          makeAscActionInput(controllerHome, 'execute_production_release_workflow', {
+            kind: 'submit_for_review',
+            version_id: 'ver-42',
+            atomic_action_id: 'submit_for_review',
+            atomic_args: { review_submission_id: 'sub-42' },
+            dry_run: false,
+            confirm_production: true,
+            confirmation_phrase: 'WRONG',
+          }),
+        );
+      } catch (err) {
+        confirmationErr = err;
+      }
+      expect(confirmationErr).toBeInstanceOf(AssistantPluginError);
+      expect((confirmationErr as AssistantPluginError).code).toBe('ASC_PRODUCTION_CONFIRMATION_REQUIRED');
+      expect((confirmationErr as AssistantPluginError).effectOutcome).toBe('failed');
+
+      const confirmed = await executeAppStoreConnectPluginAction(
+        makeAscActionInput(controllerHome, 'execute_production_release_workflow', {
+          kind: 'submit_for_review',
+          version_id: 'ver-42',
+          atomic_action_id: 'submit_for_review',
+          atomic_args: { review_submission_id: 'sub-42' },
+          dry_run: false,
+          confirm_production: true,
+          confirmation_phrase: requiredAscProductionConfirmationPhrase('ver-42'),
+        }),
+      );
+      expect(confirmed.ok).toBe(true);
+      expect(confirmed.dryRun).toBe(false);
+      expect(confirmed.receipt).toBeDefined();
+
+      await expect(
+        executeAppStoreConnectPluginAction({
+          ...makeAscActionInput(controllerHome, 'configure', { enabled: true }),
+          controllerHome: '',
+        }),
+      ).rejects.toMatchObject({ name: 'AssistantPluginError', code: 'PLUGIN_CONFIGURATION_INVALID' });
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
   });
 });
