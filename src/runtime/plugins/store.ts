@@ -1,59 +1,76 @@
-import { createHash, randomUUID } from 'crypto';
-import { MAX_PLUGIN_ACTION_TIMEOUT_MS } from '../../../packages/plugin-runtime/external/index';
+import { createHash } from 'crypto';
+import { existsSync, lstatSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import type { RepositoryRecord } from '../../core/repository/types';
-import {
-  CONTROLLER_SCOPE_REPO_ID,
-  FORGE_INSTANCE_SCOPE_KEY,
-  controllerSystemRoot,
-  ensureControllerHome,
-  repositoryControllerRoot,
-} from '../../effects/controller-home';
-import { listRepositories } from '../repositories/registry';
-import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'fs';
-import type { ExecutionJob, ResourceClaimSpec } from '../execution/jobs/types';
-import {
-  claimControllerSystem,
-  claimGitRefsWithMode,
-  claimHostService,
-  claimProviderState,
-  claimRepositoryState,
-  providerStateResourceKey,
-} from '../execution/process-runtime/resource-claims';
+import { controllerSystemRoot, repositoryControllerRoot } from '../../effects/controller-home';
 import { appendRuntimeEvent } from '../evidence/event-ledger';
 import { redactSensitiveText, redactSensitiveValue } from '../evidence/sensitive-output';
+import type { ExecutionJob } from '../execution/jobs/types';
+import { markControllerContextProjectionDirty } from '../projections/controller-context';
+import { listRepositories } from '../repositories/registry';
 import { readJsonFile, sanitizeFileComponent, writeJsonAtomic } from '../shared/json-files';
-import { createFirstPartyPluginAdapterMap } from './first-party-registry';
-import { applyFirstPartyPluginStateOverride } from './first-party-state';
 import {
-  reconcileFirstPartyExternalPluginRegistration,
-  reconcileFirstPartyExternalPluginRegistrations,
-} from './first-party-external-registration';
-import { migrateLegacyControllerPluginConfigs } from './config-store';
-import { getExternalPluginAdapter, listExternalPluginAdapters } from './external-adapter';
+  CONTROLLER_PLUGIN_CACHE_SCOPE,
+  CONTROLLER_PLUGIN_GRANT_SCOPE,
+  CONTROLLER_PLUGIN_SCOPE_KEY,
+  actionForManifest,
+  authorizationError,
+  authorizationTargetSummary,
+  clampPluginActionTimeoutMs,
+  enforceConfirmation,
+  initialAuthorizationEvidence,
+  isDirectNonPersistentPluginAction,
+  isDirectPluginReadAction,
+  originMayEstablishCapabilityAuthorization,
+  requiresAutomatedWriteAuthorization,
+  resolveAutomatedWriteAuthorization,
+  reusableCapabilityId,
+  semanticKey,
+  validateActionArguments,
+  type PluginActionAuthorizationEvidence,
+  type PluginActionScopeContext,
+} from './action-admission';
 import {
-  AssistantPluginError,
-  isAssistantPluginError,
-  toAssistantPluginError,
-  type AssistantPluginEffectOutcome,
-} from './errors';
+  compatibilityJobFromReceipt,
+  compatibilityPluginJobFromReceipt,
+  findPluginActionReceiptInStorage,
+  migrateControllerPluginActionReceipts,
+  normalizePluginActionReceipt,
+  pluginActionReceiptPath,
+  pluginActionRequestPath,
+  publishPluginRecordOnce,
+  readPluginActionReceipt,
+  readPluginActionReceiptForRequestInStorage,
+  recoverOrphanedPluginRequest,
+  type PluginActionReceipt,
+  type PluginActionRequestIndex,
+} from './action-receipt-store';
 import {
-  findActivePluginCapabilityAuthorizationById,
+  browserRemoteResourceKey,
+  claimsForAssistantPluginAction,
+  withAssistantPluginResourceLeases,
+} from './action-resource-leases';
+import {
   findActivePluginCapabilityAuthorization,
   migrateControllerPluginCapabilityAuthorizations,
   pluginCapabilityAuthorizationOwnerScope,
   recordPluginCapabilityAuthorization,
   type PluginCapabilityAuthorizationGrant,
 } from './capability-authorization-grants';
-import { markControllerContextProjectionDirty } from '../projections/controller-context';
+import { migrateLegacyControllerPluginConfigs } from './config-store';
 import {
-  acquireExecutionLeasesAsync,
-  releaseExactExecutionLeasesAsync,
-  renewExecutionLeases,
-} from '../resources/leases/store';
-import { iosSimulatorResourceKey } from '../resources/claims/conflicts';
-import { isRuntimeWriteFenceError } from '../root/write-fence';
-import { ControllerLockContentionError } from '../../effects/controller-locks';
+  AssistantPluginError,
+  isAssistantPluginError,
+  toAssistantPluginError,
+  type AssistantPluginEffectOutcome,
+} from './errors';
+import { getExternalPluginAdapter, listExternalPluginAdapters } from './external-adapter';
+import {
+  reconcileFirstPartyExternalPluginRegistration,
+  reconcileFirstPartyExternalPluginRegistrations,
+} from './first-party-external-registration';
+import { createFirstPartyPluginAdapterMap } from './first-party-registry';
+import { applyFirstPartyPluginStateOverride } from './first-party-state';
 import type {
   AssistantPluginAdapter,
   AssistantPluginActionDescriptor,
@@ -65,6 +82,17 @@ import type {
   AssistantPluginRegistryIndex,
   AssistantPluginRegistryIndexEntry,
 } from './types';
+
+export {
+  browserRemoteResourceKey,
+  clampPluginActionTimeoutMs,
+  claimsForAssistantPluginAction,
+  compatibilityPluginJobFromReceipt,
+  isDirectNonPersistentPluginAction,
+  isDirectPluginReadAction,
+  type PluginActionAuthorizationEvidence,
+  type PluginActionReceipt,
+};
 
 const PLUGIN_ADAPTERS = createFirstPartyPluginAdapterMap();
 
@@ -115,19 +143,6 @@ const pluginManifestItemCache = new Map<string, PluginManifestCacheEntry<Assista
 
 function now(): string {
   return new Date().toISOString();
-}
-
-const CONTROLLER_PLUGIN_CACHE_SCOPE = 'controller';
-const CONTROLLER_PLUGIN_GRANT_SCOPE = 'controller:global';
-const CONTROLLER_PLUGIN_SCOPE_KEY = FORGE_INSTANCE_SCOPE_KEY;
-
-interface PluginActionScopeContext {
-  kind: 'controller' | 'repository';
-  scopeKey: string;
-  grantRepoId: string;
-  root: string;
-  checkoutId?: string;
-  repository?: RepositoryRecord;
 }
 
 function repositoryPluginActionScope(repository: RepositoryRecord): PluginActionScopeContext {
@@ -303,7 +318,11 @@ function ensureControllerPluginStateMigrated(controllerHome: string, force = fal
     controllerHome,
     pluginIds,
     receiptMigrationFingerprint,
-    force,
+    {
+      force,
+      isRepositoryComputerPhysicalAction: (pluginId, actionId) =>
+        repositoryComputerPhysicalAction(resolvePluginAdapter(controllerHome, pluginId), { pluginId, actionId }),
+    },
   );
   // Adapters that keep a repository surface also keep their per-repository
   // manifest projections; retiring them would orphan the repository-bound
@@ -635,18 +654,6 @@ function indexPath(controllerHome: string, repoId: string): string {
   return join(pluginsRoot(controllerHome, repoId), 'index.json');
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, canonical(entry)]),
-    );
-  }
-  return value;
-}
-
 function fingerprintManifest(value: AssistantPluginManifest): string {
   return JSON.stringify({
     ...value,
@@ -748,519 +755,6 @@ function writeRegistry(
   };
   writeJsonAtomic(indexPath(controllerHome, repoId), index);
   return index;
-}
-
-export function browserRemoteResourceKey(
-  pluginId: string,
-  args: Record<string, unknown> | undefined,
-  requestId?: string,
-): string {
-  // Browser and Computer browser actions share one native BrowserSession
-  // authority. Scope their remote claims identically so distinct sessions do
-  // not contend globally, while the same session/tab remains mutually fenced.
-  if (pluginId !== 'browser' && pluginId !== 'computer') return providerStateResourceKey(pluginId);
-  const text = (value: unknown): string | undefined =>
-    typeof value === 'string' && value.trim() ? value.trim() : undefined;
-  const browserProduct = text(args?.native_browser_product);
-  const windowId = text(args?.native_window_id);
-  const tabId = text(args?.native_tab_id);
-  const sessionId = text(args?.session_id);
-  const exactNativeTab = (browserProduct === 'chrome' || browserProduct === 'vivaldi') && Boolean(windowId && tabId);
-  const identity = exactNativeTab
-    ? `native-tab:${browserProduct}:${windowId}:${tabId}`
-    : args?.native_active_tab === true
-      ? `native-active-tab:${browserProduct === 'chrome' || browserProduct === 'vivaldi' ? browserProduct : 'auto'}`
-      : sessionId
-        ? `session:${sessionId}`
-        : requestId
-          ? `request:${requestId}`
-          : undefined;
-  if (!identity) return providerStateResourceKey('browser');
-  const digest = createHash('sha256').update(identity).digest('hex').slice(0, 24);
-  return `provider-resource:browser:${digest}`;
-}
-
-function claimsForPluginActionScope(
-  action: AssistantPluginActionDescriptor,
-  scope: PluginActionScopeContext,
-  trustedPluginId: string,
-  args?: Record<string, unknown>,
-  requestId?: string,
-): ResourceClaimSpec[] {
-  const pluginId = trustedPluginId.trim().replace(/[^a-zA-Z0-9._-]+/g, '-');
-  if (!pluginId) throw new Error('PLUGIN_ID_REQUIRED_FOR_RESOURCE_CLAIMS');
-  const providerStateIdentity =
-    pluginId === 'computer' || pluginId === 'desktop_operator' ? 'desktop_operator' : pluginId;
-  const claims = action.resourceClaims.map((claim) => {
-    if (claim.resource === 'git-refs' && scope.kind !== 'controller') {
-      return claimGitRefsWithMode(scope.scopeKey, claim.mode);
-    }
-    if (claim.resource === 'provider-state') {
-      return claimProviderState(providerStateIdentity, claim.mode);
-    }
-    return {
-      ...(claim.resource === 'remote'
-        ? { resourceKey: browserRemoteResourceKey(pluginId, args, requestId), mode: claim.mode }
-        : scope.kind === 'controller'
-          ? claimControllerSystem(claim.resource, claim.mode)
-          : claimRepositoryState(scope.scopeKey, claim.mode)),
-    };
-  });
-  if (pluginId === 'ios' && ['build', 'xcode_test', 'smoke_review', 'agent_device_prepare'].includes(action.actionId)) {
-    claims.push(claimHostService('ios-build'));
-  }
-  // The Process Runtime and iOS plugin must arbitrate the same physical
-  // Simulator rather than independent provider-local / repository locks.
-  if (
-    pluginId === 'ios' &&
-    ['xcode_test', 'smoke_review', 'launch_simulator', 'capture_screenshot', 'agent_device_prepare'].includes(
-      action.actionId,
-    )
-  )
-    claims.push({ resourceKey: iosSimulatorResourceKey(args?.udid ?? args?.device), mode: 'write' });
-  return claims;
-}
-
-export function claimsForAssistantPluginAction(
-  action: AssistantPluginActionDescriptor,
-  repository: RepositoryRecord,
-  trustedPluginId: string,
-  args?: Record<string, unknown>,
-  requestId?: string,
-): ResourceClaimSpec[] {
-  return claimsForPluginActionScope(action, repositoryPluginActionScope(repository), trustedPluginId, args, requestId);
-}
-
-async function withAssistantPluginResourceLeases<T>(
-  controllerHome: string,
-  scope: PluginActionScopeContext,
-  action: AssistantPluginActionDescriptor,
-  request: AssistantPluginActionRequest,
-  operation: () => Promise<T>,
-): Promise<T> {
-  const claims = claimsForPluginActionScope(action, scope, request.pluginId, request.args, request.requestId).map(
-    (claim) => ({
-      ...claim,
-      repoId: scope.scopeKey,
-      ...(scope.checkoutId ? { checkoutId: scope.checkoutId } : {}),
-    }),
-  );
-  if (claims.length === 0) return operation();
-
-  // requestId is the semantic idempotency key, but before its receipt/index is
-  // persisted two concurrent replays can enter this function. Give each live
-  // invocation a distinct lease owner so the later replay contends on the
-  // first invocation's declared resource instead of silently accumulating a
-  // second same-owner lease and then failing exact release with LEASE_SET_MISMATCH.
-  const ownerJobId = `plugin:${request.requestId}:${randomUUID()}`;
-  const timeoutMs = Math.max(5_000, clampPluginActionTimeoutMs(request.timeoutMs, action.defaultTimeoutMs));
-  const acquisition = await acquireExecutionLeasesAsync(controllerHome, scope.scopeKey, ownerJobId, claims, {
-    ttlMs: timeoutMs + 60_000,
-    // This lease exists only to fence concurrent invocations of one external
-    // effect. It is not Scheduler/recovery authority, so derived projection,
-    // event-ledger, and wake side effects must never participate in the effect
-    // outcome. The lease file + fencing token remain cross-process durable for
-    // the bounded invocation and expire if its process dies.
-    visibility: 'ephemeral',
-    ownerIdentity: {
-      repositoryId: scope.scopeKey,
-      checkoutId: scope.checkoutId ?? CONTROLLER_PLUGIN_SCOPE_KEY,
-      worktreeId: scope.checkoutId ?? CONTROLLER_PLUGIN_SCOPE_KEY,
-      branch: 'workflow-plugin-action',
-      principalId: request.origin.actor?.trim() || 'workflow-plugin-action',
-      controllerInstanceId:
-        process.env.FORGE_RUNTIME_INSTANCE_ID?.trim() ||
-        process.env.FORGE_WRITER_INSTANCE_ID?.trim() ||
-        process.env.FORGE_DAEMON_INSTANCE_ID?.trim() ||
-        `process:${process.pid}`,
-      controllerGeneration:
-        process.env.FORGE_RUNTIME_INCARNATION_GENERATION?.trim() ||
-        process.env.FORGE_WRITER_GENERATION?.trim() ||
-        process.env.FORGE_ACTIVE_RUNTIME_REVISION?.trim() ||
-        'unbound',
-    },
-  });
-  if (!acquisition.acquired) {
-    const blockers = acquisition.blockers.slice(0, 16).map((blocker) => ({
-      resourceKey: blocker.resourceKey,
-      ownerJobId: blocker.ownerJobId,
-      leaseId: blocker.leaseId,
-      mode: blocker.mode,
-      ...(blocker.ownerIdentityDigest ? { ownerIdentityDigest: blocker.ownerIdentityDigest } : {}),
-      ...('expiresAt' in blocker && typeof blocker.expiresAt === 'string' ? { expiresAt: blocker.expiresAt } : {}),
-    }));
-    // Managed Process failures often surface only the error message, not details.
-    // Include the existing owner's non-secret identity/expiry so the caller can
-    // distinguish a live input owner from an expired/fenced one without bypassing
-    // the canonical global lease or exposing its fencing token.
-    const primary = blockers[0];
-    const ownerEvidence = primary
-      ? ` Blocking ${primary.resourceKey}: owner=${primary.ownerJobId}, lease=${primary.leaseId}` +
-        (primary.expiresAt ? `, expiresAt=${primary.expiresAt}` : '') +
-        (primary.ownerIdentityDigest ? `, ownerDigest=${primary.ownerIdentityDigest}` : '') +
-        '.'
-      : '';
-    throw new AssistantPluginError(
-      'PLUGIN_RESOURCE_CONTENTION',
-      `${request.pluginId}/${request.actionId} could not acquire its declared resource claims before dispatch.${ownerEvidence}`,
-      { retryable: true, details: { blockers } },
-    );
-  }
-  const expected = acquisition.leases.map((lease) => ({
-    leaseId: lease.leaseId,
-    fencingToken: lease.fencingToken,
-    repoId: lease.repoId,
-    checkoutId: lease.checkoutId,
-    resourceKey: lease.resourceKey,
-    ownerIdentityDigest: lease.ownerIdentityDigest,
-  }));
-  // Native file attachment can outlive the nominal action timeout while many
-  // bounded Apple Events stage bytes. Keep the same exact lease alive only
-  // while its one invocation is executing; crashed owners still expire.
-  let heartbeatError: unknown;
-  const heartbeat = setInterval(() => {
-    try {
-      renewExecutionLeases(controllerHome, scope.scopeKey, ownerJobId, timeoutMs + 60_000, expected);
-    } catch (error) {
-      if (error instanceof ControllerLockContentionError) return; // Retry the existing lock next tick.
-      clearInterval(heartbeat);
-      if (!isRuntimeWriteFenceError(error)) heartbeatError = error;
-    }
-  }, 5_000);
-  heartbeat.unref?.();
-  let retainForReconciliation = false;
-  let cleanupUnknown: AssistantPluginError | undefined;
-  let result: Awaited<ReturnType<typeof operation>> | undefined;
-  try {
-    result = await operation();
-    if (heartbeatError) {
-      throw new AssistantPluginError(
-        'PLUGIN_RESOURCE_LEASE_LOST',
-        `${request.pluginId}/${request.actionId} lost its exact execution lease during dispatch; reconcile the external effect before another attempt.`,
-        {
-          retryable: false,
-          effectOutcome: 'outcome_unknown',
-          details: { cause: heartbeatError instanceof Error ? heartbeatError.message : String(heartbeatError) },
-        },
-      );
-    }
-    const nestedResult =
-      result && typeof result === 'object' && !Array.isArray(result)
-        ? (result as Record<string, unknown>).result
-        : undefined;
-    retainForReconciliation = Boolean(
-      nestedResult &&
-        typeof nestedResult === 'object' &&
-        !Array.isArray(nestedResult) &&
-        (nestedResult as Record<string, unknown>).outcome === 'outcome_unknown',
-    );
-  } catch (error) {
-    retainForReconciliation = isAssistantPluginError(error) && error.effectOutcome === 'outcome_unknown';
-    clearInterval(heartbeat);
-    if (!retainForReconciliation) {
-      try {
-        await releaseExactExecutionLeasesAsync(controllerHome, scope.scopeKey, ownerJobId, expected, {
-          visibility: 'ephemeral',
-        });
-      } catch (cleanupError) {
-        // Prefer the original dispatch error when cleanup fails under a Runtime
-        // write fence; otherwise surface cleanup as outcome_unknown after throw.
-        if (!isRuntimeWriteFenceError(cleanupError)) {
-          cleanupUnknown = new AssistantPluginError(
-            'PLUGIN_RESOURCE_LEASE_CLEANUP_UNKNOWN',
-            `${request.pluginId}/${request.actionId} completed dispatch but exact lease cleanup failed; reconcile the external effect.`,
-            {
-              retryable: false,
-              effectOutcome: 'outcome_unknown',
-              details: { cause: cleanupError instanceof Error ? cleanupError.message : String(cleanupError) },
-            },
-          );
-        }
-      }
-    }
-    if (cleanupUnknown) throw cleanupUnknown;
-    throw error;
-  }
-  clearInterval(heartbeat);
-  if (!retainForReconciliation) {
-    try {
-      await releaseExactExecutionLeasesAsync(controllerHome, scope.scopeKey, ownerJobId, expected, {
-        visibility: 'ephemeral',
-      });
-    } catch (error) {
-      // A successful provider effect can rotate Runtime authority (for example
-      // a fenced Runtime cutover). The old sidecar must not release leases
-      // after it is fenced, but that cleanup denial must not overwrite the
-      // already-known provider result. The canonical successor Runtime can
-      // reclaim this ephemeral lease from its fenced owner immediately.
-      if (!isRuntimeWriteFenceError(error)) {
-        // Cleanup is not proof the provider failed. A lease that expired
-        // after dispatch must be reconciled, never recorded as a definite
-        // failed external effect (which could invite an unsafe replay).
-        throw new AssistantPluginError(
-          'PLUGIN_RESOURCE_LEASE_CLEANUP_UNKNOWN',
-          `${request.pluginId}/${request.actionId} completed dispatch but exact lease cleanup failed; reconcile the external effect.`,
-          {
-            retryable: false,
-            effectOutcome: 'outcome_unknown',
-            details: { cause: error instanceof Error ? error.message : String(error) },
-          },
-        );
-      }
-    }
-  }
-  return result;
-}
-
-function semanticKey(
-  scope: PluginActionScopeContext,
-  pluginId: string,
-  actionId: string,
-  args: Record<string, unknown>,
-): string {
-  const digest = createHash('sha256')
-    .update(JSON.stringify(canonical(args)))
-    .digest('hex')
-    .slice(0, 20);
-  return `plugin-action:${scope.scopeKey}:${pluginId}:${actionId}:${digest}`;
-}
-
-function validatePrimitive(type: string, value: unknown): boolean {
-  if (type === 'string') return typeof value === 'string';
-  if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
-  if (type === 'boolean') return typeof value === 'boolean';
-  if (type === 'object') return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-  if (type === 'array') return Array.isArray(value);
-  return true;
-}
-
-function validateSchemaNode(schema: Record<string, unknown>, value: unknown, path: string): void {
-  const type = typeof schema.type === 'string' ? schema.type : undefined;
-  if (type && !validatePrimitive(type, value)) {
-    throw new Error(`PLUGIN_ACTION_ARGUMENT_INVALID: ${path} must be ${type}`);
-  }
-  if (Array.isArray(schema.enum) && !schema.enum.some((entry) => entry === value)) {
-    throw new Error(`PLUGIN_ACTION_ARGUMENT_INVALID: ${path} must be one of ${schema.enum.join(', ')}`);
-  }
-  if (type === 'object') {
-    const objectValue = value as Record<string, unknown>;
-    const properties =
-      schema.properties && typeof schema.properties === 'object'
-        ? (schema.properties as Record<string, Record<string, unknown>>)
-        : {};
-    const required = Array.isArray(schema.required) ? schema.required.map(String) : [];
-    for (const key of required) {
-      if (!(key in objectValue)) throw new Error(`PLUGIN_ACTION_ARGUMENT_INVALID: ${path}.${key} is required`);
-    }
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(objectValue)) {
-        if (!(key in properties)) throw new Error(`PLUGIN_ACTION_ARGUMENT_INVALID: ${path}.${key} is not allowed`);
-      }
-    }
-    for (const [key, childSchema] of Object.entries(properties)) {
-      if (key in objectValue && objectValue[key] !== undefined) {
-        validateSchemaNode(childSchema, objectValue[key], `${path}.${key}`);
-      }
-    }
-  }
-  if (type === 'array' && Array.isArray(value) && schema.items && typeof schema.items === 'object') {
-    for (const [index, entry] of value.entries()) {
-      validateSchemaNode(schema.items as Record<string, unknown>, entry, `${path}[${index}]`);
-    }
-  }
-}
-
-function validateActionArguments(
-  action: AssistantPluginActionDescriptor,
-  args: Record<string, unknown>,
-): Record<string, unknown> {
-  validateSchemaNode(action.argumentsSchema, args, 'arguments');
-  return canonical(args) as Record<string, unknown>;
-}
-
-function enforceConfirmation(action: AssistantPluginActionDescriptor, request: AssistantPluginActionRequest): void {
-  // Ordinary authorization is delegated to the host AI/tool permission model.
-  // Forge keeps only the explicit strong-confirmation boundary for
-  // destructive or irreversible plugin operations.
-  if (action.confirmation === 'none') return;
-  if (action.confirmation === 'authorization') {
-    if (action.requiredConfirmationText) {
-      if (request.confirmAuthorization !== true) {
-        throw new Error(
-          `PLUGIN_CONFIRMATION_REQUIRED: ${request.pluginId}/${request.actionId} requires confirmAuthorization=true`,
-        );
-      }
-      if (request.confirmationText !== action.requiredConfirmationText) {
-        throw new Error(
-          `PLUGIN_CONFIRMATION_TEXT_REQUIRED: provide confirmationText=${action.requiredConfirmationText}`,
-        );
-      }
-    }
-    return;
-  }
-  if (action.confirmation === 'strong_confirmation') {
-    if (request.confirmAuthorization !== true) {
-      throw new Error(
-        `PLUGIN_CONFIRMATION_REQUIRED: ${request.pluginId}/${request.actionId} requires confirmAuthorization=true`,
-      );
-    }
-    if (!action.requiredConfirmationText || request.confirmationText !== action.requiredConfirmationText) {
-      throw new Error(
-        `PLUGIN_CONFIRMATION_TEXT_REQUIRED: provide confirmationText=${action.requiredConfirmationText ?? ''}`,
-      );
-    }
-  }
-}
-
-export interface PluginActionAuthorizationEvidence {
-  source: 'none' | 'host_permission_model' | 'capability_grant' | 'strong_confirmation';
-  reusable: boolean;
-  capabilityId?: string;
-  target?: { kind: string; id: string };
-  grantId?: string;
-  established?: boolean;
-  lookupError?: string;
-  persistenceError?: string;
-}
-
-function actionForManifest(manifest: AssistantPluginManifest, actionId: string): AssistantPluginActionDescriptor {
-  const action = manifest.actions.find((entry) => entry.actionId === actionId);
-  if (!action) throw new Error(`PLUGIN_ACTION_NOT_FOUND: ${manifest.pluginId}/${actionId}`);
-  return action;
-}
-
-function reusableCapabilityId(manifest: AssistantPluginManifest, action: AssistantPluginActionDescriptor): string {
-  const matches = manifest.capabilities
-    .filter((capability) => capability.actions.includes(action.actionId))
-    .map((capability) => capability.capabilityId)
-    .filter(Boolean)
-    .sort();
-  if (matches.length === 1) return matches[0]!;
-  // One Computer capability covers every action in that capability. A provider
-  // group that lists the same action is not a second permission.
-  const computerCapabilities = matches.filter((capabilityId) => capabilityId.startsWith('computer.'));
-  if (computerCapabilities.length === 1) return computerCapabilities[0]!;
-  // Remaining overlaps are ambiguous privilege boundaries. Fall back to
-  // action-local reuse instead of silently choosing a broader capability.
-  return `action:${action.actionId}`;
-}
-
-const INTERACTIVE_PLUGIN_AUTHORIZATION_SURFACES = new Set(['mcp', 'local-ui', 'chatgpt-action']);
-
-function originMayEstablishCapabilityAuthorization(origin: AssistantPluginActionExecutionInput['origin']): boolean {
-  return INTERACTIVE_PLUGIN_AUTHORIZATION_SURFACES.has(origin.surface);
-}
-
-function requiresAutomatedWriteAuthorization(origin: AssistantPluginActionExecutionInput['origin']): boolean {
-  return ['schedule', 'reconciliation', 'system'].includes(origin.surface);
-}
-
-const AUTHORIZATION_RISK_RANK: Record<AssistantPluginActionDescriptor['risk'], number> = {
-  readonly: 0,
-  workspace_write: 1,
-  remote_write: 2,
-  destructive: 3,
-};
-
-function authorizationTargetMatches(
-  left: PluginCapabilityAuthorizationGrant['target'],
-  right: PluginCapabilityAuthorizationGrant['target'],
-): boolean {
-  return (
-    left.kind === right.kind &&
-    left.id === right.id &&
-    (left.identityFingerprint ?? '') === (right.identityFingerprint ?? '')
-  );
-}
-
-async function resolveAutomatedWriteAuthorization(input: {
-  controllerHome: string;
-  scope: PluginActionScopeContext;
-  adapter: AssistantPluginAdapter;
-  manifest: AssistantPluginManifest;
-  action: AssistantPluginActionDescriptor;
-  args: Record<string, unknown>;
-  origin: AssistantPluginActionExecutionInput['origin'];
-  requestId: string;
-  jobId?: string;
-  authorizationGrantRefs?: readonly string[];
-}): Promise<PluginCapabilityAuthorizationGrant | undefined> {
-  if (input.action.readOnly) return undefined;
-  if (input.action.confirmation === 'strong_confirmation') {
-    throw new AssistantPluginError(
-      'EXTERNAL_EFFECT_AUTHORIZATION_REQUIRED',
-      `${input.manifest.pluginId}/${input.action.actionId} requires an interactive strong confirmation.`,
-      { retryable: false },
-    );
-  }
-  const refs = [...new Set((input.authorizationGrantRefs ?? []).map((ref) => ref.trim()).filter(Boolean))];
-  if (refs.length === 0 || !input.adapter.resolveAuthorizationContext) {
-    throw new AssistantPluginError(
-      'EXTERNAL_EFFECT_AUTHORIZATION_REQUIRED',
-      `${input.manifest.pluginId}/${input.action.actionId} requires an active Workflow capability grant.`,
-      { retryable: false },
-    );
-  }
-  const targetContext = await input.adapter.resolveAuthorizationContext({
-    controllerHome: input.controllerHome,
-    ...pluginActionExecutionFields(input.scope),
-    pluginId: input.manifest.pluginId,
-    actionId: input.action.actionId,
-    requestId: input.requestId,
-    args: input.args,
-    origin: input.origin,
-    jobId: input.jobId,
-    authorizationGrantRefs: refs,
-  });
-  if (!targetContext) {
-    throw new AssistantPluginError(
-      'PLUGIN_CAPABILITY_GRANT_TARGET_UNAVAILABLE',
-      `${input.manifest.pluginId}/${input.action.actionId} did not resolve an exact authorization target.`,
-      { retryable: false },
-    );
-  }
-  const capabilityId = reusableCapabilityId(input.manifest, input.action);
-  const grant = refs
-    .map((ref) => findActivePluginCapabilityAuthorizationById(input.controllerHome, ref))
-    .find(
-      (candidate) =>
-        candidate &&
-        candidate.repoId === input.scope.grantRepoId &&
-        candidate.pluginId === input.manifest.pluginId &&
-        candidate.capabilityId === capabilityId &&
-        authorizationTargetMatches(candidate.target, targetContext.target) &&
-        input.action.scopes.every((scope) => candidate.scopes.includes(scope)) &&
-        AUTHORIZATION_RISK_RANK[candidate.riskCeiling] >= AUTHORIZATION_RISK_RANK[input.action.risk],
-    );
-  if (!grant) {
-    throw new AssistantPluginError(
-      'PLUGIN_CAPABILITY_GRANT_NOT_FOUND',
-      `${input.manifest.pluginId}/${input.action.actionId} has no active grant for this exact target.`,
-      { retryable: false },
-    );
-  }
-  return grant;
-}
-
-function authorizationTargetSummary(context: AssistantPluginAuthorizationContext): { kind: string; id: string } {
-  return { kind: context.target.kind, id: context.target.id };
-}
-
-function authorizationError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.slice(0, 500);
-}
-
-function initialAuthorizationEvidence(
-  manifest: AssistantPluginManifest,
-  action: AssistantPluginActionDescriptor,
-): PluginActionAuthorizationEvidence {
-  if (action.confirmation === 'none') return { source: 'none', reusable: false };
-  const capabilityId = reusableCapabilityId(manifest, action);
-  if (action.confirmation === 'strong_confirmation') {
-    return { source: 'strong_confirmation', reusable: false, capabilityId };
-  }
-  return { source: 'host_permission_model', reusable: false, capabilityId };
 }
 
 export type ListAssistantPluginManifestsOptions = {
@@ -1468,11 +962,6 @@ export function removeAssistantPluginManifestProjection(
   return next;
 }
 
-export function clampPluginActionTimeoutMs(requestedTimeoutMs: number | undefined, defaultTimeoutMs: number): number {
-  const effective = Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs! : defaultTimeoutMs;
-  return Math.min(Math.max(1_000, Math.trunc(effective)), MAX_PLUGIN_ACTION_TIMEOUT_MS);
-}
-
 function resolveRepositoryPluginActionScope(
   controllerHome: string,
   repository: RepositoryRecord,
@@ -1525,43 +1014,6 @@ function preparePluginActionExecution(
   const normalizedArgs = validateActionArguments(action, input.args);
   const timeoutMs = clampPluginActionTimeoutMs(input.timeoutMs, action.defaultTimeoutMs);
   return { adapter, manifestLookup, manifest, action, normalizedArgs, timeoutMs };
-}
-
-export function isDirectPluginReadAction(action: AssistantPluginActionDescriptor): boolean {
-  return (
-    action.executionMode !== 'direct_non_persistent' &&
-    action.remoteEffectCompletion === undefined &&
-    action.readOnly === true &&
-    action.risk === 'readonly' &&
-    action.confirmation === 'none' &&
-    action.idempotent === true
-  );
-}
-
-export function isDirectNonPersistentPluginAction(action: AssistantPluginActionDescriptor): boolean {
-  if (
-    action.executionMode !== 'direct_non_persistent' ||
-    action.remoteEffectCompletion !== undefined ||
-    action.resourceClaims.length !== 0
-  ) {
-    return false;
-  }
-
-  // Direct non-persistent actions are provider-local operations that must never
-  // enter the durable effect/receipt path. They are intentionally limited to
-  // either a pure provider read or a provider-local workspace effect. Remote
-  // writes/destructive effects still require the normal durable application
-  // path and its reconciliation authority.
-  if (action.readOnly) {
-    return (
-      action.risk === 'readonly' &&
-      (action.confirmation === 'none' || action.confirmation === 'authorization') &&
-      action.idempotent === true
-    );
-  }
-  return (
-    action.risk === 'workspace_write' && (action.confirmation === 'authorization' || action.confirmation === 'none')
-  );
 }
 
 async function executePluginDirectNonPersistentInScope(
@@ -1736,494 +1188,9 @@ export function executeControllerPluginReadDirect(controllerHome: string, reques
   return executePluginReadDirectInScope(controllerHome, controllerPluginActionScope(controllerHome), request);
 }
 
-export interface PluginActionReceipt {
-  schemaVersion: 1;
-  receiptId: string;
-  requestId: string;
-  /** Canonical plugin-action receipt scope: `instance` for controller plugins, repository id otherwise. */
-  scopeKey: string;
-  /** Repository provenance only; absent for controller-scoped plugin actions. */
-  repoId?: string;
-  pluginId: string;
-  actionId: string;
-  semanticKey: string;
-  status: 'succeeded' | 'failed';
-  /** Durable semantic disposition for an attempted external/local effect. */
-  effectOutcome?: AssistantPluginEffectOutcome;
-  createdAt: string;
-  origin?: { surface: string; actor?: string; correlationId?: string };
-  authorization?: PluginActionAuthorizationEvidence;
-  result?: Record<string, unknown>;
-  error?: { code: string; message: string; retryable?: boolean; details?: Record<string, unknown> };
-  /** True for a compact direct-read observation; it is evidence, never an effect-completion authority. */
-  observationOnly?: boolean;
-  /** SHA-256 of the direct-read result. Result content is intentionally not persisted for observation-only receipts. */
-  resultDigest?: string;
-}
-
-interface PluginActionRequestIndex {
-  requestId: string;
-  scopeKey: string;
-  repoId?: string;
-  receiptId: string;
-  semanticKey: string;
-  createdAt: string;
-  pluginId?: string;
-  actionId?: string;
-  /** Owner of an index claim published before the external provider call. */
-  claimOwnerPid?: number;
-}
-
-function pluginActionReceiptRoot(controllerHome: string, scopeKey: string): string {
-  const root =
-    scopeKey === CONTROLLER_PLUGIN_SCOPE_KEY
-      ? join(controllerSystemRoot(controllerHome), 'plugin-action-receipts')
-      : join(repositoryControllerRoot(controllerHome, scopeKey), 'plugin-action-receipts');
-  mkdirSync(root, { recursive: true });
-  return root;
-}
-
-function legacyControllerPluginActionReceiptPath(controllerHome: string, receiptId: string): string {
-  return join(
-    repositoryControllerRoot(controllerHome, CONTROLLER_SCOPE_REPO_ID),
-    'plugin-action-receipts',
-    `${sanitizeFileComponent(receiptId)}.json`,
-  );
-}
-
-function pluginActionRequestPath(controllerHome: string, requestId: string): string {
-  const hash = createHash('sha256').update(requestId).digest('hex');
-  const root = join(ensureControllerHome(controllerHome), 'indexes', 'plugin-actions', 'requests');
-  mkdirSync(root, { recursive: true });
-  return join(root, `${hash}.json`);
-}
-
-/** Publish a complete Plugin record only when its canonical path is absent.
- * Same-directory hard link is an atomic create-if-absent: no lock file,
- * partial JSON, overwrite, or second request state authority.
- */
-function publishPluginRecordOnce<T>(path: string, value: T): boolean {
-  const staged = `${path}.${process.pid}.${randomUUID()}.pending`;
-  try {
-    writeJsonAtomic(staged, value);
-    try {
-      linkSync(staged, path);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-      throw error;
-    }
-  } finally {
-    rmSync(staged, { force: true });
-  }
-}
-
-function pluginClaimOwnerAlive(index: PluginActionRequestIndex): boolean {
-  if (!Number.isSafeInteger(index.claimOwnerPid) || (index.claimOwnerPid ?? 0) <= 0) return false;
-  try {
-    process.kill(index.claimOwnerPid!, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** Reconcile a dead pre-dispatch claimant, never retry the provider effect. */
-function recoverOrphanedPluginRequest(
-  home: string,
-  requestPath: string,
-  index: PluginActionRequestIndex,
-): PluginActionReceipt | undefined {
-  // Old terminal indexes have no claim metadata; a missing legacy Receipt is corrupt.
-  if (!index.pluginId || !index.actionId || !index.claimOwnerPid) {
-    throw new Error(`PLUGIN_RECEIPT_LOST: ${index.requestId}`);
-  }
-  if (pluginClaimOwnerAlive(index)) return undefined;
-  const current = readJsonFile<PluginActionRequestIndex>(requestPath);
-  if (
-    current.requestId !== index.requestId ||
-    current.receiptId !== index.receiptId ||
-    current.scopeKey !== index.scopeKey ||
-    current.semanticKey !== index.semanticKey
-  ) {
-    throw new Error(`PLUGIN_RECEIPT_REQUEST_MISMATCH: ${index.requestId}`);
-  }
-  const terminal = readPluginActionReceipt(home, current.scopeKey, current.receiptId);
-  if (terminal) return terminal;
-  if (pluginClaimOwnerAlive(current)) return undefined;
-  const failure = {
-    code: 'PLUGIN_ACTION_OUTCOME_UNKNOWN',
-    message: 'The original request ended without a Receipt; external effects must be reconciled, never replayed.',
-    retryable: false,
-  };
-  const receipt: PluginActionReceipt = {
-    schemaVersion: 1,
-    receiptId: current.receiptId,
-    requestId: current.requestId,
-    scopeKey: current.scopeKey,
-    ...(current.repoId ? { repoId: current.repoId } : {}),
-    pluginId: current.pluginId!,
-    actionId: current.actionId!,
-    semanticKey: current.semanticKey,
-    status: 'failed',
-    effectOutcome: 'outcome_unknown',
-    createdAt: current.createdAt,
-    result: { outcome: 'outcome_unknown', error: failure },
-    error: failure,
-  };
-  const path = pluginActionReceiptPath(home, current.scopeKey, current.receiptId);
-  return publishPluginRecordOnce(path, receipt)
-    ? receipt
-    : readPluginActionReceipt(home, current.scopeKey, current.receiptId);
-}
-
-function pluginActionReceiptPath(controllerHome: string, scopeKey: string, receiptId: string): string {
-  return join(pluginActionReceiptRoot(controllerHome, scopeKey), `${sanitizeFileComponent(receiptId)}.json`);
-}
-
-function normalizePluginActionReceipt(receipt: PluginActionReceipt): PluginActionReceipt {
-  const scopeKey =
-    receipt.scopeKey?.trim() ||
-    (receipt.repoId === CONTROLLER_SCOPE_REPO_ID ? CONTROLLER_PLUGIN_SCOPE_KEY : receipt.repoId?.trim()) ||
-    '';
-  if (!scopeKey) throw new Error('PLUGIN_RECEIPT_SCOPE_CORRUPT');
-  const repoId = scopeKey === CONTROLLER_PLUGIN_SCOPE_KEY ? undefined : (receipt.repoId ?? scopeKey);
-  return {
-    schemaVersion: 1,
-    receiptId: receipt.receiptId,
-    requestId: receipt.requestId,
-    scopeKey,
-    ...(repoId ? { repoId } : {}),
-    pluginId: receipt.pluginId,
-    actionId: receipt.actionId,
-    semanticKey: receipt.semanticKey,
-    status: receipt.status,
-    ...(receipt.effectOutcome !== undefined ? { effectOutcome: receipt.effectOutcome } : {}),
-    createdAt: receipt.createdAt,
-    ...(receipt.origin !== undefined ? { origin: receipt.origin } : {}),
-    ...(receipt.authorization !== undefined ? { authorization: receipt.authorization } : {}),
-    ...(receipt.result !== undefined ? { result: receipt.result } : {}),
-    ...(receipt.error !== undefined ? { error: receipt.error } : {}),
-    ...(receipt.observationOnly !== undefined ? { observationOnly: receipt.observationOnly } : {}),
-    ...(receipt.resultDigest !== undefined ? { resultDigest: receipt.resultDigest } : {}),
-  };
-}
-
-function readPluginActionReceipt(
-  controllerHome: string,
-  scopeKey: string,
-  receiptId: string,
-): PluginActionReceipt | undefined {
-  const path = pluginActionReceiptPath(controllerHome, scopeKey, receiptId);
-  if (existsSync(path)) return normalizePluginActionReceipt(readJsonFile<PluginActionReceipt>(path));
-  if (scopeKey === CONTROLLER_PLUGIN_SCOPE_KEY || scopeKey === CONTROLLER_SCOPE_REPO_ID) {
-    const legacyPath = legacyControllerPluginActionReceiptPath(controllerHome, receiptId);
-    if (existsSync(legacyPath)) return normalizePluginActionReceipt(readJsonFile<PluginActionReceipt>(legacyPath));
-  }
-  return undefined;
-}
-
-function rawPluginActionReceiptAt(path: string): PluginActionReceipt | undefined {
-  if (!existsSync(path)) return undefined;
-  try {
-    const stat = lstatSync(path);
-    if (stat.isSymbolicLink() || !stat.isFile()) return undefined;
-    const value = JSON.parse(readFileSync(path, 'utf8')) as PluginActionReceipt;
-    if (
-      !value ||
-      typeof value !== 'object' ||
-      Array.isArray(value) ||
-      typeof value.receiptId !== 'string' ||
-      typeof value.requestId !== 'string' ||
-      typeof value.pluginId !== 'string' ||
-      typeof value.actionId !== 'string' ||
-      typeof value.semanticKey !== 'string'
-    )
-      return undefined;
-    return value;
-  } catch {
-    return undefined;
-  }
-}
-
-function rawPluginReceiptPath(controllerHome: string, scopeKey: string, receiptId: string): string {
-  return scopeKey === CONTROLLER_PLUGIN_SCOPE_KEY
-    ? join(controllerSystemRoot(controllerHome), 'plugin-action-receipts', `${sanitizeFileComponent(receiptId)}.json`)
-    : join(
-        repositoryControllerRoot(controllerHome, scopeKey),
-        'plugin-action-receipts',
-        `${sanitizeFileComponent(receiptId)}.json`,
-      );
-}
-
-function findLegacyPluginReceiptPath(
-  controllerHome: string,
-  receiptId: string,
-): { scopeKey: string; path: string } | undefined {
-  const repositoriesRoot = join(controllerHome, 'repositories');
-  if (!existsSync(repositoriesRoot)) return undefined;
-  const rootStat = lstatSync(repositoriesRoot);
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return undefined;
-  const matches: { scopeKey: string; path: string }[] = [];
-  for (const scopeKey of readdirSync(repositoriesRoot).sort()) {
-    const repositoryRoot = join(repositoriesRoot, scopeKey);
-    let repositoryStat;
-    try {
-      repositoryStat = lstatSync(repositoryRoot);
-    } catch {
-      continue;
-    }
-    if (repositoryStat.isSymbolicLink() || !repositoryStat.isDirectory()) continue;
-    const receiptsRoot = join(repositoryRoot, 'plugin-action-receipts');
-    let receiptsStat;
-    try {
-      receiptsStat = lstatSync(receiptsRoot);
-    } catch {
-      continue;
-    }
-    if (receiptsStat.isSymbolicLink() || !receiptsStat.isDirectory()) continue;
-    const path = join(receiptsRoot, `${sanitizeFileComponent(receiptId)}.json`);
-    const receipt = rawPluginActionReceiptAt(path);
-    if (receipt) matches.push({ scopeKey, path });
-  }
-  return matches.length === 1 ? matches[0] : undefined;
-}
-
-function migratedPluginSemanticKey(receipt: PluginActionReceipt, oldScopeKey: string): string | undefined {
-  const globalPrefix = `plugin-action:${CONTROLLER_PLUGIN_SCOPE_KEY}:`;
-  if (receipt.semanticKey.startsWith(globalPrefix)) return receipt.semanticKey;
-  const oldPrefix = `plugin-action:${oldScopeKey}:`;
-  if (!receipt.semanticKey.startsWith(oldPrefix)) return undefined;
-  return `${globalPrefix}${receipt.semanticKey.slice(oldPrefix.length)}`;
-}
-
-function samePluginReceiptOutcome(left: PluginActionReceipt, right: PluginActionReceipt): boolean {
-  return (
-    left.receiptId === right.receiptId &&
-    left.requestId === right.requestId &&
-    left.pluginId === right.pluginId &&
-    left.actionId === right.actionId &&
-    left.status === right.status &&
-    left.effectOutcome === right.effectOutcome &&
-    left.createdAt === right.createdAt &&
-    JSON.stringify(canonical(left.result ?? null)) === JSON.stringify(canonical(right.result ?? null)) &&
-    JSON.stringify(canonical(left.error ?? null)) === JSON.stringify(canonical(right.error ?? null)) &&
-    JSON.stringify(canonical(left.authorization ?? null)) === JSON.stringify(canonical(right.authorization ?? null))
-  );
-}
-
-interface ControllerPluginActionReceiptMigrationMarker {
-  schemaVersion: 1;
-  fingerprint: string;
-  migratedAt: string;
-}
-
-function controllerPluginActionReceiptMigrationMarkerPath(controllerHome: string): string {
-  return join(controllerSystemRoot(controllerHome), 'plugin-action-receipts-migration.json');
-}
-
-function readControllerPluginActionReceiptMigrationMarker(
-  controllerHome: string,
-): ControllerPluginActionReceiptMigrationMarker | undefined {
-  try {
-    const raw = readJsonFile<Record<string, unknown>>(controllerPluginActionReceiptMigrationMarkerPath(controllerHome));
-    if (raw?.schemaVersion !== 1 || typeof raw.fingerprint !== 'string' || typeof raw.migratedAt !== 'string')
-      return undefined;
-    return raw as unknown as ControllerPluginActionReceiptMigrationMarker;
-  } catch {
-    // This marker is only a performance receipt. A missing/corrupt marker is safe
-    // to rebuild because the legacy receipt migration is idempotent.
-    return undefined;
-  }
-}
-
-/**
- * Moves already-recorded user-plugin effects into the Controller receipt scope.
- * The provider is never called here: receipt bytes and the request index move
- * atomically in authority order so retries still deduplicate and unknown effects
- * are never replayed.
- */
-function migrateControllerPluginActionReceipts(
-  controllerHome: string,
-  pluginIds: readonly string[],
-  fingerprint: string,
-  force = false,
-): string[] {
-  const marker = readControllerPluginActionReceiptMigrationMarker(controllerHome);
-  if (!force && marker?.fingerprint === fingerprint) return [];
-  const controllerPluginIds = new Set(pluginIds);
-  const changed = new Set<string>();
-  const requestRoot = join(ensureControllerHome(controllerHome), 'indexes', 'plugin-actions', 'requests');
-  const globalReceiptRoot = join(controllerSystemRoot(controllerHome), 'plugin-action-receipts');
-
-  const migrateReceipt = (
-    sourcePath: string,
-    oldScopeKey: string,
-    receipt: PluginActionReceipt,
-    index: PluginActionRequestIndex | undefined,
-    indexPath: string,
-  ): boolean => {
-    if (!controllerPluginIds.has(receipt.pluginId) || receipt.observationOnly === true) return false;
-    if (repositoryComputerPhysicalAction(resolvePluginAdapter(controllerHome, receipt.pluginId), receipt)) return false;
-    if (!receipt.receiptId || !receipt.requestId) return false;
-    const recordedScope = receipt.scopeKey?.trim() || receipt.repoId?.trim() || oldScopeKey;
-    if (recordedScope !== oldScopeKey && recordedScope !== CONTROLLER_PLUGIN_SCOPE_KEY) return false;
-    if (
-      index &&
-      (index.requestId !== receipt.requestId ||
-        index.receiptId !== receipt.receiptId ||
-        index.semanticKey !== receipt.semanticKey)
-    )
-      return false;
-
-    const semanticKey = migratedPluginSemanticKey(receipt, oldScopeKey);
-    if (!semanticKey) return false;
-    const nextReceipt = normalizePluginActionReceipt({
-      ...receipt,
-      scopeKey: CONTROLLER_PLUGIN_SCOPE_KEY,
-      repoId: undefined,
-      semanticKey,
-    });
-    const destinationPath = join(globalReceiptRoot, `${sanitizeFileComponent(receipt.receiptId)}.json`);
-    if (sourcePath !== destinationPath) {
-      const existing = rawPluginActionReceiptAt(destinationPath);
-      if (existing && !samePluginReceiptOutcome(existing, nextReceipt)) return false;
-      writeJsonAtomic(destinationPath, nextReceipt);
-    } else if (
-      receipt.scopeKey !== CONTROLLER_PLUGIN_SCOPE_KEY ||
-      receipt.repoId ||
-      receipt.semanticKey !== semanticKey
-    ) {
-      writeJsonAtomic(destinationPath, nextReceipt);
-    }
-
-    const nextIndex: PluginActionRequestIndex = index
-      ? {
-          requestId: index.requestId,
-          scopeKey: CONTROLLER_PLUGIN_SCOPE_KEY,
-          receiptId: index.receiptId,
-          semanticKey,
-          createdAt: index.createdAt,
-          ...(index.pluginId !== undefined ? { pluginId: index.pluginId } : {}),
-          ...(index.actionId !== undefined ? { actionId: index.actionId } : {}),
-          ...(index.claimOwnerPid !== undefined ? { claimOwnerPid: index.claimOwnerPid } : {}),
-        }
-      : {
-          requestId: receipt.requestId,
-          scopeKey: CONTROLLER_PLUGIN_SCOPE_KEY,
-          receiptId: receipt.receiptId,
-          semanticKey,
-          createdAt: receipt.createdAt,
-        };
-    writeJsonAtomic(indexPath, nextIndex);
-    if (sourcePath !== destinationPath) rmSync(sourcePath, { force: true });
-    changed.add(receipt.pluginId);
-    return true;
-  };
-
-  if (existsSync(requestRoot)) {
-    const requestStat = lstatSync(requestRoot);
-    if (!requestStat.isSymbolicLink() && requestStat.isDirectory()) {
-      for (const name of readdirSync(requestRoot)
-        .filter((entry) => entry.endsWith('.json'))
-        .sort()) {
-        const indexPath = join(requestRoot, name);
-        let index: PluginActionRequestIndex;
-        try {
-          const stat = lstatSync(indexPath);
-          if (stat.isSymbolicLink() || !stat.isFile()) continue;
-          index = readJsonFile<PluginActionRequestIndex>(indexPath);
-        } catch {
-          continue;
-        }
-        if (!index.requestId || !index.receiptId) continue;
-        let oldScopeKey = index.scopeKey?.trim() || index.repoId?.trim() || '';
-        if (!oldScopeKey) continue;
-        let sourcePath = rawPluginReceiptPath(controllerHome, oldScopeKey, index.receiptId);
-        let receipt = rawPluginActionReceiptAt(sourcePath);
-        if (!receipt && oldScopeKey === CONTROLLER_PLUGIN_SCOPE_KEY) {
-          const legacy = findLegacyPluginReceiptPath(controllerHome, index.receiptId);
-          if (legacy) {
-            oldScopeKey = legacy.scopeKey;
-            sourcePath = legacy.path;
-            receipt = rawPluginActionReceiptAt(sourcePath);
-          }
-        }
-        if (!receipt || !controllerPluginIds.has(receipt.pluginId)) continue;
-        if (
-          oldScopeKey === CONTROLLER_PLUGIN_SCOPE_KEY &&
-          sourcePath === rawPluginReceiptPath(controllerHome, CONTROLLER_PLUGIN_SCOPE_KEY, index.receiptId)
-        ) {
-          continue;
-        }
-        migrateReceipt(sourcePath, oldScopeKey, receipt, index, indexPath);
-      }
-    }
-  }
-
-  const repositoriesRoot = join(controllerHome, 'repositories');
-  if (existsSync(repositoriesRoot)) {
-    const rootStat = lstatSync(repositoriesRoot);
-    if (!rootStat.isSymbolicLink() && rootStat.isDirectory()) {
-      for (const scopeKey of readdirSync(repositoriesRoot).sort()) {
-        const repositoryRoot = join(repositoriesRoot, scopeKey);
-        let repositoryStat;
-        try {
-          repositoryStat = lstatSync(repositoryRoot);
-        } catch {
-          continue;
-        }
-        if (repositoryStat.isSymbolicLink() || !repositoryStat.isDirectory()) continue;
-        const receiptsRoot = join(repositoryRoot, 'plugin-action-receipts');
-        let receiptsStat;
-        try {
-          receiptsStat = lstatSync(receiptsRoot);
-        } catch {
-          continue;
-        }
-        if (receiptsStat.isSymbolicLink() || !receiptsStat.isDirectory()) continue;
-        for (const name of readdirSync(receiptsRoot)
-          .filter((entry) => entry.endsWith('.json'))
-          .sort()) {
-          const sourcePath = join(receiptsRoot, name);
-          const receipt = rawPluginActionReceiptAt(sourcePath);
-          if (!receipt || !controllerPluginIds.has(receipt.pluginId) || receipt.observationOnly === true) continue;
-          const indexPath = pluginActionRequestPath(controllerHome, receipt.requestId);
-          if (existsSync(indexPath)) continue;
-          migrateReceipt(sourcePath, scopeKey, receipt, undefined, indexPath);
-        }
-      }
-    }
-  }
-
-  writeJsonAtomic(controllerPluginActionReceiptMigrationMarkerPath(controllerHome), {
-    schemaVersion: 1,
-    fingerprint,
-    migratedAt: now(),
-  } satisfies ControllerPluginActionReceiptMigrationMarker);
-  return [...changed];
-}
-
 export function findPluginActionReceipt(controllerHome: string, receiptId: string): PluginActionReceipt | undefined {
   ensureControllerPluginStateMigrated(controllerHome);
-  const home = ensureControllerHome(controllerHome);
-  // Controller-scoped plugins (for example Local System) live under system/, not
-  // repositories/. They are first-class evidence producers and must be searched too.
-  const controllerReceipt =
-    readPluginActionReceipt(home, CONTROLLER_PLUGIN_SCOPE_KEY, receiptId) ??
-    // One-way read compatibility for pre-cutover controller receipts only.
-    readPluginActionReceipt(home, CONTROLLER_SCOPE_REPO_ID, receiptId);
-  if (controllerReceipt) return controllerReceipt;
-  const repositoriesRoot = join(home, 'repositories');
-  try {
-    for (const repoId of readdirSync(repositoriesRoot)) {
-      const receipt = readPluginActionReceipt(home, repoId, receiptId);
-      if (receipt) return receipt;
-    }
-  } catch {
-    /* no repositories */
-  }
-  return undefined;
+  return findPluginActionReceiptInStorage(controllerHome, receiptId);
 }
 
 /** Exact request lookup for subordinate Workflow recovery; never dispatches an action. */
@@ -2236,87 +1203,11 @@ export function readPluginActionReceiptForRequest(
     repositoryAction &&
     repositoryComputerPhysicalAction(resolvePluginAdapter(controllerHome, repositoryAction.pluginId), repositoryAction);
   if (!repositoryPhone) ensureControllerPluginStateMigrated(controllerHome);
-  const path = pluginActionRequestPath(controllerHome, requestId);
-  if (!existsSync(path)) return undefined;
-  const index = readJsonFile<PluginActionRequestIndex>(path);
-  if (index.requestId !== requestId) throw new Error('PLUGIN_RECEIPT_REQUEST_MISMATCH');
-  const scopeKey = index.scopeKey?.trim() || index.repoId?.trim();
-  if (!scopeKey) throw new Error('PLUGIN_RECEIPT_REQUEST_SCOPE_CORRUPT');
-  if (repositoryPhone && scopeKey !== repositoryAction.repoId)
-    throw new Error(`REQUEST_ID_SCOPE_CONFLICT: ${requestId}`);
-  if (
-    repositoryPhone &&
-    ((index.pluginId && index.pluginId !== repositoryAction.pluginId) ||
-      (index.actionId && index.actionId !== repositoryAction.actionId))
-  ) {
-    throw new Error(`REQUEST_ID_SCOPE_CONFLICT: ${requestId}`);
-  }
-  const receipt =
-    readPluginActionReceipt(controllerHome, scopeKey, index.receiptId) ??
-    recoverOrphanedPluginRequest(controllerHome, path, index);
-  if (!receipt) return undefined;
-  if (
-    receipt.receiptId !== index.receiptId ||
-    receipt.requestId !== requestId ||
-    receipt.semanticKey !== index.semanticKey
-  )
-    throw new Error('PLUGIN_RECEIPT_LOST');
-  if (
-    repositoryPhone &&
-    (receipt.scopeKey !== repositoryAction.repoId ||
-      receipt.pluginId !== repositoryAction.pluginId ||
-      receipt.actionId !== repositoryAction.actionId)
-  ) {
-    throw new Error(`REQUEST_ID_SCOPE_CONFLICT: ${requestId}`);
-  }
-  return receipt;
-}
-
-export function compatibilityPluginJobFromReceipt(receipt: PluginActionReceipt, checkoutId = 'unknown'): ExecutionJob {
-  return compatibilityJobFromReceipt(receipt, checkoutId);
-}
-
-function compatibilityJobFromReceipt(receipt: PluginActionReceipt, checkoutId: string): ExecutionJob {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    jobId: receipt.receiptId,
-    repoId: receipt.repoId ?? receipt.scopeKey,
-    checkoutId,
-    type: 'plugin-action',
-    status:
-      receipt.effectOutcome === 'outcome_unknown'
-        ? 'human_attention_required'
-        : receipt.status === 'succeeded'
-          ? 'succeeded'
-          : 'failed',
-    priority: 'P2',
-    requestId: receipt.requestId,
-    semanticKey: receipt.semanticKey,
-    payload: {
-      operation: 'plugin_action_execute',
-      target: 'runtime',
-      arguments: {
-        pluginId: receipt.pluginId,
-        actionId: receipt.actionId,
-      },
-    },
-    origin: receipt.origin ?? { surface: 'mcp', actor: 'plugin_action_execute', correlationId: receipt.requestId },
-    resourceClaims: [],
-    createdAt: receipt.createdAt,
-    updatedAt: receipt.createdAt,
-    attempt: 1,
-    maxAttempts: 1,
-    result: receipt.result,
-    error: receipt.error
-      ? {
-          code: receipt.error.code,
-          message: receipt.error.message,
-          retryable: receipt.error.retryable === true,
-          ...(receipt.error.details ? { details: structuredClone(receipt.error.details) } : {}),
-        }
-      : undefined,
-  } as unknown as ExecutionJob;
+  return readPluginActionReceiptForRequestInStorage(
+    controllerHome,
+    requestId,
+    repositoryPhone ? repositoryAction : undefined,
+  );
 }
 
 /**

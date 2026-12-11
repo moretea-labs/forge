@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureControllerHome } from '../../src/effects/controller-home';
+import { FORGE_INSTANCE_SCOPE_KEY, ensureControllerHome } from '../../src/effects/controller-home';
 import { installExternalPluginRegistration } from '../../src/runtime/plugins/external-registration';
 import {
   derivePluginReadiness,
@@ -13,15 +13,35 @@ import {
   resetPluginReadinessStateForTests,
   type PluginReadinessTransitionEvent,
 } from '../../src/runtime/plugins/readiness';
-import { clampPluginActionTimeoutMs as storeClampPluginActionTimeoutMs } from '../../src/runtime/plugins/store';
+import {
+  clampPluginActionTimeoutMs as admissionClampPluginActionTimeoutMs,
+  enforceConfirmation,
+  isDirectNonPersistentPluginAction as admissionIsDirectNonPersistentPluginAction,
+  isDirectPluginReadAction as admissionIsDirectPluginReadAction,
+  validateActionArguments,
+} from '../../src/runtime/plugins/action-admission';
+import {
+  compatibilityPluginJobFromReceipt as receiptCompatibilityPluginJobFromReceipt,
+  normalizePluginActionReceipt,
+} from '../../src/runtime/plugins/action-receipt-store';
+import {
+  browserRemoteResourceKey as leaseBrowserRemoteResourceKey,
+  claimsForAssistantPluginAction as leaseClaimsForAssistantPluginAction,
+} from '../../src/runtime/plugins/action-resource-leases';
+import {
+  browserRemoteResourceKey,
+  clampPluginActionTimeoutMs as storeClampPluginActionTimeoutMs,
+  claimsForAssistantPluginAction,
+  clearAssistantPluginManifestCacheForTest,
+  compatibilityPluginJobFromReceipt,
+  executeControllerScopedPluginAction,
+  isDirectNonPersistentPluginAction,
+  isDirectPluginReadAction,
+} from '../../src/runtime/plugins/store';
 import {
   clampPluginActionTimeoutMs,
   resolvePluginActionExecutionRoute,
 } from '../../src/runtime/plugins/action-application';
-import {
-  clearAssistantPluginManifestCacheForTest,
-  executeControllerScopedPluginAction,
-} from '../../src/runtime/plugins/store';
 import type { AssistantPluginManifest } from '../../src/runtime/plugins/types';
 
 function makeManifest(overrides: Partial<AssistantPluginManifest> = {}): AssistantPluginManifest {
@@ -589,5 +609,99 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     expect(clampPluginActionTimeoutMs(Number.NaN, 5_000)).toBe(5_000);
     expect(clampPluginActionTimeoutMs(250, 5_000)).toBe(1_000);
     expect(clampPluginActionTimeoutMs(99_999_999, 5_000)).toBeLessThanOrEqual(600_000);
+  });
+
+  test('converges store admission, resource-lease, and receipt-store owners without breaking store exports', () => {
+    expect(storeClampPluginActionTimeoutMs).toBe(admissionClampPluginActionTimeoutMs);
+    expect(isDirectPluginReadAction).toBe(admissionIsDirectPluginReadAction);
+    expect(isDirectNonPersistentPluginAction).toBe(admissionIsDirectNonPersistentPluginAction);
+    expect(browserRemoteResourceKey).toBe(leaseBrowserRemoteResourceKey);
+    expect(claimsForAssistantPluginAction).toBe(leaseClaimsForAssistantPluginAction);
+    expect(compatibilityPluginJobFromReceipt).toBe(receiptCompatibilityPluginJobFromReceipt);
+
+    const strictAction = {
+      actionId: 'send_note',
+      title: 'Send Note',
+      description: 'Send note',
+      readOnly: false,
+      risk: 'destructive' as const,
+      confirmation: 'strong_confirmation' as const,
+      requiredConfirmationText: 'CONFIRM SEND',
+      defaultTimeoutMs: 5_000,
+      cancellable: true,
+      idempotent: false,
+      scopes: ['note.write'],
+      resourceClaims: [],
+      argumentsSchema: {
+        type: 'object',
+        required: ['target'],
+        additionalProperties: false,
+        properties: {
+          b: { type: 'string' },
+          target: { type: 'string' },
+        },
+      },
+    };
+
+    const normalized = validateActionArguments(strictAction, { target: 'alpha', b: 'beta' });
+    expect(Object.keys(normalized)).toEqual(['b', 'target']);
+    expect(() => validateActionArguments(strictAction, { target: 'alpha', extra: 1 })).toThrow(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+    );
+    expect(() =>
+      enforceConfirmation(strictAction, {
+        pluginId: 'test',
+        actionId: 'send_note',
+        requestId: 'req-confirm-1',
+        args: { target: 'alpha' },
+        origin: { surface: 'mcp' },
+      }),
+    ).toThrow('PLUGIN_CONFIRMATION_REQUIRED');
+    expect(() =>
+      enforceConfirmation(strictAction, {
+        pluginId: 'test',
+        actionId: 'send_note',
+        requestId: 'req-confirm-2',
+        args: { target: 'alpha' },
+        confirmAuthorization: true,
+        confirmationText: 'WRONG',
+        origin: { surface: 'mcp' },
+      }),
+    ).toThrow('PLUGIN_CONFIRMATION_TEXT_REQUIRED');
+
+    const tabA = browserRemoteResourceKey('computer', {
+      native_browser_product: 'chrome',
+      native_window_id: 'w1',
+      native_tab_id: 't1',
+    });
+    const tabASame = browserRemoteResourceKey('browser', {
+      native_browser_product: 'chrome',
+      native_window_id: 'w1',
+      native_tab_id: 't1',
+    });
+    const tabB = browserRemoteResourceKey('browser', {
+      native_browser_product: 'chrome',
+      native_window_id: 'w1',
+      native_tab_id: 't2',
+    });
+    expect(tabA).toBe(tabASame);
+    expect(tabA).not.toBe(tabB);
+
+    const normalizedReceipt = normalizePluginActionReceipt({
+      schemaVersion: 1,
+      receiptId: 'rcpt-1',
+      requestId: 'req-1',
+      scopeKey: FORGE_INSTANCE_SCOPE_KEY,
+      repoId: 'repo_should_drop_for_instance',
+      pluginId: 'gmail',
+      actionId: 'send_message',
+      semanticKey: `plugin-action:${FORGE_INSTANCE_SCOPE_KEY}:gmail:send_message:abc`,
+      status: 'failed',
+      effectOutcome: 'outcome_unknown',
+      createdAt: '2026-12-11T00:00:00.000Z',
+    });
+    expect(normalizedReceipt.repoId).toBeUndefined();
+    const compatJob = compatibilityPluginJobFromReceipt(normalizedReceipt);
+    expect(compatJob.status).toBe('human_attention_required');
   });
 });
