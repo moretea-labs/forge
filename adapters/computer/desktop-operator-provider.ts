@@ -51,9 +51,9 @@ function isAmbiguousAxPressFailure(
   request: ComputerRuntimeProviderExecutionRequest,
   error: ExternalUnixJsonlTransportError,
 ): boolean {
-  return request.capability === COMPUTER_INPUT_CAPABILITY
-    && request.action === 'press'
-    && error.code === 'AX_PRESS_FAILED';
+  return (
+    request.capability === COMPUTER_INPUT_CAPABILITY && request.action === 'press' && error.code === 'AX_PRESS_FAILED'
+  );
 }
 
 function unavailable(error: ComputerProviderError, endpoint: DesktopOperatorComputerEndpoint): ComputerProviderError {
@@ -77,9 +77,10 @@ function unavailable(error: ComputerProviderError, endpoint: DesktopOperatorComp
 
 export { validateDesktopOperatorComputerHandshake } from './desktop-operator-negotiation';
 
-export function desktopOperatorActionForComputerRequest(
-  request: ComputerRuntimeProviderExecutionRequest,
-): { actionId: string; args: Record<string, unknown> } {
+export function desktopOperatorActionForComputerRequest(request: ComputerRuntimeProviderExecutionRequest): {
+  actionId: string;
+  args: Record<string, unknown>;
+} {
   if (request.capability === COMPUTER_OBSERVE_CAPABILITY) {
     return {
       actionId: 'desktop_observe',
@@ -95,10 +96,37 @@ export function desktopOperatorActionForComputerRequest(
     };
   }
   if (request.capability === COMPUTER_INPUT_CAPABILITY) {
-    if (request.action === 'press') return { actionId: 'desktop_press', args: { interaction_id: request.interactionId, selector: request.selector, ...(request.semanticAction ? { semantic_action: request.semanticAction } : {}) } };
-    if (request.action === 'select_rows') return { actionId: 'desktop_select_rows', args: { interaction_id: request.interactionId, selector: request.selector, start_index: request.startIndex, ...(request.endIndex !== undefined ? { end_index: request.endIndex } : {}) } };
-    if (request.action === 'type_text') return { actionId: 'desktop_type_text', args: { interaction_id: request.interactionId, selector: request.selector, text: request.text, ...(request.replace !== undefined ? { replace: request.replace } : {}) } };
-    if (request.action === 'key') return { actionId: 'desktop_key', args: { interaction_id: request.interactionId, keys: request.keys } };
+    if (request.action === 'press')
+      return {
+        actionId: 'desktop_press',
+        args: {
+          interaction_id: request.interactionId,
+          selector: request.selector,
+          ...(request.semanticAction ? { semantic_action: request.semanticAction } : {}),
+        },
+      };
+    if (request.action === 'select_rows')
+      return {
+        actionId: 'desktop_select_rows',
+        args: {
+          interaction_id: request.interactionId,
+          selector: request.selector,
+          start_index: request.startIndex,
+          ...(request.endIndex !== undefined ? { end_index: request.endIndex } : {}),
+        },
+      };
+    if (request.action === 'type_text')
+      return {
+        actionId: 'desktop_type_text',
+        args: {
+          interaction_id: request.interactionId,
+          selector: request.selector,
+          text: request.text,
+          ...(request.replace !== undefined ? { replace: request.replace } : {}),
+        },
+      };
+    if (request.action === 'key')
+      return { actionId: 'desktop_key', args: { interaction_id: request.interactionId, keys: request.keys } };
     return { actionId: 'desktop_open_url', args: { url: request.url } };
   }
   if (request.capability === COMPUTER_CONSOLE_UNLOCK_CAPABILITY) {
@@ -148,7 +176,11 @@ export function desktopOperatorActionForComputerRequest(
       },
     };
   }
-  throw new ComputerProviderError('COMPUTER_REQUEST_UNSUPPORTED', `Unsupported Desktop Operator Computer capability ${(request as ComputerRuntimeProviderExecutionRequest).capability}.`, { retryable: false });
+  throw new ComputerProviderError(
+    'COMPUTER_REQUEST_UNSUPPORTED',
+    `Unsupported Desktop Operator Computer capability ${(request as ComputerRuntimeProviderExecutionRequest).capability}.`,
+    { retryable: false },
+  );
 }
 
 function endpointBindingKey(endpoint: DesktopOperatorComputerEndpoint): string {
@@ -183,24 +215,28 @@ class DesktopOperatorComputerBinding {
       throw new ComputerProviderError(
         'COMPUTER_PROVIDER_CAPABILITY_UNAVAILABLE',
         `Forge Desktop Operator does not declare ${request.capability}.`,
-        { retryable: false, details: { providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID, capability: request.capability, declaredCapabilities: this.endpoint.capabilityIds } },
+        {
+          retryable: false,
+          details: {
+            providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID,
+            capability: request.capability,
+            declaredCapabilities: this.endpoint.capabilityIds,
+          },
+        },
       );
     }
     try {
       const negotiated = await this.ensureHandshake(timeoutMs);
       const mapped = desktopOperatorActionForComputerRequest(request);
       const plan = negotiateDesktopOperatorComputerCapability(negotiated.value, request.capability, mapped.actionId);
-      const computerArguments = request.capability === COMPUTER_OBSERVE_CAPABILITY
-        || request.capability === COMPUTER_INPUT_CAPABILITY
-        || request.capability === COMPUTER_CONSOLE_UNLOCK_CAPABILITY
-        || request.capability === COMPUTER_CAPTURE_CAPABILITY
-        ? { action: mapped.actionId, ...mapped.args }
-        : mapped.args;
-      const invocation = buildDesktopOperatorComputerInvocation(
-        plan,
-        computerArguments,
-        timeoutMs,
-      );
+      const computerArguments =
+        request.capability === COMPUTER_OBSERVE_CAPABILITY ||
+        request.capability === COMPUTER_INPUT_CAPABILITY ||
+        request.capability === COMPUTER_CONSOLE_UNLOCK_CAPABILITY ||
+        request.capability === COMPUTER_CAPTURE_CAPABILITY
+          ? { action: mapped.actionId, ...mapped.args }
+          : mapped.args;
+      const invocation = buildDesktopOperatorComputerInvocation(plan, computerArguments, timeoutMs);
       return await this.call(invocation.method, invocation.params, timeoutMs, negotiated.generation);
     } catch (error) {
       if (error instanceof ExternalUnixJsonlTransportError) {
@@ -213,11 +249,15 @@ class DesktopOperatorComputerBinding {
     }
   }
 
-  async executeBrowserCompatibility(request: ComputerBrowserAutomationRequest, timeoutMs: number): Promise<Record<string, unknown>> {
+  async executeBrowserCompatibility(
+    request: ComputerBrowserAutomationRequest,
+    timeoutMs: number,
+  ): Promise<Record<string, unknown>> {
     try {
       const negotiated = await this.ensureHandshake(timeoutMs);
       const plan = negotiateDesktopOperatorComputerHandshake(negotiated.value, request.action);
-      const { protocolVersion: _compatProtocolVersion, ...browserRequest } = request as ComputerBrowserAutomationRequest & { protocolVersion?: number };
+      const { protocolVersion: _compatProtocolVersion, ...browserRequest } =
+        request as ComputerBrowserAutomationRequest & { protocolVersion?: number };
       const invocation = buildDesktopOperatorComputerInvocation(
         plan,
         { ...browserRequest, timeoutMs },
@@ -245,17 +285,19 @@ class DesktopOperatorComputerBinding {
       return this.handshake;
     }
     if (this.handshakePromise) return await this.handshakePromise;
-    const promise = this.channel.call({
-      requestId: `computer-provider-handshake:${randomUUID()}`,
-      method: 'handshake',
-      timeoutMs: Math.min(timeoutMs, this.endpoint.healthTimeoutMs),
-      maxResponseBytes: 64 * 1024,
-    }).then((handshake) => {
-      validateDesktopOperatorComputerProviderIdentity(handshake);
-      const negotiated = { generation: this.channel.generation, value: handshake };
-      this.handshake = negotiated;
-      return negotiated;
-    });
+    const promise = this.channel
+      .call({
+        requestId: `computer-provider-handshake:${randomUUID()}`,
+        method: 'handshake',
+        timeoutMs: Math.min(timeoutMs, this.endpoint.healthTimeoutMs),
+        maxResponseBytes: 64 * 1024,
+      })
+      .then((handshake) => {
+        validateDesktopOperatorComputerProviderIdentity(handshake);
+        const negotiated = { generation: this.channel.generation, value: handshake };
+        this.handshake = negotiated;
+        return negotiated;
+      });
     this.handshakePromise = promise;
     try {
       return await promise;
@@ -264,7 +306,12 @@ class DesktopOperatorComputerBinding {
     }
   }
 
-  private async call(method: string, params: Record<string, unknown>, timeoutMs: number, negotiatedGeneration: number): Promise<Record<string, unknown>> {
+  private async call(
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs: number,
+    negotiatedGeneration: number,
+  ): Promise<Record<string, unknown>> {
     const result = await this.channel.call({
       requestId: `computer-provider:${randomUUID()}`,
       method,
@@ -284,7 +331,10 @@ function createBinding(endpoint: DesktopOperatorComputerEndpoint): DesktopOperat
 
 export interface DesktopOperatorComputerProvider extends ComputerProvider {
   /** Migration-only Browser bridge. It reuses the provider channel but is not a Unified Computer capability. */
-  executeBrowserCompatibility(request: ComputerBrowserAutomationRequest, timeoutMs: number): Promise<Record<string, unknown>>;
+  executeBrowserCompatibility(
+    request: ComputerBrowserAutomationRequest,
+    timeoutMs: number,
+  ): Promise<Record<string, unknown>>;
 }
 
 export async function callDesktopOperatorComputerBrowserAutomation(
@@ -303,7 +353,9 @@ export async function callDesktopOperatorComputerBrowserAutomation(
 export function createDesktopOperatorComputerProvider(
   options: DesktopOperatorComputerProviderOptions = {},
 ): DesktopOperatorComputerProvider {
-  let active: { key: string; binding: DesktopOperatorComputerBinding; observations?: DesktopOperatorComputerBinding } | undefined;
+  let active:
+    | { key: string; binding: DesktopOperatorComputerBinding; observations?: DesktopOperatorComputerBinding }
+    | undefined;
   const binding = (observation = false): DesktopOperatorComputerBinding => {
     const endpoint = resolveDesktopOperatorComputerEndpoint(options);
     const key = endpointBindingKey(endpoint);
@@ -316,18 +368,23 @@ export function createDesktopOperatorComputerProvider(
     // A slow Browser RPC must not head-of-line block native snapshots/capture.
     // Keep all input, console and legacy Browser requests on their original
     // ordered stream; target/session locks still serialize observation epochs.
-    if (observation) return active.observations ??= createBinding(endpoint);
+    if (observation) return (active.observations ??= createBinding(endpoint));
     return active.binding;
   };
   return {
     providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID,
     capabilities: desktopOperatorComputerProviderCapabilities(options),
-    execute: async (request, timeoutMs) => await binding(
-      request.capability === COMPUTER_OBSERVE_CAPABILITY
-        || request.capability === COMPUTER_ELEMENT_OBSERVE_CAPABILITY
-        || request.capability === COMPUTER_CAPTURE_CAPABILITY,
-    ).execute(request, timeoutMs),
-    executeBrowserCompatibility: async (request, timeoutMs) => await binding().executeBrowserCompatibility(request, timeoutMs),
+    platform: 'darwin',
+    transport: 'macos-native-ax',
+    targetKinds: ['desktop', 'application', 'window', 'element'],
+    execute: async (request, timeoutMs) =>
+      await binding(
+        request.capability === COMPUTER_OBSERVE_CAPABILITY ||
+          request.capability === COMPUTER_ELEMENT_OBSERVE_CAPABILITY ||
+          request.capability === COMPUTER_CAPTURE_CAPABILITY,
+      ).execute(request, timeoutMs),
+    executeBrowserCompatibility: async (request, timeoutMs) =>
+      await binding().executeBrowserCompatibility(request, timeoutMs),
     dispose: () => {
       active?.binding.close();
       active?.observations?.close();

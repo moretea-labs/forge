@@ -24,6 +24,28 @@ import type { AssistantPluginActionDescriptor, AssistantPluginActionRequest, Ass
 
 export const PLUGIN_ACTION_SIDECAR_SETTLEMENT_GRACE_MS = 30_000;
 
+export type PluginActionExecutionRoute = 'direct_read' | 'direct_non_persistent' | 'runtime' | 'managed' | 'submitted';
+
+export function clampPluginActionTimeoutMs(requestedTimeoutMs: number | undefined, defaultTimeoutMs: number): number {
+  const effective = Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs! : defaultTimeoutMs;
+  return Math.min(Math.max(1_000, Math.trunc(effective)), MAX_PLUGIN_ACTION_TIMEOUT_MS);
+}
+
+export function resolvePluginActionExecutionRoute(
+  action: AssistantPluginActionDescriptor | undefined,
+): PluginActionExecutionRoute {
+  if (!action) return 'submitted';
+  if (isDirectPluginReadAction(action)) return 'direct_read';
+  if (action.executionMode === 'direct_non_persistent') {
+    if (!isDirectNonPersistentPluginAction(action)) {
+      throw new Error(`PLUGIN_DIRECT_NON_PERSISTENT_CONTRACT_INVALID: ${action.actionId}`);
+    }
+    return 'direct_non_persistent';
+  }
+  if (action.executionMode === 'runtime') return 'runtime';
+  return 'managed';
+}
+
 export function pluginActionSidecarTimeoutMs(providerTimeoutMs: number): number {
   return providerTimeoutMs + PLUGIN_ACTION_SIDECAR_SETTLEMENT_GRACE_MS;
 }
@@ -86,11 +108,19 @@ export async function executeAssistantPluginActionApplication(input: {
       ? { repoId: input.scope.repository.repoId, pluginId: input.request.pluginId, actionId: input.request.actionId }
       : undefined;
 
-  if (action && isDirectPluginReadAction(action)) {
+  const route = resolvePluginActionExecutionRoute(action);
+  const effectiveRequest: AssistantPluginActionRequest = action
+    ? {
+        ...input.request,
+        timeoutMs: clampPluginActionTimeoutMs(input.request.timeoutMs, action.defaultTimeoutMs),
+      }
+    : input.request;
+
+  if (route === 'direct_read') {
     const direct =
       input.scope.kind === 'controller'
-        ? await executeControllerPluginReadDirect(input.controllerHome, input.request)
-        : await executeAssistantPluginReadDirect(input.controllerHome, input.scope.repository, input.request);
+        ? await executeControllerPluginReadDirect(input.controllerHome, effectiveRequest)
+        : await executeAssistantPluginReadDirect(input.controllerHome, input.scope.repository, effectiveRequest);
     return {
       kind: 'direct_read',
       manifest: direct.manifest,
@@ -100,16 +130,15 @@ export async function executeAssistantPluginActionApplication(input: {
     };
   }
 
-  if (action?.executionMode === 'direct_non_persistent') {
-    if (!isDirectNonPersistentPluginAction(action)) {
-      throw new Error(
-        `PLUGIN_DIRECT_NON_PERSISTENT_CONTRACT_INVALID: ${input.request.pluginId}/${input.request.actionId}`,
-      );
-    }
+  if (route === 'direct_non_persistent') {
     const direct =
       input.scope.kind === 'controller'
-        ? await executeControllerPluginDirectNonPersistent(input.controllerHome, input.request)
-        : await executeAssistantPluginDirectNonPersistent(input.controllerHome, input.scope.repository, input.request);
+        ? await executeControllerPluginDirectNonPersistent(input.controllerHome, effectiveRequest)
+        : await executeAssistantPluginDirectNonPersistent(
+            input.controllerHome,
+            input.scope.repository,
+            effectiveRequest,
+          );
     return {
       kind: 'direct_non_persistent',
       manifest: direct.manifest,
@@ -118,7 +147,7 @@ export async function executeAssistantPluginActionApplication(input: {
     };
   }
 
-  if (action?.executionMode === 'runtime') {
+  if (route === 'runtime') {
     // Stateful providers may own in-memory resources whose identity is valid only
     // inside the canonical Runtime process. Keep the normal durable request/effect
     // receipt path, but do not relocate execution into a short-lived sidecar.
@@ -126,16 +155,13 @@ export async function executeAssistantPluginActionApplication(input: {
       kind: 'submitted',
       submitted:
         input.scope.kind === 'controller'
-          ? await submitControllerPluginAction(input.controllerHome, input.request)
-          : await submitAssistantPluginAction(input.controllerHome, input.scope.repository, input.request),
+          ? await submitControllerPluginAction(input.controllerHome, effectiveRequest)
+          : await submitAssistantPluginAction(input.controllerHome, input.scope.repository, effectiveRequest),
     };
   }
 
   if (action) {
-    const requestedTimeoutMs = Number.isFinite(input.request.timeoutMs)
-      ? input.request.timeoutMs!
-      : action.defaultTimeoutMs;
-    const timeoutMs = Math.min(Math.max(1_000, Math.trunc(requestedTimeoutMs)), MAX_PLUGIN_ACTION_TIMEOUT_MS);
+    const timeoutMs = effectiveRequest.timeoutMs ?? clampPluginActionTimeoutMs(undefined, action.defaultTimeoutMs);
     const sidecarTimeoutMs = pluginActionSidecarTimeoutMs(timeoutMs);
     let { handle } =
       input.scope.kind === 'controller'

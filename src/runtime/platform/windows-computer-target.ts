@@ -136,6 +136,9 @@ export function createWindowsComputerProvider(dependencies: WindowsComputerProbe
   return {
     providerId: WINDOWS_COMPUTER_PROVIDER_ID,
     capabilities: [COMPUTER_OBSERVE_CAPABILITY],
+    platform: 'linux',
+    transport: 'wsl-windows-uia-powershell',
+    targetKinds: ['desktop', 'window'],
     async execute(request) {
       if (request.capability !== COMPUTER_OBSERVE_CAPABILITY) {
         throw failure(

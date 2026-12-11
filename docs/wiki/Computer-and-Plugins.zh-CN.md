@@ -33,7 +33,7 @@ forge computer doctor
 
 Computer 原生实现是 [Forge Desktop Operator](https://github.com/moretea-labs/forge-desktop-operator)，Forge v1.9.0 官方目录固定版本为 **v0.4.5**。使用桌面观察、截图、点击、输入时，macOS 可能需要手动授予**辅助功能**和**屏幕录制**权限。
 
-**Linux/Windows 没有这款 macOS 原生 Computer Provider**；不要把内置的文件/浏览器能力误认作跨平台原生桌面控制。Browser 使用独立的浏览器会话和权限边界。
+**Linux/Windows 没有这款 macOS 原生 Computer Provider**：WSL 环境下若检测到宿主 Windows PowerShell / UIA 传输（`windows-uia`），仅支持绑定精确 `app_name` + `process_id` 的**只读窗口控件树观察**，不支持启动/激活应用、键鼠输入、截图或终止进程；不要将其或内置文件/浏览器能力误认作跨平台原生桌面控制。Browser 使用独立的浏览器会话和权限边界。
 
 ## 第三步：按需要安装插件
 

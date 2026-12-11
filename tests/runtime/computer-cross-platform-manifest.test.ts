@@ -69,6 +69,18 @@ describe('Computer cross-platform manifest contract', () => {
       ready: false,
     });
     expect(mac.health.details?.desktop).toHaveProperty('supported', true);
+    expect(mac.health.details?.capabilityReadiness).toMatchObject({
+      browser: { supported: true, transport: 'native-browser' },
+      desktop: { supported: true, transport: 'macos-native-ax' },
+      windowsRelay: { supported: false, observationOnly: true },
+      iphone: { supported: true, transport: 'coredevice-remotexpc' },
+      chatgpt: { supported: true, legacyCompatibilityOnly: true },
+    });
+    expect(linux.health.details?.capabilityReadiness).toMatchObject({
+      desktop: { supported: false, ready: false, state: 'unsupported', transport: 'none' },
+      windowsRelay: { supported: true, observationOnly: true },
+      iphone: { supported: false, ready: false, state: 'unsupported' },
+    });
   });
 
   test('WSL native Computer Browser reports missing provider, not missing packaged Playwright', () => {

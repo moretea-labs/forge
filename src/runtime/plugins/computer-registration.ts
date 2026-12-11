@@ -1350,6 +1350,62 @@ function buildComputerManifestInternal(
       details: {
         partial: !ready && partial,
         discoveryOnly,
+        capabilityReadiness: {
+          browser: {
+            supported: true,
+            ready: browserReady,
+            state: discoveryOnly ? 'unprobed' : browser.health.state,
+            transport: 'native-browser',
+            auth: browser.permissions.some((permission) => permission.required && !permission.granted)
+              ? 'required'
+              : 'ready',
+          },
+          desktop: {
+            supported: desktopSupported,
+            ready: desktopReady,
+            state: discoveryOnly
+              ? 'unprobed'
+              : desktopSupported
+                ? (desktop?.health.state ?? 'not_installed')
+                : 'unsupported',
+            transport: desktopSupported ? 'macos-native-ax' : 'none',
+          },
+          windowsRelay: {
+            supported: platform === 'linux',
+            observationOnly: true,
+            transportDetected: windowsObservationTransport,
+            ready: false,
+            state: !windowsObservationTransport
+              ? platform === 'linux'
+                ? 'unavailable'
+                : 'unsupported'
+              : 'live_target_probe_required',
+            transport: windowsObservationTransport ? 'wsl-windows-uia-powershell' : 'none',
+          },
+          iphone: {
+            supported: desktopSupported,
+            observationReady: physicalReady,
+            inputReady: physicalInputReady,
+            ready: physicalInputReady,
+            state: !desktopSupported
+              ? 'unsupported'
+              : discoveryOnly
+                ? 'unprobed'
+                : physicalInputReady
+                  ? 'ready'
+                  : physicalReady
+                    ? 'observation_only'
+                    : 'unavailable',
+            transport: desktopSupported ? 'coredevice-remotexpc' : 'none',
+          },
+          chatgpt: {
+            supported: true,
+            legacyCompatibilityOnly: true,
+            ready: chatgptProvider.ready,
+            state: chatgptProvider.ready ? 'ready' : chatgptProvider.observed ? 'unavailable' : 'unobserved',
+            transport: platform === 'linux' ? 'browser.chrome-extension' : 'native-browser',
+          },
+        },
         browser: { ready: browserReady, state: browser.health.state },
         chatgpt: {
           supported: true,

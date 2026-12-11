@@ -13,7 +13,14 @@ import {
   resetPluginReadinessStateForTests,
   type PluginReadinessTransitionEvent,
 } from '../../src/runtime/plugins/readiness';
-import { clearAssistantPluginManifestCacheForTest, executeControllerScopedPluginAction } from '../../src/runtime/plugins/store';
+import {
+  clampPluginActionTimeoutMs,
+  resolvePluginActionExecutionRoute,
+} from '../../src/runtime/plugins/action-application';
+import {
+  clearAssistantPluginManifestCacheForTest,
+  executeControllerScopedPluginAction,
+} from '../../src/runtime/plugins/store';
 import type { AssistantPluginManifest } from '../../src/runtime/plugins/types';
 
 function makeManifest(overrides: Partial<AssistantPluginManifest> = {}): AssistantPluginManifest {
@@ -178,7 +185,9 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
         ready: false,
         probed: false,
         checkedAt: '2026-12-09T00:00:00.000Z',
-        errors: ['A refresh token is stored, but Google has not verified it. A matching OAuth client secret may also be required.'],
+        errors: [
+          'A refresh token is stored, but Google has not verified it. A matching OAuth client secret may also be required.',
+        ],
         warnings: [],
       },
       permissions: [
@@ -471,7 +480,9 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
         probed: true,
         checkedAt: '2026-12-11T00:00:00.000Z',
         errors: [],
-        warnings: ['Native browser attach is the single selected provider; CDP and managed browsers are not automatic alternatives.'],
+        warnings: [
+          'Native browser attach is the single selected provider; CDP and managed browsers are not automatic alternatives.',
+        ],
       },
     });
     const readyDerived = derivePluginReadiness(readyComputer, {
@@ -480,5 +491,100 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     });
     expect(readyDerived.failureKind).toBe('none');
     expect(readyDerived.summaryReason).toBe('Computer Browser and native Desktop semantic capabilities are ready.');
+  });
+
+  test('distinguishes WSL Windows UIA observation-only relay from blocked native Desktop input actions', () => {
+    const wslComputer = makeManifest({
+      pluginId: 'computer',
+      displayName: 'Forge Computer',
+      lifecycle: {
+        state: 'degraded',
+        reason: 'Computer native Browser/Desktop providers are unavailable on linux.',
+      },
+      health: {
+        state: 'degraded',
+        ready: false,
+        probed: true,
+        checkedAt: '2026-12-11T00:00:00.000Z',
+        errors: [],
+        warnings: ['Native Desktop Computer capabilities are unsupported on linux.'],
+        details: {
+          browser: { ready: false, state: 'degraded' },
+          desktop: { supported: false, ready: false, state: 'unsupported' },
+          windowsDesktop: {
+            provider: 'windows-uia',
+            transportDetected: true,
+            observationOnly: true,
+            ready: false,
+            state: 'live_target_probe_required',
+          },
+        },
+      },
+    });
+
+    const observeReadiness = derivePluginReadiness(wslComputer, {
+      source: 'live_probe',
+      actionId: 'desktop_observe',
+      nowMs: Date.parse('2026-12-11T00:00:05.000Z'),
+    });
+    expect(observeReadiness.actionReadiness?.desktop_observe?.state).toBe('unprobed');
+    expect(observeReadiness.actionReadiness?.desktop_observe?.reason).toContain('observation-only');
+
+    const inputReadiness = derivePluginReadiness(wslComputer, {
+      source: 'live_probe',
+      actionId: 'desktop_element_action',
+      nowMs: Date.parse('2026-12-11T00:00:05.000Z'),
+    });
+    expect(inputReadiness.actionReadiness?.desktop_element_action?.state).toBe('blocked');
+  });
+
+  test('unifies plugin action execution route classification and guards against non-idempotent direct_read', () => {
+    const baseAction = {
+      actionId: 'sample_action',
+      title: 'Sample',
+      description: 'Sample action',
+      readOnly: true,
+      risk: 'readonly' as const,
+      confirmation: 'none' as const,
+      defaultTimeoutMs: 5_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['sample.read'],
+      resourceClaims: [],
+      argumentsSchema: { type: 'object', properties: {} },
+    };
+
+    expect(resolvePluginActionExecutionRoute(baseAction)).toBe('direct_read');
+    expect(resolvePluginActionExecutionRoute({ ...baseAction, idempotent: false })).toBe('managed');
+    expect(
+      resolvePluginActionExecutionRoute({
+        ...baseAction,
+        remoteEffectCompletion: 'terminal' as const,
+      }),
+    ).toBe('managed');
+    expect(resolvePluginActionExecutionRoute({ ...baseAction, executionMode: 'runtime' })).toBe('direct_read');
+    expect(
+      resolvePluginActionExecutionRoute({
+        ...baseAction,
+        readOnly: false,
+        risk: 'workspace_write',
+        executionMode: 'runtime',
+      }),
+    ).toBe('runtime');
+    expect(resolvePluginActionExecutionRoute({ ...baseAction, executionMode: 'direct_non_persistent' })).toBe(
+      'direct_non_persistent',
+    );
+    expect(() =>
+      resolvePluginActionExecutionRoute({
+        ...baseAction,
+        executionMode: 'direct_non_persistent',
+        readOnly: false,
+        risk: 'remote_write',
+      }),
+    ).toThrow('PLUGIN_DIRECT_NON_PERSISTENT_CONTRACT_INVALID');
+
+    expect(clampPluginActionTimeoutMs(undefined, 5_000)).toBe(5_000);
+    expect(clampPluginActionTimeoutMs(250, 5_000)).toBe(1_000);
+    expect(clampPluginActionTimeoutMs(99_999_999, 5_000)).toBeLessThanOrEqual(600_000);
   });
 });

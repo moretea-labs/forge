@@ -1470,6 +1470,7 @@ export function removeAssistantPluginManifestProjection(
 export function isDirectPluginReadAction(action: AssistantPluginActionDescriptor): boolean {
   return (
     action.executionMode !== 'direct_non_persistent' &&
+    action.remoteEffectCompletion === undefined &&
     action.readOnly === true &&
     action.risk === 'readonly' &&
     action.confirmation === 'none' &&
@@ -1625,6 +1626,9 @@ async function executePluginReadDirectInScope(
     requestId: request.requestId,
     args: normalizedArgs,
     origin: request.origin,
+    timeoutMs: request.timeoutMs,
+    signal: request.signal,
+    authorizationGrantRefs: request.authorizationGrantRefs,
   });
   const createdAt = new Date().toISOString();
   const resultDigest = createHash('sha256').update(JSON.stringify(result)).digest('hex');

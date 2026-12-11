@@ -68,15 +68,26 @@ describe('ComputerProviderRegistry authority', () => {
   test('dispatches declared Unified Computer capabilities through their provider', async () => {
     const registry = new ComputerProviderRegistry();
     const seen: ComputerExecutionRequest[] = [];
-    registry.register(provider('native-all', [
-      COMPUTER_OBSERVE_CAPABILITY,
-      COMPUTER_INPUT_CAPABILITY,
-      COMPUTER_CAPTURE_CAPABILITY,
-    ], seen));
+    registry.register(
+      provider(
+        'native-all',
+        [COMPUTER_OBSERVE_CAPABILITY, COMPUTER_INPUT_CAPABILITY, COMPUTER_CAPTURE_CAPABILITY],
+        seen,
+      ),
+    );
 
-    await registry.execute({ capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'interaction-1' }, 1_000);
-    await registry.execute({ capability: COMPUTER_INPUT_CAPABILITY, action: 'key', interactionId: 'interaction-1', keys: ['ENTER'] }, 1_000);
-    await registry.execute({ capability: COMPUTER_CAPTURE_CAPABILITY, action: 'screenshot', scope: 'window', windowId: 7 }, 1_000);
+    await registry.execute(
+      { capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'interaction-1' },
+      1_000,
+    );
+    await registry.execute(
+      { capability: COMPUTER_INPUT_CAPABILITY, action: 'key', interactionId: 'interaction-1', keys: ['ENTER'] },
+      1_000,
+    );
+    await registry.execute(
+      { capability: COMPUTER_CAPTURE_CAPABILITY, action: 'screenshot', scope: 'window', windowId: 7 },
+      1_000,
+    );
 
     expect(seen.map((request) => request.capability)).toEqual([
       COMPUTER_OBSERVE_CAPABILITY,
@@ -88,8 +99,12 @@ describe('ComputerProviderRegistry authority', () => {
   test('does not dispatch an undeclared partial capability to an otherwise healthy provider', async () => {
     const registry = new ComputerProviderRegistry();
     registry.register(provider('observe-only'));
-    await expect(registry.execute({ capability: COMPUTER_INPUT_CAPABILITY, action: 'key', interactionId: 'interaction-1', keys: ['ENTER'] }, 1_000))
-      .rejects.toMatchObject({ code: 'COMPUTER_PROVIDER_UNAVAILABLE' });
+    await expect(
+      registry.execute(
+        { capability: COMPUTER_INPUT_CAPABILITY, action: 'key', interactionId: 'interaction-1', keys: ['ENTER'] },
+        1_000,
+      ),
+    ).rejects.toMatchObject({ code: 'COMPUTER_PROVIDER_UNAVAILABLE' });
   });
 
   test('keeps provider snapshots deterministic without making insertion order authority', () => {
@@ -97,5 +112,129 @@ describe('ComputerProviderRegistry authority', () => {
     registry.register(provider('native-b'));
     registry.register(provider('native-a'));
     expect(registry.snapshot().map((entry) => entry.providerId)).toEqual(['native-a', 'native-b']);
+  });
+
+  test('routes unambiguously by explicit providerId, platform, transport, or targetKind without fallback', async () => {
+    const registry = new ComputerProviderRegistry();
+    const seenMac: ComputerExecutionRequest[] = [];
+    const seenWin: ComputerExecutionRequest[] = [];
+    registry.register({
+      ...provider('macos-native', [COMPUTER_OBSERVE_CAPABILITY], seenMac),
+      platform: 'darwin',
+      transport: 'macos-native-ax',
+      targetKinds: ['desktop', 'element'],
+    });
+    registry.register({
+      ...provider('windows-uia', [COMPUTER_OBSERVE_CAPABILITY], seenWin),
+      platform: 'linux',
+      transport: 'wsl-windows-uia-powershell',
+      targetKinds: ['desktop', 'window'],
+    });
+
+    // Without routing hint, still fails closed as ambiguous.
+    expect(() => registry.resolve(COMPUTER_OBSERVE_CAPABILITY)).toThrow(ComputerProviderError);
+
+    // Explicit providerId / platform / transport / targetKind disambiguates deterministically.
+    expect(registry.resolve(COMPUTER_OBSERVE_CAPABILITY, { providerId: 'windows-uia' }).providerId).toBe('windows-uia');
+    expect(registry.resolve(COMPUTER_OBSERVE_CAPABILITY, { platform: 'darwin' }).providerId).toBe('macos-native');
+    expect(registry.resolve(COMPUTER_OBSERVE_CAPABILITY, { transport: 'wsl-windows-uia-powershell' }).providerId).toBe(
+      'windows-uia',
+    );
+    expect(registry.resolve(COMPUTER_OBSERVE_CAPABILITY, { targetKind: 'element' }).providerId).toBe('macos-native');
+
+    // Non-matching explicit providerId fails closed instead of falling back to the other provider.
+    try {
+      registry.resolve(COMPUTER_OBSERVE_CAPABILITY, { providerId: 'missing-provider' });
+      throw new Error('expected missing explicit provider to fail closed');
+    } catch (error) {
+      expect(error).toMatchObject({
+        code: 'COMPUTER_PROVIDER_UNAVAILABLE',
+        details: { requestedProviderId: 'missing-provider' },
+      });
+    }
+
+    await registry.execute(
+      { capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'win-1' },
+      1_000,
+      { transport: 'wsl-windows-uia-powershell' },
+    );
+    expect(seenWin).toHaveLength(1);
+    expect(seenMac).toHaveLength(0);
+  });
+
+  test('validates provider results at the typed boundary and surfaces structured provider errors', async () => {
+    const registry = new ComputerProviderRegistry();
+    registry.register({
+      providerId: 'bad-result-provider',
+      capabilities: [COMPUTER_OBSERVE_CAPABILITY],
+      execute: async () => null as unknown as Record<string, unknown>,
+    });
+    await expect(
+      registry.execute({ capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'i-1' }, 1_000),
+    ).rejects.toMatchObject({
+      code: 'COMPUTER_PROVIDER_INVALID_RESULT',
+      retryable: false,
+      effectOutcome: 'outcome_unknown',
+    });
+
+    const errRegistry = new ComputerProviderRegistry();
+    errRegistry.register({
+      providerId: 'err-payload-provider',
+      capabilities: [COMPUTER_OBSERVE_CAPABILITY],
+      execute: async () => ({
+        error: { code: 'TARGET_LOST', message: 'Target vanished', retryable: true, effectOutcome: 'outcome_unknown' },
+      }),
+    });
+    await expect(
+      errRegistry.execute({ capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'i-2' }, 1_000),
+    ).rejects.toMatchObject({
+      code: 'TARGET_LOST',
+      retryable: true,
+      effectOutcome: 'outcome_unknown',
+    });
+  });
+
+  test('defers provider disposal until in-flight executions settle and rejects new work once disposed', async () => {
+    const registry = new ComputerProviderRegistry();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let disposedCount = 0;
+
+    registry.register({
+      providerId: 'slow-native',
+      capabilities: [COMPUTER_OBSERVE_CAPABILITY],
+      execute: async () => {
+        await gate;
+        return { observed: true };
+      },
+      dispose: () => {
+        disposedCount += 1;
+      },
+    });
+
+    const inFlight = registry.execute(
+      { capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'live-1' },
+      1_000,
+    );
+    expect(registry.inFlightCount()).toBe(1);
+
+    // Disposing while in-flight must NOT tear down the underlying provider yet.
+    registry.dispose();
+    expect(registry.isDisposed()).toBe(true);
+    expect(disposedCount).toBe(0);
+
+    // New work on the disposed registry is rejected immediately.
+    await expect(
+      registry.execute({ capability: COMPUTER_OBSERVE_CAPABILITY, action: 'observe', interactionId: 'live-2' }, 1_000),
+    ).rejects.toMatchObject({ code: 'COMPUTER_PROVIDER_DISPOSED', retryable: true });
+
+    // Once the in-flight execution completes, disposal finalizes cleanly.
+    release();
+    const result = await inFlight;
+    expect(result).toEqual({ observed: true });
+    expect(registry.inFlightCount()).toBe(0);
+    expect(disposedCount).toBe(1);
   });
 });

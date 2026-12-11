@@ -86,9 +86,7 @@ function hasRequiredMissingPermission(manifest: AssistantPluginManifest): boolea
 }
 
 function asDetailsRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 function computerSubdomainActionReadiness(
@@ -104,9 +102,26 @@ function computerSubdomainActionReadiness(
     const desktop = asDetailsRecord(details.desktop);
     if (!desktop) return undefined;
     if (desktop.supported === false) {
+      const windowsDesktop = asDetailsRecord(details.windowsDesktop);
+      const isWindowsRelayObserveAction =
+        actionId === 'desktop_observe' ||
+        actionId === 'desktop_target_open' ||
+        actionId === 'desktop_target_close' ||
+        actionId === 'desktop_session_open' ||
+        actionId === 'desktop_session_close';
+      if (windowsDesktop?.transportDetected === true && isWindowsRelayObserveAction) {
+        return {
+          state: 'unprobed',
+          reason: 'Windows UIA observation-only relay transport is detected; live target probe is required per target.',
+          ...(targetId ? { targetId } : {}),
+        };
+      }
       return {
         state: 'blocked',
-        reason: 'Computer native Desktop capability is unsupported on this host platform.',
+        reason:
+          windowsDesktop?.transportDetected === true
+            ? 'Windows UIA relay is observation-only; native Desktop input and control actions are unsupported on this host platform.'
+            : 'Computer native Desktop capability is unsupported on this host platform.',
         ...(targetId ? { targetId } : {}),
       };
     }
@@ -131,7 +146,9 @@ function computerSubdomainActionReadiness(
       };
     }
     const isObserveOnly = /_(list|status|observe|screenshot|inspect|info)$/.test(actionId);
-    const domainReady = isObserveOnly ? iphone.observationReady === true || iphone.ready === true : iphone.ready === true;
+    const domainReady = isObserveOnly
+      ? iphone.observationReady === true || iphone.ready === true
+      : iphone.ready === true;
     return {
       state: domainReady ? 'ready' : 'degraded',
       reason: domainReady
@@ -210,9 +227,7 @@ export function derivePluginReadiness(
   const isUnprobedDiscoveryOnly =
     !manifest.health.probed && isTokenUnverified && !isAuthExpired && !hasExplicitAuthError;
   const isAuthRequired =
-    isAuthExpired ||
-    hasExplicitAuthError ||
-    (!isUnprobedDiscoveryOnly && hasRequiredMissingPermission(manifest));
+    isAuthExpired || hasExplicitAuthError || (!isUnprobedDiscoveryOnly && hasRequiredMissingPermission(manifest));
   const isResourceOffline =
     /\b(offline|unreachable|socket unavailable|econnrefused|enoent|no target|not connected|unpaired|not paired|disconnected|target\s+(?:is\s+)?not\s+(?:currently\s+)?ready)\b/.test(
       diag,
@@ -282,10 +297,10 @@ export function derivePluginReadiness(
   const summaryReason =
     manifest.health.errors[0] ??
     (failureKind === 'none'
-      ? manifest.lifecycle.reason ?? manifest.health.warnings[0]
+      ? (manifest.lifecycle.reason ?? manifest.health.warnings[0])
       : failureKind === 'unprobed'
-        ? discoveryReason ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason
-        : manifest.health.warnings[0] ?? manifest.lifecycle.reason);
+        ? (discoveryReason ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason)
+        : (manifest.health.warnings[0] ?? manifest.lifecycle.reason));
 
   const subdomainActionReadiness = options.actionId
     ? computerSubdomainActionReadiness(manifest, options.actionId, options.targetId)

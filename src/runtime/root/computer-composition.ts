@@ -2,6 +2,7 @@ import {
   ComputerProviderError,
   ComputerProviderRegistry,
   computerProviderRegistrationSnapshot,
+  type ComputerProviderRoutingHint,
 } from '../../../packages/plugin-runtime/computer/index';
 import { randomUUID } from 'crypto';
 import {
@@ -82,10 +83,11 @@ async function executeComputerProviderRequest(
   request: ComputerRuntimeProviderExecutionRequest,
   timeoutMs: number,
   controllerHome: string,
+  routing?: ComputerProviderRoutingHint,
 ): Promise<Record<string, unknown>> {
   const providers = ensureComputerComposition(controllerHome);
   try {
-    return await providers.execute(request, timeoutMs);
+    return await providers.execute(request, timeoutMs, routing);
   } catch (error) {
     if (error instanceof ComputerProviderError) {
       throw new AssistantPluginError(error.code, error.detailMessage, {
@@ -102,8 +104,9 @@ export async function executeRuntimeComputer(
   request: ComputerRuntimeExecutionRequest,
   timeoutMs: number,
   controllerHome: string = resolveControllerHome(),
+  routing?: ComputerProviderRoutingHint,
 ): Promise<Record<string, unknown>> {
-  return await executeComputerProviderRequest(request, timeoutMs, controllerHome);
+  return await executeComputerProviderRequest(request, timeoutMs, controllerHome, routing);
 }
 
 export interface RuntimeComputerConsoleUnlockAuthorization {
