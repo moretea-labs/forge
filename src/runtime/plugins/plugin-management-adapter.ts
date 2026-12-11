@@ -33,6 +33,7 @@ import {
 import { iosAgentDeviceStatus } from './ios-agent-device';
 import { iosPhysicalDeviceStatus } from './ios-physical-device';
 import {
+  deriveEffectivePluginHealthState,
   derivePluginReadiness,
   getCachedPluginReadiness,
   getPluginCircuitState,
@@ -599,6 +600,7 @@ export async function executePluginManagementAction(
                   enabled: manifest.enabled,
                   lifecycle: manifest.lifecycle,
                   health: manifest.health,
+                  healthState: deriveEffectivePluginHealthState(manifest, readiness),
                   readiness,
                   capabilityIds: manifest.capabilities.map((cap) => cap.capabilityId),
                   actionCount: manifest.actions.length,
@@ -660,6 +662,11 @@ export async function executePluginManagementAction(
                   enabled: reg.enabled,
                   lifecycle: manifest?.lifecycle ?? { state: lifecycleState },
                   health: effectiveHealth,
+                  healthState: manifest
+                    ? deriveEffectivePluginHealthState(manifest, readiness)
+                    : reg.enabled
+                      ? ('unprobed' as const)
+                      : ('disabled' as const),
                   readiness,
                   capabilityIds: reg.capabilities.map((cap) => cap.capabilityId),
                   actionCount: reg.actions.length,
@@ -690,9 +697,9 @@ export async function executePluginManagementAction(
           providerFailure: plugins.filter((item) => item.readiness.failureKind === 'provider_failure').length,
           degraded: plugins.filter(
             (item) =>
+              item.readiness.failureKind !== 'none' &&
               item.readiness.failureKind !== 'unprobed' &&
-              item.readiness.failureKind !== 'disabled' &&
-              (item.health.state === 'degraded' || item.health.state === 'error'),
+              item.readiness.failureKind !== 'disabled',
           ).length,
         },
       };

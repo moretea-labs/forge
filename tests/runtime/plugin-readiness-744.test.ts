@@ -10,6 +10,8 @@ import { getExternalPluginAdapter } from '../../src/runtime/plugins/external-ada
 import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
 import { googleCalendarPluginAdapter } from '../../src/runtime/plugins/google-calendar-adapter';
 import { googleTasksPluginAdapter } from '../../src/runtime/plugins/google-tasks-adapter';
+import { githubPluginAdapter } from '../../src/runtime/plugins/github-adapter';
+import { resendPluginAdapter } from '../../src/runtime/plugins/resend-adapter';
 import {
   derivePluginReadiness,
   getCachedPluginReadiness,
@@ -928,5 +930,92 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     expect(result.readiness.failureKind).toBe('provider_failure');
     expect(result.rootCause.failureKind).toBe('provider_failure');
     expect(result.readiness.actionReadiness?.send_ping.state).toBe('degraded');
+  });
+
+  test('GitHub and Resend discovery manifests expose discoveryOnly metadata and list_plugins does not double-count cached ready plugins as degraded', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-744-list-plugins-counts-'));
+    tempDirs.push(controllerHome);
+    ensureControllerHome(controllerHome);
+    const context = { controllerHome, repoId: 'controller', repoRoot: controllerHome, controllerScoped: true };
+
+    const ghDiscovery = githubPluginAdapter.buildDiscoveryManifest(0, undefined, controllerHome);
+    expect(ghDiscovery.health.probed).toBe(false);
+    expect(ghDiscovery.health.details).toMatchObject({ discoveryOnly: true, readinessDeferred: true });
+
+    const resendDiscovery = resendPluginAdapter.buildDiscoveryManifest(0, undefined, controllerHome, context);
+    expect(resendDiscovery.health.probed).toBe(false);
+    expect(resendDiscovery.health.details).toMatchObject({ discoveryOnly: true, readinessDeferred: true });
+
+    installExternalPluginRegistration(controllerHome, {
+      pluginId: 'mock_cached_ready_bridge',
+      providerPluginId: 'mock_cached_ready_bridge',
+      displayName: 'Mock Cached Ready Bridge',
+      provider: 'third-party',
+      pluginVersion: '0.1.0',
+      protocolVersion: '1.0',
+      scope: 'controller',
+      enabled: true,
+      transport: { kind: 'unix_socket_jsonl', socketPath: join(controllerHome, 'ready-bridge.sock') },
+      permissions: [{ scope: 'bridge.read', mode: 'read', description: 'Read bridge', granted: true, required: true }],
+      capabilities: [
+        {
+          capabilityId: 'bridge-read',
+          title: 'Bridge read',
+          description: 'Ping external bridge',
+          scopes: ['bridge.read'],
+          actions: ['send_ping'],
+        },
+      ],
+      actions: [
+        {
+          actionId: 'send_ping',
+          title: 'Send Ping',
+          description: 'Send ping to external bridge',
+          readOnly: true,
+          risk: 'readonly',
+          confirmation: 'none',
+          defaultTimeoutMs: 1_000,
+          cancellable: true,
+          idempotent: true,
+          scopes: ['bridge.read'],
+          resourceClaims: [],
+          argumentsSchema: { type: 'object', properties: {} },
+        },
+      ],
+    });
+
+    const scopeKey = `${controllerHome}:${CONTROLLER_PLUGIN_GRANT_SCOPE}`;
+    recordPluginProbeObservation({
+      scopeKey,
+      manifest: makeManifest({
+        pluginId: 'mock_cached_ready_bridge',
+        health: {
+          state: 'ready',
+          ready: true,
+          probed: true,
+          checkedAt: new Date().toISOString(),
+          errors: [],
+          warnings: [],
+        },
+      }),
+    });
+
+    const listed = await executeControllerScopedPluginAction({
+      controllerHome,
+      pluginId: 'plugin_management',
+      actionId: 'list_plugins',
+      requestId: 'list-plugins-cached-ready-counts',
+      args: { kind: 'external', plugin_id: 'mock_cached_ready_bridge', probe: false },
+      origin: { surface: 'cli' },
+    });
+    const payload = listed.result as {
+      plugins: Array<{ pluginId: string; healthState: string; readiness: { failureKind: string } }>;
+      counts: { total: number; ready: number; degraded: number; unprobed: number };
+    };
+    expect(payload.counts.total).toBe(1);
+    expect(payload.counts.ready).toBe(1);
+    expect(payload.counts.degraded).toBe(0);
+    expect(payload.counts.unprobed).toBe(0);
+    expect(payload.plugins[0]?.readiness.failureKind).toBe('none');
   });
 });

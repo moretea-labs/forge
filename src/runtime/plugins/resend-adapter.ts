@@ -643,6 +643,7 @@ export function buildResendPluginDiscoveryManifest(
       warnings: config.enabled
         ? ['Discovery-only Resend manifest; live credential readiness is verified before execution.']
         : ['Resend plugin is disabled.'],
+      details: { discoveryOnly: true, readinessDeferred: true },
     },
     permissions: permissions(false),
     capabilities: capabilities(),

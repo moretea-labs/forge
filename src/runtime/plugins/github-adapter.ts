@@ -14,6 +14,7 @@ import {
   readGitHubProjectIssueTimeline,
   updateGitHubIssueBodyWithCas,
 } from './github-client';
+import { AssistantPluginError } from './errors';
 import type {
   AssistantPluginActionDescriptor,
   AssistantPluginActionExecutionInput,
@@ -362,6 +363,7 @@ function buildGitHubManifestProjection(
   status: GitHubPluginStatus,
   previousRevision = 0,
   previousUpdatedAt?: string,
+  discoveryOnly = false,
 ): AssistantPluginManifest {
   const projectConfigured = Boolean(config.projectOwner && config.projectNumber);
   const lifecycleState = !config.enabled
@@ -412,6 +414,7 @@ function buildGitHubManifestProjection(
         authenticated: status.authenticated,
         available: status.available,
         capabilities: status.capabilities,
+        ...(discoveryOnly ? { discoveryOnly: true, readinessDeferred: true } : {}),
       },
     },
     permissions: githubPermissions(status.ready, projectConfigured),
@@ -455,18 +458,24 @@ export function buildGitHubPluginDiscoveryManifest(
       : ['GitHub plugin is disabled.'],
     capabilities: { issues: false, projects: false, copilotAgentSessions: false },
   };
-  return buildGitHubManifestProjection(config, status, previousRevision, previousUpdatedAt);
+  return buildGitHubManifestProjection(config, status, previousRevision, previousUpdatedAt, true);
 }
 
 function requiredIssueId(value: unknown): string {
   const issueId = typeof value === 'string' ? value.trim() : '';
-  if (!issueId) throw new Error('GITHUB_PLUGIN_ISSUE_ID_REQUIRED');
+  if (!issueId)
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'GITHUB_PLUGIN_ISSUE_ID_REQUIRED', {
+      retryable: false,
+    });
   return issueId;
 }
 
 function requireGitHubIssueSyncPort(input: AssistantPluginActionExecutionInput) {
   const port = input.executionPorts?.githubIssueSync;
-  if (!port) throw new Error('GITHUB_ISSUE_SYNC_PORT_REQUIRED');
+  if (!port)
+    throw new AssistantPluginError('PLUGIN_DEPENDENCY_MISSING', 'GITHUB_ISSUE_SYNC_PORT_REQUIRED', {
+      retryable: false,
+    });
   return port;
 }
 
@@ -578,7 +587,9 @@ export async function executeGitHubPluginAction(
       return { issue: await requireGitHubIssueSyncPort(input).closeIssue(input.repoRoot, issueId) };
     }
     default:
-      throw new Error(`PLUGIN_ACTION_NOT_SUPPORTED: github/${input.actionId}`);
+      throw new AssistantPluginError('PLUGIN_ACTION_NOT_SUPPORTED', `github/${input.actionId} is not supported.`, {
+        retryable: false,
+      });
   }
 }
 
