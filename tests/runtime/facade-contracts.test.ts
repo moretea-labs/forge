@@ -51,7 +51,7 @@ import {
   recordPluginProbeObservation,
   resetPluginReadinessStateForTests,
 } from '../../src/runtime/plugins/readiness';
-import { mcpServerInstructions } from '../../adapters/mcp/instructions';
+import { MCP_CONTROLLER_INSTRUCTIONS_MAX_CHARS, mcpServerInstructions } from '../../adapters/mcp/instructions';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -225,43 +225,37 @@ describe('handoff and facade contracts', () => {
     expect(getCoreCapabilityExecutionSchema('controller.local_conversation')).toBeUndefined();
   });
 
-  test('MCP instructions identify runtime and isolate Mac from WSL repository registries', () => {
+  test('MCP instructions stay concise under client truncation limits while isolating Mac from WSL', () => {
     const macGuidance = mcpServerInstructions('controller', 'darwin');
+    expect(macGuidance.length).toBeLessThanOrEqual(MCP_CONTROLLER_INSTRUCTIONS_MAX_CHARS);
     expect(macGuidance).toContain('Forge MCP Mac Primary');
     expect(macGuidance).toContain('Forge Computer (plugin_id="computer")');
     expect(macGuidance).toContain('discovery-only "unprobed" plugin readiness state');
-    expect(macGuidance).toContain('Never select, invoke, or silently fall back to Forge WSL');
+    expect(macGuidance).toContain('never select, invoke, or silently fall back to Forge WSL');
     expect(macGuidance).toContain('Repository IDs are local to this exact Forge instance');
-    expect(macGuidance).toContain('query repository_list on this same endpoint');
+    expect(macGuidance).toContain('repository_list on this endpoint');
+    expect(macGuidance).toContain('AGENTS.md');
+    expect(macGuidance).not.toContain('moretea-labs/forge');
 
     const linuxGuidance = mcpServerInstructions('controller', 'linux');
+    expect(linuxGuidance.length).toBeLessThanOrEqual(MCP_CONTROLLER_INSTRUCTIONS_MAX_CHARS);
     expect(linuxGuidance).toContain('not Forge MCP Mac Primary');
     expect(linuxGuidance).toContain('only when the user explicitly authorizes Forge WSL/Linux');
     expect(linuxGuidance).toContain('never reuse identifiers from Mac');
   });
 
-  test('Controller MCP instructions align GitHub progress authority and prevent unbounded ChatGPT waits', () => {
+  test('Controller MCP instructions keep global tool routing and bounded process discipline concise', () => {
     const guidance = mcpServerInstructions('controller');
-    expect(guidance).toContain('Progressive source discovery');
-    expect(guidance).toContain('unmodified entry points');
-    expect(guidance).toContain('Independent review is optional');
-    expect(guidance).toContain('a green check or merged PR alone is insufficient');
-    expect(guidance).toContain('source-language search terms');
-    expect(guidance).toContain('text and icon/caret internal clearance');
-    expect(guidance).toContain('real rendered layout');
-    expect(guidance).toContain('NOT RUN or BLOCKED');
-    expect(guidance).toContain('no fixed search quota');
-    expect(guidance).toContain('Forge source uses GitHub Issue/Project');
-    expect(guidance).toContain('Do not mandatorily preflight rh_status/plan_list/context lists/Writer inventory');
-    expect(guidance).toContain('rh_context is limited to bounded repository/runtime status');
+    expect(guidance.length).toBeLessThanOrEqual(MCP_CONTROLLER_INSTRUCTIONS_MAX_CHARS);
+    expect(guidance).toContain('read_repository_file');
+    expect(guidance).toContain('execute_command');
+    expect(guidance).toContain('capability_execute(repository.direct_edit)');
+    expect(guidance).toContain('run_check');
+    expect(guidance).toContain('do not mandatorily preflight rh_status, plan_list, or context lists');
     expect(guidance).toContain('Requirement/Plan are optional semantic snapshots');
-    expect(guidance).toContain('controller.project_semantics');
     expect(guidance).not.toContain('Use rh_project');
     expect(guidance).not.toContain('rh_project(plan_list)');
-    expect(guidance).toContain('client or host can issue independent MCP calls concurrently in the same model turn');
-    expect(guidance).toContain('When an exact registered check_id exists, prefer run_check');
-    expect(guidance).toContain('three or more independent repository reads/searches/status/diff operations');
-    expect(guidance).toContain('capability_execute(repository.parallel_read, lanes_execute)');
+    expect(guidance).not.toContain('The Writer cannot self-approve final issue closure.');
     const parallelRead = listCapabilityDescriptors().find((entry) => entry.capabilityId === 'repository.parallel_read');
     expect(parallelRead).toMatchObject({
       domain: 'repository',
@@ -316,9 +310,8 @@ describe('handoff and facade contracts', () => {
     expect(repositoryGuidance).toContain('default to `execute_command` with ordinary Shell tools');
     expect(repositoryGuidance).toContain('`read_repository_file` for exact files/ranges');
     expect(repositoryGuidance).toContain('`rh_context` has no source-search operation or Context Pack');
-    expect(guidance).toContain('end the ChatGPT response rather than holding the turn in thinking or polling');
-    expect(guidance).toContain('continue_independent_work');
-    expect(guidance).not.toContain('The Writer cannot self-approve final issue closure.');
+    expect(guidance).toContain('never periodic polling');
+    expect(guidance).toContain('never claim completion without terminal evidence');
   });
 
   test('flags negated issue-closing phrases before GitHub interprets them as automatic completion', () => {

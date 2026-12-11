@@ -89,25 +89,54 @@ describe('MCP text-channel response budget', () => {
     expect(structured.stdout.length).toBe(65536);
   });
 
-  test('bounds oversized successful text mirrors while preserving structuredContent authority fields', () => {
+  test('bounds oversized successful text mirrors while preserving authority fields and bounded head/tail previews', () => {
     const structured = {
       repoId: 'repo-test',
       process: { processId: 'proc-test', status: 'succeeded' },
-      stdout: 'x'.repeat(64 * 1024),
+      exitCode: 0,
+      stdout: 'HEAD_MARKER\n' + 'x'.repeat(64 * 1024) + '\nTAIL_MARKER',
       responseMeta: { traceId: 'trace-test' },
     };
     const full = JSON.stringify(structured);
     const mirror = budgetMcpTextMirror(full, structured);
-    expect(Buffer.byteLength(mirror, 'utf8')).toBeLessThan(1024);
-    expect(JSON.parse(mirror)).toMatchObject({
+    expect(Buffer.byteLength(mirror, 'utf8')).toBeLessThanOrEqual(16 * 1024);
+    const parsed = JSON.parse(mirror) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
       repoId: 'repo-test',
       processId: 'proc-test',
       status: 'succeeded',
+      exitCode: 0,
       responseMeta: { traceId: 'trace-test' },
       truncatedTextChannel: true,
       message: MCP_TRUNCATED_TEXT_MESSAGE,
     });
-    expect(structured.stdout.length).toBe(64 * 1024);
+    expect(parsed.stdoutBytes).toBe(Buffer.byteLength(structured.stdout, 'utf8'));
+    expect(String(parsed.stdoutPreview)).toContain('HEAD_MARKER');
+    expect(String(parsed.stdoutPreview)).toContain('TAIL_MARKER');
+    expect(String(parsed.stdoutPreview)).toContain('[truncated');
+
+    const fileRead = {
+      path: 'adapters/mcp/instructions.ts',
+      startLine: 1,
+      endLine: 50,
+      totalLines: 50,
+      content: '1: FIRST_LINE\n' + 'y'.repeat(32 * 1024) + '\n50: LAST_LINE',
+    };
+    const fileMirror = budgetMcpTextMirror(JSON.stringify(fileRead), fileRead);
+    expect(Buffer.byteLength(fileMirror, 'utf8')).toBeLessThanOrEqual(16 * 1024);
+    const parsedFile = JSON.parse(fileMirror) as Record<string, unknown>;
+    expect(parsedFile).toMatchObject({
+      path: 'adapters/mcp/instructions.ts',
+      startLine: 1,
+      endLine: 50,
+      totalLines: 50,
+      truncatedTextChannel: true,
+    });
+    expect(String(parsedFile.contentPreview)).toContain('FIRST_LINE');
+    expect(String(parsedFile.contentPreview)).toContain('LAST_LINE');
+    // Refreshing metadata must still keep the mirror under the 16KB budget.
+    const refreshed = refreshMcpTextMirror(fileMirror, fileRead, { responseMeta: { traceId: 'gw' } });
+    expect(Buffer.byteLength(refreshed, 'utf8')).toBeLessThanOrEqual(16 * 1024);
   });
 
   test('preserves compact repository and plugin list projections when text mirror exceeds budget', () => {

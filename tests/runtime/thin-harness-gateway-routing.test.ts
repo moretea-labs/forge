@@ -1628,19 +1628,18 @@ describe('Gateway Thin Harness routing before ExecutionJob', () => {
   });
 
   test('controller instructions make bounded dependency attachment explicit instead of normal polling', () => {
-    expect(MCP_SERVER_INSTRUCTIONS).toContain('Do not call process_wait while useful independent work remains.');
-    expect(MCP_SERVER_INSTRUCTIONS).toContain('attach to its exact Process with process_wait');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('continue independent work');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('attach via process_wait only at a real dependency boundary');
     expect(MCP_SERVER_INSTRUCTIONS).toContain('transport-bounded');
-    expect(MCP_SERVER_INSTRUCTIONS).toContain('never as periodic polling');
-    expect(MCP_SERVER_INSTRUCTIONS).toContain('report the running operation and pending acceptance');
-    expect(MCP_SERVER_INSTRUCTIONS).toContain('never re-execute it merely because observation is incomplete');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('never periodic polling');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('never re-execute merely because observation is incomplete');
+    expect(MCP_SERVER_INSTRUCTIONS).toContain('never claim completion without terminal evidence');
     expect(MCP_SERVER_INSTRUCTIONS).toContain(
-      'Requirement/Plan are optional semantic snapshots and never gate edits/commits or replace GitHub Issue progress; legacy Work/Controller records never grant current execution authority.',
+      'Requirement/Plan are optional semantic snapshots and never gate edits or replace the repo tracker.',
     );
     expect(MCP_SERVER_INSTRUCTIONS).toContain(
-      'Do not mandatorily preflight rh_status/plan_list/context lists/Writer inventory',
+      'do not mandatorily preflight rh_status, plan_list, or context lists',
     );
-    expect(MCP_SERVER_INSTRUCTIONS).toContain('Prefer Direct Edit/terminal when the host can write the known path');
   });
 
   test('run_check Process status and persisted failure Artifact agree', async () => {
