@@ -3201,3 +3201,142 @@ describe('CoreDevice-first physical iPhone provider', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('ios physical device stability optimizations', () => {
+  it('waits 700ms settle delay before post-action screenshot on physical_device_open', async () => {
+    const value = fixture();
+    const sleeps: number[] = [];
+    const dev = deviceEntry();
+    setIosPhysicalDeviceRuntimeHooksForTest({
+      platform: () => 'darwin',
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      runCommand: (command, args) => {
+        const joined = args.join(' ');
+        if (joined.includes('list devices')) {
+          return { ok: true, status: 0, stdout: json({ devices: [dev] }), stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('info apps')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ apps: [{ name: 'TestFlight', bundleIdentifier: 'com.apple.TestFlight' }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('info lockState')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ passcodeRequired: false }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('process launch')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ process: { processIdentifier: 42 } }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        const shot = maybeScreenshotCommand(command, args);
+        if (shot) return shot;
+        return { ok: true, status: 0, stdout: json({}), stderr: '', command: [command, ...args] };
+      },
+    });
+    const opened = await executeIosPhysicalDeviceAction(
+      input(value, 'physical_device_open', {
+        device: dev.identifier,
+        bundle_id: 'com.apple.TestFlight',
+        observe_after_open: true,
+      }),
+    );
+    expect(sleeps).toContain(700);
+    expect((opened.timing as { stages: Record<string, unknown> }).stages.postActionSettle).toBeDefined();
+    expect((opened.postActionCapture as { status: string }).status).toBe('captured');
+  });
+
+  it('retries transient 0xE8000003 lockState errors and maps 4016 (0xFB0) to retryable IOS_DEVICE_LOCKED', async () => {
+    const value = fixture();
+    let lockStateCalls = 0;
+    const sleeps: number[] = [];
+    const dev = deviceEntry();
+    setIosPhysicalDeviceRuntimeHooksForTest({
+      platform: () => 'darwin',
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      runCommand: (command, args) => {
+        const joined = args.join(' ');
+        if (joined.includes('list devices')) {
+          return { ok: true, status: 0, stdout: json({ devices: [dev] }), stderr: '', command: [command, ...args] };
+        }
+        if (joined.includes('info details')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ capabilities: [{ name: 'Get Lock State' }], deviceProperties: {} }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('info lockState')) {
+          lockStateCalls += 1;
+          if (lockStateCalls === 1) {
+            return {
+              ok: false,
+              status: 1,
+              stdout: '',
+              stderr: 'Could not allocate a resource. (com.apple.mobiledevice error -402653181 (0xE8000003))',
+              command: [command, ...args],
+            };
+          }
+          if (lockStateCalls === 2) {
+            return {
+              ok: true,
+              status: 0,
+              stdout: json({ passcodeRequired: false }),
+              stderr: '',
+              command: [command, ...args],
+            };
+          }
+          return {
+            ok: false,
+            status: 1,
+            stdout: '',
+            stderr:
+              'ERROR: The device is not able to fulfill the requested usage assertion requirements. (com.apple.dt.CoreDeviceError error 4016 (0xFB0))',
+            command: [command, ...args],
+          };
+        }
+        if (joined.includes('info displays')) {
+          return {
+            ok: true,
+            status: 0,
+            stdout: json({ displays: [{ primary: true, nativeSize: [1206, 2622] }] }),
+            stderr: '',
+            command: [command, ...args],
+          };
+        }
+        return { ok: true, status: 0, stdout: json({}), stderr: '', command: [command, ...args] };
+      },
+    });
+
+    const info = await executeIosPhysicalDeviceAction(input(value, 'physical_device_info', { device: dev.identifier }));
+    expect(lockStateCalls).toBe(2);
+    expect(sleeps).toContain(250);
+    expect((info.lockState as { passcodeRequired: boolean }).passcodeRequired).toBe(false);
+
+    await expect(
+      executeIosPhysicalDeviceAction(input(value, 'physical_device_info', { device: dev.identifier })),
+    ).rejects.toMatchObject({
+      code: 'IOS_DEVICE_LOCKED',
+      retryable: true,
+    });
+  });
+});

@@ -1,5 +1,5 @@
-import { randomUUID } from 'crypto';
-import { existsSync, mkdirSync, realpathSync, rmSync } from 'fs';
+import { createHash, randomUUID } from 'crypto';
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync } from 'fs';
 import { delimiter, dirname, isAbsolute, join } from 'path';
 import { spawnSync } from 'child_process';
 import { performance } from 'perf_hooks';
@@ -164,10 +164,13 @@ const defaultHooks: IosAgentDeviceRuntimeHooks = {
 };
 
 let hooks: IosAgentDeviceRuntimeHooks = { ...defaultHooks };
+let testHooksActive = false;
 let statusCache: { cacheKey: string; expiresAt: number; value: ReturnType<typeof probeStatus> } | undefined;
 const interactionCommandTails = new Map<string, Promise<void>>();
+const PERSISTED_STATUS_TTL_MS = 5 * 60_000;
 
 export function setIosAgentDeviceRuntimeHooksForTest(overrides: Partial<IosAgentDeviceRuntimeHooks>): void {
+  testHooksActive = true;
   hooks = { ...defaultHooks, ...overrides };
   if (overrides.runCommand && !overrides.runCommandAsync) {
     hooks.runCommandAsync = async (command, args, options) => overrides.runCommand!(command, args, options);
@@ -177,6 +180,7 @@ export function setIosAgentDeviceRuntimeHooksForTest(overrides: Partial<IosAgent
 }
 
 export function resetIosAgentDeviceRuntimeHooksForTest(): void {
+  testHooksActive = false;
   hooks = { ...defaultHooks };
   statusCache = undefined;
   interactionCommandTails.clear();
@@ -399,27 +403,21 @@ async function probeStatusAsync(
   );
   const help: AgentDeviceHelpContract = {};
   if (shouldProbeHelp) {
-    const rootHelp = await hooks.runCommandAsync(executable(repoRoot), ['help'], {
-      cwd: repoRoot,
-      env: runtimeEnv,
-      timeoutMs: 3_000,
-      signal: input.signal,
-    });
+    const bin = executable(repoRoot);
+    const helpOpts = { cwd: repoRoot, env: runtimeEnv, timeoutMs: 3_000, signal: input.signal };
+    const topics = ['snapshot', 'press', 'fill', 'batch', 'keyboard'] as const;
+    const allHelpResults = await Promise.all([
+      hooks.runCommandAsync(bin, ['help'], helpOpts),
+      ...topics.map((topic) => hooks.runCommandAsync(bin, ['help', topic], helpOpts)),
+      hooks.runCommandAsync(bin, ['press', '--help'], helpOpts),
+    ]);
+    const rootHelp = allHelpResults[0]!;
+    const topicResults = allHelpResults.slice(1, 1 + topics.length);
+    const pressCommandHelp = allHelpResults[1 + topics.length]!;
     if (rootHelp.ok) help.root = rootHelp.stdout || rootHelp.stderr;
-    for (const topic of ['snapshot', 'press', 'fill', 'batch', 'keyboard'] as const) {
-      const topicResult = await hooks.runCommandAsync(executable(repoRoot), ['help', topic], {
-        cwd: repoRoot,
-        env: runtimeEnv,
-        timeoutMs: 3_000,
-        signal: input.signal,
-      });
-      if (topicResult.ok) help[topic] = topicResult.stdout || topicResult.stderr;
-    }
-    const pressCommandHelp = await hooks.runCommandAsync(executable(repoRoot), ['press', '--help'], {
-      cwd: repoRoot,
-      env: runtimeEnv,
-      timeoutMs: 3_000,
-      signal: input.signal,
+    topics.forEach((topic, idx) => {
+      const topicResult = topicResults[idx];
+      if (topicResult?.ok) help[topic] = topicResult.stdout || topicResult.stderr;
     });
     if (pressCommandHelp.stdout || pressCommandHelp.stderr) {
       help.pressCommand = pressCommandHelp.stdout || pressCommandHelp.stderr;
@@ -461,14 +459,87 @@ async function probeStatusAsync(
   };
 }
 
+function executableStamp(path?: string): string {
+  if (!path) return 'none';
+  try {
+    const info = statSync(path);
+    return `${info.size}:${Math.trunc(info.mtimeMs)}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+function persistedStatusCachePath(input: AssistantPluginActionExecutionInput, cacheKey: string): string {
+  const dir = join(input.controllerHome, 'runtime', 'ios-agent-device');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const hash = createHash('sha256').update(cacheKey).digest('hex').slice(0, 16);
+  return join(dir, `status-cache-${hash}.json`);
+}
+
+function readPersistedAgentDeviceStatus(
+  input: AssistantPluginActionExecutionInput,
+  cacheKey: string,
+  nowMs: number,
+): ReturnType<typeof probeStatus> | undefined {
+  if (testHooksActive) return undefined;
+  try {
+    const path = persistedStatusCachePath(input, cacheKey);
+    if (!existsSync(path)) return undefined;
+    const raw = readJsonFile<Record<string, unknown>>(path);
+    const expiresAt = typeof raw?.expiresAt === 'number' ? raw.expiresAt : Number.NaN;
+    const stamp = executableStamp(resolvedExecutable(input.repoRoot));
+    if (
+      raw?.schemaVersion !== 1 ||
+      raw.cacheKey !== cacheKey ||
+      raw.executableStamp !== stamp ||
+      !Number.isFinite(expiresAt) ||
+      expiresAt <= nowMs
+    ) {
+      return undefined;
+    }
+    const value = raw.value as ReturnType<typeof probeStatus> | undefined;
+    return value?.available === true ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePersistedAgentDeviceStatus(
+  input: AssistantPluginActionExecutionInput,
+  cacheKey: string,
+  nowMs: number,
+  value: ReturnType<typeof probeStatus>,
+): void {
+  if (testHooksActive || !value.available) return;
+  try {
+    const path = persistedStatusCachePath(input, cacheKey);
+    writeJsonAtomic(path, {
+      schemaVersion: 1,
+      cacheKey,
+      executableStamp: executableStamp(value.resolvedExecutable),
+      expiresAt: nowMs + PERSISTED_STATUS_TTL_MS,
+      value,
+    });
+    chmodSync(path, 0o600);
+  } catch {
+    // Non-fatal cache write error.
+  }
+}
+
 async function iosAgentDeviceActionStatus(
   input: AssistantPluginActionExecutionInput,
 ): Promise<ReturnType<typeof probeStatus>> {
   const nowMs = hooks.now().getTime();
   const cacheKey = statusProbeCacheKey(input.repoRoot);
   if (statusCache && statusCache.cacheKey === cacheKey && statusCache.expiresAt > nowMs) return statusCache.value;
+  const persisted = readPersistedAgentDeviceStatus(input, cacheKey, nowMs);
+  if (persisted) {
+    statusCache = { cacheKey, expiresAt: nowMs + STATUS_TTL_MS, value: persisted };
+    return persisted;
+  }
   const value = await probeStatusAsync(input);
   statusCache = { cacheKey, expiresAt: nowMs + STATUS_TTL_MS, value };
+  if (value.available) writePersistedAgentDeviceStatus(input, cacheKey, nowMs, value);
   return value;
 }
 

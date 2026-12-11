@@ -1,5 +1,15 @@
 import { createHash, randomUUID } from 'crypto';
-import { chmodSync, existsSync, lstatSync, readdirSync, statSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  statSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+} from 'fs';
 import { basename, join, relative, resolve, sep } from 'path';
 import { spawnSync } from 'child_process';
 import { performance } from 'perf_hooks';
@@ -27,7 +37,12 @@ import type {
   AssistantPluginAuthorizationTarget,
   AssistantPluginCapability,
 } from './types';
-import { executeRemoteXpcHidInput, remoteXpcHidStatus, stopRemoteXpcHidForDevice } from './ios/remote-xpc-hid';
+import {
+  executeRemoteXpcHidInput,
+  remoteXpcHidStatus,
+  stopRemoteXpcHidForDevice,
+  tryRemoteXpcDaemonScreenshot,
+} from './ios/remote-xpc-hid';
 
 const PROVIDER = 'ios-device' as const;
 const SESSION_EXPIRY_MS = 2 * 60 * 60_000;
@@ -61,6 +76,7 @@ interface CommandOptions {
 export interface IosPhysicalDeviceRuntimeHooks {
   platform(): NodeJS.Platform;
   now(): Date;
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
   runCommand(command: string, args: string[], options?: CommandOptions): CommandResult;
   runCommandAsync(command: string, args: string[], options?: CommandOptions): Promise<CommandResult>;
 }
@@ -99,23 +115,58 @@ async function runCommandAsync(command: string, args: string[], options: Command
   };
 }
 
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(
+        new AssistantPluginError('PLUGIN_ACTION_CANCELLED', 'The physical iPhone action was cancelled.', {
+          retryable: false,
+        }),
+      );
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(
+        new AssistantPluginError('PLUGIN_ACTION_CANCELLED', 'The physical iPhone action was cancelled.', {
+          retryable: false,
+        }),
+      );
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 const defaultHooks: IosPhysicalDeviceRuntimeHooks = {
   platform: () => process.platform,
   now: () => new Date(),
+  sleep: sleepWithSignal,
   runCommand: runCommandSync,
   runCommandAsync,
 };
 
 let hooks: IosPhysicalDeviceRuntimeHooks = { ...defaultHooks };
+let testHooksActive = false;
 
 export function setIosPhysicalDeviceRuntimeHooksForTest(overrides: Partial<IosPhysicalDeviceRuntimeHooks>): void {
-  hooks = { ...defaultHooks, ...overrides };
+  testHooksActive = true;
+  hooks = {
+    ...defaultHooks,
+    ...(overrides.sleep ? {} : { sleep: async () => {} }),
+    ...overrides,
+  };
   if (overrides.runCommand && !overrides.runCommandAsync) {
     hooks.runCommandAsync = async (command, args, options = {}) => overrides.runCommand!(command, args, options);
   }
 }
 
 export function resetIosPhysicalDeviceRuntimeHooksForTest(): void {
+  testHooksActive = false;
   hooks = { ...defaultHooks };
   coreDeviceReadyCache = undefined;
 }
@@ -685,17 +736,55 @@ async function selectDevice(
   return selected;
 }
 
+function isTransientLockStateResourceError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /Could not allocate a resource|0xE8000003|-402653181/i.test(message);
+}
+
+function isCoreDeviceTunnelOrLockAssertionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /CoreDeviceError error 4016|0xFB0|CurrentlyAssertableStates\s*=\s*\(\s*\)|remoteServiceDiscoveryTrustedConnectivityAvailable/i.test(
+    message,
+  );
+}
+
 async function physicalDeviceLockState(
   input: AssistantPluginActionExecutionInput,
   device: PhysicalDevice,
 ): Promise<Record<string, unknown>> {
-  const response = await runCoreJson(
-    input,
-    ['device', 'info', 'lockState', '--device', device.identifier],
-    'IOS_DEVICE_LOCK_STATE_FAILED',
-    30_000,
-  );
-  return objectValue(response.result);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await runCoreJson(
+        input,
+        ['device', 'info', 'lockState', '--device', device.identifier],
+        'IOS_DEVICE_LOCK_STATE_FAILED',
+        12_000,
+      );
+      return objectValue(response.result);
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0 && isTransientLockStateResourceError(error)) {
+        await hooks.sleep(250, input.signal);
+        continue;
+      }
+      if (isCoreDeviceTunnelOrLockAssertionError(error)) {
+        throw new AssistantPluginError(
+          'IOS_DEVICE_LOCKED',
+          `The selected iPhone ${device.name} is locked or its trusted CoreDevice tunnel is unavailable (4016). Unlock the iPhone and keep it awake before retrying.`,
+          {
+            retryable: true,
+            details: {
+              device: { identifier: device.identifier, name: device.name },
+              reason: error instanceof Error ? error.message : String(error),
+            },
+          },
+        );
+      }
+      throw error;
+    }
+  }
+  throw lastError;
 }
 
 async function requirePhysicalDeviceUnlocked(
@@ -1094,6 +1183,56 @@ export function iosPhysicalDeviceStatus(): CoreDeviceStatus {
   };
 }
 
+function persistedCoreDeviceCachePath(controllerHome: string): string {
+  const dir = join(controllerHome, 'runtime', 'device-input');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return join(dir, 'coredevice-ready.json');
+}
+
+function readPersistedCoreDeviceStatus(
+  controllerHome: string,
+  platform: NodeJS.Platform,
+): CoreDeviceStatus | undefined {
+  if (testHooksActive) return undefined;
+  try {
+    const path = persistedCoreDeviceCachePath(controllerHome);
+    if (!existsSync(path)) return undefined;
+    const raw = readJsonFile<Record<string, unknown>>(path);
+    const checkedAtMs = typeof raw?.checkedAtMs === 'number' ? raw.checkedAtMs : Number.NaN;
+    const developerDir = process.env.DEVELOPER_DIR ?? '';
+    if (
+      raw?.schemaVersion !== 1 ||
+      raw.platform !== platform ||
+      raw.developerDir !== developerDir ||
+      !Number.isFinite(checkedAtMs) ||
+      hooks.now().getTime() - checkedAtMs > CORE_DEVICE_READY_CACHE_MS
+    ) {
+      return undefined;
+    }
+    const status = raw.status as CoreDeviceStatus | undefined;
+    return status?.coreDeviceReady === true ? status : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePersistedCoreDeviceStatus(controllerHome: string, status: CoreDeviceStatus): void {
+  if (testHooksActive || !status.coreDeviceReady) return;
+  try {
+    const path = persistedCoreDeviceCachePath(controllerHome);
+    writeJsonAtomic(path, {
+      schemaVersion: 1,
+      checkedAtMs: hooks.now().getTime(),
+      platform: status.platform,
+      developerDir: process.env.DEVELOPER_DIR ?? '',
+      status,
+    });
+    chmodSync(path, 0o600);
+  } catch {
+    // Non-fatal cache write error.
+  }
+}
+
 async function iosPhysicalDeviceActionStatus(input: AssistantPluginActionExecutionInput): Promise<CoreDeviceStatus> {
   const platform = hooks.platform();
   if (platform !== 'darwin') return iosPhysicalDeviceStatus();
@@ -1104,6 +1243,7 @@ async function iosPhysicalDeviceActionStatus(input: AssistantPluginActionExecuti
   });
   const status = physicalDeviceStatusFromResult(result, platform);
   coreDeviceReadyCache = status.coreDeviceReady ? { checkedAtMs: hooks.now().getTime(), status } : undefined;
+  if (status.coreDeviceReady) writePersistedCoreDeviceStatus(input.controllerHome, status);
   return status;
 }
 
@@ -1113,6 +1253,14 @@ async function cachedIosPhysicalDeviceActionStatus(
   const cached = coreDeviceReadyCache;
   if (cached && hooks.now().getTime() - cached.checkedAtMs <= CORE_DEVICE_READY_CACHE_MS) {
     return { status: cached.status, cached: true };
+  }
+  const platform = hooks.platform();
+  if (platform === 'darwin') {
+    const persisted = readPersistedCoreDeviceStatus(input.controllerHome, platform);
+    if (persisted) {
+      coreDeviceReadyCache = { checkedAtMs: hooks.now().getTime(), status: persisted };
+      return { status: persisted, cached: true };
+    }
   }
   return { status: await iosPhysicalDeviceActionStatus(input), cached: false };
 }
@@ -1402,12 +1550,28 @@ async function capturePhysicalScreen(
   state.foregroundObservation = undefined;
   writeState(input, state);
   try {
-    const screenshotResult = await runCoreJson(
-      input,
-      ['device', 'capture', 'screenshot', '--device', state.device.identifier, '--destination', path],
-      'IOS_DEVICE_SCREENSHOT_FAILED',
-      60_000,
-    );
+    const daemonCapture = testHooksActive
+      ? undefined
+      : await tryRemoteXpcDaemonScreenshot({
+          controllerHome: input.controllerHome,
+          deviceIdentifier: state.device.identifier,
+          destination: path,
+          timeoutMs: 8_000,
+        });
+    const screenshotResult = daemonCapture
+      ? {
+          backend: daemonCapture.backend,
+          reusedWorker: daemonCapture.reusedWorker,
+          bytes: daemonCapture.bytes,
+          requestMs: daemonCapture.requestMs,
+          ...(daemonCapture.captureMs === undefined ? {} : { captureMs: daemonCapture.captureMs }),
+        }
+      : await runCoreJson(
+          input,
+          ['device', 'capture', 'screenshot', '--device', state.device.identifier, '--destination', path],
+          'IOS_DEVICE_SCREENSHOT_FAILED',
+          60_000,
+        );
     if (!existsSync(path)) {
       throw new AssistantPluginError(
         'IOS_DEVICE_SCREENSHOT_MISSING',
@@ -1484,7 +1648,13 @@ async function optionalPostActionCapture(
   state: PhysicalSessionState,
   label: string,
   timingStages: TimingStages,
+  settleMs = 0,
 ): Promise<Record<string, unknown>> {
+  if (settleMs > 0) {
+    const settleStartedAt = performance.now();
+    await hooks.sleep(settleMs, input.signal);
+    recordTiming(timingStages, 'postActionSettle', settleStartedAt, false);
+  }
   const startedAt = performance.now();
   try {
     const capture = await capturePhysicalScreen(input, state, label);
@@ -2221,7 +2391,7 @@ export async function executeIosPhysicalDeviceAction(
         }) ?? reusable;
       const nextObservation =
         input.args.observe_after_open === true
-          ? await optionalPostActionCapture(input, existingState, 'resume', timingStages)
+          ? await optionalPostActionCapture(input, existingState, 'resume', timingStages, 700)
           : {};
       return finishTimedResult(actionStartedAt, timingStages, {
         ...nextObservation,
@@ -2356,7 +2526,7 @@ export async function executeIosPhysicalDeviceAction(
         patchInteractionSession(input.repoRoot, PROVIDER, interactionId, { status: 'waiting_for_user' }) ?? record;
       const nextObservation =
         input.args.observe_after_open === true
-          ? await optionalPostActionCapture(input, state, 'open', timingStages)
+          ? await optionalPostActionCapture(input, state, 'open', timingStages, 700)
           : {};
       return finishTimedResult(actionStartedAt, timingStages, {
         ...nextObservation,
@@ -2798,7 +2968,7 @@ export async function executeIosPhysicalDeviceAction(
       });
       const nextObservation =
         input.args.capture_after === true
-          ? await optionalPostActionCapture(input, state, swipe ? 'swipe' : 'tap', timingStages)
+          ? await optionalPostActionCapture(input, state, swipe ? 'swipe' : 'tap', timingStages, 250)
           : {};
       return finishTimedResult(actionStartedAt, timingStages, {
         ...nextObservation,
@@ -2958,7 +3128,9 @@ export async function executeIosPhysicalDeviceAction(
       });
       recordTiming(timingStages, 'eventPersistence', eventStartedAt, false);
       const nextObservation =
-        input.args.capture_after === true ? await optionalPostActionCapture(input, state, 'batch', timingStages) : {};
+        input.args.capture_after === true
+          ? await optionalPostActionCapture(input, state, 'batch', timingStages, 250)
+          : {};
       return finishTimedResult(actionStartedAt, timingStages, {
         ...nextObservation,
         provider: 'coredevice',
