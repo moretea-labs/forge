@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import { existsSync, mkdirSync } from 'fs';
+import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'fs';
 import { join, relative, resolve } from 'path';
 import { isWorkspaceScopeKey, repositoryControllerRoot, scopedOperationRoot } from '../../../effects/controller-home';
 import { readJsonFile, sanitizeFileComponent, writeJsonAtomic } from '../../shared/json-files';
@@ -96,6 +96,76 @@ function requestPath(controllerHome: string, repoId: string, requestId: string):
   return join(requestRoot(controllerHome, repoId), `${sanitizeFileComponent(requestId)}.json`);
 }
 
+const APPROVAL_LOCK_WAIT_STATE = new Int32Array(new SharedArrayBuffer(4));
+const APPROVAL_LOCK_RETRY_MS = 5;
+const APPROVAL_LOCK_MAX_WAIT_MS = 2_000;
+const APPROVAL_LOCK_STALE_MS = 10_000;
+
+function isApprovalLockStale(lockPath: string): boolean {
+  try {
+    const content = readFileSync(lockPath, 'utf8').trim();
+    const pid = Number.parseInt(content.split(':')[0] ?? '', 10);
+    if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+  }
+  try {
+    return Date.now() - statSync(lockPath).mtimeMs >= APPROVAL_LOCK_STALE_MS;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+function withApprovalRequestLock<T>(
+  controllerHome: string,
+  repositoryId: string,
+  approvalRequestId: string,
+  fn: () => T,
+): T {
+  const lockPath = `${requestPath(controllerHome, repositoryId, approvalRequestId)}.lock`;
+  const startedAt = Date.now();
+  let acquired = false;
+  while (!acquired) {
+    let fd: number | null = null;
+    try {
+      fd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+      writeSync(fd, `${process.pid}:${Date.now()}\n`);
+      closeSync(fd);
+      fd = null;
+      acquired = true;
+    } catch (error) {
+      if (fd !== null) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore close cleanup failure
+        }
+      }
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (isApprovalLockStale(lockPath)) {
+        rmSync(lockPath, { force: true });
+        continue;
+      }
+      if (Date.now() - startedAt >= APPROVAL_LOCK_MAX_WAIT_MS) {
+        throw new Error(`APPROVAL_REQUEST_LOCK_TIMEOUT: ${approvalRequestId}`);
+      }
+      Atomics.wait(APPROVAL_LOCK_WAIT_STATE, 0, 0, APPROVAL_LOCK_RETRY_MS);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lockPath, { force: true });
+  }
+}
+
 /**
  * Bounded migration read: an approval issued for a workspace scope before the
  * workspace partition existed is still resolvable instead of failing closed as
@@ -138,8 +208,7 @@ function delegationScopeMatches(context: AuthorizationContext): boolean {
 function delegationRiskAllowed(context: AuthorizationContext): boolean {
   const delegation = context.delegation;
   if (!delegation || !delegationScopeMatches(context)) return false;
-  return !delegation.deniedRiskClasses.includes(context.risk)
-    && delegation.allowedRiskClasses.includes(context.risk);
+  return !delegation.deniedRiskClasses.includes(context.risk) && delegation.allowedRiskClasses.includes(context.risk);
 }
 
 function delegationMatches(context: AuthorizationContext): boolean {
@@ -200,7 +269,6 @@ export function requestExplicitAuthorization(input: {
   if (!Number.isSafeInteger(input.permissionSnapshotVersion) || input.permissionSnapshotVersion < 0)
     throw new Error('APPROVAL_REQUEST_PERMISSION_SNAPSHOT_INVALID');
   const approvalRequestId = `apr_exp_${createHash('sha256').update(requestKey).digest('hex').slice(0, 32)}`;
-  const existingPath = readableRequestPath(input.controllerHome, input.repositoryId, approvalRequestId);
   const risk = input.risk ?? 'workspace_write';
   const consequences = input.consequences?.length
     ? input.consequences.map((entry) => entry.trim()).filter(Boolean)
@@ -208,39 +276,42 @@ export function requestExplicitAuthorization(input: {
   const continuation =
     input.continuation?.trim() ||
     `After confirming approvalRequestId=${approvalRequestId}, resume the exact pending Workflow operation.`;
-  if (existsSync(existingPath)) {
-    const existing = readAuthorizationRequest(input.controllerHome, input.repositoryId, approvalRequestId);
-    if (
-      existing.sessionId !== input.sessionId ||
-      existing.principalId !== input.principalId ||
-      existing.permissionSnapshotVersion !== input.permissionSnapshotVersion ||
-      existing.risk !== risk ||
-      existing.humanSummary !== humanSummary ||
-      JSON.stringify(existing.command) !== JSON.stringify(input.command)
-    ) {
-      throw new Error('APPROVAL_REQUEST_IDEMPOTENCY_CONFLICT');
+  return withApprovalRequestLock(input.controllerHome, input.repositoryId, approvalRequestId, () => {
+    const existingPath = readableRequestPath(input.controllerHome, input.repositoryId, approvalRequestId);
+    if (existsSync(existingPath)) {
+      const existing = readAuthorizationRequest(input.controllerHome, input.repositoryId, approvalRequestId);
+      if (
+        existing.sessionId !== input.sessionId ||
+        existing.principalId !== input.principalId ||
+        existing.permissionSnapshotVersion !== input.permissionSnapshotVersion ||
+        existing.risk !== risk ||
+        existing.humanSummary !== humanSummary ||
+        JSON.stringify(existing.command) !== JSON.stringify(input.command)
+      ) {
+        throw new Error('APPROVAL_REQUEST_IDEMPOTENCY_CONFLICT');
+      }
+      if (existing.status === 'invalidated')
+        throw new Error(`APPROVAL_REQUEST_INVALIDATED: ${existing.invalidatedReason ?? 'approval request is stale'}`);
+      return existing;
     }
-    if (existing.status === 'invalidated')
-      throw new Error(`APPROVAL_REQUEST_INVALIDATED: ${existing.invalidatedReason ?? 'approval request is stale'}`);
-    return existing;
-  }
-  const record: AuthorizationRequestRecord = {
-    schemaVersion: 1,
-    approvalRequestId,
-    repositoryId: input.repositoryId,
-    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-    ...(input.principalId ? { principalId: input.principalId } : {}),
-    ...(input.command ? { command: structuredClone(input.command) } : {}),
-    risk,
-    permissionSnapshotVersion: input.permissionSnapshotVersion,
-    humanSummary,
-    consequences,
-    continuation,
-    status: 'pending',
-    createdAt: new Date().toISOString(),
-  };
-  writeJsonAtomic(requestPath(input.controllerHome, input.repositoryId, approvalRequestId), record);
-  return record;
+    const record: AuthorizationRequestRecord = {
+      schemaVersion: 1,
+      approvalRequestId,
+      repositoryId: input.repositoryId,
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      ...(input.principalId ? { principalId: input.principalId } : {}),
+      ...(input.command ? { command: structuredClone(input.command) } : {}),
+      risk,
+      permissionSnapshotVersion: input.permissionSnapshotVersion,
+      humanSummary,
+      consequences,
+      continuation,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    writeJsonAtomic(requestPath(input.controllerHome, input.repositoryId, approvalRequestId), record);
+    return record;
+  });
 }
 
 export function decideAuthorization(context: AuthorizationContext): AuthorizationDecision {
@@ -307,16 +378,18 @@ export function invalidateAuthorizationRequest(input: {
 }): AuthorizationRequestRecord {
   const reason = input.reason.trim();
   if (!reason || reason.length > 2000) throw new Error('APPROVAL_INVALIDATION_REASON_INVALID');
-  const request = readAuthorizationRequest(input.controllerHome, input.repositoryId, input.approvalRequestId);
-  if (request.status === 'resolved') throw new Error('APPROVAL_ALREADY_RESOLVED');
-  if (request.status === 'invalidated') return request;
-  const invalidated: AuthorizationRequestRecord = {
-    ...request,
-    status: 'invalidated',
-    invalidatedReason: reason,
-  };
-  writeJsonAtomic(requestPath(input.controllerHome, input.repositoryId, input.approvalRequestId), invalidated);
-  return invalidated;
+  return withApprovalRequestLock(input.controllerHome, input.repositoryId, input.approvalRequestId, () => {
+    const request = readAuthorizationRequest(input.controllerHome, input.repositoryId, input.approvalRequestId);
+    if (request.status === 'resolved') throw new Error('APPROVAL_ALREADY_RESOLVED');
+    if (request.status === 'invalidated') return request;
+    const invalidated: AuthorizationRequestRecord = {
+      ...request,
+      status: 'invalidated',
+      invalidatedReason: reason,
+    };
+    writeJsonAtomic(requestPath(input.controllerHome, input.repositoryId, input.approvalRequestId), invalidated);
+    return invalidated;
+  });
 }
 
 export function resolveAuthorizationRequest(input: {
@@ -328,21 +401,25 @@ export function resolveAuthorizationRequest(input: {
   permissionSnapshotVersion: number;
   confirm: boolean;
 }): AuthorizationRequestRecord {
-  const request = readAuthorizationRequest(input.controllerHome, input.repositoryId, input.approvalRequestId);
   if (!input.confirm)
     throw new Error(
       'USER_CONFIRMATION_REQUIRED: confirm_authorization=true is required to resolve the approval request',
     );
-  if (request.status === 'invalidated')
-    throw new Error(`APPROVAL_REQUEST_INVALIDATED: ${request.invalidatedReason ?? 'approval request is stale'}`);
-  if (request.sessionId && request.sessionId !== input.sessionId) throw new Error('APPROVAL_REQUEST_SESSION_MISMATCH');
-  if (request.principalId && request.principalId !== input.principalId)
-    throw new Error('APPROVAL_REQUEST_PRINCIPAL_MISMATCH');
-  if (request.permissionSnapshotVersion !== input.permissionSnapshotVersion)
-    throw new Error('APPROVAL_REQUEST_STALE_PERMISSION');
-  const resolved = { ...request, status: 'resolved' as const, resolvedAt: new Date().toISOString() };
-  writeJsonAtomic(requestPath(input.controllerHome, input.repositoryId, input.approvalRequestId), resolved);
-  return resolved;
+  return withApprovalRequestLock(input.controllerHome, input.repositoryId, input.approvalRequestId, () => {
+    const request = readAuthorizationRequest(input.controllerHome, input.repositoryId, input.approvalRequestId);
+    if (request.status === 'invalidated')
+      throw new Error(`APPROVAL_REQUEST_INVALIDATED: ${request.invalidatedReason ?? 'approval request is stale'}`);
+    if (request.sessionId && request.sessionId !== input.sessionId)
+      throw new Error('APPROVAL_REQUEST_SESSION_MISMATCH');
+    if (request.principalId && request.principalId !== input.principalId)
+      throw new Error('APPROVAL_REQUEST_PRINCIPAL_MISMATCH');
+    if (request.permissionSnapshotVersion !== input.permissionSnapshotVersion)
+      throw new Error('APPROVAL_REQUEST_STALE_PERMISSION');
+    if (request.status === 'resolved') return request;
+    const resolved = { ...request, status: 'resolved' as const, resolvedAt: new Date().toISOString() };
+    writeJsonAtomic(requestPath(input.controllerHome, input.repositoryId, input.approvalRequestId), resolved);
+    return resolved;
+  });
 }
 
 export function assertResolvedAuthorization(input: {
