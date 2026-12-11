@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { buildBrowserPluginManifest } from '../../src/runtime/plugins/browser-adapter';
+import {
+  buildBrowserPluginManifest,
+  resetBrowserPluginRuntimeHooksForTest,
+  setBrowserPluginRuntimeHooksForTest,
+} from '../../src/runtime/plugins/browser-adapter';
+import { browserPluginAdapter } from '../../src/runtime/plugins/browser-registration';
 import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
 import { setComputerPlatformForTest } from '../../src/runtime/platform/computer-platform';
 import {
@@ -16,6 +21,7 @@ const roots: string[] = [];
 afterEach(() => {
   setComputerPlatformForTest(undefined);
   resetPluginReadinessStateForTests();
+  resetBrowserPluginRuntimeHooksForTest();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -238,5 +244,39 @@ describe('Computer capability readiness derivation (#744 / #200)', () => {
     expect(getCachedPluginReadiness('repo:computer-cache-evict', 'computer', undefined, t0 + 1_500)).toBeUndefined();
     // Subsequent lookup at an earlier timestamp confirms the expired entry was actually evicted, not merely skipped.
     expect(getCachedPluginReadiness('repo:computer-cache-evict', 'computer', undefined, t0 + 500)).toBeUndefined();
+  });
+
+  test('Browser and Computer discovery manifests avoid live Playwright/session probes and keep platform capabilityReadiness truthful', () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-discovery-no-probe-'));
+    roots.push(root);
+    writeFileSync(join(root, 'package.json'), '{"name":"forge-discovery-no-probe","private":true}');
+
+    let moduleProbeCalls = 0;
+    setBrowserPluginRuntimeHooksForTest({
+      moduleAvailable: () => {
+        moduleProbeCalls += 1;
+        return false;
+      },
+    });
+
+    const browserDiscovery = browserPluginAdapter.buildDiscoveryManifest?.(0, undefined, root);
+    expect(browserDiscovery).toBeDefined();
+    expect(browserDiscovery?.health.probed).toBe(false);
+    expect(browserDiscovery?.health.details).toMatchObject({
+      discoveryOnly: true,
+      readinessDeferred: true,
+    });
+    expect(moduleProbeCalls).toBe(0);
+
+    setComputerPlatformForTest('linux');
+    const computerLinuxDiscovery = computerPluginAdapter.buildDiscoveryManifest?.(0, undefined, root);
+    expect(computerLinuxDiscovery).toBeDefined();
+    expect(computerLinuxDiscovery?.health.probed).toBe(false);
+    expect(computerLinuxDiscovery?.health.details?.capabilityReadiness).toMatchObject({
+      browser: { supported: true, ready: false, state: 'unprobed', auth: 'unverified' },
+      desktop: { supported: false, ready: false, state: 'unsupported', transport: 'none' },
+      iphone: { supported: false, ready: false, state: 'unsupported', transport: 'none' },
+    });
+    expect(moduleProbeCalls).toBe(0);
   });
 });

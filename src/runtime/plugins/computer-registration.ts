@@ -30,6 +30,7 @@ import {
 import { createWindowsDesktopSessionProvider, WINDOWS_COMPUTER_PROVIDER_ID } from '../platform/windows-computer-target';
 import { isProcessAlive } from '../shared/process-tree';
 import {
+  buildBrowserDiscoveryManifest,
   buildBrowserPluginManifest,
   executeBrowserPluginAction,
   resolveBrowserPluginAuthorizationContext,
@@ -656,29 +657,9 @@ function buildComputerManifestInternal(
   context?: AssistantPluginBuildContext,
   discoveryOnly = false,
 ): AssistantPluginManifest {
-  const browserManifest = buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true);
   const browser = discoveryOnly
-    ? {
-        ...browserManifest,
-        health: {
-          ...browserManifest.health,
-          state: browserManifest.enabled ? 'degraded' : 'disabled',
-          ready: false,
-          probed: false,
-          errors: [],
-          warnings: [
-            ...browserManifest.health.warnings,
-            'Discovery-only Computer manifest; live Desktop/Browser readiness is verified on demand.',
-          ],
-          details: {
-            ...browserManifest.health.details,
-            discoveryOnly: true,
-            readinessDeferred: true,
-          },
-        },
-        permissions: browserManifest.permissions.map((permission) => ({ ...permission, granted: false })),
-      }
-    : browserManifest;
+    ? buildBrowserDiscoveryManifest(previousRevision, previousUpdatedAt, repoRoot, context, true)
+    : buildBrowserPluginManifest(previousRevision, previousUpdatedAt, repoRoot, context, true);
   const scriptedBrowserActions = new Set([
     'configure',
     'install_unpacked_extension',
@@ -794,18 +775,20 @@ function buildComputerManifestInternal(
             ready: browserReady,
             state: discoveryOnly ? 'unprobed' : browser.health.state,
             transport: 'native-browser',
-            auth: browser.permissions.some((permission) => permission.required && !permission.granted)
-              ? 'required'
-              : 'ready',
+            auth: discoveryOnly
+              ? 'unverified'
+              : browser.permissions.some((permission) => permission.required && !permission.granted)
+                ? 'required'
+                : 'ready',
           },
           desktop: {
             supported: desktopSupported,
             ready: desktopReady,
-            state: discoveryOnly
-              ? 'unprobed'
-              : desktopSupported
-                ? (desktop?.health.state ?? 'not_installed')
-                : 'unsupported',
+            state: !desktopSupported
+              ? 'unsupported'
+              : discoveryOnly
+                ? 'unprobed'
+                : (desktop?.health.state ?? 'not_installed'),
             transport: desktopSupported ? 'macos-native-ax' : 'none',
           },
           windowsRelay: {

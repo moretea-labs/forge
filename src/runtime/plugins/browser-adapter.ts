@@ -4918,28 +4918,28 @@ function health(config: BrowserPluginConfig, repoRoot?: string): AssistantPlugin
   };
 }
 
-export function buildBrowserPluginManifest(
+function buildBrowserPluginManifestInternal(
   previousRevision = 0,
   previousUpdatedAt?: string,
   repoRoot?: string,
   context?: AssistantPluginBuildContext,
   computerNativeOnly = false,
+  discoveryOnly = false,
 ): AssistantPluginManifest {
   const root = repoRoot ?? process.cwd();
   const config = loadConfig(root, context, computerNativeOnly);
-  const state = health(config, root);
-  const handoffReady = state.details?.handoffHostReady === true;
-  return {
-    schemaVersion: 1,
-    manifestVersion: 1,
+  const checkedAt = now();
+  const base = {
+    schemaVersion: 1 as const,
+    manifestVersion: 1 as const,
     revision: Math.max(1, previousRevision || 1),
     pluginId: BROWSER_PLUGIN_ID,
     provider: 'local-browser',
     displayName: 'Controller Browser Plugin',
     pluginVersion: '1.2.0',
     authority: {
-      strategy: 'derived',
-      duplicateStateAllowed: false,
+      strategy: 'derived' as const,
+      duplicateStateAllowed: false as const,
       sourceOfTruth: [
         'controller-home:repositories/<repoId>/plugins/config/browser.json',
         'controller-home:sqlite/computer_interaction_target',
@@ -4947,6 +4947,45 @@ export function buildBrowserPluginManifest(
       ],
     },
     enabled: config.enabled,
+    updatedAt: previousUpdatedAt ?? checkedAt,
+  };
+  if (discoveryOnly) {
+    const enabled = config.enabled;
+    return {
+      ...base,
+      lifecycle: {
+        state: enabled ? 'enabled' : 'disabled',
+        reason: enabled
+          ? 'Discovery-only Browser manifest; live browser/provider readiness is verified on demand.'
+          : 'Browser plugin is disabled.',
+      },
+      health: {
+        state: enabled ? 'degraded' : 'disabled',
+        checkedAt,
+        ready: false,
+        probed: false,
+        errors: [],
+        warnings: [
+          enabled
+            ? 'Discovery-only Browser manifest; live browser/provider readiness is verified on demand.'
+            : 'Browser plugin is disabled.',
+        ],
+        details: {
+          discoveryOnly: true,
+          readinessDeferred: true,
+          browserMode: config.browserMode,
+          userFacingStatus: enabled ? 'unprobed' : 'disabled',
+        },
+      },
+      permissions: browserPermissions(false),
+      capabilities: browserCapabilities(),
+      actions: browserActions(),
+    };
+  }
+  const state = health(config, root);
+  const handoffReady = state.details?.handoffHostReady === true;
+  return {
+    ...base,
     lifecycle: {
       state: !config.enabled ? 'disabled' : state.state === 'degraded' ? 'degraded' : state.ready ? 'enabled' : 'error',
       reason: !config.enabled
@@ -4969,8 +5008,41 @@ export function buildBrowserPluginManifest(
         : capability,
     ),
     actions: browserActions().filter((action) => handoffReady || action.actionId !== 'request_human_handoff'),
-    updatedAt: previousUpdatedAt ?? now(),
   };
+}
+
+export function buildBrowserDiscoveryManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  computerNativeOnly = false,
+): AssistantPluginManifest {
+  return buildBrowserPluginManifestInternal(
+    previousRevision,
+    previousUpdatedAt,
+    repoRoot,
+    context,
+    computerNativeOnly,
+    true,
+  );
+}
+
+export function buildBrowserPluginManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  computerNativeOnly = false,
+): AssistantPluginManifest {
+  return buildBrowserPluginManifestInternal(
+    previousRevision,
+    previousUpdatedAt,
+    repoRoot,
+    context,
+    computerNativeOnly,
+    false,
+  );
 }
 
 function browserRuntimeKey(input: AssistantPluginActionExecutionInput): string {

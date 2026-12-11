@@ -1,4 +1,5 @@
 import {
+  buildBrowserDiscoveryManifest,
   buildBrowserPluginManifest,
   normalizeLegacyBrowserConfig,
   executeBrowserPluginAction,
@@ -24,6 +25,7 @@ export const browserPluginAdapter: AssistantPluginAdapter = {
   pluginId: 'browser',
   scope: 'controller',
   exposure: 'internal',
+  buildDiscoveryManifest: buildBrowserDiscoveryManifest,
   buildManifest: buildBrowserPluginManifest,
   normalizeLegacyConfig: normalizeLegacyBrowserConfig,
   executeAction: executeBrowserPluginAction,
