@@ -39,6 +39,14 @@ const CIRCUIT_FAILURE_THRESHOLD = 3;
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 
+const WINDOWS_RELAY_OBSERVE_ACTIONS = new Set([
+  'desktop_observe',
+  'desktop_target_open',
+  'desktop_target_close',
+  'desktop_session_open',
+  'desktop_session_close',
+]);
+
 interface CircuitRecord {
   consecutiveFailures: number;
   openedAtMs?: number;
@@ -52,6 +60,19 @@ interface CachedReadinessEntry {
   cachedAtMs: number;
   ttlMs: number;
 }
+
+interface DiagnosticSignals {
+  isTokenUnverified: boolean;
+  isAuthExpired: boolean;
+  isAuthRequired: boolean;
+  isResourceOffline: boolean;
+}
+
+type ActionReadinessEntry = {
+  state: 'ready' | 'degraded' | 'unprobed' | 'blocked';
+  reason?: string;
+  targetId?: string;
+};
 
 const readinessCache = new Map<string, CachedReadinessEntry>();
 const circuitStateMap = new Map<string, CircuitRecord>();
@@ -89,118 +110,123 @@ function asDetailsRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function computerSubdomainActionReadiness(
-  manifest: AssistantPluginManifest,
+function withOptionalTarget(entry: Omit<ActionReadinessEntry, 'targetId'>, targetId?: string): ActionReadinessEntry {
+  return targetId ? { ...entry, targetId } : entry;
+}
+
+function deriveDesktopSubdomainReadiness(
+  details: Record<string, unknown>,
+  capabilityReadiness: Record<string, unknown> | undefined,
   actionId: string,
   targetId?: string,
-): { state: 'ready' | 'degraded' | 'unprobed' | 'blocked'; reason?: string; targetId?: string } | undefined {
-  if (manifest.pluginId !== 'computer' || !manifest.enabled || !manifest.health.probed) return undefined;
-  const details = asDetailsRecord(manifest.health.details);
-  if (!details) return undefined;
-
-  if (actionId.startsWith('desktop_') || actionId.startsWith('console_unlock')) {
-    const desktop = asDetailsRecord(details.desktop);
-    if (!desktop) return undefined;
-    if (desktop.supported === false) {
-      const windowsDesktop = asDetailsRecord(details.windowsDesktop);
-      const isWindowsRelayObserveAction =
-        actionId === 'desktop_observe' ||
-        actionId === 'desktop_target_open' ||
-        actionId === 'desktop_target_close' ||
-        actionId === 'desktop_session_open' ||
-        actionId === 'desktop_session_close';
-      if (windowsDesktop?.transportDetected === true && isWindowsRelayObserveAction) {
-        return {
+): ActionReadinessEntry | undefined {
+  const desktop = asDetailsRecord(capabilityReadiness?.desktop) ?? asDetailsRecord(details.desktop);
+  if (!desktop) return undefined;
+  if (desktop.supported === false) {
+    const windowsRelay = asDetailsRecord(capabilityReadiness?.windowsRelay) ?? asDetailsRecord(details.windowsDesktop);
+    const transportDetected = windowsRelay?.transportDetected === true;
+    if (transportDetected && WINDOWS_RELAY_OBSERVE_ACTIONS.has(actionId)) {
+      return withOptionalTarget(
+        {
           state: 'unprobed',
           reason: 'Windows UIA observation-only relay transport is detected; live target probe is required per target.',
-          ...(targetId ? { targetId } : {}),
-        };
-      }
-      return {
-        state: 'blocked',
-        reason:
-          windowsDesktop?.transportDetected === true
-            ? 'Windows UIA relay is observation-only; native Desktop input and control actions are unsupported on this host platform.'
-            : 'Computer native Desktop capability is unsupported on this host platform.',
-        ...(targetId ? { targetId } : {}),
-      };
+        },
+        targetId,
+      );
     }
-    return {
-      state: desktop.ready === true ? 'ready' : 'degraded',
-      reason:
-        desktop.ready === true
-          ? 'Computer native Desktop capability is ready.'
-          : 'Computer native Desktop capability is not ready.',
-      ...(targetId ? { targetId } : {}),
-    };
+    return withOptionalTarget(
+      {
+        state: 'blocked',
+        reason: transportDetected
+          ? 'Windows UIA relay is observation-only; native Desktop input and control actions are unsupported on this host platform.'
+          : 'Computer native Desktop capability is unsupported on this host platform.',
+      },
+      targetId,
+    );
   }
+  const ready = desktop.ready === true;
+  return withOptionalTarget(
+    {
+      state: ready ? 'ready' : 'degraded',
+      reason: ready
+        ? 'Computer native Desktop capability is ready.'
+        : 'Computer native Desktop capability is not ready.',
+    },
+    targetId,
+  );
+}
 
-  if (actionId.startsWith('iphone_') || actionId.startsWith('ios_device_')) {
-    const iphone = asDetailsRecord(details.iphone);
-    if (!iphone) return undefined;
-    if (iphone.supported === false) {
-      return {
+function deriveIphoneSubdomainReadiness(
+  details: Record<string, unknown>,
+  capabilityReadiness: Record<string, unknown> | undefined,
+  actionId: string,
+  targetId?: string,
+): ActionReadinessEntry | undefined {
+  const iphone = asDetailsRecord(capabilityReadiness?.iphone) ?? asDetailsRecord(details.iphone);
+  if (!iphone) return undefined;
+  if (iphone.supported === false) {
+    return withOptionalTarget(
+      {
         state: 'blocked',
         reason: 'Computer physical iPhone capability is unsupported on this host platform.',
-        ...(targetId ? { targetId } : {}),
-      };
-    }
-    const isObserveOnly = /_(list|status|observe|screenshot|inspect|info)$/.test(actionId);
-    const domainReady = isObserveOnly
-      ? iphone.observationReady === true || iphone.ready === true
-      : iphone.ready === true;
-    return {
+      },
+      targetId,
+    );
+  }
+  const isObserveOnly = /_(list|status|observe|screenshot|inspect|info)$/.test(actionId);
+  const domainReady = isObserveOnly
+    ? iphone.observationReady === true || iphone.ready === true
+    : iphone.inputReady === true || iphone.ready === true;
+  return withOptionalTarget(
+    {
       state: domainReady ? 'ready' : 'degraded',
       reason: domainReady
         ? 'Computer physical iPhone capability is ready.'
         : 'Computer physical iPhone capability is not ready.',
-      ...(targetId ? { targetId } : {}),
-    };
-  }
-
-  const browser = asDetailsRecord(details.browser);
-  if (!browser) return undefined;
-  return {
-    state: browser.ready === true ? 'ready' : 'degraded',
-    reason:
-      browser.ready === true
-        ? 'Computer native Browser capability is ready.'
-        : 'Computer native Browser capability is not ready.',
-    ...(targetId ? { targetId } : {}),
-  };
+    },
+    targetId,
+  );
 }
 
-export function derivePluginReadiness(
+function deriveBrowserSubdomainReadiness(
+  details: Record<string, unknown>,
+  capabilityReadiness: Record<string, unknown> | undefined,
+  targetId?: string,
+): ActionReadinessEntry | undefined {
+  const browser = asDetailsRecord(capabilityReadiness?.browser) ?? asDetailsRecord(details.browser);
+  if (!browser) return undefined;
+  const ready = browser.ready === true;
+  return withOptionalTarget(
+    {
+      state: ready ? 'ready' : 'degraded',
+      reason: ready
+        ? 'Computer native Browser capability is ready.'
+        : 'Computer native Browser capability is not ready.',
+    },
+    targetId,
+  );
+}
+
+function computerSubdomainActionReadiness(
   manifest: AssistantPluginManifest,
-  options: PluginReadinessDeriveOptions = {},
-): AssistantPluginReadinessDimensions {
-  const nowMs = options.nowMs ?? Date.now();
-  const checkedAtMs = Date.parse(manifest.health.checkedAt);
-  const effectiveCheckedAtMs = Number.isFinite(checkedAtMs) ? checkedAtMs : nowMs;
-  const source = options.source ?? (manifest.health.probed ? 'live_probe' : 'discovery');
-  const ttlMs = options.ttlMs ?? (source === 'discovery' ? DEFAULT_DISCOVERY_TTL_MS : DEFAULT_LIVE_PROBE_TTL_MS);
-  const stale = nowMs - effectiveCheckedAtMs > ttlMs;
+  actionId: string,
+  targetId?: string,
+): ActionReadinessEntry | undefined {
+  if (manifest.pluginId !== 'computer' || !manifest.enabled || !manifest.health.probed) return undefined;
+  const details = asDetailsRecord(manifest.health.details);
+  if (!details) return undefined;
+  const capabilityReadiness = asDetailsRecord(details.capabilityReadiness);
 
-  const installation: AssistantPluginInstallationReadiness = manifest.enabled ? 'enabled' : 'disabled';
-
-  if (!manifest.enabled) {
-    return {
-      installation,
-      provider: manifest.health.probed ? (manifest.health.state === 'error' ? 'error' : 'degraded') : 'unprobed',
-      authorization: 'not_required',
-      resource: 'n/a',
-      failureKind: 'disabled',
-      summaryReason: manifest.lifecycle.reason ?? `${manifest.displayName} is disabled by configuration.`,
-      freshness: {
-        checkedAt: manifest.health.checkedAt,
-        ttlMs,
-        stale,
-        source,
-      },
-      ...(options.circuitBreaker ? { circuitBreaker: options.circuitBreaker } : {}),
-    };
+  if (actionId.startsWith('desktop_') || actionId.startsWith('console_unlock')) {
+    return deriveDesktopSubdomainReadiness(details, capabilityReadiness, actionId, targetId);
   }
+  if (actionId.startsWith('physical_device_') || actionId.startsWith('iphone_') || actionId.startsWith('ios_device_')) {
+    return deriveIphoneSubdomainReadiness(details, capabilityReadiness, actionId, targetId);
+  }
+  return deriveBrowserSubdomainReadiness(details, capabilityReadiness, targetId);
+}
 
+function deriveDiagnosticSignals(manifest: AssistantPluginManifest): DiagnosticSignals {
   const diag = combinedDiagnosticText(manifest);
   const isTokenUnverified =
     diag.includes('live_token_unverified') ||
@@ -219,95 +245,131 @@ export function derivePluginReadiness(
     /\b(offline|unreachable|socket unavailable|econnrefused|enoent|no target|not connected|unpaired|not paired|disconnected|target\s+(?:is\s+)?not\s+(?:currently\s+)?ready)\b/.test(
       diag,
     );
+  return { isTokenUnverified, isAuthExpired, isAuthRequired, isResourceOffline };
+}
 
-  let provider: AssistantPluginProviderReadiness;
-  if (!manifest.health.probed) {
-    provider = 'unprobed';
-  } else if (manifest.health.ready) {
-    provider = 'ready';
-  } else if (manifest.health.state === 'error') {
-    provider = 'error';
-  } else {
-    provider = 'degraded';
-  }
+function deriveProviderReadiness(manifest: AssistantPluginManifest): AssistantPluginProviderReadiness {
+  if (!manifest.health.probed) return 'unprobed';
+  if (manifest.health.ready) return 'ready';
+  return manifest.health.state === 'error' ? 'error' : 'degraded';
+}
 
-  let authorization: AssistantPluginAuthorizationReadiness;
-  if (isAuthExpired) {
-    authorization = 'expired';
-  } else if (isAuthRequired) {
-    authorization = 'required';
-  } else if (isTokenUnverified && !manifest.health.ready) {
-    authorization = 'unverified';
-  } else if (manifest.permissions.length === 0) {
-    authorization = 'not_required';
-  } else if (manifest.permissions.every((permission) => !permission.required || permission.granted)) {
-    authorization = 'ready';
-  } else {
-    authorization = 'required';
-  }
+function deriveAuthorizationReadiness(
+  manifest: AssistantPluginManifest,
+  signals: DiagnosticSignals,
+): AssistantPluginAuthorizationReadiness {
+  if (signals.isAuthExpired) return 'expired';
+  if (signals.isAuthRequired) return 'required';
+  if (signals.isTokenUnverified && !manifest.health.ready) return 'unverified';
+  if (manifest.permissions.length === 0) return 'not_required';
+  return manifest.permissions.every((permission) => !permission.required || permission.granted) ? 'ready' : 'required';
+}
 
-  let resource: AssistantPluginResourceReadiness;
-  if (!manifest.health.probed) {
-    resource = isResourceOffline ? 'offline' : 'unprobed';
-  } else if (isResourceOffline && !manifest.health.ready) {
-    resource = 'offline';
-  } else if (manifest.health.ready) {
-    resource = 'online';
-  } else {
-    resource = 'n/a';
-  }
+function deriveResourceReadiness(
+  manifest: AssistantPluginManifest,
+  signals: DiagnosticSignals,
+): AssistantPluginResourceReadiness {
+  if (!manifest.health.probed) return signals.isResourceOffline ? 'offline' : 'unprobed';
+  if (signals.isResourceOffline && !manifest.health.ready) return 'offline';
+  return manifest.health.ready ? 'online' : 'n/a';
+}
 
-  let failureKind: AssistantPluginReadinessFailureKind = 'none';
+function deriveFailureKind(
+  provider: AssistantPluginProviderReadiness,
+  authorization: AssistantPluginAuthorizationReadiness,
+  resource: AssistantPluginResourceReadiness,
+  signals: DiagnosticSignals,
+): AssistantPluginReadinessFailureKind {
   if (
     provider === 'ready' &&
     (authorization === 'ready' || authorization === 'not_required') &&
     resource !== 'offline'
   ) {
-    failureKind = 'none';
-  } else if (isAuthExpired) {
-    failureKind = 'authorization_expired';
-  } else if (authorization === 'required') {
-    failureKind = 'authorization_required';
-  } else if (isResourceOffline) {
-    failureKind = 'resource_offline';
-  } else if (provider === 'unprobed' || authorization === 'unverified') {
-    failureKind = 'unprobed';
-  } else {
-    failureKind = 'provider_failure';
+    return 'none';
+  }
+  if (signals.isAuthExpired) return 'authorization_expired';
+  if (authorization === 'required') return 'authorization_required';
+  if (signals.isResourceOffline) return 'resource_offline';
+  if (provider === 'unprobed' || authorization === 'unverified') return 'unprobed';
+  return 'provider_failure';
+}
+
+function resolveSummaryReason(
+  manifest: AssistantPluginManifest,
+  failureKind: AssistantPluginReadinessFailureKind,
+): string | undefined {
+  if (manifest.health.errors[0]) return manifest.health.errors[0];
+  if (failureKind === 'none') return manifest.lifecycle.reason ?? manifest.health.warnings[0];
+  if (failureKind === 'unprobed') {
+    const discoveryReason =
+      manifest.health.warnings.find((warning) => /discovery-only/i.test(warning)) ??
+      (manifest.lifecycle.reason && /discovery-only/i.test(manifest.lifecycle.reason)
+        ? manifest.lifecycle.reason
+        : undefined);
+    return discoveryReason ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason;
+  }
+  return manifest.health.warnings[0] ?? manifest.lifecycle.reason;
+}
+
+function resolveActionReadiness(
+  manifest: AssistantPluginManifest,
+  failureKind: AssistantPluginReadinessFailureKind,
+  summaryReason: string | undefined,
+  options: PluginReadinessDeriveOptions,
+): AssistantPluginReadinessDimensions['actionReadiness'] {
+  if (!options.actionId) return undefined;
+  const subdomain = computerSubdomainActionReadiness(manifest, options.actionId, options.targetId);
+  if (subdomain) return { [options.actionId]: subdomain };
+
+  const state: ActionReadinessEntry['state'] =
+    failureKind === 'none'
+      ? 'ready'
+      : failureKind === 'unprobed'
+        ? 'unprobed'
+        : failureKind === 'authorization_required' || failureKind === 'authorization_expired'
+          ? 'blocked'
+          : 'degraded';
+  return {
+    [options.actionId]: withOptionalTarget(
+      { state, ...(summaryReason ? { reason: summaryReason } : {}) },
+      options.targetId,
+    ),
+  };
+}
+
+export function derivePluginReadiness(
+  manifest: AssistantPluginManifest,
+  options: PluginReadinessDeriveOptions = {},
+): AssistantPluginReadinessDimensions {
+  const nowMs = options.nowMs ?? Date.now();
+  const checkedAtMs = Date.parse(manifest.health.checkedAt);
+  const effectiveCheckedAtMs = Number.isFinite(checkedAtMs) ? checkedAtMs : nowMs;
+  const source = options.source ?? (manifest.health.probed ? 'live_probe' : 'discovery');
+  const ttlMs = options.ttlMs ?? (source === 'discovery' ? DEFAULT_DISCOVERY_TTL_MS : DEFAULT_LIVE_PROBE_TTL_MS);
+  const stale = nowMs - effectiveCheckedAtMs > ttlMs;
+  const freshness = { checkedAt: manifest.health.checkedAt, ttlMs, stale, source };
+  const installation: AssistantPluginInstallationReadiness = manifest.enabled ? 'enabled' : 'disabled';
+
+  if (!manifest.enabled) {
+    return {
+      installation,
+      provider: manifest.health.probed ? (manifest.health.state === 'error' ? 'error' : 'degraded') : 'unprobed',
+      authorization: 'not_required',
+      resource: 'n/a',
+      failureKind: 'disabled',
+      summaryReason: manifest.lifecycle.reason ?? `${manifest.displayName} is disabled by configuration.`,
+      freshness,
+      ...(options.circuitBreaker ? { circuitBreaker: options.circuitBreaker } : {}),
+    };
   }
 
-  const discoveryReason =
-    manifest.health.warnings.find((warning) => /discovery-only/i.test(warning)) ??
-    (manifest.lifecycle.reason && /discovery-only/i.test(manifest.lifecycle.reason)
-      ? manifest.lifecycle.reason
-      : undefined);
-  const summaryReason =
-    manifest.health.errors[0] ??
-    (failureKind === 'none'
-      ? (manifest.lifecycle.reason ?? manifest.health.warnings[0])
-      : failureKind === 'unprobed'
-        ? (discoveryReason ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason)
-        : (manifest.health.warnings[0] ?? manifest.lifecycle.reason));
-
-  const subdomainActionReadiness = options.actionId
-    ? computerSubdomainActionReadiness(manifest, options.actionId, options.targetId)
-    : undefined;
-  const actionReadiness: AssistantPluginReadinessDimensions['actionReadiness'] = options.actionId
-    ? {
-        [options.actionId]: subdomainActionReadiness ?? {
-          state:
-            failureKind === 'none'
-              ? 'ready'
-              : failureKind === 'unprobed'
-                ? 'unprobed'
-                : failureKind === 'authorization_required' || failureKind === 'authorization_expired'
-                  ? 'blocked'
-                  : 'degraded',
-          ...(summaryReason ? { reason: summaryReason } : {}),
-          ...(options.targetId ? { targetId: options.targetId } : {}),
-        },
-      }
-    : undefined;
+  const signals = deriveDiagnosticSignals(manifest);
+  const provider = deriveProviderReadiness(manifest);
+  const authorization = deriveAuthorizationReadiness(manifest, signals);
+  const resource = deriveResourceReadiness(manifest, signals);
+  const failureKind = deriveFailureKind(provider, authorization, resource, signals);
+  const summaryReason = resolveSummaryReason(manifest, failureKind);
+  const actionReadiness = resolveActionReadiness(manifest, failureKind, summaryReason, options);
 
   return {
     installation,
@@ -316,12 +378,7 @@ export function derivePluginReadiness(
     resource,
     failureKind,
     ...(summaryReason ? { summaryReason } : {}),
-    freshness: {
-      checkedAt: manifest.health.checkedAt,
-      ttlMs,
-      stale,
-      source,
-    },
+    freshness,
     ...(options.circuitBreaker ? { circuitBreaker: options.circuitBreaker } : {}),
     ...(actionReadiness ? { actionReadiness } : {}),
   };
@@ -372,6 +429,27 @@ export function getPluginCircuitState(
   };
 }
 
+function resolveProbeTransition(
+  prevProvider: AssistantPluginProviderReadiness | 'unknown',
+  prevResource: AssistantPluginResourceReadiness | 'unknown',
+  wasOpen: boolean,
+  nextFailures: number,
+  baseReadiness: AssistantPluginReadinessDimensions,
+): PluginReadinessTransitionEvent['transition'] | undefined {
+  if (baseReadiness.failureKind === 'provider_failure') {
+    if (!wasOpen && nextFailures >= CIRCUIT_FAILURE_THRESHOLD) return 'circuit_opened';
+    return prevProvider !== baseReadiness.provider ? 'degraded' : undefined;
+  }
+  if (wasOpen) return 'circuit_closed';
+  if (
+    (prevProvider === 'degraded' || prevProvider === 'error' || prevResource === 'offline') &&
+    baseReadiness.provider === 'ready'
+  ) {
+    return 'recovered';
+  }
+  return undefined;
+}
+
 export function recordPluginProbeObservation(input: {
   scopeKey: string;
   manifest: AssistantPluginManifest;
@@ -392,77 +470,39 @@ export function recordPluginProbeObservation(input: {
   const prevProvider = prev.lastProviderState ?? 'unknown';
   const prevResource = prev.lastResourceState ?? 'unknown';
   const wasOpen = prev.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD;
+  const isFailure = baseReadiness.failureKind === 'provider_failure';
+  const nextFailures = isFailure ? prev.consecutiveFailures + 1 : 0;
 
-  if (baseReadiness.failureKind === 'provider_failure') {
-    const nextFailures = prev.consecutiveFailures + 1;
+  if (isFailure) {
     const backoffMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, nextFailures - 1));
-    const nextRetryAtMs = nowMs + backoffMs;
     circuitStateMap.set(key, {
       consecutiveFailures: nextFailures,
       openedAtMs: nextFailures >= CIRCUIT_FAILURE_THRESHOLD ? (prev.openedAtMs ?? nowMs) : undefined,
-      nextRetryAtMs,
+      nextRetryAtMs: nowMs + backoffMs,
       lastProviderState: baseReadiness.provider,
       lastResourceState: baseReadiness.resource,
     });
-    if (!wasOpen && nextFailures >= CIRCUIT_FAILURE_THRESHOLD) {
-      emitTransition({
-        pluginId: input.manifest.pluginId,
-        targetKey: input.targetKey,
-        previousProvider: prevProvider,
-        nextProvider: baseReadiness.provider,
-        previousResource: prevResource,
-        nextResource: baseReadiness.resource,
-        transition: 'circuit_opened',
-        observedAt: new Date(nowMs).toISOString(),
-        reason: baseReadiness.summaryReason,
-      });
-    } else if (prevProvider !== baseReadiness.provider) {
-      emitTransition({
-        pluginId: input.manifest.pluginId,
-        targetKey: input.targetKey,
-        previousProvider: prevProvider,
-        nextProvider: baseReadiness.provider,
-        previousResource: prevResource,
-        nextResource: baseReadiness.resource,
-        transition: 'degraded',
-        observedAt: new Date(nowMs).toISOString(),
-        reason: baseReadiness.summaryReason,
-      });
-    }
   } else {
     circuitStateMap.set(key, {
       consecutiveFailures: 0,
       lastProviderState: baseReadiness.provider,
       lastResourceState: baseReadiness.resource,
     });
-    if (wasOpen) {
-      emitTransition({
-        pluginId: input.manifest.pluginId,
-        targetKey: input.targetKey,
-        previousProvider: prevProvider,
-        nextProvider: baseReadiness.provider,
-        previousResource: prevResource,
-        nextResource: baseReadiness.resource,
-        transition: 'circuit_closed',
-        observedAt: new Date(nowMs).toISOString(),
-        reason: baseReadiness.summaryReason,
-      });
-    } else if (
-      (prevProvider === 'degraded' || prevProvider === 'error' || prevResource === 'offline') &&
-      baseReadiness.provider === 'ready'
-    ) {
-      emitTransition({
-        pluginId: input.manifest.pluginId,
-        targetKey: input.targetKey,
-        previousProvider: prevProvider,
-        nextProvider: baseReadiness.provider,
-        previousResource: prevResource,
-        nextResource: baseReadiness.resource,
-        transition: 'recovered',
-        observedAt: new Date(nowMs).toISOString(),
-        reason: baseReadiness.summaryReason,
-      });
-    }
+  }
+
+  const transition = resolveProbeTransition(prevProvider, prevResource, wasOpen, nextFailures, baseReadiness);
+  if (transition) {
+    emitTransition({
+      pluginId: input.manifest.pluginId,
+      targetKey: input.targetKey,
+      previousProvider: prevProvider,
+      nextProvider: baseReadiness.provider,
+      previousResource: prevResource,
+      nextResource: baseReadiness.resource,
+      transition,
+      observedAt: new Date(nowMs).toISOString(),
+      reason: baseReadiness.summaryReason,
+    });
   }
 
   const circuit = getPluginCircuitState(input.scopeKey, input.manifest.pluginId, input.targetKey, nowMs);
@@ -485,10 +525,13 @@ export function getCachedPluginReadiness(
   targetKey?: string,
   nowMs = Date.now(),
 ): AssistantPluginReadinessDimensions | undefined {
-  const entry = readinessCache.get(circuitKey(scopeKey, pluginId, targetKey));
+  const key = circuitKey(scopeKey, pluginId, targetKey);
+  const entry = readinessCache.get(key);
   if (!entry) return undefined;
-  const stale = nowMs - entry.cachedAtMs > entry.ttlMs;
-  if (stale) return undefined;
+  if (nowMs - entry.cachedAtMs > entry.ttlMs) {
+    readinessCache.delete(key);
+    return undefined;
+  }
   return {
     ...entry.readiness,
     freshness: {

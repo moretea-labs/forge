@@ -5,10 +5,17 @@ import { join } from 'path';
 import { buildBrowserPluginManifest } from '../../src/runtime/plugins/browser-adapter';
 import { computerPluginAdapter } from '../../src/runtime/plugins/computer-registration';
 import { setComputerPlatformForTest } from '../../src/runtime/platform/computer-platform';
+import {
+  derivePluginReadiness,
+  getCachedPluginReadiness,
+  recordPluginProbeObservation,
+  resetPluginReadinessStateForTests,
+} from '../../src/runtime/plugins/readiness';
 
 const roots: string[] = [];
 afterEach(() => {
   setComputerPlatformForTest(undefined);
+  resetPluginReadinessStateForTests();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -104,5 +111,132 @@ describe('Computer cross-platform manifest contract', () => {
       if (old === undefined) delete process.env.FORGE_RELEASE_PATH;
       else process.env.FORGE_RELEASE_PATH = old;
     }
+  });
+});
+
+describe('Computer capability readiness derivation (#744 / #200)', () => {
+  test('derivePluginReadiness consumes structured capabilityReadiness and routes physical_device_* to iPhone readiness', () => {
+    const baseMac = manifestFor('darwin');
+    const structuredOnly = {
+      ...baseMac,
+      health: {
+        ...baseMac.health,
+        state: 'ready' as const,
+        ready: true,
+        probed: true,
+        details: {
+          // Omit legacy details.desktop/windowsDesktop/iphone/browser keys to prove structured capabilityReadiness is authoritative.
+          capabilityReadiness: {
+            browser: { supported: true, ready: false, state: 'degraded', transport: 'native-browser' },
+            desktop: { supported: true, ready: true, state: 'ready', transport: 'macos-native-ax' },
+            windowsRelay: { supported: false, ready: false, state: 'unsupported', observationOnly: true },
+            iphone: {
+              supported: true,
+              ready: false,
+              observationReady: true,
+              inputReady: false,
+              state: 'degraded',
+              transport: 'coredevice-remotexpc',
+            },
+          },
+        },
+      },
+    };
+
+    const observeReadiness = derivePluginReadiness(structuredOnly, {
+      actionId: 'physical_device_observe',
+      targetId: 'iphone-17',
+    });
+    expect(observeReadiness.actionReadiness?.physical_device_observe).toEqual({
+      state: 'ready',
+      reason: 'Computer physical iPhone capability is ready.',
+      targetId: 'iphone-17',
+    });
+
+    const tapReadiness = derivePluginReadiness(structuredOnly, {
+      actionId: 'physical_device_tap',
+      targetId: 'iphone-17',
+    });
+    expect(tapReadiness.actionReadiness?.physical_device_tap).toEqual({
+      state: 'degraded',
+      reason: 'Computer physical iPhone capability is not ready.',
+      targetId: 'iphone-17',
+    });
+
+    const desktopReadiness = derivePluginReadiness(structuredOnly, {
+      actionId: 'desktop_screenshot',
+    });
+    expect(desktopReadiness.actionReadiness?.desktop_screenshot).toEqual({
+      state: 'ready',
+      reason: 'Computer native Desktop capability is ready.',
+    });
+
+    const browserReadiness = derivePluginReadiness(structuredOnly, {
+      actionId: 'browser_observe',
+    });
+    expect(browserReadiness.actionReadiness?.browser_observe).toEqual({
+      state: 'degraded',
+      reason: 'Computer native Browser capability is not ready.',
+    });
+
+    const unsupportedIphone = {
+      ...structuredOnly,
+      health: {
+        ...structuredOnly.health,
+        details: {
+          capabilityReadiness: {
+            browser: { supported: true, ready: true, state: 'ready', transport: 'native-browser' },
+            desktop: { supported: false, ready: false, state: 'unsupported', transport: 'none' },
+            windowsRelay: {
+              supported: true,
+              ready: false,
+              transportDetected: true,
+              state: 'unprobed',
+              observationOnly: true,
+            },
+            iphone: {
+              supported: false,
+              ready: false,
+              observationReady: false,
+              inputReady: false,
+              state: 'unsupported',
+            },
+          },
+        },
+      },
+    };
+    const blockedTap = derivePluginReadiness(unsupportedIphone, { actionId: 'physical_device_tap' });
+    expect(blockedTap.actionReadiness?.physical_device_tap).toEqual({
+      state: 'blocked',
+      reason: 'Computer physical iPhone capability is unsupported on this host platform.',
+    });
+    const relayRead = derivePluginReadiness(unsupportedIphone, { actionId: 'desktop_observe' });
+    expect(relayRead.actionReadiness?.desktop_observe).toEqual({
+      state: 'unprobed',
+      reason: 'Windows UIA observation-only relay transport is detected; live target probe is required per target.',
+    });
+    const relayWrite = derivePluginReadiness(unsupportedIphone, { actionId: 'desktop_click' });
+    expect(relayWrite.actionReadiness?.desktop_click).toEqual({
+      state: 'blocked',
+      reason:
+        'Windows UIA relay is observation-only; native Desktop input and control actions are unsupported on this host platform.',
+    });
+  });
+
+  test('getCachedPluginReadiness evicts expired cache entries on read', () => {
+    const manifest = manifestFor('darwin');
+    const t0 = Date.parse('2026-12-11T00:00:00.000Z');
+    recordPluginProbeObservation({
+      scopeKey: 'repo:computer-cache-evict',
+      manifest,
+      ttlMs: 1_000,
+      nowMs: t0,
+    });
+    expect(
+      getCachedPluginReadiness('repo:computer-cache-evict', 'computer', undefined, t0 + 500)?.freshness.source,
+    ).toBe('cache');
+    expect(getCachedPluginReadiness('repo:computer-cache-evict', 'computer', undefined, t0 + 1_500)).toBeUndefined();
+    // Subsequent lookup at an earlier timestamp confirms the expired entry was actually evicted, not merely skipped.
+    expect(getCachedPluginReadiness('repo:computer-cache-evict', 'computer', undefined, t0 + 500)).toBeUndefined();
   });
 });
