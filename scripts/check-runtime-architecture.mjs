@@ -587,6 +587,7 @@ if (mcpAdapterBoundaryFixture) {
   requireText('adapters/mcp/runtime-gateway/context-adapter.ts', 'resolveIntentFirstContext');
   requireText('src/runtime/control-plane/facade/bot-deterministic-dispatch.ts', 'resolveIntentFirstContext');
   requireText('src/runtime/context/intent-context-resolver.ts', 'advisoryOnly: true');
+  requireText('src/runtime/context/intent-context-resolver.ts', 'resolveIntentFirstContextWithPks');
 
   if (failures.length) {
     console.error('[mcp-runtime-adapter-boundary-guardrail] FAILED');
