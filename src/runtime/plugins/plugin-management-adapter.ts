@@ -640,7 +640,12 @@ export async function executePluginManagementAction(
               item.readiness.failureKind === 'authorization_expired',
           ).length,
           providerFailure: plugins.filter((item) => item.readiness.failureKind === 'provider_failure').length,
-          degraded: plugins.filter((item) => item.health.state === 'degraded' || item.health.state === 'error').length,
+          degraded: plugins.filter(
+            (item) =>
+              item.readiness.failureKind !== 'unprobed' &&
+              item.readiness.failureKind !== 'disabled' &&
+              (item.health.state === 'degraded' || item.health.state === 'error'),
+          ).length,
         },
       };
     }

@@ -366,7 +366,7 @@ function buildGitHubManifestProjection(
   const projectConfigured = Boolean(config.projectOwner && config.projectNumber);
   const lifecycleState = !config.enabled
     ? 'disabled'
-    : status.ready
+    : status.ready || !status.probed
       ? 'enabled'
       : status.errors.length > 0
         ? 'error'

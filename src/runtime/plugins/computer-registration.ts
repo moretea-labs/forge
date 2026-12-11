@@ -668,7 +668,7 @@ function buildComputerManifestInternal(
           errors: [],
           warnings: [
             ...browserManifest.health.warnings,
-            'Discovery-only Computer manifest; live Browser readiness is verified on demand.',
+            'Discovery-only Computer manifest; live Desktop/Browser readiness is verified on demand.',
           ],
           details: {
             ...browserManifest.health.details,

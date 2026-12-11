@@ -108,7 +108,7 @@ function compactPluginInventory(structuredContent: Record<string, unknown>): Rec
       kind: plugin.kind,
       enabled: plugin.enabled,
       lifecycleState: lifecycle?.state ?? plugin.lifecycleState,
-      healthState: health?.state ?? plugin.healthState,
+      healthState: readiness?.failureKind === 'unprobed' ? 'unprobed' : (health?.state ?? plugin.healthState),
       failureKind: readiness?.failureKind,
       actionCount: plugin.actionCount,
     });
@@ -125,32 +125,42 @@ function compactBoundedTextProjection(
   maxExcerptBytes: number,
 ): Record<string, unknown> | undefined {
   if (maxExcerptBytes < 256) return undefined;
+  const proc = asRecord(structuredContent.process);
   const projection: Record<string, unknown> = {};
   if (typeof structuredContent.path === 'string') projection.path = structuredContent.path;
   if (typeof structuredContent.startLine === 'number') projection.startLine = structuredContent.startLine;
   if (typeof structuredContent.endLine === 'number') projection.endLine = structuredContent.endLine;
   if (typeof structuredContent.totalLines === 'number') projection.totalLines = structuredContent.totalLines;
-  if (typeof structuredContent.exitCode === 'number') projection.exitCode = structuredContent.exitCode;
-  if (typeof structuredContent.ok === 'boolean') projection.ok = structuredContent.ok;
+  const exitCode = typeof structuredContent.exitCode === 'number' ? structuredContent.exitCode : proc?.exitCode;
+  if (typeof exitCode === 'number') projection.exitCode = exitCode;
+  const ok = typeof structuredContent.ok === 'boolean' ? structuredContent.ok : proc?.ok;
+  if (typeof ok === 'boolean') projection.ok = ok;
 
-  const textFields: Array<{ key: string; previewKey: string; bytesKey: string }> = [
+  const textFields: Array<{ key: string; previewKey: string; bytesKey: string; value?: string }> = [
     { key: 'content', previewKey: 'contentPreview', bytesKey: 'contentBytes' },
     { key: 'stdout', previewKey: 'stdoutPreview', bytesKey: 'stdoutBytes' },
     { key: 'stderr', previewKey: 'stderrPreview', bytesKey: 'stderrBytes' },
     { key: 'output', previewKey: 'outputPreview', bytesKey: 'outputBytes' },
     { key: 'diff', previewKey: 'diffPreview', bytesKey: 'diffBytes' },
-  ];
+  ].map((entry) => {
+    const direct = structuredContent[entry.key];
+    const nested = proc?.[entry.key];
+    const value =
+      typeof direct === 'string' && direct.length > 0
+        ? direct
+        : typeof nested === 'string' && nested.length > 0
+          ? nested
+          : undefined;
+    return { ...entry, value };
+  });
 
-  const present = textFields.filter(
-    ({ key }) => typeof structuredContent[key] === 'string' && (structuredContent[key] as string).length > 0,
-  );
+  const present = textFields.filter((entry): entry is typeof entry & { value: string } => Boolean(entry.value));
   if (present.length === 0) return undefined;
 
   const perFieldBudget = Math.max(256, Math.floor(maxExcerptBytes / present.length));
-  for (const { key, previewKey, bytesKey } of present) {
-    const raw = structuredContent[key] as string;
-    projection[bytesKey] = Buffer.byteLength(raw, 'utf8');
-    projection[previewKey] = excerptUtf8HeadTail(raw, perFieldBudget);
+  for (const { value, previewKey, bytesKey } of present) {
+    projection[bytesKey] = Buffer.byteLength(value, 'utf8');
+    projection[previewKey] = excerptUtf8HeadTail(value, perFieldBudget);
   }
   return projection;
 }

@@ -543,7 +543,7 @@ export function buildIosPluginManifest(
     },
     enabled,
     lifecycle: {
-      state: !enabled ? 'disabled' : state.ready ? 'enabled' : 'degraded',
+      state: !enabled ? 'disabled' : state.ready || !state.probed ? 'enabled' : 'degraded',
       reason: !enabled
         ? 'iOS capabilities are only available on macOS hosts.'
         : state.ready
@@ -940,9 +940,63 @@ export async function executeIosPluginAction(
   }
 }
 
+export function buildIosPluginDiscoveryManifest(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+): AssistantPluginManifest {
+  const enabled = iosDevelopmentPlatform() === 'darwin';
+  const checkedAt = now();
+  const state: AssistantPluginHealth = {
+    state: enabled ? 'degraded' : 'disabled',
+    checkedAt,
+    ready: false,
+    probed: false,
+    errors: [],
+    warnings: enabled
+      ? ['Discovery-only iOS manifest; live Xcode/Simulator/device readiness is verified on demand.']
+      : ['iOS capabilities require a macOS host.'],
+    details: { discoveryOnly: true, readinessDeferred: true },
+  };
+  return {
+    schemaVersion: 1,
+    manifestVersion: 1,
+    revision: Math.max(1, previousRevision || 1),
+    pluginId: IOS_PLUGIN_ID,
+    provider: 'apple-local',
+    displayName: 'iOS Development / App Preview / Explicit XCTest',
+    pluginVersion: '1.0.0',
+    authority: {
+      strategy: 'derived',
+      duplicateStateAllowed: false,
+      sourceOfTruth: [
+        'local:xcodebuild',
+        'local:simctl',
+        'local:devicectl',
+        'local:agent-device-capability-contract',
+        'process-env:DEVELOPER_DIR',
+        'process-env:AGENT_DEVICE_IOS_TEAM_ID',
+        'process-env:AGENT_DEVICE_IOS_BUNDLE_ID',
+      ],
+    },
+    enabled,
+    lifecycle: {
+      state: enabled ? 'enabled' : 'disabled',
+      reason: enabled
+        ? 'Discovery-only iOS manifest; live Xcode/Simulator/device readiness is verified on demand.'
+        : 'iOS capabilities are only available on macOS hosts.',
+    },
+    health: state,
+    permissions: permissions({ developmentReady: false, physicalReady: false }),
+    capabilities: capabilities(),
+    actions: actions(),
+    updatedAt: previousUpdatedAt ?? checkedAt,
+  };
+}
+
 export const iosPluginAdapter = {
   pluginId: IOS_PLUGIN_ID,
   buildManifest: buildIosPluginManifest,
+  buildDiscoveryManifest: buildIosPluginDiscoveryManifest,
   // CoreDevice actions are public only through the Computer manifest; Xcode and XCTest stay here.
   resolveAuthorizationContext: async () => undefined,
   executeAction: executeIosPluginAction,

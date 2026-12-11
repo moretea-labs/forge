@@ -178,6 +178,16 @@ describe('MCP text-channel response budget', () => {
               actionCount: 76,
               hugeBlob: 'y'.repeat(20 * 1024),
             },
+            {
+              pluginId: 'agentmail',
+              displayName: 'AgentMail',
+              kind: 'external',
+              enabled: true,
+              lifecycle: { state: 'enabled' },
+              health: { state: 'degraded' },
+              readiness: { failureKind: 'unprobed' },
+              actionCount: 12,
+            },
           ],
           counts: { total: 1, ready: 1 },
         },
@@ -199,6 +209,16 @@ describe('MCP text-channel response budget', () => {
         healthState: 'ready',
         failureKind: 'none',
         actionCount: 76,
+      },
+      {
+        pluginId: 'agentmail',
+        displayName: 'AgentMail',
+        kind: 'external',
+        enabled: true,
+        lifecycleState: 'enabled',
+        healthState: 'unprobed',
+        failureKind: 'unprobed',
+        actionCount: 12,
       },
     ]);
   });
