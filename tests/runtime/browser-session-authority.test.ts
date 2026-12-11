@@ -3385,41 +3385,6 @@ describe('browser session compatibility on Computer target authority', () => {
   });
 });
 
-test('Computer reuses exact-target actions for ChatGPT Project bootstrap and keeps observe conversation-only', () => {
-  const manifest = computerPluginAdapter.buildManifest(0);
-  const action = (id: string) => manifest.actions.find((entry) => entry.actionId === id)!;
-  expect(action('chatgpt_target_find_marker')).toMatchObject({
-    readOnly: true,
-    risk: 'readonly',
-    confirmation: 'none',
-  });
-  expect(action('chatgpt_target_ensure').argumentsSchema.oneOf).toHaveLength(2);
-  expect(action('chatgpt_target_observe').argumentsSchema).toMatchObject({ required: ['canonical_url'] });
-  expect(action('chatgpt_target_refresh').argumentsSchema).toMatchObject({ required: ['canonical_url'] });
-  expect(action('chatgpt_target_promote')).toMatchObject({
-    readOnly: false,
-    risk: 'workspace_write',
-    confirmation: 'none',
-    idempotent: true,
-  });
-  expect(action('chatgpt_target_promote').argumentsSchema).toMatchObject({
-    required: ['canonical_url', 'bootstrap_key'],
-  });
-  expect(action('chatgpt_target_cleanup')).toMatchObject({
-    readOnly: false,
-    risk: 'workspace_write',
-    confirmation: 'none',
-    idempotent: true,
-  });
-  expect(action('chatgpt_target_cleanup').argumentsSchema).toMatchObject({
-    required: ['active_resource_keys'],
-  });
-  for (const id of ['chatgpt_target_prepare', 'chatgpt_target_dispatch']) {
-    expect(action(id).argumentsSchema).toMatchObject({ required: ['prompt'] });
-    expect(action(id).argumentsSchema.oneOf).toHaveLength(2);
-  }
-});
-
 test('Computer exposes native session reclamation through the existing Browser owner', () => {
   const manifest = computerPluginAdapter.buildManifest(0);
   expect(manifest.actions.some((action) => action.actionId === 'reconcile_sessions')).toBe(true);
@@ -3427,53 +3392,10 @@ test('Computer exposes native session reclamation through the existing Browser o
   expect(manifest.actions.some((action) => action.actionId === 'clear_session')).toBe(false);
 });
 
-test('Computer ChatGPT targets keep read, binding, and remote effects on their canonical execution paths', () => {
+test('Computer manifest excludes retired ChatGPT target automation actions', () => {
   const manifest = computerPluginAdapter.buildManifest(0);
-  const action = (actionId: string) => {
-    const found = manifest.actions.find((entry) => entry.actionId === actionId);
-    expect(found).toBeDefined();
-    return found!;
-  };
-
-  const inventory = action('chatgpt_target_inventory');
-  expect(inventory.readOnly).toBe(true);
-  expect(inventory.risk).toBe('readonly');
-  expect(inventory.executionMode).not.toBe('direct_non_persistent');
-  expect(inventory.resourceClaims).toEqual([]);
-
-  const observe = action('chatgpt_target_observe');
-  expect(observe.readOnly).toBe(false);
-  expect(observe.risk).toBe('workspace_write');
-  expect(observe.confirmation).toBe('none');
-  expect(observe.idempotent).toBe(true);
-  expect(observe.executionMode).not.toBe('direct_non_persistent');
-  expect(observe.resourceClaims).toEqual([
-    { resource: 'provider-state', mode: 'write' },
-    { resource: 'remote', mode: 'read' },
-  ]);
-
-  const refresh = action('chatgpt_target_refresh');
-  expect(refresh.readOnly).toBe(false);
-  expect(refresh.risk).toBe('workspace_write');
-  expect(refresh.confirmation).toBe('none');
-  expect(refresh.idempotent).toBe(true);
-  expect(refresh.executionMode).not.toBe('direct_non_persistent');
-  expect(refresh.resourceClaims).toEqual([
-    { resource: 'provider-state', mode: 'write' },
-    { resource: 'remote', mode: 'write' },
-  ]);
-
-  for (const actionId of ['chatgpt_target_prepare', 'chatgpt_target_dispatch']) {
-    const remote = action(actionId);
-    expect(remote.readOnly).toBe(false);
-    expect(remote.risk).toBe('remote_write');
-    expect(remote.confirmation).toBe('authorization');
-    expect(remote.executionMode).not.toBe('direct_non_persistent');
-    expect(remote.resourceClaims).toEqual([
-      { resource: 'provider-state', mode: 'write' },
-      { resource: 'remote', mode: 'write' },
-    ]);
-  }
+  expect(manifest.actions.some((entry) => entry.actionId.startsWith('chatgpt_target_'))).toBe(false);
+  expect(manifest.capabilities.some((cap) => cap.capabilityId === 'computer.chatgpt_target.v1')).toBe(false);
 });
 
 test('Computer refuses a seventeenth owned native tab before provider creation', async () => {

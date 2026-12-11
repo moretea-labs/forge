@@ -573,46 +573,6 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
-    "tests/runtime/computer-chatgpt-draft-cas.test.ts": {
-      "module": "browser",
-      "resource": "controller-home-isolated"
-    },
-    "tests/runtime/computer-chatgpt-extension-preflight.test.ts": {
-      "module": "browser",
-      "resource": "pure"
-    },
-    "tests/runtime/computer-chatgpt-extension-projection.test.ts": {
-      "module": "browser",
-      "resource": "temp-isolated"
-    },
-    "tests/runtime/computer-chatgpt-extension-socket.test.ts": {
-      "module": "browser",
-      "resource": "process-tree"
-    },
-    "tests/runtime/computer-chatgpt-extension-worker.test.ts": {
-      "module": "browser",
-      "resource": "pure"
-    },
-    "tests/runtime/computer-chatgpt-generic-bootstrap.test.ts": {
-      "module": "browser",
-      "resource": "pure"
-    },
-    "tests/runtime/computer-chatgpt-macos-target.test.ts": {
-      "module": "browser",
-      "resource": "controller-home-isolated"
-    },
-    "tests/runtime/computer-chatgpt-marker-binding.test.ts": {
-      "module": "browser",
-      "resource": "controller-home-isolated"
-    },
-    "tests/runtime/computer-chatgpt-model-lock.test.ts": {
-      "module": "browser",
-      "resource": "pure"
-    },
-    "tests/runtime/computer-chatgpt-native-architecture.test.ts": {
-      "module": "browser",
-      "resource": "pure"
-    },
     "tests/runtime/computer-cross-platform-manifest.test.ts": {
       "module": "browser",
       "resource": "temp-isolated"

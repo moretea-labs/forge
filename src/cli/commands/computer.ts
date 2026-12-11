@@ -13,7 +13,10 @@ import {
   type ComputerCapabilityId,
 } from '../../../packages/protocols/computer/index';
 import { resolveControllerHome, controllerSystemRoot } from '../../effects/controller-home';
-import { getExternalPluginRegistration, removeExternalPluginRegistration } from '../../runtime/plugins/external-registration';
+import {
+  getExternalPluginRegistration,
+  removeExternalPluginRegistration,
+} from '../../runtime/plugins/external-registration';
 import {
   readControllerStoredPluginManifest,
   removeControllerPluginManifestProjection,
@@ -26,7 +29,6 @@ import {
   withOfficialPluginLifecycleLock,
 } from './plugin';
 import { compareVersions } from './version-compare';
-import { inspectComputerChatgptExtensionProjection } from '../../runtime/root/computer-chatgpt-extension-projection';
 
 export const COMPUTER_PROVIDER_PLUGIN_ID = 'desktop_operator';
 const COMPUTER_PRODUCT_ID = 'computer';
@@ -117,7 +119,10 @@ function providerHealth(controllerHome: string): ComputerProviderHealth {
   if (!registration) return unavailableHealth('not_installed', 'Computer macOS provider is not installed.');
   const stored = readControllerStoredPluginManifest(controllerHome, COMPUTER_PROVIDER_PLUGIN_ID);
   if (!stored) {
-    return unavailableHealth('unprobed', 'Computer provider health has not been recorded yet; run forge computer doctor.');
+    return unavailableHealth(
+      'unprobed',
+      'Computer provider health has not been recorded yet; run forge computer doctor.',
+    );
   }
   const health = stored.health;
   return {
@@ -163,18 +168,44 @@ function browserCapabilityStatus(input: {
     supported: true,
     ready,
     state: ready ? 'ready' : 'degraded',
-    reason: ready ? undefined : (input.health.errors[0] ?? input.health.warnings[0] ?? `Native Browser compatibility health is ${input.health.state}.`),
+    reason: ready
+      ? undefined
+      : (input.health.errors[0] ??
+        input.health.warnings[0] ??
+        `Native Browser compatibility health is ${input.health.state}.`),
   };
 }
 
 function desktopCapabilityStatus(
-  capabilityId: typeof COMPUTER_OBSERVE_CAPABILITY | typeof COMPUTER_INPUT_CAPABILITY | typeof COMPUTER_CONSOLE_UNLOCK_CAPABILITY | typeof COMPUTER_CAPTURE_CAPABILITY | typeof COMPUTER_ELEMENT_OBSERVE_CAPABILITY | typeof COMPUTER_ELEMENT_ACTION_CAPABILITY,
+  capabilityId:
+    | typeof COMPUTER_OBSERVE_CAPABILITY
+    | typeof COMPUTER_INPUT_CAPABILITY
+    | typeof COMPUTER_CONSOLE_UNLOCK_CAPABILITY
+    | typeof COMPUTER_CAPTURE_CAPABILITY
+    | typeof COMPUTER_ELEMENT_OBSERVE_CAPABILITY
+    | typeof COMPUTER_ELEMENT_ACTION_CAPABILITY,
   compatibility: ReturnType<typeof pluginCatalogCompatibility>,
   registration: ReturnType<typeof getExternalPluginRegistration>,
   health: ComputerProviderHealth,
 ): ComputerCapabilityStatus {
-  if (!compatibility.compatible) return { capabilityId, provider: 'desktop_operator', supported: false, ready: false, state: 'unsupported', reason: compatibility.reason };
-  if (!registration) return { capabilityId, provider: 'desktop_operator', supported: true, ready: false, state: 'missing', reason: 'Native Computer provider is not installed.' };
+  if (!compatibility.compatible)
+    return {
+      capabilityId,
+      provider: 'desktop_operator',
+      supported: false,
+      ready: false,
+      state: 'unsupported',
+      reason: compatibility.reason,
+    };
+  if (!registration)
+    return {
+      capabilityId,
+      provider: 'desktop_operator',
+      supported: true,
+      ready: false,
+      state: 'missing',
+      reason: 'Native Computer provider is not installed.',
+    };
   const declared = registration.capabilities.some((capability) => capability.capabilityId === capabilityId);
   const ready = registration.enabled && health.ready && declared;
   return {
@@ -183,13 +214,17 @@ function desktopCapabilityStatus(
     supported: true,
     ready,
     state: ready ? 'ready' : 'degraded',
-    reason: ready ? undefined : (!declared
-      ? `Installed native Computer provider does not declare ${capabilityId}.`
-      : (health.errors[0] ?? health.warnings[0] ?? `Native Computer provider health is ${health.state}.`)),
+    reason: ready
+      ? undefined
+      : !declared
+        ? `Installed native Computer provider does not declare ${capabilityId}.`
+        : (health.errors[0] ?? health.warnings[0] ?? `Native Computer provider health is ${health.state}.`),
   };
 }
 
-export function readComputerStatus(options: { controllerHome?: string; platform?: NodeJS.Platform } = {}): ComputerStatusReport {
+export function readComputerStatus(
+  options: { controllerHome?: string; platform?: NodeJS.Platform } = {},
+): ComputerStatusReport {
   const controllerHome = resolveControllerHome(options.controllerHome);
   const platform = options.platform ?? process.platform;
   const entry = catalogEntry();
@@ -242,7 +277,9 @@ export function runComputerSetup(options: { controllerHome?: string; platform?: 
   const controllerHome = resolveControllerHome(options.controllerHome);
   const compatibility = pluginCatalogCompatibility(catalogEntry(), options.platform ?? process.platform);
   if (!compatibility.compatible) {
-    throw new Error(`COMPUTER_PROVIDER_UNAVAILABLE_ON_PLATFORM: ${compatibility.reason}. Forge has no installable native Computer provider for this platform.`);
+    throw new Error(
+      `COMPUTER_PROVIDER_UNAVAILABLE_ON_PLATFORM: ${compatibility.reason}. Forge has no installable native Computer provider for this platform.`,
+    );
   }
   const installed = installOfficialPlugin(COMPUTER_PROVIDER_PLUGIN_ID, controllerHome, { allowProvider: true });
   return { installed, status: readComputerStatus({ controllerHome, platform: options.platform }) };
@@ -252,7 +289,9 @@ export function runComputerUpdate(options: { controllerHome?: string; platform?:
   return runComputerSetup(options);
 }
 
-export function runComputerDoctor(options: { controllerHome?: string; platform?: NodeJS.Platform } = {}): ComputerDoctorReport {
+export function runComputerDoctor(
+  options: { controllerHome?: string; platform?: NodeJS.Platform } = {},
+): ComputerDoctorReport {
   const controllerHome = resolveControllerHome(options.controllerHome);
   const platform = options.platform ?? process.platform;
   const compatibility = pluginCatalogCompatibility(catalogEntry(), platform);
@@ -265,24 +304,32 @@ export function runComputerDoctor(options: { controllerHome?: string; platform?:
   const checks: ComputerDoctorReport['checks'] = [];
   checks.push({
     id: 'platform',
-    state: status.partial ? 'warn' : (status.supported ? 'pass' : 'fail'),
+    state: status.partial ? 'warn' : status.supported ? 'pass' : 'fail',
     message: status.partial
       ? `Computer has partial capability support on ${status.platform}; capability details are reported individually.`
-      : (status.supported ? `Computer capabilities are supported on ${status.platform}.` : `Computer is unsupported on ${status.platform}.`),
+      : status.supported
+        ? `Computer capabilities are supported on ${status.platform}.`
+        : `Computer is unsupported on ${status.platform}.`,
   });
   for (const capability of status.capabilities) {
     checks.push({
       id: `capability:${capability.capabilityId}`,
-      state: capability.ready ? 'pass' : (capability.supported ? 'fail' : 'warn'),
-      message: capability.ready ? `${capability.capabilityId} is ready.` : (capability.reason ?? `${capability.capabilityId} is ${capability.state}.`),
+      state: capability.ready ? 'pass' : capability.supported ? 'fail' : 'warn',
+      message: capability.ready
+        ? `${capability.capabilityId} is ready.`
+        : (capability.reason ?? `${capability.capabilityId} is ${capability.state}.`),
     });
   }
-  const nativeProviderSupported = status.capabilities.some((capability) => capability.provider === 'desktop_operator' && capability.supported);
+  const nativeProviderSupported = status.capabilities.some(
+    (capability) => capability.provider === 'desktop_operator' && capability.supported,
+  );
   checks.push({
     id: 'installed',
     state: nativeProviderSupported ? (status.installed ? 'pass' : 'fail') : 'warn',
     message: nativeProviderSupported
-      ? (status.installed ? `Native Computer provider ${status.provider.installedVersion ?? 'unknown'} is installed.` : 'Native Computer provider is not installed.')
+      ? status.installed
+        ? `Native Computer provider ${status.provider.installedVersion ?? 'unknown'} is installed.`
+        : 'Native Computer provider is not installed.'
       : `Native Desktop Computer provider is not part of the supported capability set on ${status.platform}.`,
   });
   if (status.installed && compatibility.compatible) {
@@ -298,37 +345,24 @@ export function runComputerDoctor(options: { controllerHome?: string; platform?:
       state: status.provider.updateAvailable ? 'warn' : 'pass',
       message: status.provider.updateAvailable
         ? `Computer provider ${status.provider.installedVersion ?? 'unknown'} differs from pinned ${status.provider.catalogVersion}; run forge computer update.`
-        : status.provider.installedVersion
-          && (compareVersions(status.provider.installedVersion, status.provider.catalogVersion) ?? 0) > 0
+        : status.provider.installedVersion &&
+            (compareVersions(status.provider.installedVersion, status.provider.catalogVersion) ?? 0) > 0
           ? `Computer provider ${status.provider.installedVersion} is newer than pinned ${status.provider.catalogVersion}; no downgrade is recommended.`
-        : `Computer provider matches pinned ${status.provider.catalogVersion}.`,
+          : `Computer provider matches pinned ${status.provider.catalogVersion}.`,
     });
     checks.push({
       id: 'provider-health',
-      state: status.provider.health.ready
-        ? 'pass'
-        : (status.provider.health.state === 'degraded' ? 'warn' : 'fail'),
-      message: status.provider.health.errors[0]
-        ?? status.provider.health.warnings[0]
-        ?? `Computer provider health is ${status.provider.health.state}.`,
+      state: status.provider.health.ready ? 'pass' : status.provider.health.state === 'degraded' ? 'warn' : 'fail',
+      message:
+        status.provider.health.errors[0] ??
+        status.provider.health.warnings[0] ??
+        `Computer provider health is ${status.provider.health.state}.`,
     });
   } else if (status.installed) {
     checks.push({
       id: 'provider-platform',
       state: 'warn',
       message: `Installed Computer provider is incompatible with ${status.platform}; its live health probe was intentionally skipped.`,
-    });
-  }
-  if (platform === 'darwin') {
-    const projection = inspectComputerChatgptExtensionProjection(controllerHome);
-    checks.push({
-      id: 'chatgpt-extension-projection',
-      state: projection.projectionCurrent
-        ? 'pass'
-        : (projection.state === 'runtime_release_incomplete' ? 'warn' : 'fail'),
-      message: projection.projectionCurrent
-        ? `ChatGPT provider extension projection is current${projection.activeReleaseId ? ` for ${projection.activeReleaseId}` : ''}.`
-        : projection.detail,
     });
   }
   return {
@@ -351,7 +385,9 @@ function runProviderUninstaller(scriptPath: string, packageRoot: string, purge: 
   });
   if (result.error) throw new Error(`COMPUTER_PROVIDER_UNINSTALL_FAILED: ${result.error.message}`);
   if (result.status !== 0) {
-    throw new Error(`COMPUTER_PROVIDER_UNINSTALL_FAILED: provider uninstaller exited ${result.status}: ${String(result.stderr || result.stdout).slice(-4000)}`);
+    throw new Error(
+      `COMPUTER_PROVIDER_UNINSTALL_FAILED: provider uninstaller exited ${result.status}: ${String(result.stderr || result.stdout).slice(-4000)}`,
+    );
   }
 }
 
@@ -366,11 +402,15 @@ export function runComputerUninstall(options: { controllerHome?: string; purge?:
     if (!registration && !existsSync(packageRoot)) return { removed: false, purged: options.purge === true };
     const scriptPath = join(packageRoot, 'scripts', 'uninstall.sh');
     if (registration && !existsSync(scriptPath)) {
-      throw new Error('COMPUTER_PROVIDER_UNINSTALLER_MISSING: refusing to forget a registered provider while its native uninstall lifecycle cannot be proven.');
+      throw new Error(
+        'COMPUTER_PROVIDER_UNINSTALLER_MISSING: refusing to forget a registered provider while its native uninstall lifecycle cannot be proven.',
+      );
     }
     if (existsSync(scriptPath)) runProviderUninstaller(scriptPath, packageRoot, options.purge === true);
     if (registration) {
-      removeExternalPluginRegistration(controllerHome, COMPUTER_PROVIDER_PLUGIN_ID, { expectedRevision: registration.revision });
+      removeExternalPluginRegistration(controllerHome, COMPUTER_PROVIDER_PLUGIN_ID, {
+        expectedRevision: registration.revision,
+      });
     }
     rmSync(packageRoot, { recursive: true, force: true });
     removeControllerPluginManifestProjection(controllerHome, COMPUTER_PROVIDER_PLUGIN_ID);
@@ -380,7 +420,7 @@ export function runComputerUninstall(options: { controllerHome?: string; purge?:
 
 export function formatComputerStatus(report: ComputerStatusReport): string {
   const lines = [
-    `Computer: ${report.ready ? 'ready' : (report.partial ? 'partial' : 'not ready')}`,
+    `Computer: ${report.ready ? 'ready' : report.partial ? 'partial' : 'not ready'}`,
     ...report.capabilities.map((capability) => `capability ${capability.capabilityId}: ${capability.state}`),
     `native provider: Forge Desktop Operator ${report.provider.installedVersion ?? 'not installed'}${report.provider.updateAvailable ? ` (pinned ${report.provider.catalogVersion})` : ''}`,
     `native service: ${report.provider.health.state}`,
@@ -403,7 +443,8 @@ export function formatComputerDoctor(report: ComputerDoctorReport): string {
 
 export function buildComputerCommand(): Command {
   const root = new Command('computer').description('Manage Forge Computer and its native platform provider');
-  root.command('status')
+  root
+    .command('status')
     .description('Show Computer capability and native provider status')
     .option('--json', 'Output JSON')
     .option('--controller-home <path>', 'Override Controller Home')
@@ -411,7 +452,8 @@ export function buildComputerCommand(): Command {
       const report = readComputerStatus(options);
       console.log(options.json ? JSON.stringify(report, null, 2) : formatComputerStatus(report));
     });
-  root.command('setup')
+  root
+    .command('setup')
     .description('Install or repair the pinned native Computer provider')
     .option('--json', 'Output JSON')
     .option('--controller-home <path>', 'Override Controller Home')
@@ -419,7 +461,8 @@ export function buildComputerCommand(): Command {
       const result = runComputerSetup(options);
       console.log(options.json ? JSON.stringify(result, null, 2) : formatComputerStatus(result.status));
     });
-  root.command('update')
+  root
+    .command('update')
     .description('Update the native Computer provider to the Forge-pinned release')
     .option('--json', 'Output JSON')
     .option('--controller-home <path>', 'Override Controller Home')
@@ -427,7 +470,8 @@ export function buildComputerCommand(): Command {
       const result = runComputerUpdate(options);
       console.log(options.json ? JSON.stringify(result, null, 2) : formatComputerStatus(result.status));
     });
-  root.command('doctor')
+  root
+    .command('doctor')
     .description('Diagnose Computer provider compatibility, registration, release, and health')
     .option('--json', 'Output JSON')
     .option('--controller-home <path>', 'Override Controller Home')
@@ -436,7 +480,8 @@ export function buildComputerCommand(): Command {
       console.log(options.json ? JSON.stringify(report, null, 2) : formatComputerDoctor(report));
       if (!report.ok) process.exitCode = 1;
     });
-  root.command('uninstall')
+  root
+    .command('uninstall')
     .description('Uninstall the native Computer provider while retaining provider state by default')
     .option('--purge', 'Also remove Desktop Operator provider state')
     .option('--json', 'Output JSON')
@@ -446,9 +491,11 @@ export function buildComputerCommand(): Command {
       if (options.json) {
         console.log(JSON.stringify({ schemaVersion: 1, product: COMPUTER_PRODUCT_ID, ...result }, null, 2));
       } else {
-        console.log(result.removed
-          ? `Computer provider uninstalled${result.purged ? ' and state purged' : ''}.`
-          : 'Computer provider is not installed.');
+        console.log(
+          result.removed
+            ? `Computer provider uninstalled${result.purged ? ' and state purged' : ''}.`
+            : 'Computer provider is not installed.',
+        );
       }
     });
   return root;

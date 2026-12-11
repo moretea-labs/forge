@@ -158,19 +158,6 @@ function computerSubdomainActionReadiness(
     };
   }
 
-  if (actionId.startsWith('chatgpt_target_')) {
-    const chatgpt = asDetailsRecord(details.chatgpt);
-    if (!chatgpt) return undefined;
-    return {
-      state: chatgpt.ready === true ? 'ready' : 'degraded',
-      reason:
-        chatgpt.ready === true
-          ? 'Computer ChatGPT extension provider is ready.'
-          : 'Computer ChatGPT extension provider is not observed or unavailable.',
-      ...(targetId ? { targetId } : {}),
-    };
-  }
-
   const browser = asDetailsRecord(details.browser);
   if (!browser) return undefined;
   return {

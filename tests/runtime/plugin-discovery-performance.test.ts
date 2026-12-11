@@ -212,10 +212,10 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
       expect(browserIds.some((id) => id.startsWith('plugin.computer.chatgpt_target_'))).toBe(false);
       expect(browserIds.some((id) => id.startsWith('plugin.computer.desktop_'))).toBe(false);
 
-      // Explicit ChatGPT queries still discover chatgpt_target_* actions.
+      // Retired ChatGPT target actions are removed from Computer manifest.
       const explicitChatgpt = searchCapabilityDescriptors('chatgpt target', [computerManifest], 5);
       expect(explicitChatgpt.some((match) => match.capabilityId.startsWith('plugin.computer.chatgpt_target_'))).toBe(
-        true,
+        false,
       );
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });

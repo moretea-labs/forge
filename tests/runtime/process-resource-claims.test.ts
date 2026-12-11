@@ -1781,32 +1781,7 @@ describe('Process Runtime fine-grained resource claims', () => {
       expect(claimsForAssistantPluginAction(action!, repository, 'computer')).toEqual([]);
     }
 
-    const inventory = computer.find((candidate) => candidate.actionId === 'chatgpt_target_inventory');
-    expect(inventory, 'Computer ChatGPT target inventory').toBeDefined();
-    expect(inventory!.readOnly).toBe(true);
-    expect(inventory!.risk).toBe('readonly');
-    expect(inventory!.executionMode).toBeUndefined();
-    expect(inventory!.defaultTimeoutMs).toBe(5_000);
-    expect(claimsForAssistantPluginAction(inventory!, repository, 'computer')).toEqual([]);
-
-    const observe = computer.find((candidate) => candidate.actionId === 'chatgpt_target_observe');
-    expect(observe, 'Computer ChatGPT target observe').toBeDefined();
-    expect(observe!.readOnly).toBe(false);
-    expect(observe!.risk).toBe('workspace_write');
-    expect(observe!.defaultTimeoutMs).toBe(15_000);
-    expect(claimsForAssistantPluginAction(observe!, repository, 'computer')).toEqual([
-      ...canonicalClaim,
-      claimProviderState('browser', 'read'),
-    ]);
-    for (const actionId of ['chatgpt_target_prepare', 'chatgpt_target_dispatch']) {
-      const action = computer.find((candidate) => candidate.actionId === actionId);
-      expect(action, `Computer ChatGPT remote write ${actionId}`).toBeDefined();
-      expect(action!.readOnly).toBe(false);
-      expect(action!.risk).toBe('remote_write');
-      expect(action!.executionMode).toBeUndefined();
-      expect(action!.defaultTimeoutMs).toBe(actionId === 'chatgpt_target_prepare' ? 15_000 : 20_000);
-      expect(action!.resourceClaims.length).toBeGreaterThan(0);
-    }
+    expect(computer.some((candidate) => candidate.actionId.startsWith('chatgpt_target_'))).toBe(false);
   });
 
   test('Browser remote claims are exact-session scoped while provider state remains global (#619)', () => {

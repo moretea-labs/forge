@@ -1,9 +1,4 @@
 import { createHash, randomUUID } from 'crypto';
-import {
-  parseCanonicalChatgptConversationIdentity,
-  type ComputerChatgptConversationIdentity,
-  type ComputerChatgptTargetIdentity,
-} from '../../../packages/plugin-runtime/computer';
 import type {
   ComputerApplicationLaunchProvenance,
   ComputerApplicationTarget,
@@ -26,11 +21,6 @@ import {
   type ComputerSemanticSelector,
 } from '../../../packages/protocols/computer/index';
 import { executeRuntimeComputer, executeRuntimeComputerConsoleUnlock } from '../root/computer-composition';
-import {
-  runtimeComputerChatgptAction,
-  runtimeComputerChatgptInventory,
-  runtimeComputerChatgptLiveProviderStatus,
-} from '../root/computer-chatgpt-target';
 import { runtimeComputerInteractionTargetAuthority } from '../root/computer-target-composition';
 import { currentComputerPlatform } from '../platform/computer-platform';
 import {
@@ -66,27 +56,6 @@ import type {
   AssistantPluginManifest,
   AssistantPluginPermissionScope,
 } from './types';
-
-const COMPUTER_CHATGPT_TARGET_INVENTORY_ACTION = 'chatgpt_target_inventory';
-const COMPUTER_CHATGPT_TARGET_ENSURE_ACTION = 'chatgpt_target_ensure';
-const COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION = 'chatgpt_target_observe';
-const COMPUTER_CHATGPT_TARGET_REFRESH_ACTION = 'chatgpt_target_refresh';
-const COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION = 'chatgpt_target_promote';
-const COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION = 'chatgpt_target_find_marker';
-const COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION = 'chatgpt_target_cleanup';
-const COMPUTER_CHATGPT_TARGET_PREPARE_ACTION = 'chatgpt_target_prepare';
-const COMPUTER_CHATGPT_TARGET_DISPATCH_ACTION = 'chatgpt_target_dispatch';
-const COMPUTER_CHATGPT_TARGET_ACTION_IDS = new Set([
-  COMPUTER_CHATGPT_TARGET_INVENTORY_ACTION,
-  COMPUTER_CHATGPT_TARGET_ENSURE_ACTION,
-  COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION,
-  COMPUTER_CHATGPT_TARGET_REFRESH_ACTION,
-  COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION,
-  COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION,
-  COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION,
-  COMPUTER_CHATGPT_TARGET_PREPARE_ACTION,
-  COMPUTER_CHATGPT_TARGET_DISPATCH_ACTION,
-]);
 
 const DESKTOP_PROVIDER_ID = 'desktop_operator';
 function activeDesktopProviderId(): string {
@@ -281,514 +250,6 @@ export async function executeProtectedConsoleUnlockLifecycle(
     action,
     invocationId,
     ...providerResult,
-  };
-}
-
-function computerChatgptTargetActions(): AssistantPluginActionDescriptor[] {
-  const conversationIdentitySchema = {
-    canonical_url: {
-      type: 'string',
-      minLength: 1,
-      maxLength: 2048,
-      description: 'Canonical existing ChatGPT conversation URL. Computer derives and verifies the conversation id.',
-    },
-  };
-  const bootstrapIdentitySchema = {
-    project_url: {
-      type: 'string',
-      minLength: 1,
-      maxLength: 2048,
-      description:
-        'ChatGPT bootstrap URL used only for one Computer-owned successor: signed-in root or an exact Project page.',
-    },
-    bootstrap_key: {
-      type: 'string',
-      minLength: 1,
-      maxLength: 256,
-      description: 'Stable external-orchestrator identity for one exact Computer-owned ChatGPT bootstrap target.',
-    },
-  };
-  const targetIdentitySchema = { ...conversationIdentitySchema, ...bootstrapIdentitySchema };
-  const targetIdentityOneOf = [{ required: ['canonical_url'] }, { required: ['project_url', 'bootstrap_key'] }];
-  const modeSchema = { type: 'string', enum: ['send', 'resume', 'recover'] };
-  return [
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_INVENTORY_ACTION,
-      title: 'List exact ChatGPT targets',
-      description:
-        'Read ChatGPT conversations observed by the signed-in Computer browser provider without exposing physical tab identifiers.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 5_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'none',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [],
-      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_ENSURE_ACTION,
-      title: 'Ensure exact ChatGPT target',
-      description:
-        'Create or reattach one dedicated Computer-owned target for an existing conversation or one exact ChatGPT Project bootstrap without changing the composer or clicking Send.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'none',
-      defaultTimeoutMs: 15_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'possible',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'write' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: targetIdentitySchema,
-        oneOf: targetIdentityOneOf,
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION,
-      title: 'Observe exact ChatGPT target',
-      description:
-        'Observe one exact existing ChatGPT conversation and composer state through Computer-owned provider binding. Never creates a conversation or clicks Send.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'none',
-      defaultTimeoutMs: 15_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'none',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'read' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: conversationIdentitySchema,
-        required: ['canonical_url'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_REFRESH_ACTION,
-      title: 'Refresh exact ChatGPT target',
-      description:
-        'Close only the attested Computer-owned physical tab for one exact existing conversation and reopen that same conversation with the current browser provider projection. Never changes the composer or clicks Send.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'none',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'possible',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'write' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: conversationIdentitySchema,
-        required: ['canonical_url'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION,
-      title: 'Promote ChatGPT bootstrap target',
-      description:
-        'Atomically transfer one exact Computer-owned bootstrap Surface binding to its proven canonical ChatGPT conversation without sending or changing the composer.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'none',
-      defaultTimeoutMs: 15_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'possible',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'read' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...conversationIdentitySchema,
-          bootstrap_key: bootstrapIdentitySchema.bootstrap_key,
-        },
-        required: ['canonical_url', 'bootstrap_key'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION,
-      title: 'Find submitted ChatGPT marker',
-      description:
-        'Read provider-owned ChatGPT targets for one previously submitted bootstrap marker and return exact conversation identities without sending or changing the composer.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 60_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'none',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'read' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          marker: { type: 'string', minLength: 1, maxLength: 1024 },
-          bootstrap_key: bootstrapIdentitySchema.bootstrap_key,
-        },
-        required: ['marker', 'bootstrap_key'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION,
-      title: 'Clean up inactive ChatGPT targets',
-      description:
-        'Close only Forge Computer-owned ChatGPT tabs whose stable resource keys are not in the supplied active set. User-owned tabs and active targets are preserved.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'none',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: true,
-      foregroundEffect: 'possible',
-      scopes: ['browser.read', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'write' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          active_resource_keys: {
-            type: 'array',
-            minItems: 0,
-            maxItems: 128,
-            uniqueItems: true,
-            items: { type: 'string', minLength: 1, maxLength: 512 },
-          },
-        },
-        required: ['active_resource_keys'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_PREPARE_ACTION,
-      title: 'Prepare exact ChatGPT target',
-      description: 'Replace the composer draft for one exact Computer-owned ChatGPT target without clicking Send.',
-      readOnly: false,
-      risk: 'remote_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 15_000,
-      cancellable: true,
-      idempotent: false,
-      foregroundEffect: 'possible',
-      scopes: ['browser.interact', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'write' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...targetIdentitySchema,
-          prompt: { type: 'string', minLength: 1, maxLength: 60000 },
-          expected_draft: {
-            type: 'string',
-            maxLength: 60000,
-            description:
-              'Mac-only exact compare-and-swap for a model-reconciled stale draft. A changed draft is preserved; this action never sends.',
-          },
-          mode: modeSchema,
-        },
-        required: ['prompt'],
-        oneOf: targetIdentityOneOf,
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: COMPUTER_CHATGPT_TARGET_DISPATCH_ACTION,
-      title: 'Dispatch exact ChatGPT target',
-      description:
-        'Send one prompt to one exact Computer-owned ChatGPT conversation. A claimed but unacknowledged Send remains outcome-unknown and is never automatically replayed.',
-      readOnly: false,
-      risk: 'remote_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 20_000,
-      cancellable: true,
-      idempotent: false,
-      foregroundEffect: 'possible',
-      scopes: ['browser.interact', 'browser.profile'],
-      resourceClaims: [
-        { resource: 'provider-state', mode: 'write' },
-        { resource: 'remote', mode: 'write' },
-      ],
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...targetIdentitySchema,
-          prompt: { type: 'string', minLength: 1, maxLength: 60000 },
-          mode: modeSchema,
-        },
-        required: ['prompt'],
-        oneOf: targetIdentityOneOf,
-        additionalProperties: false,
-      },
-    },
-  ];
-}
-
-function computerChatgptConversationIdentity(args: Record<string, unknown>): ComputerChatgptConversationIdentity {
-  const raw = typeof args.canonical_url === 'string' ? args.canonical_url.trim() : '';
-  if (!raw)
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'canonical_url is required.', {
-      retryable: false,
-    });
-  let parsed: ReturnType<typeof parseCanonicalChatgptConversationIdentity>;
-  try {
-    parsed = parseCanonicalChatgptConversationIdentity(raw);
-  } catch (error) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      error instanceof Error ? error.message : 'Invalid ChatGPT conversation URL.',
-      { retryable: false },
-    );
-  }
-  return {
-    namespace: 'chatgpt.conversation',
-    conversationId: parsed.conversationId,
-    canonicalUrl: parsed.conversationUrl,
-  };
-}
-
-function computerChatgptBootstrapKey(args: Record<string, unknown>): string {
-  const value = typeof args.bootstrap_key === 'string' ? args.bootstrap_key.trim() : '';
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(value)) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'bootstrap_key must be a stable 1-256 character identifier.',
-      { retryable: false },
-    );
-  }
-  return value;
-}
-
-function computerChatgptTargetIdentity(args: Record<string, unknown>): ComputerChatgptTargetIdentity {
-  const canonicalUrl = typeof args.canonical_url === 'string' ? args.canonical_url.trim() : '';
-  const projectUrl = typeof args.project_url === 'string' ? args.project_url.trim() : '';
-  const bootstrapKey = typeof args.bootstrap_key === 'string' ? args.bootstrap_key.trim() : '';
-  if (canonicalUrl && !projectUrl && !bootstrapKey) return computerChatgptConversationIdentity(args);
-  if (canonicalUrl || !projectUrl || !bootstrapKey) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'Use either canonical_url or project_url + bootstrap_key.',
-      { retryable: false },
-    );
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(projectUrl);
-  } catch {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Invalid ChatGPT Project URL.', {
-      retryable: false,
-    });
-  }
-  const isRootBootstrap = parsed.pathname === '/';
-  const isProjectBootstrap = /^\/g\/g-p-[a-z0-9]+(?:-[^/]+)?\/project\/?$/i.test(parsed.pathname);
-  if (
-    parsed.protocol !== 'https:' ||
-    parsed.hostname !== 'chatgpt.com' ||
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash ||
-    (!isRootBootstrap && !isProjectBootstrap)
-  ) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'project_url must be https://chatgpt.com/ or an exact ChatGPT Project page.',
-      { retryable: false },
-    );
-  }
-  return {
-    namespace: 'chatgpt.bootstrap',
-    bootstrapKey: computerChatgptBootstrapKey(args),
-    projectUrl: isRootBootstrap ? 'https://chatgpt.com/' : `https://chatgpt.com${parsed.pathname.replace(/\/+$/, '')}`,
-  };
-}
-
-function computerChatgptMarker(args: Record<string, unknown>): string {
-  const marker = typeof args.marker === 'string' ? args.marker.trim() : '';
-  if (!marker || marker.length > 1024) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'marker is required and must be at most 1024 characters.',
-      { retryable: false },
-    );
-  }
-  return marker;
-}
-
-function computerChatgptActiveResourceKeys(args: Record<string, unknown>): string[] {
-  const raw = args.active_resource_keys;
-  if (!Array.isArray(raw) || raw.length > 128)
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'active_resource_keys must be an array of at most 128 stable resource keys.',
-      { retryable: false },
-    );
-  const keys = raw.map((value) => (typeof value === 'string' ? value.trim() : ''));
-  if (keys.some((value) => !value || value.length > 512) || new Set(keys).size !== keys.length)
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'active_resource_keys must contain unique non-empty strings up to 512 characters.',
-      { retryable: false },
-    );
-  return keys;
-}
-
-function computerChatgptMode(args: Record<string, unknown>): 'send' | 'resume' | 'recover' {
-  const mode = args.mode;
-  return mode === 'resume' || mode === 'recover' ? mode : 'send';
-}
-
-function computerChatgptPrompt(args: Record<string, unknown>): string {
-  const prompt = typeof args.prompt === 'string' ? args.prompt : '';
-  if (!prompt.trim())
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'prompt is required.', { retryable: false });
-  return prompt;
-}
-
-function isComputerChatgptTargetAction(actionId: string): boolean {
-  return COMPUTER_CHATGPT_TARGET_ACTION_IDS.has(actionId);
-}
-
-async function executeComputerChatgptTargetAction(
-  input: AssistantPluginActionExecutionInput,
-): Promise<Record<string, unknown>> {
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_INVENTORY_ACTION) {
-    const inventory = await runtimeComputerChatgptInventory(input.controllerHome, input.timeoutMs);
-    return {
-      conversations: inventory.conversations,
-      complete: inventory.complete,
-      ...(inventory.providerInventoryReady === undefined
-        ? {}
-        : { providerInventoryReady: inventory.providerInventoryReady }),
-      unavailableProviders: inventory.unavailableProviders,
-    };
-  }
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION) {
-    return await runtimeComputerChatgptAction(
-      input.controllerHome,
-      { kind: 'cleanup', activeResourceKeys: computerChatgptActiveResourceKeys(input.args) },
-      input.timeoutMs,
-    );
-  }
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION) {
-    return await runtimeComputerChatgptAction(
-      input.controllerHome,
-      {
-        kind: 'find_marker',
-        marker: computerChatgptMarker(input.args),
-        bootstrapKey: computerChatgptBootstrapKey(input.args),
-      },
-      input.timeoutMs,
-    );
-  }
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION) {
-    const identity = computerChatgptConversationIdentity(input.args);
-    return await runtimeComputerChatgptAction(input.controllerHome, { kind: 'observe', identity }, input.timeoutMs);
-  }
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION) {
-    const identity = computerChatgptConversationIdentity(input.args);
-    const bootstrapKey = computerChatgptBootstrapKey(input.args);
-    const bootstrap = computerTargetAuthority.findSurfaceByStableIdentity(input.controllerHome, {
-      surfaceType: 'browser-tab',
-      ownership: 'provider_owned',
-      resource: { namespace: 'chatgpt.bootstrap', key: bootstrapKey },
-    });
-    if (!bootstrap) {
-      return await runtimeComputerChatgptAction(input.controllerHome, { kind: 'observe', identity }, input.timeoutMs);
-    }
-    return await runtimeComputerChatgptAction(
-      input.controllerHome,
-      { kind: 'promote', targetId: bootstrap.targetId, identity },
-      input.timeoutMs,
-    );
-  }
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_REFRESH_ACTION) {
-    const identity = computerChatgptConversationIdentity(input.args);
-    return await runtimeComputerChatgptAction(input.controllerHome, { kind: 'refresh', identity }, input.timeoutMs);
-  }
-  const identity = computerChatgptTargetIdentity(input.args);
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_ENSURE_ACTION) {
-    return await runtimeComputerChatgptAction(input.controllerHome, { kind: 'ensure', identity }, input.timeoutMs);
-  }
-  const prompt = computerChatgptPrompt(input.args);
-  const mode = computerChatgptMode(input.args);
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_PREPARE_ACTION) {
-    const expectedDraft = input.args.expected_draft;
-    if (expectedDraft !== undefined && (typeof expectedDraft !== 'string' || expectedDraft.length > 60000))
-      throw new AssistantPluginError(
-        'COMPUTER_CHATGPT_EXPECTED_DRAFT_INVALID',
-        'expected_draft must be bounded exact text.',
-        { retryable: false },
-      );
-    return await runtimeComputerChatgptAction(
-      input.controllerHome,
-      { kind: 'prepare', identity, prompt, mode, expectedDraft },
-      input.timeoutMs,
-    );
-  }
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_DISPATCH_ACTION) {
-    return await runtimeComputerChatgptAction(
-      input.controllerHome,
-      { kind: 'dispatch', identity, prompt, mode },
-      input.timeoutMs,
-    );
-  }
-  throw new AssistantPluginError('PLUGIN_ACTION_UNKNOWN', `Unknown Computer ChatGPT target action: ${input.actionId}`, {
-    retryable: false,
-  });
-}
-
-function resolveComputerChatgptAuthorizationContext(
-  input: AssistantPluginActionExecutionInput,
-): AssistantPluginAuthorizationContext | undefined {
-  if (
-    input.actionId === COMPUTER_CHATGPT_TARGET_INVENTORY_ACTION ||
-    input.actionId === COMPUTER_CHATGPT_TARGET_OBSERVE_ACTION ||
-    input.actionId === COMPUTER_CHATGPT_TARGET_FIND_MARKER_ACTION ||
-    input.actionId === COMPUTER_CHATGPT_TARGET_CLEANUP_ACTION
-  )
-    return undefined;
-  if (input.actionId === COMPUTER_CHATGPT_TARGET_PROMOTE_ACTION) {
-    const identity = computerChatgptConversationIdentity(input.args);
-    return { target: { kind: 'chatgpt-conversation', id: identity.conversationId } };
-  }
-  const identity = computerChatgptTargetIdentity(input.args);
-  if (identity.namespace === 'chatgpt.conversation') {
-    return { target: { kind: 'chatgpt-conversation', id: identity.conversationId } };
-  }
-  return {
-    target: {
-      kind: 'chatgpt-project-bootstrap',
-      id: createHash('sha256').update(`${identity.projectUrl}\0${identity.bootstrapKey}`).digest('hex'),
-    },
   };
 }
 
@@ -1249,10 +710,6 @@ function buildComputerManifestInternal(
   const windowsObservationTransport =
     !discoveryOnly && platform === 'linux' && Boolean(resolveWindowsComputerPowerShell());
   const browserReady = browser.enabled && browser.health.ready;
-  const chatgptProvider =
-    !discoveryOnly && context
-      ? runtimeComputerChatgptLiveProviderStatus(context.controllerHome)
-      : { observed: false, ready: false, providerCount: 0 };
   const desktopReady = desktopSupported && desktop?.enabled === true && desktop.health.ready;
   const physicalRepository = desktopSupported && context?.controllerScoped === false;
   const physicalReady = !discoveryOnly && physicalRepository && iosPhysicalDeviceStatus().coreDeviceReady;
@@ -1262,13 +719,7 @@ function buildComputerManifestInternal(
     !discoveryOnly && physicalReady && context ? remoteXpcHidCachedStatus(context.controllerHome) : undefined;
   const physicalInputReady = physicalReady && hidStatus?.available === true;
   const ready = browserReady && desktopReady;
-  const partial =
-    discoveryOnly ||
-    browserReady ||
-    chatgptProvider.ready ||
-    desktopReady ||
-    windowsObservationTransport ||
-    physicalReady;
+  const partial = discoveryOnly || browserReady || desktopReady || windowsObservationTransport || physicalReady;
   const checkedAt = new Date().toISOString();
   return {
     ...browser,
@@ -1287,12 +738,7 @@ function buildComputerManifestInternal(
         'controller-home:repository ios-device interactions and Controller-global UDID lock',
       ],
     },
-    enabled:
-      browser.enabled ||
-      chatgptProvider.ready ||
-      desktop?.enabled === true ||
-      windowsObservationTransport ||
-      physicalReady,
+    enabled: browser.enabled || desktop?.enabled === true || windowsObservationTransport || physicalReady,
     lifecycle: {
       state: discoveryOnly ? 'enabled' : ready ? 'enabled' : partial ? 'degraded' : 'error',
       reason: discoveryOnly
@@ -1301,21 +747,13 @@ function buildComputerManifestInternal(
           ? 'Computer Browser and native Desktop semantic capabilities are ready.'
           : desktopSupported
             ? 'Computer is only partially ready; inspect Browser and native Desktop capability health.'
-            : chatgptProvider.ready
-              ? 'Exact ChatGPT targets are available through the Chrome extension; native Browser/Desktop are unavailable on ' +
-                platform +
-                '.'
-              : 'Computer native Browser/Desktop providers are unavailable on ' +
-                platform +
-                '; inspect exact ChatGPT provider heartbeat separately.',
+            : `Computer native Browser/Desktop providers are unavailable on ${platform}.`,
     },
     health: {
       state: discoveryOnly ? 'degraded' : ready ? 'ready' : partial ? 'degraded' : 'error',
       checkedAt,
       ready,
-      probed: discoveryOnly
-        ? false
-        : browser.health.probed || desktop?.health.probed === true || chatgptProvider.observed,
+      probed: discoveryOnly ? false : browser.health.probed || desktop?.health.probed === true,
       errors:
         ready || discoveryOnly
           ? []
@@ -1398,23 +836,8 @@ function buildComputerManifestInternal(
                     : 'unavailable',
             transport: desktopSupported ? 'coredevice-remotexpc' : 'none',
           },
-          chatgpt: {
-            supported: true,
-            legacyCompatibilityOnly: true,
-            ready: chatgptProvider.ready,
-            state: chatgptProvider.ready ? 'ready' : chatgptProvider.observed ? 'unavailable' : 'unobserved',
-            transport: platform === 'linux' ? 'browser.chrome-extension' : 'native-browser',
-          },
         },
         browser: { ready: browserReady, state: browser.health.state },
-        chatgpt: {
-          supported: true,
-          ready: chatgptProvider.ready,
-          state: chatgptProvider.ready ? 'ready' : chatgptProvider.observed ? 'unavailable' : 'unobserved',
-          provider: 'browser.chrome-extension',
-          providerCount: chatgptProvider.providerCount,
-          siteScope: 'https://chatgpt.com/*',
-        },
         desktop: {
           supported: desktopSupported,
           ready: desktopReady,
@@ -1471,22 +894,10 @@ function buildComputerManifestInternal(
     ],
     capabilities: [
       ...browserCapabilities,
-      {
-        capabilityId: 'computer.chatgpt_target.v1',
-        title: 'Exact ChatGPT targets',
-        description: 'Observe and operate exact ChatGPT conversations through the Computer-owned browser provider.',
-        scopes: ['browser.read', 'browser.interact', 'browser.profile'],
-        actions: [...COMPUTER_CHATGPT_TARGET_ACTION_IDS],
-      },
       ...desktopProductCapabilities(),
       ...(physicalRepository ? iosPhysicalDeviceCapabilities() : []),
     ],
-    actions: [
-      ...browserActions,
-      ...computerChatgptTargetActions(),
-      ...desktopProductActions(),
-      ...(physicalRepository ? iosPhysicalDeviceActions() : []),
-    ],
+    actions: [...browserActions, ...desktopProductActions(), ...(physicalRepository ? iosPhysicalDeviceActions() : [])],
     updatedAt: previousUpdatedAt ?? checkedAt,
   };
 }
@@ -2841,7 +2252,6 @@ export const computerPluginAdapter: AssistantPluginAdapter = {
   buildDiscoveryManifest: buildComputerDiscoveryManifest,
   async resolveAuthorizationContext(input) {
     if (isIosPhysicalDeviceAction(input.actionId)) return resolveIosPhysicalDeviceAuthorizationContext(input);
-    if (isComputerChatgptTargetAction(input.actionId)) return resolveComputerChatgptAuthorizationContext(input);
     if (!isDesktopProductAction(input.actionId)) {
       return resolveBrowserPluginAuthorizationContext(computerNativeBrowserInput(input));
     }
@@ -2849,7 +2259,6 @@ export const computerPluginAdapter: AssistantPluginAdapter = {
   },
   async executeAction(input) {
     if (isIosPhysicalDeviceAction(input.actionId)) return executeIosPhysicalDeviceAction(input);
-    if (isComputerChatgptTargetAction(input.actionId)) return executeComputerChatgptTargetAction(input);
     if (!isDesktopProductAction(input.actionId)) {
       return executeBrowserPluginAction(computerNativeBrowserInput(input));
     }

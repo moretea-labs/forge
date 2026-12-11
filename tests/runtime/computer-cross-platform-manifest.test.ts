@@ -74,7 +74,6 @@ describe('Computer cross-platform manifest contract', () => {
       desktop: { supported: true, transport: 'macos-native-ax' },
       windowsRelay: { supported: false, observationOnly: true },
       iphone: { supported: true, transport: 'coredevice-remotexpc' },
-      chatgpt: { supported: true, legacyCompatibilityOnly: true },
     });
     expect(linux.health.details?.capabilityReadiness).toMatchObject({
       desktop: { supported: false, ready: false, state: 'unsupported', transport: 'none' },

@@ -65,11 +65,9 @@ const legacyBiomeFormatPaths = new Set([
   'src/runtime/plugins/google-tasks-adapter.ts',
   'src/runtime/plugins/ios-adapter.ts',
   'src/runtime/plugins/ios-physical-device.ts',
-  'src/runtime/root/computer-chatgpt-extension-projection.ts',
   'src/runtime/safe-tooling/ios-development.ts',
   'tests/runtime/app-store-connect-plugin.test.ts',
   'tests/runtime/autopilot-runtime.test.ts',
-  'tests/runtime/computer-chatgpt-extension-projection.test.ts',
   'tests/test-manifest.v1.json',
 ]);
 const strictBiomeFiles = biomeFiles.filter((path) => !legacyBiomeFormatPaths.has(path));

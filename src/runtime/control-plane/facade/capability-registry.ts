@@ -409,7 +409,6 @@ const LEGACY_V1_DESKTOP_COMPUTER_ACTIONS = new Set([
 function isComputerNonBrowserAction(capabilityId: string): boolean {
   return (
     capabilityId.startsWith('plugin.computer.desktop_') ||
-    capabilityId.startsWith('plugin.computer.chatgpt_target_') ||
     capabilityId.startsWith('plugin.computer.console_unlock') ||
     capabilityId.startsWith('plugin.computer.iphone_') ||
     capabilityId.startsWith('plugin.computer.ios_device_')
@@ -540,14 +539,10 @@ export function searchCapabilityDescriptors(
   const tokens = capabilityIntentTokens(query);
   const boundedLimit = Math.max(1, Math.min(24, Math.floor(limit)));
 
-  const explicitlyWantsChatgpt = /\bchatgpt\b/i.test(query);
   const explicitlyWantsConsoleUnlock = /\b(console|unlock)\b|解锁|锁屏/i.test(query);
 
   return getIndexedCapabilities(manifests)
     .map(({ descriptor, haystack, words, idWords }): CapabilitySearchMatch | undefined => {
-      if (!explicitlyWantsChatgpt && descriptor.capabilityId.startsWith('plugin.computer.chatgpt_target_')) {
-        return undefined;
-      }
       if (!explicitlyWantsConsoleUnlock && descriptor.capabilityId.startsWith('plugin.computer.console_unlock')) {
         return undefined;
       }

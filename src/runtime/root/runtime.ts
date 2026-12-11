@@ -28,7 +28,6 @@ import {
   startActiveExecutionPowerAssertion,
   type RuntimePowerAssertionHandle,
 } from './active-execution-power-assertion';
-import { closeRuntimeComputerChatgptTarget, ensureRuntimeComputerChatgptTarget } from './computer-chatgpt-target';
 import { normalizeRuntimeDeploymentTopology, type RuntimeDeploymentTopology } from './deployment-topology';
 import {
   removeRuntimeStartupFailureEvidence,
@@ -566,9 +565,6 @@ export class CanonicalForgeRuntime {
       this.readinessState.setDiagnostic('database', 'pass');
       this.publishStatus();
 
-      stage = 'computerProvider';
-      await ensureRuntimeComputerChatgptTarget(this.config.controllerHome);
-
       stage = 'scheduler';
       const standaloneReleaseRoot =
         this.release.executionMode === 'standalone-binary' ? dirname(this.config.releaseManifestPath) : undefined;
@@ -673,7 +669,6 @@ export class CanonicalForgeRuntime {
     if (stage === 'ownership') return 'RUNTIME_OWNERSHIP_CONFLICT';
     if (stage === 'source') return 'RUNTIME_SOURCE_SNAPSHOT_FAILED';
     if (stage === 'database') return 'DATABASE_UNAVAILABLE';
-    if (stage === 'computerProvider') return 'COMPUTER_CHATGPT_PROVIDER_INITIALIZATION_FAILED';
     if (stage === 'supervisor') return 'WORKFLOW_SUPERVISOR_INITIALIZATION_FAILED';
     if (stage === 'scheduler') return 'SCHEDULER_INITIALIZATION_FAILED';
     if (stage === 'localBridge') return 'LOCAL_BRIDGE_STARTUP_FAILED';
@@ -729,7 +724,6 @@ export class CanonicalForgeRuntime {
       // Stop accepting new MCP work before quiescing Scheduler activity, then
       // release the Controller Home claim only after all in-process services stop.
       await this.transport?.close().catch(() => undefined);
-      await closeRuntimeComputerChatgptTarget(this.config.controllerHome).catch(() => undefined);
       await this.dependencies.stopLightweightProcesses(this.config.controllerHome).catch(() => undefined);
       await this.dependencies.stopContextReadHelpers().catch(() => undefined);
       await this.localBridge?.close().catch(() => undefined);
