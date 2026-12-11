@@ -249,6 +249,7 @@ function workerSource(): string {
   return String.raw`#!/usr/bin/env python3
 import argparse
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import signal
@@ -340,11 +341,37 @@ def write_ready_file(path, payload):
     os.replace(tmp, path)
 
 
+@asynccontextmanager
+async def open_rsd_with_retry(host, port, attempts=4, delay=0.25):
+    last_error = None
+    rsd = None
+    for attempt in range(attempts):
+        candidate = RemoteServiceDiscoveryService((host, port))
+        try:
+            await candidate.__aenter__()
+            rsd = candidate
+            break
+        except ConnectionRefusedError as exc:
+            last_error = exc
+            try:
+                await candidate.__aexit__(None, None, None)
+            except Exception:
+                pass
+            if attempt + 1 < attempts:
+                await asyncio.sleep(delay)
+    if rsd is None:
+        raise last_error
+    try:
+        yield rsd
+    finally:
+        await rsd.__aexit__(None, None, None)
+
+
 async def run_worker(args):
     actual_version = package_version('pymobiledevice3')
     if actual_version != args.expected_version:
         raise RuntimeError(f'RemoteXPC HID pymobiledevice3 version mismatch: {actual_version} != {args.expected_version}')
-    async with RemoteServiceDiscoveryService((args.host, args.port)) as rsd:
+    async with open_rsd_with_retry(args.host, args.port) as rsd:
         async with touch_session(rsd) as hid:
             connected = await hid.list_connected_services()
             service_rows = connected.get('connectedServices', []) if isinstance(connected, dict) else []
@@ -377,10 +404,10 @@ async def run_worker(args):
                 'pasteboardTransport': 'independent_rsd',
             }
             shutdown_event = asyncio.Event()
-            screenshot_state = {'rsd': None, 'dvt': None, 'channel': None}
+            screenshot_state = {'dvt': None, 'channel': None}
 
             async def close_screenshot_channel():
-                for key in ('channel', 'dvt', 'rsd'):
+                for key in ('channel', 'dvt'):
                     obj = screenshot_state.get(key)
                     screenshot_state[key] = None
                     if obj is not None:
@@ -397,10 +424,7 @@ async def run_worker(args):
                 for attempt in range(2):
                     try:
                         if screenshot_state['channel'] is None:
-                            s_rsd = RemoteServiceDiscoveryService((args.host, args.port))
-                            await s_rsd.__aenter__()
-                            screenshot_state['rsd'] = s_rsd
-                            s_dvt = DvtProvider(s_rsd)
+                            s_dvt = DvtProvider(rsd)
                             await s_dvt.__aenter__()
                             screenshot_state['dvt'] = s_dvt
                             s_chan = Screenshot(s_dvt)
@@ -1535,6 +1559,11 @@ export function prewarmRemoteXpcHid(
   input: Pick<RemoteXpcHidInput, 'controllerHome' | 'deviceIdentifier' | 'udid'>,
 ): Record<string, unknown> {
   if (testExecutor) return { backend: 'remote-xpc-hid', state: 'test', runnerOwned: false };
+  lastControllerHomes.set(input.deviceIdentifier, input.controllerHome);
+  const existingDaemon = readDaemonRecord(input.controllerHome, input.deviceIdentifier);
+  if (existingDaemon && persistedEndpointActive(existingDaemon.host) !== false) {
+    return { backend: 'remote-xpc-hid', state: 'ready', runnerOwned: false, reusedWorker: true };
+  }
   const worker = workers.get(input.deviceIdentifier);
   if (worker?.readyState === 'ready')
     return { backend: 'remote-xpc-hid', state: 'ready', runnerOwned: false, reusedWorker: true };
@@ -1546,7 +1575,7 @@ export function prewarmRemoteXpcHid(
   const generation = workerGeneration(input.deviceIdentifier);
   warmupFailures.delete(input.deviceIdentifier);
   let warmup!: Promise<void>;
-  warmup = establishWorker(input, generation)
+  warmup = establishDaemon(input)
     .catch((error) => {
       if (workerGeneration(input.deviceIdentifier) === generation) {
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 1024);
@@ -1588,8 +1617,9 @@ export async function awaitRemoteXpcHidPrewarm(
     }
   }
   const waitMs = Math.round((performance.now() - startedAt) * 100) / 100;
+  const daemon = readDaemonRecord(input.controllerHome, input.deviceIdentifier);
   const worker = workers.get(input.deviceIdentifier);
-  if (worker?.readyState === 'ready') {
+  if ((daemon && persistedEndpointActive(daemon.host) !== false) || worker?.readyState === 'ready') {
     return {
       backend: 'remote-xpc-hid',
       state: 'ready',
