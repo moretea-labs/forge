@@ -12,6 +12,7 @@ import {
   googleApiRequest,
   googlePermission,
   loadGoogleTasksPluginConfig,
+  googleDiscoveryPluginState,
   pluginStateFromGoogleAuth,
   resolveGoogleAuth,
   saveGoogleTasksPluginConfig,
@@ -454,11 +455,18 @@ function tasksProvider(config: GoogleTasksPluginConfig, repoRoot?: string): Task
   return config.provider === 'mock' ? mockTasksProvider() : liveTasksProvider(config, repoRoot);
 }
 
-export function buildGoogleTasksPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+function buildGoogleTasksManifestInternal(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  discoveryOnly = false,
+): AssistantPluginManifest {
   const root = repoRoot ?? process.cwd();
   const config = loadGoogleTasksPluginConfig(root, context);
-  const auth = resolveGoogleAuth('tasks', config, { repoRoot: root, controllerHome: context?.controllerHome });
-  const state = pluginStateFromGoogleAuth(config, auth);
+  const discovery = discoveryOnly ? googleDiscoveryPluginState(config, 'Google Tasks') : undefined;
+  const auth = discovery ? undefined : resolveGoogleAuth('tasks', config, { repoRoot: root, controllerHome: context?.controllerHome });
+  const state = discovery ?? pluginStateFromGoogleAuth(config, auth!);
   return {
     schemaVersion: 1,
     manifestVersion: 1,
@@ -475,18 +483,28 @@ export function buildGoogleTasksPluginManifest(previousRevision = 0, previousUpd
     enabled: config.enabled,
     lifecycle: {
       state: state.lifecycleState,
-      reason: !config.enabled
-        ? 'Google Tasks plugin is disabled.'
-        : auth.ready
-          ? `Google Tasks plugin is ready via ${auth.credentialSource}.`
-          : auth.errors[0],
+      reason: discovery
+        ? discovery.lifecycleReason
+        : !config.enabled
+          ? 'Google Tasks plugin is disabled.'
+          : auth!.ready
+            ? `Google Tasks plugin is ready via ${auth!.credentialSource}.`
+            : auth!.errors[0],
     },
     health: state.health,
-    permissions: tasksPermissions(auth.ready),
+    permissions: tasksPermissions(discovery ? false : auth!.ready),
     capabilities: tasksCapabilities(),
     actions: tasksActions(),
     updatedAt: previousUpdatedAt ?? now(),
   };
+}
+
+export function buildGoogleTasksDiscoveryManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildGoogleTasksManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, true);
+}
+
+export function buildGoogleTasksPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildGoogleTasksManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, false);
 }
 
 export async function executeGoogleTasksPluginAction(input: AssistantPluginActionExecutionInput): Promise<Record<string, unknown>> {
@@ -531,6 +549,7 @@ export async function executeGoogleTasksPluginAction(input: AssistantPluginActio
 export const googleTasksPluginAdapter = {
   pluginId: GOOGLE_TASKS_PLUGIN_ID,
   scope: 'controller' as const,
+  buildDiscoveryManifest: buildGoogleTasksDiscoveryManifest,
   buildManifest: buildGoogleTasksPluginManifest,
   executeAction: executeGoogleTasksPluginAction,
 };

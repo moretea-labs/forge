@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FORGE_INSTANCE_SCOPE_KEY, ensureControllerHome } from '../../src/effects/controller-home';
+import { appStoreConnectPluginAdapter } from '../../src/runtime/plugins/app-store-connect-adapter';
 import { installExternalPluginRegistration } from '../../src/runtime/plugins/external-registration';
+import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
+import { googleCalendarPluginAdapter } from '../../src/runtime/plugins/google-calendar-adapter';
+import { googleTasksPluginAdapter } from '../../src/runtime/plugins/google-tasks-adapter';
 import {
   derivePluginReadiness,
   getCachedPluginReadiness,
@@ -703,5 +707,35 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     expect(normalizedReceipt.repoId).toBeUndefined();
     const compatJob = compatibilityPluginJobFromReceipt(normalizedReceipt);
     expect(compatJob.status).toBe('human_attention_required');
+  });
+
+  test('first-party Google and App Store Connect adapters expose discovery-only manifests without live credential probing', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-744-discovery-first-party-'));
+    tempDirs.push(controllerHome);
+    ensureControllerHome(controllerHome);
+    const context = { controllerHome, repoId: 'controller', repoRoot: controllerHome, controllerScoped: true };
+
+    for (const adapter of [
+      gmailPluginAdapter,
+      googleCalendarPluginAdapter,
+      googleTasksPluginAdapter,
+      appStoreConnectPluginAdapter,
+    ]) {
+      const discovery = adapter.buildDiscoveryManifest(0, undefined, controllerHome, context);
+      expect(discovery.health.probed).toBe(false);
+      expect(discovery.health.details).toMatchObject({
+        discoveryOnly: true,
+        readinessDeferred: true,
+      });
+      const readiness = derivePluginReadiness(discovery, { source: 'discovery' });
+      if (!discovery.enabled) {
+        expect(readiness.installation).toBe('disabled');
+        expect(readiness.failureKind).toBe('disabled');
+      } else {
+        expect(readiness.provider).toBe('unprobed');
+        expect(readiness.authorization).toBe('unverified');
+        expect(readiness.failureKind).toBe('unprobed');
+      }
+    }
   });
 });

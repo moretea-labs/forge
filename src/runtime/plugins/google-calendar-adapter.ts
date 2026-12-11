@@ -12,6 +12,7 @@ import {
   googleApiRequest,
   googlePermission,
   loadGoogleCalendarPluginConfig,
+  googleDiscoveryPluginState,
   pluginStateFromGoogleAuth,
   resolveGoogleAuth,
   saveGoogleCalendarPluginConfig,
@@ -391,11 +392,18 @@ function calendarProvider(config: GoogleCalendarPluginConfig, repoRoot?: string)
   return config.provider === 'mock' ? mockCalendarProvider() : liveCalendarProvider(config, repoRoot);
 }
 
-export function buildGoogleCalendarPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+function buildGoogleCalendarManifestInternal(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  discoveryOnly = false,
+): AssistantPluginManifest {
   const root = repoRoot ?? process.cwd();
   const config = loadGoogleCalendarPluginConfig(root, context);
-  const auth = resolveGoogleAuth('calendar', config, { repoRoot: root, controllerHome: context?.controllerHome });
-  const state = pluginStateFromGoogleAuth(config, auth);
+  const discovery = discoveryOnly ? googleDiscoveryPluginState(config, 'Google Calendar') : undefined;
+  const auth = discovery ? undefined : resolveGoogleAuth('calendar', config, { repoRoot: root, controllerHome: context?.controllerHome });
+  const state = discovery ?? pluginStateFromGoogleAuth(config, auth!);
   return {
     schemaVersion: 1,
     manifestVersion: 1,
@@ -412,18 +420,28 @@ export function buildGoogleCalendarPluginManifest(previousRevision = 0, previous
     enabled: config.enabled,
     lifecycle: {
       state: state.lifecycleState,
-      reason: !config.enabled
-        ? 'Google Calendar plugin is disabled.'
-        : auth.ready
-          ? `Google Calendar plugin is ready via ${auth.credentialSource}.`
-          : auth.errors[0],
+      reason: discovery
+        ? discovery.lifecycleReason
+        : !config.enabled
+          ? 'Google Calendar plugin is disabled.'
+          : auth!.ready
+            ? `Google Calendar plugin is ready via ${auth!.credentialSource}.`
+            : auth!.errors[0],
     },
     health: state.health,
-    permissions: calendarPermissions(auth.ready),
+    permissions: calendarPermissions(discovery ? false : auth!.ready),
     capabilities: calendarCapabilities(),
     actions: calendarActions(),
     updatedAt: previousUpdatedAt ?? now(),
   };
+}
+
+export function buildGoogleCalendarDiscoveryManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildGoogleCalendarManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, true);
+}
+
+export function buildGoogleCalendarPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildGoogleCalendarManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, false);
 }
 
 export async function executeGoogleCalendarPluginAction(input: AssistantPluginActionExecutionInput): Promise<Record<string, unknown>> {
@@ -464,6 +482,7 @@ export async function executeGoogleCalendarPluginAction(input: AssistantPluginAc
 export const googleCalendarPluginAdapter = {
   pluginId: GOOGLE_CALENDAR_PLUGIN_ID,
   scope: 'controller' as const,
+  buildDiscoveryManifest: buildGoogleCalendarDiscoveryManifest,
   buildManifest: buildGoogleCalendarPluginManifest,
   executeAction: executeGoogleCalendarPluginAction,
 };

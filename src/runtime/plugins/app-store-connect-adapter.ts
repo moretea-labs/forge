@@ -2100,28 +2100,71 @@ function mockResponse(actionId: string, args: Record<string, unknown>, config: A
   throw new AssistantPluginError('PLUGIN_ACTION_NOT_SUPPORTED', `app_store_connect/${actionId} is not supported.`, { retryable: false });
 }
 
-export function buildAppStoreConnectPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+function buildAppStoreConnectManifestInternal(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  discoveryOnly = false,
+): AssistantPluginManifest {
   const effectiveRepoRoot = repoRoot ?? context?.repoRoot ?? process.cwd();
   const config = loadConfig(effectiveRepoRoot, context?.controllerHome, context?.repoId);
-  const auth = resolveAuth(config);
-  const state = pluginState(config, auth);
-  return {
-    schemaVersion: 1,
-    manifestVersion: 1,
+  const checkedAt = now();
+  const base = {
+    schemaVersion: 1 as const,
+    manifestVersion: 1 as const,
     revision: Math.max(1, previousRevision || 1),
     pluginId: APP_STORE_CONNECT_PLUGIN_ID,
     provider: 'apple',
     displayName: 'App Store Connect API Plugin',
     pluginVersion: '1.14.0',
-    authority: { strategy: 'derived', duplicateStateAllowed: false, sourceOfTruth: ['controller-global:system/plugins/config/app-store-connect.json', 'legacy-import-only:system/plugins/profiles|repositories/<repoId>/plugins/config|.forge/plugins|.repo-harness/plugins', 'env:FORGE_ASC_*'] },
+    authority: { strategy: 'derived' as const, duplicateStateAllowed: false as const, sourceOfTruth: ['controller-global:system/plugins/config/app-store-connect.json', 'legacy-import-only:system/plugins/profiles|repositories/<repoId>/plugins/config|.forge/plugins|.repo-harness/plugins', 'env:FORGE_ASC_*'] },
     enabled: config.enabled,
+    capabilities: capabilities(),
+    actions: actions(),
+    updatedAt: previousUpdatedAt ?? checkedAt,
+  };
+  if (discoveryOnly) {
+    const enabled = config.enabled;
+    const warning = enabled
+      ? 'Discovery-only App Store Connect manifest; live Apple API credential readiness is verified on demand.'
+      : 'App Store Connect plugin is disabled.';
+    return {
+      ...base,
+      lifecycle: { state: enabled ? 'enabled' : 'disabled', reason: warning },
+      health: {
+        state: enabled ? 'degraded' : 'disabled',
+        checkedAt,
+        ready: false,
+        probed: false,
+        errors: [],
+        warnings: [warning],
+        details: {
+          provider: config.provider,
+          discoveryOnly: true,
+          readinessDeferred: true,
+          userFacingStatus: enabled ? 'unprobed' : 'disabled',
+        },
+      },
+      permissions: permissions(false),
+    };
+  }
+  const auth = resolveAuth(config);
+  const state = pluginState(config, auth);
+  return {
+    ...base,
     lifecycle: { state: state.lifecycleState, reason: !config.enabled ? 'App Store Connect plugin is disabled.' : auth.ready ? 'App Store Connect API credentials are ready.' : auth.errors[0] ?? auth.warnings[0] },
     health: state.health,
     permissions: permissions(config.enabled && auth.ready),
-    capabilities: capabilities(),
-    actions: actions(),
-    updatedAt: previousUpdatedAt ?? now(),
   };
+}
+
+export function buildAppStoreConnectDiscoveryManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildAppStoreConnectManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, true);
+}
+
+export function buildAppStoreConnectPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildAppStoreConnectManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, false);
 }
 
 export async function executeAppStoreConnectPluginAction(input: AssistantPluginActionExecutionInput): Promise<Record<string, unknown>> {
@@ -2365,6 +2408,7 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
 export const appStoreConnectPluginAdapter = {
   pluginId: APP_STORE_CONNECT_PLUGIN_ID,
   scope: 'controller' as const,
+  buildDiscoveryManifest: buildAppStoreConnectDiscoveryManifest,
   buildManifest: buildAppStoreConnectPluginManifest,
   executeAction: executeAppStoreConnectPluginAction,
 };

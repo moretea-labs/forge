@@ -442,6 +442,60 @@ export function resolveGoogleReadinessMode(config: GooglePluginConfig, auth: Goo
   return 'missing_token';
 }
 
+export function googleDiscoveryPluginState(
+  config: GooglePluginConfig,
+  displayName: string,
+): {
+  lifecycleState: AssistantPluginLifecycleState;
+  lifecycleReason: string;
+  health: AssistantPluginHealth;
+} {
+  const checkedAt = new Date().toISOString();
+  if (!config.enabled) {
+    return {
+      lifecycleState: 'disabled',
+      lifecycleReason: `${displayName} plugin is disabled.`,
+      health: {
+        state: 'disabled',
+        checkedAt,
+        ready: false,
+        probed: false,
+        errors: [],
+        warnings: ['Plugin is disabled. Enable it before using Google provider actions.'],
+        details: {
+          provider: config.provider,
+          accountEmail: config.accountEmail,
+          discoveryOnly: true,
+          readinessDeferred: true,
+          readinessMode: 'disabled',
+          userFacingStatus: 'disabled',
+        },
+      },
+    };
+  }
+  const warning = `Discovery-only ${displayName} manifest; live OAuth/Keychain readiness is verified on demand.`;
+  return {
+    lifecycleState: 'enabled',
+    lifecycleReason: warning,
+    health: {
+      state: 'degraded',
+      checkedAt,
+      ready: false,
+      probed: false,
+      errors: [],
+      warnings: [warning],
+      details: {
+        provider: config.provider,
+        accountEmail: config.accountEmail,
+        discoveryOnly: true,
+        readinessDeferred: true,
+        readinessMode: 'live_token_unverified',
+        userFacingStatus: 'unprobed',
+      },
+    },
+  };
+}
+
 export function pluginStateFromGoogleAuth(
   config: GooglePluginConfig,
   auth: GoogleAuthState,

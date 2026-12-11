@@ -14,6 +14,7 @@ import {
   googleApiRequest,
   googlePermission,
   loadGmailPluginConfig,
+  googleDiscoveryPluginState,
   pluginStateFromGoogleAuth,
   resolveGoogleAuth,
   saveGmailPluginConfig,
@@ -787,11 +788,18 @@ function gmailProvider(config: GmailPluginConfig, repoRoot?: string): GmailProvi
   return config.provider === 'mock' ? mockGmailProvider() : liveGmailProvider(config, repoRoot);
 }
 
-export function buildGmailPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+function buildGmailManifestInternal(
+  previousRevision = 0,
+  previousUpdatedAt?: string,
+  repoRoot?: string,
+  context?: AssistantPluginBuildContext,
+  discoveryOnly = false,
+): AssistantPluginManifest {
   const root = repoRoot ?? process.cwd();
   const config = loadGmailPluginConfig(root, context);
-  const auth = resolveGoogleAuth('gmail', config, { repoRoot: root, controllerHome: context?.controllerHome });
-  const state = pluginStateFromGoogleAuth(config, auth);
+  const discovery = discoveryOnly ? googleDiscoveryPluginState(config, 'Gmail') : undefined;
+  const auth = discovery ? undefined : resolveGoogleAuth('gmail', config, { repoRoot: root, controllerHome: context?.controllerHome });
+  const state = discovery ?? pluginStateFromGoogleAuth(config, auth!);
   return {
     schemaVersion: 1,
     manifestVersion: 1,
@@ -808,18 +816,28 @@ export function buildGmailPluginManifest(previousRevision = 0, previousUpdatedAt
     enabled: config.enabled,
     lifecycle: {
       state: state.lifecycleState,
-      reason: !config.enabled
-        ? 'Gmail plugin is disabled.'
-        : auth.ready
-          ? `Gmail plugin is ready via ${auth.credentialSource}.`
-          : auth.errors[0],
+      reason: discovery
+        ? discovery.lifecycleReason
+        : !config.enabled
+          ? 'Gmail plugin is disabled.'
+          : auth!.ready
+            ? `Gmail plugin is ready via ${auth!.credentialSource}.`
+            : auth!.errors[0],
     },
     health: state.health,
-    permissions: gmailPermissions(auth.ready),
+    permissions: gmailPermissions(discovery ? false : auth!.ready),
     capabilities: gmailCapabilities(),
     actions: gmailActions(),
     updatedAt: previousUpdatedAt ?? now(),
   };
+}
+
+export function buildGmailDiscoveryManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildGmailManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, true);
+}
+
+export function buildGmailPluginManifest(previousRevision = 0, previousUpdatedAt?: string, repoRoot?: string, context?: AssistantPluginBuildContext): AssistantPluginManifest {
+  return buildGmailManifestInternal(previousRevision, previousUpdatedAt, repoRoot, context, false);
 }
 
 export async function executeGmailPluginAction(input: AssistantPluginActionExecutionInput): Promise<Record<string, unknown>> {
@@ -941,6 +959,7 @@ async function resolveGmailAutomationAuthorizationContext(input: AssistantPlugin
 export const gmailPluginAdapter = {
   pluginId: GMAIL_PLUGIN_ID,
   scope: 'controller' as const,
+  buildDiscoveryManifest: buildGmailDiscoveryManifest,
   buildManifest: buildGmailPluginManifest,
   executeAction: executeGmailPluginAction,
   resolveAuthorizationContext: resolveGmailAutomationAuthorizationContext,
