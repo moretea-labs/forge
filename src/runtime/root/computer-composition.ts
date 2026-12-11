@@ -79,6 +79,26 @@ function ensureComputerComposition(controllerHome: string = resolveControllerHom
   return next;
 }
 
+export function rethrowNormalizedComputerProviderError(
+  error: unknown,
+  unavailableOverride?: { code: string; message: string; details?: Record<string, unknown> },
+): never {
+  if (error instanceof ComputerProviderError) {
+    if (unavailableOverride && error.code === 'COMPUTER_PROVIDER_UNAVAILABLE') {
+      throw new AssistantPluginError(unavailableOverride.code, unavailableOverride.message, {
+        retryable: true,
+        details: unavailableOverride.details,
+      });
+    }
+    throw new AssistantPluginError(error.code, error.detailMessage, {
+      retryable: error.retryable,
+      effectOutcome: error.effectOutcome,
+      details: error.details,
+    });
+  }
+  throw error;
+}
+
 async function executeComputerProviderRequest(
   request: ComputerRuntimeProviderExecutionRequest,
   timeoutMs: number,
@@ -89,14 +109,7 @@ async function executeComputerProviderRequest(
   try {
     return await providers.execute(request, timeoutMs, routing);
   } catch (error) {
-    if (error instanceof ComputerProviderError) {
-      throw new AssistantPluginError(error.code, error.detailMessage, {
-        retryable: error.retryable,
-        effectOutcome: error.effectOutcome,
-        details: error.details,
-      });
-    }
-    throw error;
+    rethrowNormalizedComputerProviderError(error);
   }
 }
 
@@ -165,7 +178,11 @@ export async function executeRuntimeComputerConsoleUnlock(
     );
   }
   const providerRequest: ComputerConsoleUnlockProviderRequest = { ...request, authorization };
-  return await executeComputerProviderRequest(providerRequest, timeoutMs, controllerHome);
+  return await executeComputerProviderRequest(providerRequest, timeoutMs, controllerHome, {
+    providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID,
+    platform: 'darwin',
+    transport: 'macos-native-ax',
+  });
 }
 
 function isDesktopOperatorComputerProvider(provider: unknown): provider is DesktopOperatorComputerProvider {
@@ -194,21 +211,11 @@ export async function executeRuntimeComputerBrowserAutomation(
       return await provider.executeBrowserCompatibility(request, timeoutMs);
     });
   } catch (error) {
-    if (error instanceof ComputerProviderError) {
-      if (error.code === 'COMPUTER_PROVIDER_UNAVAILABLE') {
-        throw new AssistantPluginError(
-          'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
-          'Native Browser compatibility requires the macOS Desktop Operator provider.',
-          { retryable: true, details: { providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID } },
-        );
-      }
-      throw new AssistantPluginError(error.code, error.detailMessage, {
-        retryable: error.retryable,
-        effectOutcome: error.effectOutcome,
-        details: error.details,
-      });
-    }
-    throw error;
+    rethrowNormalizedComputerProviderError(error, {
+      code: 'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
+      message: 'Native Browser compatibility requires the macOS Desktop Operator provider.',
+      details: { providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID },
+    });
   }
 }
 
@@ -477,7 +484,7 @@ export async function activateRuntimeComputerBrowserApplication(
       { retryable: true, details: { browserProduct: product, providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID } },
     );
   }
-  await desktopOperator.executeAction({
+  const opened = await desktopOperator.executeAction({
     controllerHome: input.controllerHome,
     repoId: input.repoId,
     repoRoot: input.repoRoot,
@@ -491,6 +498,30 @@ export async function activateRuntimeComputerBrowserApplication(
     signal: input.signal,
     deadlineAtMs: input.deadlineAtMs,
   });
+  const interactionId = stringValue(objectValue(opened), 'interactionId', 'interaction_id');
+  if (interactionId) {
+    try {
+      await desktopOperator.executeAction({
+        controllerHome: input.controllerHome,
+        repoId: input.repoId,
+        repoRoot: input.repoRoot,
+        pluginId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID,
+        actionId: 'desktop_session_close',
+        requestId: `${input.requestId}:native-browser-foreground:${product}:close`,
+        args: { interaction_id: interactionId },
+        origin: input.origin,
+        jobId: input.jobId,
+        timeoutMs: input.timeoutMs,
+        signal: input.signal,
+        deadlineAtMs: input.deadlineAtMs,
+      });
+    } catch (error) {
+      // Session close is transport hygiene after foreground activation succeeded.
+      process.stderr.write(
+        `[computer-browser-foreground-activate] cleanup_failed ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    }
+  }
 }
 
 export function runtimeComputerProviderSnapshot(

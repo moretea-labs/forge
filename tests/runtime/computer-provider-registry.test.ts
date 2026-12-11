@@ -11,6 +11,8 @@ import {
   ComputerProviderRegistry,
   type ComputerProvider,
 } from '../../packages/plugin-runtime/computer/index';
+import { AssistantPluginError } from '../../src/runtime/plugins/errors';
+import { rethrowNormalizedComputerProviderError } from '../../src/runtime/root/computer-composition';
 
 function provider(
   providerId: string,
@@ -277,5 +279,46 @@ describe('ComputerProviderRegistry authority', () => {
     expect(await inFlight).toEqual({ providerId: 'desktop_operator' });
     expect(registry.inFlightCount()).toBe(0);
     expect(disposedCount).toBe(1);
+  });
+
+  test('rethrowNormalizedComputerProviderError preserves typed effect outcomes and honors unavailable overrides', () => {
+    const unknownOutcome = new ComputerProviderError('COMPUTER_PROVIDER_TIMEOUT', 'Provider timed out after click.', {
+      retryable: false,
+      effectOutcome: 'outcome_unknown',
+      details: { providerId: 'desktop_operator' },
+    });
+    let caught: unknown;
+    try {
+      rethrowNormalizedComputerProviderError(unknownOutcome);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AssistantPluginError);
+    expect(caught).toMatchObject({
+      code: 'COMPUTER_PROVIDER_TIMEOUT',
+      retryable: false,
+      effectOutcome: 'outcome_unknown',
+      details: { providerId: 'desktop_operator' },
+    });
+
+    const unavailable = new ComputerProviderError('COMPUTER_PROVIDER_UNAVAILABLE', 'No provider registered.', {
+      retryable: true,
+    });
+    let overridden: unknown;
+    try {
+      rethrowNormalizedComputerProviderError(unavailable, {
+        code: 'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
+        message: 'Native Browser compatibility requires the macOS Desktop Operator provider.',
+        details: { providerId: 'desktop_operator' },
+      });
+    } catch (error) {
+      overridden = error;
+    }
+    expect(overridden).toBeInstanceOf(AssistantPluginError);
+    expect(overridden).toMatchObject({
+      code: 'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
+      retryable: true,
+      details: { providerId: 'desktop_operator' },
+    });
   });
 });

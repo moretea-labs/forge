@@ -5,8 +5,11 @@ import type {
   ComputerCaptureRegion,
   ComputerTrustedInput,
 } from '../../../packages/protocols/computer/index';
-import { executeRuntimeComputerBrowserAutomation, executeRuntimeComputerBrowserTrustedInput } from '../root/computer-composition';
-import { ComputerProviderError } from '../../../packages/plugin-runtime/computer/index';
+import {
+  executeRuntimeComputerBrowserAutomation,
+  executeRuntimeComputerBrowserTrustedInput,
+  rethrowNormalizedComputerProviderError,
+} from '../root/computer-composition';
 import { AssistantPluginError } from './errors';
 
 export type BrowserAutomationProduct = ComputerBrowserProduct;
@@ -32,14 +35,7 @@ export type BrowserAutomationBrokerAction =
 // authority at the Browser boundary instead of degrading a provider timeout or
 // uncertain mutation into a generic, retryable Browser action failure.
 export function rethrowBrowserAutomationBrokerError(error: unknown): never {
-  if (error instanceof ComputerProviderError) {
-    throw new AssistantPluginError(error.code, error.detailMessage, {
-      retryable: error.retryable,
-      effectOutcome: error.effectOutcome,
-      details: error.details,
-    });
-  }
-  throw error;
+  rethrowNormalizedComputerProviderError(error);
 }
 
 export async function callBrowserAutomationBroker(
