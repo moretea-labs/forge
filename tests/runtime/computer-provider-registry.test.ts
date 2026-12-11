@@ -237,4 +237,45 @@ describe('ComputerProviderRegistry authority', () => {
     expect(registry.inFlightCount()).toBe(0);
     expect(disposedCount).toBe(1);
   });
+
+  test('withActiveProvider tracks in-flight compatibility calls and fails closed for unknown or disposed providers', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let disposedCount = 0;
+
+    const registry = new ComputerProviderRegistry();
+    registry.register({
+      providerId: 'desktop_operator',
+      capabilities: [COMPUTER_OBSERVE_CAPABILITY],
+      platform: 'darwin',
+      transport: 'macos-native-ax',
+      execute: async () => ({ ok: true }),
+      dispose: () => {
+        disposedCount += 1;
+      },
+    });
+
+    await expect(registry.withActiveProvider('missing_provider', async () => ({ ok: true }))).rejects.toMatchObject({
+      code: 'COMPUTER_PROVIDER_UNAVAILABLE',
+    });
+
+    const inFlight = registry.withActiveProvider('desktop_operator', async (provider) => {
+      await gate;
+      return { providerId: provider.providerId };
+    });
+    expect(registry.inFlightCount()).toBe(1);
+
+    registry.dispose();
+    expect(disposedCount).toBe(0);
+    await expect(registry.withActiveProvider('desktop_operator', async () => ({ ok: true }))).rejects.toMatchObject({
+      code: 'COMPUTER_PROVIDER_DISPOSED',
+    });
+
+    release();
+    expect(await inFlight).toEqual({ providerId: 'desktop_operator' });
+    expect(registry.inFlightCount()).toBe(0);
+    expect(disposedCount).toBe(1);
+  });
 });

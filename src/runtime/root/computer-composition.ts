@@ -3,6 +3,7 @@ import {
   ComputerProviderRegistry,
   computerProviderRegistrationSnapshot,
   type ComputerProviderRoutingHint,
+  type ComputerProviderSnapshot,
 } from '../../../packages/plugin-runtime/computer/index';
 import { randomUUID } from 'crypto';
 import {
@@ -33,7 +34,6 @@ import type { AssistantPluginActionExecutionInput } from '../plugins/types';
 
 let computerProviders: ComputerProviderRegistry | undefined;
 let computerProviderCompositionKey: string | undefined;
-let desktopOperatorProvider: DesktopOperatorComputerProvider | undefined;
 const NATIVE_BROWSER_BUNDLE_IDS: Record<ComputerBrowserProduct, string> = {
   chrome: 'com.google.Chrome',
   vivaldi: 'com.vivaldi.Vivaldi',
@@ -62,15 +62,15 @@ function ensureComputerComposition(controllerHome: string = resolveControllerHom
   const next = new ComputerProviderRegistry();
   if (currentComputerPlatform() === 'darwin') {
     const registration = currentDesktopOperatorRegistration(controllerHome);
-    desktopOperatorProvider = createDesktopOperatorComputerProvider({
-      lookupRegistration: (providerPluginId) => {
-        if (providerPluginId !== DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID || !registration) return undefined;
-        return computerProviderRegistrationSnapshot(registration);
-      },
-    });
-    next.register(desktopOperatorProvider);
+    next.register(
+      createDesktopOperatorComputerProvider({
+        lookupRegistration: (providerPluginId) => {
+          if (providerPluginId !== DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID || !registration) return undefined;
+          return computerProviderRegistrationSnapshot(registration);
+        },
+      }),
+    );
   } else {
-    desktopOperatorProvider = undefined;
     if (currentComputerPlatform() === 'linux' && resolveWindowsComputerPowerShell())
       next.register(createWindowsComputerProvider());
   }
@@ -168,20 +168,48 @@ export async function executeRuntimeComputerConsoleUnlock(
   return await executeComputerProviderRequest(providerRequest, timeoutMs, controllerHome);
 }
 
+function isDesktopOperatorComputerProvider(provider: unknown): provider is DesktopOperatorComputerProvider {
+  return (
+    Boolean(provider) &&
+    typeof provider === 'object' &&
+    typeof (provider as Partial<DesktopOperatorComputerProvider>).executeBrowserCompatibility === 'function'
+  );
+}
+
 export async function executeRuntimeComputerBrowserAutomation(
   request: ComputerBrowserAutomationRequest,
   timeoutMs: number,
   controllerHome: string = resolveControllerHome(),
 ): Promise<Record<string, unknown>> {
-  ensureComputerComposition(controllerHome);
-  if (!desktopOperatorProvider) {
-    throw new AssistantPluginError(
-      'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
-      'Native Browser compatibility requires the macOS Desktop Operator provider.',
-      { retryable: true, details: { providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID } },
-    );
+  const providers = ensureComputerComposition(controllerHome);
+  try {
+    return await providers.withActiveProvider(DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID, async (provider) => {
+      if (!isDesktopOperatorComputerProvider(provider)) {
+        throw new AssistantPluginError(
+          'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
+          'Native Browser compatibility requires the macOS Desktop Operator provider.',
+          { retryable: true, details: { providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID } },
+        );
+      }
+      return await provider.executeBrowserCompatibility(request, timeoutMs);
+    });
+  } catch (error) {
+    if (error instanceof ComputerProviderError) {
+      if (error.code === 'COMPUTER_PROVIDER_UNAVAILABLE') {
+        throw new AssistantPluginError(
+          'PLUGIN_BROWSER_NATIVE_COMPATIBILITY_PROVIDER_UNAVAILABLE',
+          'Native Browser compatibility requires the macOS Desktop Operator provider.',
+          { retryable: true, details: { providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID } },
+        );
+      }
+      throw new AssistantPluginError(error.code, error.detailMessage, {
+        retryable: error.retryable,
+        effectOutcome: error.effectOutcome,
+        details: error.details,
+      });
+    }
+    throw error;
   }
-  return await desktopOperatorProvider.executeBrowserCompatibility(request, timeoutMs);
 }
 
 type BrowserTrustedInputSemanticProof = {
@@ -329,6 +357,11 @@ export async function executeRuntimeComputerBrowserTrustedInput(
         },
         timeoutMs,
         controllerHome,
+        {
+          providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID,
+          platform: 'darwin',
+          transport: 'macos-native-ax',
+        },
       );
       const root = objectValue(observed.root);
       const target = objectValue(root?.target);
@@ -381,6 +414,11 @@ export async function executeRuntimeComputerBrowserTrustedInput(
         },
         timeoutMs,
         controllerHome,
+        {
+          providerId: DESKTOP_OPERATOR_PROVIDER_PLUGIN_ID,
+          platform: 'darwin',
+          transport: 'macos-native-ax',
+        },
       );
     } else {
       await desktopOperator.executeAction(
@@ -457,7 +495,7 @@ export async function activateRuntimeComputerBrowserApplication(
 
 export function runtimeComputerProviderSnapshot(
   controllerHome: string = resolveControllerHome(),
-): Array<{ providerId: string; capabilities: string[] }> {
+): ComputerProviderSnapshot[] {
   return ensureComputerComposition(controllerHome).snapshot();
 }
 
@@ -465,5 +503,4 @@ export function disposeRuntimeComputerComposition(): void {
   computerProviders?.dispose();
   computerProviders = undefined;
   computerProviderCompositionKey = undefined;
-  desktopOperatorProvider = undefined;
 }

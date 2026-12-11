@@ -112,22 +112,51 @@ export class ComputerProviderRegistry {
     return matches[0]!;
   }
 
-  async execute(
-    request: ComputerRuntimeProviderExecutionRequest,
-    timeoutMs: number,
-    routing?: ComputerProviderRoutingHint,
-  ): Promise<Record<string, unknown>> {
-    const provider = this.resolve(request.capability, routing);
+  private async runTracked<T>(operation: () => Promise<T>): Promise<T> {
     this.activeExecutions += 1;
     try {
-      const rawResult = await provider.execute(request, timeoutMs);
-      return assertValidComputerProviderResult(request, rawResult);
+      return await operation();
     } finally {
       this.activeExecutions -= 1;
       if (this.disposed && this.activeExecutions === 0 && !this.providersDisposed) {
         this.finalizeDispose();
       }
     }
+  }
+
+  /**
+   * Executes a provider-scoped compatibility operation under the registry's
+   * in-flight lifecycle guard so disposal is deferred until the call settles.
+   */
+  async withActiveProvider<T>(providerId: string, operation: (provider: ComputerProvider) => Promise<T>): Promise<T> {
+    if (this.disposed) {
+      throw new ComputerProviderError(
+        'COMPUTER_PROVIDER_DISPOSED',
+        `Computer provider registry is disposed and cannot access ${providerId}.`,
+        { retryable: true, details: { providerId } },
+      );
+    }
+    const provider = this.providers.get(providerId);
+    if (!provider) {
+      throw new ComputerProviderError(
+        'COMPUTER_PROVIDER_UNAVAILABLE',
+        `Computer provider ${providerId} is not registered.`,
+        { retryable: true, details: { providerId } },
+      );
+    }
+    return await this.runTracked(() => operation(provider));
+  }
+
+  async execute(
+    request: ComputerRuntimeProviderExecutionRequest,
+    timeoutMs: number,
+    routing?: ComputerProviderRoutingHint,
+  ): Promise<Record<string, unknown>> {
+    const provider = this.resolve(request.capability, routing);
+    return await this.runTracked(async () => {
+      const rawResult = await provider.execute(request, timeoutMs);
+      return assertValidComputerProviderResult(request, rawResult);
+    });
   }
 
   private finalizeDispose(): void {

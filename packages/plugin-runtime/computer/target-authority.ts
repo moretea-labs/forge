@@ -27,7 +27,7 @@ export type ComputerSurfaceVisibility = 'repositories' | 'controller';
  * provider-specific tab/window handles are deliberately excluded.
  */
 export interface ComputerSurfaceResourceIdentity {
-  /** Stable semantic namespace, for example chatgpt.conversation. */
+  /** Stable semantic namespace, for example desktop.application or browser.tab. */
   namespace: string;
   /** Provider-independent durable resource key inside the namespace. */
   key: string;

@@ -1157,6 +1157,7 @@ async function executeDesktopProductAction(
   actionId: string,
   args: Record<string, unknown>,
   interactionId?: string,
+  providerId?: string,
 ): Promise<Record<string, unknown>> {
   const descriptor = desktopProductActions().find((action) => action.actionId === actionId);
   if (!descriptor)
@@ -1165,10 +1166,15 @@ async function executeDesktopProductAction(
       `Computer product action ${actionId} is not registered.`,
       { retryable: false },
     );
+  const platform = currentComputerPlatform();
   return await executeRuntimeComputer(
     desktopComputerRequest(actionId, args, interactionId),
     input.timeoutMs ?? descriptor.defaultTimeoutMs ?? 30_000,
     input.controllerHome,
+    {
+      providerId: providerId ?? activeDesktopProviderId(),
+      ...(platform === 'darwin' || platform === 'linux' || platform === 'win32' ? { platform } : {}),
+    },
   );
 }
 
@@ -1176,8 +1182,9 @@ async function executeRetainedDesktopAction(
   input: AssistantPluginActionExecutionInput,
   args: Record<string, unknown>,
   interactionId?: string,
+  providerId?: string,
 ): Promise<Record<string, unknown>> {
-  return await executeDesktopProductAction(input, input.actionId, args, interactionId);
+  return await executeDesktopProductAction(input, input.actionId, args, interactionId, providerId);
 }
 
 function isMissingProviderSessionFailure(error: unknown): error is AssistantPluginError {
@@ -1621,6 +1628,11 @@ async function openDesktopTarget(
             },
             input.timeoutMs ?? 10_000,
             input.controllerHome,
+            {
+              providerId: WINDOWS_COMPUTER_PROVIDER_ID,
+              platform: 'linux',
+              transport: 'wsl-windows-uia-powershell',
+            },
           );
           if (
             observed.pid !== binding.processId ||
@@ -1666,6 +1678,10 @@ async function openDesktopTarget(
                   },
                   input.timeoutMs ?? 30_000,
                   input.controllerHome,
+                  {
+                    providerId: binding.providerId,
+                    ...(currentComputerPlatform() === 'darwin' ? { platform: 'darwin' as const } : {}),
+                  },
                 )
               : await provider.executeAction(
                   providerInput(
@@ -2121,6 +2137,7 @@ async function executeDesktopSemanticAction(
           DESKTOP_ELEMENT_ACTION_ACTION,
           providerArgs,
           binding.providerSessionId,
+          binding.providerId,
         );
       } catch (error) {
         if (isMissingProviderSessionFailure(error)) throw staleProviderBinding(targetId, true);
@@ -2145,7 +2162,7 @@ async function executeDesktopSemanticAction(
     }
     const { target_id: _targetId, ...rest } = input.args;
     try {
-      const result = await executeRetainedDesktopAction(input, rest, binding.providerSessionId);
+      const result = await executeRetainedDesktopAction(input, rest, binding.providerSessionId, binding.providerId);
       if (input.actionId === DESKTOP_ELEMENT_OBSERVE_ACTION) {
         if (!Number.isSafeInteger(result.snapshotRevision) || Number(result.snapshotRevision) < 1) {
           throw new AssistantPluginError(
