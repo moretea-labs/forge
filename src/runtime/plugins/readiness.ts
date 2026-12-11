@@ -145,6 +145,15 @@ function deriveDesktopSubdomainReadiness(
       targetId,
     );
   }
+  if (desktop.state === 'unprobed') {
+    return withOptionalTarget(
+      {
+        state: 'unprobed',
+        reason: 'Computer native Desktop capability has not been probed yet.',
+      },
+      targetId,
+    );
+  }
   const ready = desktop.ready === true;
   return withOptionalTarget(
     {
@@ -174,6 +183,15 @@ function deriveIphoneSubdomainReadiness(
       targetId,
     );
   }
+  if (iphone.state === 'unprobed') {
+    return withOptionalTarget(
+      {
+        state: 'unprobed',
+        reason: 'Computer physical iPhone capability has not been probed yet.',
+      },
+      targetId,
+    );
+  }
   const isObserveOnly = /_(list|status|observe|screenshot|inspect|info)$/.test(actionId);
   const domainReady = isObserveOnly
     ? iphone.observationReady === true || iphone.ready === true
@@ -196,6 +214,15 @@ function deriveBrowserSubdomainReadiness(
 ): ActionReadinessEntry | undefined {
   const browser = asDetailsRecord(capabilityReadiness?.browser) ?? asDetailsRecord(details.browser);
   if (!browser) return undefined;
+  if (browser.state === 'unprobed') {
+    return withOptionalTarget(
+      {
+        state: 'unprobed',
+        reason: 'Computer native Browser capability has not been probed yet.',
+      },
+      targetId,
+    );
+  }
   const ready = browser.ready === true;
   return withOptionalTarget(
     {
@@ -225,6 +252,72 @@ function computerSubdomainActionReadiness(
     return deriveIphoneSubdomainReadiness(details, capabilityReadiness, actionId, targetId);
   }
   return deriveBrowserSubdomainReadiness(details, capabilityReadiness, targetId);
+}
+
+function deriveStructuredSubdomainEntry(
+  domain: Record<string, unknown> | undefined,
+  label: string,
+  targetId?: string,
+): ActionReadinessEntry | undefined {
+  if (!domain) return undefined;
+  if (domain.supported === false || domain.state === 'unsupported') {
+    return withOptionalTarget(
+      {
+        state: 'blocked',
+        reason: `${label} is unsupported on this host platform.`,
+      },
+      targetId,
+    );
+  }
+  if (domain.state === 'unprobed' || domain.probed === false) {
+    return withOptionalTarget(
+      {
+        state: 'unprobed',
+        reason: `${label} has not been probed yet.`,
+      },
+      targetId,
+    );
+  }
+  const ready = domain.ready === true || domain.state === 'ready';
+  return withOptionalTarget(
+    {
+      state: ready ? 'ready' : 'degraded',
+      reason: ready ? `${label} is ready.` : `${label} is not ready.`,
+    },
+    targetId,
+  );
+}
+
+function iosSubdomainActionReadiness(
+  manifest: AssistantPluginManifest,
+  actionId: string,
+  targetId?: string,
+): ActionReadinessEntry | undefined {
+  if (manifest.pluginId !== 'ios' || !manifest.enabled) return undefined;
+  const details = asDetailsRecord(manifest.health.details);
+  if (!details) return undefined;
+  const capabilityReadiness = asDetailsRecord(details.capabilityReadiness);
+  if (!capabilityReadiness) return undefined;
+
+  if (actionId.startsWith('agent_device_')) {
+    return deriveStructuredSubdomainEntry(
+      asDetailsRecord(capabilityReadiness.agentDevice),
+      'iOS agent-device capability',
+      targetId,
+    );
+  }
+  if (actionId.startsWith('physical_device_') || actionId.startsWith('iphone_')) {
+    return deriveStructuredSubdomainEntry(
+      asDetailsRecord(capabilityReadiness.physicalDevice),
+      'iOS CoreDevice physical-device capability',
+      targetId,
+    );
+  }
+  return deriveStructuredSubdomainEntry(
+    asDetailsRecord(capabilityReadiness.development),
+    'iOS Xcode/Simulator development capability',
+    targetId,
+  );
 }
 
 function deriveDiagnosticSignals(manifest: AssistantPluginManifest): DiagnosticSignals {
@@ -319,7 +412,9 @@ function resolveActionReadiness(
   options: PluginReadinessDeriveOptions,
 ): AssistantPluginReadinessDimensions['actionReadiness'] {
   if (!options.actionId) return undefined;
-  const subdomain = computerSubdomainActionReadiness(manifest, options.actionId, options.targetId);
+  const subdomain =
+    computerSubdomainActionReadiness(manifest, options.actionId, options.targetId) ??
+    iosSubdomainActionReadiness(manifest, options.actionId, options.targetId);
   if (subdomain) return { [options.actionId]: subdomain };
 
   const state: ActionReadinessEntry['state'] =

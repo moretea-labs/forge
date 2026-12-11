@@ -271,6 +271,7 @@ function probeStatus(repoRoot?: string) {
   if (hooks.platform() !== 'darwin') {
     return {
       available: false,
+      probed: true,
       expectedVersion: IOS_AGENT_DEVICE_VERSION,
       supportedVersionPolicy: '>=0.19.3 <0.21.0 with reviewed command contract',
       detectedVersion: undefined,
@@ -336,6 +337,7 @@ function probeStatus(repoRoot?: string) {
     capabilityProfile.batch.supported;
   return {
     available,
+    probed: true,
     expectedVersion: IOS_AGENT_DEVICE_VERSION,
     supportedVersionPolicy: '>=0.19.3 <0.21.0 with reviewed command contract',
     detectedVersion,
@@ -360,6 +362,7 @@ function unprobedAgentDeviceStatus(repoRoot?: string): ReturnType<typeof probeSt
   const typedClient = typedAgentDeviceIdentity({ repoRoot });
   return {
     available: false,
+    probed: false,
     expectedVersion: IOS_AGENT_DEVICE_VERSION,
     supportedVersionPolicy: '>=0.19.3 <0.21.0 with reviewed command contract',
     detectedVersion: undefined,
@@ -440,6 +443,7 @@ async function probeStatusAsync(
     capabilityProfile.batch.supported;
   return {
     available,
+    probed: true,
     expectedVersion: IOS_AGENT_DEVICE_VERSION,
     supportedVersionPolicy: '>=0.19.3 <0.21.0 with reviewed command contract',
     detectedVersion,

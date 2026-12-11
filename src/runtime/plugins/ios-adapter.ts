@@ -74,11 +74,11 @@ function iosWorkflowConfigFor(input: AssistantPluginActionExecutionInput) {
   return result.config;
 }
 
-function userFacingIosStatus(): Record<string, unknown> {
+function userFacingIosStatus(repoRoot: string): Record<string, unknown> {
   const xcode = iosXcodeStatusSnapshot().status;
   const discovery = iosProjectDiscover({
     repoId: 'probe',
-    canonicalRoot: process.cwd(),
+    canonicalRoot: repoRoot,
     activeCheckoutId: 'active',
   } as RepositoryRecord);
   if (xcode && 'ready' in xcode && !xcode.ready && 'error' in xcode) {
@@ -115,11 +115,23 @@ function health(repoRoot: string): AssistantPluginHealth {
   const agentDevice = iosAgentDeviceStatus({ repoRoot });
   const semanticReady = agentDevice.available === true;
   const pluginReady = platformOk && (developmentReady || physicalReady || semanticReady);
+  const agentDeviceProbed = agentDevice.probed === true;
   const warnings: string[] = [];
   if (!platformOk) warnings.push('iOS capabilities require a macOS host.');
-  if (platformOk && !developmentReady)
-    warnings.push('Xcode/Simulator development capability is not fully ready on this host.');
-  if (platformOk && !physicalReady) warnings.push('CoreDevice physical-iPhone capability is not ready on this host.');
+  if (platformOk && !developmentReady) {
+    warnings.push(
+      xcodeSnapshot.probed
+        ? 'Xcode/Simulator development capability is not fully ready on this host.'
+        : 'Xcode/Simulator readiness is unprobed in this process; live probe runs on demand.',
+    );
+  }
+  if (platformOk && !physicalReady) {
+    warnings.push(
+      physicalDevice.probed
+        ? 'CoreDevice physical-iPhone capability is not ready on this host.'
+        : 'CoreDevice physical-iPhone readiness is unprobed in this process; live probe runs on demand.',
+    );
+  }
   if (!discovery.ready) warnings.push('No .xcworkspace/.xcodeproj/Package.swift discovered in this repository yet.');
   const status = userFacingStatusFrom(
     developmentReady,
@@ -131,7 +143,7 @@ function health(repoRoot: string): AssistantPluginHealth {
     state: !platformOk ? 'disabled' : pluginReady ? 'ready' : 'degraded',
     checkedAt: now(),
     ready: pluginReady,
-    probed: xcodeSnapshot.probed || physicalDevice.probed || Boolean(agentDevice.available),
+    probed: xcodeSnapshot.probed || physicalDevice.probed || agentDeviceProbed,
     errors: [],
     warnings,
     details: {
@@ -144,6 +156,47 @@ function health(repoRoot: string): AssistantPluginHealth {
         development: developmentReady,
         physicalDevice: physicalReady,
         semanticAgentDevice: semanticReady,
+      },
+      capabilityReadiness: {
+        development: {
+          supported: platformOk,
+          ready: developmentReady,
+          probed: xcodeSnapshot.probed,
+          state: !platformOk
+            ? 'unsupported'
+            : !xcodeSnapshot.probed
+              ? 'unprobed'
+              : developmentReady
+                ? 'ready'
+                : 'degraded',
+          transport: platformOk ? 'xcodebuild-simctl' : 'none',
+        },
+        physicalDevice: {
+          supported: platformOk,
+          ready: physicalReady,
+          probed: physicalDevice.probed,
+          state: !platformOk
+            ? 'unsupported'
+            : !physicalDevice.probed
+              ? 'unprobed'
+              : physicalReady
+                ? 'ready'
+                : 'unavailable',
+          transport: platformOk ? 'coredevice' : 'none',
+        },
+        agentDevice: {
+          supported: platformOk,
+          ready: semanticReady,
+          probed: agentDeviceProbed,
+          state: !platformOk
+            ? 'unsupported'
+            : !agentDeviceProbed
+              ? 'unprobed'
+              : semanticReady
+                ? 'ready'
+                : 'unavailable',
+          transport: platformOk ? 'agent-device-cli' : 'none',
+        },
       },
       xcode:
         xcode && 'ready' in xcode
@@ -602,7 +655,7 @@ export async function executeIosPluginAction(
 
   switch (input.actionId) {
     case 'xcode_status':
-      return { ...iosXcodeStatus(), userFacingStatus: userFacingIosStatus() };
+      return { ...iosXcodeStatus(), userFacingStatus: userFacingIosStatus(input.repoRoot) };
     case 'list_simulators': {
       const inventory = iosSimulatorsList({
         runtime: stringValue(input.args.runtime),
@@ -955,7 +1008,33 @@ export function buildIosPluginDiscoveryManifest(
     warnings: enabled
       ? ['Discovery-only iOS manifest; live Xcode/Simulator/device readiness is verified on demand.']
       : ['iOS capabilities require a macOS host.'],
-    details: { discoveryOnly: true, readinessDeferred: true },
+    details: {
+      discoveryOnly: true,
+      readinessDeferred: true,
+      capabilityReadiness: {
+        development: {
+          supported: enabled,
+          ready: false,
+          probed: false,
+          state: enabled ? 'unprobed' : 'unsupported',
+          transport: enabled ? 'xcodebuild-simctl' : 'none',
+        },
+        physicalDevice: {
+          supported: enabled,
+          ready: false,
+          probed: false,
+          state: enabled ? 'unprobed' : 'unsupported',
+          transport: enabled ? 'coredevice' : 'none',
+        },
+        agentDevice: {
+          supported: enabled,
+          ready: false,
+          probed: false,
+          state: enabled ? 'unprobed' : 'unsupported',
+          transport: enabled ? 'agent-device-cli' : 'none',
+        },
+      },
+    },
   };
   return {
     schemaVersion: 1,

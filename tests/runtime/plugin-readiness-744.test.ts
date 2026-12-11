@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FORGE_INSTANCE_SCOPE_KEY, ensureControllerHome } from '../../src/effects/controller-home';
 import { appStoreConnectPluginAdapter } from '../../src/runtime/plugins/app-store-connect-adapter';
+import { buildIosPluginDiscoveryManifest } from '../../src/runtime/plugins/ios-adapter';
 import { installExternalPluginRegistration } from '../../src/runtime/plugins/external-registration';
 import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
 import { googleCalendarPluginAdapter } from '../../src/runtime/plugins/google-calendar-adapter';
@@ -737,5 +738,101 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
         expect(readiness.failureKind).toBe('unprobed');
       }
     }
+  });
+
+  test('iOS discovery and mixed probed manifests derive subdomain action readiness without treating unprobed as degraded', () => {
+    const discovery = buildIosPluginDiscoveryManifest();
+    expect(discovery.health.probed).toBe(false);
+    const discoveryCaps = (discovery.health.details as Record<string, unknown>)?.capabilityReadiness as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(discoveryCaps.development.probed).toBe(false);
+    expect(discoveryCaps.physicalDevice.probed).toBe(false);
+    expect(discoveryCaps.agentDevice.probed).toBe(false);
+    if (discovery.enabled) {
+      expect(discoveryCaps.development.state).toBe('unprobed');
+      expect(derivePluginReadiness(discovery, { actionId: 'build' }).actionReadiness?.build.state).toBe('unprobed');
+      expect(
+        derivePluginReadiness(discovery, { actionId: 'agent_device_snapshot' }).actionReadiness?.agent_device_snapshot
+          .state,
+      ).toBe('unprobed');
+    }
+
+    const mixedIosManifest = makeManifest({
+      pluginId: 'ios',
+      displayName: 'iOS Development',
+      health: {
+        state: 'ready',
+        ready: true,
+        probed: true,
+        checkedAt: '2026-12-11T00:00:00.000Z',
+        errors: [],
+        warnings: [],
+        details: {
+          capabilityReadiness: {
+            development: { supported: true, ready: true, probed: true, state: 'ready', transport: 'xcodebuild-simctl' },
+            physicalDevice: {
+              supported: true,
+              ready: false,
+              probed: true,
+              state: 'unavailable',
+              transport: 'coredevice',
+            },
+            agentDevice: {
+              supported: true,
+              ready: false,
+              probed: false,
+              state: 'unprobed',
+              transport: 'agent-device-cli',
+            },
+          },
+        },
+      },
+    });
+    expect(derivePluginReadiness(mixedIosManifest, { actionId: 'build' }).actionReadiness?.build.state).toBe('ready');
+    expect(
+      derivePluginReadiness(mixedIosManifest, { actionId: 'agent_device_snapshot' }).actionReadiness
+        ?.agent_device_snapshot.state,
+    ).toBe('unprobed');
+    expect(
+      derivePluginReadiness(mixedIosManifest, { actionId: 'physical_device_status' }).actionReadiness
+        ?.physical_device_status.state,
+    ).toBe('degraded');
+
+    const mixedComputerManifest = makeManifest({
+      pluginId: 'computer',
+      displayName: 'Computer',
+      health: {
+        state: 'ready',
+        ready: true,
+        probed: true,
+        checkedAt: '2026-12-11T00:00:00.000Z',
+        errors: [],
+        warnings: [],
+        details: {
+          capabilityReadiness: {
+            browser: { supported: true, ready: true, state: 'ready', transport: 'native-browser' },
+            desktop: { supported: true, ready: false, state: 'unprobed', transport: 'macos-native-ax' },
+            iphone: {
+              supported: true,
+              observationReady: false,
+              inputReady: false,
+              ready: false,
+              state: 'unprobed',
+              transport: 'coredevice-remotexpc',
+            },
+          },
+        },
+      },
+    });
+    expect(
+      derivePluginReadiness(mixedComputerManifest, { actionId: 'desktop_observe' }).actionReadiness?.desktop_observe
+        .state,
+    ).toBe('unprobed');
+    expect(
+      derivePluginReadiness(mixedComputerManifest, { actionId: 'physical_device_observe' }).actionReadiness
+        ?.physical_device_observe.state,
+    ).toBe('unprobed');
   });
 });
