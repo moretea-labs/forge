@@ -413,4 +413,72 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
     expect(result.readiness.actionReadiness?.send_ping?.state).toBe('degraded');
     expect(result.readiness.actionReadiness?.send_ping?.targetId).toBe('workspace-a');
   });
+
+  test('decouples Computer subdomain actionReadiness across desktop, browser, and iphone and uses lifecycle reason when ready', () => {
+    const partialComputer = makeManifest({
+      pluginId: 'computer',
+      displayName: 'Forge Computer',
+      lifecycle: {
+        state: 'degraded',
+        reason: 'Computer is only partially ready; inspect Browser and native Desktop capability health.',
+      },
+      health: {
+        state: 'degraded',
+        ready: false,
+        probed: true,
+        checkedAt: '2026-12-11T00:00:00.000Z',
+        errors: ['Browser provider unavailable'],
+        warnings: [],
+        details: {
+          browser: { ready: false, state: 'degraded' },
+          desktop: { supported: true, ready: true, state: 'ready' },
+          iphone: { supported: false, ready: false, observationReady: false, inputReady: false },
+        },
+      },
+    });
+
+    const desktopReadiness = derivePluginReadiness(partialComputer, {
+      source: 'live_probe',
+      actionId: 'desktop_element_action',
+      nowMs: Date.parse('2026-12-11T00:00:05.000Z'),
+    });
+    expect(desktopReadiness.actionReadiness?.desktop_element_action?.state).toBe('ready');
+
+    const browserReadiness = derivePluginReadiness(partialComputer, {
+      source: 'live_probe',
+      actionId: 'open_url',
+      nowMs: Date.parse('2026-12-11T00:00:05.000Z'),
+    });
+    expect(browserReadiness.actionReadiness?.open_url?.state).toBe('degraded');
+
+    const iphoneReadiness = derivePluginReadiness(partialComputer, {
+      source: 'live_probe',
+      actionId: 'iphone_list_devices',
+      nowMs: Date.parse('2026-12-11T00:00:05.000Z'),
+    });
+    expect(iphoneReadiness.actionReadiness?.iphone_list_devices?.state).toBe('blocked');
+
+    const readyComputer = makeManifest({
+      pluginId: 'computer',
+      displayName: 'Forge Computer',
+      lifecycle: {
+        state: 'enabled',
+        reason: 'Computer Browser and native Desktop semantic capabilities are ready.',
+      },
+      health: {
+        state: 'ready',
+        ready: true,
+        probed: true,
+        checkedAt: '2026-12-11T00:00:00.000Z',
+        errors: [],
+        warnings: ['Native browser attach is the single selected provider; CDP and managed browsers are not automatic alternatives.'],
+      },
+    });
+    const readyDerived = derivePluginReadiness(readyComputer, {
+      source: 'live_probe',
+      nowMs: Date.parse('2026-12-11T00:00:05.000Z'),
+    });
+    expect(readyDerived.failureKind).toBe('none');
+    expect(readyDerived.summaryReason).toBe('Computer Browser and native Desktop semantic capabilities are ready.');
+  });
 });

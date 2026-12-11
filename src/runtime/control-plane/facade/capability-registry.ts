@@ -389,6 +389,33 @@ function capabilityIntentTokens(query: string): string[] {
   return [...tokens];
 }
 
+const PRIMARY_DESKTOP_COMPUTER_ACTIONS = new Set([
+  'plugin.computer.desktop_target_open',
+  'plugin.computer.desktop_target_list',
+  'plugin.computer.desktop_target_close',
+  'plugin.computer.desktop_element_observe',
+  'plugin.computer.desktop_element_action',
+  'plugin.computer.desktop_screenshot',
+  'plugin.computer.desktop_open_url',
+]);
+
+const LEGACY_V1_DESKTOP_COMPUTER_ACTIONS = new Set([
+  'plugin.computer.desktop_observe',
+  'plugin.computer.desktop_press',
+  'plugin.computer.desktop_type_text',
+  'plugin.computer.desktop_select_rows',
+]);
+
+function isComputerNonBrowserAction(capabilityId: string): boolean {
+  return (
+    capabilityId.startsWith('plugin.computer.desktop_') ||
+    capabilityId.startsWith('plugin.computer.chatgpt_target_') ||
+    capabilityId.startsWith('plugin.computer.console_unlock') ||
+    capabilityId.startsWith('plugin.computer.iphone_') ||
+    capabilityId.startsWith('plugin.computer.ios_device_')
+  );
+}
+
 function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ label: string; score: number }> {
   const normalized = normalizedCapabilityText(query);
   const capabilityId = descriptor.capabilityId;
@@ -459,14 +486,25 @@ function intentBoosts(query: string, descriptor: CapabilityDescriptor): Array<{ 
       boosts.push({ label: 'tasks-domain', score: 60 });
     }
   }
-  if (/桌面|截图|截屏|屏幕|点击|鼠标|键盘|窗口|\b(desktop|screenshot|screen|click|mouse|keyboard)\b/.test(query.toLowerCase())) {
-    if (capabilityId.startsWith('plugin.computer.desktop_')) {
-      boosts.push({ label: 'desktop-domain', score: 58 });
+  if (
+    /桌面|截图|截屏|屏幕|点击|鼠标|键盘|窗口|电脑|操作电脑|控制电脑|\b(desktop|computer|gui|screenshot|screen|click|mouse|keyboard)\b/.test(
+      query.toLowerCase(),
+    )
+  ) {
+    if (PRIMARY_DESKTOP_COMPUTER_ACTIONS.has(capabilityId)) {
+      boosts.push({ label: 'desktop-domain', score: 66 });
+    } else if (LEGACY_V1_DESKTOP_COMPUTER_ACTIONS.has(capabilityId)) {
+      boosts.push({ label: 'desktop-domain-legacy', score: 42 });
+    } else if (capabilityId.startsWith('plugin.computer.desktop_')) {
+      boosts.push({ label: 'desktop-domain', score: 54 });
     }
   }
-  if (/浏览器|网页|标签页|\b(browser|webpage|tab|playwright)\b/.test(query.toLowerCase())) {
-    if (capabilityId.startsWith('plugin.computer.') || capabilityId.startsWith('plugin.browser.')) {
-      boosts.push({ label: 'browser-domain', score: 44 });
+  if (/浏览器|网页|标签页|chrome|vivaldi|\b(browser|webpage|tab|playwright)\b/.test(query.toLowerCase())) {
+    if (
+      (capabilityId.startsWith('plugin.computer.') && !isComputerNonBrowserAction(capabilityId)) ||
+      capabilityId.startsWith('plugin.browser.')
+    ) {
+      boosts.push({ label: 'browser-domain', score: 48 });
     }
   }
   if (/模拟器|真机|打包|编译|\b(simulator|iphone|ios)\b/.test(query.toLowerCase())) {
@@ -502,8 +540,17 @@ export function searchCapabilityDescriptors(
   const tokens = capabilityIntentTokens(query);
   const boundedLimit = Math.max(1, Math.min(24, Math.floor(limit)));
 
+  const explicitlyWantsChatgpt = /\bchatgpt\b/i.test(query);
+  const explicitlyWantsConsoleUnlock = /\b(console|unlock)\b|解锁|锁屏/i.test(query);
+
   return getIndexedCapabilities(manifests)
     .map(({ descriptor, haystack, words, idWords }): CapabilitySearchMatch | undefined => {
+      if (!explicitlyWantsChatgpt && descriptor.capabilityId.startsWith('plugin.computer.chatgpt_target_')) {
+        return undefined;
+      }
+      if (!explicitlyWantsConsoleUnlock && descriptor.capabilityId.startsWith('plugin.computer.console_unlock')) {
+        return undefined;
+      }
       let score = normalizedQuery && haystack.includes(normalizedQuery) ? 48 : 0;
       if (normalizedQuery && normalizedCapabilityText(descriptor.capabilityId) === normalizedQuery) score += 200;
       const matchedTerms = new Set<string>();

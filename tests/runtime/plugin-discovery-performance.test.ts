@@ -193,6 +193,30 @@ describe('Plugin capability discovery & dispatch local P95 targets (#744 P0-01)'
       };
       const updatedMatches = searchCapabilityDescriptors('send_digest_v2', [computerManifest, bumpedResend], 5);
       expect(updatedMatches[0]?.capabilityId).toBe('plugin.resend.send_digest_v2');
+
+      // Generic computer/browser queries must exclude retired chatgpt_target_* and console_unlock* noise
+      // and rank canonical v2 desktop actions above legacy v1 desktop actions.
+      const genericComputer = searchCapabilityDescriptors('操作电脑', [computerManifest], 12);
+      const genericIds = genericComputer.map((match) => match.capabilityId);
+      expect(genericIds.some((id) => id.startsWith('plugin.computer.chatgpt_target_'))).toBe(false);
+      expect(genericIds.some((id) => id.startsWith('plugin.computer.console_unlock'))).toBe(false);
+      expect(genericIds.indexOf('plugin.computer.desktop_element_action')).toBeGreaterThanOrEqual(0);
+      expect(genericIds.indexOf('plugin.computer.desktop_element_action')).toBeLessThan(
+        genericIds.indexOf('plugin.computer.desktop_press') === -1
+          ? Number.MAX_SAFE_INTEGER
+          : genericIds.indexOf('plugin.computer.desktop_press'),
+      );
+
+      const genericBrowser = searchCapabilityDescriptors('browser tab', [computerManifest], 12);
+      const browserIds = genericBrowser.map((match) => match.capabilityId);
+      expect(browserIds.some((id) => id.startsWith('plugin.computer.chatgpt_target_'))).toBe(false);
+      expect(browserIds.some((id) => id.startsWith('plugin.computer.desktop_'))).toBe(false);
+
+      // Explicit ChatGPT queries still discover chatgpt_target_* actions.
+      const explicitChatgpt = searchCapabilityDescriptors('chatgpt target', [computerManifest], 5);
+      expect(explicitChatgpt.some((match) => match.capabilityId.startsWith('plugin.computer.chatgpt_target_'))).toBe(
+        true,
+      );
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });
     }

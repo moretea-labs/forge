@@ -85,6 +85,87 @@ function hasRequiredMissingPermission(manifest: AssistantPluginManifest): boolea
   return manifest.permissions.some((permission) => permission.required && !permission.granted);
 }
 
+function asDetailsRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function computerSubdomainActionReadiness(
+  manifest: AssistantPluginManifest,
+  actionId: string,
+  targetId?: string,
+): { state: 'ready' | 'degraded' | 'unprobed' | 'blocked'; reason?: string; targetId?: string } | undefined {
+  if (manifest.pluginId !== 'computer' || !manifest.enabled || !manifest.health.probed) return undefined;
+  const details = asDetailsRecord(manifest.health.details);
+  if (!details) return undefined;
+
+  if (actionId.startsWith('desktop_') || actionId.startsWith('console_unlock')) {
+    const desktop = asDetailsRecord(details.desktop);
+    if (!desktop) return undefined;
+    if (desktop.supported === false) {
+      return {
+        state: 'blocked',
+        reason: 'Computer native Desktop capability is unsupported on this host platform.',
+        ...(targetId ? { targetId } : {}),
+      };
+    }
+    return {
+      state: desktop.ready === true ? 'ready' : 'degraded',
+      reason:
+        desktop.ready === true
+          ? 'Computer native Desktop capability is ready.'
+          : 'Computer native Desktop capability is not ready.',
+      ...(targetId ? { targetId } : {}),
+    };
+  }
+
+  if (actionId.startsWith('iphone_') || actionId.startsWith('ios_device_')) {
+    const iphone = asDetailsRecord(details.iphone);
+    if (!iphone) return undefined;
+    if (iphone.supported === false) {
+      return {
+        state: 'blocked',
+        reason: 'Computer physical iPhone capability is unsupported on this host platform.',
+        ...(targetId ? { targetId } : {}),
+      };
+    }
+    const isObserveOnly = /_(list|status|observe|screenshot|inspect|info)$/.test(actionId);
+    const domainReady = isObserveOnly ? iphone.observationReady === true || iphone.ready === true : iphone.ready === true;
+    return {
+      state: domainReady ? 'ready' : 'degraded',
+      reason: domainReady
+        ? 'Computer physical iPhone capability is ready.'
+        : 'Computer physical iPhone capability is not ready.',
+      ...(targetId ? { targetId } : {}),
+    };
+  }
+
+  if (actionId.startsWith('chatgpt_target_')) {
+    const chatgpt = asDetailsRecord(details.chatgpt);
+    if (!chatgpt) return undefined;
+    return {
+      state: chatgpt.ready === true ? 'ready' : 'degraded',
+      reason:
+        chatgpt.ready === true
+          ? 'Computer ChatGPT extension provider is ready.'
+          : 'Computer ChatGPT extension provider is not observed or unavailable.',
+      ...(targetId ? { targetId } : {}),
+    };
+  }
+
+  const browser = asDetailsRecord(details.browser);
+  if (!browser) return undefined;
+  return {
+    state: browser.ready === true ? 'ready' : 'degraded',
+    reason:
+      browser.ready === true
+        ? 'Computer native Browser capability is ready.'
+        : 'Computer native Browser capability is not ready.',
+    ...(targetId ? { targetId } : {}),
+  };
+}
+
 export function derivePluginReadiness(
   manifest: AssistantPluginManifest,
   options: PluginReadinessDeriveOptions = {},
@@ -200,13 +281,18 @@ export function derivePluginReadiness(
       : undefined);
   const summaryReason =
     manifest.health.errors[0] ??
-    (failureKind === 'unprobed' ? discoveryReason : undefined) ??
-    manifest.health.warnings[0] ??
-    manifest.lifecycle.reason;
+    (failureKind === 'none'
+      ? manifest.lifecycle.reason ?? manifest.health.warnings[0]
+      : failureKind === 'unprobed'
+        ? discoveryReason ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason
+        : manifest.health.warnings[0] ?? manifest.lifecycle.reason);
 
+  const subdomainActionReadiness = options.actionId
+    ? computerSubdomainActionReadiness(manifest, options.actionId, options.targetId)
+    : undefined;
   const actionReadiness: AssistantPluginReadinessDimensions['actionReadiness'] = options.actionId
     ? {
-        [options.actionId]: {
+        [options.actionId]: subdomainActionReadiness ?? {
           state:
             failureKind === 'none'
               ? 'ready'
