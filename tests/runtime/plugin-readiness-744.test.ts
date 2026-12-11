@@ -6,6 +6,7 @@ import { FORGE_INSTANCE_SCOPE_KEY, ensureControllerHome } from '../../src/effect
 import { appStoreConnectPluginAdapter } from '../../src/runtime/plugins/app-store-connect-adapter';
 import { buildIosPluginDiscoveryManifest } from '../../src/runtime/plugins/ios-adapter';
 import { installExternalPluginRegistration } from '../../src/runtime/plugins/external-registration';
+import { getExternalPluginAdapter } from '../../src/runtime/plugins/external-adapter';
 import { gmailPluginAdapter } from '../../src/runtime/plugins/gmail-adapter';
 import { googleCalendarPluginAdapter } from '../../src/runtime/plugins/google-calendar-adapter';
 import { googleTasksPluginAdapter } from '../../src/runtime/plugins/google-tasks-adapter';
@@ -23,6 +24,7 @@ import {
   enforceConfirmation,
   isDirectNonPersistentPluginAction as admissionIsDirectNonPersistentPluginAction,
   isDirectPluginReadAction as admissionIsDirectPluginReadAction,
+  CONTROLLER_PLUGIN_GRANT_SCOPE,
   validateActionArguments,
 } from '../../src/runtime/plugins/action-admission';
 import {
@@ -834,5 +836,97 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
       derivePluginReadiness(mixedComputerManifest, { actionId: 'physical_device_observe' }).actionReadiness
         ?.physical_device_observe.state,
     ).toBe('unprobed');
+  });
+
+  test('external discovery manifest exposes discoveryOnly details and circuit-open diagnose_plugin preserves cached failureKind with action_id', async () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-744-circuit-open-diagnose-'));
+    tempDirs.push(controllerHome);
+    ensureControllerHome(controllerHome);
+
+    installExternalPluginRegistration(controllerHome, {
+      pluginId: 'mock_circuit_open_bridge',
+      providerPluginId: 'mock_circuit_open_bridge',
+      displayName: 'Mock Circuit Open Bridge',
+      provider: 'third-party',
+      pluginVersion: '0.1.0',
+      protocolVersion: '1.0',
+      scope: 'controller',
+      enabled: true,
+      transport: { kind: 'unix_socket_jsonl', socketPath: join(controllerHome, 'missing-circuit.sock') },
+      permissions: [{ scope: 'bridge.read', mode: 'read', description: 'Read bridge', granted: true, required: true }],
+      capabilities: [
+        {
+          capabilityId: 'bridge-read',
+          title: 'Bridge read',
+          description: 'Ping external bridge',
+          scopes: ['bridge.read'],
+          actions: ['send_ping'],
+        },
+      ],
+      actions: [
+        {
+          actionId: 'send_ping',
+          title: 'Send Ping',
+          description: 'Send ping to external bridge',
+          readOnly: true,
+          risk: 'readonly',
+          confirmation: 'none',
+          defaultTimeoutMs: 1_000,
+          cancellable: true,
+          idempotent: true,
+          scopes: ['bridge.read'],
+          resourceClaims: [],
+          argumentsSchema: { type: 'object', properties: {} },
+        },
+      ],
+    });
+
+    const externalAdapter = getExternalPluginAdapter(controllerHome, 'mock_circuit_open_bridge');
+    expect(externalAdapter?.buildDiscoveryManifest).toBeDefined();
+    const discovery = externalAdapter!.buildDiscoveryManifest!(1, undefined, controllerHome);
+    expect(discovery.health.probed).toBe(false);
+    expect(discovery.health.details).toMatchObject({ discoveryOnly: true, readinessDeferred: true });
+
+    const scopeKey = `${controllerHome}:${CONTROLLER_PLUGIN_GRANT_SCOPE}`;
+    const failedManifest = makeManifest({
+      pluginId: 'mock_circuit_open_bridge',
+      health: {
+        state: 'error',
+        ready: false,
+        probed: true,
+        checkedAt: new Date().toISOString(),
+        errors: ['Provider handshake crashed.'],
+        warnings: [],
+      },
+    });
+    const nowMs = Date.now();
+    recordPluginProbeObservation({ scopeKey, manifest: failedManifest, nowMs });
+    recordPluginProbeObservation({ scopeKey, manifest: failedManifest, nowMs: nowMs + 10 });
+    recordPluginProbeObservation({ scopeKey, manifest: failedManifest, nowMs: nowMs + 20 });
+
+    const executed = await executeControllerScopedPluginAction({
+      controllerHome,
+      pluginId: 'plugin_management',
+      actionId: 'diagnose_plugin',
+      requestId: 'diagnose-circuit-open-action-id',
+      args: { plugin_id: 'mock_circuit_open_bridge', action_id: 'send_ping' },
+      origin: { surface: 'cli' },
+    });
+    const result = executed.result as {
+      readiness: {
+        provider: string;
+        failureKind: string;
+        freshness: { source: string };
+        circuitBreaker?: { state: string };
+        actionReadiness?: Record<string, { state: string }>;
+      };
+      rootCause: { failureKind: string };
+    };
+    expect(result.readiness.circuitBreaker?.state).toBe('open');
+    expect(result.readiness.freshness.source).toBe('cache');
+    expect(result.readiness.provider).toBe('error');
+    expect(result.readiness.failureKind).toBe('provider_failure');
+    expect(result.rootCause.failureKind).toBe('provider_failure');
+    expect(result.readiness.actionReadiness?.send_ping.state).toBe('degraded');
   });
 });

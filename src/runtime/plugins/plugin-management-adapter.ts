@@ -487,6 +487,54 @@ export function buildPluginManagementManifest(
   };
 }
 
+function resolveDiagnosticReadiness(input: {
+  readinessScope: string;
+  pluginId: string;
+  manifest: AssistantPluginManifest;
+  circuit: ReturnType<typeof getPluginCircuitState>;
+  targetId?: string;
+  actionId?: string;
+}) {
+  const { readinessScope, pluginId, manifest, circuit, targetId, actionId } = input;
+  if (circuit.allowProbe) {
+    const observed = recordPluginProbeObservation({ scopeKey: readinessScope, manifest, targetKey: targetId });
+    if (!actionId) return observed;
+    const actionView = derivePluginReadiness(manifest, {
+      targetId,
+      actionId,
+      source: observed.freshness.source,
+      circuitBreaker: observed.circuitBreaker ?? circuit,
+    });
+    return actionView.actionReadiness ? { ...observed, actionReadiness: actionView.actionReadiness } : observed;
+  }
+
+  const cached = getCachedPluginReadiness(readinessScope, pluginId, targetId);
+  if (!cached) {
+    return derivePluginReadiness(manifest, { targetId, actionId, circuitBreaker: circuit });
+  }
+  const withCircuit = { ...cached, circuitBreaker: cached.circuitBreaker ?? circuit };
+  if (!actionId) return withCircuit;
+  if (withCircuit.actionReadiness?.[actionId]) return withCircuit;
+  const actionState: 'ready' | 'degraded' | 'unprobed' | 'blocked' =
+    withCircuit.failureKind === 'none'
+      ? 'ready'
+      : withCircuit.failureKind === 'unprobed'
+        ? 'unprobed'
+        : withCircuit.failureKind === 'authorization_required' || withCircuit.failureKind === 'authorization_expired'
+          ? 'blocked'
+          : 'degraded';
+  return {
+    ...withCircuit,
+    actionReadiness: {
+      [actionId]: {
+        state: actionState,
+        ...(withCircuit.summaryReason ? { reason: withCircuit.summaryReason } : {}),
+        ...(targetId ? { targetId } : {}),
+      },
+    },
+  };
+}
+
 function appleDiagnosticsSummary(controllerHome: string, repoRoot: string) {
   const activeIosLeases = listAllActiveExecutionLeases(controllerHome).filter((lease) =>
     lease.resourceKey.startsWith('host-service:ios'),
@@ -664,21 +712,14 @@ export async function executePluginManagementAction(
       const firstPartyAdapter = getFirstPartyPluginAdapter(pluginId);
       if (firstPartyAdapter) {
         const manifest = buildFirstPartyManifestView(input, pluginId, repoRoot, { probe: circuit.allowProbe })!;
-        const readiness = circuit.allowProbe
-          ? recordPluginProbeObservation({ scopeKey: readinessScope, manifest, targetKey: targetId })
-          : (getCachedPluginReadiness(readinessScope, pluginId, targetId) ??
-            derivePluginReadiness(manifest, { targetId, actionId, circuitBreaker: circuit }));
-        const finalReadiness = actionId
-          ? {
-              ...readiness,
-              ...derivePluginReadiness(manifest, {
-                targetId,
-                actionId,
-                source: readiness.freshness.source,
-                circuitBreaker: readiness.circuitBreaker ?? circuit,
-              }),
-            }
-          : readiness;
+        const finalReadiness = resolveDiagnosticReadiness({
+          readinessScope,
+          pluginId,
+          manifest,
+          circuit,
+          targetId,
+          actionId,
+        });
         const override = getFirstPartyPluginOverride(input.controllerHome, pluginId);
         const includeApple = pluginId === 'ios' || pluginId === 'app_store_connect' || pluginId === 'computer';
         return {
@@ -712,24 +753,16 @@ export async function executePluginManagementAction(
         ? externalAdapter?.buildManifest(registration.revision, registration.updatedAt, repoRoot)
         : (externalAdapter?.buildDiscoveryManifest?.(registration.revision, registration.updatedAt, repoRoot) ??
           externalAdapter?.buildManifest(registration.revision, registration.updatedAt, repoRoot));
-      const readiness = manifest
-        ? circuit.allowProbe
-          ? recordPluginProbeObservation({ scopeKey: readinessScope, manifest, targetKey: targetId })
-          : (getCachedPluginReadiness(readinessScope, pluginId, targetId) ??
-            derivePluginReadiness(manifest, { targetId, actionId, circuitBreaker: circuit }))
+      const finalReadiness = manifest
+        ? resolveDiagnosticReadiness({
+            readinessScope,
+            pluginId,
+            manifest,
+            circuit,
+            targetId,
+            actionId,
+          })
         : undefined;
-      const finalReadiness =
-        manifest && readiness && actionId
-          ? {
-              ...readiness,
-              ...derivePluginReadiness(manifest, {
-                targetId,
-                actionId,
-                source: readiness.freshness.source,
-                circuitBreaker: readiness.circuitBreaker ?? circuit,
-              }),
-            }
-          : readiness;
       return {
         pluginId,
         kind: 'external',

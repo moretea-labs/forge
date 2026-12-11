@@ -454,8 +454,7 @@ async function callProviderWithAutoStart(
     }
     autoStartState.attempted = true;
     startProvider(bound.label, bound.expectedProgramContains);
-    const sleep =
-      dependencies.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const sleep = dependencies.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     let lastError: unknown = error;
     for (const delayMs of DEFAULT_AUTO_START_RETRY_DELAYS_MS) {
       if (signal?.aborted) break;
@@ -518,6 +517,7 @@ export function createExternalPluginAdapter(
           probed: false,
           errors: [],
           warnings: enabled ? ['Live provider readiness is deferred until exact use.'] : [],
+          details: { discoveryOnly: true, readinessDeferred: true },
         },
         permissions: structuredClone([...registration.permissions, ...lifecycle.permissions]),
         capabilities: structuredClone([...registration.capabilities, ...lifecycle.capabilities]),
