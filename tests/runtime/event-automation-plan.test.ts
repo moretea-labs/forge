@@ -8,6 +8,9 @@ import type { ModelProfileV1 } from '../../packages/kernel/models';
 import type { WorkflowAssetDraft, WorkflowGraphAssetDraft } from '../../packages/workflow-runtime/api/index';
 import { createEventActionDefinition } from '../../src/runtime/events/event-action-registry-store';
 import { buildEventAutomationPlans } from '../../src/runtime/events/event-automation-plan';
+import { processEventIngressWithRules } from '../../src/runtime/events/event-ingress-pipeline';
+import { readEventIngressReceipt } from '../../src/runtime/events/event-ingress-receipt';
+import { projectEventIngressToClientInbox } from '../../src/runtime/events/event-inbox-projection';
 import { executeEventWorkflowAutomation } from '../../src/runtime/events/event-workflow-runtime';
 import { createEventRule, evaluatePersistedEventRules } from '../../src/runtime/events/event-rule-store';
 import {
@@ -454,7 +457,7 @@ describe('Event Automation Plan', () => {
     expect(send).toMatchObject({ status: 'succeeded' });
     expect(send?.receipts.at(-1)?.receiptRef).toMatch(/^receipt-send-/);
   });
-  test('treats model request as an optional action handler rather than rule-engine dependency', () => {
+  test('retains an unconnected model decision without acknowledging or inventing a provider call', async () => {
     const h = home();
     createModelProfile(h, profile());
     createModelInstructionTemplate(h, {
@@ -489,6 +492,23 @@ describe('Event Automation Plan', () => {
       },
       execution: 'not_executed',
     });
+    const outcome = await processEventIngressWithRules({ controllerHome: h, event });
+    expect(outcome.requiresModelCall).toBe(true);
+    expect(outcome.metrics.modelCallCount).toBe(0);
+    expect(outcome.metrics.totalTokens).toBe(0);
+    expect(outcome.reconcileRequired).toBe(true);
+    expect(outcome.receipt.value.state).toBe('reconcile_required');
+    expect(outcome.trace.dispatches[0]).toMatchObject({
+      handlerKind: 'model',
+      readiness: 'blocked',
+      status: 'reconcile_required:EVENT_MODEL_DISPATCH_NOT_CONNECTED',
+    });
+    expect(readEventIngressReceipt(h, outcome.receipt.key)?.value.state).toBe('reconcile_required');
+    expect(projectEventIngressToClientInbox([outcome]).inboxItems[0]?.category).toBe('failure');
+    const replay = await processEventIngressWithRules({ controllerHome: h, event });
+    expect(replay.receiptKind).toBe('duplicate');
+    expect(replay.reconcileRequired).toBe(true);
+    expect(replay.metrics.modelCallCount).toBe(0);
   });
   test('resolves capability actions generically for notification or connector owners', () => {
     const h = home();

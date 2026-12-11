@@ -138,7 +138,8 @@ async function dispatchAutomationPlans(
   const dispatches: EventIngressDispatchTraceEntryV1[] = [];
   let anyReconcileRequired = false;
   let requiresModelCall = false;
-  let modelCallCount = 0;
+  // No model transport is invoked by this pipeline. A required decision is not an actual call.
+  const modelCallCount = 0;
 
   for (const plan of plans) {
     const handlerKind = plan.handler?.kind ?? 'none';
@@ -158,15 +159,17 @@ async function dispatchAutomationPlans(
 
     if (plan.handler?.kind === 'model') {
       requiresModelCall = true;
-      modelCallCount += 1;
+      // The decision request has no connected durable execution owner here yet.
+      // Keep the ingress receipt reconcilable instead of acknowledging a lost decision.
+      anyReconcileRequired = true;
       dispatches.push({
         ruleId: plan.ruleId,
         ruleRevision: plan.ruleRevision,
         routeId: plan.routeId,
         actionRef: plan.actionRef,
         handlerKind: 'model',
-        readiness: 'ready',
-        status: 'model_decision_queued',
+        readiness: 'blocked',
+        status: 'reconcile_required:EVENT_MODEL_DISPATCH_NOT_CONNECTED',
         inboxResultRef: `inbox:event:${input.event.eventId}:model:${plan.routeId}`,
       });
       continue;
