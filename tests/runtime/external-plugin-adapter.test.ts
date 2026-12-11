@@ -186,7 +186,7 @@ describe('external plugin adapter', () => {
     expect(discovery).toMatchObject({
       pluginId: 'desktop_operator',
       enabled: true,
-      lifecycle: { state: 'degraded' },
+      lifecycle: { state: 'enabled' },
       health: { state: 'degraded', ready: false, probed: false },
       actions: [{ actionId: 'desktop_status' }],
     });
@@ -387,6 +387,55 @@ describe('external plugin adapter', () => {
       'restart:com.moretea.desktop-operator:forge-desktop-operator',
     ]);
     expect(providerCalls).toHaveLength(0);
+  });
+
+  test('reports discovery-only external manifest as enabled and auto-starts lifecycle-bound unix socket provider on demand', async () => {
+    const lifecycleStarts: string[] = [];
+    let manifestAttempts = 0;
+    const adapter = createExternalPluginAdapter(
+      registration({
+        lifecycle: {
+          kind: 'verified_user_launch_agent',
+          label: 'com.moretea.desktop-operator',
+          expectedProgramContains: 'forge-desktop-operator',
+        },
+      }),
+      {
+        startVerifiedUserLaunchAgent: (label, expected) => {
+          lifecycleStarts.push(`start:${String(label)}:${String(expected)}`);
+          return { started: true };
+        },
+        sleep: async () => {},
+        call: async (options) => {
+          if (options.method === 'manifest') {
+            manifestAttempts += 1;
+            if (manifestAttempts === 1) {
+              throw new Error('EXTERNAL_PLUGIN_SOCKET_UNAVAILABLE: ENOENT socket missing');
+            }
+            return providerManifest();
+          }
+          return { observed: true };
+        },
+      },
+    );
+
+    const discovery = adapter.buildDiscoveryManifest?.(0);
+    expect(discovery?.lifecycle.state).toBe('enabled');
+    expect(discovery?.health.probed).toBe(false);
+
+    const result = await adapter.executeAction({
+      controllerHome: '/tmp/home',
+      repoId: 'repo',
+      repoRoot: '/tmp/repo',
+      pluginId: 'desktop_operator',
+      actionId: 'desktop_status',
+      requestId: 'autostart-1',
+      args: {},
+      origin: { surface: 'mcp' },
+    });
+    expect(result).toEqual({ observed: true });
+    expect(lifecycleStarts).toEqual(['start:com.moretea.desktop-operator:forge-desktop-operator']);
+    expect(manifestAttempts).toBe(2);
   });
 
   test('routes supported execution only after provider manifest validation', async () => {

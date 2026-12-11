@@ -140,6 +140,35 @@ describe('#744 Item 02: plugin dimensional readiness, freshness cache, and circu
       targetId: 'moretea-labs/forge',
     });
 
+    const computerDiscovery = makeManifest({
+      pluginId: 'computer',
+      displayName: 'Forge Computer',
+      lifecycle: {
+        state: 'enabled',
+        reason: 'Discovery-only Computer manifest; live Browser/Desktop readiness is verified on demand.',
+      },
+      health: {
+        state: 'degraded',
+        ready: false,
+        probed: false,
+        checkedAt: '2026-12-09T00:00:00.000Z',
+        errors: [],
+        warnings: [
+          'Native browser attach is the single selected provider; CDP and managed browsers are not automatic alternatives.',
+          'Discovery-only Computer manifest; live Browser readiness is verified on demand.',
+        ],
+      },
+    });
+    const computerReadiness = derivePluginReadiness(computerDiscovery, {
+      source: 'discovery',
+      actionId: 'desktop_element_action',
+      nowMs: Date.parse('2026-12-09T00:00:05.000Z'),
+    });
+    expect(computerReadiness.failureKind).toBe('unprobed');
+    expect(computerReadiness.summaryReason).toBe(
+      'Discovery-only Computer manifest; live Browser readiness is verified on demand.',
+    );
+
     // Explicit OAuth/auth error still reports authorization_required even when unprobed.
     const gmailAuthMissing = makeManifest({
       pluginId: 'gmail',

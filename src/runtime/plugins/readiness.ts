@@ -193,7 +193,16 @@ export function derivePluginReadiness(
     failureKind = 'provider_failure';
   }
 
-  const summaryReason = manifest.health.errors[0] ?? manifest.health.warnings[0] ?? manifest.lifecycle.reason;
+  const discoveryReason =
+    manifest.health.warnings.find((warning) => /discovery-only/i.test(warning)) ??
+    (manifest.lifecycle.reason && /discovery-only/i.test(manifest.lifecycle.reason)
+      ? manifest.lifecycle.reason
+      : undefined);
+  const summaryReason =
+    manifest.health.errors[0] ??
+    (failureKind === 'unprobed' ? discoveryReason : undefined) ??
+    manifest.health.warnings[0] ??
+    manifest.lifecycle.reason;
 
   const actionReadiness: AssistantPluginReadinessDimensions['actionReadiness'] = options.actionId
     ? {

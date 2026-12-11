@@ -78,7 +78,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
   ),
   definition(
     'rh_context',
-    'Read-only repository advisory context. Use operation=list for capability discovery and operation=get for bounded repository status, explicit Cognitive memory reads, or explicit compiler/LSP symbol navigation. Source-code discovery is intentionally not provided here: the model searches current source directly with execute_command (for example rg/find/git) and reads exact files with read_repository_file. This tool does not authorize execution or impose a workflow.',
+    'Read-only repository and capability advisory context. Use operation=list for capability and plugin discovery (including Forge Computer desktop/browser GUI actions under plugin_id="computer", ios, github, app_store_connect, and plugin_management) and operation=get for bounded repository status, exact plugin action schemas (capability_id="plugin.<pluginId>.<actionId>"), explicit Cognitive memory reads, or explicit compiler/LSP symbol navigation. Source-code discovery is intentionally not provided here: the model searches current source directly with execute_command (for example rg/find/git) and reads exact files with read_repository_file. This tool does not authorize execution or impose a workflow.',
     {
       repo_id: repoId,
       checkout_id: {
@@ -1226,7 +1226,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
   ),
   definition(
     'plugin_action_execute',
-    'Execute one typed repository or controller-scoped plugin action through the plugin provider authority. rh_context exposes plugin schemas/policy; rh_project does not execute plugin capabilities. For confirmation=authorization, normal host permission is authoritative and an exact-target Forge capability grant may be reused; do not set confirm_authorization merely because an ordinary authorization-class action was previously allowed. Strong-confirmation actions still require their explicit confirmation contract.',
+    'Execute one typed repository or controller-scoped plugin action through the plugin provider authority—including Forge Computer (plugin_id="computer") for operating macOS desktop apps, Chrome/Vivaldi browser tabs, screenshots, and UI automation, as well as ios, github, app_store_connect, plugin_management, and external providers. Use rh_context(operation="list") or rh_context(capability_id="plugin.<pluginId>.<actionId>") to discover exact action schemas/policy; an "unprobed" discovery state verifies live readiness on demand and does not mean the plugin is unavailable. For confirmation=authorization, normal host permission is authoritative and an exact-target Forge capability grant may be reused; do not set confirm_authorization merely because an ordinary authorization-class action was previously allowed. Strong-confirmation actions still require their explicit confirmation contract.',
     {
       repo_id: repoId,
       checkout_id: {

@@ -1294,7 +1294,7 @@ function buildComputerManifestInternal(
       windowsObservationTransport ||
       physicalReady,
     lifecycle: {
-      state: discoveryOnly ? 'degraded' : ready ? 'enabled' : partial ? 'degraded' : 'error',
+      state: discoveryOnly ? 'enabled' : ready ? 'enabled' : partial ? 'degraded' : 'error',
       reason: discoveryOnly
         ? 'Discovery-only Computer manifest; live Browser/Desktop readiness is verified on demand.'
         : ready

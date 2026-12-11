@@ -60,6 +60,7 @@ export interface ExternalPluginAdapterDependencies {
   restartVerifiedUserLaunchAgent?: (label: unknown, expectedProgram: unknown) => Record<string, unknown>;
   activateAndVerifyFrontmostApplication?: typeof activateAndVerifyFrontmostApplication;
   now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 function providerError(code: string, message: string, retryable = false): AssistantPluginError {
@@ -417,6 +418,61 @@ export function listExternalPluginAdapters(controllerHome: string): AssistantPlu
   return [...externalPluginAdapterSnapshot(controllerHome).adapters];
 }
 
+function isSocketUnavailableError(error: unknown): boolean {
+  const code = error instanceof AssistantPluginError ? error.code : '';
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'EXTERNAL_PLUGIN_SOCKET_UNAVAILABLE' ||
+    /\b(EXTERNAL_PLUGIN_SOCKET_UNAVAILABLE|ENOENT|ECONNREFUSED)\b/i.test(message)
+  );
+}
+
+const DEFAULT_AUTO_START_RETRY_DELAYS_MS = [200, 350, 500, 750] as const;
+
+async function callProviderWithAutoStart(
+  registration: ExternalPluginRegistration,
+  requestId: string,
+  actionId: string,
+  args: Record<string, unknown>,
+  timeoutMs: number | undefined,
+  signal: AbortSignal | undefined,
+  dependencies: ExternalPluginAdapterDependencies,
+  autoStartState: { attempted: boolean },
+  startProvider: (label: unknown, expectedProgram: unknown) => Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  try {
+    return await callProvider(registration, requestId, actionId, args, timeoutMs, signal, dependencies);
+  } catch (error) {
+    const bound = registration.lifecycle;
+    if (
+      autoStartState.attempted ||
+      registration.transport.kind !== 'unix_socket_jsonl' ||
+      !bound ||
+      !isSocketUnavailableError(error)
+    ) {
+      throw error;
+    }
+    autoStartState.attempted = true;
+    startProvider(bound.label, bound.expectedProgramContains);
+    const sleep =
+      dependencies.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    let lastError: unknown = error;
+    for (const delayMs of DEFAULT_AUTO_START_RETRY_DELAYS_MS) {
+      if (signal?.aborted) break;
+      await sleep(delayMs);
+      try {
+        return await callProvider(registration, requestId, actionId, args, timeoutMs, signal, dependencies);
+      } catch (retryError) {
+        lastError = retryError;
+        if (!isSocketUnavailableError(retryError)) {
+          throw retryError;
+        }
+      }
+    }
+    throw lastError;
+  }
+}
+
 export function createExternalPluginAdapter(
   registration: ExternalPluginRegistration,
   dependencies: ExternalPluginAdapterDependencies = {},
@@ -450,7 +506,7 @@ export function createExternalPluginAdapter(
         },
         enabled,
         lifecycle: {
-          state: enabled ? 'degraded' : 'disabled',
+          state: enabled ? 'enabled' : 'disabled',
           reason: enabled
             ? 'Discovery-only external provider manifest; live provider identity and health are verified before execution.'
             : 'External provider registration is disabled.',
@@ -566,8 +622,9 @@ export function createExternalPluginAdapter(
         if (input.actionId === 'provider_stop') return stopProvider(bound.label, bound.expectedProgramContains);
         return restartProvider(bound.label, bound.expectedProgramContains);
       }
+      const autoStartState = { attempted: false };
       if (input.providerIdentityPrevalidated !== true) {
-        const providerManifest = await callProvider(
+        const providerManifest = await callProviderWithAutoStart(
           registration,
           `${input.requestId}:manifest`,
           'manifest',
@@ -575,6 +632,8 @@ export function createExternalPluginAdapter(
           undefined,
           input.signal,
           dependencies,
+          autoStartState,
+          startProvider,
         );
         parseProviderManifest(providerManifest, registration);
       }
@@ -587,7 +646,7 @@ export function createExternalPluginAdapter(
         if (policyResult.handled) return policyResult.result ?? {};
       }
 
-      return await callProvider(
+      return await callProviderWithAutoStart(
         registration,
         input.requestId,
         input.actionId,
@@ -595,6 +654,8 @@ export function createExternalPluginAdapter(
         input.timeoutMs,
         input.signal,
         dependencies,
+        autoStartState,
+        startProvider,
       );
     },
     shouldRefreshManifestAfterAction(actionId) {

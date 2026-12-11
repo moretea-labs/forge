@@ -228,6 +228,8 @@ describe('handoff and facade contracts', () => {
   test('MCP instructions identify runtime and isolate Mac from WSL repository registries', () => {
     const macGuidance = mcpServerInstructions('controller', 'darwin');
     expect(macGuidance).toContain('Forge MCP Mac Primary');
+    expect(macGuidance).toContain('Forge Computer (plugin_id="computer")');
+    expect(macGuidance).toContain('discovery-only "unprobed" plugin readiness state');
     expect(macGuidance).toContain('Never select, invoke, or silently fall back to Forge WSL');
     expect(macGuidance).toContain('Repository IDs are local to this exact Forge instance');
     expect(macGuidance).toContain('query repository_list on this same endpoint');

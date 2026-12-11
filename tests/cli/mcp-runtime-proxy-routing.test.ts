@@ -110,6 +110,70 @@ describe('MCP text-channel response budget', () => {
     expect(structured.stdout.length).toBe(64 * 1024);
   });
 
+  test('preserves compact repository and plugin list projections when text mirror exceeds budget', () => {
+    const repoList = {
+      sources: [
+        {
+          sourceId: 'src_1',
+          displayName: 'moretea-labs/forge',
+          installations: [{ repoId: 'repo_forge', displayName: 'forge', path: '/tmp/forge', extra: 'x'.repeat(20 * 1024) }],
+        },
+      ],
+      sourceCount: 1,
+      repositoryCount: 1,
+      next: 'Select an installation repoId.',
+    };
+    const repoMirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(repoList), repoList)) as Record<string, unknown>;
+    expect(repoMirror.truncatedTextChannel).toBe(true);
+    expect(repoMirror.sourceCount).toBe(1);
+    expect(repoMirror.sources).toEqual([
+      {
+        sourceId: 'src_1',
+        displayName: 'moretea-labs/forge',
+        installations: [{ repoId: 'repo_forge', displayName: 'forge', path: '/tmp/forge' }],
+      },
+    ]);
+
+    const pluginList = {
+      result: {
+        result: {
+          plugins: [
+            {
+              pluginId: 'computer',
+              displayName: 'Forge Computer',
+              kind: 'first_party',
+              enabled: true,
+              lifecycle: { state: 'enabled' },
+              health: { state: 'ready' },
+              readiness: { failureKind: 'none' },
+              actionCount: 76,
+              hugeBlob: 'y'.repeat(20 * 1024),
+            },
+          ],
+          counts: { total: 1, ready: 1 },
+        },
+      },
+    };
+    const pluginMirror = JSON.parse(budgetMcpTextMirror(JSON.stringify(pluginList), pluginList)) as Record<
+      string,
+      unknown
+    >;
+    expect(pluginMirror.truncatedTextChannel).toBe(true);
+    expect(pluginMirror.counts).toEqual({ total: 1, ready: 1 });
+    expect(pluginMirror.plugins).toEqual([
+      {
+        pluginId: 'computer',
+        displayName: 'Forge Computer',
+        kind: 'first_party',
+        enabled: true,
+        lifecycleState: 'enabled',
+        healthState: 'ready',
+        failureKind: 'none',
+        actionCount: 76,
+      },
+    ]);
+  });
+
   test('keeps small successful mirrors and oversized error mirrors complete', () => {
     const small = { repoId: 'repo-test', status: 'ok' };
     expect(budgetMcpTextMirror(JSON.stringify(small), small)).toBe(JSON.stringify(small));
