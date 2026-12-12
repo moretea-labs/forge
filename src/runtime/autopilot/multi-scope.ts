@@ -1,3 +1,12 @@
+import {
+  scopeStorageKey,
+  scopeTargetRevision,
+  ownerScopeForTarget,
+  scopesOverlap,
+  type AutopilotScopeTarget,
+} from './scope-target';
+export { scopeStorageKey, scopeTargetRevision, ownerScopeForTarget } from './scope-target';
+export type { AutopilotScopeKind, AutopilotScopeTarget } from './scope-target';
 import { randomUUID } from 'crypto';
 import { listCanonicalGrants, recordCanonicalGrant, revokeCanonicalGrant } from '../../../packages/kernel/identity/api';
 import {
@@ -17,6 +26,7 @@ import {
   type ModelRoutingDecision,
   type ModelRoutingRequest,
 } from './model-routing';
+import { readNativeAgentRun, reconcileUnknownExternalEffects } from '../execution/native-agent-runtime';
 import {
   resolveFiniteDeliveryNextAction,
   type FiniteDeliveryResolution,
@@ -27,35 +37,6 @@ import type { AutopilotPolicy, AutopilotRunStatus, AutopilotUsage } from './type
 
 const NAMESPACE = 'scoped_autopilot_run';
 const CAPABILITY = 'autopilot:execute';
-
-export type AutopilotScopeKind = 'project' | 'requirement' | 'plan';
-
-export type AutopilotScopeTarget =
-  | {
-      kind: 'project';
-      projectId: string;
-      repoId: string;
-      checkoutId: string;
-      projectRevision: number;
-    }
-  | {
-      kind: 'requirement';
-      repoId: string;
-      checkoutId: string;
-      requirementId: string;
-      requirementRevision: number;
-      projectId?: string;
-    }
-  | {
-      kind: 'plan';
-      repoId: string;
-      checkoutId: string;
-      planId: string;
-      requirementId: string;
-      requirementRevision: number;
-      planRevision: number;
-      projectId?: string;
-    };
 
 export interface DeliveryIdentityProvenance {
   sourceRevision?: string;
@@ -79,6 +60,7 @@ export interface ScopedAutopilotRun {
   stopReason?: string;
   pendingProcessId?: string;
   pendingCommandRequestId?: string;
+  nativeRunId?: string;
   advisoryBroadcastIds: string[];
   resourceClaims: ResourceClaimSpec[];
   deliveryIdentity?: DeliveryIdentityProvenance;
@@ -102,22 +84,6 @@ const FORBIDDEN_IMPLICIT_ACTION_PATTERNS = [
   /\bscope_expand\b/i,
 ];
 
-export function scopeStorageKey(scope: AutopilotScopeTarget): string {
-  if (scope.kind === 'project') return `project:${scope.projectId}`;
-  if (scope.kind === 'requirement') return `requirement:${scope.requirementId}`;
-  return `plan:${scope.planId}`;
-}
-
-export function scopeTargetRevision(scope: AutopilotScopeTarget): number {
-  if (scope.kind === 'project') return scope.projectRevision;
-  if (scope.kind === 'requirement') return scope.requirementRevision;
-  return scope.planRevision;
-}
-
-export function ownerScopeForTarget(scope: AutopilotScopeTarget): string {
-  return `forge-autopilot:${scope.repoId}:${scopeStorageKey(scope)}`;
-}
-
 export function readScopedAutopilotRun(
   controllerHome: string,
   repoId: string,
@@ -136,25 +102,6 @@ export function listScopedAutopilotRuns(
     scope: repoId,
     limit: Math.max(1, Math.min(Math.trunc(limit), 1_000)),
   });
-}
-
-function scopesOverlap(left: AutopilotScopeTarget, right: AutopilotScopeTarget): boolean {
-  if (left.repoId !== right.repoId) return false;
-  if (left.kind === 'project' || right.kind === 'project') {
-    const leftProj = left.projectId;
-    const rightProj = right.projectId;
-    if (leftProj && rightProj) return leftProj === rightProj;
-    return true;
-  }
-  if (left.kind === 'requirement' && right.kind === 'requirement') {
-    return left.requirementId === right.requirementId;
-  }
-  if (left.kind === 'plan' && right.kind === 'plan') {
-    return left.planId === right.planId;
-  }
-  const reqId = left.kind === 'requirement' ? left.requirementId : left.requirementId;
-  const otherReqId = right.kind === 'requirement' ? right.requirementId : right.requirementId;
-  return reqId === otherReqId;
 }
 
 export function detectOverlappingActiveScope(
@@ -292,7 +239,7 @@ export function authorizeScopedAutopilot(input: {
   return { grant, policy, scopeKey: key };
 }
 
-function updateScopedAutopilotRun(
+export function updateScopedAutopilotRun(
   controllerHome: string,
   repoId: string,
   scopeKey: string,
@@ -596,6 +543,18 @@ export function reconcileScopedAutopilotUnknownEffect(input: {
       }),
       'scoped_autopilot_unknown_effect_paused',
     );
+  }
+  if (current.value.nativeRunId) {
+    const nativeExisting = readNativeAgentRun(input.controllerHome, input.repoId, current.value.nativeRunId);
+    if (nativeExisting?.value.hasUnknownExternalEffects) {
+      reconcileUnknownExternalEffects({
+        controllerHome: input.controllerHome,
+        repoId: input.repoId,
+        runId: current.value.nativeRunId,
+        resolution: input.outcome === 'succeeded' ? 'confirmed_applied' : 'confirmed_not_applied',
+        ...(input.evidenceRef ? { evidenceRef: input.evidenceRef } : {}),
+      });
+    }
   }
   return updateScopedAutopilotRun(
     input.controllerHome,

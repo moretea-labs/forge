@@ -124,7 +124,7 @@ function readPrivateRecord(filePath: string): Record<string, unknown> {
     return JSON.parse(readFileSync(fd, 'utf8')) as Record<string, unknown>;
   } catch (error) {
     if (error instanceof ForgeLocalVaultOwnerError) throw error;
-    fail('VAULT_RECORD_UNREADABLE');
+    return fail('VAULT_RECORD_UNREADABLE');
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

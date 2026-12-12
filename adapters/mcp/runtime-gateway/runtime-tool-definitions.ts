@@ -3,6 +3,8 @@ import { REQUIREMENT_PRIORITIES, REQUIREMENT_STATES } from '../../../packages/ke
 import { RH_PROJECT_MODEL_OPERATIONS } from '../../../src/runtime/control-plane/facade/rh-project-operation-contract';
 import { CONTROLLER_LEARNING_SIGNAL_ENVELOPE_MAX_ITEMS } from '../../../src/runtime/context/automatic-learning';
 
+import { credentialToolDefinition } from './credential-tools';
+
 function definition(
   name: string,
   description: string,
@@ -180,50 +182,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       },
     },
   ),
-  definition(
-    'rh_credential',
-    'Authorize or revoke use of one Forge-managed credential reference. This tool never creates, reads, returns, or transports secret material; macOS Keychain/browser password manager remains the secret authority. Authorization is a canonical Identity AuthorizationGrant and is reused until expiry or revocation.',
-    {
-      operation: {
-        type: 'string',
-        enum: ['list', 'status', 'authorize', 'refresh', 'revoke'],
-        description: 'Defaults to status.',
-      },
-      credential_ref: {
-        type: 'string',
-        description: 'Opaque stable credential binding reference. Never secret material.',
-      },
-      endpoint: {
-        type: 'string',
-        description:
-          'Exact non-secret endpoint/origin bound to this credential authorization. Required for status/authorize/refresh.',
-      },
-      provider: {
-        type: 'string',
-        enum: ['api', 'browser_password_manager', 'forge_local_vault'],
-        description: 'Credential provider binding. Defaults to api.',
-      },
-      account: {
-        type: 'string',
-        maxLength: 512,
-        description:
-          'Exact non-secret account identifier. Required when provider=browser_password_manager or forge_local_vault; stored only in the canonical Grant constraint.',
-      },
-      include_inactive: {
-        type: 'boolean',
-        description: 'Include expired or revoked grants and brokered connections in list.',
-      },
-      confirm_authorization: { type: 'boolean', description: 'Must be true for authorize.' },
-      expires_in_minutes: {
-        type: 'number',
-        minimum: 1,
-        description: 'Authorization TTL; canonical Grant limits apply.',
-      },
-      reason: { type: 'string', description: 'Optional revoke reason.' },
-    },
-    [],
-    false,
-  ),
+  credentialToolDefinition,
   definition(
     'rh_autopilot',
     'Explicit optional Requirement Autopilot. Ordinary Forge use never requires a Requirement. authorize binds the exact caller-reviewed Requirement revision to a canonical AuthorizationGrant and rejects stale revisions; start/resume run a bounded Runtime-owned local execution loop over existing Repository/Git/Process owners. This tool does not create Plan progress/lifecycle state and never grants remote-write or destructive authority.',

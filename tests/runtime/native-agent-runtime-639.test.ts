@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeControlPlaneRecord } from '../../src/runtime/control-plane/persistence/sqlite-store';
+import { NativeAgentActionDeniedError } from '../../src/runtime/execution/native-agent-state';
 import type { RoutableModelCandidate } from '../../src/runtime/autopilot/model-routing';
 import {
   deriveModelWorkTypeFromTask,
@@ -11,7 +14,7 @@ import {
   runNativeAgentLoop,
   type DirectToolName,
   type ProviderCredentialRecord,
-} from '../../src/runtime/model-clients/native-agent-runtime';
+} from '../../src/runtime/execution/native-agent-runtime';
 
 const dirs: string[] = [];
 
@@ -70,6 +73,73 @@ const CREDENTIALS: ProviderCredentialRecord[] = [
 ];
 
 describe('Forge Native Agent Runtime (#639)', () => {
+  test('does not infer non-applied mutations from error text or a spoofed denial name', async () => {
+    for (const spoofedName of [false, true]) {
+      const home = tempHome();
+      let calls = 0;
+      const error = new Error('EACCES: follow-up read failed after mutation');
+      if (spoofedName) error.name = 'NativeAgentActionDeniedError';
+      const input = {
+        controllerHome: home,
+        repoId: 'repo_unknown',
+        taskId: 'task_unknown',
+        runId: 'run_unknown',
+        candidates: [PROVIDER_A],
+        credentials: CREDENTIALS,
+        directTools: {
+          read_file: async () => ({ ok: true }),
+          edit_file: async () => ({ ok: true }),
+          run_command: async () => {
+            calls += 1;
+            throw error;
+          },
+          run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+        },
+        transport: async () => ({
+          kind: 'tool_call' as const,
+          toolCall: { name: 'run_command' as const, args: { command: 'perform-operation' } },
+        }),
+      };
+      const paused = await runNativeAgentLoop(input);
+      expect(paused.value.hasUnknownExternalEffects).toBe(true);
+      expect(paused.value.status).toBe('paused');
+      await runNativeAgentLoop(input);
+      expect(calls).toBe(1);
+    }
+  });
+
+  test('persists a trusted pre-effect denial before surfacing it, without leaving a pending dispatch', async () => {
+    const home = tempHome();
+    const denial = new NativeAgentActionDeniedError('AUTHORIZATION_REVOKED');
+    await expect(
+      runNativeAgentLoop({
+        controllerHome: home,
+        repoId: 'repo_denied',
+        taskId: 'task_denied',
+        runId: 'run_denied',
+        candidates: [PROVIDER_A],
+        credentials: CREDENTIALS,
+        directTools: {
+          read_file: async () => ({ ok: true }),
+          edit_file: async () => ({ ok: true }),
+          run_command: async () => {
+            throw denial;
+          },
+          run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+        },
+        transport: async () => ({
+          kind: 'tool_call',
+          toolCall: { name: 'run_command', args: { command: 'bun test' } },
+        }),
+      }),
+    ).rejects.toBe(denial);
+    const state = readNativeAgentRun(home, 'repo_denied', 'run_denied')!.value;
+    expect(state.status).toBe('paused');
+    expect(state.pendingToolDispatch).toBeUndefined();
+    expect(state.hasUnknownExternalEffects).toBe(false);
+    expect(state.completedReceipts).toEqual([]);
+  });
+
   test('isolates credentials by endpoint and keeps unsupported auth Unsupported', () => {
     const crossEndpoint = resolveProviderCredentialBinding({
       endpoint: 'https://provider-b.example.invalid/v1',
@@ -523,5 +593,382 @@ describe('Forge Native Agent Runtime (#639)', () => {
     expect(budgeted.value.status).toBe('paused');
     expect(budgeted.value.workType).toBe('review');
     expect(budgeted.value.events.some((e) => e.type === 'budget_exhausted')).toBe(true);
+  });
+
+  test('passes structured toolResults/objective to transport, handles failures/retries, rejects premature complete, and re-runs reads/tests after edits (A21-A23, A25)', async () => {
+    const home = tempHome();
+    const repoDir = tempHome();
+    const targetFile = join(repoDir, 'math.ts');
+    writeFileSync(targetFile, 'export const add = (a: number, b: number) => a - b;\n', 'utf8');
+
+    let readCount = 0;
+    let testCount = 0;
+    let cmdCount = 0;
+    let sawRejection = false;
+
+    const result = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639_a21',
+      taskId: 'task_real_loop',
+      objective: 'Fix add(a, b) in math.ts and verify tests pass',
+      contextRefs: ['issue:639'],
+      maxSteps: 12,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async ({ path }) => {
+          readCount += 1;
+          try {
+            return { ok: true, content: readFileSync(join(repoDir, path), 'utf8') };
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        },
+        edit_file: async ({ path, content }) => {
+          writeFileSync(join(repoDir, path), content, 'utf8');
+          return { ok: true, sha256: createHash('sha256').update(content).digest('hex') };
+        },
+        run_command: async () => {
+          cmdCount += 1;
+          const src = readFileSync(targetFile, 'utf8');
+          return src.includes('a + b')
+            ? { ok: true, exitCode: 0, output: 'typecheck ok' }
+            : { ok: true, exitCode: 1, output: 'lint failed: expected a + b' };
+        },
+        run_test: async () => {
+          testCount += 1;
+          const src = readFileSync(targetFile, 'utf8');
+          return src.includes('a + b')
+            ? { ok: true, passed: 2, failed: 0, output: '2 pass, 0 fail' }
+            : { ok: true, passed: 0, failed: 1, output: 'expected 5, got -1' };
+        },
+      },
+      transport: async ({ objective, contextRefs, toolResults, lastToolResult, stepIndex }) => {
+        expect(objective).toBe('Fix add(a, b) in math.ts and verify tests pass');
+        expect(contextRefs).toEqual(['issue:639']);
+
+        if (stepIndex === 0) {
+          return { kind: 'tool_call', toolCall: { name: 'read_file', args: { path: 'math.ts' } } };
+        }
+        if (lastToolResult?.toolName === 'read_file' && lastToolResult.content?.includes('a - b')) {
+          // Intentionally write a still-broken version first to exercise failure + re-read + re-test
+          return {
+            kind: 'tool_call',
+            toolCall: {
+              name: 'edit_file',
+              args: { path: 'math.ts', content: 'export const add = (a: number, b: number) => a * b;\n' },
+            },
+          };
+        }
+        if (
+          lastToolResult?.toolName === 'edit_file' &&
+          toolResults.filter((r) => r.toolName === 'edit_file').length === 1
+        ) {
+          return { kind: 'tool_call', toolCall: { name: 'run_test', args: { target: 'math.test.ts' } } };
+        }
+        if (lastToolResult?.toolName === 'run_test' && lastToolResult.outcome === 'failed' && !sawRejection) {
+          sawRejection = true;
+          // Model tries to prematurely report complete right after failed test without evidenceRef -> must be rejected!
+          return { kind: 'complete', summary: 'premature self-report' };
+        }
+        if (lastToolResult?.toolName === 'run_test' && lastToolResult.outcome === 'failed') {
+          // Re-read the same path (must NOT be deduplicated!)
+          return { kind: 'tool_call', toolCall: { name: 'read_file', args: { path: 'math.ts' } } };
+        }
+        if (lastToolResult?.toolName === 'read_file' && lastToolResult.content?.includes('a * b')) {
+          return {
+            kind: 'tool_call',
+            toolCall: {
+              name: 'edit_file',
+              args: { path: 'math.ts', content: 'export const add = (a: number, b: number) => a + b;\n' },
+            },
+          };
+        }
+        if (
+          lastToolResult?.toolName === 'edit_file' &&
+          toolResults.filter((r) => r.toolName === 'edit_file').length === 2
+        ) {
+          return { kind: 'tool_call', toolCall: { name: 'run_command', args: { command: 'check' } } };
+        }
+        if (lastToolResult?.toolName === 'run_command' && lastToolResult.ok) {
+          return { kind: 'tool_call', toolCall: { name: 'run_test', args: { target: 'math.test.ts' } } };
+        }
+        if (lastToolResult?.toolName === 'run_test' && lastToolResult.ok) {
+          return { kind: 'complete', summary: 'Fixed and verified', evidenceRef: 'ev_math_fixed' };
+        }
+        throw new Error(`Unexpected state at step ${stepIndex}: ${JSON.stringify(lastToolResult)}`);
+      },
+    });
+
+    expect(result.value.status).toBe('completed');
+    expect(readCount).toBe(2);
+    expect(testCount).toBe(2);
+    expect(cmdCount).toBe(1);
+    expect(result.value.events.some((e) => e.type === 'tool_failed')).toBe(true);
+    expect(result.value.events.some((e) => e.type === 'completion_rejected')).toBe(true);
+    expect(result.value.completedReceipts.filter((r) => r.toolName === 'run_test')).toHaveLength(1);
+    expect(result.value.evidenceRefs).toContain('ev_math_fixed');
+  });
+
+  test('classifies readonly ENOENT as tool_failed (not unknown_effect) and rejects idempotencyKey args mismatch (A22, A23)', async () => {
+    const home = tempHome();
+    let editCalls = 0;
+
+    const result = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639_a22',
+      taskId: 'task_errors',
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => {
+          throw new Error('ENOENT: missing.ts');
+        },
+        edit_file: async ({ content }) => {
+          editCalls += 1;
+          return { ok: true, sha256: createHash('sha256').update(content).digest('hex') };
+        },
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ stepIndex, lastToolResult }) => {
+        if (stepIndex === 0) {
+          return { kind: 'tool_call', toolCall: { name: 'read_file', args: { path: 'missing.ts' } } };
+        }
+        if (stepIndex === 1) {
+          expect(lastToolResult?.outcome).toBe('failed');
+          expect(lastToolResult?.error).toContain('ENOENT');
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'edit_file', args: { path: 'a.ts', content: 'v1' }, idempotencyKey: 'edit-k1' },
+          };
+        }
+        if (stepIndex === 2) {
+          // Replay same key with DIFFERENT args -> must fail with IDEMPOTENCY_KEY_ARGS_MISMATCH
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'edit_file', args: { path: 'a.ts', content: 'v2' }, idempotencyKey: 'edit-k1' },
+          };
+        }
+        if (stepIndex === 3) {
+          expect(lastToolResult?.outcome).toBe('failed');
+          expect(lastToolResult?.error).toContain('IDEMPOTENCY_KEY_ARGS_MISMATCH');
+          // Replay same key with SAME args -> deduplicated and original sha256 result replayed
+          return {
+            kind: 'tool_call',
+            toolCall: { name: 'edit_file', args: { path: 'a.ts', content: 'v1' }, idempotencyKey: 'edit-k1' },
+          };
+        }
+        expect(lastToolResult?.ok).toBe(true);
+        expect(lastToolResult?.sha256).toBe(createHash('sha256').update('v1').digest('hex'));
+        return { kind: 'complete', summary: 'Handled errors & idempotency' };
+      },
+    });
+
+    expect(result.value.status).toBe('completed');
+    expect(result.value.hasUnknownExternalEffects).toBe(false);
+    expect(editCalls).toBe(1);
+    expect(result.value.events.some((e) => e.type === 'tool_deduplicated')).toBe(true);
+  });
+
+  test('persists pendingToolDispatch before mutating tool execution and pauses fail-closed on interrupted dispatch (A24)', async () => {
+    const home = tempHome();
+    const runId = 'native_run_crash_window_639';
+    let observedPendingMidHandler = false;
+
+    const first = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_crash_window',
+      runId,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true, content: 'ok' }),
+        edit_file: async () => {
+          const mid = readNativeAgentRun(home, 'repo_639', runId);
+          observedPendingMidHandler = mid?.value.pendingToolDispatch?.toolName === 'edit_file';
+          return { ok: true, sha256: 'abc' };
+        },
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ stepIndex }) =>
+        stepIndex === 0
+          ? {
+              kind: 'tool_call',
+              toolCall: { name: 'edit_file', args: { path: 'a.ts', content: 'x' }, idempotencyKey: 'k-mid' },
+            }
+          : { kind: 'complete', summary: 'done' },
+    });
+
+    expect(observedPendingMidHandler).toBe(true);
+    expect(first.value.pendingToolDispatch).toBeUndefined();
+
+    // Now simulate a crash right after persisting pendingToolDispatch before receipt persistence
+    const crashRunId = 'native_run_crashed_mid_dispatch';
+    writeControlPlaneRecord(home, {
+      namespace: 'native_agent_run',
+      scope: 'repo_639',
+      key: crashRunId,
+      schemaVersion: 1,
+      action: 'simulate_crash',
+      expectedRevision: null,
+      value: {
+        ...first.value,
+        runId: crashRunId,
+        status: 'running',
+        hasUnknownExternalEffects: false,
+        completedTools: [],
+        completedReceipts: [],
+        toolResults: [],
+        pendingToolDispatch: {
+          receiptId: 'cmd-push-1',
+          toolName: 'run_command',
+          argsDigest: 'digest_push_1',
+          stepIndex: 0,
+          dispatchedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    let transportCalled = 0;
+    const paused = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_crash_window',
+      runId: crashRunId,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async () => {
+        transportCalled += 1;
+        return { kind: 'complete', summary: 'should not run' };
+      },
+    });
+
+    expect(transportCalled).toBe(0);
+    expect(paused.value.status).toBe('paused');
+    expect(paused.value.hasUnknownExternalEffects).toBe(true);
+    expect(paused.value.pendingUnknownEffect?.receiptId).toBe('cmd-push-1');
+
+    const reconciled = reconcileUnknownExternalEffects({
+      controllerHome: home,
+      repoId: 'repo_639',
+      runId: crashRunId,
+      resolution: 'confirmed_applied',
+      evidenceRef: 'ev_crash_reconciled',
+    });
+    expect(reconciled.value.completedReceipts.some((r) => r.receiptId === 'cmd-push-1')).toBe(true);
+  });
+
+  test('enforces maxSteps across resumes and persists failed status when transport throws (A25)', async () => {
+    const home = tempHome();
+    const runId = 'native_run_step_budget_639';
+    const ac = new AbortController();
+
+    const run1 = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_steps',
+      runId,
+      maxSteps: 3,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      signal: ac.signal,
+      directTools: {
+        read_file: async () => ({ ok: true, content: 'x' }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async ({ stepIndex }) => {
+        if (stepIndex === 2) {
+          ac.abort();
+          return { kind: 'complete', summary: 'aborted' };
+        }
+        return { kind: 'tool_call', toolCall: { name: 'read_file', args: { path: `f${stepIndex}.ts` } } };
+      },
+    });
+    expect(run1.value.status).toBe('cancelled');
+    expect(run1.value.budgets.spentSteps).toBe(2);
+
+    // Resume with maxSteps: 3 -> only 1 step remaining!
+    let run2Turns = 0;
+    const run2 = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_steps',
+      runId,
+      maxSteps: 3,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true, content: 'y' }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async () => {
+        run2Turns += 1;
+        return { kind: 'tool_call', toolCall: { name: 'read_file', args: { path: 'f2.ts' } } };
+      },
+    });
+    expect(run2Turns).toBe(1);
+    expect(run2.value.status).toBe('paused');
+    expect(run2.value.budgets.spentSteps).toBe(3);
+
+    // Resume again with 0 remaining steps -> pauses immediately without calling transport
+    let run3Turns = 0;
+    const run3 = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_steps',
+      runId,
+      maxSteps: 3,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async () => {
+        run3Turns += 1;
+        return { kind: 'complete', summary: 'should not run' };
+      },
+    });
+    expect(run3Turns).toBe(0);
+    expect(run3.value.status).toBe('paused');
+    expect(run3.value.events.some((e) => e.type === 'budget_exhausted')).toBe(true);
+
+    // Transport throw persists terminal 'failed' status instead of orphaned 'running'
+    const failRunId = 'native_run_transport_throw_639';
+    const failed = await runNativeAgentLoop({
+      controllerHome: home,
+      repoId: 'repo_639',
+      taskId: 'task_fail',
+      runId: failRunId,
+      candidates: [PROVIDER_A],
+      credentials: CREDENTIALS,
+      directTools: {
+        read_file: async () => ({ ok: true }),
+        edit_file: async () => ({ ok: true }),
+        run_command: async () => ({ ok: true, exitCode: 0 }),
+        run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+      },
+      transport: async () => {
+        throw new Error('UPSTREAM_503');
+      },
+    });
+    expect(failed.value.status).toBe('failed');
+    expect(failed.value.events.some((e) => e.type === 'transport_failed')).toBe(true);
+    expect(readNativeAgentRun(home, 'repo_639', failRunId)?.value.status).toBe('failed');
   });
 });

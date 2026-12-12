@@ -701,23 +701,37 @@ export function evaluateRepositoryArchitectureFitness(options: {
 }): ArchitectureFitnessResult {
   const policyPath = options.policyPath ?? ARCHITECTURE_FITNESS_POLICY_PATH;
   const candidateRoot = options.candidateRoot ?? options.repoRoot;
-  const candidatePolicy = loadArchitectureFitnessPolicy(candidateRoot, policyPath);
-  const baseRef = options.baseRef ?? candidatePolicy.trustedBaseRef;
+  const useGitCandidate = Boolean(options.candidateRef && !options.candidateRoot);
+  const candidatePolicy = useGitCandidate
+    ? parseArchitectureFitnessPolicy(
+        execFileSync('git', ['show', `${options.candidateRef}:${policyPath}`], {
+          cwd: options.repoRoot,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).toString('utf8'),
+      )
+    : loadArchitectureFitnessPolicy(candidateRoot, policyPath);
+  // The caller selects the baseline; candidate configuration cannot select itself.
+  const baseRef = options.baseRef ?? 'origin/main';
 
   let trustedPolicy = candidatePolicy;
-  try {
+  // Only a genuinely absent policy permits first-time onboarding. Invalid or
+  // unreadable trusted policy must never fall back to candidate-owned rules.
+  const basePolicyPath = execFileSync('git', ['ls-tree', '--name-only', baseRef, '--', policyPath], {
+    cwd: options.repoRoot,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+    .toString('utf8')
+    .trim();
+  if (basePolicyPath) {
     const basePolicyRaw = execFileSync('git', ['show', `${baseRef}:${policyPath}`], {
       cwd: options.repoRoot,
       stdio: ['ignore', 'pipe', 'ignore'],
     }).toString('utf8');
     trustedPolicy = parseArchitectureFitnessPolicy(basePolicyRaw);
-  } catch {
-    trustedPolicy = candidatePolicy;
   }
 
   const extSet = new Set(trustedPolicy.supportedExtensions);
   const baseSources = collectGitSources(options.repoRoot, baseRef, trustedPolicy.sourceRoots, extSet);
-  const useGitCandidate = Boolean(options.candidateRef && !options.candidateRoot);
   const diskScan = useGitCandidate
     ? {
         sources: collectGitSources(options.repoRoot, options.candidateRef!, trustedPolicy.sourceRoots, extSet),

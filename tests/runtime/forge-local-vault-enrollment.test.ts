@@ -10,6 +10,7 @@ import { controllerCapabilitySchemaFor } from '../../src/runtime/control-plane/f
 import {
   deleteForgeLocalVaultEntry,
   enrollVaultCredentialFromClipboard,
+  ensureForgeVaultKeychainMasterKey,
   importVaultCredentialFromAppleKeychain,
   listForgeLocalVaultEntries,
   upsertForgeLocalVaultEntry,
@@ -19,7 +20,10 @@ import {
   importVaultCredentialsFromBrowser,
   importVaultCredentialsFromCsv,
 } from '../../src/runtime/safe-tooling/forge-local-vault-importers';
-import { createForgeLocalVaultNativeOwner } from '../../src/runtime/safe-tooling/forge-local-vault-native-owner';
+import {
+  createForgeLocalVaultNativeOwner,
+  ForgeLocalVaultOwnerError,
+} from '../../src/runtime/safe-tooling/forge-local-vault-native-owner';
 import { listManagedCredentialAuthorizations } from '../../src/runtime/safe-tooling/managed-credential-authorization';
 
 const tempDirs: string[] = [];
@@ -48,6 +52,28 @@ afterEach(() => {
 });
 
 describe('forge local vault enrollment & importers', () => {
+  test('preserves locked Keychain failures during first master-key enrollment without returning secrets', () => {
+    let failure: unknown;
+    try {
+      ensureForgeVaultKeychainMasterKey({
+        platform: 'darwin',
+        securityRunner: () => ({ status: 44, stdout: '', stderr: '', error: undefined, signal: null }),
+        commandRunner: (command) => ({
+          status: 36,
+          stdout: '',
+          stderr: command.args.includes('-i') ? '' : 'User interaction is not allowed.',
+          error: undefined,
+          signal: null,
+        }),
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(ForgeLocalVaultOwnerError);
+    expect((failure as ForgeLocalVaultOwnerError).code).toBe('VAULT_KEYCHAIN_LOCKED');
+    expect((failure as Error).message).toBe('Forge local vault native owner rejected operation.');
+  });
+
   test('upserts, lists, deduplicates, deletes, and round-trips with native owner', async () => {
     const vaultDir = join(makeTempDir('forge-vault-enroll-'), 'vault-v1');
     const masterKey = randomBytes(32);

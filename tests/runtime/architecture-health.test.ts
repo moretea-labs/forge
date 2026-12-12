@@ -1,7 +1,7 @@
 import type { ArchitectureFitnessPolicy } from '../../scripts/lib/architecture-fitness-policy.ts';
 import { describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { evaluateIncrementalWriteFeedback } from '../../src/runtime/control-plane/facade/architecture-write-feedback';
@@ -455,7 +455,30 @@ describe('Propagation cost and change coupling diagnostics (#745)', () => {
   });
 
   test('includes propagation cost and change coupling in the repository baseline report', () => {
-    const report = buildArchitectureHealthReport({ root: process.cwd() });
+    const repo = mkdtempSync(join(tmpdir(), 'forge-architecture-history-'));
+    let report: ReturnType<typeof buildArchitectureHealthReport>;
+    try {
+      gitFixture(repo, ['init', '-q', '-b', 'main']);
+      writeFixtureFile(
+        repo,
+        'src/runtime/a/service.ts',
+        "import { helper } from '../b/helper';\nexport function service() { return helper(); }\n",
+      );
+      writeFixtureFile(repo, 'src/runtime/b/helper.ts', 'export function helper() { return 1; }\n');
+      gitFixture(repo, ['add', '.']);
+      gitFixture(repo, ['commit', '-q', '-m', 'initial modules']);
+      writeFixtureFile(
+        repo,
+        'src/runtime/a/service.ts',
+        "import { helper } from '../b/helper';\nexport function service() { return helper() + 1; }\n",
+      );
+      writeFixtureFile(repo, 'src/runtime/b/helper.ts', 'export function helper() { return 2; }\n');
+      gitFixture(repo, ['add', '.']);
+      gitFixture(repo, ['commit', '-q', '-m', 'coupled module change']);
+      report = buildArchitectureHealthReport({ root: repo });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
     expect(report.dependencyGraph.propagationCost.nodeCount).toBe(report.dependencyGraph.fileCount);
     expect(report.dependencyGraph.propagationCost.propagationCost).toBeGreaterThan(0);
     expect(report.dependencyGraph.propagationCost.propagationCost).toBeLessThanOrEqual(1);
@@ -962,6 +985,71 @@ function writeFixtureFile(root: string, relPath: string, content: string): void 
 }
 
 describe('Architecture Fitness P0.3 cross-channel & dirty workspace enforcement (#755)', () => {
+  test('pins committed policy to candidate SHA and rejects an invalid trusted policy', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'forge-arch-policy-identity-'));
+    const policyPath = 'scripts/testing/architecture-fitness-policy.json';
+    const policy = loadArchitectureFitnessPolicy(process.cwd());
+    try {
+      gitFixture(repo, ['init', '-q', '-b', 'main']);
+      writeFixtureFile(repo, policyPath, JSON.stringify(policy));
+      writeFixtureFile(repo, 'src/runtime/service.ts', makeLines(10));
+      gitFixture(repo, ['add', '.']);
+      gitFixture(repo, ['commit', '-q', '-m', 'trusted policy']);
+      const baseRef = gitFixture(repo, ['rev-parse', 'HEAD']);
+      gitFixture(repo, ['update-ref', 'refs/remotes/origin/main', baseRef]);
+      writeFixtureFile(
+        repo,
+        policyPath,
+        JSON.stringify({ ...policy, trustedBaseRef: 'HEAD', maxExclusionPatterns: 99 }),
+      );
+      gitFixture(repo, ['add', policyPath]);
+      gitFixture(repo, ['commit', '-q', '-m', 'tampered candidate policy']);
+      const candidateRef = gitFixture(repo, ['rev-parse', 'HEAD']);
+      writeFixtureFile(repo, policyPath, JSON.stringify(policy));
+      const result = evaluateRepositoryArchitectureFitness({ repoRoot: repo, baseRef, candidateRef });
+      expect(result.passed).toBe(false);
+      expect(result.findings.some((finding) => finding.ruleId === 'arch.policy.tampered-baseline')).toBe(true);
+      expect(evaluateRepositoryArchitectureFitness({ repoRoot: repo, candidateRef }).passed).toBe(false);
+      // A dirty policy must not contaminate validation of the clean committed candidate either.
+      writeFixtureFile(repo, policyPath, 'invalid dirty JSON');
+      expect(evaluateRepositoryArchitectureFitness({ repoRoot: repo, baseRef, candidateRef: baseRef }).passed).toBe(
+        true,
+      );
+      writeFixtureFile(repo, policyPath, '{"schemaVersion":"invalid"}');
+      gitFixture(repo, ['add', policyPath]);
+      gitFixture(repo, ['commit', '-q', '-m', 'invalid base policy']);
+      const invalidBase = gitFixture(repo, ['rev-parse', 'HEAD']);
+      writeFixtureFile(repo, policyPath, JSON.stringify(policy));
+      expect(() => evaluateRepositoryArchitectureFitness({ repoRoot: repo, baseRef: invalidBase })).toThrow(
+        'Unsupported architecture fitness policy schemaVersion',
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test('candidate gate fails when the candidate removes its required policy', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'forge-arch-policy-deletion-'));
+    try {
+      mkdirSync(join(repo, 'scripts/testing'), { recursive: true });
+      copyFileSync('scripts/check-candidate-architecture.ts', join(repo, 'scripts/check-candidate-architecture.ts'));
+      symlinkSync(join(process.cwd(), 'scripts/lib'), join(repo, 'scripts/lib'), 'dir');
+      for (const file of ['source-quality-candidate.ts', 'test-governance.ts']) {
+        symlinkSync(join(process.cwd(), 'scripts/testing', file), join(repo, 'scripts/testing', file));
+      }
+      writeFixtureFile(repo, 'scripts/check-runtime-architecture.mjs', 'process.exit(0);\n');
+      const result = spawnSync(process.execPath, ['scripts/check-candidate-architecture.ts'], {
+        cwd: repo,
+        env: { ...process.env, FORGE_CHECK_SOURCE_QUALITY_MODE: 'workspace', FORGE_CHECK_WORKSPACE_PATHS_FILE: '' },
+        encoding: 'utf8',
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('Missing architecture fitness policy');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   test('enforces equivalent blocking across MCP, Shell, and native agent paths while allowing partial refactors and dirty concurrent workspaces', () => {
     const repo = mkdtempSync(join(tmpdir(), 'forge-arch-fitness-p03-'));
     try {

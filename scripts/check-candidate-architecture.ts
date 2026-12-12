@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { ARCHITECTURE_FITNESS_POLICY_PATH } from './lib/architecture-fitness-policy.ts';
+import { rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { evaluateRepositoryArchitectureFitness } from './lib/architecture-fitness-ratchet.ts';
 import {
   materializeCommittedTypeScriptCandidate,
@@ -61,7 +60,8 @@ try {
   if (result.error) console.error(`[architecture] could not run checker: ${result.error.message}`);
   let exitCode = result.status === 0 ? 0 : 1;
 
-  if (existsSync(join(candidateRoot, ARCHITECTURE_FITNESS_POLICY_PATH))) {
+  // The policy is required: deleting it from a candidate cannot disable fitness checks.
+  {
     const baseRef = resolveTrustedBaseRef(root, committed, revision);
     const fitness = evaluateRepositoryArchitectureFitness({
       repoRoot: root,

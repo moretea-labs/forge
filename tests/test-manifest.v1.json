@@ -437,6 +437,10 @@
       "module": "workflow",
       "resource": "temp-isolated"
     },
+    "tests/runtime/autopilot-native-runtime-723-639.test.ts": {
+      "module": "workflow",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/autopilot-plan-context.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
@@ -466,6 +470,10 @@
       "resource": "pure"
     },
     "tests/runtime/bot-deterministic-dispatch-743.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/brokered-keychain-store.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
     },
@@ -786,6 +794,14 @@
       "resource": "temp-isolated"
     },
     "tests/runtime/forge-local-vault-computer.test.ts": {
+      "module": "browser",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/forge-local-vault-enrollment.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/forge-local-vault-native-owner.test.ts": {
       "module": "browser",
       "resource": "temp-isolated"
     },

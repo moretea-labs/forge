@@ -2,7 +2,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { committedSourceCandidate, materializeCommittedSourceCandidate } from './testing/source-quality-candidate.ts';
+import {
+  committedSourceCandidate,
+  materializeCommittedSourceCandidate,
+  materializeWorkspaceTypeScriptCandidate,
+} from './testing/source-quality-candidate.ts';
 import { fileURLToPath } from 'node:url';
 import { collectChangedPaths, existingChangedFiles, workspaceValidationPaths } from './testing/test-governance.ts';
 
@@ -47,7 +51,11 @@ if (sourcePaths.length === 0) {
   process.exit(0);
 }
 
-const checkRoot = candidate ? materializeCommittedSourceCandidate(ROOT, candidate.revision, sourcePaths) : ROOT;
+const checkRoot = candidate
+  ? materializeCommittedSourceCandidate(ROOT, candidate.revision, sourcePaths)
+  : workspacePaths
+    ? materializeWorkspaceTypeScriptCandidate(ROOT, workspacePaths)
+    : ROOT;
 const biomeFiles = sourcePaths.filter((path) => /\.(?:[cm]?[jt]sx?|jsonc?|json5|css|html|graphql)$/i.test(path));
 // These paths already had formatter debt on the base revision. Reformatting
 // whole legacy files during an unrelated feature delivery creates thousands of
@@ -189,7 +197,7 @@ if (shellFiles.length > 0) {
   runTool('ShellCheck', 'shellcheck', ['--severity=style', ...shellFiles]);
 }
 
-if (candidate) rmSync(checkRoot, { recursive: true, force: true });
+if (checkRoot !== ROOT) rmSync(checkRoot, { recursive: true, force: true });
 if (failures.length > 0) {
   console.error('[source-quality] FAILED: ' + failures.join(', '));
   process.exitCode = 1;

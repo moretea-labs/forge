@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { storeBrokeredSecretFromStdin } from './brokered-keychain-store';
+import { BrokeredKeychainStoreError, storeBrokeredSecretFromStdin } from './brokered-keychain-store';
 import {
   defaultForgeLocalVaultDirectory,
   defaultMacLoginKeychainPath,
@@ -156,7 +156,7 @@ function readPrivateRecord(filePath: string): Record<string, unknown> {
     return JSON.parse(readFileSync(fd, 'utf8')) as Record<string, unknown>;
   } catch (error) {
     if (error instanceof ForgeLocalVaultOwnerError) throw error;
-    fail('VAULT_RECORD_UNREADABLE');
+    return fail('VAULT_RECORD_UNREADABLE');
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -233,7 +233,7 @@ export function ensureForgeVaultKeychainMasterKey(options?: VaultStorageOptions)
   const fresh = randomBytes(32);
   const encoded = fresh.toString('base64url');
   try {
-    const stored = storeBrokeredSecretFromStdin({
+    storeBrokeredSecretFromStdin({
       service: KEYCHAIN_SERVICE,
       account: KEYCHAIN_ACCOUNT,
       secret: encoded,
@@ -249,14 +249,13 @@ export function ensureForgeVaultKeychainMasterKey(options?: VaultStorageOptions)
             })
         : undefined,
     });
-    if (!stored.stored) {
-      fresh.fill(0);
-      fail(stored.status === 'locked' ? 'VAULT_KEYCHAIN_LOCKED' : 'VAULT_KEYCHAIN_ACCESS_DENIED');
-    }
     return { masterKey: fresh, initialized: true };
   } catch (error) {
     fresh.fill(0);
     if (error instanceof ForgeLocalVaultOwnerError) throw error;
+    if (error instanceof BrokeredKeychainStoreError && error.code === 'BROKERED_KEYCHAIN_LOCKED') {
+      fail('VAULT_KEYCHAIN_LOCKED');
+    }
     fail('VAULT_KEYCHAIN_ACCESS_DENIED');
   }
 }

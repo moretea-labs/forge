@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -61,11 +61,23 @@ describe('execution-speed test governance', () => {
 
   test('routes MCP adapter changes through controller and workflow regressions', () => {
     const manifest = loadTestManifest(ROOT);
-    const selection = selectTests(manifest, 'affected', ['adapters/mcp/runtime-gateway/cognition-settlement.ts']);
+    const fixture = {
+      ...manifest,
+      tests: {
+        'tests/cli/mcp-runtime-proxy-routing.test.ts': manifest.tests['tests/cli/mcp-runtime-proxy-routing.test.ts']!,
+        'tests/runtime/facade-contracts.test.ts': manifest.tests['tests/runtime/facade-contracts.test.ts']!,
+        'tests/smoke.test.ts': { module: 'core', resource: 'temp-isolated', smoke: true },
+        'tests/slow.test.ts': { module: 'controller', resource: 'temp-isolated' },
+        'tests/unrelated.test.ts': { module: 'ios', resource: 'pure' },
+      },
+    } satisfies typeof manifest;
+    const selection = selectTests(fixture, 'affected', ['adapters/mcp/runtime-gateway/cognition-settlement.ts']);
     expect(selection.modules).toEqual(['controller', 'workflow']);
-    expect(selection.files).toContain('tests/cli/mcp-runtime-proxy-routing.test.ts');
-    expect(selection.files).toContain('tests/runtime/facade-contracts.test.ts');
-    expect(selection.files).toHaveLength(33);
+    expect(selection.files).toEqual([
+      'tests/cli/mcp-runtime-proxy-routing.test.ts',
+      'tests/runtime/facade-contracts.test.ts',
+      'tests/smoke.test.ts',
+    ]);
   });
 
   test('keys a test to recursive local inputs instead of unrelated repository content', () => {
@@ -217,6 +229,45 @@ describe('execution-speed test governance', () => {
       expect(existsSync(join(snapshot, 'src/nested.ts'))).toBe(false);
     } finally {
       if (snapshot) rmSync(snapshot, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test('source quality checks committed delta plus owned overlays without reading another Writers dirty source', () => {
+    const repo = temporaryRepository();
+    try {
+      mkdirSync(join(repo, 'scripts/testing'), { recursive: true });
+      copyFileSync(join(ROOT, 'scripts/check-source-quality.mjs'), join(repo, 'scripts/check-source-quality.mjs'));
+      for (const file of ['source-quality-candidate.ts', 'test-governance.ts']) {
+        symlinkSync(join(ROOT, 'scripts/testing', file), join(repo, 'scripts/testing', file));
+      }
+      copyFileSync(join(ROOT, 'biome.json'), join(repo, 'biome.json'));
+      git(repo, 'add', 'scripts', 'biome.json');
+      git(repo, 'commit', '-qm', 'quality checker fixture');
+      const baseRef = git(repo, 'rev-parse', 'HEAD');
+      writeFileSync(join(repo, 'src/unrelated.ts'), 'export const unrelated = 2;\n');
+      git(repo, 'add', 'src/unrelated.ts');
+      git(repo, 'commit', '-qm', 'committed delta must be checked');
+      symlinkSync(join(ROOT, 'node_modules'), join(repo, 'node_modules'), 'dir');
+      const dirty = 'export const unrelated = ; // incomplete other Writer edit\n';
+      writeFileSync(join(repo, 'src/unrelated.ts'), dirty);
+      writeFileSync(join(repo, 'src/value.ts'), "export { nested as value } from './nested'; // owned\n");
+      const scope = join(repo, 'owned-paths.bin');
+      writeFileSync(scope, 'src/value.ts\0');
+      const result = spawnSync(process.execPath, ['scripts/check-source-quality.mjs'], {
+        cwd: repo,
+        env: {
+          ...process.env,
+          TEST_BASE_REF: baseRef,
+          FORGE_CHECK_SOURCE_QUALITY_MODE: 'workspace',
+          FORGE_CHECK_WORKSPACE_PATHS_FILE: scope,
+        },
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('PASS (2 changed source files');
+      expect(readFileSync(join(repo, 'src/unrelated.ts'), 'utf8')).toBe(dirty);
+    } finally {
       rmSync(repo, { recursive: true, force: true });
     }
   });
@@ -475,6 +526,7 @@ describe('execution-speed test governance', () => {
       mkdirSync(scriptsDir, { recursive: true });
       writeFileSync(join(debtDir, 'kernel-legacy-edge-debt.json'), '{"version":1,"edges":[]}\n');
       writeFileSync(join(debtDir, 'runtime-cli-edge-debt.json'), '{"version":1,"edges":[]}\n');
+      writeFileSync(join(debtDir, 'adapter-cli-edge-debt.json'), '{"version":1,"edges":[]}\n');
       writeFileSync(
         join(scriptsDir, 'check-module-boundaries.mjs'),
         readFileSync(join(ROOT, 'scripts/check-module-boundaries.mjs')),
