@@ -6,6 +6,7 @@ import {
 import type { AssistantPluginManifest } from '../../plugins/types';
 import { deriveEffectivePluginHealthState, derivePluginReadiness } from '../../plugins/readiness';
 import { EDIT_OPERATION_INPUT_SCHEMA } from '../../editing/edit-operation-contract';
+import { controllerCapabilitySchemaFor } from './controller-capability-schemas';
 import {
   FACADE_TOOLS,
   type CapabilityDescriptor,
@@ -104,6 +105,17 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     schemaExposure: 'stable_static',
     summary:
       'Inspect Controller Home data domains, export global or domain-scoped disaster-recovery backups with SHA-256 checksums, preview restore diffs, and atomically restore with pre-restore safety snapshots.',
+  },
+  {
+    capabilityId: 'controller.credentials',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Enroll, import, list, and delete encrypted local vault credentials (direct input, clipboard, Keychain, Chromium SQLite, or CSV) without returning plaintext secrets.',
   },
   {
     capabilityId: 'workflow.control',
@@ -658,52 +670,8 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
       },
     };
   }
-  if (capabilityId === 'controller.extensions') {
-    const anyObject = { type: 'object', additionalProperties: true };
-    return {
-      capabilityId,
-      executeWith: 'capability_execute',
-      actions: {
-        catalog: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        get_subsystem_ui: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        query_subsystem: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        invoke_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        install_preset: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        save_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        save_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        scaffold_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        save_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        query_plugin: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        invoke_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        query_bot_tool: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        invoke_bot_tool: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        extension_status: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        ingest_plugin_webhook: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        check_subsystem_permission: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        set_enabled: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        rollback_component: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        rollback_subsystem: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        rollback_plugin: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        revoke_subsystem_capabilities: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        uninstall_extension: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        export_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        import_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-      },
-    };
-  }
-  if (capabilityId === 'controller.backup') {
-    const anyObject = { type: 'object', additionalProperties: true };
-    return {
-      capabilityId,
-      executeWith: 'capability_execute',
-      actions: {
-        inspect: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        export: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-        preview_restore: { readOnly: true, risk: 'readonly', argumentsSchema: anyObject },
-        restore: { readOnly: false, risk: 'workspace_write', argumentsSchema: anyObject },
-      },
-    };
-  }
+  const controllerSchema = controllerCapabilitySchemaFor(capabilityId);
+  if (controllerSchema) return controllerSchema;
   if (capabilityId === 'event.automation') {
     const proposalSchema = { type: 'object', additionalProperties: true };
     const identifier = { type: 'string', minLength: 1, maxLength: 128 };
