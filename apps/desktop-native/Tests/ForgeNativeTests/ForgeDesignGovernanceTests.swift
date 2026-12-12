@@ -158,14 +158,18 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorPanel.swift"),
       encoding: .utf8
     )
+    let composerSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotComposerPanel.swift"),
+      encoding: .utf8
+    )
     for tab in [
       "case progress", "case attachments", "case changes", "case knowledge", "case capabilities",
     ] {
       XCTAssertTrue(inspectorSource.contains(tab), "BotInspectorPanel missing inspector tab \(tab)")
     }
     XCTAssertTrue(botSource.contains("inlineActivityStrip"))
-    XCTAssertTrue(botSource.contains("handleDroppedFileProviders"))
-    XCTAssertTrue(botSource.contains("isDropTargeted"))
+    XCTAssertTrue(composerSource.contains("handleDroppedFileProviders"))
+    XCTAssertTrue(composerSource.contains("isDropTargeted"))
     XCTAssertTrue(inspectorSource.contains("latestTurnActivityEvents"))
 
     let activitySource = try String(
@@ -180,9 +184,9 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(activitySource.contains("autopilotOutcomeUnknown"))
     XCTAssertTrue(activitySource.contains("ForgeDisclosureRow"))
 
-    XCTAssertTrue(botSource.contains("AgentVoiceDictation"))
-    XCTAssertTrue(botSource.contains("agent.voice.toggle"))
-    XCTAssertTrue(botSource.contains("DetaillessRoutingPolicyStore"))
+    XCTAssertTrue(composerSource.contains("AgentVoiceDictation"))
+    XCTAssertTrue(composerSource.contains("agent.voice.toggle"))
+    XCTAssertTrue(composerSource.contains("DetaillessRoutingPolicyStore"))
     XCTAssertTrue(botSource.contains("forgeOpenActivityItem"))
 
     let settingsSource = try String(
