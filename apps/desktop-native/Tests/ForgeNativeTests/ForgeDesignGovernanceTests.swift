@@ -112,6 +112,10 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
       encoding: .utf8
     )
+    let capabilitiesSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorCapabilitiesTab.swift"),
+      encoding: .utf8
+    )
     let contentRendererSource = try String(
       contentsOf: sourceRoot.deletingLastPathComponent()
         .appendingPathComponent("ForgeExtensionHost/ForgeContentRenderer.swift"),
@@ -120,7 +124,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(contentRendererSource.contains("ForgeComponentHostBlockView"))
     XCTAssertTrue(contentRendererSource.contains("ForgeMermaidBlockView"))
     XCTAssertTrue(botSource.contains("resolveActiveComponent"))
-    XCTAssertTrue(botSource.contains("forgeOpenSubsystem"))
+    XCTAssertTrue(capabilitiesSource.contains("forgeOpenSubsystem"))
 
     let shellSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ForgeShellView.swift"),
@@ -150,15 +154,19 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
       encoding: .utf8
     )
+    let inspectorSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotInspectorPanel.swift"),
+      encoding: .utf8
+    )
     for tab in [
       "case progress", "case attachments", "case changes", "case knowledge", "case capabilities",
     ] {
-      XCTAssertTrue(botSource.contains(tab), "BotWorkspaceView missing inspector tab \(tab)")
+      XCTAssertTrue(inspectorSource.contains(tab), "BotInspectorPanel missing inspector tab \(tab)")
     }
     XCTAssertTrue(botSource.contains("inlineActivityStrip"))
     XCTAssertTrue(botSource.contains("handleDroppedFileProviders"))
     XCTAssertTrue(botSource.contains("isDropTargeted"))
-    XCTAssertTrue(botSource.contains("latestTurnActivityEvents"))
+    XCTAssertTrue(inspectorSource.contains("latestTurnActivityEvents"))
 
     let activitySource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ActivityWorkspaceView.swift"),

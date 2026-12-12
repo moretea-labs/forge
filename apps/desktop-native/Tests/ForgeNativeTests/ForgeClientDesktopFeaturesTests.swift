@@ -43,12 +43,12 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
   }
 
   func testBotInspectorExposesRealAgentProfilesHooksAndExecutors() throws {
-    let botPath = URL(fileURLWithPath: #filePath)
+    let capPath = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("Sources/ForgeNative/UI/BotWorkspaceView.swift")
-    let source = try String(contentsOf: botPath, encoding: .utf8)
+      .appendingPathComponent("Sources/ForgeNative/UI/BotInspectorCapabilitiesTab.swift")
+    let source = try String(contentsOf: capPath, encoding: .utf8)
     XCTAssertTrue(source.contains("Agents（自定义角色）"))
     XCTAssertTrue(source.contains("model.consultAgentProfile(profile)"))
     XCTAssertTrue(source.contains("Hooks（钩子路由）"))
@@ -78,14 +78,14 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(fcrSource.contains("ForgeRenderedImageBlock"))
     XCTAssertTrue(fcrSource.contains("NSSavePanel"))
 
-    let botPath = URL(fileURLWithPath: #filePath)
+    let inspectorPath = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("Sources/ForgeNative/UI/BotWorkspaceView.swift")
-    let botSource = try String(contentsOf: botPath, encoding: .utf8)
-    XCTAssertTrue(botSource.contains("已失效"))
-    XCTAssertTrue(botSource.contains("NSSavePanel"))
+      .appendingPathComponent("Sources/ForgeNative/UI/BotInspectorPanel.swift")
+    let inspectorSource = try String(contentsOf: inspectorPath, encoding: .utf8)
+    XCTAssertTrue(inspectorSource.contains("已失效"))
+    XCTAssertTrue(inspectorSource.contains("NSSavePanel"))
   }
 
   func testActivityDetailSurfacesAutopilotObservabilityFields() throws {
