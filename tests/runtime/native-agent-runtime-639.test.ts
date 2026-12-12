@@ -73,6 +73,35 @@ const CREDENTIALS: ProviderCredentialRecord[] = [
 ];
 
 describe('Forge Native Agent Runtime (#639)', () => {
+  test('rejects untrusted tool names instead of resolving inherited dispatcher methods', async () => {
+    const home = tempHome();
+    await expect(
+      runNativeAgentLoop({
+        controllerHome: home,
+        repoId: 'repo_invalid_tool',
+        taskId: 'task_invalid_tool',
+        runId: 'run_invalid_tool',
+        candidates: [PROVIDER_A],
+        credentials: CREDENTIALS,
+        directTools: {
+          read_file: async () => ({ ok: true }),
+          edit_file: async () => ({ ok: true }),
+          run_command: async () => ({ ok: true, exitCode: 0 }),
+          run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+        },
+        transport: async ({ stepIndex }) =>
+          stepIndex === 0
+            ? // Emulate an invalid model wire response crossing the typed callback boundary.
+              { kind: 'tool_call', toolCall: { name: 'constructor' as DirectToolName, args: { ok: true } } }
+            : { kind: 'complete', summary: 'inherited method is not a tool' },
+      }),
+    ).rejects.toThrow('NATIVE_AGENT_TOOL_NOT_ALLOWED');
+    const state = readNativeAgentRun(home, 'repo_invalid_tool', 'run_invalid_tool')!.value;
+    expect(state.completedReceipts).toEqual([]);
+    expect(state.hasUnknownExternalEffects).toBe(false);
+    expect(state.pendingToolDispatch).toBeUndefined();
+  });
+
   test('does not infer non-applied mutations from error text or a spoofed denial name', async () => {
     for (const spoofedName of [false, true]) {
       const home = tempHome();

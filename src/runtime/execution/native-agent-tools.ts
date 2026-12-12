@@ -5,6 +5,7 @@ import {
   saveNativeAgentRun,
   NativeAgentActionDeniedError,
   recordNativeAgentActionDenied,
+  DIRECT_TOOL_NAMES,
   type DirectToolName,
   type NativeToolResultRecord,
   type NativeAgentRunState,
@@ -93,6 +94,15 @@ export async function handleToolCallTurn(
   stepIndex: number,
 ): Promise<ControlPlaneRecord<NativeAgentRunState> | null> {
   const { name, args } = toolCall;
+  if (
+    !DIRECT_TOOL_NAMES.includes(name) ||
+    !Object.hasOwn(ctx.directTools, name) ||
+    typeof ctx.directTools[name] !== 'function'
+  ) {
+    const denied = new NativeAgentActionDeniedError('NATIVE_AGENT_TOOL_NOT_ALLOWED');
+    recordNativeAgentActionDenied(ctx, denied);
+    throw denied;
+  }
   const argsDigest = stableArgsDigest(args);
   const explicitKey = toolCall.idempotencyKey?.trim();
   const isReadonlyOrVerify = name === 'read_file' || name === 'run_test';

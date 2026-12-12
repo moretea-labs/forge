@@ -37,7 +37,8 @@ export type CredentialResolution =
   | { status: 'missing'; endpoint: string; reason: 'CREDENTIAL_NOT_FOUND' }
   | { status: 'unsupported'; endpoint: string; kind: CredentialKind; reason: 'UNSUPPORTED_CONSUMER_OR_SESSION_AUTH' };
 
-export type DirectToolName = 'read_file' | 'edit_file' | 'run_command' | 'run_test';
+export const DIRECT_TOOL_NAMES = ['read_file', 'edit_file', 'run_command', 'run_test'] as const;
+export type DirectToolName = (typeof DIRECT_TOOL_NAMES)[number];
 
 export type DirectToolDispatcher = {
   read_file: (args: { path: string }) => Promise<{ ok: boolean; content?: string; error?: string }>;

@@ -12,6 +12,7 @@ REMOTE=origin
 BRANCH=main
 COMMIT=0
 DRY_RUN=0
+RETRY_FAILED_CHECK=0
 MESSAGE=""
 CHECK_COMMAND="${FORGE_SYNC_CHECK_COMMAND:-bun run check:main}"
 PATHS=()
@@ -22,6 +23,7 @@ Usage:
   scripts/sync-main.sh
   scripts/sync-main.sh --commit --message "fix: ..." --path <owned-path> [--path <owned-path> ...]
   scripts/sync-main.sh --dry-run
+  scripts/sync-main.sh --retry-failed-check
 
 Default mode fetches origin/main, fast-forwards when possible, and merges
 divergent local/remote main histories in place only when branch protection
@@ -30,6 +32,7 @@ divergent merges when linear history is required or policy cannot be verified.
 
 Commit mode runs the configured check (default: bun run check:main), stages
 only the explicitly named --path values, commits them, then synchronizes main.
+Known failed candidates require a source change or --retry-failed-check.
 Unrelated staged changes are never included. No branches, worktrees, PRs,
 rebases, resets, stashes, or force pushes are created or used.
 USAGE
@@ -69,6 +72,10 @@ while [[ $# -gt 0 ]]; do
     }
     PATHS+=("$2")
     shift 2
+    ;;
+  --retry-failed-check)
+    RETRY_FAILED_CHECK=1
+    shift
     ;;
   --dry-run)
     DRY_RUN=1
@@ -241,38 +248,10 @@ confirm_main_gate_check() {
   MAIN_GATE_VALIDATED_SHA="$sha"
 }
 
-reuse_successful_main_gate_workflow() {
-  local sha="$1" repository check_name app_id workflow_file gh_bin validation_tag existing_runs existing_run_json
-  local existing_run_status existing_run_conclusion
-
-  repository="$(github_repository)"
-  [[ -n "$repository" ]] || return 1
-  check_name="$(github_main_gate_check_name)"
-  app_id="$(github_main_gate_app_id)"
-  workflow_file="$(github_workflow_file)"
-  gh_bin="$(github_cli)"
-  [[ -n "$gh_bin" && -x "$gh_bin" ]] || return 1
-  validation_tag="forge-validation/$sha"
-
-  if ! existing_runs="$(github_api_read "$gh_bin" "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>/dev/null)"; then
-    return 1
-  fi
-  existing_run_json="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const x=JSON.parse(s);const run=(x.workflow_runs||[]).filter(r=>r.head_sha===process.argv[1]&&r.head_branch===process.argv[2]&&r.event==="workflow_dispatch").sort((a,b)=>Number(b.run_number)-Number(a.run_number))[0];if(run)process.stdout.write(JSON.stringify(run))}catch{process.exit(1)}})' "$sha" "$validation_tag" <<<"$existing_runs")"
-  [[ -n "$existing_run_json" ]] || return 1
-  existing_run_status="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
-  [[ "$existing_run_status" == completed ]] || return 1
-  existing_run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
-  [[ "$existing_run_conclusion" == success ]] || return 1
-
-  confirm_main_gate_check "$sha" "$existing_run_json" "$repository" "$gh_bin" "$check_name" "$app_id"
-  echo "[sync-main] reusing successful GitHub Actions check '$check_name' for exact candidate $sha"
-  return 0
-}
-
 run_required_main_gate_workflow() {
   local sha="$1" mode="${2:-dispatch_if_needed}" repository check_name app_id workflow_file gh_bin timeout_seconds poll_seconds
   local validation_tag existing_runs previous_run_number dispatch_output runs_response run_json existing_run_json
-  local existing_run_status existing_run_number attach_existing_run run_status check_suite_id now deadline
+  local existing_run_status existing_run_conclusion existing_run_number attach_existing_run run_status run_conclusion check_suite_id now deadline
 
   repository="$(github_repository)"
   if [[ -z "$repository" ]]; then
@@ -304,10 +283,6 @@ run_required_main_gate_workflow() {
   if [[ "$mode" != attach_only ]]; then
     ensure_validation_ref "$sha"
   fi
-  if reuse_successful_main_gate_workflow "$sha"; then
-    return 0
-  fi
-
   if ! existing_runs="$(github_api_read "$gh_bin" "repos/$repository/actions/workflows/$workflow_file/runs?head_sha=$sha&event=workflow_dispatch&per_page=100" 2>&1)"; then
     fail "could not inspect previous GitHub Actions Main gate runs for $sha: $existing_runs"
   fi
@@ -324,6 +299,8 @@ run_required_main_gate_workflow() {
         confirm_main_gate_check "$sha" "$existing_run_json" "$repository" "$gh_bin" "$check_name" "$app_id"
         echo "[sync-main] reusing successful GitHub Actions check '$check_name' for exact candidate $sha"
         return 0
+      elif [[ "$RETRY_FAILED_CHECK" -eq 0 ]]; then
+        fail "previously failed Main gate for $sha (conclusion=$existing_run_conclusion); revise source or explicitly pass --retry-failed-check"
       fi
     elif [[ "$existing_run_status" =~ ^(queued|in_progress|requested|waiting|pending)$ ]]; then
       existing_run_number="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).run_number||""))}catch{process.exit(1)}})' <<<"$existing_run_json")"
@@ -357,7 +334,7 @@ run_required_main_gate_workflow() {
       run_status="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status||""))}catch{process.exit(1)}})' <<<"$run_json")"
       if [[ "$run_status" == completed ]]; then
         run_conclusion="$(node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).conclusion||""))}catch{process.exit(1)}})' <<<"$run_json")"
-        if [[ "$mode" == attach_only && "$run_conclusion" != success ]]; then
+        if [[ "$mode" == attach_only && "$run_conclusion" != success && "$RETRY_FAILED_CHECK" -eq 1 ]]; then
           echo "[sync-main] existing exact Main gate completed with conclusion=$run_conclusion; local committed Gate will revalidate $sha"
           return 1
         fi

@@ -511,6 +511,25 @@ expect_failure 'failed GitHub Actions Main gate' 'conclusion=failure' \
 [[ "$(git --git-dir="$BARE" rev-parse "refs/tags/$FAILED_GATE_TAG")" == "$FAILED_GATE_SHA" ]] ||
   fail "failed GitHub Actions run did not preserve its validation tag"
 
+# A scheduled sync must not revalidate or redispatch a known failed tree.
+# shellcheck disable=SC2016
+expect_failure 'known failed candidate is not automatically retried' 'previously failed Main gate' \
+  env FORGE_GH_BIN="$TMP/fake-gh" FORGE_GITHUB_REPOSITORY=moretea-labs/forge \
+  FORGE_MAIN_GATE_TIMEOUT_SECONDS=5 FORGE_MAIN_GATE_POLL_SECONDS=0 \
+  FORGE_TEST_BARE_GIT_DIR="$BARE" FORGE_TEST_GH_CANDIDATE_SHA="$FAILED_GATE_SHA" \
+  FORGE_TEST_GH_CANDIDATE_TAG="$FAILED_GATE_TAG" FORGE_TEST_REMOTE_MAIN_BEFORE_GATE="$REMOTE_BEFORE_GATE_FAILURE" \
+  FORGE_TEST_GH_CONCLUSION=failure FORGE_TEST_GH_APP_ID=15368 \
+  FORGE_TEST_GH_MARKER="$TMP/github-actions-failure-marker" \
+  FORGE_TEST_GH_DISPATCH_MARKER="$TMP/github-actions-failure-dispatches" \
+  FORGE_TEST_GH_RUN_COUNT_FILE="$TMP/github-actions-failure-run-count" \
+  FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-failure-poll-count" \
+  FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-failure-conclusions" \
+  FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-failure-app-ids" \
+  FORGE_TEST_LOCAL_GATE_MARKER="$TMP/github-actions-failure-local-gate" \
+  bash scripts/sync-main.sh --check-command 'printf "unexpected local gate\n" >"$FORGE_TEST_LOCAL_GATE_MARKER"; exit 97'
+[[ ! -e "$TMP/github-actions-failure-local-gate" ]] || fail "known failed candidate reran local validation"
+[[ "$(cat "$TMP/github-actions-failure-run-count")" == 1 ]] || fail "known failed candidate was redispatched"
+
 # A successful workflow run from the wrong GitHub App is not a required check.
 WRONG_APP_SHA="$FAILED_GATE_SHA"
 WRONG_APP_TAG="$FAILED_GATE_TAG"
@@ -566,7 +585,7 @@ env FORGE_GH_BIN="$TMP/fake-gh" \
   FORGE_TEST_GH_POLL_COUNT_FILE="$TMP/github-actions-failure-poll-count" \
   FORGE_TEST_GH_CONCLUSION_FILE="$TMP/github-actions-failure-conclusions" \
   FORGE_TEST_GH_APP_ID_FILE="$TMP/github-actions-failure-app-ids" \
-  bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
+  bash scripts/sync-main.sh --retry-failed-check --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
 [[ "$(git --git-dir="$BARE" rev-parse main)" == "$FAILED_GATE_SHA" ]] ||
   fail "successful retry did not publish the previously failed candidate"
 if git --git-dir="$BARE" show-ref --verify --quiet "refs/tags/$FAILED_GATE_TAG"; then

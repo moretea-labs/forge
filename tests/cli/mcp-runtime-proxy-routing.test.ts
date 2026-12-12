@@ -145,7 +145,9 @@ describe('MCP text-channel response budget', () => {
         {
           sourceId: 'src_1',
           displayName: 'moretea-labs/forge',
-          installations: [{ repoId: 'repo_forge', displayName: 'forge', path: '/tmp/forge', extra: 'x'.repeat(20 * 1024) }],
+          installations: [
+            { repoId: 'repo_forge', displayName: 'forge', path: '/tmp/forge', extra: 'x'.repeat(20 * 1024) },
+          ],
         },
       ],
       sourceCount: 1,
@@ -1384,7 +1386,7 @@ describe('MCP canonical Runtime proxy routing', () => {
     const controllerHome = join(root, 'controller');
     const runtimeToken = 'runtime-process-restart-token';
     const runtimeScript = `
-      import { writeFileSync } from 'node:fs';
+      import { writeJsonAtomic } from './src/runtime/shared/json-files.ts';
       import { Server } from '@modelcontextprotocol/server';
       import { startRuntimeMcpTransport } from './src/runtime/root/mcp-transport.ts';
       const label = process.env.FORGE_TEST_RUNTIME_LABEL ?? 'unknown';
@@ -1422,7 +1424,7 @@ describe('MCP canonical Runtime proxy routing', () => {
           return server;
         },
       });
-      writeFileSync(readyFile, JSON.stringify({ pid: process.pid, endpoint: handle.endpoint }));
+      writeJsonAtomic(readyFile, { pid: process.pid, endpoint: handle.endpoint });
     `;
     const startRuntime = (label: string, readyFile: string) =>
       Bun.spawn(['bun', '-e', runtimeScript], {
