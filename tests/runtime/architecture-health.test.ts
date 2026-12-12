@@ -1,3 +1,4 @@
+import type { ArchitectureFitnessPolicy } from '../../scripts/lib/architecture-fitness-policy.ts';
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -1030,5 +1031,134 @@ describe('Architecture Fitness P0.3 cross-channel & dirty workspace enforcement 
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Architecture Fitness P1 Swift contract & cross-project ratchet (#755)', () => {
+  const swiftPolicy: ArchitectureFitnessPolicy = {
+    schemaVersion: 'forge-architecture-fitness-policy/v1',
+    trustedBaseRef: 'HEAD',
+    cycles: {
+      blockNewFileCycles: true,
+      blockWorsenedFileCycles: true,
+      blockNewModuleCycles: true,
+      blockWorsenedModuleCycles: true,
+    },
+    maxExclusionPatterns: 20,
+    exceptions: [],
+    sourceRoots: ['PulseMetronome', 'PulseMetronomeTests'],
+    supportedExtensions: ['.swift'],
+    classifications: {
+      excludedPatterns: ['**/*.generated.swift'],
+      testPatterns: ['PulseMetronomeTests/**'],
+    },
+    budgets: {
+      default: { advisoryLines: 400, maxLines: 800, maxStatementsPerLine: 2.5, minStatementsForDensityCheck: 120 },
+      roles: [
+        {
+          id: 'swiftui-view',
+          match: ['**/UI/**/*.swift', '**/*View.swift'],
+          advisoryLines: 350,
+          maxLines: 700,
+          maxStatementsPerLine: 2.5,
+          minStatementsForDensityCheck: 120,
+        },
+      ],
+    },
+    forbiddenEdges: [
+      {
+        id: 'swift-domain-no-swiftui',
+        fromPrefix: 'PulseMetronome/Core/Audio/',
+        toPrefix: 'swift:SwiftUI',
+        description: 'Core Audio DSP must not import SwiftUI.',
+      },
+      {
+        id: 'swift-feature-domain-no-uikit',
+        fromPrefix: 'PulseMetronome/Features/',
+        toPrefix: 'swift:UIKit',
+        description: 'Feature modules must not introduce new UIKit dependencies.',
+      },
+    ],
+  };
+
+  test('enforces SwiftUI view budgets, existing hotspot ratchet, density evasion, and Swift module forbidden edges', () => {
+    const swiftLines = (n: number) => Array.from({ length: n }, (_, i) => `let v${i} = ${i}`).join('\n') + '\n';
+    const baseSources = [
+      { path: 'PulseMetronome/Core/Audio/AudioEngine.swift', source: 'import Foundation\n' + swiftLines(1200) },
+      { path: 'PulseMetronome/Features/Courses/UI/LegacyUIKitView.swift', source: 'import UIKit\n' + swiftLines(50) },
+    ];
+
+    // 1. Growing existing Swift hotspot + new oversized SwiftUI View + forbidden SwiftUI import in Audio + semicolon-packed Swift density evasion
+    const packedSwift =
+      Array.from({ length: 15 }, () => Array.from({ length: 12 }, (_, j) => `let x${j} = ${j}`).join('; ')).join('\n') +
+      '\n';
+    const regressed = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        {
+          path: 'PulseMetronome/Core/Audio/AudioEngine.swift',
+          source: 'import Foundation\nimport SwiftUI\n' + swiftLines(1250),
+        },
+        { path: 'PulseMetronome/Features/Courses/UI/LegacyUIKitView.swift', source: 'import UIKit\n' + swiftLines(50) },
+        {
+          path: 'PulseMetronome/Features/Metronome/UI/OversizedView.swift',
+          source: 'import SwiftUI\n' + swiftLines(720),
+        },
+        { path: 'PulseMetronome/Core/Audio/Packed.swift', source: packedSwift },
+        { path: 'PulseMetronomeTests/AudioEngineTests.swift', source: 'import XCTest\n' + swiftLines(900) },
+      ],
+      trustedPolicy: swiftPolicy,
+    });
+    expect(regressed.passed).toBe(false);
+    expect(regressed.coverage.swiftFiles).toBe(5);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path.endsWith('AudioEngine.swift'),
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.dependency.forbidden-edge' && f.symbolOrEdge?.includes('swift:SwiftUI'),
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.new-over-limit' && f.path.endsWith('OversizedView.swift'),
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.density-evasion' && f.path.endsWith('Packed.swift'),
+      ),
+    ).toBe(true);
+    // Legacy UIKit import in base must remain ratcheted (not flagged)
+    expect(
+      regressed.findings.some(
+        (f) => f.path.endsWith('LegacyUIKitView.swift') && f.ruleId === 'arch.dependency.forbidden-edge',
+      ),
+    ).toBe(false);
+    // Test file over limit is advisory only
+    expect(
+      regressed.findings.some(
+        (f) =>
+          f.ruleId === 'arch.file-budget.advisory' &&
+          f.severity === 'advisory' &&
+          f.path.endsWith('AudioEngineTests.swift'),
+      ),
+    ).toBe(true);
+
+    // 2. Shrinking existing Swift hotspot + clean SwiftUI view under 700 lines passes
+    const improved = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        { path: 'PulseMetronome/Core/Audio/AudioEngine.swift', source: 'import Foundation\n' + swiftLines(1100) },
+        { path: 'PulseMetronome/Core/Audio/AudioDSPHelper.swift', source: 'import Foundation\n' + swiftLines(120) },
+        { path: 'PulseMetronome/Features/Courses/UI/LegacyUIKitView.swift', source: 'import UIKit\n' + swiftLines(50) },
+        { path: 'PulseMetronome/Features/Metronome/UI/CleanView.swift', source: 'import SwiftUI\n' + swiftLines(280) },
+      ],
+      trustedPolicy: swiftPolicy,
+    });
+    expect(improved.passed).toBe(true);
+    expect(improved.summary.blockingCount).toBe(0);
   });
 });

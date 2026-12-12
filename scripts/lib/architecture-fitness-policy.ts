@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 
 export const ARCHITECTURE_FITNESS_POLICY_PATH = 'scripts/testing/architecture-fitness-policy.json';
 export const ARCHITECTURE_FITNESS_POLICY_SCHEMA = 'forge-architecture-fitness-policy/v1';
@@ -182,7 +182,7 @@ export function loadArchitectureFitnessPolicy(
   root: string,
   policyPath = ARCHITECTURE_FITNESS_POLICY_PATH,
 ): ArchitectureFitnessPolicy {
-  const absolute = join(root, policyPath);
+  const absolute = resolve(root, policyPath);
   if (!existsSync(absolute)) {
     throw new Error(`Missing architecture fitness policy: ${policyPath}`);
   }

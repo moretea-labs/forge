@@ -19,6 +19,7 @@ import {
   moduleForPath,
   stronglyConnectedComponents,
 } from './architecture-health-graph.ts';
+import { collectSwiftForbiddenEdges, countSwiftLogicalStatements } from './architecture-fitness-swift.ts';
 
 export interface ArchitectureFitnessCoverage {
   typescriptFiles: number;
@@ -349,8 +350,10 @@ function evaluateSingleFileBudget(options: {
     return findings;
   }
 
-  if (TS_EXTENSIONS.has(ext)) {
-    const statements = countTypeScriptStatements(record.path, record.source);
+  if (TS_EXTENSIONS.has(ext) || ext === '.swift') {
+    const statements = TS_EXTENSIONS.has(ext)
+      ? countTypeScriptStatements(record.path, record.source)
+      : countSwiftLogicalStatements(record.source);
     const density = afterLines > 0 ? statements / afterLines : 0;
     const minStatements = budget.minStatementsForDensityCheck ?? 120;
     const maxDensity = budget.maxStatementsPerLine ?? 2.5;
@@ -362,7 +365,7 @@ function evaluateSingleFileBudget(options: {
         before: beforeLines ?? 0,
         after: Number(density.toFixed(2)),
         threshold: maxDensity,
-        evidence: `AST statement density ${density.toFixed(2)} statements/line (${statements} statements in ${afterLines} lines) indicates compressed/minified formatting.`,
+        evidence: `Logical statement density ${density.toFixed(2)} statements/line (${statements} statements in ${afterLines} lines) indicates compressed/minified formatting.`,
         remediation: 'Format normally and decompose responsibilities instead of compressing lines.',
       });
     }
@@ -438,8 +441,20 @@ function evaluateDependencyRegressions(options: {
     ),
   ];
 
-  const baseForbidden = collectForbiddenEdges(baseProdTs, policy);
-  const candForbidden = collectForbiddenEdges(candProdTs, policy);
+  const baseProdSwift = baseSources.filter(
+    (item) => extname(item.path) === '.swift' && classifyFile(item.path, policy) === 'production',
+  );
+  const candProdSwift = candidateSources.filter(
+    (item) => extname(item.path) === '.swift' && classifyFile(item.path, policy) === 'production',
+  );
+  const baseForbidden = new Map([
+    ...collectForbiddenEdges(baseProdTs, policy),
+    ...collectSwiftForbiddenEdges(baseProdSwift, policy),
+  ]);
+  const candForbidden = new Map([
+    ...collectForbiddenEdges(candProdTs, policy),
+    ...collectSwiftForbiddenEdges(candProdSwift, policy),
+  ]);
   for (const [edgeKey, edge] of candForbidden) {
     const mappedFrom = reverseRenames.get(edge.from) ?? edge.from;
     const mappedTo = reverseRenames.get(edge.to) ?? edge.to;
@@ -673,7 +688,13 @@ export function evaluateRepositoryArchitectureFitness(options: {
 
   const extSet = new Set(trustedPolicy.supportedExtensions);
   const baseSources = collectGitSources(options.repoRoot, baseRef, trustedPolicy.sourceRoots, extSet);
-  const diskScan = collectDiskSources(candidateRoot, trustedPolicy.sourceRoots, extSet);
+  const useGitCandidate = Boolean(options.candidateRef && !options.candidateRoot);
+  const diskScan = useGitCandidate
+    ? {
+        sources: collectGitSources(options.repoRoot, options.candidateRef!, trustedPolicy.sourceRoots, extSet),
+        unsupportedExtensions: [],
+      }
+    : collectDiskSources(candidateRoot, trustedPolicy.sourceRoots, extSet);
   const renames = detectGitRenames(options.repoRoot, baseRef, options.candidateRef);
 
   return evaluateArchitectureFitness({
