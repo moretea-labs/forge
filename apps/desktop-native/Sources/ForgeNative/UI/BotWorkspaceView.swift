@@ -2034,17 +2034,41 @@ struct BotWorkspaceView: View {
         ForgeSectionHeader("本对话已引用文件", count: sentPaths.count)
         ForgeListContainer {
           ForEach(Array(sentPaths.enumerated()), id: \.offset) { idx, path in
+            let exists = FileManager.default.fileExists(atPath: path)
             ForgeListRow(showDivider: idx < sentPaths.count - 1, verticalPadding: 7) {
-              VStack(alignment: .leading, spacing: 1) {
-                Text(URL(fileURLWithPath: path).lastPathComponent)
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                  .lineLimit(1)
-                Text(path)
-                  .font(.system(size: 10, design: .monospaced))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                  HStack(spacing: 5) {
+                    Text(URL(fileURLWithPath: path).lastPathComponent)
+                      .font(.system(size: 12, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    if !exists {
+                      ForgeMetaBadge(text: "已失效", tone: .caution)
+                    }
+                  }
+                  Text(path)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                if exists {
+                  Button("Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                  }
+                  .buttonStyle(.forgeGhost)
+                  Button("下载") {
+                    let src = URL(fileURLWithPath: path)
+                    let panel = NSSavePanel()
+                    panel.nameFieldStringValue = src.lastPathComponent
+                    if panel.runModal() == .OK, let dest = panel.url {
+                      try? FileManager.default.copyItem(at: src, to: dest)
+                    }
+                  }
+                  .buttonStyle(.forgeGhost)
+                }
               }
             }
           }
@@ -2154,15 +2178,24 @@ struct BotWorkspaceView: View {
     VStack(alignment: .leading, spacing: 14) {
       if let surface = model.toolSurface {
         VStack(alignment: .leading, spacing: 4) {
-          ForgeSectionHeader("工具面")
+          ForgeSectionHeader("MCP / 工具面")
           HStack(spacing: 6) {
             ForgeMetaBadge(text: "\(surface.exposedToolCount) 工具", tone: .positive)
             ForgeMetaBadge(text: "\(surface.capabilityCount) 能力", tone: .neutral)
+            if surface.staleConnector {
+              ForgeMetaBadge(text: "连接待刷新", tone: .caution)
+            }
             Text("v\(surface.version)")
               .font(.system(size: 10.5, design: .monospaced))
               .foregroundStyle(theme.ink.tertiary.color)
           }
         }
+      } else if let toolErr = model.toolSurfaceError, !toolErr.isEmpty {
+        ForgeInlineEmptyNotice("工具面读取失败：\(toolErr)")
+      }
+
+      if let extErr = model.agentExtensionsError, !extErr.isEmpty {
+        ForgeInlineEmptyNotice("扩展目录读取失败：\(extErr)")
       }
 
       if let skills = model.agentExtensions?.skills, !skills.isEmpty {
@@ -2183,9 +2216,15 @@ struct BotWorkspaceView: View {
                     .foregroundStyle(
                       isSelected ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {
-                    Text(skill.name)
-                      .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                      .foregroundStyle(theme.ink.primary.color)
+                    HStack(spacing: 5) {
+                      Text(skill.name)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(theme.ink.primary.color)
+                      ForgeMetaBadge(
+                        text: skill.scope == "project" ? "项目" : "个人",
+                        tone: skill.scope == "project" ? .accent : .neutral
+                      )
+                    }
                     if let desc = skill.description, !desc.isEmpty {
                       Text(desc)
                         .font(.system(size: 10.5))
@@ -2202,6 +2241,57 @@ struct BotWorkspaceView: View {
         }
       }
 
+      if !model.currentAgentProfiles.isEmpty {
+        ForgeSectionHeader("Agents（自定义角色）", count: model.currentAgentProfiles.count)
+        ForgeListContainer {
+          ForEach(Array(model.currentAgentProfiles.prefix(8).enumerated()), id: \.element.id) {
+            idx, profile in
+            let consulting = model.agentProfileConsultingId == profile.id
+            Button {
+              Task { await model.consultAgentProfile(profile) }
+            } label: {
+              ForgeListRow(
+                showDivider: idx < min(model.currentAgentProfiles.count, 8) - 1, verticalPadding: 7
+              ) {
+                HStack(spacing: 8) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                      Text(profile.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.ink.primary.color)
+                        .lineLimit(1)
+                      ForgeMetaBadge(
+                        text: profile.scope == "project" ? "项目" : "个人",
+                        tone: profile.scope == "project" ? .accent : .neutral
+                      )
+                      if let modelName = profile.model, !modelName.isEmpty {
+                        ForgeMetaBadge(text: modelName, tone: .neutral)
+                      }
+                    }
+                    if !profile.description.isEmpty {
+                      Text(profile.description)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
+                    }
+                  }
+                  Spacer()
+                  if consulting {
+                    ProgressView().controlSize(.small)
+                  } else {
+                    Text("咨询")
+                      .font(.system(size: 10.5))
+                      .foregroundStyle(theme.semantic.accent.color)
+                  }
+                }
+              }
+            }
+            .buttonStyle(.plain)
+            .disabled(model.agentProfileConsultingId != nil)
+          }
+        }
+      }
+
       if !model.currentAgentCommands.isEmpty {
         ForgeSectionHeader("快捷命令", count: model.currentAgentCommands.count)
         ForgeListContainer {
@@ -2213,10 +2303,29 @@ struct BotWorkspaceView: View {
               ForgeListRow(
                 showDivider: idx < min(model.currentAgentCommands.count, 8) - 1, verticalPadding: 6
               ) {
-                HStack {
-                  Text(cmd.name)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(theme.semantic.accent.color)
+                HStack(spacing: 8) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                      Text(cmd.name)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(theme.semantic.accent.color)
+                      ForgeMetaBadge(
+                        text: cmd.scope == "project" ? "项目" : "个人",
+                        tone: cmd.scope == "project" ? .accent : .neutral
+                      )
+                    }
+                    if let hint = cmd.argumentHint, !hint.isEmpty {
+                      Text(hint)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
+                    } else if let desc = cmd.description, !desc.isEmpty {
+                      Text(desc)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
+                    }
+                  }
                   Spacer()
                   Text("填入")
                     .font(.system(size: 10.5))
@@ -2225,6 +2334,64 @@ struct BotWorkspaceView: View {
               }
             }
             .buttonStyle(.plain)
+          }
+        }
+      }
+
+      if let hooks = model.agentExtensions?.hooks, !hooks.isEmpty {
+        ForgeSectionHeader("Hooks（钩子路由）", count: hooks.count)
+        ForgeListContainer {
+          ForEach(Array(hooks.prefix(8).enumerated()), id: \.element.id) { idx, hook in
+            ForgeListRow(showDivider: idx < min(hooks.count, 8) - 1, verticalPadding: 6) {
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 5) {
+                    Text(hook.event)
+                      .font(.system(size: 11.5, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                    Text(hook.routeId)
+                      .font(.system(size: 10.5, design: .monospaced))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                      .lineLimit(1)
+                  }
+                  Text("\(hook.presentScriptCount)/\(hook.scripts.count) 脚本 · \(hook.source)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                }
+                Spacer()
+                ForgeMetaBadge(
+                  text: hook.configured ? "已配置" : "未配置",
+                  tone: hook.configured ? .positive : .neutral
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if let executors = model.agentExtensions?.agents, !executors.isEmpty {
+        ForgeSectionHeader("执行器（Executors）", count: executors.count)
+        ForgeListContainer {
+          ForEach(Array(executors.enumerated()), id: \.element.id) { idx, exec in
+            ForgeListRow(showDivider: idx < executors.count - 1, verticalPadding: 6) {
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(exec.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
+                  Text(exec.version ?? exec.authenticationReadiness)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                }
+                Spacer()
+                ForgeMetaBadge(
+                  text: exec.ready ? "就绪" : (exec.found ? "未认证" : "未安装"),
+                  tone: exec.ready ? .positive : (exec.found ? .caution : .neutral)
+                )
+              }
+            }
           }
         }
       }

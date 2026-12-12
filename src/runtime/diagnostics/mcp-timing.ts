@@ -344,7 +344,11 @@ function timingTimestamp(value: unknown): number | undefined {
  * wait and response-tail time without returning request/session identifiers.
  */
 export function readRecentMcpTimingSummary(controllerHome: string, limit = 128): RecentMcpTimingSummary {
-  const tail = readDiagnosticTailWithIntegrity<Record<string, unknown>>(controllerHome, 'mcp-timings.jsonl', 512 * 1024);
+  const tail = readDiagnosticTailWithIntegrity<Record<string, unknown>>(
+    controllerHome,
+    'mcp-timings.jsonl',
+    512 * 1024,
+  );
   const records = tail.items;
   const boundedLimit = Math.max(1, Math.min(512, Math.trunc(limit) || 128));
   const httpSpans = records.filter((record) => record.spanKind === 'http_transport');

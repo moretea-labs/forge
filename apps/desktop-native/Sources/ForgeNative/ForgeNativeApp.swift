@@ -5,9 +5,31 @@ func shellQuotedMcpPath(_ path: String) -> String {
   "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
+@MainActor
+private final class ForgeDesktopServices: ObservableObject {
+  private var spotlightController: BotSpotlightPanelController?
+  private var menuBarController: ForgeMenuBarController?
+
+  func attachIfNeeded(workspace: NativeWorkspace, appearanceStore: ForgeAppearanceStore) {
+    if spotlightController == nil {
+      spotlightController = BotSpotlightPanelController(
+        workspace: workspace,
+        appearanceStore: appearanceStore
+      )
+    }
+    if menuBarController == nil {
+      menuBarController = ForgeMenuBarController(
+        workspace: workspace,
+        appearanceStore: appearanceStore
+      )
+    }
+  }
+}
+
 private struct ForgeRootSceneView: View {
   @ObservedObject var workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  @ObservedObject var desktopServices: ForgeDesktopServices
   @Environment(\.colorScheme) private var systemColorScheme
 
   private var activeTheme: ForgeTheme {
@@ -27,6 +49,9 @@ private struct ForgeRootSceneView: View {
           .frame(width: 0, height: 0)
       )
       .forgeTransparentWindowContainer()
+      .onAppear {
+        desktopServices.attachIfNeeded(workspace: workspace, appearanceStore: appearanceStore)
+      }
       .task { await workspace.refresh() }
   }
 }
@@ -35,10 +60,15 @@ private struct ForgeRootSceneView: View {
 struct ForgeNativeApp: App {
   @StateObject private var workspace = NativeWorkspace()
   @StateObject private var appearanceStore = ForgeAppearanceStore.shared
+  @StateObject private var desktopServices = ForgeDesktopServices()
 
   var body: some Scene {
     WindowGroup("Forge") {
-      ForgeRootSceneView(workspace: workspace, appearanceStore: appearanceStore)
+      ForgeRootSceneView(
+        workspace: workspace,
+        appearanceStore: appearanceStore,
+        desktopServices: desktopServices
+      )
     }
     .defaultSize(width: 820, height: 580)
     .windowToolbarStyle(.unifiedCompact)
@@ -58,6 +88,10 @@ struct ForgeNativeApp: App {
           NotificationCenter.default.post(name: .forgeToggleCommandPalette, object: nil)
         }
         .keyboardShortcut("k")
+        Button("Bot Spotlight") {
+          NotificationCenter.default.post(name: .forgeOpenBotSpotlight, object: nil)
+        }
+        .keyboardShortcut(.space, modifiers: [.option])
         Divider()
         Button("对话") {
           NotificationCenter.default.post(

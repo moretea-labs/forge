@@ -164,6 +164,7 @@ struct ForgeShellView: View {
     .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSidebar)) { _ in
       withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
         sidebarCollapsed.toggle()
+        clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .forgeToggleInspector)) { _ in
@@ -375,6 +376,7 @@ struct ForgeShellView: View {
         ) {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             sidebarCollapsed = true
+            clientModeRaw = ForgeClientMode.bot.rawValue
           }
         }
 

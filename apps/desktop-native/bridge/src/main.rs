@@ -6032,7 +6032,9 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         .timeout(std::time::Duration::from_secs(120))
         .redirect(reqwest::redirect::Policy::none())
         .build().map_err(|_| "FORGE_DESKTOP_API_CLIENT_FAILED")?;
-    let available_tools = if repo_id.is_some() {
+    let available_tools = if conversation_id.starts_with("profile-check-") {
+        Vec::new()
+    } else if repo_id.is_some() {
         let mut tools = local_tool_catalog(repository_effect_access);
         tools.extend(bot_extension_tool_catalog());
         tools

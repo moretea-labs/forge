@@ -276,8 +276,8 @@ test('projects truthful terminal/waiting states and never marks cancelled or un-
       },
       updatedAt: '2026-12-09T06:20:00Z',
     });
-    expect(cancelled.l0Result.executionState).toBe('cancelled');
-    expect(cancelled.l0Result.actuallyRunning).toBe(false);
+    expect(cancelled.executionState).toBe('cancelled');
+    expect(cancelled.actuallyRunning).toBe(false);
 
     const paused = projectDetaillessTask({
       requirementId: 'req-pause',
@@ -294,7 +294,7 @@ test('projects truthful terminal/waiting states and never marks cancelled or un-
       },
       updatedAt: '2026-12-09T06:21:00Z',
     });
-    expect(paused.l0Result.executionState).toBe('paused');
+    expect(paused.executionState).toBe('paused');
 
     const queued = projectDetaillessTask({
       requirementId: 'req-queue',
@@ -311,7 +311,7 @@ test('projects truthful terminal/waiting states and never marks cancelled or un-
       },
       updatedAt: '2026-12-09T06:22:00Z',
     });
-    expect(queued.l0Result.executionState).toBe('queued');
+    expect(queued.executionState).toBe('queued');
 
     const unverifiedCompleted = projectDetaillessTask({
       requirementId: 'req-unverified',
@@ -328,7 +328,7 @@ test('projects truthful terminal/waiting states and never marks cancelled or un-
       },
       updatedAt: '2026-12-09T06:23:00Z',
     });
-    expect(unverifiedCompleted.l0Result.executionState).toBe('waiting_decision');
+    expect(unverifiedCompleted.executionState).toBe('waiting_decision');
 
     const closedWithoutEvidence = projectDetaillessTask({
       requirementId: 'req-closed-empty',
@@ -339,6 +339,6 @@ test('projects truthful terminal/waiting states and never marks cancelled or un-
       activeRun: null,
       updatedAt: '2026-12-09T06:24:00Z',
     });
-    expect(closedWithoutEvidence.l0Result.executionState).toBe('unknown');
+    expect(closedWithoutEvidence.executionState).toBe('unknown');
   });
 });

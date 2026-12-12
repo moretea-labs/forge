@@ -701,20 +701,7 @@ public struct ForgeContentRenderView: View {
         .padding(.vertical, 2)
     case .image(let label, let urlText):
       if let url = validatedRemoteImageURL(urlText) {
-        AsyncImage(url: url) { phase in
-          switch phase {
-          case .success(let image):
-            image
-              .resizable()
-              .scaledToFit()
-              .frame(maxHeight: 280)
-              .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-          default:
-            Text(label.isEmpty ? urlText : label)
-              .font(.system(size: 11.5))
-              .foregroundStyle(style.tertiaryInk)
-          }
-        }
+        ForgeRenderedImageBlock(url: url, label: label, style: style)
       }
     case .choices(let prompt, let options):
       VStack(alignment: .leading, spacing: 8) {
@@ -810,6 +797,99 @@ public struct ForgeContentRenderView: View {
         .lineSpacing(style.compact ? 2.5 : 3.5)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+
+private struct ForgeRenderedImageBlock: View {
+  let url: URL
+  let label: String
+  let style: ForgeContentStyle
+  @State private var downloading = false
+  @State private var downloadStatus: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      AsyncImage(url: url) { phase in
+        switch phase {
+        case .empty:
+          HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text(label.isEmpty ? url.lastPathComponent : label)
+              .font(.system(size: 11.5))
+              .foregroundStyle(style.tertiaryInk)
+          }
+          .padding(8)
+        case .success(let image):
+          image
+            .resizable()
+            .scaledToFit()
+            .frame(maxHeight: 280)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case .failure:
+          HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle")
+              .font(.system(size: 11))
+              .foregroundStyle(style.secondaryInk)
+            Text("图片加载失败：\(label.isEmpty ? url.lastPathComponent : label)")
+              .font(.system(size: 11.5))
+              .foregroundStyle(style.tertiaryInk)
+              .lineLimit(1)
+          }
+          .padding(8)
+        @unknown default:
+          EmptyView()
+        }
+      }
+
+      HStack(spacing: 10) {
+        if !label.isEmpty {
+          Text(label)
+            .font(.system(size: 10.5))
+            .foregroundStyle(style.tertiaryInk)
+            .lineLimit(1)
+        }
+        Spacer(minLength: 0)
+        if let downloadStatus {
+          Text(downloadStatus)
+            .font(.system(size: 10.5))
+            .foregroundStyle(style.secondaryInk)
+        }
+        Button("打开") {
+          NSWorkspace.shared.open(url)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(style.accent)
+
+        Button(downloading ? "下载中…" : "下载") {
+          downloadImage()
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(style.accent)
+        .disabled(downloading)
+      }
+    }
+  }
+
+  private func downloadImage() {
+    let panel = NSSavePanel()
+    let suggested = url.lastPathComponent.isEmpty ? "forge-image.png" : url.lastPathComponent
+    panel.nameFieldStringValue = suggested
+    guard panel.runModal() == .OK, let destination = panel.url else { return }
+    downloading = true
+    downloadStatus = nil
+    Task {
+      defer { downloading = false }
+      do {
+        let (data, _) = try await URLSession.shared.data(from: url)
+        try data.write(to: destination, options: .atomic)
+        downloadStatus = "已保存"
+      } catch {
+        downloadStatus = "下载失败"
+      }
     }
   }
 }

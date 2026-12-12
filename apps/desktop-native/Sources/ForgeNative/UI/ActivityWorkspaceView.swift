@@ -305,13 +305,32 @@ struct ActivityWorkspaceView: View {
               }
             }
           } detail: {
+            let autopilot = model.planningAutopilotStatuses[item.requirementId]
             VStack(alignment: .leading, spacing: 5) {
+              detailLine("来源", autopilot != nil ? "Forge Autopilot" : "项目需求状态")
               if let planId = item.currentPlanId { detailLine("计划", planId) }
-              if let runId = item.runId { detailLine("执行", runId) }
+              if let opId = autopilot?.pendingProcessId ?? autopilot?.pendingCommandRequestId ?? item.runId {
+                detailLine("操作", opId)
+              }
               if let usedModel = item.model, !usedModel.isEmpty { detailLine("模型", usedModel) }
+              if let reqRev = autopilot?.requirementRevision {
+                let approvedText = autopilot?.approvedRevision.map { " / 已批 r\($0)" } ?? ""
+                detailLine("版本", "r\(reqRev)\(approvedText)")
+              }
+              if let stopReason = autopilot?.stopReason, !stopReason.isEmpty {
+                detailLine("原因", stopReason)
+              }
               detailLine("轮次", "\(item.turns) 轮")
+              if let autopilot, autopilot.toolCalls > 0 || autopilot.totalTokens > 0 {
+                let toolCap = autopilot.maxToolCalls.map { "/\($0)" } ?? ""
+                let tokenCap = autopilot.maxTotalTokens.map { "/\($0)" } ?? ""
+                detailLine("调用", "\(autopilot.toolCalls)\(toolCap) 次 · \(autopilot.totalTokens)\(tokenCap) tok")
+              }
               detailLine("证据", "\(item.evidenceCount) 条")
-              if let updatedAt = item.updatedAt, !updatedAt.isEmpty { detailLine("更新", updatedAt) }
+              detailLine(
+                "观测",
+                (autopilot?.updatedAt ?? item.updatedAt).flatMap { $0.isEmpty ? nil : $0 } ?? "未知 (Stale)"
+              )
             }
           }
         }

@@ -138,6 +138,7 @@ enum ForgeBridge {
     "read_codex_chatgpt_status", "login_codex_chatgpt",
     "runtime_cleanup_preview", "runtime_cleanup_apply", "runtime_process_wait",
     "read_workflow_catalog", "set_workflow_lifecycle", "read_event_rules",
+    "uninstall_workflow", "install_workflow_package", "read_workflow_config", "save_workflow_config",
     "read_workflow_policies", "save_workflow_policy",
     "read_brokered_credentials", "enroll_brokered_credential",
     "refresh_brokered_credential", "revoke_brokered_credential",
