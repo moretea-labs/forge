@@ -7,6 +7,7 @@
  * keeps only its tool schema definitions and depends one-way on this module.
  */
 import { bindRepositoryEntities } from '../../repositories/entity-migration';
+import { buildIncrementalWriteFeedbackField } from './architecture-write-feedback';
 import { bootstrapLocalProject, diagnoseLatestLocalProjectSource } from '../../repositories/local-project-onboarding';
 import { resolveEphemeralWorkspaceTarget } from '../../repositories/ephemeral-workspace';
 import { commandExecutionScopeKey, type RepositoryCommandScopeTarget } from '../../repositories/command-scope';
@@ -1031,13 +1032,12 @@ export async function callRepositoryTool(
         const startedAt = performance.now();
         const repository = resolveRepositorySelectionForTool(controllerHome, args, repoIdValue);
         const patchPaths = extractPatchPaths(args.operations);
-        const explicitLegacyValidation = Boolean(
+        if (
           args.validation_only === true ||
-            args.check_ids ||
-            args.validation_request_id ||
-            args.continue_on_error === true,
-        );
-        if (explicitLegacyValidation) {
+          args.check_ids ||
+          args.validation_request_id ||
+          args.continue_on_error === true
+        ) {
           throw new Error('SAFE_PATCH_LEGACY_SESSION_RETIRED');
         }
         if (!isSessionlessTextEditBatch(args.operations)) {
@@ -1072,10 +1072,7 @@ export async function callRepositoryTool(
           errorClass:
             atomic.status === 'applied'
               ? undefined
-              : classifyUserFacingError({
-                  code: firstFailure?.code,
-                  message: firstFailure?.message,
-                }),
+              : classifyUserFacingError({ code: firstFailure?.code, message: firstFailure?.message }),
           errorMessage: firstFailure?.message,
         });
         const payload = {
@@ -1087,6 +1084,7 @@ export async function callRepositoryTool(
           statusLabel: digest.statusLabel,
           summary: digest.summary,
           digest,
+          ...buildIncrementalWriteFeedbackField(repository.canonicalRoot, atomic.status, atomic.changedFiles),
           reviewEvidence:
             atomic.receipts?.length || atomic.receipt
               ? {

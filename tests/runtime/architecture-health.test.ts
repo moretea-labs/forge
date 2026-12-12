@@ -1,4 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { evaluateIncrementalWriteFeedback } from '../../src/runtime/control-plane/facade/architecture-write-feedback';
 import { callRhProjectAdapter } from '../../adapters/mcp/runtime-gateway/rh-project-adapter';
 import { allowedFacadeOperations } from '../../src/runtime/control-plane/facade';
 import { uniqueExportedFunctionDeclarationViolationsFromSources } from '../../scripts/lib/durable-mutation-ownership.mjs';
@@ -10,6 +15,7 @@ import {
   buildArchitectureHealthReport,
   compareArchitectureHealthReports,
   evaluateArchitectureFitness,
+  evaluateRepositoryArchitectureFitness,
   inventoryRuntimeArchitectureChecker,
   loadArchitectureFitnessPolicy,
   moduleForPath,
@@ -928,5 +934,101 @@ describe('Architecture Fitness structural ratchet (#755 P0.1/P0.2)', () => {
     });
     expect(expiredException.passed).toBe(false);
     expect(expiredException.findings.some((f) => f.ruleId === 'arch.policy.expired-exception')).toBe(true);
+  });
+});
+
+function gitFixture(cwd: string, args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Forge Test',
+      GIT_AUTHOR_EMAIL: 'forge-test@invalid.local',
+      GIT_COMMITTER_NAME: 'Forge Test',
+      GIT_COMMITTER_EMAIL: 'forge-test@invalid.local',
+      GIT_AUTHOR_DATE: '2026-12-12T00:00:00+00:00',
+      GIT_COMMITTER_DATE: '2026-12-12T00:00:00+00:00',
+    },
+  })
+    .toString('utf8')
+    .trim();
+}
+
+function writeFixtureFile(root: string, relPath: string, content: string): void {
+  const fullPath = join(root, relPath);
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, content, 'utf8');
+}
+
+describe('Architecture Fitness P0.3 cross-channel & dirty workspace enforcement (#755)', () => {
+  test('enforces equivalent blocking across MCP, Shell, and native agent paths while allowing partial refactors and dirty concurrent workspaces', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'forge-arch-fitness-p03-'));
+    try {
+      gitFixture(repo, ['init', '-q', '-b', 'main']);
+      const policyRaw = JSON.stringify(loadArchitectureFitnessPolicy(process.cwd()), null, 2);
+      writeFixtureFile(repo, 'scripts/testing/architecture-fitness-policy.json', `${policyRaw}\n`);
+      writeFixtureFile(repo, 'src/runtime/service.ts', makeLines(750));
+      writeFixtureFile(repo, 'src/runtime/hotspot.ts', makeLines(5000));
+      writeFixtureFile(repo, 'src/runtime/cycle-a.ts', 'export const a = 1;\n');
+      writeFixtureFile(repo, 'src/runtime/cycle-b.ts', 'export const b = 2;\n');
+      writeFixtureFile(repo, 'src/runtime/extra.py', 'print("hello")\n');
+      gitFixture(repo, ['add', '-A']);
+      gitFixture(repo, ['commit', '-q', '-m', 'trusted main base']);
+      const baseSha = gitFixture(repo, ['rev-parse', 'HEAD']);
+
+      // 1. MCP managed-write transient state: non-blocking incremental feedback, blocked if promoted without extraction
+      writeFixtureFile(repo, 'src/runtime/service.ts', makeLines(850));
+      const mcpFeedback = evaluateIncrementalWriteFeedback(repo, ['src/runtime/service.ts']);
+      expect(mcpFeedback?.advisoryOnly).toBe(true);
+      expect(mcpFeedback?.warnings[0]?.ruleId).toBe('arch.file-budget.ratchet-growth');
+      const mcpBlocked = evaluateRepositoryArchitectureFitness({ repoRoot: repo, baseRef: baseSha });
+      expect(mcpBlocked.passed).toBe(false);
+      expect(
+        mcpBlocked.findings.some(
+          (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'src/runtime/service.ts',
+        ),
+      ).toBe(true);
+      expect(mcpBlocked.coverage.unsupportedExtensions).toContain('.py');
+
+      // Complete multi-file refactor: extract helper and shrink service.ts -> passes
+      writeFixtureFile(repo, 'src/runtime/service.ts', makeLines(650));
+      writeFixtureFile(repo, 'src/runtime/service-helper.ts', makeLines(220));
+      const afterRefactor = evaluateRepositoryArchitectureFitness({ repoRoot: repo, baseRef: baseSha });
+      expect(afterRefactor.passed).toBe(true);
+
+      // 2. Shell direct write + commit growing 5000 -> 5100 -> blocked at committed promotion
+      writeFixtureFile(repo, 'src/runtime/hotspot.ts', makeLines(5100));
+      gitFixture(repo, ['add', 'src/runtime/hotspot.ts']);
+      gitFixture(repo, ['commit', '-q', '-m', 'shell growth']);
+      const shellSha = gitFixture(repo, ['rev-parse', 'HEAD']);
+      const shellBlocked = evaluateRepositoryArchitectureFitness({
+        repoRoot: repo,
+        baseRef: baseSha,
+        candidateRef: shellSha,
+      });
+      expect(shellBlocked.passed).toBe(false);
+      expect(
+        shellBlocked.findings.some(
+          (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'src/runtime/hotspot.ts',
+        ),
+      ).toBe(true);
+
+      // 3. Native agent / Codex path introducing cycle + baseline tamper -> both blocked at promotion
+      writeFixtureFile(repo, 'src/runtime/hotspot.ts', makeLines(4900));
+      writeFixtureFile(repo, 'src/runtime/cycle-a.ts', "import './cycle-b.js'; export const a = 1;\n");
+      writeFixtureFile(repo, 'src/runtime/cycle-b.ts', "import './cycle-a.js'; export const b = 2;\n");
+      const tampered = { ...loadArchitectureFitnessPolicy(process.cwd()), maxExclusionPatterns: 99 };
+      writeFixtureFile(
+        repo,
+        'scripts/testing/architecture-fitness-policy.json',
+        `${JSON.stringify(tampered, null, 2)}\n`,
+      );
+      const agentBlocked = evaluateRepositoryArchitectureFitness({ repoRoot: repo, baseRef: baseSha });
+      expect(agentBlocked.passed).toBe(false);
+      expect(agentBlocked.findings.some((f) => f.ruleId === 'arch.dependency.new-cycle')).toBe(true);
+      expect(agentBlocked.findings.some((f) => f.ruleId === 'arch.policy.tampered-baseline')).toBe(true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

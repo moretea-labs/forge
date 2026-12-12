@@ -54,9 +54,24 @@ export interface EvaluateArchitectureFitnessInput {
   policyPath?: string;
   allowPolicyChange?: boolean;
   now?: Date;
+  extraUnsupportedExtensions?: string[];
 }
 
 const TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.mjs']);
+const UNSUPPORTED_CODE_EXTENSIONS = new Set([
+  '.py',
+  '.go',
+  '.java',
+  '.kt',
+  '.rb',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.h',
+  '.cs',
+  '.php',
+  '.sh',
+]);
 const SKIPPED_DIRS = new Set(['.git', '.build', 'node_modules', 'dist', 'build', 'coverage', 'target', '.next']);
 
 export function countPhysicalLines(source: string): number {
@@ -469,7 +484,7 @@ export function evaluateArchitectureFitness(input: EvaluateArchitectureFitnessIn
   const deletedOverLimitByModule = indexDeletedOverLimitByModule(baseByPath, candidateByPath, renames, policy);
 
   const supported = new Set(policy.supportedExtensions);
-  const unsupportedExtensions = new Set<string>();
+  const unsupportedExtensions = new Set<string>(input.extraUnsupportedExtensions ?? []);
   let typescriptFiles = 0;
   let swiftFiles = 0;
   let rustFiles = 0;
@@ -532,8 +547,13 @@ export function evaluateArchitectureFitness(input: EvaluateArchitectureFitnessIn
   };
 }
 
-function collectDiskSources(root: string, roots: string[], extensions: Set<string>): SourceRecord[] {
+function collectDiskSources(
+  root: string,
+  roots: string[],
+  extensions: Set<string>,
+): { sources: SourceRecord[]; unsupportedExtensions: string[] } {
   const results: SourceRecord[] = [];
+  const unsupported = new Set<string>();
   const visit = (dir: string): void => {
     if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -541,7 +561,12 @@ function collectDiskSources(root: string, roots: string[], extensions: Set<strin
         if (!SKIPPED_DIRS.has(entry.name) && !entry.name.startsWith('.')) visit(join(dir, entry.name));
         continue;
       }
-      if (!entry.isFile() || !extensions.has(extname(entry.name))) continue;
+      if (!entry.isFile()) continue;
+      const ext = extname(entry.name);
+      if (!extensions.has(ext)) {
+        if (UNSUPPORTED_CODE_EXTENSIONS.has(ext)) unsupported.add(ext);
+        continue;
+      }
       const fullPath = join(dir, entry.name);
       results.push({
         path: relative(root, fullPath).split(sep).join('/'),
@@ -550,7 +575,10 @@ function collectDiskSources(root: string, roots: string[], extensions: Set<strin
     }
   };
   for (const sourceRoot of roots) visit(join(root, sourceRoot));
-  return results.sort((left, right) => left.path.localeCompare(right.path));
+  return {
+    sources: results.sort((left, right) => left.path.localeCompare(right.path)),
+    unsupportedExtensions: [...unsupported].sort(),
+  };
 }
 
 function collectGitSources(repoRoot: string, ref: string, roots: string[], extensions: Set<string>): SourceRecord[] {
@@ -645,12 +673,12 @@ export function evaluateRepositoryArchitectureFitness(options: {
 
   const extSet = new Set(trustedPolicy.supportedExtensions);
   const baseSources = collectGitSources(options.repoRoot, baseRef, trustedPolicy.sourceRoots, extSet);
-  const candidateSources = collectDiskSources(candidateRoot, trustedPolicy.sourceRoots, extSet);
+  const diskScan = collectDiskSources(candidateRoot, trustedPolicy.sourceRoots, extSet);
   const renames = detectGitRenames(options.repoRoot, baseRef, options.candidateRef);
 
   return evaluateArchitectureFitness({
     baseSources,
-    candidateSources,
+    candidateSources: diskScan.sources,
     trustedPolicy,
     candidatePolicy,
     renames,
@@ -659,5 +687,6 @@ export function evaluateRepositoryArchitectureFitness(options: {
     policyPath,
     allowPolicyChange: options.allowPolicyChange,
     now: options.now,
+    extraUnsupportedExtensions: diskScan.unsupportedExtensions,
   });
 }
