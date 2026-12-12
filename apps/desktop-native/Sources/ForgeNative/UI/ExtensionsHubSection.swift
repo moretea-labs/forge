@@ -13,24 +13,11 @@ private enum ExtensionGalleryFilter: String, CaseIterable, Identifiable {
   case all = "全部"
   case active = "已启用"
   case inactive = "已停用"
-  case blueprints = "蓝图模板"
   var id: String { rawValue }
 }
 
-private struct ExtensionBlueprintSpec: Identifiable {
-  let id: String
-  let kind: ForgeExtensionKind
-  let title: String
-  let symbol: String
-  let badge: String
-  let summary: String
-  let prompt: String
-  let presetId: String?
-}
-
 /// Borderless visual-preview gallery for Components & Subsystems.
-/// Follows the user's reference style: 8pt borderless thumbnail stage on top,
-/// title/description/actions directly on open canvas below — zero outer card boxes or shadows.
+/// Uses clean icon stages and open-canvas rows without hardcoded business blueprints.
 struct ForgeExtensionsGalleryView: View {
   @ObservedObject var model: NativeWorkspace
   let filterKind: ForgeExtensionKind
@@ -56,7 +43,6 @@ struct ForgeExtensionsGalleryView: View {
   }
 
   private var filteredEntries: [ForgeExtensionRegistryEntry] {
-    guard filter != .blueprints else { return [] }
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     return kindEntries.filter { entry in
       let matchesFilter: Bool = {
@@ -64,7 +50,6 @@ struct ForgeExtensionsGalleryView: View {
         case .all: return true
         case .active: return entry.enabled
         case .inactive: return !entry.enabled
-        case .blueprints: return false
         }
       }()
       guard matchesFilter else { return false }
@@ -73,59 +58,6 @@ struct ForgeExtensionsGalleryView: View {
       return entry.title.localizedCaseInsensitiveContains(q)
         || entry.id.localizedCaseInsensitiveContains(q)
         || hints.localizedCaseInsensitiveContains(q)
-    }
-  }
-
-  private var blueprints: [ExtensionBlueprintSpec] {
-    let all: [ExtensionBlueprintSpec] = [
-      ExtensionBlueprintSpec(
-        id: "bp-mail-mermaid",
-        kind: .component,
-        title: "邮件汇总流程与优先级卡片",
-        symbol: "envelope.badge",
-        badge: "Mermaid · Tier 1",
-        summary: "对话汇总每日邮件时自动按「待决策 / 待回复 / 归档」分层渲染，并支持随时调整样式。",
-        prompt: "帮我设计一个用于邮件汇总展示的 Mermaid / 卡片组件并存入组件库（triggerHints 包含「邮件汇总」），方便后续固定用该格式汇报。",
-        presetId: nil
-      ),
-      ExtensionBlueprintSpec(
-        id: "bp-invest-card",
-        kind: .component,
-        title: "今日投资情况摘要卡",
-        symbol: "chart.line.uptrend.xyaxis",
-        badge: "Sandboxed Web · Tier 1",
-        summary: "在对话中直观展示当日盈亏、核心持仓占比与涨跌色块，可绑定投资子系统数据。",
-        prompt: "帮我创建一个「今日投资情况」展示组件并加入组件库，包含总市值、当日盈亏、Top 持仓与风格配色 Token。",
-        presetId: nil
-      ),
-      ExtensionBlueprintSpec(
-        id: "bp-invest-subsystem",
-        kind: .subsystem,
-        title: "投资管理子系统（Investment Tracker）",
-        symbol: "briefcase",
-        badge: "Isolated SQLite · Bot 工具",
-        summary: "独立 SQLite 管理持仓与交易流水；问 Bot「过去三个月投资情况」可直接聚合，主工作区支持全屏浏览与筛选。",
-        prompt:
-          "帮我创建并启用「投资管理子系统（investment-tracker）」：包含独立 SQLite 表结构、记录交易与查询过去三个月汇总的 Bot 工具，以及主工作区看板。",
-        presetId: "investment-tracker"
-      ),
-      ExtensionBlueprintSpec(
-        id: "bp-reading-subsystem",
-        kind: .subsystem,
-        title: "个人知识与阅读追踪子系统",
-        symbol: "books.vertical",
-        badge: "Isolated SQLite · Tier 1",
-        summary: "记录书单、文章摘录与季度复盘指标，Bot 可随时检索历史笔记并输出结构化复盘。",
-        prompt: "帮我创建一个「阅读与知识追踪」内嵌子系统，带独立 SQLite 数据表和主工作区浏览界面，支持 Bot 随时检索和汇总。",
-        presetId: nil
-      ),
-    ]
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    return all.filter { bp in
-      guard bp.kind == filterKind else { return false }
-      guard !q.isEmpty else { return true }
-      return bp.title.localizedCaseInsensitiveContains(q)
-        || bp.summary.localizedCaseInsensitiveContains(q)
     }
   }
 
@@ -206,13 +138,7 @@ struct ForgeExtensionsGalleryView: View {
             )
           }
 
-          if filter != .blueprints {
-            installedGallerySection
-          }
-
-          if filter == .all || filter == .blueprints {
-            blueprintsGallerySection
-          }
+          installedGallerySection
         }
         .padding(theme.metrics.canvasPadding)
       }
@@ -237,6 +163,17 @@ struct ForgeExtensionsGalleryView: View {
       Spacer()
 
       Button {
+        openInBotDraft(
+          filterKind == .component
+            ? "帮我创建一个新的展示组件并加入组件库："
+            : "帮我创建一个新的内嵌子系统并加入扩展库："
+        )
+      } label: {
+        Label("让 Bot 创建", systemImage: "sparkles")
+      }
+      .buttonStyle(.forgePrimary)
+
+      Button {
         NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.backup)
       } label: {
         Label("数据与备份", systemImage: "externaldrive.badge.timemachine")
@@ -257,10 +194,21 @@ struct ForgeExtensionsGalleryView: View {
         ForgeInlineEmptyNotice(
           kindEntries.isEmpty
             ? (filterKind == .component
-              ? "尚未安装展示组件。可从下方蓝图模板开始，或在对话中让 Forge 生成。"
-              : "尚未安装内嵌子系统。可点击下方「一键安装预设」快速体验投资管理子系统。")
+              ? "尚未安装展示组件，可通过「让 Bot 创建」或导入扩展包添加。"
+              : "尚未安装内嵌子系统，可通过「让 Bot 创建」或导入扩展包添加。")
             : "当前筛选条件下没有匹配项。"
-        )
+        ) {
+          if kindEntries.isEmpty {
+            Button("让 Bot 创建") {
+              openInBotDraft(
+                filterKind == .component
+                  ? "帮我创建一个新的展示组件并加入组件库："
+                  : "帮我创建一个新的内嵌子系统并加入扩展库："
+              )
+            }
+            .buttonStyle(.forgeSecondary)
+          }
+        }
       } else {
         LazyVGrid(columns: gridColumns, spacing: 22) {
           ForEach(filteredEntries, id: \.id) { entry in
@@ -290,7 +238,6 @@ struct ForgeExtensionsGalleryView: View {
         symbol: filterKind == .component ? "square.grid.2x2" : "square.stack.3d.up",
         badge: "v\(entry.activeVersion)",
         isActive: entry.enabled,
-        isSubsystem: filterKind == .subsystem,
         accentTint: entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color
       )
       .onTapGesture {
@@ -404,75 +351,22 @@ struct ForgeExtensionsGalleryView: View {
     }
   }
 
-  private var blueprintsGallerySection: some View {
-    ForgeOpenSection(
-      "推荐蓝图模板",
-      subtitle: "一键安装官方预设，或交给 Forge 按你的习惯生成专属扩展。",
-      showTopDivider: filter == .all
-    ) {
-      LazyVGrid(columns: gridColumns, spacing: 22) {
-        ForEach(blueprints) { bp in
-          VStack(alignment: .leading, spacing: 10) {
-            previewStage(
-              symbol: bp.symbol,
-              badge: bp.badge,
-              isActive: true,
-              isSubsystem: bp.kind == .subsystem,
-              accentTint: theme.semantic.accent.color
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-              Text(bp.title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(theme.ink.primary.color)
-                .lineLimit(1)
-
-              Text(bp.summary)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.secondary.color)
-                .lineLimit(2)
-                .frame(minHeight: 30, alignment: .topLeading)
-
-              HStack(spacing: 6) {
-                if let presetId = bp.presetId {
-                  Button("一键安装预设") {
-                    Task { await installPreset(presetId) }
-                  }
-                  .buttonStyle(.forgePrimary)
-                  .disabled(loading)
-                }
-                Button("交由 Bot 生成") {
-                  openInBotDraft(bp.prompt)
-                }
-                .buttonStyle(.forgeSecondary)
-                Spacer(minLength: 0)
-              }
-              .padding(.top, 2)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  /// Borderless 8pt thumbnail preview stage (soft recessed fill, mini schematic motif, zero stroke/shadow).
+  /// Clean flat icon & version stage (zero fake wireframe previews, zero stroke/shadow).
   private func previewStage(
     symbol: String,
     badge: String,
     isActive: Bool,
-    isSubsystem: Bool,
     accentTint: Color
   ) -> some View {
     ZStack(alignment: .topLeading) {
       RoundedRectangle(cornerRadius: 8, style: .continuous)
         .fill(theme.surfaces.canvasRecessed.color)
 
-      // Subtle decorative wireframe-free schematic bars representing layout preview
-      VStack(alignment: .leading, spacing: 7) {
+      VStack(alignment: .leading, spacing: 8) {
         HStack {
           Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(accentTint)
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(isActive ? accentTint : theme.ink.tertiary.color)
           Spacer()
           Text(badge)
             .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -481,42 +375,11 @@ struct ForgeExtensionsGalleryView: View {
             .padding(.vertical, 2)
             .background(theme.surfaces.card.color.opacity(0.75), in: Capsule())
         }
-
-        Spacer(minLength: 4)
-
-        if isSubsystem {
-          HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-              .fill(theme.surfaces.card.color)
-              .frame(width: 54, height: 38)
-            VStack(alignment: .leading, spacing: 5) {
-              RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(accentTint.opacity(isActive ? 0.20 : 0.08))
-                .frame(height: 11)
-              HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                  .fill(theme.surfaces.card.color)
-                  .frame(height: 22)
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                  .fill(theme.surfaces.card.color)
-                  .frame(height: 22)
-              }
-            }
-          }
-        } else {
-          VStack(alignment: .leading, spacing: 5) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-              .fill(accentTint.opacity(isActive ? 0.18 : 0.08))
-              .frame(width: 110, height: 10)
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-              .fill(theme.surfaces.card.color)
-              .frame(height: 24)
-          }
-        }
+        Spacer(minLength: 0)
       }
       .padding(12)
     }
-    .frame(height: 108)
+    .frame(height: 76)
     .contentShape(Rectangle())
   }
 
@@ -542,21 +405,6 @@ struct ForgeExtensionsGalleryView: View {
       selectedSubsystemHTML = try await model.fetchSubsystemUI(id: id)
     } catch {
       statusBanner = ("加载子系统界面失败：\(error.localizedDescription)", true)
-    }
-  }
-
-  private func installPreset(_ preset: String) async {
-    loading = true
-    defer { loading = false }
-    do {
-      _ = try await ForgeBridge.request(
-        "ext_mutate_def",
-        ["action": "install_preset", "preset": preset]
-      )
-      statusBanner = ("已一键安装预设子系统：\(preset)", false)
-      await loadCatalog()
-    } catch {
-      statusBanner = ("安装预设失败：\(error.localizedDescription)", true)
     }
   }
 

@@ -2,180 +2,6 @@ import AppKit
 import ForgeExtensionHost
 import SwiftUI
 
-/// Open-canvas split Knowledge view backed by canonical Cognitive memory store.
-struct KnowledgeWorkspaceView: View {
-  @ObservedObject var model: NativeWorkspace
-  @Binding var sidebarCollapsed: Bool
-  let onUseInBot: (KnowledgeMemoryDetail) -> Void
-  @State private var selectedMemoryId: String?
-  @State private var copiedMemoryId: String?
-  @State private var markingStaleId: String?
-  @Environment(\.forgeTheme) private var theme
-
-  private var items: [KnowledgeItemDetail] {
-    model.knowledgeResult?.items ?? []
-  }
-
-  private var selectedItem: KnowledgeItemDetail? {
-    if let selectedMemoryId, let match = items.first(where: { $0.memory.id == selectedMemoryId }) {
-      return match
-    }
-    return items.first
-  }
-
-  var body: some View {
-    ForgePageShell(
-      title: "记忆库",
-      metaBadge: (.neutral, "\(items.count) 条记忆"),
-      leadingExtra: {
-        if sidebarCollapsed {
-          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
-            sidebarCollapsed = false
-          }
-        }
-      },
-      trailing: {
-        HStack(spacing: 8) {
-          ForgeSearchField(placeholder: "搜索项目或工作区记忆…", text: $model.knowledgeQuery)
-            .frame(width: 240)
-            .onSubmit { Task { await model.searchKnowledge() } }
-          ForgeFlatIconButton(
-            systemName: "arrow.clockwise",
-            helpText: "重新检索",
-            isLoading: model.knowledgeLoading
-          ) {
-            Task { await model.searchKnowledge() }
-          }
-        }
-      }
-    ) {
-      if items.isEmpty {
-        ScrollView {
-          ForgeInlineEmptyNotice("暂无匹配记忆。选择一个已注册工作区后点击刷新以读取。") {
-            Button("刷新记忆") {
-              Task { await model.searchKnowledge() }
-            }
-            .buttonStyle(.forgeSecondary)
-          }
-          .padding(theme.metrics.canvasPadding)
-        }
-      } else {
-        HStack(spacing: 0) {
-          ScrollView {
-            ForgeListContainer {
-              ForEach(Array(items.enumerated()), id: \.element.memory.id) { idx, item in
-                let isSelected = selectedItem?.memory.id == item.memory.id
-                Button {
-                  selectedMemoryId = item.memory.id
-                } label: {
-                  ForgeListRow(
-                    showDivider: idx < items.count - 1,
-                    selected: isSelected,
-                    verticalPadding: 10
-                  ) {
-                    VStack(alignment: .leading, spacing: 4) {
-                      Text(item.memory.canonicalText)
-                        .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(theme.ink.primary.color)
-                        .lineLimit(2)
-                      HStack(spacing: 6) {
-                        Text(item.memory.scope.kind)
-                          .font(.system(size: 10.5, design: .monospaced))
-                          .foregroundStyle(theme.ink.tertiary.color)
-                        if !item.memory.concepts.isEmpty {
-                          Text(item.memory.concepts.prefix(3).joined(separator: " · "))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(theme.ink.tertiary.color)
-                            .lineLimit(1)
-                        }
-                      }
-                    }
-                  }
-                }
-                .buttonStyle(.plain)
-              }
-            }
-            .padding(14)
-          }
-          .frame(minWidth: 280, idealWidth: 340, maxWidth: 400)
-
-          Rectangle()
-            .fill(theme.strokes.hairline.color)
-            .frame(width: 0.5)
-
-          if let detail = selectedItem {
-            ScrollView {
-              VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) {
-                  ForgeMetaBadge(text: detail.memory.scope.kind, tone: .neutral)
-                  ForgeMetaBadge(
-                    text: "置信度 \(Int((detail.memory.confidence * 100).rounded()))%",
-                    tone: detail.memory.confidence >= 0.7 ? .positive : .neutral
-                  )
-                  if !detail.memory.concepts.isEmpty {
-                    ForEach(detail.memory.concepts.prefix(5), id: \.self) { concept in
-                      ForgeMetaBadge(text: concept, tone: .neutral)
-                    }
-                  }
-                  Spacer()
-                  if let recorded = detail.memory.provenance?.recordedAt, !recorded.isEmpty {
-                    Text(recorded)
-                      .font(.system(size: 10.5, design: .monospaced))
-                      .foregroundStyle(theme.ink.tertiary.color)
-                  }
-                }
-
-                Text(detail.memory.canonicalText)
-                  .font(.system(size: 13))
-                  .foregroundStyle(theme.ink.primary.color)
-                  .lineSpacing(4)
-                  .textSelection(.enabled)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-
-                Rectangle()
-                  .fill(theme.strokes.hairline.color)
-                  .frame(height: 0.5)
-
-                HStack(spacing: 8) {
-                  Button("引用到对话") {
-                    onUseInBot(detail.memory)
-                  }
-                  .buttonStyle(.forgePrimary)
-
-                  Button(copiedMemoryId == detail.memory.id ? "✓ 已复制" : "复制内容") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(detail.memory.canonicalText, forType: .string)
-                    copiedMemoryId = detail.memory.id
-                    Task {
-                      try? await Task.sleep(for: .seconds(1.5))
-                      if copiedMemoryId == detail.memory.id { copiedMemoryId = nil }
-                    }
-                  }
-                  .buttonStyle(.forgeSecondary)
-
-                  Button(markingStaleId == detail.memory.id ? "标记中…" : "标记过期") {
-                    markingStaleId = detail.memory.id
-                    Task {
-                      _ = await model.markKnowledgeStale(detail)
-                      markingStaleId = nil
-                    }
-                  }
-                  .buttonStyle(.forgeGhost)
-                  .disabled(markingStaleId == detail.memory.id)
-
-                  Spacer()
-                }
-              }
-              .padding(theme.metrics.canvasPadding)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-          }
-        }
-      }
-    }
-  }
-}
-
 /// Open-canvas Extensions Hub: Plugins & Capabilities | Components | Subsystems.
 struct ExtensionsWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
@@ -516,25 +342,67 @@ struct UsageWorkspaceView: View {
     return (input, output, total, count)
   }
 
-  private var modelBreakdown: [(model: String, messages: Int, tokens: Int)] {
-    var counts: [String: (messages: Int, tokens: Int)] = [:]
+  private var assistantMessageCount: Int {
+    model.threads.reduce(0) { acc, thread in
+      acc + thread.messages.filter { $0.role == "assistant" }.count
+    }
+  }
+
+  private var modelBreakdown: [(model: String, messages: Int, tokens: Int, missingReceipts: Int)] {
+    var counts: [String: (messages: Int, tokens: Int, missing: Int)] = [:]
     for thread in model.threads {
       for msg in thread.messages where msg.role == "assistant" {
         let name = (msg.modelUsed?.isEmpty == false) ? (msg.modelUsed ?? "") : "未记录模型"
-        var entry = counts[name, default: (0, 0)]
+        var entry = counts[name, default: (0, 0, 0)]
         entry.messages += 1
-        entry.tokens += msg.usage?.totalTokens ?? 0
+        if let usage = msg.usage {
+          entry.tokens += usage.totalTokens
+        } else {
+          entry.missing += 1
+        }
         counts[name] = entry
       }
     }
     return
       counts
-      .map { (model: $0.key, messages: $0.value.messages, tokens: $0.value.tokens) }
+      .map {
+        (
+          model: $0.key, messages: $0.value.messages, tokens: $0.value.tokens,
+          missingReceipts: $0.value.missing
+        )
+      }
       .sorted { $0.messages > $1.messages }
+  }
+
+  private var projectBreakdown: [(project: String, threads: Int, tokens: Int, receiptCount: Int)] {
+    var counts: [String: (threads: Int, tokens: Int, receipts: Int)] = [:]
+    for thread in model.threads {
+      let projectLabel =
+        (thread.repoId?.isEmpty == false) ? (thread.repoId ?? "未绑定项目") : "通用对话"
+      var entry = counts[projectLabel, default: (0, 0, 0)]
+      entry.threads += 1
+      for msg in thread.messages {
+        if let usage = msg.usage {
+          entry.tokens += usage.totalTokens
+          entry.receipts += 1
+        }
+      }
+      counts[projectLabel] = entry
+    }
+    return
+      counts
+      .map {
+        (
+          project: $0.key, threads: $0.value.threads, tokens: $0.value.tokens,
+          receiptCount: $0.value.receipts
+        )
+      }
+      .sorted { $0.tokens > $1.tokens }
   }
 
   var body: some View {
     let totals = tokenTotals
+    let assistantTotal = assistantMessageCount
     ForgePageShell(
       title: "用量",
       metaBadge: (.neutral, "\(model.threads.count) 个会话"),
@@ -556,7 +424,9 @@ struct UsageWorkspaceView: View {
               "输入 / 输出",
               totals.total > 0
                 ? "\(formattedCount(totals.input)) / \(formattedCount(totals.output))" : "—")
-            metricItem("已启用工作流", "\(model.workflowCatalog.filter(\.isActive).count)")
+            metricItem(
+              "回执覆盖",
+              assistantTotal > 0 ? "\(totals.receiptMessages)/\(assistantTotal)" : "—")
           }
           .padding(.horizontal, 4)
 
@@ -579,9 +449,42 @@ struct UsageWorkspaceView: View {
                       Text("\(row.messages) 次回复")
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.ink.secondary.color)
+                      if row.missingReceipts > 0 {
+                        ForgeMetaBadge(text: "\(row.missingReceipts) 无回执", tone: .caution)
+                      }
                       if row.tokens > 0 {
                         ForgeMetaBadge(text: "\(formattedCount(row.tokens)) tokens", tone: .neutral)
                       }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if !projectBreakdown.isEmpty {
+            ForgeOpenSection(
+              "按项目用量分布",
+              subtitle: "仅统计真实记录的 Token 回执，缺失回执不作估算。",
+              showTopDivider: true
+            ) {
+              ForgeListContainer {
+                ForEach(Array(projectBreakdown.prefix(8).enumerated()), id: \.offset) { idx, row in
+                  ForgeListRow(
+                    showDivider: idx < min(projectBreakdown.count, 8) - 1, verticalPadding: 8
+                  ) {
+                    HStack {
+                      Text(row.project)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(theme.ink.primary.color)
+                      Spacer()
+                      Text("\(row.threads) 个会话")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.ink.secondary.color)
+                      ForgeMetaBadge(
+                        text: row.tokens > 0 ? "\(formattedCount(row.tokens)) tokens" : "无用量回执",
+                        tone: row.tokens > 0 ? .neutral : .caution
+                      )
                     }
                   }
                 }

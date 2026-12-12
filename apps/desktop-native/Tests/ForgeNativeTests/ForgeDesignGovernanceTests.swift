@@ -112,8 +112,13 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(botSource.contains("ForgeComponentHostBlockView"))
-    XCTAssertTrue(botSource.contains("ForgeMermaidBlockView"))
+    let contentRendererSource = try String(
+      contentsOf: sourceRoot.deletingLastPathComponent()
+        .appendingPathComponent("ForgeExtensionHost/ForgeContentRenderer.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(contentRendererSource.contains("ForgeComponentHostBlockView"))
+    XCTAssertTrue(contentRendererSource.contains("ForgeMermaidBlockView"))
     XCTAssertTrue(botSource.contains("resolveActiveComponent"))
     XCTAssertTrue(botSource.contains("forgeOpenSubsystem"))
 
@@ -196,13 +201,23 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       encoding: .utf8
     )
     XCTAssertTrue(librarySource.contains("pluginSearchQuery"))
-    XCTAssertTrue(inboxSource.contains("batchResolve"))
+    XCTAssertFalse(inboxSource.contains("batchResolve"))
+    XCTAssertTrue(inboxSource.contains("允许一次"))
     XCTAssertTrue(inboxSource.contains("userRequestsError"))
+
+    let knowledgeSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/KnowledgeWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(knowledgeSource.contains("ForgePageShell("))
+    XCTAssertTrue(knowledgeSource.contains("ForgeContentRenderView("))
 
     let extSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ExtensionsHubSection.swift"),
       encoding: .utf8
     )
+    XCTAssertFalse(extSource.contains("ExtensionBlueprintSpec"))
+    XCTAssertFalse(extSource.contains("investment-tracker"))
     XCTAssertTrue(extSource.contains("rollback_subsystem"))
     XCTAssertTrue(extSource.contains("uninstall_extension"))
     XCTAssertTrue(extSource.contains("revoke_subsystem_capabilities"))
@@ -217,5 +232,72 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(workflowsSource.contains("uninstallWorkflow"))
     XCTAssertFalse(workflowsSource.contains("allowAutoLogin"))
     XCTAssertTrue(workflowsSource.contains("清空搜索"))
+
+    XCTAssertFalse(settingsSource.contains("allowAutoLogin"))
+    XCTAssertFalse(settingsSource.contains("requireApprovalBeforeExternalWrite"))
+
+    let bridgeSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("ForgeBridge.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(bridgeSource.contains("uninstall_workflow"))
+    XCTAssertTrue(bridgeSource.contains("install_workflow_package"))
+    XCTAssertTrue(bridgeSource.contains("read_workflow_config"))
+    XCTAssertTrue(bridgeSource.contains("save_workflow_config"))
+  }
+
+  func testWorkflowCatalogParsesDynamicConfigSchemaBindingsAndPermissions() {
+    let raw: [String: Any] = [
+      "workflows": [
+        [
+          "status": "active",
+          "revision": 3,
+          "scope": ["kind": "controller"],
+          "descriptor": [
+            "workflowId": "custom.notes-sync",
+            "version": "1.2.0",
+            "engine": "forge",
+            "title": "Notes Sync",
+            "permissions": ["notes.read", "notes.write"],
+            "configSchema": [
+              "syncIntervalMin": [
+                "type": "number",
+                "title": "同步间隔（分钟）",
+                "required": true,
+                "default": 15,
+              ],
+              "dryRun": [
+                "type": "boolean",
+                "title": "仅演练",
+                "default": false,
+              ],
+            ],
+            "bindings": [
+              "notesAccount": [
+                "kind": "credential",
+                "title": "Notes 凭据",
+                "required": true,
+              ],
+            ],
+          ],
+          "config": [
+            "values": ["syncIntervalMin": 30, "dryRun": true],
+            "bindings": ["notesAccount": "cred_notes_1"],
+          ],
+        ]
+      ]
+    ]
+
+    let items = NativeWorkspace.workflowCatalogItems(raw)
+    XCTAssertEqual(items.count, 1)
+    let item = items[0]
+    XCTAssertEqual(item.workflowId, "custom.notes-sync")
+    XCTAssertTrue(item.isActive)
+    XCTAssertEqual(item.permissions, ["notes.read", "notes.write"])
+    XCTAssertEqual(item.configSchema.count, 2)
+    XCTAssertEqual(item.bindingsContract.count, 1)
+    XCTAssertEqual(item.boundCount, 1)
+    XCTAssertEqual(item.config?.values["dryRun"], .bool(true))
+    XCTAssertEqual(item.config?.values["syncIntervalMin"], .number(30))
   }
 }

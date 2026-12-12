@@ -28,10 +28,28 @@ struct ProjectWorkspaceView: View {
     }
   }
 
+  private var activeProject: ForgeProject? {
+    model.projects.first { $0.repoId == model.repoId }
+  }
+
+  private var otherProjects: [ForgeProject] {
+    filteredProjects.filter { $0.repoId != model.repoId }
+  }
+
+  private var headerBadgeText: String {
+    if !projectItems.isEmpty {
+      return "\(projectItems.count) 项交付目标"
+    }
+    if activeProject != nil {
+      return "已绑定代码仓库"
+    }
+    return "个人助手上下文"
+  }
+
   var body: some View {
     ForgePageShell(
       title: model.semanticProject?.displayName ?? model.project?.displayName ?? "工作区",
-      metaBadge: (.neutral, "\(model.projects.count) 个仓库"),
+      metaBadge: (.neutral, headerBadgeText),
       leadingExtra: {
         if sidebarCollapsed {
           ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
@@ -123,64 +141,100 @@ struct ProjectWorkspaceView: View {
             }
           }
 
-          ForgeOpenSection("已注册仓库", subtitle: "由 Forge 自动发现或手动登记的本地代码工作区。", showTopDivider: true) {
-            ForgeSearchField(placeholder: "筛选仓库名称或本地路径…", text: $searchQuery)
-              .frame(maxWidth: 340)
-
-            if filteredProjects.isEmpty {
-              ForgeInlineEmptyNotice("未找到匹配的本地仓库。")
-            } else {
+          ForgeOpenSection(
+            "关联资源（代码仓库）",
+            subtitle: activeProject == nil
+              ? "当前处于个人助手上下文，无需绑定仓库；如需操作本地代码，可从下方选择或添加工作区。"
+              : "仓库作为项目资源按需绑定，不在每行重复暴露全局操作。",
+            showTopDivider: true
+          ) {
+            if let current = activeProject {
               ForgeListContainer {
-                ForEach(Array(filteredProjects.enumerated()), id: \.element.id) { idx, proj in
-                  let active = proj.repoId == model.repoId
-                  ForgeListRow(
-                    showDivider: idx < filteredProjects.count - 1, selected: active,
-                    verticalPadding: 10
-                  ) {
-                    HStack(spacing: 10) {
-                      Image(systemName: active ? "folder.fill" : "folder")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(
-                          active ? theme.semantic.accent.color : theme.ink.secondary.color)
-                      VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                          Text(proj.displayName)
-                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                            .foregroundStyle(theme.ink.primary.color)
-                          if let branch = proj.defaultBranch, !branch.isEmpty {
-                            ForgeMetaBadge(text: branch, tone: .neutral)
-                          }
-                          if active {
-                            ForgeMetaBadge(text: "当前", tone: .accent)
-                          }
+                ForgeListRow(showDivider: false, selected: true, verticalPadding: 10) {
+                  HStack(spacing: 10) {
+                    Image(systemName: "folder.fill")
+                      .font(.system(size: 12.5))
+                      .foregroundStyle(theme.semantic.accent.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                      HStack(spacing: 6) {
+                        Text(current.displayName)
+                          .font(.system(size: 12.5, weight: .semibold))
+                          .foregroundStyle(theme.ink.primary.color)
+                        if let branch = current.defaultBranch, !branch.isEmpty {
+                          ForgeMetaBadge(text: branch, tone: .neutral)
                         }
-                        if let root = proj.localRoot, !root.isEmpty {
-                          Text(root)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.ink.tertiary.color)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        }
+                        ForgeMetaBadge(text: "当前绑定", tone: .accent)
                       }
-                      Spacer()
-                      if let root = proj.localRoot, !root.isEmpty {
-                        Button("Finder") {
-                          NSWorkspace.shared.activateFileViewerSelecting([
-                            URL(fileURLWithPath: root)
-                          ])
-                        }
-                        .buttonStyle(.forgeGhost)
+                      if let root = current.localRoot, !root.isEmpty {
+                        Text(root)
+                          .font(.system(size: 10.5, design: .monospaced))
+                          .foregroundStyle(theme.ink.tertiary.color)
+                          .lineLimit(1)
+                          .truncationMode(.middle)
                       }
-                      Button("在此对话") {
-                        model.openProject(proj.repoId)
-                        onContinueInBot("")
+                    }
+                    Spacer()
+                    if let root = current.localRoot, !root.isEmpty {
+                      Button("Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([
+                          URL(fileURLWithPath: root)
+                        ])
                       }
                       .buttonStyle(.forgeGhost)
-                      if !active {
-                        Button("设为当前") {
-                          model.openProject(proj.repoId)
+                    }
+                    Button("在此对话") {
+                      onContinueInBot("")
+                    }
+                    .buttonStyle(.forgeSecondary)
+                  }
+                }
+              }
+            }
+
+            if !model.projects.isEmpty {
+              ForgeDisclosureRow(showDivider: false) {
+                Text("切换其他已注册仓库（\(model.projects.count)）")
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(theme.ink.secondary.color)
+              } detail: {
+                VStack(alignment: .leading, spacing: 10) {
+                  ForgeSearchField(placeholder: "筛选仓库名称或本地路径…", text: $searchQuery)
+                    .frame(maxWidth: 340)
+
+                  if otherProjects.isEmpty {
+                    ForgeInlineEmptyNotice("未找到其他匹配的本地仓库。")
+                  } else {
+                    ForgeListContainer {
+                      ForEach(Array(otherProjects.enumerated()), id: \.element.id) { idx, proj in
+                        ForgeListRow(showDivider: idx < otherProjects.count - 1, verticalPadding: 9) {
+                          HStack(spacing: 10) {
+                            Image(systemName: "folder")
+                              .font(.system(size: 12))
+                              .foregroundStyle(theme.ink.secondary.color)
+                            VStack(alignment: .leading, spacing: 2) {
+                              HStack(spacing: 6) {
+                                Text(proj.displayName)
+                                  .font(.system(size: 12.5, weight: .medium))
+                                  .foregroundStyle(theme.ink.primary.color)
+                                if let branch = proj.defaultBranch, !branch.isEmpty {
+                                  ForgeMetaBadge(text: branch, tone: .neutral)
+                                }
+                              }
+                              if let root = proj.localRoot, !root.isEmpty {
+                                Text(root)
+                                  .font(.system(size: 10.5, design: .monospaced))
+                                  .foregroundStyle(theme.ink.tertiary.color)
+                                  .lineLimit(1)
+                                  .truncationMode(.middle)
+                              }
+                            }
+                            Spacer()
+                            Button("设为当前") {
+                              model.openProject(proj.repoId)
+                            }
+                            .buttonStyle(.forgeSecondary)
+                          }
                         }
-                        .buttonStyle(.forgeSecondary)
                       }
                     }
                   }

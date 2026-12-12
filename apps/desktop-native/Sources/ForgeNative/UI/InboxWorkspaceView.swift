@@ -14,8 +14,6 @@ struct InboxWorkspaceView: View {
   let onContinueInBot: (String) -> Void
   @State private var filter: InboxFilterTab = .pending
   @State private var searchQuery = ""
-  @State private var batchResolving = false
-  @State private var confirmingBatchDismiss = false
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessInboxDedupeItem] {
@@ -120,39 +118,6 @@ struct InboxWorkspaceView: View {
                 ForgeMetaBadge(text: "匹配 \(items.count) / \(allItems.count)", tone: .neutral)
               }
               Spacer()
-              if filter == .pending {
-                let pendingDeliveries = items.filter {
-                  $0.category == .delivery && $0.primaryRequest.status == "pending"
-                }
-                if pendingDeliveries.count > 1 {
-                  Button("全部验收 (\(pendingDeliveries.count))") {
-                    Task { await batchResolve(pendingDeliveries, decision: "approved", dismiss: false) }
-                  }
-                  .buttonStyle(.forgeSecondary)
-                  .disabled(batchResolving)
-                }
-                let pendingAll = items.filter { $0.primaryRequest.status == "pending" }
-                if pendingAll.count > 1 {
-                  if confirmingBatchDismiss {
-                    Button("确认全部忽略") {
-                      confirmingBatchDismiss = false
-                      Task { await batchResolve(pendingAll, decision: "dismissed", dismiss: true) }
-                    }
-                    .buttonStyle(.forgeSecondary)
-                    .disabled(batchResolving)
-                    Button("取消") {
-                      confirmingBatchDismiss = false
-                    }
-                    .buttonStyle(.forgeGhost)
-                  } else {
-                    Button("全部忽略") {
-                      confirmingBatchDismiss = true
-                    }
-                    .buttonStyle(.forgeGhost)
-                    .disabled(batchResolving)
-                  }
-                }
-              }
             }
             ForgeListContainer {
               ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
@@ -166,9 +131,16 @@ struct InboxWorkspaceView: View {
                 }()
                 let primaryLabel: String = {
                   switch item.category {
-                  case .delivery: return "验收并归档"
-                  case .decision: return "同意并继续"
+                  case .delivery: return "验收交付"
+                  case .decision: return "允许一次"
                   case .failure: return "重试并继续"
+                  }
+                }()
+                let rejectLabel: String = {
+                  switch item.category {
+                  case .delivery: return "退回修改"
+                  case .decision: return "拒绝"
+                  case .failure: return "退回"
                   }
                 }()
                 ForgeListRow(showDivider: idx < items.count - 1, verticalPadding: 11) {
@@ -196,12 +168,12 @@ struct InboxWorkspaceView: View {
                         }
                         .buttonStyle(.forgePrimary)
                         if item.category == .delivery || item.category == .decision {
-                          Button("退回") {
+                          Button(rejectLabel) {
                             Task { await model.resolveUserRequest(req, decision: "rejected") }
                           }
                           .buttonStyle(.forgeSecondary)
                         }
-                        Button("忽略") {
+                        Button(item.category == .failure ? "忽略此异常" : "暂不处理") {
                           Task {
                             await model.resolveUserRequest(
                               req, decision: "dismissed", dismiss: true)
@@ -264,18 +236,6 @@ struct InboxWorkspaceView: View {
         .frame(maxWidth: 920, alignment: .leading)
         .padding(theme.metrics.canvasPadding)
       }
-    }
-  }
-
-  private func batchResolve(
-    _ targets: [DetaillessInboxDedupeItem],
-    decision: String,
-    dismiss: Bool
-  ) async {
-    batchResolving = true
-    defer { batchResolving = false }
-    for item in targets {
-      await model.resolveUserRequest(item.primaryRequest, decision: decision, dismiss: dismiss)
     }
   }
 }
