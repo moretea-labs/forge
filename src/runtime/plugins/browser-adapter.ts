@@ -125,43 +125,65 @@ import type {
   CdpAttachAttempt,
 } from '../../../packages/protocols/browser/index';
 
+import {
+  CURRENT_BROWSER_CONFIG_SCHEMA_VERSION,
+  DEFAULT_CDP_DISCOVERY_TIMEOUT_MS,
+  DEFAULT_MAX_TEXT_CHARS,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_USER_BROWSER_CHANNEL,
+  DEFAULT_USER_NATIVE_BROWSER_CANDIDATES,
+  MAX_CDP_DISCOVERY_TIMEOUT_MS,
+  browserCdpAttachFallback,
+  browserChannel,
+  browserInternalUrlProduct,
+  browserMode,
+  browserNativeAttachMode,
+  browserProductList,
+  browserProfileMode,
+  cdpEndpointValidationError,
+  cdpEndpoints,
+  comparableUrl,
+  configWarnings,
+  defaultProfileDir,
+  effectiveBrowserActionConfig,
+  explicitNativeAdoptionUrlsMatch,
+  isExplicitNativeUserOwnedSession,
+  isLoopbackHostname,
+  isolatedProfileDir,
+  migrateLegacyRepositoryConfig,
+  normalizeConfig,
+  normalizeLegacyBrowserConfig,
+  normalizedExplicitNativeAdoptionUrl,
+  normalizedSavedSessionUrl,
+  normalizedUrl,
+  parseBrowserChannelInput,
+  parseBrowserModeInput,
+  parseCdpAttachFallbackInput,
+  parseNativeAttachModeInput,
+  parseNativeBrowserCandidatesInput,
+  parseProfileModeInput,
+  parsedAbsoluteUrl,
+  positiveNumber,
+  requiredFiniteNumber,
+  requiredString,
+  resolveConfiguredPath,
+  resolveProfileSelection,
+  stringList,
+  stringValue,
+  unsupportedUrlProtocol,
+  validateConfig,
+  waitForSelectorState,
+  waitUntil,
+  type BrowserChannel,
+  type BrowserNativeAttachMode,
+  type BrowserPluginConfig,
+  type BrowserProfileSelection,
+  type PersistedBrowserPluginConfig,
+  type WaitForSelectorState,
+  type WaitUntil,
+} from './browser-config-policy';
+export { normalizeLegacyBrowserConfig };
 const BROWSER_PLUGIN_ID = 'browser';
-const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_MAX_TEXT_CHARS = 20_000;
-const DEFAULT_CDP_DISCOVERY_TIMEOUT_MS = 1_500;
-const MAX_CDP_DISCOVERY_TIMEOUT_MS = 5_000;
-
-type WaitUntil = 'load' | 'domcontentloaded' | 'networkidle';
-type WaitForSelectorState = 'attached' | 'detached' | 'visible' | 'hidden';
-type BrowserChannel = 'chromium' | 'chrome' | 'chrome-beta' | 'chrome-dev' | 'chrome-canary';
-type BrowserNativeAttachMode = 'auto' | 'disabled';
-
-const CURRENT_BROWSER_CONFIG_SCHEMA_VERSION = 3 as const;
-const DEFAULT_USER_BROWSER_CHANNEL: BrowserChannel = 'chrome';
-const DEFAULT_USER_NATIVE_BROWSER_CANDIDATES: MacOsBrowserProduct[] = ['chrome', 'vivaldi'];
-
-interface BrowserPluginConfig {
-  schemaVersion: 3;
-  enabled: boolean;
-  provider: 'playwright';
-  browserMode?: BrowserMode;
-  profileMode?: BrowserProfileMode;
-  profileDir?: string;
-  profileDirectory?: string;
-  browserChannel?: BrowserChannel;
-  executablePath?: string;
-  cdpEndpoint?: string;
-  cdpEndpointCandidates?: string[];
-  cdpDiscoveryTimeoutMs?: number;
-  cdpAttachFallback?: BrowserCdpAttachFallback;
-  nativeAttachMode?: BrowserNativeAttachMode;
-  nativeBrowserCandidates?: MacOsBrowserProduct[];
-  defaultTimeoutMs?: number;
-}
-
-type PersistedBrowserPluginConfig = Partial<Omit<BrowserPluginConfig, 'schemaVersion'>> & {
-  schemaVersion?: 1 | 2 | 3;
-};
 
 type BrowserSessionInventory = {
   sessions: BrowserSessionInventoryItem[];
@@ -197,12 +219,6 @@ interface BrowserActionScreenshot {
   path: string;
   relativePath: string;
   bytes: number;
-}
-
-interface BrowserProfileSelection {
-  profileDir: string;
-  profileDirectory?: string;
-  selectedProfilePath: string;
 }
 
 type BrowserExtensionTargetLike = { url(): string };
@@ -568,177 +584,6 @@ function now(): string {
   return runtimeHooks.now();
 }
 
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function positiveNumber(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
-}
-
-function requiredFiniteNumber(value: unknown, name: string, min = -100_000, max = 100_000): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      `${name} must be a finite number between ${min} and ${max}.`,
-      { retryable: false },
-    );
-  }
-  return value;
-}
-
-function browserProfileMode(value: unknown): BrowserProfileMode | undefined {
-  return value === 'repo_local' || value === 'custom' ? value : undefined;
-}
-
-function browserMode(value: unknown): BrowserMode | undefined {
-  return value === 'attach_preferred' || value === 'managed_persistent' || value === 'isolated' ? value : undefined;
-}
-
-function browserChannel(value: unknown): BrowserChannel | undefined {
-  return value === 'chromium' ||
-    value === 'chrome' ||
-    value === 'chrome-beta' ||
-    value === 'chrome-dev' ||
-    value === 'chrome-canary'
-    ? value
-    : undefined;
-}
-
-function browserCdpAttachFallback(value: unknown): BrowserCdpAttachFallback | undefined {
-  return value === 'managed_persistent' || value === 'fail_closed' ? value : undefined;
-}
-
-function browserNativeAttachMode(value: unknown): BrowserNativeAttachMode | undefined {
-  return value === 'auto' || value === 'disabled' ? value : undefined;
-}
-
-function browserProductList(value: unknown): MacOsBrowserProduct[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const normalized = value
-    .map((entry) => String(entry).trim().toLowerCase())
-    .filter((entry): entry is MacOsBrowserProduct => entry === 'chrome' || entry === 'vivaldi');
-  return normalized.length > 0 ? Array.from(new Set(normalized)) : undefined;
-}
-
-function stringList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const normalized = value.map((entry) => String(entry).trim()).filter(Boolean);
-  return normalized.length > 0 ? Array.from(new Set(normalized)) : undefined;
-}
-
-function defaultProfileDir(repoRoot: string): string {
-  return join(browserStateDir(repoRoot, 'profiles'), 'default');
-}
-
-function isolatedProfileDir(repoRoot: string, sessionId: string): string {
-  return join(browserStateDir(repoRoot, 'profiles'), 'isolated', sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'));
-}
-
-function resolveConfiguredPath(repoRoot: string, value: string): string {
-  return resolve(repoRoot, value);
-}
-
-function resolveProfileSelection(
-  repoRoot: string,
-  profileDir: string,
-  profileDirectory?: string,
-): BrowserProfileSelection {
-  const selectedProfilePath = resolveConfiguredPath(repoRoot, profileDir);
-  if (profileDirectory) {
-    return {
-      profileDir: selectedProfilePath,
-      profileDirectory,
-      selectedProfilePath: join(selectedProfilePath, profileDirectory),
-    };
-  }
-
-  const parent = dirname(selectedProfilePath);
-  if (existsSync(join(selectedProfilePath, 'Preferences')) && existsSync(join(parent, 'Local State'))) {
-    return {
-      profileDir: parent,
-      profileDirectory: basename(selectedProfilePath),
-      selectedProfilePath,
-    };
-  }
-
-  return {
-    profileDir: selectedProfilePath,
-    selectedProfilePath,
-  };
-}
-
-function normalizeConfig(raw: PersistedBrowserPluginConfig): BrowserPluginConfig {
-  const normalizedProfileDir = stringValue(raw.profileDir);
-  const normalizedExecutablePath = stringValue(raw.executablePath);
-  const normalizedBrowserChannel = browserChannel(raw.browserChannel);
-  return {
-    schemaVersion: CURRENT_BROWSER_CONFIG_SCHEMA_VERSION,
-    enabled: raw.enabled === true,
-    provider: 'playwright',
-    browserMode: browserMode(raw.browserMode) ?? 'attach_preferred',
-    profileMode: browserProfileMode(raw.profileMode) ?? (normalizedProfileDir ? 'custom' : 'repo_local'),
-    profileDir: normalizedProfileDir,
-    profileDirectory: stringValue(raw.profileDirectory),
-    browserChannel: normalizedBrowserChannel ?? (normalizedExecutablePath ? undefined : DEFAULT_USER_BROWSER_CHANNEL),
-    executablePath: normalizedExecutablePath,
-    cdpEndpoint: stringValue(raw.cdpEndpoint),
-    cdpEndpointCandidates: stringList(raw.cdpEndpointCandidates)?.slice(0, MAX_BROWSER_CDP_ENDPOINT_CANDIDATES),
-    cdpDiscoveryTimeoutMs:
-      typeof raw.cdpDiscoveryTimeoutMs === 'number'
-        ? Math.min(
-            positiveNumber(raw.cdpDiscoveryTimeoutMs, DEFAULT_CDP_DISCOVERY_TIMEOUT_MS),
-            MAX_CDP_DISCOVERY_TIMEOUT_MS,
-          )
-        : undefined,
-    cdpAttachFallback: browserCdpAttachFallback(raw.cdpAttachFallback) ?? 'fail_closed',
-    nativeAttachMode: browserNativeAttachMode(raw.nativeAttachMode) ?? 'auto',
-    nativeBrowserCandidates: browserProductList(raw.nativeBrowserCandidates) ?? [
-      ...DEFAULT_USER_NATIVE_BROWSER_CANDIDATES,
-    ],
-    defaultTimeoutMs:
-      typeof raw.defaultTimeoutMs === 'number' ? positiveNumber(raw.defaultTimeoutMs, DEFAULT_TIMEOUT_MS) : undefined,
-  };
-}
-
-function migrateLegacyRepositoryConfig(raw: PersistedBrowserPluginConfig): PersistedBrowserPluginConfig {
-  if (raw.schemaVersion === CURRENT_BROWSER_CONFIG_SCHEMA_VERSION) return raw;
-  // v1 legacy managed profiles were an implicit route to a fresh browser.
-  // Migrate that default to the existing signed-in native browser; preserve
-  // explicit v2 managed configurations as separate scripting capabilities.
-  const legacyV1 = raw.schemaVersion === 1;
-  return {
-    ...raw,
-    schemaVersion: CURRENT_BROWSER_CONFIG_SCHEMA_VERSION,
-    browserMode: legacyV1 ? 'attach_preferred' : (browserMode(raw.browserMode) ?? 'attach_preferred'),
-    cdpAttachFallback: legacyV1 ? 'fail_closed' : (raw.cdpAttachFallback ?? 'fail_closed'),
-    nativeAttachMode: legacyV1 ? 'auto' : (raw.nativeAttachMode ?? 'auto'),
-    ...(legacyV1
-      ? {
-          profileMode: 'repo_local' as const,
-          profileDir: undefined,
-          profileDirectory: undefined,
-          browserChannel: DEFAULT_USER_BROWSER_CHANNEL,
-          nativeBrowserCandidates: [...DEFAULT_USER_NATIVE_BROWSER_CANDIDATES],
-        }
-      : {}),
-  };
-}
-
-export function normalizeLegacyBrowserConfig(raw: unknown): BrowserPluginConfig {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('PLUGIN_CONFIG_MIGRATION_INVALID: browser config must be an object');
-  }
-  const parsed = raw as PersistedBrowserPluginConfig;
-  if (![1, 2, 3].includes(parsed.schemaVersion as number)) {
-    throw new Error('PLUGIN_CONFIG_MIGRATION_INVALID: unsupported browser schemaVersion');
-  }
-  const migrated = normalizeConfig(migrateLegacyRepositoryConfig(parsed));
-  const errors = validateConfig(migrated);
-  if (errors.length) throw new Error(`PLUGIN_CONFIG_MIGRATION_INVALID: ${errors[0]}`);
-  return migrated;
-}
-
 function readJson<T>(path: string): T | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf-8')) as T;
@@ -889,294 +734,6 @@ function saveConfig(
   return writeControllerPluginConfig(input.controllerHome, BROWSER_PLUGIN_ID, next);
 }
 
-function parsedAbsoluteUrl(value: unknown): { raw: string; parsed: URL } {
-  const raw = stringValue(value);
-  if (!raw) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'url is required.', { retryable: false });
-  try {
-    return { raw, parsed: new URL(raw) };
-  } catch {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'url must be absolute.', { retryable: false });
-  }
-}
-
-function unsupportedUrlProtocol(value: unknown, raw: string, protocol: string): never {
-  throw new AssistantPluginError(
-    'PLUGIN_ACTION_ARGUMENT_INVALID',
-    `Only http and https URLs are supported; observed protocol: ${protocol}`,
-    {
-      retryable: false,
-      details: {
-        observedProtocol: protocol,
-        inputType: typeof value,
-        inputLength: raw.length,
-      },
-    },
-  );
-}
-
-function normalizedUrl(value: unknown): string {
-  const { raw, parsed } = parsedAbsoluteUrl(value);
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') unsupportedUrlProtocol(value, raw, parsed.protocol);
-  return parsed.toString();
-}
-
-function normalizedExplicitNativeAdoptionUrl(value: unknown): string {
-  const { raw, parsed } = parsedAbsoluteUrl(value);
-  if (!['https:', 'http:', 'chrome:', 'vivaldi:'].includes(parsed.protocol))
-    unsupportedUrlProtocol(value, raw, parsed.protocol);
-  return parsed.toString();
-}
-
-function browserInternalUrlProduct(value: unknown): MacOsBrowserProduct | undefined {
-  const { parsed } = parsedAbsoluteUrl(value);
-  return parsed.protocol === 'chrome:' ? 'chrome' : parsed.protocol === 'vivaldi:' ? 'vivaldi' : undefined;
-}
-
-function explicitNativeAdoptionUrlsMatch(
-  requestedValue: unknown,
-  observedValue: unknown,
-  product: MacOsBrowserProduct,
-): boolean {
-  const requestedUrl = normalizedExplicitNativeAdoptionUrl(requestedValue);
-  const observedUrl = normalizedExplicitNativeAdoptionUrl(observedValue);
-  if (comparableUrl(requestedUrl) === comparableUrl(observedUrl)) return true;
-  return (
-    product === 'vivaldi' &&
-    requestedUrl === 'vivaldi:bookmarks' &&
-    comparableUrl(observedUrl) === comparableUrl('chrome://bookmarks/')
-  );
-}
-
-function isExplicitNativeUserOwnedSession(session: BrowserSessionState): boolean {
-  return (
-    session.browser?.provider === 'macos-apple-events' &&
-    session.browser.tab?.ownership === 'user_owned' &&
-    (session.browser.browserProduct === 'chrome' || session.browser.browserProduct === 'vivaldi')
-  );
-}
-
-function normalizedSavedSessionUrl(session: BrowserSessionState): string {
-  return isExplicitNativeUserOwnedSession(session)
-    ? normalizedExplicitNativeAdoptionUrl(session.url)
-    : normalizedUrl(session.url);
-}
-
-function waitUntil(value: unknown): WaitUntil {
-  return value === 'load' || value === 'networkidle' || value === 'domcontentloaded' ? value : 'domcontentloaded';
-}
-
-function waitForSelectorState(value: unknown): WaitForSelectorState {
-  return value === 'attached' || value === 'detached' || value === 'hidden' || value === 'visible' ? value : 'visible';
-}
-
-function parseProfileModeInput(value: unknown): BrowserProfileMode | undefined {
-  if (value === undefined) return undefined;
-  const parsed = browserProfileMode(value);
-  if (parsed) return parsed;
-  throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'profile_mode must be repo_local or custom.', {
-    retryable: false,
-  });
-}
-
-function parseBrowserModeInput(value: unknown): BrowserMode | undefined {
-  if (value === undefined) return undefined;
-  const parsed = browserMode(value);
-  if (parsed) return parsed;
-  throw new AssistantPluginError(
-    'PLUGIN_ACTION_ARGUMENT_INVALID',
-    'browser_mode must be attach_preferred, managed_persistent, or isolated.',
-    { retryable: false },
-  );
-}
-
-function parseBrowserChannelInput(value: unknown): BrowserChannel | undefined {
-  if (value === undefined) return undefined;
-  const parsed = browserChannel(value);
-  if (parsed) return parsed;
-  throw new AssistantPluginError(
-    'PLUGIN_ACTION_ARGUMENT_INVALID',
-    'browser_channel must be chromium, chrome, chrome-beta, chrome-dev, or chrome-canary.',
-    { retryable: false },
-  );
-}
-
-function parseCdpAttachFallbackInput(value: unknown): BrowserCdpAttachFallback | undefined {
-  if (value === undefined) return undefined;
-  const parsed = browserCdpAttachFallback(value);
-  if (parsed) return parsed;
-  throw new AssistantPluginError(
-    'PLUGIN_ACTION_ARGUMENT_INVALID',
-    'cdp_attach_fallback must be managed_persistent or fail_closed.',
-    { retryable: false },
-  );
-}
-
-function parseNativeAttachModeInput(value: unknown): BrowserNativeAttachMode | undefined {
-  if (value === undefined) return undefined;
-  const parsed = browserNativeAttachMode(value);
-  if (parsed) return parsed;
-  throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'native_attach_mode must be auto or disabled.', {
-    retryable: false,
-  });
-}
-
-function parseNativeBrowserCandidatesInput(value: unknown): MacOsBrowserProduct[] | undefined {
-  if (value === undefined) return undefined;
-  const parsed = browserProductList(value);
-  if (parsed) return parsed;
-  throw new AssistantPluginError(
-    'PLUGIN_ACTION_ARGUMENT_INVALID',
-    'native_browser_candidates must contain chrome and/or vivaldi.',
-    { retryable: false },
-  );
-}
-
-function effectiveBrowserActionConfig(
-  config: BrowserPluginConfig,
-  args: Record<string, unknown>,
-  existingSession?: BrowserSessionState,
-): BrowserPluginConfig {
-  const explicitBrowserMode = parseBrowserModeInput(args.browser_mode);
-  // `mode` is the session's pinned request; `activeMode` may differ when
-  // attach_preferred legitimately resolved to a managed provider fallback.
-  const savedMode = existingSession?.browser?.mode ?? existingSession?.browser?.activeMode;
-  if (explicitBrowserMode && savedMode && explicitBrowserMode !== savedMode) {
-    throw new AssistantPluginError(
-      'PLUGIN_BROWSER_SESSION_PROVIDER_MISMATCH',
-      'An existing Browser session cannot switch browser modes. Create a new explicitly authorized session for a different browser environment.',
-      {
-        retryable: false,
-        details: { sessionId: existingSession?.sessionId, savedMode, requestedMode: explicitBrowserMode },
-      },
-    );
-  }
-  const explicitNativeBrowserCandidates = parseNativeBrowserCandidatesInput(args.native_browser_candidates);
-  const existingNativeProduct =
-    existingSession?.browser?.provider === 'macos-apple-events' ? existingSession.browser.browserProduct : undefined;
-  if (
-    existingNativeProduct &&
-    explicitNativeBrowserCandidates &&
-    !explicitNativeBrowserCandidates.includes(existingNativeProduct)
-  ) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'native_browser_candidates cannot switch browser products for an existing native browser session.',
-      {
-        retryable: false,
-        details: {
-          sessionId: existingSession?.sessionId,
-          browserProduct: existingNativeProduct,
-          nativeBrowserCandidates: explicitNativeBrowserCandidates,
-        },
-      },
-    );
-  }
-  const savedNativeBrowserCandidates =
-    existingSession?.browser?.provider === 'macos-apple-events'
-      ? (existingSession.browser.nativeBrowserCandidates ??
-        (existingNativeProduct ? [existingNativeProduct] : undefined))
-      : undefined;
-  return {
-    ...config,
-    browserMode: explicitBrowserMode ?? existingSession?.browser?.mode ?? config.browserMode,
-    cdpAttachFallback: parseCdpAttachFallbackInput(args.cdp_attach_fallback) ?? config.cdpAttachFallback,
-    nativeAttachMode: parseNativeAttachModeInput(args.native_attach_mode) ?? config.nativeAttachMode,
-    nativeBrowserCandidates:
-      explicitNativeBrowserCandidates ?? savedNativeBrowserCandidates ?? config.nativeBrowserCandidates,
-  };
-}
-
-function cdpEndpoints(config: BrowserPluginConfig): string[] {
-  return Array.from(
-    new Set(
-      [...(config.cdpEndpoint ? [config.cdpEndpoint] : []), ...(config.cdpEndpointCandidates ?? [])]
-        .map((entry) => entry.trim())
-        .filter(Boolean),
-    ),
-  ).slice(0, MAX_BROWSER_CDP_ENDPOINT_CANDIDATES);
-}
-
-function isLoopbackHostname(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
-}
-
-function cdpEndpointValidationError(endpoint: string): string | undefined {
-  let parsed: URL;
-  try {
-    parsed = new URL(endpoint);
-  } catch {
-    return `Invalid CDP endpoint URL: ${endpoint}`;
-  }
-  if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) {
-    return `CDP endpoint must use http, https, ws, or wss: ${endpoint}`;
-  }
-  if (parsed.username || parsed.password) {
-    return `CDP endpoint must not contain credentials: ${endpoint}`;
-  }
-  if (!isLoopbackHostname(parsed.hostname)) {
-    return `CDP endpoint must be loopback-only: ${endpoint}`;
-  }
-  return undefined;
-}
-
-function validateConfig(config: BrowserPluginConfig): string[] {
-  const errors: string[] = [];
-  const endpoints = cdpEndpoints(config);
-  if (config.profileMode === 'custom' && !config.profileDir) {
-    errors.push('profileDir is required when profileMode is custom.');
-  }
-  if (config.profileMode !== 'custom' && config.profileDirectory) {
-    errors.push('profileDirectory requires profileMode=custom.');
-  }
-  if (config.browserChannel && config.browserChannel !== 'chromium' && config.executablePath) {
-    errors.push('browserChannel and executablePath cannot both be set.');
-  }
-  if (endpoints.length > MAX_BROWSER_CDP_ENDPOINT_CANDIDATES) {
-    errors.push(`At most ${MAX_BROWSER_CDP_ENDPOINT_CANDIDATES} CDP endpoint candidates are supported.`);
-  }
-  for (const endpoint of endpoints) {
-    const error = cdpEndpointValidationError(endpoint);
-    if (error) errors.push(error);
-  }
-  if (config.browserMode === 'attach_preferred') {
-    if (endpoints.length > 1) errors.push('One Browser attach capability may bind only one CDP endpoint.');
-    if (config.cdpAttachFallback === 'managed_persistent')
-      errors.push('Managed Browser is an explicit browser_mode, never an attach fallback.');
-    // The configured list is discovery scope; execution must bind exactly one
-    // provider from the actual tab/product evidence, never select by fallback.
-  }
-  return errors;
-}
-
-function configWarnings(config: BrowserPluginConfig): string[] {
-  const warnings: string[] = [];
-  if (config.profileMode === 'custom') {
-    warnings.push(
-      'Custom profile mode uses the configured browser profile directly. If the browser reports the profile is in use, fully close the matching browser instance first.',
-    );
-    if (!config.executablePath && (config.browserChannel ?? 'chromium') === 'chromium') {
-      warnings.push(
-        'Custom profile mode is more reliable with an explicit Chrome channel or executable path that matches the selected profile format.',
-      );
-    }
-  }
-  if (
-    config.browserMode === 'attach_preferred' &&
-    cdpEndpoints(config).length === 0 &&
-    config.nativeAttachMode === 'auto'
-  ) {
-    warnings.push(
-      'Native browser attach is the single selected provider; CDP and managed browsers are not automatic alternatives.',
-    );
-  }
-  if (config.browserMode === 'isolated') {
-    warnings.push(
-      'browserMode=isolated uses a per-session repo-local profile and will not share the default browser profile.',
-    );
-  }
-  return warnings;
-}
-
 function truncateText(value: string, maxChars: number): Record<string, unknown> {
   const clean = value
     .replace(/[\t\r ]+/g, ' ')
@@ -1192,14 +749,6 @@ function truncateText(value: string, maxChars: number): Record<string, unknown> 
 function sessionIdFor(url: string): string {
   const digest = createHash('sha256').update(`${Date.now()}:${randomUUID()}:${url}`).digest('hex').slice(0, 16);
   return `browser_${digest}`;
-}
-
-function requiredString(value: unknown, field: string): string {
-  const normalized = stringValue(value);
-  if (!normalized) {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `${field} is required.`, { retryable: false });
-  }
-  return normalized;
 }
 
 function openShadowSelectorParts(selector: string): string[] {
@@ -1571,14 +1120,6 @@ function tabKey(url: string, title?: string): string {
     .update(`${url}\n${title ?? ''}`)
     .digest('hex')
     .slice(0, 16);
-}
-
-function comparableUrl(value: string): string {
-  try {
-    return new URL(value).toString();
-  } catch {
-    return value;
-  }
 }
 
 export function nativeReplacementUrlMatchesTarget(requestedUrl: string, actualUrl: string): boolean {
