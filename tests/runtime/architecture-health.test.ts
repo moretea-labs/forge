@@ -972,7 +972,7 @@ describe('Architecture Fitness P0.3 cross-channel & dirty workspace enforcement 
       writeFixtureFile(repo, 'src/runtime/hotspot.ts', makeLines(5000));
       writeFixtureFile(repo, 'src/runtime/cycle-a.ts', 'export const a = 1;\n');
       writeFixtureFile(repo, 'src/runtime/cycle-b.ts', 'export const b = 2;\n');
-      writeFixtureFile(repo, 'src/runtime/extra.py', 'print("hello")\n');
+      writeFixtureFile(repo, 'src/runtime/extra.go', 'package runtime\n');
       gitFixture(repo, ['add', '-A']);
       gitFixture(repo, ['commit', '-q', '-m', 'trusted main base']);
       const baseSha = gitFixture(repo, ['rev-parse', 'HEAD']);
@@ -989,7 +989,7 @@ describe('Architecture Fitness P0.3 cross-channel & dirty workspace enforcement 
           (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'src/runtime/service.ts',
         ),
       ).toBe(true);
-      expect(mcpBlocked.coverage.unsupportedExtensions).toContain('.py');
+      expect(mcpBlocked.coverage.unsupportedExtensions).toContain('.go');
 
       // Complete multi-file refactor: extract helper and shrink service.ts -> passes
       writeFixtureFile(repo, 'src/runtime/service.ts', makeLines(650));
@@ -1160,5 +1160,140 @@ describe('Architecture Fitness P1 Swift contract & cross-project ratchet (#755)'
     });
     expect(improved.passed).toBe(true);
     expect(improved.summary.blockingCount).toBe(0);
+  });
+});
+
+describe('Architecture Fitness P1 Python & Rust contract (#755)', () => {
+  test('enforces Python file ratchet, density evasion, and python:<module> forbidden edges', () => {
+    const pyPolicy: ArchitectureFitnessPolicy = {
+      schemaVersion: 'forge-architecture-fitness-policy/v1',
+      trustedBaseRef: 'HEAD',
+      sourceRoots: ['app', 'tests'],
+      supportedExtensions: ['.py'],
+      classifications: { excludedPatterns: ['**/*_pb2.py'], testPatterns: ['tests/**'] },
+      budgets: {
+        default: { advisoryLines: 400, maxLines: 800, maxStatementsPerLine: 2.5, minStatementsForDensityCheck: 120 },
+        roles: [],
+      },
+      forbiddenEdges: [
+        {
+          id: 'py-domain-no-flask',
+          fromPrefix: 'app/domain/',
+          toPrefix: 'python:flask',
+          description: 'Domain layer must not import Flask.',
+        },
+      ],
+      cycles: {
+        blockNewFileCycles: true,
+        blockWorsenedFileCycles: true,
+        blockNewModuleCycles: true,
+        blockWorsenedModuleCycles: true,
+      },
+      maxExclusionPatterns: 20,
+      exceptions: [],
+    };
+    const pyLines = (n: number) => Array.from({ length: n }, (_, i) => `x_${i} = ${i}`).join('\n') + '\n';
+    const packedPy =
+      Array.from({ length: 15 }, () => Array.from({ length: 12 }, (_, j) => `v${j} = ${j}`).join('; ')).join('\n') +
+      '\n';
+    const baseSources = [{ path: 'app/domain/legacy.py', source: 'from flask import Flask\n' + pyLines(1000) }];
+    const regressed = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        { path: 'app/domain/legacy.py', source: 'from flask import Flask\n' + pyLines(1050) },
+        { path: 'app/domain/new_service.py', source: 'import flask\n' + pyLines(40) },
+        { path: 'app/domain/packed.py', source: packedPy },
+        { path: 'tests/test_domain.py', source: pyLines(900) },
+      ],
+      trustedPolicy: pyPolicy,
+    });
+    expect(regressed.passed).toBe(false);
+    expect(regressed.coverage.pythonFiles).toBe(4);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'app/domain/legacy.py',
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) =>
+          f.ruleId === 'arch.dependency.forbidden-edge' &&
+          f.path === 'app/domain/new_service.py' &&
+          f.symbolOrEdge?.includes('python:flask'),
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.dependency.forbidden-edge' && f.path === 'app/domain/legacy.py',
+      ),
+    ).toBe(false);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.density-evasion' && f.path === 'app/domain/packed.py',
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some((f) => f.ruleId === 'arch.file-budget.advisory' && f.path === 'tests/test_domain.py'),
+    ).toBe(true);
+  });
+
+  test('enforces Rust file ratchet, density evasion, and rust:<crate> forbidden edges', () => {
+    const rsPolicy: ArchitectureFitnessPolicy = {
+      schemaVersion: 'forge-architecture-fitness-policy/v1',
+      trustedBaseRef: 'HEAD',
+      sourceRoots: ['crates'],
+      supportedExtensions: ['.rs'],
+      classifications: { excludedPatterns: ['**/*.generated.rs'], testPatterns: ['**/tests/**'] },
+      budgets: {
+        default: { advisoryLines: 400, maxLines: 800, maxStatementsPerLine: 2.5, minStatementsForDensityCheck: 120 },
+        roles: [],
+      },
+      forbiddenEdges: [
+        {
+          id: 'rs-core-no-tokio',
+          fromPrefix: 'crates/core/',
+          toPrefix: 'rust:tokio',
+          description: 'Pure core crate must not depend on tokio runtime.',
+        },
+      ],
+      cycles: {
+        blockNewFileCycles: true,
+        blockWorsenedFileCycles: true,
+        blockNewModuleCycles: true,
+        blockWorsenedModuleCycles: true,
+      },
+      maxExclusionPatterns: 20,
+      exceptions: [],
+    };
+    const rsLines = (n: number) => Array.from({ length: n }, (_, i) => `let v_${i} = ${i};`).join('\n') + '\n';
+    const packedRs =
+      Array.from({ length: 15 }, () => Array.from({ length: 12 }, (_, j) => `let a${j} = ${j};`).join(' ')).join('\n') +
+      '\n';
+    const baseSources = [{ path: 'crates/core/engine.rs', source: rsLines(950) }];
+    const regressed = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        { path: 'crates/core/engine.rs', source: 'use tokio::runtime::Runtime;\n' + rsLines(980) },
+        { path: 'crates/core/packed.rs', source: packedRs },
+      ],
+      trustedPolicy: rsPolicy,
+    });
+    expect(regressed.passed).toBe(false);
+    expect(regressed.coverage.rustFiles).toBe(2);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'crates/core/engine.rs',
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.dependency.forbidden-edge' && f.symbolOrEdge?.includes('rust:tokio'),
+      ),
+    ).toBe(true);
+    expect(
+      regressed.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.density-evasion' && f.path === 'crates/core/packed.rs',
+      ),
+    ).toBe(true);
   });
 });

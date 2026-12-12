@@ -52,7 +52,7 @@ if (args.json) {
 } else {
   const status = result.passed ? 'passed' : 'FAILED';
   console.error(
-    `[architecture-fitness] ${status} (ts=${result.coverage.typescriptFiles}, swift=${result.coverage.swiftFiles}, blocking=${result.summary.blockingCount}, advisory=${result.summary.advisoryCount}, base=${result.baseRef}, ${result.summary.durationMs.toFixed(2)}ms)`,
+    `[architecture-fitness] ${status} (ts=${result.coverage.typescriptFiles}, swift=${result.coverage.swiftFiles}, py=${result.coverage.pythonFiles}, rs=${result.coverage.rustFiles}, blocking=${result.summary.blockingCount}, advisory=${result.summary.advisoryCount}, base=${result.baseRef}, ${result.summary.durationMs.toFixed(2)}ms)`,
   );
   if (!result.passed) {
     for (const finding of result.findings.filter((f) => f.severity === 'blocking')) {

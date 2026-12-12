@@ -20,10 +20,17 @@ import {
   stronglyConnectedComponents,
 } from './architecture-health-graph.ts';
 import { collectSwiftForbiddenEdges, countSwiftLogicalStatements } from './architecture-fitness-swift.ts';
+import {
+  collectPythonForbiddenEdges,
+  collectRustForbiddenEdges,
+  countPythonLogicalStatements,
+  countRustLogicalStatements,
+} from './architecture-fitness-languages.ts';
 
 export interface ArchitectureFitnessCoverage {
   typescriptFiles: number;
   swiftFiles: number;
+  pythonFiles: number;
   rustFiles: number;
   unsupportedExtensions: string[];
 }
@@ -60,7 +67,6 @@ export interface EvaluateArchitectureFitnessInput {
 
 const TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.mjs']);
 const UNSUPPORTED_CODE_EXTENSIONS = new Set([
-  '.py',
   '.go',
   '.java',
   '.kt',
@@ -350,10 +356,14 @@ function evaluateSingleFileBudget(options: {
     return findings;
   }
 
-  if (TS_EXTENSIONS.has(ext) || ext === '.swift') {
+  if (TS_EXTENSIONS.has(ext) || ext === '.swift' || ext === '.py' || ext === '.rs') {
     const statements = TS_EXTENSIONS.has(ext)
       ? countTypeScriptStatements(record.path, record.source)
-      : countSwiftLogicalStatements(record.source);
+      : ext === '.swift'
+        ? countSwiftLogicalStatements(record.source)
+        : ext === '.py'
+          ? countPythonLogicalStatements(record.source)
+          : countRustLogicalStatements(record.source);
     const density = afterLines > 0 ? statements / afterLines : 0;
     const minStatements = budget.minStatementsForDensityCheck ?? 120;
     const maxDensity = budget.maxStatementsPerLine ?? 2.5;
@@ -447,13 +457,29 @@ function evaluateDependencyRegressions(options: {
   const candProdSwift = candidateSources.filter(
     (item) => extname(item.path) === '.swift' && classifyFile(item.path, policy) === 'production',
   );
+  const baseProdPy = baseSources.filter(
+    (item) => extname(item.path) === '.py' && classifyFile(item.path, policy) === 'production',
+  );
+  const candProdPy = candidateSources.filter(
+    (item) => extname(item.path) === '.py' && classifyFile(item.path, policy) === 'production',
+  );
+  const baseProdRs = baseSources.filter(
+    (item) => extname(item.path) === '.rs' && classifyFile(item.path, policy) === 'production',
+  );
+  const candProdRs = candidateSources.filter(
+    (item) => extname(item.path) === '.rs' && classifyFile(item.path, policy) === 'production',
+  );
   const baseForbidden = new Map([
     ...collectForbiddenEdges(baseProdTs, policy),
     ...collectSwiftForbiddenEdges(baseProdSwift, policy),
+    ...collectPythonForbiddenEdges(baseProdPy, policy),
+    ...collectRustForbiddenEdges(baseProdRs, policy),
   ]);
   const candForbidden = new Map([
     ...collectForbiddenEdges(candProdTs, policy),
     ...collectSwiftForbiddenEdges(candProdSwift, policy),
+    ...collectPythonForbiddenEdges(candProdPy, policy),
+    ...collectRustForbiddenEdges(candProdRs, policy),
   ]);
   for (const [edgeKey, edge] of candForbidden) {
     const mappedFrom = reverseRenames.get(edge.from) ?? edge.from;
@@ -502,6 +528,7 @@ export function evaluateArchitectureFitness(input: EvaluateArchitectureFitnessIn
   const unsupportedExtensions = new Set<string>(input.extraUnsupportedExtensions ?? []);
   let typescriptFiles = 0;
   let swiftFiles = 0;
+  let pythonFiles = 0;
   let rustFiles = 0;
   let evaluatedFiles = 0;
 
@@ -515,6 +542,7 @@ export function evaluateArchitectureFitness(input: EvaluateArchitectureFitnessIn
     evaluatedFiles += 1;
     if (TS_EXTENSIONS.has(ext)) typescriptFiles += 1;
     else if (ext === '.swift') swiftFiles += 1;
+    else if (ext === '.py') pythonFiles += 1;
     else if (ext === '.rs') rustFiles += 1;
 
     findings.push(
@@ -549,6 +577,7 @@ export function evaluateArchitectureFitness(input: EvaluateArchitectureFitnessIn
     coverage: {
       typescriptFiles,
       swiftFiles,
+      pythonFiles,
       rustFiles,
       unsupportedExtensions: [...unsupportedExtensions].sort(),
     },
