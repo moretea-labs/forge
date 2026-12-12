@@ -1,0 +1,323 @@
+import Combine
+import ForgeExtensionHost
+import Foundation
+import SwiftUI
+
+@MainActor
+extension NativeWorkspace {
+  func beginProjectRepositoryRefresh() -> Int {
+    projectRepositoryRequestGeneration &+= 1
+    return projectRepositoryRequestGeneration
+  }
+
+  func projectRepositoryRequestIsCurrent(
+    _ generation: Int, repoId targetRepoId: String, requestedCheckoutId: String?
+  ) -> Bool {
+    Self.projectScopedRequestIsCurrent(
+      requestRepoId: targetRepoId, currentRepoId: repoId,
+      requestGeneration: generation, currentGeneration: projectRepositoryRequestGeneration
+    ) && self.checkoutId == requestedCheckoutId
+  }
+
+  // Resolve a conversation's exact checkout without mutating the currently selected
+  // Agent/Zen repository context. Assets uses this only when opening a context file
+  // whose checkout is not the repository's currently projected checkout.
+  func resolveCheckoutRoot(repoId: String, checkoutId: String) async throws -> URL? {
+    let result = try await ForgeBridge.request("read_project_repository", ["repoId": repoId])
+    let context = Self.repositoryCheckoutContext(result, requestedCheckoutId: checkoutId)
+    guard context.checkoutId == checkoutId,
+      Self.checkoutPathIsGitWorktree(context.checkoutRoot)
+    else { return nil }
+    return context.checkoutRoot
+  }
+
+  /// Auto mode for a projectless first turn. Resolution is advisory until a unique high-confidence
+  /// semantic Project also has one usable local repository placement. It never changes access policy.
+  func autoResolveProjectContextIfNeeded(prompt: String, threadId: String) async {
+    guard selectedThreadId == threadId,
+      selectedProjectId == nil,
+      repoId == nil,
+      let index = threads.firstIndex(where: { $0.id == threadId }),
+      threads[index].projectId == nil,
+      threads[index].repoId == nil,
+      threads[index].messages.isEmpty
+    else { return }
+    do {
+      let result = try await ForgeBridge.request("project_resolve", ["query": prompt])
+      guard result["confidence"] as? String == "high",
+        result["ambiguous"] as? Bool != true,
+        let project = result["project"] as? [String: Any],
+        let projectId = project["projectId"] as? String,
+        !projectId.isEmpty,
+        let placement = result["placement"] as? [String: Any],
+        let resolvedRepoId = placement["repositoryId"] as? String,
+        !resolvedRepoId.isEmpty,
+        let resolvedCheckoutId = placement["checkoutId"] as? String,
+        !resolvedCheckoutId.isEmpty
+      else { return }
+      guard selectedThreadId == threadId,
+        let currentIndex = threads.firstIndex(where: { $0.id == threadId }),
+        threads[currentIndex].projectId == nil,
+        threads[currentIndex].repoId == nil,
+        threads[currentIndex].messages.isEmpty
+      else { return }
+      threads[currentIndex].projectId = projectId
+      threads[currentIndex].repoId = resolvedRepoId
+      threads[currentIndex].checkoutId = resolvedCheckoutId
+      threads[currentIndex].updatedAt = Date()
+      let rebound = threads[currentIndex]
+      activateThreadContext(rebound, refreshProjectContext: false)
+      await refreshProject()
+      guard selectedThreadId == threadId,
+        selectedProjectId == projectId,
+        repoId == resolvedRepoId,
+        let refreshedIndex = threads.firstIndex(where: { $0.id == threadId })
+      else { return }
+      threads[refreshedIndex].checkoutId = checkoutId
+      threads[refreshedIndex].updatedAt = Date()
+      persist()
+    } catch {
+      // Auto resolution is intentionally fail-open for conversation: no match/provider failure keeps
+      // the thread global and therefore cannot accidentally grant repository effects.
+    }
+  }
+
+  func refreshProject() async {
+    guard let repoId else {
+      projectRepositoryRequestGeneration &+= 1
+      checkoutContextLoading = false
+      return
+    }
+    let requestGeneration = beginProjectRepositoryRefresh()
+    let requestedCheckoutId = checkoutId
+    checkoutContextLoading = true
+    do {
+      let result = try await ForgeBridge.request("read_project_repository", ["repoId": repoId])
+      guard
+        projectRepositoryRequestIsCurrent(
+          requestGeneration, repoId: repoId, requestedCheckoutId: requestedCheckoutId
+        )
+      else { return }
+      let context = Self.repositoryCheckoutContext(result, requestedCheckoutId: requestedCheckoutId)
+      checkoutId = context.checkoutId
+      checkoutRoot = context.checkoutRoot
+      checkoutBranch = context.checkoutBranch
+      checkoutContextLoading = false
+      projectRepositoryRefreshRevision &+= 1
+      await loadRepositoryAccess(for: repoId)
+      guard
+        projectRepositoryRequestIsCurrent(
+          requestGeneration, repoId: repoId, requestedCheckoutId: context.checkoutId
+        )
+      else { return }
+      if page != .agent { await loadPage() }
+    } catch {
+      guard
+        projectRepositoryRequestIsCurrent(
+          requestGeneration, repoId: repoId, requestedCheckoutId: requestedCheckoutId
+        )
+      else { return }
+      checkoutRoot = nil
+      checkoutBranch = nil
+      checkoutContextLoading = false
+      projectRepositoryRefreshRevision &+= 1
+      self.error = error.localizedDescription
+    }
+  }
+  nonisolated static func planningScopeArguments(projectId: String, repoId: String?) -> [String:
+    Any]
+  {
+    var arguments: [String: Any] = ["projectId": projectId]
+    if let repoId { arguments["repoId"] = repoId }
+    return arguments
+  }
+
+  func readPlanningRecords(projectId: String, repoId: String?) async throws -> [ForgeRecord] {
+    let scope = Self.planningScopeArguments(projectId: projectId, repoId: repoId)
+    let requirementResult = try await ForgeBridge.request("read_project_requirement_list", scope)
+    let requirementData = requirementResult["data"] as? [String: Any] ?? requirementResult
+    guard let requirementRows = requirementData["requirements"] as? [[String: Any]] else {
+      throw ForgeBridgeError.invalidResponse
+    }
+    let planResult = try await ForgeBridge.request("read_project_plan_list", scope)
+    let planData = planResult["data"] as? [String: Any] ?? planResult
+    guard let planRows = planData["plans"] as? [[String: Any]] else {
+      throw ForgeBridgeError.invalidResponse
+    }
+    return Self.planningRecords(requirementRows: requirementRows, planRows: planRows)
+  }
+
+  func beginPlanningPageRefresh() -> Int {
+    planningPageRequestGeneration &+= 1
+    return planningPageRequestGeneration
+  }
+
+  func planningPageRequestIsCurrent(
+    _ generation: Int, repoId targetRepoId: String, page targetPage: NativePage,
+    contextGeneration: Int
+  ) -> Bool {
+    Self.projectScopedRequestIsCurrent(
+      requestRepoId: targetRepoId, currentRepoId: repoId,
+      requestGeneration: generation, currentGeneration: planningPageRequestGeneration
+    ) && page == targetPage && projectContextGeneration == contextGeneration
+  }
+
+  nonisolated static func projectPlanningScopeMatches(
+    requestedProjectId: String, currentProjectId: String?,
+    requestedRepoId: String?, currentRepoId: String?
+  ) -> Bool {
+    currentProjectId == requestedProjectId && currentRepoId == requestedRepoId
+  }
+
+  func projectPlanningPageRequestIsCurrent(
+    _ generation: Int, projectId targetProjectId: String, repoId targetRepoId: String?,
+    page targetPage: NativePage, contextGeneration: Int
+  ) -> Bool {
+    generation == planningPageRequestGeneration
+      && Self.projectPlanningScopeMatches(
+        requestedProjectId: targetProjectId, currentProjectId: selectedProjectId,
+        requestedRepoId: targetRepoId, currentRepoId: projectRepositoryId
+      )
+      && page == targetPage
+      && projectContextGeneration == contextGeneration
+  }
+
+  func loadPage() async {
+    if page == .schedule {
+      await loadSchedulePage()
+      return
+    }
+    if page == .plugins {
+      await loadPluginsPage()
+      return
+    }
+    if page == .knowledge {
+      await searchKnowledge()
+      return
+    }
+    if page == .settings {
+      await loadSettingsPage()
+      return
+    }
+    guard [.requirement, .plan].contains(page) else { return }
+    guard let projectId = selectedProjectId else {
+      records = []
+      selectedRecord = nil
+      recordDetail = nil
+      error = "请先选择项目。"
+      return
+    }
+    let targetPage = page
+    let targetRepoId = projectRepositoryId
+    let contextGeneration = projectContextGeneration
+    let requestGeneration = beginPlanningPageRefresh()
+    do {
+      let planning = try await readPlanningRecords(projectId: projectId, repoId: targetRepoId)
+      guard
+        projectPlanningPageRequestIsCurrent(
+          requestGeneration, projectId: projectId, repoId: targetRepoId,
+          page: targetPage, contextGeneration: contextGeneration
+        )
+      else { return }
+      records = targetPage == .requirement ? planning : planning.filter { $0.kind == .plan }
+      planningAutopilotStatuses = [:]
+      planningAutopilotStatusError = nil
+      detail = ""
+      selectedRecord = nil
+      recordDetail = nil
+      error = nil
+    } catch {
+      guard
+        projectPlanningPageRequestIsCurrent(
+          requestGeneration, projectId: projectId, repoId: targetRepoId,
+          page: targetPage, contextGeneration: contextGeneration
+        )
+      else { return }
+      self.error = error.localizedDescription
+    }
+  }
+  nonisolated static func planningRecords(
+    requirementRows: [[String: Any]],
+    planRows: [[String: Any]]
+  ) -> [ForgeRecord] {
+    struct PlanNode {
+      let id: String
+      let title: String
+      let requirementId: String?
+      let parentPlanId: String?
+    }
+    let plans = planRows.compactMap { row -> PlanNode? in
+      guard let id = row["planId"] as? String else { return nil }
+      return PlanNode(
+        id: id,
+        title: row["goal"] as? String ?? row["objective"] as? String ?? id,
+        requirementId: row["requirementId"] as? String,
+        parentPlanId: row["parentPlanId"] as? String
+      )
+    }
+    var result: [ForgeRecord] = []
+    var emitted = Set<String>()
+
+    func appendPlanTree(_ owned: [PlanNode], baseDepth: Int) {
+      let ids = Set(owned.map(\.id))
+      func appendChildren(parentId: String?, depth: Int) {
+        let children = owned.filter { node in
+          guard !emitted.contains(node.id) else { return false }
+          if let parentId { return node.parentPlanId == parentId }
+          guard let parent = node.parentPlanId else { return true }
+          return !ids.contains(parent)
+        }
+        for node in children {
+          emitted.insert(node.id)
+          result.append(
+            ForgeRecord(
+              recordId: node.id, title: node.title, state: "Plan", kind: .plan, depth: depth,
+              requirementId: node.requirementId, parentPlanId: node.parentPlanId
+            ))
+          appendChildren(parentId: node.id, depth: depth + 1)
+        }
+      }
+      appendChildren(parentId: nil, depth: baseDepth)
+      // A malformed/cyclic legacy relation must remain visible instead of disappearing.
+      for node in owned where !emitted.contains(node.id) {
+        emitted.insert(node.id)
+        result.append(
+          ForgeRecord(
+            recordId: node.id, title: node.title, state: "Plan", kind: .plan, depth: baseDepth,
+            requirementId: node.requirementId, parentPlanId: node.parentPlanId
+          ))
+      }
+    }
+
+    let requirementIds = Set(requirementRows.compactMap { $0["requirementId"] as? String })
+    for row in requirementRows {
+      guard let requirementId = row["requirementId"] as? String else { continue }
+      result.append(
+        ForgeRecord(
+          recordId: requirementId,
+          title: row["title"] as? String ?? row["outcomeStatement"] as? String ?? requirementId,
+          state: row["state"] as? String ?? "open",
+          kind: .requirement, depth: 0, requirementId: requirementId, parentPlanId: nil,
+          taskStatus: row["status"] as? String,
+          priority: row["priority"] as? String,
+          assignee: row["assignee"] as? String
+        ))
+      appendPlanTree(plans.filter { $0.requirementId == requirementId }, baseDepth: 1)
+    }
+    appendPlanTree(
+      plans.filter { plan in
+        guard let requirementId = plan.requirementId else { return true }
+        return !requirementIds.contains(requirementId)
+      }, baseDepth: 0)
+    return result
+  }
+
+  func loadRaw(_ operation: String, _ args: [String: Any]) async {
+    do {
+      let result = try await ForgeBridge.request(operation, args)
+      detail = Self.prettyJSON(result)
+      error = nil
+    } catch { self.error = error.localizedDescription }
+  }
+
+}

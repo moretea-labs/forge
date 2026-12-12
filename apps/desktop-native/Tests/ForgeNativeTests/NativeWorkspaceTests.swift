@@ -3856,6 +3856,22 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
+  func testKnowledgeSearchWorksWithoutRepoIdForGlobalEmptyQuery() async {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let model = NativeWorkspace(store: folder.appendingPathComponent("conversations.json"))
+    model.repoId = nil
+    model.checkoutId = nil
+    model.page = .knowledge
+    model.knowledgeQuery = ""
+    await model.searchKnowledge()
+    XCTAssertFalse(model.knowledgeLoading)
+    XCTAssertNil(model.error)
+    XCTAssertEqual(model.knowledgeResult?.advisoryOnly, true)
+    XCTAssertEqual(model.knowledgeResult?.items.count, 0)
+  }
+
+  @MainActor
   func testProjectAndPlanningRefreshFencesRejectStaleResponses() {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

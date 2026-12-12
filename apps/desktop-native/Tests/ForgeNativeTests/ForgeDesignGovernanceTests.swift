@@ -228,9 +228,14 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/WorkflowsWorkspaceView.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(workflowsSource.contains("saveWorkflowConfig"))
+    let workflowSheetsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/WorkflowSheets.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(workflowSheetsSource.contains("saveWorkflowConfig"))
     XCTAssertTrue(workflowsSource.contains("uninstallWorkflow"))
     XCTAssertFalse(workflowsSource.contains("allowAutoLogin"))
+    XCTAssertFalse(workflowSheetsSource.contains("allowAutoLogin"))
     XCTAssertTrue(workflowsSource.contains("清空搜索"))
 
     XCTAssertFalse(settingsSource.contains("allowAutoLogin"))
