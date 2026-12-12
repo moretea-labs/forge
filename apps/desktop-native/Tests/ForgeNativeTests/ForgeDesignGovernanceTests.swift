@@ -126,10 +126,18 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/ForgeShellView.swift"),
       encoding: .utf8
     )
+    let paletteSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ForgeCommandPaletteOverlay.swift"),
+      encoding: .utf8
+    )
+    let sidebarContextSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ForgeSidebarContextList.swift"),
+      encoding: .utf8
+    )
     XCTAssertTrue(shellSource.contains("SubsystemDirectWorkspaceView"))
     XCTAssertTrue(shellSource.contains("enabledSubsystems"))
-    XCTAssertTrue(shellSource.contains("matchedActions.first"))
-    XCTAssertTrue(shellSource.contains("renameInputFocused"))
+    XCTAssertTrue(paletteSource.contains("matchedActions.first"))
+    XCTAssertTrue(sidebarContextSource.contains("renameInputFocused"))
   }
 
   func testAssistantFirstNavigationAndInspectorContract() throws {

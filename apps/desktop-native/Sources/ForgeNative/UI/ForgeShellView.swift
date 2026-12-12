@@ -33,10 +33,6 @@ struct ForgeShellView: View {
   @State private var activityHoverVisible = false
   @State private var commandPaletteShown = false
   @State private var commandQuery = ""
-  @FocusState private var commandInputFocused: Bool
-  @State private var renamingThreadId: String?
-  @State private var renameDraft = ""
-  @FocusState private var renameInputFocused: Bool
   @State private var noticePopoverShown = false
 
   init(model: NativeWorkspace) {
@@ -199,7 +195,17 @@ struct ForgeShellView: View {
     .ignoresSafeArea(.container, edges: .top)
     .overlay {
       if commandPaletteShown {
-        commandPaletteOverlay
+        ForgeCommandPaletteOverlay(
+          model: model,
+          enabledSubsystems: enabledSubsystems,
+          isPresented: $commandPaletteShown,
+          commandQuery: $commandQuery,
+          activeSubsystemId: $activeSubsystemId,
+          settingsTab: $settingsTab,
+          activityFilter: $activityFilter,
+          extensionsTab: $extensionsTab,
+          onSelectDestination: selectDestination
+        )
       }
     }
   }
@@ -506,8 +512,20 @@ struct ForgeShellView: View {
       .padding(.bottom, 10)
 
       // Contextual middle section: projects on 项目, recent threads otherwise
-      sidebarContextList
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      ForgeSidebarContextList(
+        model: model,
+        destination: destination,
+        activeSubsystemId: activeSubsystemId,
+        onSelectDestination: selectDestination,
+        onOpenCommandPalette: {
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            commandQuery = ""
+            commandPaletteShown = true
+          }
+        },
+        onAddLocalProject: chooseLocalProjectFolder
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
       // Pinned Settings footer + optional error dot
       HStack(spacing: 6) {
@@ -556,441 +574,6 @@ struct ForgeShellView: View {
       .padding(.vertical, 8)
     }
     .accessibilityIdentifier("forge.shell.sidebar")
-  }
-
-  @ViewBuilder
-  private var sidebarContextList: some View {
-    if destination == .project && activeSubsystemId == nil {
-      VStack(alignment: .leading, spacing: 4) {
-        HStack {
-          Text("已注册工作区")
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(theme.ink.tertiary.color)
-          Spacer()
-          Button {
-            chooseLocalProjectFolder()
-          } label: {
-            Image(systemName: "plus")
-              .font(.system(size: 10.5, weight: .medium))
-              .foregroundStyle(theme.ink.secondary.color)
-              .frame(width: 22, height: 22)
-              .forgeHoverFill(cornerRadius: 5)
-          }
-          .buttonStyle(.plain)
-          .help("添加本地工作区")
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-
-        ScrollView {
-          LazyVStack(spacing: 2) {
-            if model.projects.isEmpty {
-              VStack(alignment: .leading, spacing: 6) {
-                Text("暂无已注册工作区")
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                Button("添加本地工作区") {
-                  chooseLocalProjectFolder()
-                }
-                .buttonStyle(.forgeSecondary)
-              }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 8)
-              .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach(model.projects) { project in
-              let isSelected = project.repoId == model.repoId
-              Button {
-                model.openProject(project.repoId)
-              } label: {
-                HStack(spacing: 7) {
-                  Image(systemName: isSelected ? "folder.fill" : "folder")
-                    .font(.system(size: 11))
-                    .foregroundStyle(
-                      isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
-                    )
-                    .frame(width: 14)
-                  Text(project.displayName)
-                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(
-                      isSelected ? theme.ink.primary.color : theme.ink.secondary.color
-                    )
-                    .lineLimit(1)
-                  Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                  isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .forgeHoverFill(cornerRadius: 7)
-            }
-          }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-        }
-      }
-    } else {
-      VStack(alignment: .leading, spacing: 4) {
-        HStack {
-          Text("最近对话")
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(theme.ink.tertiary.color)
-          Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-
-        let historyThreads = model.threads.filter {
-          !$0.messages.isEmpty || ($0.id == model.activeConversationId && model.busy)
-        }
-        ScrollView {
-          LazyVStack(spacing: 2) {
-            if historyThreads.isEmpty {
-              Text("暂无历史对话")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.tertiary.color)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach(historyThreads.prefix(15)) { item in
-              let isSelected =
-                activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
-              let isThreadBusy = model.busy && item.id == model.selectedThreadId
-              if renamingThreadId == item.id {
-                TextField("输入对话标题…", text: $renameDraft)
-                  .textFieldStyle(.plain)
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.primary.color)
-                  .focused($renameInputFocused)
-                  .padding(.horizontal, 10)
-                  .frame(height: 28)
-                  .background(
-                    theme.surfaces.input.color,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  )
-                  .onAppear {
-                    renameInputFocused = true
-                  }
-                  .onSubmit {
-                    model.renameThread(item.id, to: renameDraft)
-                    renamingThreadId = nil
-                  }
-                  .onExitCommand {
-                    renamingThreadId = nil
-                  }
-              } else {
-                Button {
-                  selectDestination(.bot)
-                  model.selectThread(item.id)
-                } label: {
-                  HStack(spacing: 6) {
-                    if isThreadBusy {
-                      ForgeStatusDot(status: .running, size: 6)
-                    }
-                    Text(item.title.isEmpty ? "新对话" : item.title)
-                      .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                      .foregroundStyle(
-                        isSelected ? theme.ink.primary.color : theme.ink.secondary.color
-                      )
-                      .lineLimit(1)
-                    Spacer(minLength: 4)
-                  }
-                  .padding(.horizontal, 10)
-                  .frame(height: 30)
-                  .background(
-                    isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  )
-                  .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .forgeHoverFill(cornerRadius: 7)
-                .contextMenu {
-                  Button("重命名对话") {
-                    renameDraft = item.title
-                    renamingThreadId = item.id
-                  }
-                  Button("导出 Markdown…") {
-                    exportThreadMarkdown(item)
-                  }
-                  Divider()
-                  Button("删除对话", role: .destructive) {
-                    model.deleteThread(item.id)
-                  }
-                }
-              }
-            }
-            if historyThreads.count > 15 {
-              Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                  commandQuery = ""
-                  commandPaletteShown = true
-                }
-              } label: {
-                HStack(spacing: 6) {
-                  Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
-                  Text("还有 \(historyThreads.count - 15) 条更早对话 · ⌘K 搜索")
-                    .font(.system(size: 11))
-                  Spacer(minLength: 0)
-                }
-                .foregroundStyle(theme.ink.tertiary.color)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .forgeHoverFill(cornerRadius: 7)
-            }
-          }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-        }
-      }
-    }
-  }
-
-  // MARK: - Command Palette (⌘K)
-
-  private var commandPaletteOverlay: some View {
-    let q = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let navMatches = DetaillessDestination.allCases.filter {
-      q.isEmpty || $0.title.lowercased().contains(q) || $0.rawValue.contains(q)
-    }
-    let subsystemMatches = enabledSubsystems.filter {
-      q.isEmpty || $0.title.lowercased().contains(q) || $0.id.lowercased().contains(q)
-    }
-    let threadMatches = model.threads.filter {
-      !$0.messages.isEmpty && !q.isEmpty && $0.title.lowercased().contains(q)
-    }.prefix(6)
-    let projectMatches = model.projects.filter {
-      !q.isEmpty && $0.displayName.lowercased().contains(q)
-    }.prefix(5)
-    let quickActions: [(keywords: String, symbol: String, title: String, run: () -> Void)] = [
-      (
-        "新对话 new chat", "square.and.pencil", "新建对话",
-        {
-          selectDestination(.bot)
-          if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {
-            model.newThread()
-          }
-        }
-      ),
-      (
-        "定时任务 调度 schedule", "clock.arrow.circlepath", "前往 定时任务调度",
-        {
-          activityFilter = .schedules
-          selectDestination(.activity)
-        }
-      ),
-      (
-        "组件库 components", "square.grid.2x2", "前往 扩展 · 组件库",
-        {
-          extensionsTab = .components
-          selectDestination(.plugins)
-        }
-      ),
-      (
-        "子系统管理 subsystems", "square.stack.3d.up", "前往 扩展 · 子系统目录",
-        {
-          extensionsTab = .subsystems
-          selectDestination(.plugins)
-        }
-      ),
-      (
-        "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录",
-        {
-          selectDestination(.project)
-        }
-      ),
-      (
-        "模型服务 编排 路由 受管密钥 api key routing", "cpu", "前往 模型服务、编排路由与受管密钥",
-        {
-          settingsTab = .models
-          selectDestination(.settings)
-        }
-      ),
-      (
-        "凭据库 密钥 vault", "key", "前往 代理凭据与密钥库",
-        {
-          settingsTab = .credentials
-          selectDestination(.settings)
-        }
-      ),
-      (
-        "安全扫描 授权策略矩阵 policy security", "shield.lefthalf.filled", "前往 授权策略矩阵 / 运行本地安全扫描",
-        {
-          settingsTab = .security
-          selectDestination(.settings)
-          Task { await model.runLocalSecurityScan() }
-        }
-      ),
-      (
-        "运行环境 诊断 清理 runtime cleanup", "stethoscope", "前往 运行环境、诊断与清理",
-        {
-          settingsTab = .runtime
-          selectDestination(.settings)
-        }
-      ),
-      (
-        "外观 主题 亮色 暗色 theme", "circle.lefthalf.filled", "切换亮色 / 暗色主题",
-        {
-          appearanceStore.mode = appearanceStore.mode == .dark ? .light : .dark
-        }
-      ),
-    ]
-    let matchedActions = quickActions.filter {
-      q.isEmpty || $0.title.lowercased().contains(q) || $0.keywords.lowercased().contains(q)
-    }
-    let hasAnyMatch =
-      !subsystemMatches.isEmpty || !navMatches.isEmpty || !threadMatches.isEmpty
-      || !projectMatches.isEmpty || !matchedActions.isEmpty
-
-    return ZStack(alignment: .top) {
-      Color.black.opacity(theme.isDark ? 0.45 : 0.18)
-        .ignoresSafeArea()
-        .onTapGesture { commandPaletteShown = false }
-
-      VStack(spacing: 0) {
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass")
-            .font(.system(size: 13))
-            .foregroundStyle(theme.ink.tertiary.color)
-          TextField("跳转页面、子系统、对话、工作区或快捷操作…", text: $commandQuery)
-            .textFieldStyle(.plain)
-            .font(.system(size: 13))
-            .foregroundStyle(theme.ink.primary.color)
-            .focused($commandInputFocused)
-            .onExitCommand { commandPaletteShown = false }
-            .onSubmit {
-              if let firstSub = subsystemMatches.first {
-                activeSubsystemId = firstSub.id
-                commandPaletteShown = false
-              } else if let firstNav = navMatches.first {
-                selectDestination(firstNav)
-                commandPaletteShown = false
-              } else if let firstThread = threadMatches.first {
-                selectDestination(.bot)
-                model.selectThread(firstThread.id)
-                commandPaletteShown = false
-              } else if let firstProj = projectMatches.first {
-                model.openProject(firstProj.repoId)
-                selectDestination(.project)
-                commandPaletteShown = false
-              } else if let firstAction = matchedActions.first {
-                firstAction.run()
-                commandPaletteShown = false
-              }
-            }
-          Button {
-            commandPaletteShown = false
-          } label: {
-            Image(systemName: "xmark")
-              .font(.system(size: 10.5, weight: .medium))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .frame(width: 22, height: 22)
-          }
-          .buttonStyle(.plain)
-        }
-        .onAppear {
-          commandInputFocused = true
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(height: 0.5)
-
-        ScrollView {
-          VStack(alignment: .leading, spacing: 6) {
-            if !subsystemMatches.isEmpty {
-              paletteSectionLabel("子系统")
-              ForEach(subsystemMatches, id: \.id) { sub in
-                paletteRow(symbol: "square.stack.3d.up", title: "打开子系统 · \(sub.title)") {
-                  activeSubsystemId = sub.id
-                  commandPaletteShown = false
-                }
-              }
-            }
-
-            if !navMatches.isEmpty {
-              paletteSectionLabel("导航")
-              ForEach(navMatches) { dest in
-                paletteRow(symbol: dest.systemSymbol, title: "前往 \(dest.title)") {
-                  selectDestination(dest)
-                  commandPaletteShown = false
-                }
-              }
-            }
-
-            if !threadMatches.isEmpty {
-              paletteSectionLabel("匹配对话")
-              ForEach(Array(threadMatches)) { thread in
-                paletteRow(
-                  symbol: "bubble.left", title: thread.title.isEmpty ? "新对话" : thread.title
-                ) {
-                  selectDestination(.bot)
-                  model.selectThread(thread.id)
-                  commandPaletteShown = false
-                }
-              }
-            }
-
-            if !projectMatches.isEmpty {
-              paletteSectionLabel("匹配项目")
-              ForEach(Array(projectMatches)) { project in
-                paletteRow(symbol: "folder", title: "切换项目 · \(project.displayName)") {
-                  model.openProject(project.repoId)
-                  selectDestination(.project)
-                  commandPaletteShown = false
-                }
-              }
-            }
-
-            if !matchedActions.isEmpty {
-              paletteSectionLabel("快捷操作与深链")
-              ForEach(Array(matchedActions.enumerated()), id: \.offset) { _, item in
-                paletteRow(symbol: item.symbol, title: item.title) {
-                  item.run()
-                  commandPaletteShown = false
-                }
-              }
-            }
-
-            if !hasAnyMatch {
-              HStack(spacing: 8) {
-                Text("未找到与「\(commandQuery.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的页面、对话或操作。")
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                Spacer()
-                Button("清空") {
-                  commandQuery = ""
-                }
-                .buttonStyle(.forgeSecondary)
-              }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 12)
-            }
-          }
-          .padding(8)
-        }
-        .frame(maxHeight: 340)
-      }
-      .frame(width: 500)
-      .background(
-        theme.surfaces.canvasOpaque.color,
-        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-      )
-      .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.12), radius: 22, y: 10)
-      .padding(.top, 72)
-    }
   }
 
   private var activityCornerItems: [DetaillessActivityItem] {
@@ -1080,44 +663,6 @@ struct ForgeShellView: View {
           activityHoverVisible = false
         }
       }
-    }
-  }
-
-  private func paletteSectionLabel(_ text: String) -> some View {
-    Text(text)
-      .font(.system(size: 10.5, weight: .semibold))
-      .foregroundStyle(theme.ink.tertiary.color)
-      .padding(.horizontal, 10)
-      .padding(.top, 4)
-  }
-
-  private func paletteRow(symbol: String, title: String, action: @escaping () -> Void) -> some View
-  {
-    Button(action: action) {
-      ForgeListRow(showDivider: false, verticalPadding: 7) {
-        HStack(spacing: 9) {
-          Image(systemName: symbol)
-            .font(.system(size: 12.5))
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 18)
-          Text(title)
-            .font(.system(size: 12.5))
-            .foregroundStyle(theme.ink.primary.color)
-            .lineLimit(1)
-          Spacer()
-        }
-      }
-    }
-    .buttonStyle(.plain)
-  }
-
-  private func exportThreadMarkdown(_ thread: ChatThread) {
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [.plainText]
-    let safeTitle = thread.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    panel.nameFieldStringValue = (safeTitle.isEmpty ? "forge-conversation" : safeTitle) + ".md"
-    if panel.runModal() == .OK, let url = panel.url {
-      try? thread.markdownTranscript.write(to: url, atomically: true, encoding: .utf8)
     }
   }
 
