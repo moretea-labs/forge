@@ -46,9 +46,18 @@ export const accessToolDefinitions: McpToolDefinition[] = [
     {
       operation: {
         type: 'string',
-        enum: ['get', 'preview', 'set', 'credential_status', 'credential_authorize', 'credential_revoke'],
+        enum: [
+          'get',
+          'preview',
+          'set',
+          'credential_list',
+          'credential_status',
+          'credential_authorize',
+          'credential_refresh',
+          'credential_revoke',
+        ],
         description:
-          'Defaults to get. credential_* operations route managed credential authorization through this same access facade.',
+          'Defaults to get. credential_* operations route managed credential discovery, authorization, refresh, and revocation through this same access facade.',
       },
       repo_id: repoId,
       all_repositories: {
@@ -75,13 +84,18 @@ export const accessToolDefinitions: McpToolDefinition[] = [
       },
       provider: {
         type: 'string',
-        enum: ['api', 'browser_password_manager'],
+        enum: ['api', 'browser_password_manager', 'forge_local_vault'],
         description: 'Managed credential provider binding; defaults to api.',
       },
       account: {
         type: 'string',
         maxLength: 512,
-        description: 'Exact non-secret account identifier for browser_password_manager credential operations.',
+        description:
+          'Exact non-secret account identifier for browser_password_manager or forge_local_vault credential operations.',
+      },
+      include_inactive: {
+        type: 'boolean',
+        description: 'Include expired or revoked grants and brokered connections in credential_list.',
       },
       expires_in_minutes: { type: 'number', minimum: 1, description: 'Credential authorization TTL.' },
       reason: { type: 'string', description: 'Optional credential revoke reason.' },

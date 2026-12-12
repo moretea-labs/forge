@@ -3,8 +3,15 @@ import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import {
   authorizeCredentialUse,
   credentialUseStatus,
+  listManagedCredentialAuthorizations,
+  refreshCredentialUse,
   revokeCredentialUse,
+  type CredentialUseProvider,
 } from '../../../src/runtime/safe-tooling/managed-credential-authorization';
+import {
+  listBrokeredCredentialConnections,
+  normalizeCredentialOrigin,
+} from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
 import { result } from './result-adapter';
 
 function required(args: Record<string, unknown>, key: string, code: string): string {
@@ -25,6 +32,47 @@ export async function callCredentialAdapter(
     const operation = routedThroughAccess
       ? requestedOperation.slice('credential_'.length)
       : requestedOperation || 'status';
+    const provider = typeof args.provider === 'string' ? args.provider : undefined;
+    const account = typeof args.account === 'string' ? args.account : undefined;
+    if (operation === 'list') {
+      const endpointFilter =
+        typeof args.endpoint === 'string' && args.endpoint.trim() ? args.endpoint.trim() : undefined;
+      const includeInactive = args.include_inactive === true;
+      const grants = listManagedCredentialAuthorizations({
+        controllerHome: ctx.controllerHome,
+        provider,
+        endpoint: endpointFilter,
+        account,
+        includeInactive,
+      });
+      let originFilter: string | undefined;
+      if (endpointFilter) {
+        try {
+          originFilter = normalizeCredentialOrigin(endpointFilter);
+        } catch {
+          originFilter = undefined;
+        }
+      }
+      let brokeredConnections: ReturnType<typeof listBrokeredCredentialConnections> = [];
+      try {
+        brokeredConnections = listBrokeredCredentialConnections(ctx.controllerHome, {
+          origin: originFilter,
+          provider: provider?.trim() ? (provider.trim() as CredentialUseProvider) : undefined,
+          account,
+          includeInactive,
+        });
+      } catch {
+        brokeredConnections = [];
+      }
+      return result({
+        grants,
+        grantCount: grants.length,
+        brokeredConnections,
+        brokeredConnectionCount: brokeredConnections.length,
+        supportedProviders: ['api', 'browser_password_manager', 'forge_local_vault'],
+        credentialMaterialReturned: false,
+      });
+    }
     const credentialRef = required(args, 'credential_ref', 'CREDENTIAL_REF_REQUIRED');
     if (operation === 'revoke') {
       return result(
@@ -36,8 +84,6 @@ export async function callCredentialAdapter(
       );
     }
     const endpoint = required(args, 'endpoint', 'CREDENTIAL_ENDPOINT_REQUIRED');
-    const provider = typeof args.provider === 'string' ? args.provider : undefined;
-    const account = typeof args.account === 'string' ? args.account : undefined;
     if (operation === 'status') {
       return result(
         credentialUseStatus({
@@ -69,6 +115,29 @@ export async function callCredentialAdapter(
         accountBound: typeof enrolled.grant.constraints?.account === 'string',
         grantId: enrolled.grant.grantId,
         expiresAt: enrolled.grant.expiresAt,
+        credentialMaterialReturned: false,
+      });
+    }
+    if (operation === 'refresh') {
+      const refreshed = refreshCredentialUse({
+        controllerHome: ctx.controllerHome,
+        credentialRef,
+        endpoint,
+        principalId: ctx.principalId,
+        provider,
+        account,
+        expiresInMinutes: typeof args.expires_in_minutes === 'number' ? args.expires_in_minutes : undefined,
+      });
+      return result({
+        authorized: true,
+        refreshed: true,
+        previousGrantId: refreshed.previousGrantId,
+        credentialRef,
+        endpoint,
+        provider: refreshed.grant.constraints?.provider,
+        accountBound: typeof refreshed.grant.constraints?.account === 'string',
+        grantId: refreshed.grant.grantId,
+        expiresAt: refreshed.grant.expiresAt,
         credentialMaterialReturned: false,
       });
     }

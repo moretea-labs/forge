@@ -184,7 +184,11 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
     'rh_credential',
     'Authorize or revoke use of one Forge-managed credential reference. This tool never creates, reads, returns, or transports secret material; macOS Keychain/browser password manager remains the secret authority. Authorization is a canonical Identity AuthorizationGrant and is reused until expiry or revocation.',
     {
-      operation: { type: 'string', enum: ['status', 'authorize', 'revoke'], description: 'Defaults to status.' },
+      operation: {
+        type: 'string',
+        enum: ['list', 'status', 'authorize', 'refresh', 'revoke'],
+        description: 'Defaults to status.',
+      },
       credential_ref: {
         type: 'string',
         description: 'Opaque stable credential binding reference. Never secret material.',
@@ -192,18 +196,22 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       endpoint: {
         type: 'string',
         description:
-          'Exact non-secret endpoint/origin bound to this credential authorization. Required for status/authorize.',
+          'Exact non-secret endpoint/origin bound to this credential authorization. Required for status/authorize/refresh.',
       },
       provider: {
         type: 'string',
-        enum: ['api', 'browser_password_manager'],
+        enum: ['api', 'browser_password_manager', 'forge_local_vault'],
         description: 'Credential provider binding. Defaults to api.',
       },
       account: {
         type: 'string',
         maxLength: 512,
         description:
-          'Exact non-secret account identifier. Required when provider=browser_password_manager; stored only in the canonical Grant constraint.',
+          'Exact non-secret account identifier. Required when provider=browser_password_manager or forge_local_vault; stored only in the canonical Grant constraint.',
+      },
+      include_inactive: {
+        type: 'boolean',
+        description: 'Include expired or revoked grants and brokered connections in list.',
       },
       confirm_authorization: { type: 'boolean', description: 'Must be true for authorize.' },
       expires_in_minutes: {
@@ -213,7 +221,7 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
       },
       reason: { type: 'string', description: 'Optional revoke reason.' },
     },
-    ['credential_ref'],
+    [],
     false,
   ),
   definition(

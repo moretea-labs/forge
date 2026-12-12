@@ -702,7 +702,16 @@ describe('handoff and facade contracts', () => {
     const rhAccess = accessToolDefinitions.find((definition) => definition.name === 'rh_access');
     const accessProperties = rhAccess?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined;
     expect(accessProperties?.operation?.enum).toEqual(
-      expect.arrayContaining(['credential_status', 'credential_authorize', 'credential_revoke']),
+      expect.arrayContaining([
+        'credential_list',
+        'credential_status',
+        'credential_authorize',
+        'credential_refresh',
+        'credential_revoke',
+      ]),
+    );
+    expect(accessProperties?.provider?.enum).toEqual(
+      expect.arrayContaining(['api', 'browser_password_manager', 'forge_local_vault']),
     );
     expect(accessProperties).toHaveProperty('credential_ref');
     expect(accessProperties).toHaveProperty('endpoint');
@@ -741,6 +750,36 @@ describe('handoff and facade contracts', () => {
       expect(callAccessTool(ctx, 'rh_access', { operation: 'credential_status' })).toBeNull();
       const credential = await callRuntimeTool(ctx, 'rh_access', { operation: 'credential_status' });
       expect((credential?.structuredContent as any)?.error?.code).toBe('CREDENTIAL_REF_REQUIRED');
+
+      const authorized = await callRuntimeTool(ctx, 'rh_access', {
+        operation: 'credential_authorize',
+        credential_ref: 'cred-facade-vault',
+        endpoint: 'https://appstoreconnect.apple.com',
+        provider: 'forge_local_vault',
+        account: 'dev@example.com',
+        confirm_authorization: true,
+        expires_in_minutes: 30,
+      });
+      expect((authorized?.structuredContent as any)?.authorized).toBe(true);
+      expect((authorized?.structuredContent as any)?.provider).toBe('forge_local_vault');
+
+      const listed = await callRuntimeTool(ctx, 'rh_access', {
+        operation: 'credential_list',
+        provider: 'forge_local_vault',
+      });
+      expect((listed?.structuredContent as any)?.grantCount).toBe(1);
+      expect((listed?.structuredContent as any)?.credentialMaterialReturned).toBe(false);
+
+      const refreshed = await callRuntimeTool(ctx, 'rh_access', {
+        operation: 'credential_refresh',
+        credential_ref: 'cred-facade-vault',
+        endpoint: 'https://appstoreconnect.apple.com',
+        provider: 'forge_local_vault',
+        account: 'dev@example.com',
+        expires_in_minutes: 60,
+      });
+      expect((refreshed?.structuredContent as any)?.refreshed).toBe(true);
+      expect((refreshed?.structuredContent as any)?.grantId).not.toBe((authorized?.structuredContent as any)?.grantId);
 
       const autopilot = await callRuntimeTool(ctx, 'rh_project', { operation: 'autopilot_status' });
       expect((autopilot?.structuredContent as any)?.error?.code).toBe('AUTOPILOT_REQUIREMENT_ID_REQUIRED');

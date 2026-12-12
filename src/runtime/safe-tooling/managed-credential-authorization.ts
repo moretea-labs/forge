@@ -187,3 +187,126 @@ export function assertCredentialUseAuthorized(input: {
   if (!grant) throw new Error('CREDENTIAL_USE_NOT_AUTHORIZED');
   return grant;
 }
+
+export interface ManagedCredentialAuthorizationSummary {
+  credentialRef: string;
+  provider: CredentialUseProvider;
+  endpoint: string;
+  accountBound: boolean;
+  account?: string;
+  grantId: string;
+  status: 'active' | 'expired' | 'revoked';
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+}
+
+export function listManagedCredentialAuthorizations(input: {
+  controllerHome: string;
+  provider?: string;
+  endpoint?: string;
+  account?: string;
+  includeInactive?: boolean;
+  at?: Date;
+}): ManagedCredentialAuthorizationSummary[] {
+  const at = input.at?.getTime() ?? Date.now();
+  const selectedProvider = input.provider?.trim() ? provider(input.provider) : undefined;
+  const selectedEndpoint = input.endpoint?.trim() || undefined;
+  const selectedAccount = account(input.account);
+  const includeInactive = input.includeInactive === true;
+
+  const grants = listCanonicalGrants(input.controllerHome)
+    .filter((grant) => grant.capabilities.includes(CAPABILITY))
+    .filter((grant) => (grant.riskCeiling ?? 'readonly') === 'readonly')
+    .filter((grant) => grant.target?.kind === 'credential' && typeof grant.target.id === 'string');
+
+  const results: ManagedCredentialAuthorizationSummary[] = [];
+  for (const grant of grants) {
+    const grantProvider = grant.constraints?.provider;
+    const grantEndpoint = grant.constraints?.endpoint;
+    if (
+      typeof grantProvider !== 'string' ||
+      !PROVIDERS.has(grantProvider as CredentialUseProvider) ||
+      typeof grantEndpoint !== 'string' ||
+      !grantEndpoint.trim()
+    ) {
+      continue;
+    }
+    const grantAccount =
+      typeof grant.constraints?.account === 'string' && grant.constraints.account.trim()
+        ? grant.constraints.account.trim()
+        : undefined;
+    if (selectedProvider && grantProvider !== selectedProvider) continue;
+    if (selectedEndpoint && grantEndpoint !== selectedEndpoint) continue;
+    if (selectedAccount && grantAccount !== selectedAccount) continue;
+    const status: 'active' | 'expired' | 'revoked' = grant.revokedAt
+      ? 'revoked'
+      : Date.parse(grant.expiresAt) > at
+        ? 'active'
+        : 'expired';
+    if (!includeInactive && status !== 'active') continue;
+    results.push({
+      credentialRef: grant.target!.id,
+      provider: grantProvider as CredentialUseProvider,
+      endpoint: grantEndpoint,
+      accountBound: Boolean(grantAccount),
+      ...(grantAccount ? { account: grantAccount } : {}),
+      grantId: grant.grantId,
+      status,
+      createdAt: grant.createdAt,
+      expiresAt: grant.expiresAt,
+      ...(grant.revokedAt ? { revokedAt: grant.revokedAt } : {}),
+    });
+  }
+  return results.sort(
+    (left, right) =>
+      left.credentialRef.localeCompare(right.credentialRef) || right.createdAt.localeCompare(left.createdAt),
+  );
+}
+
+export function refreshCredentialUse(input: {
+  controllerHome: string;
+  credentialRef: string;
+  endpoint: string;
+  principalId?: string;
+  provider?: string;
+  account?: string;
+  expiresInMinutes?: number;
+}) {
+  const credentialRef = required(input.credentialRef, 'CREDENTIAL_REF_REQUIRED');
+  const endpoint = required(input.endpoint, 'CREDENTIAL_ENDPOINT_REQUIRED');
+  const selectedProvider = provider(input.provider);
+  const selectedAccount = account(input.account);
+  if ((selectedProvider === 'browser_password_manager' || selectedProvider === 'forge_local_vault') && !selectedAccount)
+    throw new Error('CREDENTIAL_ACCOUNT_REQUIRED');
+
+  const current = assertCredentialUseAuthorized({
+    controllerHome: input.controllerHome,
+    credentialRef,
+    endpoint,
+    provider: selectedProvider,
+    account: selectedAccount,
+  });
+
+  revokeCanonicalGrant(input.controllerHome, {
+    grantId: current.grantId,
+    ownerScope: ownerScope(credentialRef),
+    reason: 'credential authorization refreshed',
+  });
+
+  const grant = recordCanonicalGrant(input.controllerHome, {
+    principalId: input.principalId?.trim() || current.principalId || 'forge-local-user',
+    ownerScope: ownerScope(credentialRef),
+    capabilities: [CAPABILITY],
+    target: credentialTarget(credentialRef),
+    riskCeiling: 'readonly',
+    constraints: constraints(endpoint, selectedProvider, selectedAccount),
+    expiresInMinutes: input.expiresInMinutes,
+  });
+
+  return {
+    refreshed: true,
+    previousGrantId: current.grantId,
+    grant,
+  };
+}

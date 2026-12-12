@@ -171,7 +171,9 @@ const EXPECTED_PREFERRED_TOOL_NAME_FINGERPRINT = '0e11b50a9989bf2c';
 // 2026-12-10 #750: rh_context adds optional knowledge_layer ('memory' | 'knowledge')
 // filter separating experiential memory from versioned knowledge (commit 6eed762e9);
 // preferred tool-name set stays unchanged. Refresh the exact schema fingerprint.
-const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = '7ef0225b8874e5b2';
+// 2026-12-12 #288: rh_access/rh_credential adds credential_list, credential_refresh,
+// include_inactive, and provider='forge_local_vault'; preferred tool-name set stays unchanged.
+const EXPECTED_PREFERRED_TOOL_SCHEMA_FINGERPRINT = 'b76cdced46314eab';
 
 const policy = runtimePolicy(process.cwd(), {
   profile: 'controller',

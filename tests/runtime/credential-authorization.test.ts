@@ -6,6 +6,8 @@ import {
   assertCredentialUseAuthorized,
   authorizeCredentialUse,
   credentialUseStatus,
+  listManagedCredentialAuthorizations,
+  refreshCredentialUse,
   revokeCredentialUse,
 } from '../../src/runtime/safe-tooling/managed-credential-authorization';
 
@@ -259,5 +261,97 @@ describe('credential use authorization', () => {
     expect(serialized).not.toContain('secret');
     expect(serialized).not.toContain('token');
     expect(serialized).not.toContain('apiKey');
+  });
+
+  test('lists active and inactive credential authorizations with filters and no secret material', () => {
+    const controllerHome = home();
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred-list-api',
+      endpoint: 'https://api.vercel.com',
+      provider: 'api',
+      confirmAuthorization: true,
+      expiresInMinutes: 30,
+    });
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred-list-vault',
+      endpoint: 'https://appstoreconnect.apple.com',
+      provider: 'forge_local_vault',
+      account: 'dev@example.com',
+      confirmAuthorization: true,
+      expiresInMinutes: 30,
+    });
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred-list-revoked',
+      endpoint: 'https://revoked.example.com',
+      provider: 'browser_password_manager',
+      account: 'old@example.com',
+      confirmAuthorization: true,
+      expiresInMinutes: 30,
+    });
+    revokeCredentialUse({ controllerHome, credentialRef: 'cred-list-revoked' });
+
+    const active = listManagedCredentialAuthorizations({ controllerHome });
+    expect(active.map((row) => row.credentialRef)).toEqual(['cred-list-api', 'cred-list-vault']);
+    expect(active.every((row) => row.status === 'active')).toBe(true);
+
+    const vaultOnly = listManagedCredentialAuthorizations({
+      controllerHome,
+      provider: 'forge_local_vault',
+      account: 'dev@example.com',
+    });
+    expect(vaultOnly).toHaveLength(1);
+    expect(vaultOnly[0]).toMatchObject({
+      credentialRef: 'cred-list-vault',
+      provider: 'forge_local_vault',
+      endpoint: 'https://appstoreconnect.apple.com',
+      accountBound: true,
+      account: 'dev@example.com',
+      status: 'active',
+    });
+
+    const withInactive = listManagedCredentialAuthorizations({ controllerHome, includeInactive: true });
+    expect(withInactive.some((row) => row.credentialRef === 'cred-list-revoked' && row.status === 'revoked')).toBe(
+      true,
+    );
+  });
+
+  test('refreshes an active credential grant and fails closed on revoked grants', () => {
+    const controllerHome = home();
+    const initial = authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred-refresh-1',
+      endpoint: 'https://appstoreconnect.apple.com',
+      provider: 'forge_local_vault',
+      account: 'dev@example.com',
+      confirmAuthorization: true,
+      expiresInMinutes: 10,
+    });
+
+    const refreshed = refreshCredentialUse({
+      controllerHome,
+      credentialRef: 'cred-refresh-1',
+      endpoint: 'https://appstoreconnect.apple.com',
+      provider: 'forge_local_vault',
+      account: 'dev@example.com',
+      expiresInMinutes: 60,
+    });
+    expect(refreshed.refreshed).toBe(true);
+    expect(refreshed.previousGrantId).toBe(initial.grant.grantId);
+    expect(refreshed.grant.grantId).not.toBe(initial.grant.grantId);
+
+    revokeCredentialUse({ controllerHome, credentialRef: 'cred-refresh-1' });
+    expect(() =>
+      refreshCredentialUse({
+        controllerHome,
+        credentialRef: 'cred-refresh-1',
+        endpoint: 'https://appstoreconnect.apple.com',
+        provider: 'forge_local_vault',
+        account: 'dev@example.com',
+        expiresInMinutes: 60,
+      }),
+    ).toThrow('CREDENTIAL_USE_NOT_AUTHORIZED');
   });
 });
