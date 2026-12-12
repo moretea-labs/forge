@@ -9,7 +9,9 @@ import {
   analyzeSwiftSources,
   buildArchitectureHealthReport,
   compareArchitectureHealthReports,
+  evaluateArchitectureFitness,
   inventoryRuntimeArchitectureChecker,
+  loadArchitectureFitnessPolicy,
   moduleForPath,
   stronglyConnectedComponents,
   summarizeChangeCouplingFromCommits,
@@ -721,5 +723,210 @@ describe('P2 multi-language architecture coverage (#745)', () => {
     expect(report.multiLanguageCoverage.rust.manifests.some((m) => m.name === 'forge-desktop')).toBe(true);
     expect(report.multiLanguageCoverage.rust.fileCount).toBeGreaterThan(0);
     expect(report.multiLanguageCoverage.limitations.length).toBeGreaterThan(0);
+  });
+});
+
+function makeLines(count: number, body = 'export const v = 1;'): string {
+  return Array.from({ length: count }, (_, idx) => (idx === 0 ? body : `// line ${idx + 1}`)).join('\n') + '\n';
+}
+
+describe('Architecture Fitness structural ratchet (#755 P0.1/P0.2)', () => {
+  const policy = loadArchitectureFitnessPolicy(process.cwd());
+
+  test('blocks 750->850 and 5000->5100 growth while accepting 5000->5000 and 5000->4800', () => {
+    const baseSources = [
+      { path: 'src/runtime/foo.ts', source: makeLines(750) },
+      { path: 'src/runtime/hotspot.ts', source: makeLines(5000) },
+    ];
+
+    const blockedCrossLimit = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        { path: 'src/runtime/foo.ts', source: makeLines(850) },
+        { path: 'src/runtime/hotspot.ts', source: makeLines(5000) },
+      ],
+      trustedPolicy: policy,
+    });
+    expect(blockedCrossLimit.passed).toBe(false);
+    expect(
+      blockedCrossLimit.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'src/runtime/foo.ts',
+      ),
+    ).toBe(true);
+
+    const blockedHotspotGrowth = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        { path: 'src/runtime/foo.ts', source: makeLines(750) },
+        { path: 'src/runtime/hotspot.ts', source: makeLines(5100) },
+      ],
+      trustedPolicy: policy,
+    });
+    expect(blockedHotspotGrowth.passed).toBe(false);
+    expect(
+      blockedHotspotGrowth.findings.some(
+        (f) => f.ruleId === 'arch.file-budget.ratchet-growth' && f.path === 'src/runtime/hotspot.ts',
+      ),
+    ).toBe(true);
+
+    const acceptedFlatAndShrink = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources: [
+        { path: 'src/runtime/foo.ts', source: makeLines(750) },
+        { path: 'src/runtime/hotspot.ts', source: makeLines(4800) },
+      ],
+      trustedPolicy: policy,
+    });
+    expect(acceptedFlatAndShrink.passed).toBe(true);
+    expect(acceptedFlatAndShrink.summary.blockingCount).toBe(0);
+  });
+
+  test('enforces role budgets, advisory test classification, exclusions, and valid multi-file refactors', () => {
+    const result = evaluateArchitectureFitness({
+      baseSources: [{ path: 'src/runtime/big.ts', source: makeLines(1000) }],
+      candidateSources: [
+        { path: 'src/runtime/big.ts', source: makeLines(600) },
+        { path: 'src/runtime/big-helper.ts', source: makeLines(450) },
+        {
+          path: 'apps/desktop-native/Sources/ForgeNative/UI/NewPanel.swift',
+          source: makeLines(720, 'struct NewPanel {}'),
+        },
+        { path: 'tests/runtime/big.test.ts', source: makeLines(950) },
+        { path: 'src/runtime/schema.generated.ts', source: makeLines(2000) },
+      ],
+      trustedPolicy: policy,
+    });
+    expect(result.passed).toBe(false);
+    expect(result.findings.filter((f) => f.severity === 'blocking').map((f) => f.path)).toEqual([
+      'apps/desktop-native/Sources/ForgeNative/UI/NewPanel.swift',
+    ]);
+    expect(
+      result.findings.some((f) => f.ruleId === 'arch.file-budget.advisory' && f.path === 'src/runtime/big-helper.ts'),
+    ).toBe(true);
+    expect(
+      result.findings.some((f) => f.ruleId === 'arch.file-budget.advisory' && f.path === 'tests/runtime/big.test.ts'),
+    ).toBe(true);
+    expect(result.findings.some((f) => f.path === 'src/runtime/schema.generated.ts')).toBe(false);
+  });
+
+  test('preserves baseline across renames, blocks delete-and-recreate debt transfer, and catches minification density tricks', () => {
+    const renamedOk = evaluateArchitectureFitness({
+      baseSources: [{ path: 'src/runtime/old-hotspot.ts', source: makeLines(2000) }],
+      candidateSources: [{ path: 'src/runtime/new-hotspot.ts', source: makeLines(2000) }],
+      renames: { 'src/runtime/old-hotspot.ts': 'src/runtime/new-hotspot.ts' },
+      trustedPolicy: policy,
+    });
+    expect(renamedOk.passed).toBe(true);
+
+    const renamedGrew = evaluateArchitectureFitness({
+      baseSources: [{ path: 'src/runtime/old-hotspot.ts', source: makeLines(2000) }],
+      candidateSources: [{ path: 'src/runtime/new-hotspot.ts', source: makeLines(2050) }],
+      renames: { 'src/runtime/old-hotspot.ts': 'src/runtime/new-hotspot.ts' },
+      trustedPolicy: policy,
+    });
+    expect(renamedGrew.passed).toBe(false);
+    expect(renamedGrew.findings[0]?.ruleId).toBe('arch.file-budget.ratchet-growth');
+
+    const debtTransfer = evaluateArchitectureFitness({
+      baseSources: [{ path: 'src/runtime/alpha/old.ts', source: makeLines(1500) }],
+      candidateSources: [{ path: 'src/runtime/alpha/recreated.ts', source: makeLines(1600) }],
+      trustedPolicy: policy,
+    });
+    expect(debtTransfer.passed).toBe(false);
+    expect(debtTransfer.findings.some((f) => f.ruleId === 'arch.file-budget.debt-transfer')).toBe(true);
+
+    const minified = Array.from({ length: 150 }, (_, idx) => `const x${idx} = ${idx};`).join(' ');
+    const densityBlocked = evaluateArchitectureFitness({
+      baseSources: [],
+      candidateSources: [{ path: 'src/runtime/minified.ts', source: `${minified}\n` }],
+      trustedPolicy: policy,
+    });
+    expect(densityBlocked.passed).toBe(false);
+    expect(densityBlocked.findings.some((f) => f.ruleId === 'arch.file-budget.density-evasion')).toBe(true);
+  });
+
+  test('blocks new/worsened cycles by SCC identity even when total count is unchanged and ratchets forbidden edges', () => {
+    const baseSources = [
+      { path: 'src/runtime/a/one.ts', source: "import './two.js'; export const a = 1;\n" },
+      { path: 'src/runtime/a/two.ts', source: "import './one.js'; export const b = 2;\n" },
+      { path: 'src/runtime/c/one.ts', source: 'export const c1 = 1;\n' },
+      { path: 'src/runtime/c/two.ts', source: 'export const c2 = 2;\n' },
+      { path: 'src/runtime/legacy.ts', source: "import '../../adapters/mcp/old.js'; export const l = 1;\n" },
+      { path: 'adapters/mcp/old.ts', source: 'export const old = 1;\n' },
+      { path: 'adapters/mcp/new.ts', source: 'export const fresh = 1;\n' },
+    ];
+    const candidateSources = [
+      { path: 'src/runtime/a/one.ts', source: 'export const a = 1;\n' },
+      { path: 'src/runtime/a/two.ts', source: 'export const b = 2;\n' },
+      { path: 'src/runtime/c/one.ts', source: "import './two.js'; export const c1 = 1;\n" },
+      { path: 'src/runtime/c/two.ts', source: "import './one.js'; export const c2 = 2;\n" },
+      {
+        path: 'src/runtime/legacy.ts',
+        source: "import '../../adapters/mcp/old.js'; import '../../adapters/mcp/new.js'; export const l = 1;\n",
+      },
+      { path: 'adapters/mcp/old.ts', source: 'export const old = 1;\n' },
+      { path: 'adapters/mcp/new.ts', source: 'export const fresh = 1;\n' },
+    ];
+
+    const result = evaluateArchitectureFitness({
+      baseSources,
+      candidateSources,
+      trustedPolicy: policy,
+    });
+    expect(result.passed).toBe(false);
+    expect(result.findings.some((f) => f.ruleId === 'arch.dependency.new-cycle')).toBe(true);
+    expect(result.findings.filter((f) => f.ruleId === 'arch.dependency.forbidden-edge')).toHaveLength(1);
+    expect(result.findings.find((f) => f.ruleId === 'arch.dependency.forbidden-edge')?.symbolOrEdge).toContain(
+      'adapters/mcp/new.ts',
+    );
+  });
+
+  test('detects baseline tampering, exclusion abuse, and expired vs active scoped exceptions', () => {
+    const tamperedPolicy = {
+      ...policy,
+      classifications: {
+        ...policy.classifications,
+        excludedPatterns: [...policy.classifications.excludedPatterns, 'src/**'],
+      },
+    };
+    const tampered = evaluateArchitectureFitness({
+      baseSources: [],
+      candidateSources: [],
+      trustedPolicy: policy,
+      candidatePolicy: tamperedPolicy,
+    });
+    expect(tampered.passed).toBe(false);
+    expect(tampered.findings.some((f) => f.ruleId === 'arch.policy.tampered-baseline')).toBe(true);
+    expect(tampered.findings.some((f) => f.ruleId === 'arch.policy.exclusion-abuse')).toBe(true);
+
+    const withActiveException = {
+      ...policy,
+      exceptions: [
+        {
+          path: 'src/runtime/hotspot.ts',
+          ruleId: 'arch.file-budget.ratchet-growth' as const,
+          maxLines: 5150,
+          expiresAt: '2027-01-01T00:00:00Z',
+          reason: 'Temporary migration bridge',
+          approvedBy: 'maintainer',
+        },
+      ],
+    };
+    const allowedByException = evaluateArchitectureFitness({
+      baseSources: [{ path: 'src/runtime/hotspot.ts', source: makeLines(5000) }],
+      candidateSources: [{ path: 'src/runtime/hotspot.ts', source: makeLines(5100) }],
+      trustedPolicy: withActiveException,
+      now: new Date('2026-12-12T00:00:00Z'),
+    });
+    expect(allowedByException.passed).toBe(true);
+
+    const expiredException = evaluateArchitectureFitness({
+      baseSources: [{ path: 'src/runtime/hotspot.ts', source: makeLines(5000) }],
+      candidateSources: [{ path: 'src/runtime/hotspot.ts', source: makeLines(5100) }],
+      trustedPolicy: withActiveException,
+      now: new Date('2027-02-01T00:00:00Z'),
+    });
+    expect(expiredException.passed).toBe(false);
+    expect(expiredException.findings.some((f) => f.ruleId === 'arch.policy.expired-exception')).toBe(true);
   });
 });

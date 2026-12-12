@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "forge-architecture-fitness-policy/v1",
+  "trustedBaseRef": "origin/main",
+  "sourceRoots": ["src", "packages", "adapters", "apps", "plugins", "scripts"],
+  "supportedExtensions": [".ts", ".tsx", ".mts", ".cts", ".mjs", ".swift", ".rs"],
+  "classifications": {
+    "excludedPatterns": [
+      "node_modules/**",
+      "dist/**",
+      "build/**",
+      ".build/**",
+      "target/**",
+      "coverage/**",
+      "vendor/**",
+      "**/*.generated.*",
+      "**/*.d.ts",
+      "**/*.d.mts"
+    ],
+    "testPatterns": ["tests/**", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*Tests.swift", "**/Tests/**"]
+  },
+  "budgets": {
+    "default": {
+      "advisoryLines": 400,
+      "maxLines": 800,
+      "maxStatementsPerLine": 2.5,
+      "minStatementsForDensityCheck": 120
+    },
+    "roles": [
+      {
+        "id": "ui-view",
+        "match": ["apps/**/UI/*.swift", "apps/**/*.tsx"],
+        "advisoryLines": 350,
+        "maxLines": 700
+      },
+      {
+        "id": "adapter",
+        "match": ["adapters/**/*.ts", "src/runtime/plugins/**/*.ts"],
+        "advisoryLines": 600,
+        "maxLines": 1200
+      },
+      {
+        "id": "swift-production",
+        "match": ["apps/**/*.swift"],
+        "advisoryLines": 400,
+        "maxLines": 800
+      },
+      {
+        "id": "rust-production",
+        "match": ["**/*.rs"],
+        "advisoryLines": 400,
+        "maxLines": 800
+      },
+      {
+        "id": "script-governance",
+        "match": ["scripts/**/*.ts", "scripts/**/*.mjs"],
+        "advisoryLines": 400,
+        "maxLines": 800
+      }
+    ]
+  },
+  "forbiddenEdges": [
+    {
+      "id": "kernel-no-adapters",
+      "fromPrefix": "packages/kernel/",
+      "toPrefix": "adapters/",
+      "description": "Kernel domains must not import adapter layer"
+    },
+    {
+      "id": "kernel-no-apps",
+      "fromPrefix": "packages/kernel/",
+      "toPrefix": "apps/",
+      "description": "Kernel domains must not import app layer"
+    },
+    {
+      "id": "runtime-no-adapters",
+      "fromPrefix": "src/runtime/",
+      "toPrefix": "adapters/",
+      "description": "Core runtime must not import transport/MCP adapters"
+    },
+    {
+      "id": "core-no-adapters",
+      "fromPrefix": "src/core/",
+      "toPrefix": "adapters/",
+      "description": "Core utilities must not import transport/MCP adapters"
+    }
+  ],
+  "cycles": {
+    "blockNewFileCycles": true,
+    "blockWorsenedFileCycles": true,
+    "blockNewModuleCycles": true,
+    "blockWorsenedModuleCycles": true
+  },
+  "maxExclusionPatterns": 24,
+  "exceptions": []
+}

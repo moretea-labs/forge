@@ -38,6 +38,27 @@ export {
   summarizeSourceComplexityAndApi,
 } from './architecture-health-signals.ts';
 export { inventoryRuntimeArchitectureChecker } from './architecture-health-inventory.ts';
+export {
+  ARCHITECTURE_FITNESS_POLICY_PATH,
+  ARCHITECTURE_FITNESS_POLICY_SCHEMA,
+  classifyFile,
+  detectPolicyIntegrityViolations,
+  loadArchitectureFitnessPolicy,
+  parseArchitectureFitnessPolicy,
+  resolveFileBudget,
+  type ArchitectureFitnessFinding,
+  type ArchitectureFitnessPolicy,
+  type ArchitectureFitnessRuleId,
+  type ScopedFitnessException,
+} from './architecture-fitness-policy.ts';
+export {
+  countPhysicalLines,
+  evaluateArchitectureFitness,
+  evaluateRepositoryArchitectureFitness,
+  type ArchitectureFitnessCoverage,
+  type ArchitectureFitnessResult,
+  type EvaluateArchitectureFitnessInput,
+} from './architecture-fitness-ratchet.ts';
 
 export function buildArchitectureHealthReport(options: {
   root: string;
