@@ -12,6 +12,7 @@ import {
   listBrokeredCredentialConnections,
   normalizeCredentialOrigin,
 } from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
+import { inspectForgeLocalVaultOwnerStatus } from '../../../src/runtime/safe-tooling/forge-local-vault-computer';
 import { result } from './result-adapter';
 
 function required(args: Record<string, unknown>, key: string, code: string): string {
@@ -69,6 +70,7 @@ export async function callCredentialAdapter(
         grantCount: grants.length,
         brokeredConnections,
         brokeredConnectionCount: brokeredConnections.length,
+        localVault: inspectForgeLocalVaultOwnerStatus(ctx.controllerHome),
         supportedProviders: ['api', 'browser_password_manager', 'forge_local_vault'],
         credentialMaterialReturned: false,
       });

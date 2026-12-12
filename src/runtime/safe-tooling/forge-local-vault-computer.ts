@@ -202,3 +202,24 @@ export function lockAllForgeVaultComputerSessions(): void {
     }
   }
 }
+
+export interface ForgeLocalVaultOwnerStatus {
+  nativeOwnerAttached: boolean;
+  unlocked: boolean;
+  secretMaterialReturned: false;
+}
+
+/** Non-secret diagnostic status for credential_list; never unlocks or touches Keychain. */
+export function inspectForgeLocalVaultOwnerStatus(controllerHome: string): ForgeLocalVaultOwnerStatus {
+  const owner = nativeOwners.get(resolve(controllerHome));
+  if (!owner) {
+    return { nativeOwnerAttached: false, unlocked: false, secretMaterialReturned: false };
+  }
+  let unlocked = false;
+  try {
+    unlocked = owner.isUnlocked() === true;
+  } catch {
+    unlocked = false;
+  }
+  return { nativeOwnerAttached: true, unlocked, secretMaterialReturned: false };
+}
