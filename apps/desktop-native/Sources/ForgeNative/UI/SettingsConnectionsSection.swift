@@ -1,0 +1,242 @@
+import SwiftUI
+
+/// Connections & brokered identity vault (#649 C06, #288).
+struct SettingsConnectionsSection: View {
+  @ObservedObject var model: NativeWorkspace
+  @Environment(\.forgeTheme) private var theme
+
+  @State private var showEnrollForm = false
+  @State private var enrollOrigin = ""
+  @State private var enrollProtocol = "browser_session"
+  @State private var enrollProvider = ""
+  @State private var enrollAccount = ""
+  @State private var enrollScopes: Set<String> = ["read"]
+  @State private var enrollMfaRequired = true
+
+  private let availableProtocols: [(id: String, label: String)] = [
+    ("browser_session", "浏览器会话"),
+    ("oauth2", "OAuth 2.0"),
+    ("api_key", "API Key"),
+    ("imap_smtp", "IMAP / SMTP"),
+    ("local_vault", "本地凭据库"),
+    ("totp", "TOTP 双因素"),
+  ]
+
+  private let availableScopes: [(id: String, label: String)] = [
+    ("read", "读取"),
+    ("draft", "草稿"),
+    ("publish", "发布"),
+    ("delete", "删除"),
+    ("payment", "支付"),
+  ]
+
+  private var enrollHasHighRisk: Bool {
+    enrollScopes.contains("publish") || enrollScopes.contains("delete")
+      || enrollScopes.contains("payment")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      ForgeOpenSection(
+        "代理凭据库（Brokered Credential Vault）",
+        subtitle: "统一管理外部服务的身份连接与会话绑定；明文密码与会话 Cookie 隔离在本地代理层，模型与工作流无法读取。"
+      ) {
+        HStack(spacing: 8) {
+          Button(showEnrollForm ? "收起登记表单" : "登记新凭据连接") {
+            showEnrollForm.toggle()
+          }
+          .buttonStyle(.forgePrimary)
+
+          Button("刷新列表") {
+            Task { await model.loadBrokeredCredentials() }
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(model.brokeredCredentialsLoading)
+
+          Spacer()
+        }
+
+        if let err = model.brokeredCredentialsError, !err.isEmpty {
+          Text(err)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+        }
+
+        if showEnrollForm {
+          enrollCredentialForm
+        }
+
+        if model.brokeredCredentials.isEmpty {
+          ForgeInlineEmptyNotice("尚未登记代理凭据连接。点击上方「登记新凭据连接」添加 OAuth、浏览器会话或邮箱连接。")
+        } else {
+          ForgeListContainer {
+            ForEach(Array(model.brokeredCredentials.enumerated()), id: \.element.id) { idx, item in
+              ForgeListRow(
+                showDivider: idx < model.brokeredCredentials.count - 1, verticalPadding: 10
+              ) {
+                HStack(alignment: .top, spacing: 12) {
+                  VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                      Text(item.provider)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.ink.primary.color)
+                      ForgeMetaBadge(
+                        text: item.isActive ? "生效中" : "已吊销",
+                        tone: item.isActive ? .positive : .neutral,
+                        showDot: true
+                      )
+                      ForgeMetaBadge(text: item.protocolLabel, tone: .neutral)
+                      if item.mfaOrHumanGateRequiredForHighRisk {
+                        ForgeMetaBadge(text: "高危需人工确认", tone: .caution)
+                      }
+                    }
+
+                    Text(
+                      [item.origin, item.account, item.expirySummary].compactMap { $0 }.joined(
+                        separator: " · ")
+                    )
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(theme.ink.secondary.color)
+
+                    if !item.allowedBusinessScopes.isEmpty {
+                      Text("允许范围：\(item.allowedBusinessScopes.joined(separator: ", "))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                  }
+                  Spacer()
+                  if item.isActive {
+                    HStack(spacing: 6) {
+                      Button("续期 90 天") {
+                        Task {
+                          await model.refreshBrokeredCredential(item.credentialRef, ttlDays: 90)
+                        }
+                      }
+                      .buttonStyle(.forgeSecondary)
+                      .disabled(model.brokeredCredentialsLoading)
+
+                      Button("吊销") {
+                        Task {
+                          await model.revokeBrokeredCredential(
+                            item.credentialRef, reason: "Revoked in Settings")
+                        }
+                      }
+                      .buttonStyle(.forgeDestructive)
+                      .disabled(model.brokeredCredentialsLoading)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private var enrollCredentialForm: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        TextField("服务商名称（如 GitHub、Gmail、Notion）", text: $enrollProvider)
+          .textFieldStyle(.plain)
+          .font(.system(size: 12))
+          .padding(.horizontal, 10)
+          .frame(height: 30)
+          .background(
+            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+        TextField("目标站点 Origin（如 https://github.com）", text: $enrollOrigin)
+          .textFieldStyle(.plain)
+          .font(.system(size: 12))
+          .padding(.horizontal, 10)
+          .frame(height: 30)
+          .background(
+            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+        TextField("账号标识（可选）", text: $enrollAccount)
+          .textFieldStyle(.plain)
+          .font(.system(size: 12))
+          .padding(.horizontal, 10)
+          .frame(width: 170, height: 30)
+          .background(
+            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      }
+
+      HStack(spacing: 8) {
+        Text("接入协议")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+        ForEach(availableProtocols, id: \.id) { proto in
+          Button(proto.label) {
+            enrollProtocol = proto.id
+          }
+          .buttonStyle(enrollProtocol == proto.id ? .forgePrimary : .forgeGhost)
+        }
+      }
+
+      HStack(spacing: 8) {
+        Text("业务范围")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+        ForEach(availableScopes, id: \.id) { scope in
+          let selected = enrollScopes.contains(scope.id)
+          Button(scope.label) {
+            if selected {
+              if enrollScopes.count > 1 { enrollScopes.remove(scope.id) }
+            } else {
+              enrollScopes.insert(scope.id)
+            }
+            if enrollHasHighRisk { enrollMfaRequired = true }
+          }
+          .buttonStyle(selected ? .forgeSecondary : .forgeGhost)
+        }
+        Spacer()
+        if enrollHasHighRisk {
+          ForgeMetaBadge(text: "含高危操作 · 已锁定人工确认门禁", tone: .caution)
+        } else {
+          Button(enrollMfaRequired ? "高危确认：开启" : "高危确认：关闭") {
+            enrollMfaRequired.toggle()
+          }
+          .buttonStyle(.forgeGhost)
+        }
+      }
+
+      HStack {
+        Spacer()
+        Button("取消") { showEnrollForm = false }
+          .buttonStyle(.forgeGhost)
+        Button("确认登记") {
+          Task {
+            let ok = await model.enrollBrokeredCredential(
+              origin: enrollOrigin,
+              protocolKind: enrollProtocol,
+              provider: enrollProvider,
+              account: enrollAccount.isEmpty ? nil : enrollAccount,
+              allowedBusinessScopes: Array(enrollScopes).sorted(),
+              mfaOrHumanGateRequiredForHighRisk: enrollHasHighRisk ? true : enrollMfaRequired,
+              ttlDays: 90
+            )
+            if ok {
+              enrollOrigin = ""
+              enrollProvider = ""
+              enrollAccount = ""
+              enrollScopes = ["read"]
+              showEnrollForm = false
+            }
+          }
+        }
+        .buttonStyle(.forgePrimary)
+        .disabled(
+          enrollOrigin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || enrollProvider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || model.brokeredCredentialsLoading
+        )
+      }
+    }
+    .padding(14)
+    .background(
+      theme.surfaces.canvasRecessed.color,
+      in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+    )
+  }
+}

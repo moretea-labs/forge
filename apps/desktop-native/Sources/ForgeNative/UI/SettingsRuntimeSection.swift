@@ -1,0 +1,297 @@
+import SwiftUI
+
+/// Advanced runtime health, diagnostics, and local cleanup (#649 C06).
+struct SettingsRuntimeSection: View {
+  @ObservedObject var model: NativeWorkspace
+  @Environment(\.forgeTheme) private var theme
+
+  @State private var cleanupLoading = false
+  @State private var cleanupError: String?
+  @State private var cleanupSafeCount = 0
+  @State private var cleanupTotalCount = 0
+  @State private var cleanupBytes: Int64 = 0
+  @State private var cleanupCandidates:
+    [(id: String, title: String, kind: String, reason: String, safe: Bool)] = []
+  @State private var cleanupNotice: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 22) {
+      ForgeOpenSection(
+        "本地运行环境与连接",
+        subtitle: "展示当前 Forge Controller 运行状态、隧道健康度与自愈修复。"
+      ) {
+        ForgeListContainer {
+          ForgeListRow {
+            HStack {
+              Text("运行状态")
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.ink.secondary.color)
+              Spacer()
+              ForgeMetaBadge(
+                text: model.runtimeStatus?.label ?? "未读取",
+                tone: (model.runtimeStatus?.ready == true) ? .positive : .neutral,
+                showDot: true
+              )
+            }
+          }
+          if let conn = model.connectionStatus {
+            ForgeListRow {
+              HStack {
+                Text(conn.controller.title)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+                Spacer()
+                ForgeMetaBadge(
+                  text: conn.controller.ready ? "就绪" : "未就绪",
+                  tone: conn.controller.ready ? .positive : .caution,
+                  showDot: true
+                )
+              }
+            }
+            ForgeListRow(showDivider: model.runtimeStatus?.detail.isEmpty == false) {
+              HStack {
+                Text(conn.tunnel.title)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+                Spacer()
+                ForgeMetaBadge(
+                  text: conn.tunnel.ready ? "就绪" : "未连接",
+                  tone: conn.tunnel.ready ? .positive : .neutral,
+                  showDot: true
+                )
+              }
+            }
+          }
+          if let detail = model.runtimeStatus?.detail, !detail.isEmpty {
+            ForgeListRow(showDivider: false) {
+              Text(detail)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.ink.secondary.color)
+            }
+          }
+        }
+
+        HStack(spacing: 8) {
+          Button("刷新状态") {
+            Task { await model.loadRuntimePage() }
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(model.runtimeLoading)
+
+          Button(model.runtimeLoading ? "诊断中…" : "运行诊断") {
+            Task { await model.diagnoseRuntime() }
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(model.runtimeLoading)
+
+          if model.connectionStatus?.repairAvailable == true {
+            Button(model.connectionStatus?.repairLabel ?? "修复连接") {
+              Task { await model.repairControllerConnection() }
+            }
+            .buttonStyle(.forgePrimary)
+            .disabled(model.connectionLoading)
+          }
+          Spacer()
+        }
+      }
+
+      if let diag = model.runtimeDiagnostics {
+        ForgeOpenSection(
+          "诊断探针结果（通过 \(diag.passed) / 失败 \(diag.failed)）",
+          showTopDivider: true
+        ) {
+          ForgeListContainer {
+            ForEach(Array(diag.probes.enumerated()), id: \.element.id) { idx, probe in
+              ForgeListRow(showDivider: idx < diag.probes.count - 1, verticalPadding: 7) {
+                HStack {
+                  Text(probe.label)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.ink.primary.color)
+                  Spacer()
+                  ForgeMetaBadge(
+                    text: probe.ok ? "通过" : "失败",
+                    tone: probe.ok ? .positive : .caution,
+                    showDot: true
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      runtimeCleanupSection
+    }
+  }
+
+  private var runtimeCleanupSection: some View {
+    ForgeOpenSection(
+      "本地运行环境清理",
+      subtitle: "扫描并安全清理当前工作区的临时目录、已结束任务、旧版运行记录与历史提醒。",
+      showTopDivider: true
+    ) {
+      HStack(spacing: 8) {
+        Button(cleanupLoading ? "扫描中…" : "扫描可清理项") {
+          Task { await previewRuntimeCleanup() }
+        }
+        .buttonStyle(.forgeSecondary)
+        .disabled(cleanupLoading || model.repoId == nil)
+
+        if cleanupSafeCount > 0 {
+          Button("清理安全项（\(cleanupSafeCount)）") {
+            Task { await applyRuntimeCleanup() }
+          }
+          .buttonStyle(.forgeDestructive)
+          .disabled(cleanupLoading)
+        }
+
+        if cleanupTotalCount > 0 {
+          let formattedSize = ByteCountFormatter.string(
+            fromByteCount: cleanupBytes, countStyle: .file)
+          Text("共 \(cleanupTotalCount) 项 · 可安全清理 \(cleanupSafeCount) 项（\(formattedSize)）")
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        Spacer()
+      }
+
+      if let cleanupNotice, !cleanupNotice.isEmpty {
+        Text(cleanupNotice)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.delivered.color)
+      }
+
+      if let cleanupError, !cleanupError.isEmpty {
+        Text(cleanupError)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+      }
+
+      if !cleanupCandidates.isEmpty {
+        ForgeListContainer {
+          ForEach(Array(cleanupCandidates.prefix(15).enumerated()), id: \.element.id) { idx, item in
+            ForgeListRow(
+              showDivider: idx < min(cleanupCandidates.count, 15) - 1, verticalPadding: 7
+            ) {
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 6) {
+                    Text(item.title)
+                      .font(.system(size: 12, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    ForgeMetaBadge(text: item.kind, tone: .neutral)
+                  }
+                  Text(item.reason)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                }
+                Spacer()
+                ForgeMetaBadge(
+                  text: item.safe ? "可安全清理" : "占用中",
+                  tone: item.safe ? .positive : .caution
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func previewRuntimeCleanup() async {
+    guard let repoId = model.repoId else { return }
+    cleanupLoading = true
+    cleanupError = nil
+    cleanupNotice = nil
+    defer { cleanupLoading = false }
+    do {
+      let raw = try await ForgeBridge.request(
+        "runtime_cleanup_preview",
+        [
+          "repoId": repoId,
+          "minAgeMinutes": 30,
+          "includeTempDirs": true,
+          "includeTerminalLocalJobs": true,
+          "includeLegacyRuns": true,
+          "includeHistoricalAttention": true,
+          "maxCandidates": 50,
+          "applyMode": "sync",
+        ]
+      )
+      let summary = raw["summary"] as? [String: Any] ?? [:]
+      cleanupTotalCount = summary["total"] as? Int ?? 0
+      cleanupSafeCount = summary["safe"] as? Int ?? 0
+      cleanupBytes = (summary["logicalBytes"] as? NSNumber)?.int64Value ?? 0
+      let rows = raw["candidates"] as? [[String: Any]] ?? []
+      cleanupCandidates = rows.compactMap { row in
+        guard let kind = row["kind"] as? String,
+          let reason = row["reason"] as? String,
+          let safe = row["safe"] as? Bool
+        else { return nil }
+        let cid = row["id"] as? String
+        let pathStr = row["path"] as? String
+        let title =
+          (cid?.isEmpty == false ? cid : nil)
+          ?? (pathStr.map { URL(fileURLWithPath: $0).lastPathComponent })
+          ?? kind
+        let kindLabel: String = {
+          switch kind {
+          case "temp_dir": return "临时目录"
+          case "local_job": return "Local Job"
+          case "legacy_run": return "Legacy Run"
+          case "attention_marker": return "历史提醒"
+          default: return kind
+          }
+        }()
+        return (
+          id: "\(kind):\(cid ?? pathStr ?? reason)", title: title, kind: kindLabel, reason: reason,
+          safe: safe
+        )
+      }
+      if cleanupCandidates.isEmpty {
+        cleanupNotice = "当前工作区运行环境很干净，没有可清理的冗余项。"
+      }
+    } catch {
+      cleanupError = "扫描失败：\(error.localizedDescription)"
+    }
+  }
+
+  private func applyRuntimeCleanup() async {
+    guard let repoId = model.repoId else { return }
+    cleanupLoading = true
+    cleanupError = nil
+    cleanupNotice = nil
+    defer { cleanupLoading = false }
+    do {
+      let raw = try await ForgeBridge.request(
+        "runtime_cleanup_apply",
+        [
+          "repoId": repoId,
+          "minAgeMinutes": 30,
+          "includeTempDirs": true,
+          "includeTerminalLocalJobs": true,
+          "includeLegacyRuns": true,
+          "includeHistoricalAttention": true,
+          "maxCandidates": 50,
+          "confirmCleanup": true,
+          "requestId": "native-cleanup-\(UUID().uuidString)",
+          "applyMode": "sync",
+        ]
+      )
+      let removed = raw["removed"] as? Int ?? 0
+      let failed = raw["failed"] as? Int ?? 0
+      cleanupNotice =
+        failed > 0
+        ? "清理完成：已移除 \(removed) 项，\(failed) 项未能清理。"
+        : "清理完成：已安全移除 \(removed) 项冗余运行数据。"
+      cleanupCandidates = []
+      cleanupSafeCount = 0
+      cleanupTotalCount = 0
+      cleanupBytes = 0
+    } catch {
+      cleanupError = "执行清理失败：\(error.localizedDescription)"
+    }
+  }
+}

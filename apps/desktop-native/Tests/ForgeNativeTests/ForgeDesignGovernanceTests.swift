@@ -173,14 +173,30 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(settingsSource.contains("preferredModelId"))
-    XCTAssertTrue(settingsSource.contains("fallbackModelId"))
+    let settingsModelsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/SettingsModelsSection.swift"),
+      encoding: .utf8
+    )
+    let settingsBackupSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/SettingsBackupSection.swift"),
+      encoding: .utf8
+    )
+    let settingsPermissionsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/SettingsPermissionsSection.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(settingsModelsSource.contains("preferredModelId"))
+    XCTAssertTrue(settingsModelsSource.contains("fallbackModelId"))
     XCTAssertTrue(settingsSource.contains("isCurrentTabLoading"))
     XCTAssertTrue(settingsSource.contains("SettingsNavGroup"))
     XCTAssertTrue(settingsSource.contains("settingsNavigationColumn"))
     XCTAssertTrue(settingsSource.contains("settingsSearchQuery"))
+    XCTAssertTrue(settingsSource.contains("case bot"))
+    XCTAssertTrue(settingsSource.contains("case usage"))
     XCTAssertTrue(settingsSource.contains("case backup"))
-    XCTAssertTrue(settingsSource.contains("global_backup"))
+    XCTAssertTrue(settingsBackupSource.contains("global_backup"))
+    XCTAssertFalse(settingsPermissionsSource.contains("allowAutoLogin"))
+    XCTAssertFalse(settingsPermissionsSource.contains("requireApprovalBeforeExternalWrite"))
 
     let projectSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ProjectWorkspaceView.swift"),
