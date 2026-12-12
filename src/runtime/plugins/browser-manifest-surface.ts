@@ -53,6 +53,7 @@ export function browserCapabilities(): AssistantPluginCapability[] {
       actions: [
         'create_session',
         'list_sessions',
+        'list_native_tabs',
         'reconcile_sessions',
         'close_session',
         'close_page',
@@ -299,6 +300,15 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
           native_window_id: { type: 'string' },
           native_tab_id: { type: 'string' },
           native_active_tab: { type: 'boolean' },
+          native_match_all_windows: {
+            type: 'boolean',
+            description:
+              'Search across all open Chrome or Vivaldi windows (not only the frontmost window) to find and adopt a matching existing tab.',
+          },
+          activate: {
+            type: 'boolean',
+            description: 'When adopting a native browser tab, bring its window to the foreground and select the tab.',
+          },
         },
         ['url'],
       ),
@@ -326,6 +336,32 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
             default: DEFAULT_BROWSER_SESSION_LIST_LIMIT,
           },
           cursor: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      actionId: 'list_native_tabs',
+      title: 'List native browser windows and tabs',
+      description:
+        'Discover all open windows and tabs across Chrome and Vivaldi (including non-frontmost windows) with windowId, tabId, url, title, active, and frontmost metadata.',
+      readOnly: true,
+      risk: 'readonly',
+      confirmation: 'none',
+      defaultTimeoutMs: 15_000,
+      cancellable: true,
+      idempotent: true,
+      scopes: ['browser.read', 'browser.profile'],
+      resourceClaims: [{ resource: 'provider-state', mode: 'read' }],
+      argumentsSchema: {
+        type: 'object',
+        properties: {
+          native_browser_product: { type: 'string', enum: ['chrome', 'vivaldi'] },
+          url_contains: { type: 'string' },
+          title_contains: { type: 'string' },
+          host: { type: 'string' },
+          active_only: { type: 'boolean' },
+          timeout_ms: { type: 'number' },
         },
         additionalProperties: false,
       },

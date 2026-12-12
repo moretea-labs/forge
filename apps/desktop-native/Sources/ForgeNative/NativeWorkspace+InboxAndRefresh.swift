@@ -107,7 +107,8 @@ extension NativeWorkspace {
         targetRepoId.map { ["repoId": $0] } ?? [:]
       )
       guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
-      userRequests = Self.userRequestRows(value)
+      let localSubsystem = userRequests.filter { $0.requestId.hasPrefix("subsystem:") }
+      userRequests = localSubsystem + Self.userRequestRows(value)
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       userRequestsError = nil
@@ -134,6 +135,11 @@ extension NativeWorkspace {
     let normalized = decision.trimmingCharacters(in: .whitespacesAndNewlines)
     guard dismiss || !normalized.isEmpty else {
       userRequestsError = "请先输入决定或完成情况。"
+      return
+    }
+    if request.requestId.hasPrefix("subsystem:") {
+      userRequests.removeAll { $0.requestId == request.requestId }
+      userRequestsError = nil
       return
     }
     userRequestsRequestGeneration += 1

@@ -17,6 +17,7 @@ import {
 } from '../control-plane/persistence/workflow-run-store';
 import { getRepository } from '../repositories/registry';
 import { executeRegisteredWorkflowGraph, type WorkflowGraphRuntimeDependencies } from './graph-runtime';
+import { executeRegisteredWorkflowFeature } from './feature-runtime';
 
 export interface WorkflowGraphEventSignal {
   eventId: string;
@@ -220,6 +221,7 @@ export async function resumeWorkflowGraphEventWait(
     now: new Date(signal.receivedAt),
   });
   if (['succeeded', 'failed', 'reconcile_required', 'cancelled'].includes(resolved.status)) return resolved;
+  const { executeChild: _ignored, ...graphDependencies } = dependencies;
   return executeRegisteredWorkflowGraph(
     {
       controllerHome,
@@ -234,6 +236,12 @@ export async function resumeWorkflowGraphEventWait(
         ? { approvalContext: structuredClone(run.value.execution.approvalContext) }
         : {}),
     },
-    dependencies,
+    {
+      ...dependencies,
+      executeChild:
+        dependencies.executeChild ??
+        (async (child) =>
+          (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never),
+    },
   );
 }

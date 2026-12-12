@@ -1,6 +1,6 @@
 import { join } from 'path';
 import { repositoryControllerRoot } from '../../effects/controller-home';
-import { readJobEvents, type RuntimeEntityEvent } from '../evidence/event-ledger';
+import { readJobEventsWithStatus, type RuntimeEntityEvent } from '../evidence/event-ledger';
 import { readJsonFile, writeJsonAtomic } from '../shared/json-files';
 import type { ExecutionJob, ExecutionJobStatus } from '../execution/jobs/types';
 
@@ -396,7 +396,17 @@ export function deriveExecutionJobTimingSnapshots(
 ): ConnectivityJobTiming[] {
   return jobs
     .slice(0, Math.max(1, Math.min(limit, 20)))
-    .map((job) => deriveExecutionJobTimingSnapshot(job, readJobEvents(controllerHome, repoId, job.jobId, 30), now));
+    .map((job) => {
+      const ledger = readJobEventsWithStatus(controllerHome, repoId, job.jobId, 30);
+      const snapshot = deriveExecutionJobTimingSnapshot(job, ledger.events, now);
+      if (ledger.status === 'corrupt' || ledger.status === 'partial_tail' || ledger.status === 'io_error') {
+        snapshot.evidence = [
+          ...snapshot.evidence,
+          `job event ledger ${ledger.status}${ledger.errorCode ? ` (${ledger.errorCode})` : ''}`,
+        ].slice(0, 5);
+      }
+      return snapshot;
+    });
 }
 
 function emptyCounts(): Record<ConnectivityAttributionCategory, number> {

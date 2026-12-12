@@ -10,6 +10,7 @@ import {
 } from '../control-plane/persistence/workflow-run-store';
 import { getRepository } from '../repositories/registry';
 import { executeRegisteredWorkflowGraph, type WorkflowGraphRuntimeDependencies } from './graph-runtime';
+import { executeRegisteredWorkflowFeature } from './feature-runtime';
 
 export interface WorkflowDueResumeResult {
   scopeId: string;
@@ -99,6 +100,7 @@ async function resumeOne(
       stored.value.status === 'compensating' ||
       (stored.value.status === 'failed' && asset.failurePolicy?.mode === 'compensate')
     ) {
+      const { executeChild: _ignored, ...graphDependencies } = dependencies;
       const resumed = await executeRegisteredWorkflowGraph(
         {
           controllerHome,
@@ -111,7 +113,13 @@ async function resumeOne(
           inputs: run.inputs,
           ...(run.execution.approvalContext ? { approvalContext: structuredClone(run.execution.approvalContext) } : {}),
         },
-        dependencies,
+        {
+          ...dependencies,
+          executeChild:
+            dependencies.executeChild ??
+            (async (child) =>
+              (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never),
+        },
       );
       return { scopeId, runId, workflowId: run.workflowId, status: 'resumed', workflowStatus: resumed.status };
     }

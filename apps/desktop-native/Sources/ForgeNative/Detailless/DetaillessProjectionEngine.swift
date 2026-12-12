@@ -50,6 +50,7 @@ struct DetaillessInboxDedupeItem: Identifiable, Equatable, Sendable {
   let dedupeKey: String
   let category: DetaillessInboxCategory
   let primaryRequest: UserRequestDetail
+  let allRequestIds: [String]
   let occurrenceCount: Int
 }
 
@@ -57,10 +58,14 @@ enum DetaillessActivityProjectionEngine {
   private static let priorityRank: [ForgeTaskStatus: Int] = [
     .running: 0,
     .waitingDecision: 1,
-    .failed: 2,
-    .blocked: 3,
-    .idleRequirement: 4,
-    .delivered: 5,
+    .queued: 2,
+    .paused: 3,
+    .failed: 4,
+    .blocked: 5,
+    .unknown: 6,
+    .idleRequirement: 7,
+    .delivered: 8,
+    .cancelled: 9,
   ]
 
   static func isRequirementOpen(state: String, taskStatus: String?) -> Bool {
@@ -72,32 +77,56 @@ enum DetaillessActivityProjectionEngine {
     record: ForgeRecord,
     autopilot: AutopilotStatusDetail?
   ) -> (requirementActive: Bool, actuallyRunning: Bool, status: ForgeTaskStatus) {
+    let normalizedState = (record.taskStatus ?? record.state).trimmingCharacters(
+      in: .whitespacesAndNewlines
+    ).lowercased()
     let requirementActive = isRequirementOpen(state: record.state, taskStatus: record.taskStatus)
     let runStatus =
       autopilot?.runStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     let actuallyRunning =
       (autopilot?.runtimeActive == true)
       || ["running", "active", "executing"].contains(runStatus)
+    let hasEvidence = !(autopilot?.evidenceRefs.isEmpty ?? true)
 
+    if ["cancelled", "canceled"].contains(normalizedState)
+      || ["cancelled", "canceled"].contains(runStatus)
+    {
+      return (false, false, .cancelled)
+    }
     if actuallyRunning {
       return (requirementActive, true, .running)
     }
-    if autopilot?.requiresReapproval == true || runStatus == "paused"
-      || runStatus == "waiting_approval"
+    if autopilot?.requiresReapproval == true || runStatus == "waiting_approval"
+      || normalizedState == "waiting_decision"
     {
       return (requirementActive, false, .waitingDecision)
     }
-    if runStatus == "failed" || runStatus == "error" {
+    if runStatus == "paused" || normalizedState == "paused" {
+      return (requirementActive, false, .paused)
+    }
+    if runStatus == "queued" || normalizedState == "queued" {
+      return (requirementActive, false, .queued)
+    }
+    if runStatus == "failed" || runStatus == "error" || normalizedState == "failed" {
       return (requirementActive, false, .failed)
     }
-    let normalizedState = (record.taskStatus ?? record.state).trimmingCharacters(
-      in: .whitespacesAndNewlines
-    ).lowercased()
     if normalizedState == "blocked" {
       return (requirementActive, false, .blocked)
     }
-    if !requirementActive || runStatus == "completed" {
-      return (requirementActive, false, .delivered)
+    if ["unknown", "stale"].contains(normalizedState) || runStatus == "unknown" {
+      return (requirementActive, false, .unknown)
+    }
+    if normalizedState == "done" || normalizedState == "completed" {
+      return (false, false, .delivered)
+    }
+    if runStatus == "completed" {
+      if hasEvidence {
+        return (requirementActive, false, .delivered)
+      }
+      return (requirementActive, false, .waitingDecision)
+    }
+    if !requirementActive {
+      return (false, false, hasEvidence ? .delivered : .unknown)
     }
     return (true, false, .idleRequirement)
   }
@@ -118,11 +147,15 @@ enum DetaillessActivityProjectionEngine {
         stageSummary = last
       } else {
         switch derived.status {
+        case .queued: stageSummary = "已排队，等待调度执行"
         case .running: stageSummary = "正在执行已授权任务"
-        case .waitingDecision: stageSummary = "等待人工确认或重新授权"
+        case .paused: stageSummary = "已暂停，可随时恢复执行"
+        case .waitingDecision: stageSummary = "等待人工确认、验收或重新授权"
         case .blocked: stageSummary = "存在阻塞依赖或前置条件未满足"
         case .failed: stageSummary = autopilot?.stopReason ?? "执行失败，需排查或重试"
         case .delivered: stageSummary = "结果已交付"
+        case .cancelled: stageSummary = "已取消（未交付）"
+        case .unknown: stageSummary = "状态未知或缺少交付证据"
         case .idleRequirement: stageSummary = "活跃需求（当前未在后台运行）"
         }
       }
@@ -162,8 +195,18 @@ enum DetaillessActivityProjectionEngine {
 
 enum DetaillessInboxProjectionEngine {
   static func category(for request: UserRequestDetail) -> DetaillessInboxCategory {
-    let kind = request.kind.lowercased()
-    let action = request.actionRequired.lowercased()
+    let kind = request.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let action = request.actionRequired.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch action {
+    case "recover", "retry_failure", "resolve_failure":
+      return .failure
+    case "review_delivery", "accept_delivery":
+      return .delivery
+    case "product_decision", "approve_scope", "authorize_run":
+      return .decision
+    default:
+      break
+    }
     if kind.contains("fail") || kind.contains("error") || action.contains("recover") {
       return .failure
     }
@@ -173,10 +216,8 @@ enum DetaillessInboxProjectionEngine {
     return .decision
   }
 
-  /// Deduplicate UserRequests by canonical key so repeated signals collapse
-  /// into a single Inbox row with an accurate occurrence count (#649 item 4).
-  /// By default (`includeResolved == false`), only `pending` requests are returned;
-  /// pass `includeResolved: true` for the Inbox "全部" audit view.
+  /// Deduplicate repeated UserRequests by canonical scope+action+repo+title while preserving
+  /// all underlying requestIds so independent scopes never conflate (#649 C01).
   static func build(
     from requests: [UserRequestDetail],
     includeResolved: Bool = false
@@ -184,23 +225,30 @@ enum DetaillessInboxProjectionEngine {
     let scoped = includeResolved ? requests : requests.filter { $0.status == "pending" }
     var order: [String] = []
     var grouped:
-      [String: (primary: UserRequestDetail, count: Int, category: DetaillessInboxCategory)] = [:]
+      [String: (
+        primary: UserRequestDetail, requestIds: [String], category: DetaillessInboxCategory
+      )] = [:]
 
     for request in scoped {
       let normalizedTitle = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
         .lowercased()
+      let scopeKind =
+        request.targetScopeKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        ?? "global"
       let statusBucket = includeResolved ? ":\(request.status.lowercased())" : ""
       let key =
-        "\(request.actionRequired.lowercased()):\(request.targetRepoId ?? "global"):\(normalizedTitle)\(statusBucket)"
+        "\(request.actionRequired.lowercased()):\(scopeKind):\(request.targetRepoId ?? "global"):\(normalizedTitle)\(statusBucket)"
       if var existing = grouped[key] {
-        existing.count += 1
+        existing.requestIds.append(request.requestId)
         if (request.updatedAt ?? "") >= (existing.primary.updatedAt ?? "") {
           existing.primary = request
         }
         grouped[key] = existing
       } else {
         order.append(key)
-        grouped[key] = (primary: request, count: 1, category: category(for: request))
+        grouped[key] = (
+          primary: request, requestIds: [request.requestId], category: category(for: request)
+        )
       }
     }
 
@@ -211,7 +259,8 @@ enum DetaillessInboxProjectionEngine {
         dedupeKey: key,
         category: entry.category,
         primaryRequest: entry.primary,
-        occurrenceCount: entry.count
+        allRequestIds: entry.requestIds,
+        occurrenceCount: entry.requestIds.count
       )
     }
   }

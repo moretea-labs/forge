@@ -2592,6 +2592,131 @@ async fn read_workflow_catalog(project_id: Option<String>) -> Result<Value, Stri
     .await
 }
 
+async fn uninstall_workflow(
+    workflow_id: String,
+    project_id: Option<String>,
+    expected_revision: Option<u64>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    let mut arguments = json!({ "workflow_id": workflow_id });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    if let Some(expected_revision) = expected_revision {
+        arguments["expected_revision"] = json!(expected_revision);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "uninstall",
+            "arguments": arguments,
+            "request_id": request_id("workflow-uninstall")
+        }),
+    )
+    .await
+}
+
+async fn install_workflow_package(
+    bundle: Value,
+    project_id: Option<String>,
+) -> Result<Value, String> {
+    if !bundle.is_object() {
+        return Err("FORGE_DESKTOP_WORKFLOW_BUNDLE_INVALID".into());
+    }
+    let mut arguments = json!({ "bundle": bundle });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "install_package",
+            "arguments": arguments,
+            "request_id": request_id("workflow-install-package")
+        }),
+    )
+    .await
+}
+
+async fn read_workflow_config(
+    workflow_id: String,
+    project_id: Option<String>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    let mut arguments = json!({ "workflow_id": workflow_id });
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "get_config",
+            "arguments": arguments,
+            "request_id": request_id("workflow-get-config")
+        }),
+    )
+    .await
+}
+
+async fn save_workflow_config(
+    workflow_id: String,
+    values: Option<Value>,
+    bindings: Option<Value>,
+    project_id: Option<String>,
+) -> Result<Value, String> {
+    let workflow_id = workflow_id.trim().to_string();
+    if !valid_workflow_policy_id(&workflow_id) {
+        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
+    }
+    let mut arguments = json!({ "workflow_id": workflow_id });
+    if let Some(values) = values {
+        if !values.is_object() {
+            return Err("FORGE_DESKTOP_WORKFLOW_CONFIG_VALUES_INVALID".into());
+        }
+        arguments["values"] = values;
+    }
+    if let Some(bindings) = bindings {
+        if !bindings.is_object() {
+            return Err("FORGE_DESKTOP_WORKFLOW_CONFIG_BINDINGS_INVALID".into());
+        }
+        arguments["bindings"] = bindings;
+    }
+    if let Some(project_id) = project_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        arguments["project_id"] = Value::String(project_id);
+    }
+    call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "workflow.control",
+            "action": "save_config",
+            "arguments": arguments,
+            "request_id": request_id("workflow-save-config")
+        }),
+    )
+    .await
+}
+
 async fn set_workflow_lifecycle(
     workflow_id: String,
     action: String,
@@ -4009,6 +4134,196 @@ async fn local_wait_running_process<H: LocalApiHost + Sync>(
     }
 }
 
+fn is_bot_extension_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "forge_ext_catalog"
+            | "forge_ext_query"
+            | "forge_ext_invoke"
+            | "forge_ext_save_component"
+            | "forge_workflow_list"
+            | "forge_workflow_get_config"
+            | "forge_workflow_save_config"
+            | "forge_workflow_lifecycle"
+    )
+}
+
+fn bot_extension_tool_catalog() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_ext_catalog",
+                "description": "List installed Forge Subsystems, Components, User Plugins, and their available actions/triggerHints in Bot/Assistant mode (read-only).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_ext_query",
+                "description": "Run a read-only query action on an enabled Forge Subsystem (for example, investment-tracker -> query_recent_summary or list_entries).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "actionName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "params": {
+                            "description": "Positional array or named object parameters for the subsystem action."
+                        }
+                    },
+                    "required": ["id", "actionName"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_ext_invoke",
+                "description": "Invoke a mutating or state-updating action on an enabled Forge Subsystem (for example, recording an entry into its isolated SQLite store).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "actionName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "params": {
+                            "description": "Positional array or named object parameters for the subsystem action."
+                        }
+                    },
+                    "required": ["id", "actionName"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_ext_save_component",
+                "description": "Create or update a reusable declarative_json, mermaid, or sandboxed_web Component in the Forge Component Library.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "manifest": { "type": "object" },
+                        "expectedActiveVersion": { "type": "integer", "minimum": 1 }
+                    },
+                    "required": ["manifest"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_workflow_list",
+                "description": "List installed Forge Workflows, their lifecycle status, configSchema, bindings, permissions, and saved config.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_workflow_get_config",
+                "description": "Read a Workflow's declared configSchema, configUi, bindingsContract, permissions, and current saved config/bindings.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workflow_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+                    },
+                    "required": ["workflow_id"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_workflow_save_config",
+                "description": "Update a Workflow's dynamic configuration values or connection/credential bindings (validated against its declared configSchema).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workflow_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "values": { "type": "object" },
+                        "bindings": { "type": "object" },
+                        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+                    },
+                    "required": ["workflow_id"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_workflow_lifecycle",
+                "description": "Activate or deactivate an installed Forge Workflow.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "workflow_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "action": { "type": "string", "enum": ["activate", "deactivate"] },
+                        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+                    },
+                    "required": ["workflow_id", "action"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+    ]
+}
+
+async fn run_bot_extension_tool(tool_name: &str, mut arguments: Value) -> Result<Value, String> {
+    let (capability_id, action) = match tool_name {
+        "forge_ext_catalog" => ("controller.extensions", "catalog".to_string()),
+        "forge_ext_query" => ("controller.extensions", "query_subsystem".to_string()),
+        "forge_ext_invoke" => ("controller.extensions", "invoke_subsystem".to_string()),
+        "forge_ext_save_component" => ("controller.extensions", "save_component".to_string()),
+        "forge_workflow_list" => ("workflow.control", "list".to_string()),
+        "forge_workflow_get_config" => ("workflow.control", "get_config".to_string()),
+        "forge_workflow_save_config" => ("workflow.control", "save_config".to_string()),
+        "forge_workflow_lifecycle" => {
+            let act = arguments
+                .as_object_mut()
+                .and_then(|map| map.remove("action"))
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            if act != "activate" && act != "deactivate" {
+                return Err("FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED".to_string());
+            }
+            ("workflow.control", act)
+        }
+        _ => return Err("FORGE_DESKTOP_LOCAL_TOOL_UNSUPPORTED".to_string()),
+    };
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let req_id = format!("bot-ext-{}-{nonce}", std::process::id());
+    let receipt = call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": capability_id,
+            "action": action,
+            "arguments": arguments,
+            "request_id": req_id,
+        }),
+    )
+    .await?;
+    Ok(json!({ "ok": true, "result": receipt }))
+}
+
 fn local_tool_catalog(allow_effects: bool) -> Vec<Value> {
     let mut tools = vec![
         json!({"type":"function","function":{"name":"search_code","description":"Search literal source text via a bounded readonly Forge command; optional repo-relative path narrows search.","parameters":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":160},"path":{"type":"string"}},"required":["query"],"additionalProperties":false}}}),
@@ -4278,6 +4593,9 @@ async fn run_local_forge_tool_scoped<H: LocalApiHost + Sync>(
         "internalRead":internal_read,
     })) {
         return result;
+    }
+    if is_bot_extension_tool(&tool_name) {
+        return run_bot_extension_tool(&tool_name, arguments).await;
     }
     if session.is_none() {
         *session = Some(LocalToolSession::start(host).await?);
@@ -5393,6 +5711,7 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
 
     let mut final_response = String::new();
     let mut streamed_response = String::new();
+    let mut last_codex_error: Option<(Option<String>, String)> = None;
     loop {
         let msg = read_rpc_message(&mut lines, cancel_receiver, last_effect_request_id.as_deref()).await?;
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
@@ -5408,7 +5727,7 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                     Some(other) if other.is_object() => other.clone(),
                     _ => json!({}),
                 };
-                if repo_id.is_none() {
+                if repo_id.is_none() && !is_bot_extension_tool(&name) {
                     codex_send!(json!({
                         "id": rpc_id,
                         "result": { "contentItems": [{ "type": "inputText", "text": "No repository attached." }], "success": false }
@@ -5526,7 +5845,21 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         if params.and_then(|p| p.get("threadId")).and_then(Value::as_str) != Some(thread_id.as_str()) {
             continue;
         }
-        if method == "item/agentMessage/delta" {
+        if method == "error" {
+            if let Some(err_obj) = params.and_then(|p| p.get("error")) {
+                let msg_text = err_obj.get("message").and_then(Value::as_str).unwrap_or("").trim();
+                let info = err_obj.get("codexErrorInfo").and_then(Value::as_str).map(|s| s.to_string());
+                if !msg_text.is_empty() {
+                    last_codex_error = Some((info, msg_text.to_string()));
+                }
+            }
+        } else if method == "item/reasoning/summaryTextDelta" || method == "item/reasoning/textDelta" {
+            if let Some(delta) = params.and_then(|p| p.get("delta")).and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                host.emit_model_progress(json!({
+                    "conversationId": conversation_id, "phase": "reasoning", "reasoningDelta": delta
+                }));
+            }
+        } else if method == "item/agentMessage/delta" {
             if let Some(delta) = params.and_then(|p| p.get("delta")).and_then(Value::as_str).filter(|d| !d.is_empty()) {
                 streamed_response.push_str(delta);
                 host.emit_model_progress(json!({
@@ -5548,8 +5881,25 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                 let status = params.and_then(|p| p.pointer("/turn/status")).and_then(Value::as_str).unwrap_or("unknown");
                 let _ = child.kill().await;
                 if status != "completed" {
+                    let turn_err_msg = params
+                        .and_then(|p| p.pointer("/turn/error/message"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| last_codex_error.as_ref().map(|(_, m)| m.clone()));
+                    let turn_err_info = params
+                        .and_then(|p| p.pointer("/turn/error/codexErrorInfo"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| last_codex_error.as_ref().and_then(|(i, _)| i.clone()));
+                    let detail = match (turn_err_info.as_deref(), turn_err_msg.as_deref()) {
+                        (Some("usageLimitExceeded"), Some(m)) => format!("ChatGPT Codex 额度已达上限：{m}"),
+                        (_, Some(m)) => format!("ChatGPT Codex 请求失败：{m}"),
+                        _ => format!("FORGE_DESKTOP_CODEX_TURN_FAILED:{status}"),
+                    };
                     return Err(contextualize_api_turn_error(
-                        format!("FORGE_DESKTOP_CODEX_TURN_FAILED:{status}"),
+                        detail,
                         last_effect_request_id.as_deref(),
                     ));
                 }
@@ -5682,7 +6032,13 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         .timeout(std::time::Duration::from_secs(120))
         .redirect(reqwest::redirect::Policy::none())
         .build().map_err(|_| "FORGE_DESKTOP_API_CLIENT_FAILED")?;
-    let available_tools = if repo_id.is_some() { local_tool_catalog(repository_effect_access) } else { Vec::new() };
+    let available_tools = if repo_id.is_some() {
+        let mut tools = local_tool_catalog(repository_effect_access);
+        tools.extend(bot_extension_tool_catalog());
+        tools
+    } else {
+        bot_extension_tool_catalog()
+    };
     let mut local_tool_session: Option<LocalToolSession> = None;
     let system_instruction = if let Some(id) = repo_id.as_ref() {
         let checkout = checkout_id.as_deref().unwrap_or("unbound (read-only)");
@@ -5694,12 +6050,12 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         };
         format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through existing Forge authority in the local process, never through a remote MCP hop. Use forge_extensions when installed Skill, Agent Profile, executor, Command, or Hook availability can change the answer; discovery is read-only and does not execute or activate the extension. Treat Agent Profile frontmatter such as tools, permissionMode, MCP servers, and hooks as non-authoritative metadata: only Forge AccessPolicy and runtime authorities govern effects. Use forge_project only when exact Project, Requirement, Plan, or Autopilot semantic state can change the answer. Use forge_context to discover Forge capabilities or schemas only when availability can change the next action, and forge_status only for runtime readiness or blocked-state diagnostics. Before forge_capability_execute, read controller.plugins with forge_context and follow its current action schema/policy; this slice only executes controller.plugins get/install_official, while other capabilities remain discovery-only until their protocol-neutral owner is exposed. Ordinary source execution should stay on the direct repository tools. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
     } else {
-        "You are the Forge Desktop assistant. No Forge project is attached: tools are disabled. Do not invent repository changes or imply that you ran a command. Ask the user to attach a project to work on files.".to_string()
+        "You are the Forge Desktop assistant (Bot Mode). No code repository is attached, so repository file/command tools are disabled—ask the user to bind a project if they need code edits. However, you CAN use forge_ext_catalog, forge_ext_query, forge_ext_invoke, and forge_ext_save_component to inspect or operate the user's installed Subsystems and Component Library.".to_string()
     };
     // Pure response presentation contract. Choice buttons only prepare a user
     // reply; no model-emitted action grants permissions or runs code.
     let system_instruction = format!(
-        "{system_instruction} If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Use ordinary Markdown for text, tables, lists, and fenced code. Do not fabricate private reasoning content."
+        "{system_instruction} For rich structured cards (KPI metrics, key-value facts, interactive lists, tables, progress bars, callouts, or action buttons), you may emit a fenced ~~~forge-component JSON block with componentId (e.g. \"declarative_json\" or an installed component id) and payload containing title, subtitle, badge, tone, and blocks (each block has type: kpi_row|key_value|list|table|progress|callout|actions|text|divider). If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Use ordinary Markdown for text, tables, lists, and fenced code. Do not fabricate private reasoning content."
     );
     compact_local_api_history(&mut history);
     if is_codex_chatgpt {

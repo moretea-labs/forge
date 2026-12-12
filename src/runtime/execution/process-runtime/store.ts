@@ -423,17 +423,26 @@ export function claimProcessRequest(input: {
   checkoutId?: string;
   requestId: string;
   commandFingerprint: string;
+  principalId?: string;
+  executionIdentityFingerprint?: string;
+  resourceClaimsFingerprint?: string;
   processId: string;
 }): { status: 'claimed' | 'existing'; binding: ProcessRequestBinding } {
   const requestId = input.requestId.trim();
   if (!requestId) throw new Error('PROCESS_REQUEST_ID_REQUIRED: requestId must not be empty');
   const path = requestBindingPath(input.controllerHome, input.repoId, input.checkoutId, requestId);
+  const normalizedPrincipalId = input.principalId?.trim() || undefined;
+  const normalizedIdentityFingerprint = input.executionIdentityFingerprint?.trim() || undefined;
+  const normalizedClaimsFingerprint = input.resourceClaimsFingerprint?.trim() || undefined;
   const binding: ProcessRequestBinding = {
     schemaVersion: 1,
     repoId: input.repoId,
     checkoutId: input.checkoutId,
     requestId,
     commandFingerprint: input.commandFingerprint,
+    ...(normalizedPrincipalId ? { principalId: normalizedPrincipalId } : {}),
+    ...(normalizedIdentityFingerprint ? { executionIdentityFingerprint: normalizedIdentityFingerprint } : {}),
+    ...(normalizedClaimsFingerprint ? { resourceClaimsFingerprint: normalizedClaimsFingerprint } : {}),
     processId: input.processId,
     createdAt: new Date().toISOString(),
   };
@@ -461,7 +470,14 @@ export function claimProcessRequest(input: {
     existing.repoId !== input.repoId ||
     (existing.checkoutId?.trim() || undefined) !== (input.checkoutId?.trim() || undefined) ||
     existing.requestId !== requestId ||
-    existing.commandFingerprint !== input.commandFingerprint
+    existing.commandFingerprint !== input.commandFingerprint ||
+    (existing.principalId?.trim() || undefined) !== normalizedPrincipalId ||
+    (existing.executionIdentityFingerprint !== undefined &&
+      normalizedIdentityFingerprint !== undefined &&
+      existing.executionIdentityFingerprint !== normalizedIdentityFingerprint) ||
+    (existing.resourceClaimsFingerprint !== undefined &&
+      normalizedClaimsFingerprint !== undefined &&
+      existing.resourceClaimsFingerprint !== normalizedClaimsFingerprint)
   ) {
     throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
   }

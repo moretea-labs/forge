@@ -72,7 +72,7 @@ import {
   readLocalBridgeJobOutputSnapshot,
 } from '../../../src/runtime/local-bridge/read-model';
 import { contextRecord, contextText, runtimeIdentitySnapshot } from './rh-project-adapter';
-import { summarizeJobEvents, summarizeExecutionJob } from './runtime-tool-shared';
+import { summarizeJobEventsWithStatus, summarizeExecutionJob } from './runtime-tool-shared';
 
 export function summarizeControllerReadyPayload(fullPayload: Record<string, unknown>): Record<string, unknown> {
   const health = (fullPayload.health ?? {}) as Record<string, unknown>;
@@ -1244,7 +1244,20 @@ export async function callRuntimeObservationAdapter(
             waited: args.wait === true || typeof args.wait_ms === 'number',
             timedOut,
             waitedMs,
-            ...(args.include_events === true ? { events: summarizeJobEvents(ctx, job.repoId, job.jobId) } : {}),
+            ...(args.include_events === true
+              ? (() => {
+                  const summary = summarizeJobEventsWithStatus(ctx, job.repoId, job.jobId);
+                  return {
+                    events: summary.events,
+                    ...(summary.eventLedgerStatus !== 'ok'
+                      ? {
+                          eventLedgerStatus: summary.eventLedgerStatus,
+                          ...(summary.eventLedgerError ? { eventLedgerError: summary.eventLedgerError } : {}),
+                        }
+                      : {}),
+                  };
+                })()
+              : {}),
             next: full
               ? 'Raw job state is intentionally not returned through MCP. Use the bounded job summary, events, and get_artifact with artifactId (ART-...).'
               : jobSummary.terminal

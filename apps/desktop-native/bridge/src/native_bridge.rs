@@ -794,6 +794,37 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "uninstall_workflow" => {
+            uninstall_workflow(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("expectedRevision").and_then(Value::as_u64),
+            )
+            .await
+        }
+        "install_workflow_package" => {
+            install_workflow_package(
+                args.get("bundle").cloned().unwrap_or(Value::Null),
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        "read_workflow_config" => {
+            read_workflow_config(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
+        "save_workflow_config" => {
+            save_workflow_config(
+                required_bounded(args, "workflowId", 160)?,
+                args.get("values").cloned(),
+                args.get("bindings").cloned(),
+                optional_project_text(args, "projectId", 512)?,
+            )
+            .await
+        }
         "read_event_rules" => {
             read_event_rules(args.get("limit").and_then(Value::as_u64)).await
         }

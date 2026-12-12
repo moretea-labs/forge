@@ -27,12 +27,16 @@ export const DISCLOSURE_LEVEL_ORDER: readonly DisclosureLevel[] = [
 ] as const;
 
 export type DetaillessTaskExecutionState =
+  | 'queued'
   | 'running'
+  | 'paused'
   | 'waiting_decision'
   | 'blocked'
   | 'completed'
+  | 'cancelled'
   | 'failed'
-  | 'idle_requirement';
+  | 'idle_requirement'
+  | 'unknown';
 
 export interface DetaillessNavigationRef {
   taskRef: string;
@@ -57,6 +61,8 @@ export interface DetaillessStageSummary {
 
 export interface DetaillessPlanDisclosure {
   planId?: string;
+  /** Model-authored Advanced Markdown plan with optional minimal display metadata (#723 / #649). */
+  planMarkdown?: string;
   acceptanceSummary?: string;
   remainingWorkCount: number;
   blockingDependencyIds: string[];

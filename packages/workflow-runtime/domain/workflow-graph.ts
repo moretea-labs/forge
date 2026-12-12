@@ -1,5 +1,11 @@
 import { createHash } from 'crypto';
-import type { WorkflowDeterministicScript, WorkflowInputContract, WorkflowJsonValue } from './workflow-asset';
+import type {
+  WorkflowBindingContract,
+  WorkflowDeterministicScript,
+  WorkflowInputContract,
+  WorkflowJsonValue,
+  WorkflowPermissionDeclaration,
+} from './workflow-asset';
 
 export const WORKFLOW_GRAPH_SCHEMA_VERSION = 2 as const;
 export const WORKFLOW_GRAPH_DIGEST_PREFIX = 'sha256:' as const;
@@ -110,6 +116,10 @@ export interface WorkflowGraphAssetDefinition {
   title?: string;
   description?: string;
   inputContract?: Record<string, WorkflowInputContract>;
+  configSchema?: Record<string, WorkflowInputContract>;
+  configUi?: Record<string, WorkflowJsonValue>;
+  bindings?: Record<string, WorkflowBindingContract>;
+  permissions?: WorkflowPermissionDeclaration[];
   entryNodeId: string;
   nodes: WorkflowGraphNode[];
   edges: WorkflowGraphEdge[];

@@ -12,11 +12,29 @@ public struct ForgeComponentPayload: Equatable, Sendable {
 
   public static func parse(_ raw: String) -> ForgeComponentPayload? {
     guard let data = raw.data(using: .utf8),
-      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let id = (obj["componentId"] as? String) ?? (obj["id"] as? String),
-      !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return nil }
-    let payloadObj = obj["payload"] ?? obj["data"] ?? [:]
+    let explicitId = (obj["componentId"] as? String) ?? (obj["id"] as? String)
+    let id: String
+    if let explicitId, !explicitId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      id = explicitId.trimmingCharacters(in: .whitespacesAndNewlines)
+    } else if obj["blocks"] != nil || obj["sections"] != nil || obj["nodes"] != nil
+      || obj["type"] != nil || obj["kind"] != nil
+    {
+      id = "declarative_json"
+    } else {
+      return nil
+    }
+
+    let payloadObj: Any
+    if let explicitPayload = obj["payload"] ?? obj["data"] {
+      payloadObj = explicitPayload
+    } else {
+      var remaining = obj
+      remaining.removeValue(forKey: "componentId")
+      remaining.removeValue(forKey: "id")
+      payloadObj = remaining
+    }
     guard
       let payloadData = try? JSONSerialization.data(
         withJSONObject: payloadObj, options: [.sortedKeys]),
@@ -127,16 +145,43 @@ public struct ForgeMermaidBlockView: View {
 public struct ForgeComponentHostBlockView: View {
   public let payload: ForgeComponentPayload
   public let manifest: ForgeComponentManifest?
+  public var onAction: ((String, Any?) -> Void)?
+  public var onInvoke: ((String, Any?) async throws -> Any?)?
   public var onAskAgentRestyle: ((String) -> Void)?
+  @State private var showSource = false
 
   public init(
     payload: ForgeComponentPayload,
     manifest: ForgeComponentManifest?,
+    onAction: ((String, Any?) -> Void)? = nil,
+    onInvoke: ((String, Any?) async throws -> Any?)? = nil,
     onAskAgentRestyle: ((String) -> Void)? = nil
   ) {
     self.payload = payload
     self.manifest = manifest
+    self.onAction = onAction
+    self.onInvoke = onInvoke
     self.onAskAgentRestyle = onAskAgentRestyle
+  }
+
+  private var sduiDocument: ForgeSDUIDocument? {
+    if let manifest, manifest.enabled, manifest.renderer == .declarativeJSON {
+      return ForgeSDUIDocument.parse(
+        payloadJSON: payload.payloadJSON,
+        manifestTemplate: manifest.template
+      )
+    }
+    if manifest == nil {
+      return ForgeSDUIDocument.parse(payloadJSON: payload.payloadJSON)
+    }
+    return nil
+  }
+
+  private var headerTitle: String {
+    if let title = manifest?.title, !title.isEmpty { return title }
+    if let docTitle = sduiDocument?.title, !docTitle.isEmpty { return docTitle }
+    if payload.componentId == "declarative_json" { return "结构化卡片" }
+    return payload.componentId
   }
 
   public var body: some View {
@@ -145,11 +190,18 @@ public struct ForgeComponentHostBlockView: View {
         Image(systemName: "square.grid.2x2.fill")
           .font(.system(size: 11))
           .foregroundStyle(Color.accentColor)
-        Text(manifest?.title ?? payload.componentId)
+        Text(headerTitle)
           .font(.system(size: 12, weight: .semibold))
         if let manifest {
           Text("v\(manifest.version)")
             .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+        } else if sduiDocument != nil {
+          Text("SDUI 原生")
+            .font(.system(size: 10, weight: .medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -163,11 +215,23 @@ public struct ForgeComponentHostBlockView: View {
             .background(Color.orange.opacity(0.14), in: Capsule())
         }
         Spacer()
+        Button {
+          showSource.toggle()
+        } label: {
+          Text(showSource ? "视图" : "数据")
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.secondary.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+
         if let onAskAgentRestyle {
           Button {
             onAskAgentRestyle(payload.componentId)
           } label: {
-            Label("Ask Agent 调样式", systemImage: "sparkles")
+            Label("调样式", systemImage: "sparkles")
               .font(.system(size: 10.5, weight: .semibold))
               .foregroundStyle(Color.accentColor)
               .padding(.horizontal, 8)
@@ -180,14 +244,30 @@ public struct ForgeComponentHostBlockView: View {
 
       Divider().opacity(0.25)
 
-      if let manifest, manifest.enabled, manifest.renderer == .sandboxedWeb {
+      if showSource {
+        Text(payload.payloadJSON)
+          .font(.system(size: 11.5, design: .monospaced))
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(8)
+          .background(
+            Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      } else if let manifest, manifest.enabled, manifest.renderer == .sandboxedWeb {
         let escapedPayload = ForgeSandboxedWebPolicy.escapeHTML(payload.payloadJSON)
         ForgeSandboxedWebHostView(
           htmlBody: manifest.template.replacingOccurrences(of: "{{PAYLOAD}}", with: escapedPayload),
           styleTokens: manifest.styleTokens,
-          payloadJSON: payload.payloadJSON
+          payloadJSON: payload.payloadJSON,
+          onAction: onAction,
+          onInvoke: onInvoke
         )
         .frame(minHeight: 120, maxHeight: 320)
+      } else if let sduiDocument {
+        ForgeSDUIRenderView(
+          document: sduiDocument,
+          onAction: onAction,
+          onInvoke: onInvoke
+        )
       } else {
         Text(payload.payloadJSON)
           .font(.system(size: 11.5, design: .monospaced))

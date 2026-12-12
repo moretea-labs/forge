@@ -8,7 +8,6 @@ import { googleTasksPluginAdapter } from './google-tasks-adapter';
 import { iosPluginAdapter } from './ios-adapter';
 import { localSystemPluginAdapter } from './local-system-adapter';
 import { resendPluginAdapter } from './resend-adapter';
-import { xiaohongshuPluginAdapter } from './xiaohongshu-publish';
 import type { AssistantPluginAdapter } from './types';
 
 const FIRST_PARTY_CORE_ADAPTERS: readonly AssistantPluginAdapter[] = [
@@ -21,7 +20,6 @@ const FIRST_PARTY_CORE_ADAPTERS: readonly AssistantPluginAdapter[] = [
   googleCalendarPluginAdapter,
   googleTasksPluginAdapter,
   resendPluginAdapter,
-  xiaohongshuPluginAdapter,
   localSystemPluginAdapter,
 ];
 

@@ -4,6 +4,15 @@ import SwiftUI
 /// - 个人助手核心 (4): 对话 · 活动 · 工作流 · 待我确认
 /// - 更多资源 (4): 工作区 · 知识 · 扩展 · 用量
 /// - 系统 (1): 设置
+/// Primary client interaction mode (#649):
+/// - `bot`: global requirement management, full delegation, and result delivery (with global Activity).
+/// - `agent`: session-scoped workspace without independent global Activity.
+enum ForgeClientMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case bot = "Bot"
+  case agent = "Agent"
+  var id: String { rawValue }
+}
+
 enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Sendable {
   case bot
   case activity
@@ -64,22 +73,22 @@ struct DetaillessSidebarRow: View {
 
   var body: some View {
     Button(action: action) {
-      HStack(spacing: 9) {
+      HStack(spacing: 8) {
         Image(systemName: destination.systemSymbol)
-          .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-          .foregroundStyle(selected ? theme.semantic.accent.color : theme.ink.secondary.color)
+          .font(.system(size: 12.5, weight: selected ? .medium : .regular))
+          .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
           .frame(width: 18)
         Text(destination.title)
-          .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+          .font(.system(size: 12.5, weight: selected ? .medium : .regular))
           .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
         Spacer(minLength: 4)
         if badgeCount > 0 {
           Text("\(badgeCount)")
-            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-            .foregroundStyle(theme.ink.onAccent.color)
+            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .foregroundStyle(theme.ink.primary.color)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(theme.semantic.accent.color, in: Capsule())
+            .background(theme.surfaces.controlSecondary.color, in: Capsule())
         } else if activeDot {
           Circle()
             .fill(theme.semantic.running.color)
@@ -111,6 +120,8 @@ extension Notification.Name {
   static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
   static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
   static let forgeOpenActivityItem = Notification.Name("forge.open.activity.item")
+  static let forgeOpenActivityPanel = Notification.Name("forge.open.activity.panel")
   static let forgeOpenSubsystem = Notification.Name("forge.open.subsystem")
   static let forgeOpenExtensionsTab = Notification.Name("forge.open.extensions.tab")
+  static let forgeOpenBotSpotlight = Notification.Name("forge.open.bot.spotlight")
 }

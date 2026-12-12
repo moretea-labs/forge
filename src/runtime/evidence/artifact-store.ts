@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import { closeSync, existsSync, mkdirSync, opendirSync, openSync, readSync, statSync } from 'fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, rmSync, statSync } from 'fs';
 import { join } from 'path';
 import { controllerSystemRoot, repositoryControllerRoot } from '../../effects/controller-home';
 import type { ExecutionJob } from '../execution/jobs/types';
@@ -8,8 +8,10 @@ import {
   deleteOutputHandleIndexEntry,
   recordOutputHandleIndexEntry,
   readOutputHandleIndexEntry,
+  refreshOutputHandleFingerprint,
   type OutputHandleStorage,
 } from './output-handle-index';
+import { redactSensitiveValue, type SensitiveRedactionCount } from './sensitive-output';
 
 export interface ExecutionArtifactRecord {
   schemaVersion: 1;
@@ -23,13 +25,37 @@ export interface ExecutionArtifactRecord {
   path: string;
   byteLength: number;
   createdAt: string;
+  redaction?: {
+    schemaVersion: 1;
+    sanitizedAt: string;
+    redactionCount: number;
+    types: string[];
+  };
 }
 
 function canonicalArtifactRoot(controllerHome: string): string {
   const root = join(controllerSystemRoot(controllerHome), 'outputs', 'artifacts');
-  mkdirSync(join(root, 'data'), { recursive: true });
-  mkdirSync(join(root, 'records'), { recursive: true });
+  mkdirSync(join(root, 'data'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, 'records'), { recursive: true, mode: 0o700 });
   return root;
+}
+
+function writePrivateJson(path: string, value: unknown): void {
+  writeJsonAtomic(path, value, { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {
+    /* Windows or restricted filesystem. */
+  }
+}
+
+function redactionMetadata(redactions: SensitiveRedactionCount[]): NonNullable<ExecutionArtifactRecord['redaction']> {
+  return {
+    schemaVersion: 1,
+    sanitizedAt: new Date().toISOString(),
+    redactionCount: redactions.reduce((total, entry) => total + entry.count, 0),
+    types: redactions.map((entry) => entry.type).sort(),
+  };
 }
 
 function legacyArtifactRoot(controllerHome: string, repoId: string): string {
@@ -150,6 +176,35 @@ function assertArtifactAccess(record: ExecutionArtifactRecord, principalId?: str
   }
 }
 
+function sanitizeResolvedArtifact(
+  controllerHome: string,
+  record: ExecutionArtifactRecord,
+  content: unknown,
+  storage: OutputHandleStorage,
+): { artifact: ExecutionArtifactRecord; content: unknown; changed: boolean } {
+  const sanitized = redactSensitiveValue(content);
+  if (!sanitized.changed) return { artifact: record, content, changed: false };
+  const next: ExecutionArtifactRecord = {
+    ...record,
+    redaction: redactionMetadata(sanitized.redactions),
+  };
+  if (storage.scope === 'instance') {
+    const previousFingerprint = artifactFingerprint(record, content);
+    const nextFingerprint = artifactFingerprint(next, sanitized.value);
+    const dataFile = artifactDataPath(controllerHome, storage, record.artifactId);
+    writePrivateJson(dataFile, sanitized.value);
+    next.byteLength = statSync(dataFile).size;
+    writePrivateJson(metadataPath(controllerHome, storage, record.artifactId), next);
+    refreshOutputHandleFingerprint(controllerHome, {
+      handleId: record.artifactId,
+      kind: 'artifact',
+      expectedFingerprint: previousFingerprint,
+      nextFingerprint,
+    });
+  }
+  return { artifact: next, content: sanitized.value, changed: true };
+}
+
 export function writeExecutionArtifact(
   controllerHome: string,
   job: ExecutionJob,
@@ -159,7 +214,8 @@ export function writeExecutionArtifact(
   const artifactId = `ART-${Date.now()}-${randomUUID().slice(0, 8)}`;
   const storage: OutputHandleStorage = { scope: 'instance' };
   const dataPath = artifactDataPath(controllerHome, storage, artifactId);
-  writeJsonAtomic(dataPath, value);
+  const sanitized = redactSensitiveValue(value);
+  writePrivateJson(dataPath, sanitized.value);
   const principalId = job.origin.actor?.trim();
   const record: ExecutionArtifactRecord = {
     schemaVersion: 1,
@@ -172,9 +228,10 @@ export function writeExecutionArtifact(
     path: dataPath,
     byteLength: statSync(dataPath).size,
     createdAt: new Date().toISOString(),
+    ...(sanitized.changed ? { redaction: redactionMetadata(sanitized.redactions) } : {}),
   };
-  writeJsonAtomic(metadataPath(controllerHome, storage, artifactId), record);
-  registerArtifact(controllerHome, record, value, storage);
+  writePrivateJson(metadataPath(controllerHome, storage, artifactId), record);
+  registerArtifact(controllerHome, record, sanitized.value, storage);
   return record;
 }
 
@@ -242,11 +299,20 @@ export function cleanupExecutionArtifactsForJob(
       if (record.jobId !== jobId || (record.repoId && record.repoId !== repoId)) continue;
       report.matched += 1;
       const dataPath = artifactDataPath(controllerHome, storage, record.artifactId);
+      if (!existsSync(dataPath)) {
+        deleteOutputHandleIndexEntry(controllerHome, {
+          handleId: record.artifactId,
+          kind: 'artifact',
+        });
+        removeFile(recordPath);
+        report.removed += 1;
+        continue;
+      }
       let value: unknown;
       try {
         value = readJsonFile<unknown>(dataPath);
       } catch {
-        report.blockers.push(`artifact_data_missing:${record.artifactId}`);
+        report.blockers.push(`artifact_data_unreadable:${record.artifactId}`);
         continue;
       }
       const fingerprint = artifactFingerprint(record, value);
@@ -255,8 +321,10 @@ export function cleanupExecutionArtifactsForJob(
         kind: 'artifact',
         expectedFingerprint: fingerprint,
       });
-      removeFile(dataPath);
+      // Remove the record before its data so an interrupted cleanup can leave at
+      // worst an unreachable data sidecar, never a canonical record with missing data.
       removeFile(recordPath);
+      removeFile(dataPath);
       report.removed += 1;
     }
   } finally {
@@ -264,6 +332,85 @@ export function cleanupExecutionArtifactsForJob(
   }
   report.blockers = report.blockers.slice(0, 16);
   return report;
+}
+
+export interface ExecutionArtifactOrphanCleanupReport {
+  inspected: number;
+  eligible: number;
+  removed: number;
+  reclaimedBytes: number;
+  failed: number;
+  scanTruncated: boolean;
+  budgetExhausted: boolean;
+  removedArtifactIds: string[];
+}
+
+export function cleanupOrphanedExecutionArtifacts(
+  controllerHome: string,
+  options: {
+    nowMs?: number;
+    ttlMs?: number;
+    maxRemovals?: number;
+    maxScan?: number;
+  } = {},
+): ExecutionArtifactOrphanCleanupReport {
+  const root = canonicalArtifactRoot(controllerHome);
+  const dataDir = join(root, 'data');
+  const recordsDir = join(root, 'records');
+  const nowMs = options.nowMs ?? Date.now();
+  const ttlMs = Math.max(60_000, Math.trunc(options.ttlMs ?? 7 * 24 * 60 * 60_000));
+  const maxRemovals = Math.max(0, Math.min(100_000, Math.trunc(options.maxRemovals ?? 1_000)));
+  const maxScan = Math.max(1, Math.min(100_000, Math.trunc(options.maxScan ?? 20_000)));
+  const dataEntries = readdirSync(dataDir).filter((entry) => entry.endsWith('.json'));
+  const candidates = dataEntries
+    .flatMap((entry) => {
+      const path = join(dataDir, entry);
+      try {
+        const stat = statSync(path);
+        return [{ entry, path, mtimeMs: Number(stat.mtimeMs), size: Number(stat.size) }];
+      } catch {
+        return [];
+      }
+    })
+    .sort((left, right) => left.mtimeMs - right.mtimeMs)
+    .slice(0, maxScan);
+
+  let eligible = 0;
+  let removed = 0;
+  let reclaimedBytes = 0;
+  let failed = 0;
+  const removedArtifactIds: string[] = [];
+
+  for (const candidate of candidates) {
+    if (existsSync(join(recordsDir, candidate.entry))) continue;
+    if (nowMs - candidate.mtimeMs < ttlMs) continue;
+    eligible += 1;
+    if (removed >= maxRemovals) continue;
+    const artifactId = candidate.entry.slice(0, -'.json'.length);
+    try {
+      deleteOutputHandleIndexEntry(controllerHome, {
+        handleId: artifactId,
+        kind: 'artifact',
+      });
+      rmSync(candidate.path, { force: true });
+      removed += 1;
+      reclaimedBytes += candidate.size;
+      removedArtifactIds.push(artifactId);
+    } catch {
+      failed += 1;
+    }
+  }
+
+  return {
+    inspected: candidates.length,
+    eligible,
+    removed,
+    reclaimedBytes,
+    failed,
+    scanTruncated: dataEntries.length > candidates.length,
+    budgetExhausted: eligible > removed && removed >= maxRemovals,
+    removedArtifactIds,
+  };
 }
 
 export function readExecutionArtifact(
@@ -274,7 +421,28 @@ export function readExecutionArtifact(
 ): { artifact: ExecutionArtifactRecord; content: unknown; truncated: boolean } {
   const resolved = resolveArtifact(controllerHome, artifactId, options.legacyRepoId);
   assertArtifactAccess(resolved.artifact, options.principalId);
+  const sanitized = sanitizeResolvedArtifact(controllerHome, resolved.artifact, resolved.content, resolved.storage);
   const bounded = Math.max(1_024, Math.min(maxBytes, 2 * 1024 * 1024));
+  if (resolved.storage.scope === 'legacy_repository' && sanitized.changed) {
+    const serialized = Buffer.from(`${JSON.stringify(sanitized.content, null, 2)}\n`, 'utf8');
+    const byteLength = serialized.byteLength;
+    if (byteLength <= bounded) {
+      return {
+        artifact: { ...sanitized.artifact, byteLength },
+        content: sanitized.content,
+        truncated: false,
+      };
+    }
+    return {
+      artifact: { ...sanitized.artifact, byteLength },
+      content: {
+        preview: serialized.subarray(0, bounded).toString('utf8'),
+        byteLength,
+        message: 'Artifact content is larger than the requested bound. Request a larger bounded window if needed.',
+      },
+      truncated: true,
+    };
+  }
   const byteLength = statSync(resolved.dataPath).size;
   const length = Math.min(byteLength, bounded);
   const buffer = Buffer.alloc(length);
@@ -286,13 +454,13 @@ export function readExecutionArtifact(
   }
   if (byteLength <= bounded) {
     return {
-      artifact: { ...resolved.artifact, byteLength },
-      content: JSON.parse(buffer.toString('utf8')),
+      artifact: { ...sanitized.artifact, byteLength },
+      content: sanitized.content,
       truncated: false,
     };
   }
   return {
-    artifact: { ...resolved.artifact, byteLength },
+    artifact: { ...sanitized.artifact, byteLength },
     content: {
       preview: buffer.toString('utf8'),
       byteLength,

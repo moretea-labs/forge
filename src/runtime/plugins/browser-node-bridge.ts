@@ -17,6 +17,7 @@ const HOST_FLAG = 'FORGE_BROWSER_NODE_BRIDGE_HOST';
 const LOCAL_ACTIONS = new Set([
   'configure',
   'list_sessions',
+  'list_native_tabs',
   'close_session',
   'close_page',
   'clear_session',

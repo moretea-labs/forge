@@ -59,7 +59,6 @@ import {
 } from '../root/known-good-recovery';
 import { systemdUserUnitName, systemdUserUnitPath } from '../platform/systemd-user';
 import {
-  openAiSecureTunnelConnectArgs,
   openAiSecureTunnelStatusArgs,
   parseOpenAiSecureTunnelRuntimeStatus,
   type OpenAiSecureTunnelRuntimeObservation,
@@ -105,7 +104,6 @@ import {
 } from '../root/package-connector-service';
 import { createRecoveryHttpTransport, type RecoveryHttpTransport } from './http-transport';
 import { observeRecoveryWatchdogHealth } from './watchdog-heartbeat';
-import { RECOVERY_DAEMON_LABEL } from './service-labels';
 import {
   migrateStoppedRepoLocalControllerHomeStorage,
   repoLocalControllerHomeStorageNeedsMigration,
@@ -162,7 +160,6 @@ import {
   normalizeRecoveryInstallProfile,
   normalizeRecoveryReadOnlyTool,
   persistWatchdogDiagnosticEvidence,
-  publicTunnelRepairStatePath,
   quarantinePath,
   recoveryCommandEnvironment,
   recoveryCommandPath,
@@ -257,6 +254,29 @@ import {
   type LaunchdStartOptions,
   type PrimaryRuntimePortCleanupResult,
 } from './launchd-port-control';
+import {
+  configuredPrimaryRuntimeService,
+  ensurePrimaryConnectorServiceStarted,
+  ensurePrimaryRuntimeServiceStarted,
+  primaryConnectorServiceOwner,
+  primaryRuntimeServiceContractMatches,
+  primaryRuntimeServiceOwner,
+  probePrimaryConnectorLocal,
+  stopPrimaryRuntimeServiceOwner,
+  waitForPrimaryRuntimeServiceStopped,
+  type PrimaryConnectorRecoveryDependencies,
+  type PrimaryConnectorServiceOwner,
+  type PrimaryRuntimeServiceOwner,
+} from './primary-service-owners';
+import {
+  candidateCanaryReceipts,
+  cleanupRetiredCandidateLane,
+  installReleaseSessionCandidateService,
+  reconcileOrphanCandidateLanes,
+  stopReleaseSessionCandidateService,
+  type ReleaseSessionCandidateRetirement,
+} from './candidate-service-lifecycle';
+export type { PrimaryConnectorRecoveryDependencies };
 export {
   WATCHDOG_RUNTIME_RESTART_BUDGET_STABLE_MS,
   WATCHDOG_RUNTIME_STARTUP_GRACE_MS,
@@ -310,6 +330,24 @@ export type {
   WatchdogState,
 } from './recovery-shared';
 export { observeOpenAiTunnelLocalHealthFallback, runtimeStatus } from './probe-observation';
+import {
+  executePublicTunnelRepair,
+  executeRecoveryGatewayRestart,
+  isExternalTunnelFailure,
+  primaryPublicTunnelService,
+  type PublicTunnelRepairDependencies,
+  type RecoveryGatewayRestartDependencies,
+  type RecoveryGatewayRestartResult,
+  type RecoveryWatchdogRestartDependencies,
+  type RecoveryWatchdogRestartResult,
+} from './tunnel-gateway-repair';
+export type {
+  PublicTunnelRepairDependencies,
+  RecoveryGatewayRestartDependencies,
+  RecoveryGatewayRestartResult,
+  RecoveryWatchdogRestartDependencies,
+  RecoveryWatchdogRestartResult,
+};
 /** Standalone recovery reads only canonical Runtime observation and whole-release authority. */
 
 const DEFAULT_CONFIG: Omit<RecoveryConfig, 'controllerHome'> = {
@@ -1860,28 +1898,6 @@ async function observeWatchdogHealthTier(
   });
 }
 
-function isExternalTunnelFailure(
-  config: RecoveryConfig,
-  verified: VerifyResult,
-  localVerify: VerifyResult,
-  allowOpenAiControlPlaneReconnect = false,
-): boolean {
-  const configured = configuredRecoveryTunnel(config);
-  const localRecoveryGatewayHealthy = localVerify.probes.recovery_gateway?.ok ?? true;
-  if (!configured || !localVerify.ok || !localRecoveryGatewayHealthy) return false;
-  if (configured.platform === 'openai-secure-tunnel') {
-    const observed = openAiTunnelObservationFromProbe(verified.probes.recovery_tunnel_runtime);
-    // Locally healthy + degraded polling is ambiguous: it may be a genuine
-    // upstream outage, or a long-lived tunnel-client process pinned to a stale
-    // proxy environment. Reconnect only after a fresh direct/current-proxy
-    // OpenAI egress probe proves this host has a viable route now.
-    if (isUpstreamOpenAiControlPlaneIncident(observed) && !allowOpenAiControlPlaneReconnect) return false;
-    return verified.probes.recovery_tunnel_runtime?.ok !== true;
-  }
-  const external = verified.probes.recovery_external_http ?? verified.probes.external_mcp_http;
-  return Boolean(configuredRecoveryPublicUrl(config) && external?.ok !== true);
-}
-
 export async function diagnose(config: RecoveryConfig): Promise<Record<string, unknown>> {
   const verified = await verifyStableRuntime(config);
   return {
@@ -1903,17 +1919,6 @@ export async function listReleases(config: RecoveryConfig): Promise<Record<strin
     knownGoodUnavailable: knownGoodRecoverability.unavailable,
     pinned: runtimePin(config)?.release,
   };
-}
-
-export interface PublicTunnelRepairDependencies {
-  platform?: NodeJS.Platform;
-  currentUid?: () => Promise<number | undefined>;
-  runCommand?: CommandRunner;
-  verify?: (config: RecoveryConfig) => Promise<VerifyResult>;
-  verifyLocal?: (config: RecoveryConfig) => Promise<VerifyResult>;
-  probeOpenAiReachability?: (config: RecoveryConfig) => ReturnType<typeof probeOpenAiApiReachability>;
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface PrimaryRuntimeRecoveryDependencies {
@@ -1961,235 +1966,6 @@ export interface RuntimeReleaseActivationGuard {
   expectedSourceRevision?: string;
   /** Explicit incompatible-migration path may bind activation to one isolated Recovery ReleaseSession. */
   releaseSessionId?: string;
-}
-
-function configuredPrimaryRuntimeService(
-  config: RecoveryConfig,
-  platform: NodeJS.Platform = process.platform,
-): PrimaryRuntimeServiceConfig {
-  return config.primaryRuntimeService ?? defaultPrimaryRuntimeServiceConfig(platform);
-}
-
-interface PrimaryRuntimeServiceOwner {
-  platform: 'launchd' | 'systemd-user';
-  target: string;
-  uid: number;
-  launchd?: LaunchdService;
-  unitName?: string;
-  unitPath?: string;
-}
-
-function primaryRuntimeServiceOwner(
-  config: RecoveryConfig,
-  platform: NodeJS.Platform,
-  uid: number | undefined,
-): PrimaryRuntimeServiceOwner | undefined {
-  if (uid === undefined) return undefined;
-  const configured = configuredPrimaryRuntimeService(config, platform);
-  const paths = forgeRuntimeServicePaths(config.controllerHome);
-  if (platform === 'darwin' && configured.platform === 'launchd') {
-    if (!existsSync(paths.installedPlistPath)) return undefined;
-    const domain = `gui/${uid}`;
-    const launchd: LaunchdService = {
-      uid,
-      domain,
-      target: `${domain}/${paths.label}`,
-      label: paths.label,
-      plistPath: paths.installedPlistPath,
-    };
-    return { platform: 'launchd', target: launchd.target, uid, launchd };
-  }
-  if (platform === 'linux' && configured.platform === 'systemd-user') {
-    const unitName = systemdUserUnitName(paths.label);
-    const unitPath = systemdUserUnitPath(unitName);
-    if (!existsSync(unitPath)) return undefined;
-    return { platform: 'systemd-user', target: unitName, uid, unitName, unitPath };
-  }
-  return undefined;
-}
-
-async function ensurePrimaryRuntimeServiceStarted(
-  owner: PrimaryRuntimeServiceOwner,
-  runCommand: CommandRunner,
-  mode: 'start' | 'restart' = 'start',
-): Promise<{ ok: boolean; detail: string }> {
-  if (owner.platform === 'launchd') return ensureLaunchdServiceStarted(owner.launchd!, runCommand);
-  const action = mode === 'restart' ? 'restart' : 'start';
-  const result = await runCommand('systemctl', ['--user', action, owner.unitName!], 15_000);
-  return result.ok
-    ? { ok: true, detail: owner.target }
-    : { ok: false, detail: `systemd-user ${action} failed: ${result.stderr || result.stdout || result.status}` };
-}
-
-async function stopPrimaryRuntimeServiceOwner(
-  owner: PrimaryRuntimeServiceOwner,
-  runCommand: CommandRunner,
-): Promise<{ ok: boolean; detail: string }> {
-  if (owner.platform === 'launchd') {
-    const stopped = await runCommand('launchctl', ['bootout', owner.launchd!.target], 15_000);
-    const stoppedCleanly =
-      stopped.ok ||
-      /not found|no such process|could not find service|service is not loaded/i.test(
-        `${stopped.stderr}\n${stopped.stdout}`,
-      );
-    return stoppedCleanly
-      ? { ok: true, detail: owner.target }
-      : { ok: false, detail: `primary Runtime bootout failed: ${stopped.stderr || stopped.stdout || stopped.status}` };
-  }
-  const stopArgs = ['--user', 'stop', owner.unitName!];
-  let stopped = await runCommand('systemctl', stopArgs, 15_000);
-  // A concurrent systemd transaction may cancel the stop job while the unit
-  // actually reaches inactive. Trust only exact service state; if it is still
-  // active, retry this idempotent stop once under Recovery's mutation lock.
-  // The caller independently verifies service/PID/TCP quiescence afterward.
-  if (!stopped.ok && `${stopped.stderr}\n${stopped.stdout}`.includes(`Job for ${owner.unitName!} canceled`)) {
-    const observed = await runCommand(
-      'systemctl',
-      ['--user', 'show', '--property', 'ActiveState', '--value', owner.unitName!],
-      5_000,
-    );
-    if (observed.ok && /^(inactive|failed)$/.test(observed.stdout.trim())) return { ok: true, detail: owner.target };
-    stopped = await runCommand('systemctl', stopArgs, 15_000);
-  }
-  return stopped.ok
-    ? { ok: true, detail: owner.target }
-    : {
-        ok: false,
-        detail: `primary Runtime systemd-user stop failed: ${stopped.stderr || stopped.stdout || stopped.status}`,
-      };
-}
-
-async function waitForPrimaryRuntimeServiceStopped(input: {
-  owner: PrimaryRuntimeServiceOwner;
-  timeoutMs: number;
-  now: () => number;
-  wait: (ms: number) => Promise<void>;
-  runCommand: CommandRunner;
-}): Promise<boolean> {
-  if (input.owner.platform === 'launchd') {
-    return waitForLaunchdServiceUnloaded({
-      service: input.owner.launchd!,
-      timeoutMs: input.timeoutMs,
-      now: input.now,
-      wait: input.wait,
-      runCommand: input.runCommand,
-    });
-  }
-  const observe = async () => {
-    const result = await input.runCommand(
-      'systemctl',
-      ['--user', 'show', '--property', 'ActiveState', '--value', input.owner.unitName!],
-      5_000,
-    );
-    if (!result.ok) return false;
-    return /^(inactive|failed)$/.test(result.stdout.trim());
-  };
-  const deadline = input.now() + input.timeoutMs;
-  while (input.now() < deadline) {
-    if (await observe()) return true;
-    await input.wait(250);
-  }
-  return observe();
-}
-
-function primaryRuntimeServiceContractMatches(config: RecoveryConfig, owner: PrimaryRuntimeServiceOwner): boolean {
-  if (owner.platform === 'launchd') {
-    return inspectForgeRuntimeLaunchAgentContract({
-      controllerHome: config.controllerHome,
-      inspectUserLaunchAgent: true,
-    }).matches;
-  }
-  try {
-    const unit = readFileSync(owner.unitPath!, 'utf8');
-    return unit === renderPackageRuntimeSystemdUserService(config.controllerHome);
-  } catch {
-    return false;
-  }
-}
-
-export interface PrimaryConnectorRecoveryDependencies {
-  /** Explicit operator recovery; watchdog calls leave a healthy Connector alone. */
-  forceHealthyRestart?: boolean;
-  /** Durable caller identity propagated into the Recovery mutation lock and audit trail. */
-  requestId?: string;
-  platform?: NodeJS.Platform;
-  currentUid?: () => Promise<number | undefined>;
-  runCommand?: CommandRunner;
-  verifyLocal?: (config: RecoveryConfig) => Promise<VerifyResult>;
-  reconnect?: (config: RecoveryConfig) => Promise<{ ok: boolean; detail: string; verify: VerifyResult }>;
-  probeConnectorLocal?: (
-    config: RecoveryConfig,
-  ) => Promise<{ ok: boolean; detail: string; status?: number } | undefined>;
-  probeConnectorOwnership?: (config: RecoveryConfig) => Promise<{ ok: boolean; detail: string }>;
-  repairConnectorBinding?: (
-    config: RecoveryConfig,
-  ) => Promise<{ ok: boolean; attempted: boolean; noOp?: boolean; detail: string }>;
-  probeOpenAiReachability?: (config: RecoveryConfig) => ReturnType<typeof probeOpenAiApiReachability>;
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-}
-
-interface PrimaryConnectorServiceOwner {
-  platform: 'launchd' | 'systemd-user';
-  label: string;
-  target: string;
-  uid: number;
-  launchd?: LaunchdService;
-  unitName?: string;
-  unitPath?: string;
-}
-
-function primaryConnectorServiceOwner(
-  config: RecoveryConfig,
-  platform: NodeJS.Platform,
-  uid: number | undefined,
-): PrimaryConnectorServiceOwner | undefined {
-  const configured = config.primaryConnectorService;
-  if (!configured || uid === undefined) return undefined;
-  const paths = packageConnectorServicePaths(config.controllerHome);
-  if (configured.platform === 'launchd') {
-    if (platform !== 'darwin' || !configured.label.trim()) return undefined;
-    const label = configured.label.trim();
-    const plistPath = resolve(configured.plistPath ?? join(homedir(), 'Library', 'LaunchAgents', `${label}.plist`));
-    if (!existsSync(plistPath)) return undefined;
-    const domain = `gui/${uid}`;
-    const launchd = { uid, domain, target: `${domain}/${label}`, label, plistPath };
-    return { platform: 'launchd', label, target: launchd.target, uid, launchd };
-  }
-  if (platform !== 'linux') return undefined;
-  if (configured.label?.trim() && configured.label.trim() !== paths.label) return undefined;
-  const unitName = systemdUserUnitName(paths.label);
-  return {
-    platform: 'systemd-user',
-    label: paths.label,
-    target: `systemd-user:${unitName}`,
-    uid,
-    unitName,
-    unitPath: systemdUserUnitPath(paths.label),
-  };
-}
-
-async function ensurePrimaryConnectorServiceStarted(
-  owner: PrimaryConnectorServiceOwner,
-  runCommand: CommandRunner,
-  options: LaunchdStartOptions = {},
-): Promise<{ ok: boolean; detail: string }> {
-  if (owner.platform === 'launchd') return ensureLaunchdServiceStarted(owner.launchd!, runCommand, options);
-  const restarted = await runCommand('systemctl', ['--user', 'restart', owner.unitName!], 15_000);
-  return restarted.ok
-    ? { ok: true, detail: owner.target }
-    : { ok: false, detail: `systemd-user restart failed: ${restarted.stderr || restarted.stdout || restarted.status}` };
-}
-
-async function probePrimaryConnectorLocal(
-  config: RecoveryConfig,
-  transport = createRecoveryHttpTransport(config.controllerHome),
-): Promise<{ ok: boolean; detail: string; status?: number } | undefined> {
-  const localMcpUrl = config.primaryConnectorService?.localMcpUrl?.trim();
-  if (!localMcpUrl) return undefined;
-  return probeExternalMcp(transport, localMcpUrl, {
-    acceptOAuthChallenge: packageConnectorAuthMode(config.controllerHome) === 'oauth',
-  });
 }
 
 export interface AutomaticReleaseCutoverReadiness {
@@ -5246,323 +5022,6 @@ function candidateRecoveryConfig(session: ReleaseSession): RecoveryConfig {
   };
 }
 
-async function installReleaseSessionCandidateService(
-  session: ReleaseSession,
-  runCommand: CommandRunner = command,
-): Promise<void> {
-  const candidateRelease = session.candidateRelease;
-  if (!candidateRelease) throw new Error('RELEASE_SESSION_CANDIDATE_RELEASE_REQUIRED');
-  const home = session.candidate.controllerHome;
-  const serviceConfig = readForgeRuntimeServiceConfig(forgeRuntimeServicePaths(home).configPath);
-  if (
-    resolve(serviceConfig.controllerHome) !== resolve(home) ||
-    serviceConfig.port !== session.candidate.port ||
-    resolve(serviceConfig.authTokenFile) !== resolve(session.candidate.authTokenFile)
-  )
-    throw new Error('RELEASE_SESSION_CANDIDATE_SERVICE_CONTRACT_MISMATCH');
-
-  const operationId = `release-session-candidate-${session.sessionId}`;
-  const authority = publishRuntimeRelease(home, candidateRelease.manifestPath, operationId);
-  if (
-    authority.active.releaseId !== candidateRelease.releaseId ||
-    authority.active.artifactIdentity !== candidateRelease.artifactIdentity ||
-    authority.active.manifestSha256 !== candidateRelease.manifestSha256
-  )
-    throw new Error('RELEASE_SESSION_CANDIDATE_AUTHORITY_MISMATCH');
-  syncForgeRuntimeActiveEntrypoint(home);
-
-  if (process.platform === 'darwin') {
-    await installForgeRuntimeService({
-      config: serviceConfig,
-      // Ignored in release mode; a non-empty bounded path keeps bootstrap fallback explicit.
-      runnerPath: candidateRelease.manifestPath,
-    });
-    return;
-  }
-  if (process.platform === 'linux') {
-    const env = runtimeAuthorityFreeEnvironment(process.env);
-    writePackageRuntimeSystemdUserService(home, env);
-    for (const args of systemdRuntimeInstallCommands(forgeRuntimeServicePaths(home).label)) {
-      const result = await runCommand('systemctl', args, 20_000);
-      if (!result.ok)
-        throw new Error(
-          `RELEASE_SESSION_CANDIDATE_SYSTEMD_INSTALL_FAILED: ${result.stderr || result.stdout || 'systemctl'}`,
-        );
-    }
-    return;
-  }
-  throw new Error(`RELEASE_SESSION_CANDIDATE_SERVICE_PLATFORM_UNSUPPORTED: ${process.platform}`);
-}
-
-interface ReleaseSessionCandidateRetirement {
-  ok: boolean;
-  detail: string;
-}
-
-function cleanupRetiredCandidateLane(
-  config: RecoveryConfig,
-  session: ReleaseSession,
-): ReleaseSessionCandidateRetirement {
-  try {
-    const removed = removeRetiredCandidateExecutionLane(session.stable, session.candidate);
-    if (removed) {
-      audit(config, 'release_session_candidate_lane_cleaned', {
-        sessionId: session.sessionId,
-        candidateControllerHome: session.candidate.controllerHome,
-        phase: session.phase,
-      });
-    }
-    return {
-      ok: true,
-      detail: removed
-        ? 'Candidate B Controller Home was removed after terminal ReleaseSession cleanup'
-        : 'Candidate B Controller Home was already absent after terminal ReleaseSession cleanup',
-    };
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    audit(config, 'release_session_candidate_lane_cleanup_failed', {
-      sessionId: session.sessionId,
-      candidateControllerHome: session.candidate.controllerHome,
-      phase: session.phase,
-      detail,
-    });
-    return { ok: false, detail };
-  }
-}
-
-async function stopCandidateServiceAtHome(
-  home: string,
-  runCommand: CommandRunner = command,
-): Promise<ReleaseSessionCandidateRetirement> {
-  try {
-    if (process.platform === 'darwin') {
-      try {
-        await uninstallForgeRuntimeService(home);
-      } catch (error) {
-        const uid = await currentUid();
-        if (uid === undefined) {
-          return { ok: false, detail: error instanceof Error ? error.message : String(error) };
-        }
-        const paths = forgeRuntimeServicePaths(home);
-        const loaded = await runCommand('launchctl', ['print', `gui/${uid}/${paths.label}`], 5_000);
-        if (loaded.ok) {
-          return { ok: false, detail: error instanceof Error ? error.message : String(error) };
-        }
-        // An already-absent launchd job is an idempotent retirement. Remove only
-        // its stale installed declaration, then verify the Runtime itself below.
-        rmSync(paths.installedPlistPath, { force: true });
-      }
-    } else if (process.platform === 'linux') {
-      const label = forgeRuntimeServicePaths(home).label;
-      const unitName = systemdUserUnitName(label);
-      const stopped = await runCommand('systemctl', ['--user', 'disable', '--now', unitName], 20_000);
-      const stoppedDetail = `${stopped.stderr}\n${stopped.stdout}`;
-      const unitPath = systemdUserUnitPath(unitName);
-      const busUnavailable = /failed to connect to bus|no medium found/i.test(stoppedDetail);
-      const candidateAlreadyAbsent = busUnavailable && !existsSync(unitPath) && !observeRuntimeStatus(home).running;
-      if (
-        !stopped.ok &&
-        !candidateAlreadyAbsent &&
-        !/not loaded|not found|does not exist|no such file/i.test(stoppedDetail)
-      ) {
-        return {
-          ok: false,
-          detail: `RELEASE_SESSION_CANDIDATE_SYSTEMD_STOP_FAILED: ${stoppedDetail.trim() || stopped.status}`,
-        };
-      }
-      rmSync(unitPath, { force: true });
-      if (!candidateAlreadyAbsent) {
-        const reloaded = await runCommand('systemctl', ['--user', 'daemon-reload'], 20_000);
-        if (!reloaded.ok) {
-          return {
-            ok: false,
-            detail: `RELEASE_SESSION_CANDIDATE_SYSTEMD_RELOAD_FAILED: ${reloaded.stderr || reloaded.stdout || reloaded.status}`,
-          };
-        }
-      }
-    } else {
-      return { ok: false, detail: `RELEASE_SESSION_CANDIDATE_SERVICE_PLATFORM_UNSUPPORTED: ${process.platform}` };
-    }
-  } catch (error) {
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
-  }
-
-  const observation = observeRuntimeStatus(home);
-  if (observation.running) {
-    return { ok: false, detail: 'RELEASE_SESSION_CANDIDATE_STILL_RUNNING_AFTER_RETIREMENT' };
-  }
-  return { ok: true, detail: 'Candidate B persistent service is absent and its Runtime process is not running' };
-}
-
-async function stopReleaseSessionCandidateService(
-  session: ReleaseSession,
-  runCommand: CommandRunner = command,
-): Promise<ReleaseSessionCandidateRetirement> {
-  return stopCandidateServiceAtHome(session.candidate.controllerHome, runCommand);
-}
-
-async function reconcileOrphanCandidateLanes(
-  config: RecoveryConfig,
-  stable: ReturnType<typeof readStableExecutionLane>,
-  sessions: ReleaseSession[],
-): Promise<void> {
-  const candidateRoot = resolve(dirname(resolve(config.controllerHome)), 'candidate-runtime-lanes');
-  if (!existsSync(candidateRoot)) return;
-  const knownHomes = new Set(sessions.map((session) => resolve(session.candidate.controllerHome)));
-  const entries = readdirSync(candidateRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .sort((left, right) => left.name.localeCompare(right.name));
-  if (entries.length > 512) throw new Error(`RELEASE_SESSION_CANDIDATE_LANE_INVENTORY_INCOMPLETE: ${entries.length}`);
-
-  for (const entry of entries) {
-    const candidateHome = resolve(candidateRoot, entry.name);
-    if (knownHomes.has(candidateHome)) continue;
-    try {
-      // Reuse ReleaseSession's own id parser as the identity fence. A directory
-      // whose name is not a valid session id is visible debt, not delete authority.
-      if (readReleaseSession(config.controllerHome, entry.name)) continue;
-    } catch (error) {
-      audit(config, 'release_session_orphan_candidate_identity_invalid', {
-        candidateControllerHome: candidateHome,
-        detail: error instanceof Error ? error.message : String(error),
-      });
-      continue;
-    }
-
-    let candidateConfig;
-    try {
-      candidateConfig = readForgeRuntimeServiceConfig(forgeRuntimeServicePaths(candidateHome).configPath, {
-        missingRepositoryRoot: 'omit',
-      });
-    } catch (error) {
-      audit(config, 'release_session_orphan_candidate_service_contract_unproven', {
-        sessionId: entry.name,
-        candidateControllerHome: candidateHome,
-        detail: error instanceof Error ? error.message : String(error),
-      });
-      continue;
-    }
-    if (resolve(candidateConfig.controllerHome) !== candidateHome || candidateConfig.port === stable.port) {
-      audit(config, 'release_session_orphan_candidate_service_contract_mismatch', {
-        sessionId: entry.name,
-        candidateControllerHome: candidateHome,
-        configuredControllerHome: candidateConfig.controllerHome,
-        configuredPort: candidateConfig.port,
-        stablePort: stable.port,
-      });
-      continue;
-    }
-
-    let running = true;
-    try {
-      running = observeRuntimeStatus(candidateHome).running;
-    } catch (error) {
-      audit(config, 'release_session_orphan_candidate_owner_unknown', {
-        sessionId: entry.name,
-        candidateControllerHome: candidateHome,
-        detail: error instanceof Error ? error.message : String(error),
-      });
-      continue;
-    }
-    if (running) {
-      audit(config, 'release_session_orphan_candidate_active_owner', {
-        sessionId: entry.name,
-        candidateControllerHome: candidateHome,
-      });
-      continue;
-    }
-
-    const retirement = await stopCandidateServiceAtHome(candidateHome);
-    if (!retirement.ok) {
-      audit(config, 'release_session_orphan_candidate_service_retirement_failed', {
-        sessionId: entry.name,
-        candidateControllerHome: candidateHome,
-        detail: retirement.detail,
-      });
-      continue;
-    }
-    try {
-      const removed = removeRetiredCandidateExecutionLane(stable, {
-        controllerHome: candidateHome,
-        sessionId: entry.name,
-      });
-      if (removed) {
-        audit(config, 'release_session_orphan_candidate_lane_cleaned', {
-          sessionId: entry.name,
-          candidateControllerHome: candidateHome,
-        });
-      }
-    } catch (error) {
-      audit(config, 'release_session_orphan_candidate_lane_cleanup_failed', {
-        sessionId: entry.name,
-        candidateControllerHome: candidateHome,
-        detail: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-}
-
-function candidateCanaryReceipts(
-  session: ReleaseSession,
-  verified: VerifyResult,
-  observeCandidateRuntime: typeof observeRuntimeStatus = observeRuntimeStatus,
-): Array<{ id: string; kind: 'candidate_canary'; summary: string }> {
-  const observation = observeCandidateRuntime(session.candidate.controllerHome);
-  if (
-    !verified.runtime.ok ||
-    !verified.runtime.running ||
-    !verified.runtime.ready ||
-    verified.runtime.stale ||
-    !observation.running ||
-    !observation.ready ||
-    observation.stale
-  ) {
-    throw new Error('RELEASE_SESSION_CANDIDATE_RUNTIME_NOT_READY_AFTER_RESTART');
-  }
-  const diagnostics = observation.snapshot?.readiness.diagnostics;
-  const mcpProbeNames = [
-    'mcp_initialize',
-    'mcp_initialized_notification',
-    'mcp_tools_list',
-    'mcp_read_only_call',
-    'mcp_session_close',
-  ];
-  const failedMcp = mcpProbeNames.filter((name) => verified.probes[name]?.ok !== true);
-  if (failedMcp.length > 0) throw new Error(`RELEASE_SESSION_CANDIDATE_MCP_CANARY_FAILED: ${failedMcp.join(',')}`);
-  if (diagnostics?.scheduler.outcome !== 'pass') throw new Error('RELEASE_SESSION_CANDIDATE_SCHEDULER_CANARY_FAILED');
-  if (
-    diagnostics?.database.outcome !== 'pass' ||
-    diagnostics?.releaseCoherence.outcome !== 'pass' ||
-    diagnostics?.mcpEndToEnd.outcome !== 'pass'
-  ) {
-    throw new Error('RELEASE_SESSION_CANDIDATE_RUNTIME_DIAGNOSTICS_FAILED');
-  }
-  return [
-    {
-      id: 'recovery',
-      kind: 'candidate_canary',
-      summary:
-        'Candidate B stopped and restarted through Recovery service lifecycle and returned whole-Runtime healthy',
-    },
-    {
-      id: 'mcp',
-      kind: 'candidate_canary',
-      summary:
-        'Candidate B MCP initialize/tools-list/read-only-call/session-close passed using the Candidate credential',
-    },
-    {
-      id: 'scheduler',
-      kind: 'candidate_canary',
-      summary: 'Candidate B scheduler readiness diagnostic passed after recovery restart',
-    },
-    {
-      id: 'controller',
-      kind: 'candidate_canary',
-      summary: 'Candidate B controller read-only facade completed through MCP after restart',
-    },
-  ];
-}
-
 export interface ReleaseSessionCandidateVerificationDependencies {
   restartCandidateRuntime?: (
     config: RecoveryConfig,
@@ -7794,45 +7253,6 @@ export interface ConfiguredRuntimeActivationDependencies {
   ) => Promise<RuntimeReleaseActivationResult>;
 }
 
-function tunnelLaunchdService(
-  configured: RecoveryTunnelServiceConfig | undefined,
-  uid: number,
-): LaunchdService | undefined {
-  if (!configured || configured.platform !== 'launchd') return undefined;
-  if (!/^com\.[A-Za-z0-9._-]{1,180}$/.test(configured.label)) return undefined;
-  const plistPath = configured.plistPath;
-  if (plistPath !== undefined && (!isAbsolute(plistPath) || !existsSync(plistPath))) return undefined;
-  return {
-    uid,
-    domain: `gui/${uid}`,
-    target: `gui/${uid}/${configured.label}`,
-    label: configured.label,
-    plistPath: plistPath ?? join(homedir(), 'Library', 'LaunchAgents', `${configured.label}.plist`),
-  };
-}
-
-function recoveryTunnelService(config: RecoveryConfig, uid: number): LaunchdService | undefined {
-  return tunnelLaunchdService(configuredRecoveryTunnel(config), uid);
-}
-
-function recoverySystemdTunnelUnit(config: RecoveryConfig): string | undefined {
-  const configured = configuredRecoveryTunnel(config);
-  if (!configured || configured.platform !== 'systemd-user') return undefined;
-  const unitName = configured.unitName.trim();
-  if (!/^[A-Za-z0-9_.@-]{1,180}\.service$/.test(unitName)) return undefined;
-  return unitName;
-}
-
-function primaryPublicTunnelService(config: RecoveryConfig, uid: number): LaunchdService | undefined {
-  return tunnelLaunchdService(configuredPrimaryPublicTunnel(config), uid);
-}
-
-function tunnelRepairAllowed(config: RecoveryConfig, now: number): boolean {
-  const cooldownMs = configuredRecoveryTunnel(config)?.cooldownMs ?? 60_000;
-  const prior = json<{ lastAttemptAt?: unknown }>(publicTunnelRepairStatePath(config));
-  return typeof prior?.lastAttemptAt !== 'number' || now - prior.lastAttemptAt >= cooldownMs;
-}
-
 async function verifyRecoveryTunnelRepairSurface(config: RecoveryConfig): Promise<VerifyResult> {
   // Recovery tunnel repair is a bootstrap control-plane operation. It must not
   // depend on the primary public MCP/Connector transport that Recovery exists
@@ -7851,499 +7271,20 @@ export async function repairPublicTunnel(
   config: RecoveryConfig,
   dependencies: PublicTunnelRepairDependencies = {},
 ): Promise<PublicTunnelRepairResult> {
-  const verify = dependencies.verify ?? verifyRecoveryTunnelRepairSurface;
-  // The repair runs in-process with the Recovery gateway it protects, so the
-  // local precondition uses the same bounded surface instead of strict
-  // whole-Runtime verification.
-  const verifyLocal = dependencies.verifyLocal ?? verifyRecoveryTunnelRepairSurface;
-  const now = dependencies.now ?? Date.now;
-  const wait = dependencies.sleep ?? sleep;
-  const runCommand = dependencies.runCommand ?? command;
-  const initial = await verify(config);
-  const configured = configuredRecoveryTunnel(config);
-  if (!configured)
-    return {
-      ok: false,
-      attempted: false,
-      noOp: true,
-      detail: 'public tunnel repair is not configured',
-      verify: initial,
-    };
-  const localVerify = await verifyLocal(config);
-  const tunnelProbe =
-    configured.platform === 'openai-secure-tunnel'
-      ? initial.probes.recovery_tunnel_runtime
-      : (initial.probes.recovery_external_http ?? initial.probes.external_mcp_http);
-  const initialOpenAiObservation =
-    configured.platform === 'openai-secure-tunnel' ? openAiTunnelObservationFromProbe(tunnelProbe) : undefined;
-  const initialOpenAiReachability = isUpstreamOpenAiControlPlaneIncident(initialOpenAiObservation)
-    ? await (dependencies.probeOpenAiReachability ?? probeOpenAiApiReachability)(config)
-    : undefined;
-  const allowInitialOpenAiControlPlaneReconnect = initialOpenAiReachability?.ok === true;
-  if (!isExternalTunnelFailure(config, initial, localVerify, allowInitialOpenAiControlPlaneReconnect)) {
-    const blockedByFreshOpenAiEgress =
-      isUpstreamOpenAiControlPlaneIncident(initialOpenAiObservation) && initialOpenAiReachability?.ok === false;
-    return {
-      ok: tunnelProbe?.ok === true,
-      attempted: false,
-      noOp: true,
-      detail: blockedByFreshOpenAiEgress
-        ? `Recovery OpenAI tunnel has degraded control-plane polling and fresh outbound OpenAI transport is unavailable: ${initialOpenAiReachability!.detail}`
-        : 'Recovery tunnel repair requires a healthy local runtime and failed managed Recovery tunnel',
-      verify: initial,
-      localVerify,
-    };
-  }
-
-  let serviceLabel: string;
-  let serviceTarget: string;
-  let launchdService: LaunchdService | undefined;
-  let systemdUnitName: string | undefined;
-  if (configured.platform === 'launchd') {
-    if ((dependencies.platform ?? process.platform) !== 'darwin') {
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: 'configured launchd public tunnel can only be repaired on macOS',
-        verify: initial,
-        localVerify,
-      };
-    }
-    const uid = await (dependencies.currentUid ?? currentUid)();
-    launchdService = uid === undefined ? undefined : recoveryTunnelService(config, uid);
-    if (!launchdService)
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: 'public tunnel launchd configuration is invalid or unavailable',
-        verify: initial,
-        localVerify,
-      };
-    serviceLabel = launchdService.label;
-    serviceTarget = launchdService.target;
-  } else if (configured.platform === 'systemd-user') {
-    if ((dependencies.platform ?? process.platform) !== 'linux') {
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: 'configured systemd-user public tunnel can only be repaired on Linux',
-        verify: initial,
-        localVerify,
-      };
-    }
-    systemdUnitName = recoverySystemdTunnelUnit(config);
-    if (!systemdUnitName)
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: 'public tunnel systemd-user configuration is invalid',
-        verify: initial,
-        localVerify,
-      };
-    const loaded = await runCommand(
-      'systemctl',
-      ['--user', 'show', '--property=LoadState', '--value', systemdUnitName],
-      5_000,
-    );
-    if (!loaded.ok || loaded.stdout.trim() !== 'loaded') {
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: `public tunnel systemd-user unit is not loaded: ${systemdUnitName}`,
-        verify: initial,
-        localVerify,
-      };
-    }
-    serviceLabel = systemdUnitName;
-    serviceTarget = systemdUnitName;
-  } else {
-    serviceLabel = configured.alias;
-    serviceTarget = `tunnel-client:${configured.alias}`;
-    const observed = await observeOpenAiRecoveryTunnel(config, runCommand);
-    if (observed?.observedTunnelId && !observed.tunnelMatches) {
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: `OpenAI tunnel alias ${configured.alias} is already bound to a different tunnel id`,
-        serviceLabel,
-        serviceTarget,
-        verify: initial,
-        localVerify,
-      };
-    }
-    if (observed?.profilePath && !observed.endpointMatches) {
-      return {
-        ok: false,
-        attempted: false,
-        noOp: true,
-        detail: `OpenAI tunnel alias ${configured.alias} is already bound to a different MCP endpoint`,
-        serviceLabel,
-        serviceTarget,
-        verify: initial,
-        localVerify,
-      };
-    }
-  }
-
-  if (!tunnelRepairAllowed(config, now())) {
-    return {
-      ok: false,
-      attempted: false,
-      noOp: true,
-      detail: 'public tunnel repair is in cooldown',
-      serviceLabel,
-      serviceTarget,
-      verify: initial,
-      localVerify,
-    };
-  }
-
-  const locked = await withLock(config, { action: 'repair_public_tunnel' }, async () => {
-    // Recheck after acquiring ownership so a concurrent watchdog never causes a restart storm.
-    const before = await verify(config);
-    const localBefore = await verifyLocal(config);
-    const beforeProbe =
-      configured.platform === 'openai-secure-tunnel'
-        ? before.probes.recovery_tunnel_runtime
-        : (before.probes.recovery_external_http ?? before.probes.external_mcp_http);
-    const beforeOpenAiObservation =
-      configured.platform === 'openai-secure-tunnel' ? openAiTunnelObservationFromProbe(beforeProbe) : undefined;
-    const beforeOpenAiReachability = isUpstreamOpenAiControlPlaneIncident(beforeOpenAiObservation)
-      ? await (dependencies.probeOpenAiReachability ?? probeOpenAiApiReachability)(config)
-      : undefined;
-    const allowBeforeOpenAiControlPlaneReconnect = beforeOpenAiReachability?.ok === true;
-    if (!isExternalTunnelFailure(config, before, localBefore, allowBeforeOpenAiControlPlaneReconnect)) {
-      const blockedByFreshOpenAiEgress =
-        isUpstreamOpenAiControlPlaneIncident(beforeOpenAiObservation) && beforeOpenAiReachability?.ok === false;
-      return {
-        ok: beforeProbe?.ok === true,
-        attempted: false,
-        noOp: true,
-        detail: blockedByFreshOpenAiEgress
-          ? `Recovery OpenAI tunnel still has degraded control-plane polling and fresh outbound OpenAI transport is unavailable: ${beforeOpenAiReachability!.detail}`
-          : 'Recovery tunnel recovered before restart',
-        serviceLabel,
-        serviceTarget,
-        verify: before,
-        localVerify: localBefore,
-      };
-    }
-    writeJson(publicTunnelRepairStatePath(config), { lastAttemptAt: now(), serviceLabel, serviceTarget });
-
-    if (configured.platform === 'launchd') {
-      const started = await ensureLaunchdServiceStarted(launchdService!, runCommand);
-      if (!started.ok) {
-        audit(config, 'public_tunnel_restart_failed', { serviceLabel, serviceTarget, detail: started.detail });
-        return {
-          ok: false,
-          attempted: true,
-          detail: started.detail,
-          serviceLabel,
-          serviceTarget,
-          verify: before,
-          localVerify: localBefore,
-        };
-      }
-    } else if (configured.platform === 'systemd-user') {
-      const restarted = await runCommand('systemctl', ['--user', 'restart', systemdUnitName!], 15_000);
-      if (!restarted.ok) {
-        const detail = `systemd-user restart failed: ${restarted.stderr || restarted.stdout || restarted.status}`;
-        audit(config, 'public_tunnel_restart_failed', { serviceLabel, serviceTarget, detail });
-        return {
-          ok: false,
-          attempted: true,
-          detail,
-          serviceLabel,
-          serviceTarget,
-          verify: before,
-          localVerify: localBefore,
-        };
-      }
-    } else {
-      const observed = await observeOpenAiRecoveryTunnel(config, runCommand);
-      if (observed?.observedTunnelId && !observed.tunnelMatches) {
-        const detail = `OpenAI tunnel alias ${configured.alias} changed ownership to ${observed.observedTunnelId}; refusing to repoint it`;
-        audit(config, 'public_tunnel_restart_failed', { serviceLabel, serviceTarget, detail });
-        return {
-          ok: false,
-          attempted: false,
-          noOp: true,
-          detail,
-          serviceLabel,
-          serviceTarget,
-          verify: before,
-          localVerify: localBefore,
-        };
-      }
-      if (observed?.profilePath && !observed.endpointMatches) {
-        const detail = `OpenAI tunnel alias ${configured.alias} targets a different MCP endpoint; refusing to repoint it`;
-        audit(config, 'public_tunnel_restart_failed', { serviceLabel, serviceTarget, detail });
-        return {
-          ok: false,
-          attempted: false,
-          noOp: true,
-          detail,
-          serviceLabel,
-          serviceTarget,
-          verify: before,
-          localVerify: localBefore,
-        };
-      }
-      let args: string[];
-      try {
-        args = openAiSecureTunnelConnectArgs({
-          alias: configured.alias,
-          tunnelId: configured.tunnelId,
-          mcpServerUrl: configured.mcpServerUrl,
-          runtimeApiKeyRef: configured.runtimeApiKeyRef,
-          profile: configured.profile,
-          profileDir: configured.profileDir,
-          adminProfile: configured.adminProfile,
-        });
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : 'OpenAI tunnel runtime configuration is invalid';
-        audit(config, 'public_tunnel_restart_failed', { serviceLabel, serviceTarget, detail });
-        return {
-          ok: false,
-          attempted: false,
-          noOp: true,
-          detail,
-          serviceLabel,
-          serviceTarget,
-          verify: before,
-          localVerify: localBefore,
-        };
-      }
-      const connected = await runCommand(
-        'tunnel-client',
-        args,
-        Math.max(30_000, configured.postRestartVerifyTimeoutMs ?? 20_000),
-        {
-          cwd: tunnelClientWorkingDirectory(config.controllerHome),
-        },
-      );
-      if (!connected.ok) {
-        const detail = `OpenAI Secure MCP Tunnel runtime connect failed: ${connected.stderr || connected.stdout || connected.status}`;
-        audit(config, 'public_tunnel_restart_failed', { serviceLabel, serviceTarget, detail });
-        return {
-          ok: false,
-          attempted: true,
-          detail,
-          serviceLabel,
-          serviceTarget,
-          verify: before,
-          localVerify: localBefore,
-        };
-      }
-    }
-
-    const timeoutMs = configured.postRestartVerifyTimeoutMs ?? 20_000;
-    const deadline = now() + timeoutMs;
-    let after = before;
-    while (now() < deadline) {
-      await wait(1_000);
-      if (configured.platform === 'openai-secure-tunnel') {
-        const observed = await observeOpenAiRecoveryTunnel(config, runCommand);
-        if (!observed?.ok) continue;
-      }
-      after = await verify(config);
-      const recovered =
-        configured.platform === 'openai-secure-tunnel'
-          ? after.probes.recovery_tunnel_runtime?.ok === true
-          : (after.probes.recovery_external_http ?? after.probes.external_mcp_http)?.ok === true;
-      if (recovered) {
-        audit(config, 'public_tunnel_restart_succeeded', { serviceLabel, serviceTarget });
-        return {
-          ok: true,
-          attempted: true,
-          detail: 'public tunnel service restarted and external tunnel readiness verified',
-          serviceLabel,
-          serviceTarget,
-          verify: after,
-          localVerify: await verifyLocal(config),
-        };
-      }
-    }
-    after = await verify(config);
-    audit(config, 'public_tunnel_restart_unverified', { serviceLabel, serviceTarget });
-    return {
-      ok: false,
-      attempted: true,
-      detail: 'public tunnel service restarted but external tunnel readiness did not recover before timeout',
-      serviceLabel,
-      serviceTarget,
-      verify: after,
-      localVerify: await verifyLocal(config),
-    };
+  return executePublicTunnelRepair(config, dependencies, {
+    withLock,
+    recoveryBusyDetail,
+    verifySurface: verifyRecoveryTunnelRepairSurface,
   });
-  if (!locked.acquired)
-    return {
-      ok: false,
-      attempted: false,
-      noOp: true,
-      detail: recoveryBusyDetail(locked.owner),
-      serviceLabel,
-      serviceTarget,
-      verify: initial,
-      localVerify,
-    };
-  return locked.value;
-}
-
-export interface RecoveryGatewayRestartResult {
-  ok: boolean;
-  attempted: boolean;
-  noOp?: boolean;
-  detail: string;
-  serviceTarget?: string;
-}
-
-export interface RecoveryWatchdogRestartResult {
-  ok: boolean;
-  attempted: boolean;
-  noOp?: boolean;
-  detail: string;
-  serviceTarget?: string;
-}
-
-interface RecoveryRoleRestartDependencies {
-  platform?: NodeJS.Platform;
-  currentUid?: () => Promise<number | undefined>;
-  runCommand?: CommandRunner;
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-}
-
-export interface RecoveryGatewayRestartDependencies extends RecoveryRoleRestartDependencies {
-  probeGateway?: (config: RecoveryConfig) => Promise<{ ok: boolean; detail: string }>;
-}
-
-export interface RecoveryWatchdogRestartDependencies extends RecoveryRoleRestartDependencies {
-  probeWatchdog?: (config: RecoveryConfig) => Promise<{ ok: boolean; detail: string }>;
-}
-
-function recoveryRoleLaunchdService(config: RecoveryConfig, uid: number, _role: 'gateway'): LaunchdService {
-  const label = RECOVERY_DAEMON_LABEL;
-  const generated = join(recoveryRoot(config), 'launchd', `${label}.plist`);
-  const installed = join(homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
-  return {
-    uid,
-    domain: `gui/${uid}`,
-    target: `gui/${uid}/${label}`,
-    label,
-    plistPath: existsSync(installed) ? installed : generated,
-  };
-}
-
-async function probeRecoveryGateway(config: RecoveryConfig): Promise<{ ok: boolean; detail: string }> {
-  if (!config.gateway) return { ok: false, detail: 'Recovery Gateway is not configured' };
-  return probe(
-    createRecoveryHttpTransport(config.controllerHome),
-    `http://${config.gateway.host}:${config.gateway.port}/health`,
-  );
-}
-
-async function restartRecoveryRole(input: {
-  config: RecoveryConfig;
-  role: 'gateway';
-  action: 'restart_recovery_gateway';
-  check: (config: RecoveryConfig) => Promise<{ ok: boolean; detail: string }>;
-  dependencies: RecoveryRoleRestartDependencies;
-}): Promise<RecoveryGatewayRestartResult> {
-  const display = 'Recovery daemon';
-  if ((input.dependencies.platform ?? process.platform) !== 'darwin')
-    return { ok: false, attempted: false, noOp: true, detail: `${display} launchd restart is only supported on macOS` };
-  const initial = await input.check(input.config);
-  if (initial.ok) return { ok: true, attempted: false, noOp: true, detail: `${display} is already healthy` };
-  const uid = await (input.dependencies.currentUid ?? currentUid)();
-  if (uid === undefined)
-    return { ok: false, attempted: false, noOp: true, detail: `${display} launchd UID is unavailable` };
-  const service = recoveryRoleLaunchdService(input.config, uid, input.role);
-  if (!existsSync(service.plistPath))
-    return {
-      ok: false,
-      attempted: false,
-      noOp: true,
-      detail: `${display} launchd plist is missing: ${service.plistPath}`,
-      serviceTarget: service.target,
-    };
-  const eventPrefix = 'recovery_daemon';
-  const locked = await withLock(input.config, { action: input.action }, async () => {
-    const before = await input.check(input.config);
-    if (before.ok)
-      return {
-        ok: true,
-        attempted: false,
-        noOp: true,
-        detail: `${display} recovered before restart`,
-        serviceTarget: service.target,
-      } satisfies RecoveryGatewayRestartResult;
-    const started = await ensureLaunchdServiceStarted(service, input.dependencies.runCommand ?? command);
-    if (!started.ok) {
-      audit(input.config, `${eventPrefix}_restart_failed`, { serviceTarget: service.target, detail: started.detail });
-      return {
-        ok: false,
-        attempted: true,
-        detail: started.detail,
-        serviceTarget: service.target,
-      } satisfies RecoveryGatewayRestartResult;
-    }
-    const now = input.dependencies.now ?? Date.now;
-    const wait = input.dependencies.sleep ?? sleep;
-    const deadline = now() + 20_000;
-    let observed = before;
-    while (now() < deadline) {
-      await wait(1_000);
-      observed = await input.check(input.config);
-      if (observed.ok) {
-        audit(input.config, `${eventPrefix}_restart_succeeded`, { serviceTarget: service.target });
-        return {
-          ok: true,
-          attempted: true,
-          detail: `${display} restarted and passed local health verification`,
-          serviceTarget: service.target,
-        } satisfies RecoveryGatewayRestartResult;
-      }
-    }
-    audit(input.config, `${eventPrefix}_restart_unverified`, {
-      serviceTarget: service.target,
-      detail: observed.detail,
-    });
-    return {
-      ok: false,
-      attempted: true,
-      detail: `${display} restarted but did not pass local health verification before timeout`,
-      serviceTarget: service.target,
-    } satisfies RecoveryGatewayRestartResult;
-  });
-  if (!locked.acquired)
-    return {
-      ok: false,
-      attempted: false,
-      noOp: true,
-      detail: recoveryBusyDetail(locked.owner),
-      serviceTarget: service.target,
-    };
-  return locked.value;
 }
 
 export async function restartRecoveryGateway(
   config: RecoveryConfig,
   dependencies: RecoveryGatewayRestartDependencies = {},
 ): Promise<RecoveryGatewayRestartResult> {
-  if (!config.gateway) return { ok: false, attempted: false, noOp: true, detail: 'Recovery Gateway is not configured' };
-  return restartRecoveryRole({
-    config,
-    role: 'gateway',
-    action: 'restart_recovery_gateway',
-    check: dependencies.probeGateway ?? probeRecoveryGateway,
-    dependencies,
+  return executeRecoveryGatewayRestart(config, dependencies, {
+    withLock,
+    recoveryBusyDetail,
   });
 }
 

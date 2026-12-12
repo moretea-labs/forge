@@ -301,6 +301,8 @@ export interface PlanContract {
   semanticUpdatedAt?: string;
   /** Thin model-authored working memory. Once present, legacy steps/status cannot rewrite semantic Plan content. */
   semanticContext?: PlanSemanticContext;
+  /** Ephemeral model-authored Advanced Markdown plan (display + minimal metadata only, no step lifecycle). */
+  planMarkdown?: string;
   /** @deprecated Node-local placement compatibility field; absent for a ForgeInstance-scoped Plan. */
   repoId?: string;
   /** Stable Requirement owner. Legacy plans may omit this until portfolio migration. */

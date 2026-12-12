@@ -124,6 +124,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(shellSource.contains("SubsystemDirectWorkspaceView"))
     XCTAssertTrue(shellSource.contains("enabledSubsystems"))
     XCTAssertTrue(shellSource.contains("matchedActions.first"))
+    XCTAssertTrue(shellSource.contains("renameInputFocused"))
   }
 
   func testAssistantFirstNavigationAndInspectorContract() throws {
@@ -169,6 +170,10 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(settingsSource.contains("preferredModelId"))
     XCTAssertTrue(settingsSource.contains("fallbackModelId"))
+    XCTAssertTrue(settingsSource.contains("isCurrentTabLoading"))
+    XCTAssertTrue(settingsSource.contains("SettingsNavGroup"))
+    XCTAssertTrue(settingsSource.contains("settingsNavigationColumn"))
+    XCTAssertTrue(settingsSource.contains("settingsSearchQuery"))
     XCTAssertTrue(settingsSource.contains("case backup"))
     XCTAssertTrue(settingsSource.contains("global_backup"))
 
@@ -185,6 +190,12 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(inboxSource.contains("ForgeSearchField"))
     XCTAssertTrue(inboxSource.contains("includeResolved:"))
     XCTAssertTrue(inboxSource.contains("decision: \"rejected\""))
+
+    let librarySource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/LibraryWorkspaceViews.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(librarySource.contains("pluginSearchQuery"))
     XCTAssertTrue(inboxSource.contains("batchResolve"))
     XCTAssertTrue(inboxSource.contains("userRequestsError"))
 
@@ -202,6 +213,9 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/WorkflowsWorkspaceView.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(workflowsSource.contains("saveWorkflowPolicy"))
+    XCTAssertTrue(workflowsSource.contains("saveWorkflowConfig"))
+    XCTAssertTrue(workflowsSource.contains("uninstallWorkflow"))
+    XCTAssertFalse(workflowsSource.contains("allowAutoLogin"))
+    XCTAssertTrue(workflowsSource.contains("清空搜索"))
   }
 }

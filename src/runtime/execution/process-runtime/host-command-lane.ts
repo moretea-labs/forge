@@ -18,6 +18,12 @@ import { startLightweightHostCommand, type StartLightweightHostCommandInput } fr
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_PROCESS_TIMEOUT_MS, type ProcessHandle } from './types';
 import { claimsForRepositoryCommand, claimsRequireHostCapacity } from './resource-claims';
 import { assertHostWorkCapacity } from '../../resources/leases/host-build-admission';
+import {
+  acquireIosResourceSlot,
+  inferIosResourceSpecFromCommand,
+  type IosResourceSlotHandle,
+  type IosResourceTier,
+} from '../../resources/leases/ios-resource-scheduler';
 
 const HOST_INTERACTIVE_WAIT_DEFAULT_MS = 8_000;
 const HOST_INTERACTIVE_WAIT_MAX_MS = 120_000;
@@ -37,6 +43,16 @@ export interface HostCommandRequest {
   maxOutputBytes?: number;
   commandId?: string;
   signal?: AbortSignal;
+  resourceSchedule?: {
+    queueOnPressure?: boolean;
+    waitForSlotMs?: number;
+    tier?: IosResourceTier;
+    bundleId?: string;
+    scheme?: string;
+    destinationUDID?: string;
+    dedupKey?: string;
+    supersedeExisting?: boolean;
+  };
 }
 
 export interface HostCommandIdentity {
@@ -97,14 +113,41 @@ export async function executeHostCommand(request: HostCommandRequest): Promise<H
   const target = requireHostProcessIdentity(request.controllerHome, request.principalId);
   const cwd = resolveHostCommandCwd(request.cwd);
   const command = request.shellCommand ?? request.command;
-  if (
+  const requiresCapacity = Boolean(
     command &&
-    claimsRequireHostCapacity(
-      claimsForRepositoryCommand(command, target.forgeInstanceId, undefined, undefined, cwd, cwd),
-      command,
-    )
-  ) {
-    assertHostWorkCapacity();
+      claimsRequireHostCapacity(
+        claimsForRepositoryCommand(command, target.forgeInstanceId, undefined, undefined, cwd, cwd),
+        command,
+      ),
+  );
+  let iosSlot: IosResourceSlotHandle | undefined;
+  if (requiresCapacity) {
+    if (request.resourceSchedule?.queueOnPressure) {
+      const inferred = command
+        ? inferIosResourceSpecFromCommand(command, {
+            repoId: target.forgeInstanceId,
+            bundleId: request.resourceSchedule.bundleId,
+            scheme: request.resourceSchedule.scheme,
+            destinationUDID: request.resourceSchedule.destinationUDID,
+            tier: request.resourceSchedule.tier,
+          })
+        : undefined;
+      iosSlot = await acquireIosResourceSlot(request.controllerHome, {
+        repoId: target.forgeInstanceId,
+        kind: inferred?.kind ?? 'host.heavy_command',
+        tier: request.resourceSchedule.tier ?? inferred?.tier ?? 'ci_verify',
+        projectPath: inferred?.projectPath,
+        scheme: request.resourceSchedule.scheme ?? inferred?.scheme,
+        bundleId: request.resourceSchedule.bundleId ?? inferred?.bundleId,
+        destinationUDID: request.resourceSchedule.destinationUDID ?? inferred?.destinationUDID,
+        dedupKey: request.resourceSchedule.dedupKey ?? inferred?.dedupKey,
+        supersedeExisting: request.resourceSchedule.supersedeExisting ?? true,
+        waitForSlotMs: request.resourceSchedule.waitForSlotMs ?? 120_000,
+        signal: request.signal,
+      });
+    } else {
+      assertHostWorkCapacity();
+    }
   }
   const interactiveWaitMs = boundedNumber(
     request.interactiveWaitMs,
@@ -129,6 +172,17 @@ export async function executeHostCommand(request: HostCommandRequest): Promise<H
     ...(request.signal ? { signal: request.signal } : {}),
     principalId: request.principalId.trim(),
   };
-  const started = await startLightweightHostCommand(input);
-  return { handle: started.handle, metrics: started.metrics, target: { ...target, cwd } };
+  try {
+    const started = await startLightweightHostCommand(input);
+    if (iosSlot) {
+      iosSlot.bindProcess({ pid: started.handle.pid, processId: started.handle.processId });
+      if (started.handle.completed) {
+        iosSlot.release();
+      }
+    }
+    return { handle: started.handle, metrics: started.metrics, target: { ...target, cwd } };
+  } catch (error) {
+    iosSlot?.cancel(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
 }

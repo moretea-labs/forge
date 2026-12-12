@@ -272,3 +272,69 @@ export function reconcileFiniteDeliveryTarget(
     items,
   };
 }
+
+
+export interface EphemeralPlanOutlineNode {
+  anchor: string;
+  title: string;
+  depth: number;
+  checked?: boolean;
+  status?: string;
+  detail?: string;
+  ref?: string;
+}
+
+const OUTLINE_META_TAG_RE = /\s*\[(anchor|status|detail|ref):\s*([^\]]+)\]/gi;
+
+/**
+ * Parses model-authored Advanced Markdown into minimal display metadata nodes
+ * without creating PlanStep/Task/Execution business entities (#723).
+ * Status/detail/ref are model-reported presentation hints and never grant authority.
+ */
+export function parseEphemeralPlanOutline(markdown: string): EphemeralPlanOutlineNode[] {
+  const lines = markdown.split(/\r?\n/);
+  const nodes: EphemeralPlanOutlineNode[] = [];
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx]!;
+    const boxMatch = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.+)$/.exec(line);
+    const bulletMatch = boxMatch ? null : /^(\s*)(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line);
+    const match = boxMatch ?? bulletMatch;
+    if (!match) continue;
+
+    const indent = match[1]!.length;
+    const depth = Math.min(Math.floor(indent / 2), 4);
+    const checked = boxMatch ? boxMatch[2]!.toLowerCase() === 'x' : undefined;
+    let rawTitle = (boxMatch ? boxMatch[3]! : match[2]!).trim();
+
+    let anchor: string | undefined;
+    let status: string | undefined;
+    let detail: string | undefined;
+    let ref: string | undefined;
+
+    OUTLINE_META_TAG_RE.lastIndex = 0;
+    let tagMatch: RegExpExecArray | null;
+    while ((tagMatch = OUTLINE_META_TAG_RE.exec(rawTitle)) !== null) {
+      const key = tagMatch[1]!.toLowerCase();
+      const val = tagMatch[2]!.trim();
+      if (!val) continue;
+      if (key === 'anchor') anchor = val;
+      else if (key === 'status') status = val;
+      else if (key === 'detail') detail = val;
+      else if (key === 'ref') ref = val;
+    }
+
+    const title = rawTitle.replace(OUTLINE_META_TAG_RE, '').trim();
+    if (!title) continue;
+
+    nodes.push({
+      anchor: anchor ?? `L${idx + 1}`,
+      title,
+      depth,
+      ...(checked !== undefined ? { checked } : {}),
+      ...(status ? { status } : {}),
+      ...(detail ? { detail } : {}),
+      ...(ref ? { ref } : {}),
+    });
+  }
+  return nodes;
+}

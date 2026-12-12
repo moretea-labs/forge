@@ -11,6 +11,80 @@ enum SettingsTab: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 }
 
+private enum SettingsNavGroup: String, CaseIterable, Identifiable {
+  case general = "基础与体验"
+  case aiAndConnections = "智能体与连接"
+  case securityAndSystem = "安全与系统"
+  var id: String { rawValue }
+}
+
+extension SettingsTab {
+  fileprivate var navGroup: SettingsNavGroup {
+    switch self {
+    case .general:
+      return .general
+    case .models, .credentials:
+      return .aiAndConnections
+    case .security, .backup, .runtime:
+      return .securityAndSystem
+    }
+  }
+
+  fileprivate var systemSymbol: String {
+    switch self {
+    case .general: return "slider.horizontal.3"
+    case .models: return "cpu"
+    case .credentials: return "key"
+    case .security: return "checkmark.shield"
+    case .backup: return "externaldrive"
+    case .runtime: return "stethoscope"
+    }
+  }
+
+  fileprivate var subtitle: String {
+    switch self {
+    case .general:
+      return "外观主题与当前工作区默认授权策略。"
+    case .models:
+      return "模型编排路由、服务配置、连通性测试与受管 API Key。"
+    case .credentials:
+      return "统一管理外部服务的代理凭据、会话绑定与作用域。"
+    case .security:
+      return "工作流外发审批策略、本地安全扫描与权限边界。"
+    case .backup:
+      return "全局配置与隔离数据的灾备导出、校验及恢复预览。"
+    case .runtime:
+      return "本地运行环境健康度、MCP 连接状态与磁盘缓存清理。"
+    }
+  }
+
+  fileprivate var searchKeywords: String {
+    switch self {
+    case .general:
+      return "外观 主题 亮色 暗色 通用 权限 请求确认 完全访问 theme appearance permission general"
+    case .models:
+      return "模型 路由 编排 服务 api key provider routing auto model fallback"
+    case .credentials:
+      return "凭据 密钥 账号 登录 oauth vault credential token session mfa"
+    case .security:
+      return "授权 安全 策略 矩阵 扫描 审批 policy security scan workflow approval"
+    case .backup:
+      return "数据 备份 恢复 灾备 迁移 导出 backup restore export migration"
+    case .runtime:
+      return "运行 环境 诊断 清理 缓存 连接 runtime diagnostics cleanup mcp"
+    }
+  }
+
+  fileprivate func matchesSearch(_ query: String) -> Bool {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !q.isEmpty else { return true }
+    return rawValue.lowercased().contains(q)
+      || subtitle.lowercased().contains(q)
+      || searchKeywords.lowercased().contains(q)
+      || navGroup.rawValue.lowercased().contains(q)
+  }
+}
+
 private enum BackupExportModeOption: String, CaseIterable, Identifiable {
   case fullBackup = "full_backup"
   case designOnly = "design_only"
@@ -63,14 +137,9 @@ private struct BackupRestorePreviewState {
   let domains: [BackupRestoreDomainPreviewItem]
 }
 
-private struct WorkflowPolicyTarget: Identifiable {
-  let workflowId: String
-  let title: String
-  let isRegistered: Bool
-  var id: String { workflowId }
-}
 
-/// Open-canvas Settings view: 5 unified tabs in the 44pt header, zero enclosing card walls.
+/// Scalable two-column open-canvas Settings workspace:
+/// grouped searchable navigation sidebar on the left + focused open-canvas detail on the right.
 struct SettingsWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @Binding var sidebarCollapsed: Bool
@@ -78,6 +147,7 @@ struct SettingsWorkspaceView: View {
   @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
+  @State private var settingsSearchQuery = ""
 
   // Model testing & credential management state
   @State private var testingProviderId: String?
@@ -94,9 +164,6 @@ struct SettingsWorkspaceView: View {
   @State private var enrollAccount = ""
   @State private var enrollScopes: Set<String> = ["read"]
   @State private var enrollMfaRequired = true
-
-  // Workflow policy saving state
-  @State private var savingPolicyId: String?
 
   // Runtime cleanup state
   @State private var cleanupLoading = false
@@ -141,27 +208,25 @@ struct SettingsWorkspaceView: View {
       || enrollScopes.contains("payment")
   }
 
-  private var workflowPolicyTargets: [WorkflowPolicyTarget] {
-    let presets: [(String, String)] = [
-      ("content-publish", "内容发布与跨平台同步"),
-      ("daily-inbox-brief", "每日收件箱与待办晨报"),
-      ("repo-review-verify", "代码改动审查与自动化验证"),
-    ]
-    var seen = Set<String>()
-    var list: [WorkflowPolicyTarget] = []
-    for wf in model.workflowCatalog {
-      if seen.insert(wf.workflowId).inserted {
-        list.append(
-          WorkflowPolicyTarget(
-            workflowId: wf.workflowId, title: wf.displayTitle, isRegistered: true))
-      }
+  private var isCurrentTabLoading: Bool {
+    switch tab {
+    case .general:
+      return false
+    case .models:
+      return model.settingsLoading
+    case .credentials:
+      return model.brokeredCredentialsLoading
+    case .security:
+      return model.workflowGovernanceLoading || model.securityScanLoading
+    case .backup:
+      return backupLoading
+    case .runtime:
+      return model.runtimeLoading || model.connectionLoading
     }
-    for (id, title) in presets {
-      if seen.insert(id).inserted {
-        list.append(WorkflowPolicyTarget(workflowId: id, title: title, isRegistered: false))
-      }
-    }
-    return list
+  }
+
+  private var filteredSettingsTabs: [SettingsTab] {
+    SettingsTab.allCases.filter { $0.matchesSearch(settingsSearchQuery) }
   }
 
   var body: some View {
@@ -176,36 +241,173 @@ struct SettingsWorkspaceView: View {
         }
       },
       trailing: {
-        ForgeInlineTabBar(
-          options: SettingsTab.allCases,
-          selection: $tab,
-          title: { $0.rawValue }
-        )
-      }
-    ) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
-          switch tab {
-          case .general:
-            generalSection
-          case .models:
-            modelsSection
-          case .credentials:
-            credentialsVaultSection
-          case .security:
-            securityAndPoliciesSection
-          case .backup:
-            backupSection
-          case .runtime:
-            runtimeSection
+        HStack(spacing: 8) {
+          ForgeMetaBadge(text: tab.rawValue, tone: .neutral)
+          if tab != .general {
+            ForgeFlatIconButton(
+              systemName: "arrow.clockwise",
+              helpText: "刷新当前设置页",
+              isLoading: isCurrentTabLoading
+            ) {
+              Task { await loadDataForTab(tab) }
+            }
           }
         }
-        .frame(maxWidth: 820, alignment: .leading)
-        .padding(theme.metrics.canvasPadding)
+      }
+    ) {
+      HStack(spacing: 0) {
+        settingsNavigationColumn
+          .frame(width: 216)
+          .frame(maxHeight: .infinity)
+
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(width: 0.5)
+
+        ScrollView {
+          VStack(alignment: .leading, spacing: 24) {
+            settingsDetailHeader
+
+            switch tab {
+            case .general:
+              generalSection
+            case .models:
+              modelsSection
+            case .credentials:
+              credentialsVaultSection
+            case .security:
+              securityAndPoliciesSection
+            case .backup:
+              backupSection
+            case .runtime:
+              runtimeSection
+            }
+          }
+          .frame(maxWidth: 820, alignment: .leading)
+          .padding(theme.metrics.canvasPadding)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
       .task(id: tab) {
         await loadDataForTab(tab)
       }
+    }
+  }
+
+  private var settingsNavigationColumn: some View {
+    let matches = filteredSettingsTabs
+    let trimmed = settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    return VStack(alignment: .leading, spacing: 0) {
+      ForgeSearchField(placeholder: "搜索设置…", text: $settingsSearchQuery)
+        .onSubmit {
+          if let first = matches.first {
+            tab = first
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          if matches.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("未找到与「\(trimmed)」匹配的设置项。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .fixedSize(horizontal: false, vertical: true)
+              Button("清空搜索") {
+                settingsSearchQuery = ""
+              }
+              .buttonStyle(.forgeSecondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+          } else {
+            ForEach(SettingsNavGroup.allCases) { group in
+              let groupTabs = matches.filter { $0.navGroup == group }
+              if !groupTabs.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(group.rawValue)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 2)
+
+                  ForEach(groupTabs) { item in
+                    settingsNavRow(item)
+                  }
+                }
+              }
+            }
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+      }
+    }
+    .background(theme.surfaces.canvasRecessed.color.opacity(0.45))
+  }
+
+  private func settingsNavRow(_ item: SettingsTab) -> some View {
+    let isSelected = tab == item
+    return Button {
+      tab = item
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: item.systemSymbol)
+          .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+          .foregroundStyle(
+            isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
+          )
+          .frame(width: 16)
+        Text(item.rawValue)
+          .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+          .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        if item == .models {
+          Circle()
+            .fill(
+              model.selectedProviderReady
+                ? theme.semantic.delivered.color : theme.semantic.decision.color
+            )
+            .frame(width: 6, height: 6)
+        } else if item == .credentials && !model.brokeredCredentials.isEmpty {
+          Text("\(model.brokeredCredentials.count)")
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+      }
+      .padding(.horizontal, 10)
+      .frame(height: 30)
+      .background(
+        isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+        in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .forgeHoverFill(cornerRadius: theme.radii.control)
+  }
+
+  private var settingsDetailHeader: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Image(systemName: tab.systemSymbol)
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(theme.semantic.accent.color)
+        Text(tab.rawValue)
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+      }
+      Text(tab.subtitle)
+        .font(.system(size: 12))
+        .foregroundStyle(theme.ink.secondary.color)
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+        .padding(.top, 6)
     }
   }
 
@@ -901,64 +1103,61 @@ struct SettingsWorkspaceView: View {
   private var securityAndPoliciesSection: some View {
     VStack(alignment: .leading, spacing: 24) {
       ForgeOpenSection(
-        "工作流授权策略矩阵",
-        subtitle: "为每个工作流独立控制是否允许代理自动登录，以及对外写入前是否强制经过人工审批。"
+        "工作流权限与动态绑定概览",
+        subtitle: "各工作流包自主声明的权限边界、风险审批门禁与凭据绑定状态（在「工作流」页中按声明动态配置）。"
       ) {
-        ForgeListContainer {
-          ForEach(Array(workflowPolicyTargets.enumerated()), id: \.element.id) { idx, target in
-            let policy = model.workflowPolicy(for: target.workflowId)
-            let isSaving = savingPolicyId == target.workflowId
-            ForgeListRow(showDivider: idx < workflowPolicyTargets.count - 1, verticalPadding: 10) {
-              HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 6) {
-                    Text(target.title)
-                      .font(.system(size: 12.5, weight: .semibold))
-                      .foregroundStyle(theme.ink.primary.color)
+        if model.workflowCatalog.isEmpty {
+          ForgeInlineEmptyNotice("当前尚未安装任何工作流包；安装后将在此展示其声明权限与绑定状态。")
+        } else {
+          ForgeListContainer {
+            ForEach(Array(model.workflowCatalog.enumerated()), id: \.element.id) { idx, wf in
+              ForgeListRow(showDivider: idx < model.workflowCatalog.count - 1, verticalPadding: 10) {
+                HStack(spacing: 12) {
+                  VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                      Text(wf.displayTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.ink.primary.color)
+                      ForgeMetaBadge(
+                        text: wf.isActive ? "已启用" : "已停用",
+                        tone: wf.isActive ? .positive : .neutral
+                      )
+                      if let risk = wf.riskLevel, !risk.isEmpty {
+                        ForgeMetaBadge(
+                          text: wf.requiresApproval ? "\(risk) · 需审批" : risk,
+                          tone: wf.requiresApproval ? .caution : .neutral
+                        )
+                      }
+                    }
+                    HStack(spacing: 8) {
+                      Text(wf.workflowId)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                      if !wf.permissions.isEmpty {
+                        Text("权限：\(wf.permissions.joined(separator: ", "))")
+                          .font(.system(size: 10.5))
+                          .foregroundStyle(theme.ink.secondary.color)
+                          .lineLimit(1)
+                      }
+                    }
+                  }
+
+                  Spacer()
+
+                  if !wf.bindingsContract.isEmpty {
                     ForgeMetaBadge(
-                      text: target.isRegistered ? "已注册" : "蓝图预设",
-                      tone: target.isRegistered ? .positive : .neutral
+                      text: "绑定 \(wf.boundCount)/\(wf.bindingsContract.count)",
+                      tone: wf.boundCount >= wf.bindingsContract.filter(\.required).count
+                        ? .positive : .caution
                     )
                   }
-                  Text(target.workflowId)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                }
-
-                Spacer()
-
-                Button(policy.allowAutoLogin ? "自动登录：开" : "自动登录：关") {
-                  savingPolicyId = target.workflowId
-                  Task {
-                    await model.saveWorkflowPolicy(
-                      workflowId: target.workflowId,
-                      allowAutoLogin: !policy.allowAutoLogin,
-                      requireApprovalBeforeExternalWrite: policy.requireApprovalBeforeExternalWrite,
-                      notes: policy.notes
+                  if !wf.configSchema.isEmpty {
+                    ForgeMetaBadge(
+                      text: "参数 \(wf.config?.values.count ?? 0)/\(wf.configSchema.count)",
+                      tone: .neutral
                     )
-                    savingPolicyId = nil
                   }
                 }
-                .buttonStyle(policy.allowAutoLogin ? .forgePrimary : .forgeSecondary)
-                .disabled(isSaving)
-
-                Button(policy.requireApprovalBeforeExternalWrite ? "外发确认：开" : "外发确认：关") {
-                  savingPolicyId = target.workflowId
-                  Task {
-                    await model.saveWorkflowPolicy(
-                      workflowId: target.workflowId,
-                      allowAutoLogin: policy.allowAutoLogin,
-                      requireApprovalBeforeExternalWrite: !policy
-                        .requireApprovalBeforeExternalWrite,
-                      notes: policy.notes
-                    )
-                    savingPolicyId = nil
-                  }
-                }
-                .buttonStyle(
-                  policy.requireApprovalBeforeExternalWrite ? .forgeSecondary : .forgeDestructive
-                )
-                .disabled(isSaving)
               }
             }
           }

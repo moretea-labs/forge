@@ -4,6 +4,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import {
   flushMcpDiagnostics,
+  readMcpDiagnosticIntegrity,
   readRecentMcpTransportEvents,
   recordMcpHttpTransportSpan,
   recordMcpTiming,
@@ -248,5 +249,66 @@ describe('MCP timing diagnostics', () => {
     await flushMcpDiagnostics(home);
     expect(existsSync(`${current}.previous`)).toBe(true);
     expect(readFileSync(current, 'utf8')).toContain('repository_list');
+  });
+
+  test('tracks bounded queue-full drops and malformed tail lines without blocking', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-mcp-timing-integrity-'));
+    homes.push(home);
+
+    for (let i = 0; i < 4_105; i += 1) {
+      recordMcpTiming(home, {
+        tool: 'rh_status',
+        layer: 'canonical_runtime',
+        outcome: 'ok',
+        totalToolDurationMs: 1,
+      });
+    }
+    await flushMcpDiagnostics(home);
+
+    const integrity = readMcpDiagnosticIntegrity(home);
+    expect(integrity.integrity).toBe('degraded');
+    expect(integrity.totalEnqueuedCount).toBe(4_096);
+    expect(integrity.totalWrittenCount).toBe(4_096);
+    expect(integrity.totalDroppedQueueFullCount).toBe(9);
+    expect(integrity.totalDroppedWriteErrorCount).toBe(0);
+    expect(integrity.totalWriteFailureCount).toBe(0);
+    expect(integrity.ledgers[0]?.lastDroppedAt).toBeDefined();
+
+    // Inject a malformed line into the JSONL tail and verify summary reports degraded integrity
+    const timingsPath = join(home, 'audit', 'mcp-timings.jsonl');
+    writeFileSync(timingsPath, `${readFileSync(timingsPath, 'utf8')}{broken-json\n`);
+    const summary = readRecentMcpTimingSummary(home);
+    expect(summary.observation).toBe('observed');
+    expect(summary.diagnosticIntegrity.integrity).toBe('degraded');
+    expect(summary.diagnosticIntegrity.malformedTailLineCount).toBe(1);
+    expect(summary.diagnosticIntegrity.totalDroppedQueueFullCount).toBe(9);
+  });
+
+  test('tracks write-failure queue clears without throwing or blocking', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-mcp-timing-write-fail-'));
+    homes.push(home);
+    // Block audit directory creation by placing a regular file at <home>/audit
+    writeFileSync(join(home, 'audit'), 'not-a-directory');
+
+    recordMcpTiming(home, { tool: 'rh_status', totalToolDurationMs: 2 });
+    recordMcpTiming(home, { tool: 'repository_list', totalToolDurationMs: 3 });
+    await flushMcpDiagnostics(home);
+
+    const integrity = readMcpDiagnosticIntegrity(home);
+    expect(integrity.integrity).toBe('degraded');
+    expect(integrity.totalEnqueuedCount).toBe(2);
+    expect(integrity.totalWrittenCount).toBe(0);
+    expect(integrity.totalWriteFailureCount).toBe(1);
+    expect(integrity.totalDroppedWriteErrorCount).toBe(2);
+    expect(integrity.ledgers[0]).toMatchObject({
+      fileName: 'mcp-timings.jsonl',
+      pendingCount: 0,
+      pendingBytes: 0,
+      writeFailureCount: 1,
+      droppedWriteErrorCount: 2,
+    });
+    expect(integrity.ledgers[0]?.lastWriteErrorCode).toBeDefined();
+    expect(integrity.ledgers[0]?.lastWriteErrorAt).toBeDefined();
+    expect(integrity.ledgers[0]?.lastDroppedAt).toBeDefined();
   });
 });

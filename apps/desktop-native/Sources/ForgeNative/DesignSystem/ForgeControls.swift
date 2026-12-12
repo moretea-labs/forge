@@ -155,6 +155,7 @@ struct ForgeSegmentedControl<Option: Hashable>: View {
               if isSelected {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                   .fill(theme.surfaces.card.color)
+                  .shadow(color: .black.opacity(theme.isDark ? 0.28 : 0.055), radius: 2, y: 1)
                   .matchedGeometryEffect(id: "forge.segmented.pill", in: indicatorNamespace)
               }
             }
@@ -221,6 +222,7 @@ struct ForgeInlineTabBar<Option: Hashable>: View {
               if isSelected {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                   .fill(theme.surfaces.card.color)
+                  .shadow(color: .black.opacity(theme.isDark ? 0.28 : 0.055), radius: 2, y: 1)
                   .matchedGeometryEffect(id: "forge.inlineTab.pill", in: tabNamespace)
               }
             }
@@ -307,8 +309,12 @@ struct ForgeSearchField: View {
     .padding(.horizontal, 9)
     .frame(height: 28)
     .background(
-      theme.surfaces.input.color,
-      in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+      theme.surfaces.canvasRecessed.color,
+      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
     )
   }
 }
@@ -316,7 +322,7 @@ struct ForgeSearchField: View {
 /// Strictly flat hover-only menu trigger (no bezel, no persistent fill, no blue popup link).
 /// Enforces DESIGN_SYSTEM.md: "Dropdown triggers are flat: no bezel, persistent fill, raised popup button."
 struct ForgeFlatMenuTrigger<MenuContent: View>: View {
-  let systemName: String
+  let systemName: String?
   let helpText: String
   var title: String? = nil
   @ViewBuilder let menuContent: MenuContent
@@ -324,7 +330,7 @@ struct ForgeFlatMenuTrigger<MenuContent: View>: View {
   @State private var hovering = false
 
   init(
-    systemName: String = "ellipsis",
+    systemName: String? = "ellipsis",
     helpText: String,
     title: String? = nil,
     @ViewBuilder menuContent: () -> MenuContent
@@ -340,8 +346,10 @@ struct ForgeFlatMenuTrigger<MenuContent: View>: View {
       menuContent
     } label: {
       HStack(spacing: 4) {
-        Image(systemName: systemName)
-          .font(.system(size: 12, weight: .medium))
+        if let systemName {
+          Image(systemName: systemName)
+            .font(.system(size: 12, weight: .medium))
+        }
         if let title {
           Text(title)
             .font(.system(size: 11.5, weight: .medium))
@@ -361,6 +369,7 @@ struct ForgeFlatMenuTrigger<MenuContent: View>: View {
     }
     .menuStyle(.borderlessButton)
     .menuIndicator(.hidden)
+    .tint(theme.ink.secondary.color)
     .fixedSize()
     .help(helpText)
     .accessibilityLabel(helpText)

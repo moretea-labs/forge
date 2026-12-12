@@ -161,9 +161,13 @@ struct ForgeExtensionsGalleryView: View {
           pendingRestart: coordinator.pendingRestartIDs.contains(manifest.id),
           htmlEntryContent: selectedSubsystemHTML,
           isLoadingUI: loadingSubsystemUI,
+          onAction: { action, payload in
+            model.handleExtensionAction(
+              sourceSubsystemID: manifest.id, action: action, payload: payload)
+          },
           onInvokeAction: { action, payload in
-            try await model.invokeSubsystemAction(
-              id: manifest.id, actionName: action, params: payload)
+            try await model.invokeExtensionHostBridge(
+              sourceSubsystemID: manifest.id, actionName: action, params: payload)
           },
           onAskAgentModify: { target in
             openInBotDraft("请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移）：")

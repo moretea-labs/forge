@@ -253,7 +253,9 @@ describe('event.automation core capability', () => {
     );
     expect(first.execution).toBe('executed');
     expect(first.receiptKind).toBe('received');
-    expect(first.receipt.value.state).toBe('acknowledged');
+    // Unconnected capability dispatch must remain reconcile_required rather than acknowledged (#718 A37).
+    expect(first.receipt.value.state).toBe('reconcile_required');
+    expect(first.reconcileRequired).toBe(true);
     expect(first.matchedRuleCount).toBe(1);
     expect(first.metrics.modelCallCount).toBe(0);
 

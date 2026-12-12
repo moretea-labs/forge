@@ -89,18 +89,66 @@ public enum ForgeSandboxedWebPolicy {
             if (ok) entry.resolve(dataOrError);
             else entry.reject(new Error(typeof dataOrError === 'string' ? dataOrError : JSON.stringify(dataOrError)));
           };
+          var eventListeners = Object.create(null);
+          window.__forgeDispatchEvent = function(eventName, detail) {
+            var list = eventListeners[eventName] || [];
+            for (var i = 0; i < list.length; i++) {
+              try { list[i](detail); } catch (_) {}
+            }
+          };
+          function postHost(action, payload) {
+            var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.forgeExtension;
+            if (!handler) return false;
+            handler.postMessage({ action: String(action || ''), payload: payload === undefined ? {} : payload });
+            return true;
+          }
+          function invokeHost(action, payload) {
+            return new Promise(function(resolve, reject) {
+              var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.forgeExtension;
+              if (!handler) {
+                reject(new Error('FORGE_EXTENSION_BRIDGE_UNAVAILABLE'));
+                return;
+              }
+              var requestId = 'req_' + (nextId++);
+              pending[requestId] = { resolve: resolve, reject: reject };
+              handler.postMessage({ requestId: requestId, action: String(action || ''), payload: payload === undefined ? [] : payload });
+            });
+          }
           window.forge = {
             invoke: function(action, params) {
-              return new Promise(function(resolve, reject) {
-                var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.forgeExtension;
-                if (!handler) {
-                  reject(new Error('FORGE_EXTENSION_BRIDGE_UNAVAILABLE'));
-                  return;
-                }
-                var requestId = 'req_' + (nextId++);
-                pending[requestId] = { resolve: resolve, reject: reject };
-                handler.postMessage({ requestId: requestId, action: String(action || ''), payload: params === undefined ? [] : params });
+              return invokeHost(action, params);
+            },
+            syscall: function(capability, action, params) {
+              return invokeHost('__forge_syscall', {
+                capability: String(capability || ''),
+                action: String(action || ''),
+                params: params === undefined ? {} : params
               });
+            },
+            askBot: function(prompt, context) {
+              return postHost('__forge_ask_bot', {
+                prompt: String(prompt || ''),
+                context: context === undefined ? null : context
+              });
+            },
+            emitDecision: function(title, summary, options) {
+              return postHost('__forge_emit_decision', {
+                title: String(title || ''),
+                summary: String(summary || ''),
+                options: Array.isArray(options) ? options : []
+              });
+            },
+            openSubsystem: function(id) {
+              return postHost('__forge_open_subsystem', { id: String(id || '') });
+            },
+            onEvent: function(eventName, fn) {
+              if (typeof fn !== 'function') return function() {};
+              var key = String(eventName || '');
+              if (!eventListeners[key]) eventListeners[key] = [];
+              eventListeners[key].push(fn);
+              return function() {
+                eventListeners[key] = (eventListeners[key] || []).filter(function(item) { return item !== fn; });
+              };
             }
           };
           window.addEventListener('error', function(ev) {

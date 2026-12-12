@@ -1,3 +1,4 @@
+import ForgeExtensionHost
 import SwiftUI
 
 enum ActivityFilterTab: String, CaseIterable, Identifiable {
@@ -86,10 +87,6 @@ struct ActivityWorkspaceView: View {
       },
       trailing: {
         HStack(spacing: 8) {
-          if filter != .schedules {
-            ForgeSearchField(placeholder: "筛选活动…", text: $searchQuery)
-              .frame(width: 170)
-          }
           ForgeInlineTabBar(
             options: ActivityFilterTab.allCases,
             selection: $filter,
@@ -119,68 +116,85 @@ struct ActivityWorkspaceView: View {
           .padding(theme.metrics.canvasPadding)
         }
         .task(id: filter) { await reloadActiveTab() }
-      } else if filteredItems.isEmpty {
-        ScrollView {
-          let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !trimmed.isEmpty {
-            ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
-              Button("清空搜索") {
-                searchQuery = ""
-              }
-              .buttonStyle(.forgeSecondary)
-            }
-            .padding(theme.metrics.canvasPadding)
-          } else {
-            ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
-              Button("在对话中交代新任务") {
-                onContinueInBot("")
-              }
-              .buttonStyle(.forgeSecondary)
-            }
-            .padding(theme.metrics.canvasPadding)
-          }
-        }
-        .task(id: filter) { await reloadActiveTab() }
       } else {
         HStack(spacing: 0) {
-          ScrollView {
-            ForgeListContainer {
-              ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
-                let isSelected = selectedItem?.id == item.id
-                Button {
-                  selectedItemId = item.id
-                } label: {
-                  ForgeListRow(
-                    showDivider: idx < filteredItems.count - 1,
-                    selected: isSelected,
-                    verticalPadding: 10
-                  ) {
-                    HStack(spacing: 10) {
-                      ForgeStatusDot(status: item.status)
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                          .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                          .foregroundStyle(theme.ink.primary.color)
-                          .lineLimit(1)
-                        Text(item.blocker ?? item.stageSummary)
-                          .font(.system(size: 11.5))
-                          .foregroundStyle(
-                            item.blocker != nil
-                              ? theme.semantic.decision.color : theme.ink.secondary.color
-                          )
-                          .lineLimit(1)
-                      }
-                      Spacer(minLength: 8)
-                      ForgeStatusPill(status: item.status)
-                    }
-                  }
-                }
-                .buttonStyle(.plain)
+          VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+              ForgeSearchField(placeholder: "筛选活动标题、编号或阻塞原因…", text: $searchQuery)
+              if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ForgeMetaBadge(text: "\(filteredItems.count) / \(allItems.count)", tone: .neutral)
               }
             }
-            .padding(theme.metrics.canvasPadding)
+            .padding(.horizontal, theme.metrics.canvasPadding)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+
+            if filteredItems.isEmpty {
+              ScrollView {
+                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                  ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
+                    Button("清空搜索") {
+                      searchQuery = ""
+                    }
+                    .buttonStyle(.forgeSecondary)
+                  }
+                  .padding(.horizontal, theme.metrics.canvasPadding)
+                  .padding(.vertical, 8)
+                } else {
+                  ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
+                    Button("在对话中交代新任务") {
+                      onContinueInBot("")
+                    }
+                    .buttonStyle(.forgeSecondary)
+                  }
+                  .padding(.horizontal, theme.metrics.canvasPadding)
+                  .padding(.vertical, 8)
+                }
+              }
+            } else {
+              ScrollView {
+                ForgeListContainer {
+                  ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
+                    let isSelected = selectedItem?.id == item.id
+                    Button {
+                      selectedItemId = item.id
+                    } label: {
+                      ForgeListRow(
+                        showDivider: idx < filteredItems.count - 1,
+                        selected: isSelected,
+                        verticalPadding: 10
+                      ) {
+                        HStack(spacing: 10) {
+                          ForgeStatusDot(status: item.status)
+                          VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                              .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                              .foregroundStyle(theme.ink.primary.color)
+                              .lineLimit(1)
+                            Text(item.blocker ?? item.stageSummary)
+                              .font(.system(size: 11.5))
+                              .foregroundStyle(
+                                item.blocker != nil
+                                  ? theme.semantic.decision.color : theme.ink.secondary.color
+                              )
+                              .lineLimit(1)
+                          }
+                          Spacer(minLength: 8)
+                          ForgeStatusPill(status: item.status)
+                        }
+                      }
+                    }
+                    .buttonStyle(.plain)
+                  }
+                }
+                .padding(.horizontal, theme.metrics.canvasPadding)
+                .padding(.vertical, 8)
+              }
+            }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .task(id: filter) { await reloadActiveTab() }
 
           if let detail = selectedItem {
             Rectangle()
@@ -236,9 +250,21 @@ struct ActivityWorkspaceView: View {
             .fill(theme.strokes.hairline.color)
             .frame(height: 0.5)
 
-          VStack(alignment: .leading, spacing: 6) {
+          VStack(alignment: .leading, spacing: 8) {
             if let projectName = item.projectName { detailLine("工作区", projectName) }
-            detailLine("阶段", item.stageSummary)
+            ForgeContentRenderView(
+              text: item.stageSummary,
+              style: .from(theme, compact: true),
+              componentResolver: { componentId in
+                model.extensionHost.resolveActiveComponent(id: componentId)
+              },
+              onComponentAction: { action, payload in
+                model.handleExtensionAction(action: action, payload: payload)
+              },
+              onComponentInvoke: { action, payload in
+                try await model.invokeExtensionHostBridge(actionName: action, params: payload)
+              }
+            )
             if let blocker = item.blocker { detailLine("阻塞", blocker) }
           }
 

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { resolveControllerHome, resolveRepoPreferredControllerHome } from '../../effects/controller-home';
 import { findExecutionJob, listActiveExecutionJobs, listExecutionJobs } from '../../runtime/execution/jobs/store';
-import { readJobEvents } from '../../runtime/evidence/event-ledger';
+import { readJobEventsWithStatus } from '../../runtime/evidence/event-ledger';
 import {
   findRegisteredRepositoryByCheckoutRoot,
   getRepository,
@@ -336,7 +336,17 @@ export function buildRuntimeCommand(): Command {
       const home = resolveRuntimeStateControllerHome(opts.controllerHome);
       const job = findExecutionJob(home, jobId);
       if (!job) throw new Error(`JOB_NOT_FOUND: ${jobId}`);
-      output({ job, events: readJobEvents(home, job.repoId, job.jobId) });
+      const ledger = readJobEventsWithStatus(home, job.repoId, job.jobId);
+      output({
+        job,
+        events: ledger.events,
+        ...(ledger.status !== 'ok'
+          ? {
+              eventLedgerStatus: ledger.status,
+              ...(ledger.errorMessage ? { eventLedgerError: ledger.errorMessage } : {}),
+            }
+          : {}),
+      });
     });
 
   command

@@ -22,9 +22,12 @@ import type {
 import type { ScopedAutopilotRunSummary } from '../../autopilot/read-model';
 import {
   resolveIntentFirstContext,
+  resolveIntentFirstContextWithPks,
   type EntityRepositoryHintInput,
   type IntentFirstContextResolution,
+  type IntentFirstContextWithPksResolution,
 } from '../../context/intent-context-resolver';
+import type { PksCapabilityAdapter } from '../../plugins/pks-adapter';
 import { createBotDelegationPlan } from './detailless-client-projection';
 
 export interface ProjectDeliveryRegistryEntry {
@@ -90,7 +93,7 @@ export interface BotDeterministicCommandResult {
     requiresExactRevisionApproval: boolean;
   };
   delegationReceipt?: DetaillessBotDelegationReceipt;
-  intentContext?: IntentFirstContextResolution;
+  intentContext?: IntentFirstContextResolution | IntentFirstContextWithPksResolution;
   summary: string;
   overhead: DeterministicOverheadMetrics;
 }
@@ -457,6 +460,57 @@ export function reconcileAndDispatchBotCommand(input: BotDeterministicCommandInp
         controllerHome: input.controllerHome,
         query: input.utterance,
         authorizedRepositories: input.authorizedRepositories,
+      })
+    : undefined;
+  const dispatchResult = resolveBotCommandDeterministically({
+    ...input,
+    projects: reconciledProjects,
+  });
+  if (!intentContext) {
+    return dispatchResult;
+  }
+  const enriched: BotDeterministicCommandResult = {
+    ...dispatchResult,
+    intentContext,
+  };
+  assertMobileReadyClientPayload(enriched);
+  return enriched;
+}
+
+export interface BotDeterministicCommandWithPksInput extends BotDeterministicCommandInput {
+  pksAdapter?: PksCapabilityAdapter;
+  pksProjectTag?: string;
+  pksSourcePrefix?: string;
+  pksMaxChunks?: number;
+}
+
+/**
+ * Reconciles per-project progress authorities and resolves intent-first context with optional advisory PKS
+ * bounded knowledge before executing zero-model Bot dispatch (#723 + #743 + #750 + #744 item 10).
+ */
+export async function reconcileAndDispatchBotCommandWithPks(
+  input: BotDeterministicCommandWithPksInput,
+): Promise<BotDeterministicCommandResult> {
+  const reconciledProjects: ProjectDeliveryRegistryEntry[] = input.projects.map((entry) => {
+    if (!entry.reconcileTarget) {
+      return entry;
+    }
+    const target = reconcileFiniteDeliveryTarget(entry.reconcileTarget);
+    return {
+      ...entry,
+      authority: target.authority,
+      activeTarget: target,
+    };
+  });
+  const intentContext = input.controllerHome
+    ? await resolveIntentFirstContextWithPks({
+        controllerHome: input.controllerHome,
+        query: input.utterance,
+        authorizedRepositories: input.authorizedRepositories,
+        ...(input.pksAdapter ? { pksAdapter: input.pksAdapter } : {}),
+        ...(input.pksProjectTag ? { pksProjectTag: input.pksProjectTag } : {}),
+        ...(input.pksSourcePrefix ? { pksSourcePrefix: input.pksSourcePrefix } : {}),
+        ...(input.pksMaxChunks !== undefined ? { pksMaxChunks: input.pksMaxChunks } : {}),
       })
     : undefined;
   const dispatchResult = resolveBotCommandDeterministically({

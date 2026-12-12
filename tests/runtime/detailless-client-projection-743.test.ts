@@ -260,4 +260,85 @@ describe('Detailless Client Projection & Bot Delegation (#743 / #649)', () => {
     expect(codingOverride.routePrecedence).toBe('explicit_one_off');
     expect(codingOverride.selectionMode).toBe('strict_pin');
   });
+test('projects truthful terminal/waiting states and never marks cancelled or un-evidenced runs as completed', () => {
+    const cancelled = projectDetaillessTask({
+      requirementId: 'req-cancel',
+      projectId: 'proj-alpha',
+      projectDisplayName: 'Alpha',
+      title: 'Cancelled migration',
+      status: 'cancelled',
+      activeRun: {
+        runId: 'run-c',
+        status: 'cancelled',
+        evidenceRefs: [],
+        usage: { totalTokens: 100, turns: 1, toolCalls: 1 },
+        updatedAt: '2026-12-09T06:20:00Z',
+      },
+      updatedAt: '2026-12-09T06:20:00Z',
+    });
+    expect(cancelled.l0Result.executionState).toBe('cancelled');
+    expect(cancelled.l0Result.actuallyRunning).toBe(false);
+
+    const paused = projectDetaillessTask({
+      requirementId: 'req-pause',
+      projectId: 'proj-alpha',
+      projectDisplayName: 'Alpha',
+      title: 'Paused migration',
+      status: 'in_progress',
+      activeRun: {
+        runId: 'run-p',
+        status: 'paused',
+        evidenceRefs: [],
+        usage: { totalTokens: 100, turns: 1, toolCalls: 1 },
+        updatedAt: '2026-12-09T06:21:00Z',
+      },
+      updatedAt: '2026-12-09T06:21:00Z',
+    });
+    expect(paused.l0Result.executionState).toBe('paused');
+
+    const queued = projectDetaillessTask({
+      requirementId: 'req-queue',
+      projectId: 'proj-alpha',
+      projectDisplayName: 'Alpha',
+      title: 'Queued migration',
+      status: 'in_progress',
+      activeRun: {
+        runId: 'run-q',
+        status: 'queued',
+        evidenceRefs: [],
+        usage: { totalTokens: 0, turns: 0, toolCalls: 0 },
+        updatedAt: '2026-12-09T06:22:00Z',
+      },
+      updatedAt: '2026-12-09T06:22:00Z',
+    });
+    expect(queued.l0Result.executionState).toBe('queued');
+
+    const unverifiedCompleted = projectDetaillessTask({
+      requirementId: 'req-unverified',
+      projectId: 'proj-alpha',
+      projectDisplayName: 'Alpha',
+      title: 'Completed run without evidence',
+      status: 'in_progress',
+      activeRun: {
+        runId: 'run-u',
+        status: 'completed',
+        evidenceRefs: [],
+        usage: { totalTokens: 200, turns: 2, toolCalls: 3 },
+        updatedAt: '2026-12-09T06:23:00Z',
+      },
+      updatedAt: '2026-12-09T06:23:00Z',
+    });
+    expect(unverifiedCompleted.l0Result.executionState).toBe('waiting_decision');
+
+    const closedWithoutEvidence = projectDetaillessTask({
+      requirementId: 'req-closed-empty',
+      projectId: 'proj-alpha',
+      projectDisplayName: 'Alpha',
+      title: 'Closed without evidence',
+      status: 'closed',
+      activeRun: null,
+      updatedAt: '2026-12-09T06:24:00Z',
+    });
+    expect(closedWithoutEvidence.l0Result.executionState).toBe('unknown');
+  });
 });

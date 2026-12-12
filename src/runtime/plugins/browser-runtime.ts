@@ -50,6 +50,7 @@ export function browserNativeForegroundVerificationWaitMs(value: unknown): numbe
 
 const READ_ACTIONS = new Set([
   'list_sessions',
+  'list_native_tabs',
   'reconcile_sessions',
   'get_handoff_status',
   'get_text',

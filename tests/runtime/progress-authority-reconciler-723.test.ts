@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { resolveFiniteDeliveryNextAction } from '../../src/runtime/autopilot/delivery-target-resolver';
 import {
   reconcileFiniteDeliveryTarget,
+  parseEphemeralPlanOutline,
   resolveProjectProgressAuthority,
 } from '../../src/runtime/autopilot/progress-authority-reconciler';
 import { resolveBotCommandDeterministically } from '../../src/runtime/control-plane/facade/bot-deterministic-dispatch';
@@ -143,5 +144,39 @@ describe('Per-Project Progress Authority & Pilot Reconciler (#723 items 7 & 8)',
       anchorRef: 'req-700',
     });
     expect(auth.authorityKind).toBe('forge_requirement_only');
+  });
+test('parses ephemeral Advanced Markdown plan outline with minimal display metadata without creating step entities', () => {
+    const md = [
+      '## Plan',
+      '- [x] Audit projection boundary [anchor: audit] [status: done] [ref: #743]',
+      '  - [ ] Converge status mapping [anchor: status-map] [status: running] [detail: Verify cancelled/paused/queued]',
+      '1. Verify build & tests [status: pending]',
+    ].join('\n');
+
+    const nodes = parseEphemeralPlanOutline(md);
+    expect(nodes).toEqual([
+      {
+        anchor: 'audit',
+        title: 'Audit projection boundary',
+        depth: 0,
+        checked: true,
+        status: 'done',
+        ref: '#743',
+      },
+      {
+        anchor: 'status-map',
+        title: 'Converge status mapping',
+        depth: 1,
+        checked: false,
+        status: 'running',
+        detail: 'Verify cancelled/paused/queued',
+      },
+      {
+        anchor: 'L4',
+        title: 'Verify build & tests',
+        depth: 0,
+        status: 'pending',
+      },
+    ]);
   });
 });

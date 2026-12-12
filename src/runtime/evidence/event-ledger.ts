@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { join } from 'path';
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'fs';
+import { closeSync, fstatSync, openSync, readSync } from 'fs';
 import { repositoryControllerRoot } from '../../effects/controller-home';
 import { appendJsonLine } from '../shared/json-files';
 import type { ExecutionJob, ExecutionJobEvent } from '../execution/jobs/types';
@@ -42,54 +42,187 @@ export function appendRuntimeEvent(
   return event;
 }
 
-const MAX_RUNTIME_EVENT_READ_BYTES = 1024 * 1024;
+const MAX_EVENT_READ_BYTES = 1024 * 1024;
 const MAX_RUNTIME_EVENT_READ_LIMIT = 200;
+const MAX_JOB_EVENT_READ_LIMIT = 1000;
+
+export type EventLedgerReadStatus = 'ok' | 'absent' | 'truncated' | 'partial_tail' | 'corrupt' | 'io_error';
+
+export interface EventLedgerReadResult<T> {
+  events: T[];
+  status: EventLedgerReadStatus;
+  truncated: boolean;
+  partialTail: boolean;
+  corruptLineCount: number;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+function readBoundedJsonlTail<T>(
+  path: string,
+  options: {
+    maxBytes?: number;
+    limit: number;
+    maxLimit: number;
+    throwOnIoError?: boolean;
+    throwOnCorrupt?: boolean;
+    corruptErrorCode: string;
+    predicate?: (event: T) => boolean;
+  },
+): EventLedgerReadResult<T> {
+  let descriptor: number;
+  try {
+    descriptor = openSync(path, 'r');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      return {
+        events: [],
+        status: 'absent',
+        truncated: false,
+        partialTail: false,
+        corruptLineCount: 0,
+      };
+    }
+    if (options.throwOnIoError) throw error;
+    return {
+      events: [],
+      status: 'io_error',
+      truncated: false,
+      partialTail: false,
+      corruptLineCount: 0,
+      errorCode: code ?? 'IO_ERROR',
+      errorMessage: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  try {
+    const size = fstatSync(descriptor).size;
+    const maxBytes = options.maxBytes ?? MAX_EVENT_READ_BYTES;
+    const length = Math.min(size, maxBytes);
+    if (length === 0) {
+      return {
+        events: [],
+        status: 'ok',
+        truncated: false,
+        partialTail: false,
+        corruptLineCount: 0,
+      };
+    }
+    const buffer = Buffer.alloc(length);
+    const bytesRead = readSync(descriptor, buffer, 0, length, size - length);
+    const truncatedByBytes = size > bytesRead;
+    let content = buffer.subarray(0, bytesRead).toString('utf8');
+    if (truncatedByBytes) {
+      const firstLineEnd = content.indexOf('\n');
+      if (firstLineEnd < 0) {
+        return {
+          events: [],
+          status: 'partial_tail',
+          truncated: true,
+          partialTail: true,
+          corruptLineCount: 0,
+          errorCode: `${options.corruptErrorCode}_PARTIAL_TAIL`,
+          errorMessage: `Bounded tail window contains only an incomplete line in ${path}`,
+        };
+      }
+      content = content.slice(firstLineEnd + 1);
+    }
+
+    const lines = content.split(/\r?\n/);
+    const trailingSegment = lines.pop() ?? '';
+    let partialTail = false;
+    if (trailingSegment.trim().length > 0) {
+      try {
+        JSON.parse(trailingSegment);
+        lines.push(trailingSegment);
+      } catch {
+        partialTail = true;
+      }
+    }
+
+    const limit = Math.max(1, Math.min(options.maxLimit, Math.trunc(options.limit)));
+    const parsedEvents: T[] = [];
+    let corruptLineCount = 0;
+    for (const line of lines) {
+      if (!line) continue;
+      let parsed: T;
+      try {
+        parsed = JSON.parse(line) as T;
+      } catch {
+        if (options.throwOnCorrupt) {
+          throw new Error(`${options.corruptErrorCode}: ${path}`);
+        }
+        corruptLineCount += 1;
+        continue;
+      }
+      if (!options.predicate || options.predicate(parsed)) {
+        parsedEvents.push(parsed);
+      }
+    }
+
+    const truncatedByLimit = parsedEvents.length > limit;
+    const truncated = truncatedByBytes || truncatedByLimit;
+    const events = parsedEvents.slice(-limit);
+    const status: EventLedgerReadStatus = corruptLineCount > 0
+      ? 'corrupt'
+      : partialTail
+        ? 'partial_tail'
+        : truncated
+          ? 'truncated'
+          : 'ok';
+
+    return {
+      events,
+      status,
+      truncated,
+      partialTail,
+      corruptLineCount,
+      ...(status === 'corrupt'
+        ? {
+            errorCode: options.corruptErrorCode,
+            errorMessage: `${corruptLineCount} malformed event line(s) in ${path}`,
+          }
+        : status === 'partial_tail'
+          ? {
+              errorCode: `${options.corruptErrorCode}_PARTIAL_TAIL`,
+              errorMessage: `Incomplete trailing event line in ${path}`,
+            }
+          : {}),
+    };
+  } catch (error) {
+    if (options.throwOnIoError || (error instanceof Error && error.message.startsWith(options.corruptErrorCode))) {
+      throw error;
+    }
+    return {
+      events: [],
+      status: 'io_error',
+      truncated: false,
+      partialTail: false,
+      corruptLineCount: 0,
+      errorCode: (error as NodeJS.ErrnoException).code ?? 'IO_ERROR',
+      errorMessage: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    closeSync(descriptor);
+  }
+}
 
 export function readRuntimeEvents(
   controllerHome: string,
   repoId: string,
   options: { entityType?: RuntimeEntityEvent['entityType']; limit?: number } = {},
 ): RuntimeEntityEvent[] {
-  const path = ledgerPath(controllerHome, repoId);
-  let descriptor: number;
-  try {
-    descriptor = openSync(path, 'r');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-
-  try {
-    const size = fstatSync(descriptor).size;
-    const length = Math.min(size, MAX_RUNTIME_EVENT_READ_BYTES);
-    if (length === 0) return [];
-    const buffer = Buffer.alloc(length);
-    const bytesRead = readSync(descriptor, buffer, 0, length, size - length);
-    let content = buffer.subarray(0, bytesRead).toString('utf8');
-    if (size > bytesRead) {
-      const firstLineEnd = content.indexOf('\n');
-      if (firstLineEnd < 0) return [];
-      content = content.slice(firstLineEnd + 1);
-    }
-    const lines = content.split(/\r?\n/);
-    lines.pop();
-    const limit = Math.max(1, Math.min(
-      MAX_RUNTIME_EVENT_READ_LIMIT,
-      Math.trunc(options.limit ?? 100),
-    ));
-    const events = lines.filter(Boolean).map((line) => {
-      try {
-        return JSON.parse(line) as RuntimeEntityEvent;
-      } catch {
-        throw new Error(`RUNTIME_EVENT_LEDGER_CORRUPT: ${path}`);
-      }
-    }).filter((event) => event.schemaVersion === 1
+  return readBoundedJsonlTail<RuntimeEntityEvent>(ledgerPath(controllerHome, repoId), {
+    limit: options.limit ?? 100,
+    maxLimit: MAX_RUNTIME_EVENT_READ_LIMIT,
+    throwOnIoError: true,
+    throwOnCorrupt: true,
+    corruptErrorCode: 'RUNTIME_EVENT_LEDGER_CORRUPT',
+    predicate: (event) => event.schemaVersion === 1
       && event.repoId === repoId
-      && (!options.entityType || event.entityType === options.entityType));
-    return events.slice(-limit);
-  } finally {
-    closeSync(descriptor);
-  }
+      && (!options.entityType || event.entityType === options.entityType),
+  }).events;
 }
 
 export function appendJobEvent(
@@ -117,14 +250,22 @@ export function appendJobEvent(
   return event;
 }
 
+export function readJobEventsWithStatus(
+  controllerHome: string,
+  repoId: string,
+  jobId: string,
+  limit = 200,
+): EventLedgerReadResult<ExecutionJobEvent> {
+  return readBoundedJsonlTail<ExecutionJobEvent>(jobEventPath(controllerHome, repoId, jobId), {
+    limit,
+    maxLimit: MAX_JOB_EVENT_READ_LIMIT,
+    throwOnIoError: false,
+    throwOnCorrupt: false,
+    corruptErrorCode: 'JOB_EVENT_LEDGER_CORRUPT',
+    predicate: (event) => event.schemaVersion === 1 && event.repoId === repoId && event.entityId === jobId,
+  });
+}
+
 export function readJobEvents(controllerHome: string, repoId: string, jobId: string, limit = 200): ExecutionJobEvent[] {
-  try {
-    const lines = readFileSync(jobEventPath(controllerHome, repoId, jobId), 'utf8')
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .slice(-Math.max(1, Math.min(limit, 1000)));
-    return lines.map((line) => JSON.parse(line) as ExecutionJobEvent);
-  } catch {
-    return [];
-  }
+  return readJobEventsWithStatus(controllerHome, repoId, jobId, limit).events;
 }

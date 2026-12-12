@@ -31,6 +31,7 @@ import {
   type RepositoryRuntimeStorageReport,
 } from '../../src/runtime/repositories/runtime-storage';
 import type { RepositoryRecord } from '../../src/core/repository/types';
+import type { PksCapabilityAdapter } from '../../src/runtime/plugins/pks-adapter';
 import {
   compactErrorMessage,
   compactRepositoryRef,
@@ -55,6 +56,8 @@ export interface McpServerOptions {
   controllerInstanceId?: string;
   /** Canonical Runtime source authority. Internal Runtime MCP only; never an execution repository. */
   runtimeSourceRoot?: string;
+  /** Optional advisory PKS capability adapter for bounded context recall (#750, #744 item 10). */
+  pksAdapter?: PksCapabilityAdapter;
 }
 
 export interface MultiRepositoryMcpToolContext extends McpToolContext {
@@ -66,6 +69,7 @@ export interface MultiRepositoryMcpToolContext extends McpToolContext {
   };
   toolset: 'full';
   runtimeSourceRoot?: string;
+  pksAdapter?: PksCapabilityAdapter;
 }
 
 type ToolResult = CallToolResult;
@@ -357,6 +361,7 @@ export function createMcpToolContext(opts: McpServerOptions): MultiRepositoryMcp
     hostConversationSessionId: opts.hostConversationSessionId,
     controllerInstanceId: opts.controllerInstanceId,
     runtimeSourceRoot: opts.runtimeSourceRoot,
+    pksAdapter: opts.pksAdapter,
   };
 }
 

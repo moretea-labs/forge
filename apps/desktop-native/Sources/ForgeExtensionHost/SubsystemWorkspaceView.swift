@@ -141,6 +141,18 @@ public struct ForgeSubsystemWorkspaceView: View {
               onAction: onAction,
               onInvoke: onInvokeAction
             )
+          } else if subsystem.ui.mode == .sdui,
+            let raw = htmlEntryContent,
+            let sduiDoc = ForgeSDUIDocument.parse(payloadJSON: raw)
+          {
+            ScrollView {
+              ForgeSDUIRenderView(
+                document: sduiDoc,
+                onAction: onAction,
+                onInvoke: onInvokeAction
+              )
+              .padding(20)
+            }
           } else {
             VStack(alignment: .leading, spacing: 10) {
               Label(

@@ -15,7 +15,7 @@ import {
 import type { ExecutionLease, LeaseAcquisitionOptions, LeaseAcquisitionResult } from './types';
 
 export type ResourceTaskPriority = 'low' | 'normal' | 'high' | 'critical';
-export type ResourceTaskStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'preempted' | 'expired';
+export type ResourceTaskStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'preempted' | 'superseded' | 'expired';
 
 export const RESOURCE_TASK_PRIORITY_WEIGHTS: Readonly<Record<ResourceTaskPriority, number>> = Object.freeze({
   low: 10,
@@ -40,6 +40,18 @@ export interface ResourcePreemptionRecord {
   preemptedByPriority: ResourceTaskPriority;
   reason: string;
   preemptedAt: string;
+  releasedLeaseCount: number;
+}
+
+export interface ResourceSupersessionRecord {
+  taskId: string;
+  repoId: string;
+  ownerJobId: string;
+  dedupKey: string;
+  supersededByTaskId: string;
+  supersededByJobId: string;
+  reason: string;
+  supersededAt: string;
   releasedLeaseCount: number;
 }
 
@@ -69,7 +81,11 @@ export interface ResourceScheduledTask {
     cancelledAt: string;
     releasedLeaseCount: number;
   };
+  dedupKey?: string;
+  pid?: number;
+  processId?: string;
   preemption?: ResourcePreemptionRecord;
+  supersession?: ResourceSupersessionRecord;
   metadata?: Record<string, unknown>;
 }
 
@@ -78,6 +94,7 @@ interface ResourceTaskQueueState {
   updatedAt: string;
   tasks: ResourceScheduledTask[];
   recentPreemptions: ResourcePreemptionRecord[];
+  recentSupersessions?: ResourceSupersessionRecord[];
 }
 
 export interface SubmitResourceTaskInput {
@@ -93,9 +110,14 @@ export interface SubmitResourceTaskInput {
   queueTimeoutMs?: number;
   allowPreemption?: boolean;
   leaseOptions?: Omit<LeaseAcquisitionOptions, 'ttlMs'>;
+  dedupKey?: string;
+  supersedeExisting?: boolean;
+  pid?: number;
+  processId?: string;
   metadata?: Record<string, unknown>;
   nowMs?: number;
   onPreempt?: (preempted: ResourceScheduledTask) => void;
+  onSupersede?: (superseded: ResourceScheduledTask) => void;
 }
 
 export interface SubmitResourceTaskResult {
@@ -104,6 +126,7 @@ export interface SubmitResourceTaskResult {
   leases: ExecutionLease[];
   blockers: LeaseAcquisitionResult['blockers'];
   preemptedTasks: ResourceScheduledTask[];
+  supersededTasks: ResourceScheduledTask[];
   hostCapacity: ReturnType<typeof checkHostBuildCpu>;
   recommendedParallelism: number;
 }
@@ -128,6 +151,7 @@ export interface ResourceSchedulerTelemetry {
     completed: number;
     cancelled: number;
     preempted: number;
+    superseded: number;
     expired: number;
     totalTracked: number;
   };
@@ -136,6 +160,7 @@ export interface ResourceSchedulerTelemetry {
   queuedTasks: ResourceScheduledTask[];
   runningTasks: ResourceScheduledTask[];
   recentPreemptions: ResourcePreemptionRecord[];
+  recentSupersessions: ResourceSupersessionRecord[];
 }
 
 function queueStatePath(controllerHome: string): string {
@@ -148,6 +173,7 @@ function defaultQueueState(nowIso: string): ResourceTaskQueueState {
     updatedAt: nowIso,
     tasks: [],
     recentPreemptions: [],
+    recentSupersessions: [],
   };
 }
 
@@ -161,6 +187,7 @@ function readQueueState(controllerHome: string, nowIso: string): ResourceTaskQue
     updatedAt: state.updatedAt || nowIso,
     tasks: state.tasks,
     recentPreemptions: Array.isArray(state.recentPreemptions) ? state.recentPreemptions : [],
+    recentSupersessions: Array.isArray(state.recentSupersessions) ? state.recentSupersessions : [],
   };
 }
 
@@ -175,6 +202,7 @@ function writeQueueState(controllerHome: string, state: ResourceTaskQueueState, 
     updatedAt: nowIso,
     tasks: [...active, ...terminal],
     recentPreemptions: state.recentPreemptions.slice(-MAX_PREEMPTION_HISTORY),
+    recentSupersessions: (state.recentSupersessions ?? []).slice(-MAX_PREEMPTION_HISTORY),
   } satisfies ResourceTaskQueueState);
 }
 
@@ -214,8 +242,7 @@ function isNonPreemptibleSystemBlocker(resourceKey: string): boolean {
   return (
     resourceKey === 'runtime-authority' ||
     resourceKey === 'repository-writer' ||
-    resourceKey === 'controller-lock' ||
-    resourceKey === 'host-service:ios-build:cpu-pressure'
+    resourceKey === 'controller-lock'
   );
 }
 
@@ -248,6 +275,22 @@ function tryAdmitTask(
       const candidateTargets = new Map<string, ResourceScheduledTask>();
       let allBlockersPreemptible = true;
       for (const blocker of acquisition.blockers) {
+        if (blocker.resourceKey === 'host-service:ios-build:cpu-pressure') {
+          const cpuVictims = state.tasks
+            .filter((entry) => entry.status === 'running' && entry.preemptible && entry.priorityScore < task.priorityScore)
+            .sort((left, right) => {
+              if (left.priorityScore !== right.priorityScore) return left.priorityScore - right.priorityScore;
+              return Date.parse(left.createdAt) - Date.parse(right.createdAt);
+            });
+          if (cpuVictims.length === 0) {
+            allBlockersPreemptible = false;
+            break;
+          }
+          for (const victim of cpuVictims) {
+            candidateTargets.set(victim.taskId, victim);
+          }
+          continue;
+        }
         const runningBlocker = state.tasks.find(
           (entry) => entry.status === 'running' && entry.ownerJobId === blocker.ownerJobId,
         );
@@ -398,6 +441,47 @@ export function submitResourceTask(controllerHome: string, input: SubmitResource
       throw new Error(`RESOURCE_TASK_ALREADY_ACTIVE: ${taskId}`);
     }
 
+    const dedupKey = input.dedupKey?.trim() || undefined;
+    const supersededTasks: ResourceScheduledTask[] = [];
+    if (dedupKey && input.supersedeExisting !== false) {
+      for (const stale of state.tasks) {
+        if (stale.taskId === taskId) continue;
+        if (stale.dedupKey !== dedupKey) continue;
+        if (stale.status !== 'queued' && stale.status !== 'running') continue;
+
+        let releasedLeaseCount = 0;
+        if (stale.status === 'running') {
+          releasedLeaseCount = releaseExecutionLeases(
+            controllerHome,
+            stale.repoId,
+            stale.ownerJobId,
+            stale.leaseRefs,
+            input.leaseOptions,
+          );
+        }
+        const reason = `Superseded by newer task ${taskId} (${input.kind}) for dedupKey ${dedupKey}`;
+        const record: ResourceSupersessionRecord = {
+          taskId: stale.taskId,
+          repoId: stale.repoId,
+          ownerJobId: stale.ownerJobId,
+          dedupKey,
+          supersededByTaskId: taskId,
+          supersededByJobId: ownerJobId,
+          reason,
+          supersededAt: nowIso,
+          releasedLeaseCount,
+        };
+        stale.status = 'superseded';
+        stale.updatedAt = nowIso;
+        stale.completedAt = nowIso;
+        stale.leaseRefs = undefined;
+        stale.supersession = record;
+        state.recentSupersessions = [...(state.recentSupersessions ?? []), record];
+        supersededTasks.push({ ...stale });
+        input.onSupersede?.({ ...stale });
+      }
+    }
+
     const task: ResourceScheduledTask = {
       schemaVersion: 1,
       taskId,
@@ -405,6 +489,9 @@ export function submitResourceTask(controllerHome: string, input: SubmitResource
       ownerJobId,
       kind: input.kind,
       ...(input.title ? { title: input.title } : {}),
+      ...(dedupKey ? { dedupKey } : {}),
+      ...(typeof input.pid === 'number' ? { pid: input.pid } : {}),
+      ...(input.processId?.trim() ? { processId: input.processId.trim() } : {}),
       priority,
       priorityScore: RESOURCE_TASK_PRIORITY_WEIGHTS[priority],
       preemptible: input.preemptible ?? defaultPreemptible(priority),
@@ -433,6 +520,7 @@ export function submitResourceTask(controllerHome: string, input: SubmitResource
       leases: outcome.leases,
       blockers: outcome.blockers,
       preemptedTasks: outcome.preemptedTasks,
+      supersededTasks,
       hostCapacity: checkHostBuildCpu(),
       recommendedParallelism: hostBuildParallelism(),
     };
@@ -695,6 +783,7 @@ export function getResourceSchedulerTelemetry(controllerHome: string, nowMs = Da
     completed: 0,
     cancelled: 0,
     preempted: 0,
+    superseded: 0,
     expired: 0,
     totalTracked: state.tasks.length,
   };
@@ -710,6 +799,7 @@ export function getResourceSchedulerTelemetry(controllerHome: string, nowMs = Da
     else if (task.status === 'completed') counts.completed += 1;
     else if (task.status === 'cancelled') counts.cancelled += 1;
     else if (task.status === 'preempted') counts.preempted += 1;
+    else if (task.status === 'superseded') counts.superseded += 1;
     else if (task.status === 'expired') counts.expired += 1;
   }
 
@@ -723,7 +813,90 @@ export function getResourceSchedulerTelemetry(controllerHome: string, nowMs = Da
     queuedTasks,
     runningTasks,
     recentPreemptions: state.recentPreemptions.slice(-20),
+    recentSupersessions: (state.recentSupersessions ?? []).slice(-20),
   };
+}
+
+
+export function getResourceTask(controllerHome: string, taskId: string, nowMs = Date.now()): ResourceScheduledTask | undefined {
+  const nowIso = new Date(nowMs).toISOString();
+  return withQueueLock(controllerHome, `task-get:${taskId}`, () => {
+    const state = readQueueState(controllerHome, nowIso);
+    const task = state.tasks.find((entry) => entry.taskId === taskId);
+    return task ? { ...task } : undefined;
+  });
+}
+
+export function bindResourceTaskProcess(
+  controllerHome: string,
+  taskId: string,
+  binding: { pid?: number; processId?: string; nowMs?: number },
+): ResourceScheduledTask | undefined {
+  const nowMs = binding.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  return withQueueLock(controllerHome, `task-bind:${taskId}`, () => {
+    const state = readQueueState(controllerHome, nowIso);
+    const task = state.tasks.find((entry) => entry.taskId === taskId);
+    if (!task) return undefined;
+    if (typeof binding.pid === 'number') task.pid = binding.pid;
+    if (binding.processId?.trim()) task.processId = binding.processId.trim();
+    task.updatedAt = nowIso;
+    writeQueueState(controllerHome, state, nowIso);
+    return { ...task };
+  });
+}
+
+export function tryPromoteResourceTask(
+  controllerHome: string,
+  taskId: string,
+  options: {
+    allowPreemption?: boolean;
+    leaseOptions?: Omit<LeaseAcquisitionOptions, 'ttlMs'>;
+    nowMs?: number;
+    onPreempt?: (preempted: ResourceScheduledTask) => void;
+  } = {},
+): {
+  task?: ResourceScheduledTask;
+  admitted: boolean;
+  leases: ExecutionLease[];
+  blockers: LeaseAcquisitionResult['blockers'];
+  preemptedTasks: ResourceScheduledTask[];
+} {
+  const nowMs = options.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  return withQueueLock(controllerHome, `task-promote:${taskId}`, () => {
+    const state = readQueueState(controllerHome, nowIso);
+    expireAndReconcileUnlocked(controllerHome, state, nowMs, nowIso);
+    const task = state.tasks.find((entry) => entry.taskId === taskId);
+    if (!task) {
+      writeQueueState(controllerHome, state, nowIso);
+      return { admitted: false, leases: [], blockers: [], preemptedTasks: [] };
+    }
+    if (task.status !== 'queued') {
+      writeQueueState(controllerHome, state, nowIso);
+      return {
+        task: { ...task },
+        admitted: task.status === 'running',
+        leases: [],
+        blockers: task.lastBlockers ?? [],
+        preemptedTasks: [],
+      };
+    }
+    const outcome = tryAdmitTask(controllerHome, state, task, {
+      allowPreemption: options.allowPreemption !== false,
+      leaseOptions: options.leaseOptions,
+      nowIso,
+      onPreempt: options.onPreempt,
+    });
+    writeQueueState(controllerHome, state, nowIso);
+    return {
+      task: { ...task },
+      admitted: outcome.admitted,
+      leases: outcome.leases,
+      blockers: outcome.blockers,
+      preemptedTasks: outcome.preemptedTasks,
+    };
+  });
 }
 
 export { assertHostWorkCapacity, checkHostBuildCpu, hostBuildParallelism };

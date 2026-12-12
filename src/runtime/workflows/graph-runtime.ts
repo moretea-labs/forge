@@ -266,19 +266,22 @@ export async function executeRegisteredWorkflowGraph(
   );
 }
 
+const NONTERMINAL_CHILD_STATUSES = new Set(['waiting', 'running', 'compensating', 'reconcile_required']);
+
 async function executeChildWorkflow(
   parent: ExecuteRegisteredWorkflowInput,
   plan: Extract<WorkflowGraphEffectPlan | WorkflowGraphCompensationPlan, { kind: 'workflow' }>,
   dependencies: WorkflowGraphRuntimeDependencies,
 ) {
-  if (!dependencies.executeChild) throw new Error('WORKFLOW_GRAPH_CHILD_RUNTIME_NOT_CONNECTED');
+  const executeChild = dependencies.executeChild;
+  if (!executeChild) throw new Error('WORKFLOW_GRAPH_CHILD_RUNTIME_NOT_CONNECTED');
   const runId = childRunId(
     parent.runId,
     plan.nodeId,
     plan.nextAttempt,
     'phase' in plan && plan.phase === 'compensation' ? 'compensation' : 'forward',
   );
-  const result = await dependencies.executeChild({
+  const result = await executeChild({
     ...parent,
     scopeId: `repository:${parent.repository.repoId}:checkout:${parent.repository.activeCheckoutId}:workflow:${plan.workflowId}`,
     runId,
@@ -287,8 +290,21 @@ async function executeChildWorkflow(
     origin: { kind: 'workflow', id: `${parent.workflowId}:${parent.runId}:${plan.nodeId}` },
   });
   if (result.status !== 'succeeded') {
+    if (NONTERMINAL_CHILD_STATUSES.has(result.status)) {
+      return {
+        outcome: 'outcome_unknown' as const,
+        receiptRef: runId,
+        error: {
+          code:
+            result.status === 'reconcile_required'
+              ? 'WORKFLOW_GRAPH_CHILD_RECONCILE_REQUIRED'
+              : 'WORKFLOW_GRAPH_CHILD_NONTERMINAL',
+          message: `Child Workflow ${plan.workflowId} is ${result.status}.`,
+        },
+      };
+    }
     return {
-      outcome: result.status === 'reconcile_required' ? ('outcome_unknown' as const) : ('failed' as const),
+      outcome: 'failed' as const,
       receiptRef: runId,
       error: {
         code: 'WORKFLOW_GRAPH_CHILD_NOT_SUCCEEDED',
@@ -506,45 +522,91 @@ export async function observeAndReconcileRegisteredWorkflowGraph(
   if (!definition) throw new Error('WORKFLOW_GRAPH_RECONCILIATION_NODE_NOT_FOUND');
   let capabilityId: string | undefined;
   let mapping: Record<string, WorkflowGraphReconciliationBinding> | undefined;
+  let childWorkflowId: string | undefined;
   let attempt = target.state.attempts;
   if (target.phase === 'effect') {
-    if (definition.kind !== 'capability' || !definition.reconcileWithCapabilityId)
-      throw new Error('WORKFLOW_GRAPH_RECONCILIATION_CAPABILITY_REQUIRED');
-    capabilityId = definition.reconcileWithCapabilityId;
-    mapping = definition.reconciliationInput;
+    if (definition.kind === 'workflow') {
+      childWorkflowId = definition.workflowId;
+    } else {
+      if (definition.kind !== 'capability' || !definition.reconcileWithCapabilityId)
+        throw new Error('WORKFLOW_GRAPH_RECONCILIATION_CAPABILITY_REQUIRED');
+      capabilityId = definition.reconcileWithCapabilityId;
+      mapping = definition.reconciliationInput;
+    }
   } else {
     const compensation =
       definition.kind === 'capability' || definition.kind === 'script' || definition.kind === 'workflow'
         ? definition.compensation
         : undefined;
-    if (compensation?.kind !== 'capability' || !compensation.reconcileWithCapabilityId || !target.state.compensation)
-      throw new Error('WORKFLOW_GRAPH_COMPENSATION_RECONCILIATION_CAPABILITY_REQUIRED');
-    capabilityId = compensation.reconcileWithCapabilityId;
-    mapping = compensation.reconciliationInput;
-    attempt = target.state.compensation.attempts;
+    if (compensation?.kind === 'workflow' && target.state.compensation) {
+      childWorkflowId = compensation.workflowId;
+      attempt = target.state.compensation.attempts;
+    } else {
+      if (compensation?.kind !== 'capability' || !compensation.reconcileWithCapabilityId || !target.state.compensation)
+        throw new Error('WORKFLOW_GRAPH_COMPENSATION_RECONCILIATION_CAPABILITY_REQUIRED');
+      capabilityId = compensation.reconcileWithCapabilityId;
+      mapping = compensation.reconciliationInput;
+      attempt = target.state.compensation.attempts;
+    }
   }
-  const effectRequestId = graphEffectRequestId(input.scopeId, input.runId, target.state.nodeId, attempt, target.phase);
-  const reconciliationRequestId =
-    input.reconciliationRequestId ??
-    graphReconciliationRequestId(input.scopeId, input.runId, target.state.nodeId, attempt, target.phase);
-  const context = {
-    controllerHome: input.controllerHome,
-    repository: input.repository,
-    executionIdentity: input.executionIdentity,
-    runId: input.runId,
-    timeoutMs: input.timeoutMs,
-    registry: execution,
-  };
-  const observed = await executeWorkflowCapabilityEffect({
-    context,
-    capabilityId,
-    arguments: resolveGraphReconciliationArguments(mapping, storedValue.inputs, checkpoint, effectRequestId),
-    requestId: reconciliationRequestId,
-    idempotency: 'idempotent',
-    dependencies,
-  });
-  const observation = parseGraphReconciliationObservation(effectRequestId, observed);
   const recordedAt = (dependencies.now?.() ?? new Date()).toISOString();
+  let observation: ReturnType<typeof parseGraphReconciliationObservation>;
+  if (childWorkflowId) {
+    const childScopeId = `repository:${input.repository.repoId}:checkout:${input.repository.activeCheckoutId}:workflow:${childWorkflowId}`;
+    const trackedChildRunId = childRunId(
+      input.runId,
+      target.state.nodeId,
+      attempt,
+      target.phase === 'compensation' ? 'compensation' : 'forward',
+    );
+    const childStored = readWorkflowGraphRun(input.controllerHome, childScopeId, trackedChildRunId);
+    if (childStored && NONTERMINAL_CHILD_STATUSES.has(childStored.value.status)) {
+      return checkpoint;
+    }
+    if (childStored?.value.status === 'succeeded') {
+      observation = {
+        outcome: 'applied',
+        receiptRef: trackedChildRunId,
+        output: {
+          schemaVersion: 2,
+          binding: { scopeId: childStored.value.scopeId, runId: childStored.value.runId },
+          workflowId: childStored.value.workflowId,
+          version: childStored.value.version,
+          contentDigest: childStored.value.contentDigest,
+          status: childStored.value.status,
+          nodes: structuredClone(childStored.value.nodes),
+          edges: structuredClone(childStored.value.edges),
+        },
+      };
+    } else {
+      observation = {
+        outcome: 'not_applied',
+        receiptRef: trackedChildRunId,
+      };
+    }
+  } else {
+    const effectRequestId = graphEffectRequestId(input.scopeId, input.runId, target.state.nodeId, attempt, target.phase);
+    const reconciliationRequestId =
+      input.reconciliationRequestId ??
+      graphReconciliationRequestId(input.scopeId, input.runId, target.state.nodeId, attempt, target.phase);
+    const context = {
+      controllerHome: input.controllerHome,
+      repository: input.repository,
+      executionIdentity: input.executionIdentity,
+      runId: input.runId,
+      timeoutMs: input.timeoutMs,
+      registry: execution,
+    };
+    const observed = await executeWorkflowCapabilityEffect({
+      context,
+      capabilityId: capabilityId!,
+      arguments: resolveGraphReconciliationArguments(mapping, storedValue.inputs, checkpoint, effectRequestId),
+      requestId: reconciliationRequestId,
+      idempotency: 'idempotent',
+      dependencies,
+    });
+    observation = parseGraphReconciliationObservation(effectRequestId, observed);
+  }
   const resolved =
     target.phase === 'effect'
       ? reconcileWorkflowGraphNodeEffect(

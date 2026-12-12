@@ -151,8 +151,12 @@ async function startManagedPluginActionInScope(input: {
     }
   };
 
+  const principalId = input.request.origin.actor?.trim() || undefined;
   const existingBinding = getProcessRequestBinding(input.controllerHome, scopeKey, checkoutId, input.request.requestId);
   if (existingBinding) {
+    if ((existingBinding.principalId?.trim() || undefined) !== principalId) {
+      throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${input.request.requestId}`);
+    }
     assertRequestFileMatches();
     const existing = getProcessHandle(input.controllerHome, scopeKey, existingBinding.processId);
     if (!existing) {
@@ -161,6 +165,9 @@ async function startManagedPluginActionInScope(input: {
       );
     }
     const processRecord = getProcessRecord(input.controllerHome, scopeKey, existingBinding.processId);
+    if (processRecord && (processRecord.principalId?.trim() || undefined) !== principalId) {
+      throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${input.request.requestId}`);
+    }
     if (
       processRecord?.origin?.requestSemanticFingerprint &&
       processRecord.origin.requestSemanticFingerprint !== requestSha256

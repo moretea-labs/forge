@@ -182,7 +182,30 @@ struct ExtensionsWorkspaceView: View {
   @Binding var sidebarCollapsed: Bool
   @Binding var tab: ExtensionsHubTab
   @State private var expandedAuthPluginId: String?
+  @State private var pluginSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
+
+  private var filteredPlugins: [ProjectPluginDetail] {
+    let q = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return model.plugins }
+    return model.plugins.filter { item in
+      let status = PluginServiceDirectory.actionableStatus(for: item)
+      return item.displayName.localizedCaseInsensitiveContains(q)
+        || item.pluginId.localizedCaseInsensitiveContains(q)
+        || status.summary.localizedCaseInsensitiveContains(q)
+        || status.badge.localizedCaseInsensitiveContains(q)
+    }
+  }
+
+  private var filteredOfficialPlugins: [PluginManagementItem] {
+    let q = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return model.pluginManagement }
+    return model.pluginManagement.filter { item in
+      item.name.localizedCaseInsensitiveContains(q)
+        || item.pluginId.localizedCaseInsensitiveContains(q)
+        || item.description.localizedCaseInsensitiveContains(q)
+    }
+  }
 
   private var headerBadgeText: String {
     switch tab {
@@ -215,6 +238,10 @@ struct ExtensionsWorkspaceView: View {
       },
       trailing: {
         HStack(spacing: 8) {
+          if tab == .plugins {
+            ForgeSearchField(placeholder: "搜索插件或能力…", text: $pluginSearchQuery)
+              .frame(width: 180)
+          }
           ForgeInlineTabBar(
             options: ExtensionsHubTab.allCases,
             selection: $tab,
@@ -248,7 +275,9 @@ struct ExtensionsWorkspaceView: View {
   }
 
   private var pluginsCatalogBody: some View {
-    let groups = PluginServiceDirectory.grouped(model.plugins)
+    let groups = PluginServiceDirectory.grouped(filteredPlugins)
+    let officialItems = filteredOfficialPlugins
+    let trimmedQuery = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     return ScrollView {
       VStack(alignment: .leading, spacing: 20) {
         if !groups.isEmpty {
@@ -257,12 +286,21 @@ struct ExtensionsWorkspaceView: View {
           }
         }
 
-        if !model.pluginManagement.isEmpty {
-          officialPluginsSection(showTopDivider: !groups.isEmpty)
+        if !officialItems.isEmpty {
+          officialPluginsSection(items: officialItems, showTopDivider: !groups.isEmpty)
         }
 
-        if groups.isEmpty && model.pluginManagement.isEmpty {
-          ForgeInlineEmptyNotice("暂无已发现的能力扩展。")
+        if groups.isEmpty && officialItems.isEmpty {
+          if !trimmedQuery.isEmpty {
+            ForgeInlineEmptyNotice("未找到与「\(trimmedQuery)」匹配的插件或能力。") {
+              Button("清空搜索") {
+                pluginSearchQuery = ""
+              }
+              .buttonStyle(.forgeSecondary)
+            }
+          } else {
+            ForgeInlineEmptyNotice("暂无已发现的能力扩展。")
+          }
         }
       }
       .frame(maxWidth: 920, alignment: .leading)
@@ -314,7 +352,9 @@ struct ExtensionsWorkspaceView: View {
     }
   }
 
-  private func officialPluginsSection(showTopDivider: Bool) -> some View {
+  private func officialPluginsSection(
+    items: [PluginManagementItem], showTopDivider: Bool
+  ) -> some View {
     ForgeOpenSection(
       "官方插件目录与授权",
       subtitle: "支持一键安装/升级官方插件，并审查或撤销已授予的能力凭据。",
@@ -327,12 +367,12 @@ struct ExtensionsWorkspaceView: View {
           .padding(.bottom, 6)
       }
       ForgeListContainer {
-        ForEach(Array(model.pluginManagement.enumerated()), id: \.element.id) { idx, item in
+        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
           let isExpanded = expandedAuthPluginId == item.pluginId
           let needsInstallOrUpdate = item.compatible && item.installedVersion != item.version
           VStack(alignment: .leading, spacing: 0) {
             ForgeListRow(
-              showDivider: !isExpanded && idx < model.pluginManagement.count - 1,
+              showDivider: !isExpanded && idx < items.count - 1,
               verticalPadding: 10
             ) {
               HStack(spacing: 12) {
@@ -387,7 +427,7 @@ struct ExtensionsWorkspaceView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 10)
                 .padding(.bottom, 10)
-              if idx < model.pluginManagement.count - 1 {
+              if idx < items.count - 1 {
                 Rectangle()
                   .fill(theme.strokes.hairline.color)
                   .frame(height: 0.5)

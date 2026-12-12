@@ -1581,6 +1581,110 @@ describe('Unified Process Runtime', () => {
     expect(readFileSync(output, 'utf8')).toBe('a');
   });
 
+  test('same request id with a different principal, executionIdentity, or resourceClaims fails closed while preserving exact replay', async () => {
+    const fx = fixture();
+    const requestId = 'identity-scoped-request';
+    const command = {
+      kind: 'argv' as const,
+      executable: 'node',
+      args: ['-e', 'console.log("ok")'],
+      cwd: fx.repoRoot,
+    };
+    const baseIdentity = executionIdentityForRepository(fx.repository);
+    const first = await spawnManagedProcess({
+      controllerHome: fx.controllerHome,
+      repoId: fx.repository.repoId,
+      checkoutId: fx.repository.activeCheckoutId,
+      principalId: 'principal-a',
+      executionIdentity: baseIdentity,
+      resourceClaims: [{ resourceKey: 'repo-state', mode: 'read' }],
+      command,
+      interactiveWaitMs: 5_000,
+      timeoutMs: 10_000,
+      origin: { surface: 'command', requestId },
+    });
+    expect(first.ok).toBe(true);
+
+    // Exact replay with identical principal, executionIdentity, and resourceClaims succeeds.
+    const replay = await spawnManagedProcess({
+      controllerHome: fx.controllerHome,
+      repoId: fx.repository.repoId,
+      checkoutId: fx.repository.activeCheckoutId,
+      principalId: 'principal-a',
+      executionIdentity: baseIdentity,
+      resourceClaims: [{ resourceKey: 'repo-state', mode: 'read' }],
+      command,
+      interactiveWaitMs: 5_000,
+      timeoutMs: 10_000,
+      origin: { surface: 'command', requestId },
+    });
+    expect(replay.processId).toBe(first.processId);
+    expect(replay.deduplicated).toBe(true);
+
+    // Cross-principal replay fails closed.
+    await expect(
+      spawnManagedProcess({
+        controllerHome: fx.controllerHome,
+        repoId: fx.repository.repoId,
+        checkoutId: fx.repository.activeCheckoutId,
+        principalId: 'principal-b',
+        executionIdentity: baseIdentity,
+        resourceClaims: [{ resourceKey: 'repo-state', mode: 'read' }],
+        command,
+        interactiveWaitMs: 5_000,
+        timeoutMs: 10_000,
+        origin: { surface: 'command', requestId },
+      }),
+    ).rejects.toThrow('PROCESS_REQUEST_ID_CONFLICT');
+
+    // Absent principal on a principal-bound request fails closed.
+    await expect(
+      spawnManagedProcess({
+        controllerHome: fx.controllerHome,
+        repoId: fx.repository.repoId,
+        checkoutId: fx.repository.activeCheckoutId,
+        executionIdentity: baseIdentity,
+        resourceClaims: [{ resourceKey: 'repo-state', mode: 'read' }],
+        command,
+        interactiveWaitMs: 5_000,
+        timeoutMs: 10_000,
+        origin: { surface: 'command', requestId },
+      }),
+    ).rejects.toThrow('PROCESS_REQUEST_ID_CONFLICT');
+
+    // Changed executionIdentity fails closed.
+    await expect(
+      spawnManagedProcess({
+        controllerHome: fx.controllerHome,
+        repoId: fx.repository.repoId,
+        checkoutId: fx.repository.activeCheckoutId,
+        principalId: 'principal-a',
+        executionIdentity: { ...baseIdentity, allowArchived: true },
+        resourceClaims: [{ resourceKey: 'repo-state', mode: 'read' }],
+        command,
+        interactiveWaitMs: 5_000,
+        timeoutMs: 10_000,
+        origin: { surface: 'command', requestId },
+      }),
+    ).rejects.toThrow('PROCESS_REQUEST_ID_CONFLICT');
+
+    // Changed resourceClaims fails closed.
+    await expect(
+      spawnManagedProcess({
+        controllerHome: fx.controllerHome,
+        repoId: fx.repository.repoId,
+        checkoutId: fx.repository.activeCheckoutId,
+        principalId: 'principal-a',
+        executionIdentity: baseIdentity,
+        resourceClaims: [{ resourceKey: 'repo-state', mode: 'write' }],
+        command,
+        interactiveWaitMs: 5_000,
+        timeoutMs: 10_000,
+        origin: { surface: 'command', requestId },
+      }),
+    ).rejects.toThrow('PROCESS_REQUEST_ID_CONFLICT');
+  });
+
   test('request binding without a process record refuses re-execution', async () => {
     const fx = fixture();
     const requestId = 'incomplete-request';

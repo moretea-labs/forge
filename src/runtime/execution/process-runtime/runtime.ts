@@ -1287,12 +1287,22 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
   const resourceClaims = toProcessClaims(
     scopeResourceClaims(toResourceClaimSpecs(input.resourceClaims ?? []), input.repoId, input.checkoutId),
   );
+  const normalizedPrincipalId = input.principalId?.trim() || undefined;
+  const identityKey = executionIdentityFingerprint(input.executionIdentity);
+  const claimsKey = processClaimsFingerprint(resourceClaims);
 
   // Request-id idempotency is stronger than active-command reuse.
   if (requestId) {
     const existingBinding = getProcessRequestBinding(input.controllerHome, input.repoId, input.checkoutId, requestId);
     if (existingBinding) {
-      if (existingBinding.commandFingerprint !== commandFingerprint) {
+      if (
+        existingBinding.commandFingerprint !== commandFingerprint ||
+        (existingBinding.principalId?.trim() || undefined) !== normalizedPrincipalId ||
+        (existingBinding.executionIdentityFingerprint !== undefined &&
+          existingBinding.executionIdentityFingerprint !== identityKey) ||
+        (existingBinding.resourceClaimsFingerprint !== undefined &&
+          existingBinding.resourceClaimsFingerprint !== claimsKey)
+      ) {
         throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
       }
       const existing = getProcessHandle(input.controllerHome, input.repoId, existingBinding.processId);
@@ -1300,6 +1310,16 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
         throw new Error(
           `PROCESS_REQUEST_INCOMPLETE: request ${requestId} is bound to missing process ${existingBinding.processId}; refusing re-execution`,
         );
+      }
+      const existingRecord = getProcessRecord(input.controllerHome, input.repoId, existingBinding.processId);
+      if (
+        existingRecord &&
+        ((existingRecord.principalId?.trim() || undefined) !== normalizedPrincipalId ||
+          (existingRecord.executionIdentity !== undefined &&
+            executionIdentityFingerprint(existingRecord.executionIdentity) !== identityKey) ||
+          processClaimsFingerprint(existingRecord.resourceClaims) !== claimsKey)
+      ) {
+        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
       }
       return { ...existing, deduplicated: true, requestId };
     }
@@ -1309,8 +1329,6 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
   // an exact active Process with identical source identity, principal, command
   // and physical resource claims.
   if (input.reuseActiveEquivalent === true && !input.checkExecution) {
-    const identityKey = executionIdentityFingerprint(input.executionIdentity);
-    const claimsKey = processClaimsFingerprint(resourceClaims);
     // The latest 100 records can all be terminal while an older build still runs.
     // Use the existing active recovery index, not a bounded history page.
     const equivalent = listRecoverableProcessRecords(input.controllerHome, input.repoId).find(
@@ -1334,6 +1352,9 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
           checkoutId: input.checkoutId,
           requestId,
           commandFingerprint,
+          principalId: normalizedPrincipalId,
+          executionIdentityFingerprint: identityKey,
+          resourceClaimsFingerprint: claimsKey,
           processId: equivalent.processId,
         });
         selectedProcessId = claim.binding.processId;
@@ -1369,6 +1390,9 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
       checkoutId: input.checkoutId,
       requestId,
       commandFingerprint,
+      principalId: normalizedPrincipalId,
+      executionIdentityFingerprint: identityKey,
+      resourceClaimsFingerprint: claimsKey,
       processId,
     });
     processId = claim.binding.processId;
@@ -1378,6 +1402,16 @@ export async function spawnManagedProcess(input: SpawnManagedProcessInput): Prom
         throw new Error(
           `PROCESS_REQUEST_INCOMPLETE: request ${requestId} is bound to missing process ${processId}; refusing re-execution`,
         );
+      }
+      const existingRecord = getProcessRecord(input.controllerHome, input.repoId, processId);
+      if (
+        existingRecord &&
+        ((existingRecord.principalId?.trim() || undefined) !== normalizedPrincipalId ||
+          (existingRecord.executionIdentity !== undefined &&
+            executionIdentityFingerprint(existingRecord.executionIdentity) !== identityKey) ||
+          processClaimsFingerprint(existingRecord.resourceClaims) !== claimsKey)
+      ) {
+        throw new Error(`PROCESS_REQUEST_ID_CONFLICT: ${requestId}`);
       }
       return {
         ...existing,

@@ -1,6 +1,21 @@
-import { closeSync, existsSync, openSync, readSync, statSync } from 'fs';
-import { appendFile, mkdir, rename, rm, stat } from 'fs/promises';
-import { join, resolve } from 'path';
+import { resolve } from 'path';
+import {
+  appendDiagnostic,
+  buildDiagnosticIntegritySnapshot,
+  flushMcpDiagnostics,
+  readDiagnosticTail,
+  readDiagnosticTailWithIntegrity,
+  readMcpDiagnosticIntegrity,
+  type McpDiagnosticIntegritySnapshot,
+  type McpDiagnosticLedgerIntegrity,
+} from './mcp-diagnostic-ledger';
+
+export {
+  flushMcpDiagnostics,
+  readMcpDiagnosticIntegrity,
+  type McpDiagnosticIntegritySnapshot,
+  type McpDiagnosticLedgerIntegrity,
+};
 
 export interface McpTimingTrace {
   tool: string;
@@ -76,113 +91,13 @@ export interface McpIncident {
   details?: Record<string, unknown>;
 }
 
-const MCP_DIAGNOSTIC_MAX_BYTES = 32 * 1024 * 1024;
-const MCP_DIAGNOSTIC_MAX_PENDING_ENTRIES = 4_096;
-const MCP_DIAGNOSTIC_MAX_BATCH_BYTES = 256 * 1024;
 const MCP_INCIDENT_MEMORY_WINDOW_LIMIT = 1_024;
 const MCP_INCIDENT_MEMORY_LEDGER_LIMIT = 64;
 const MCP_TRANSPORT_EVENT_TAIL_BYTES = 256 * 1024;
 const MCP_TRANSPORT_EVENT_READ_LIMIT = 64;
 
-interface PendingDiagnosticLedger {
-  readonly root: string;
-  readonly fileName: string;
-  pending: string[];
-  pendingBytes: number;
-  drain?: Promise<void>;
-}
-
-const diagnosticLedgers = new Map<string, PendingDiagnosticLedger>();
 const recentIncidents = new Map<string, Array<McpIncident & { at: string }>>();
 const recentTransportEvents = new Map<string, McpTransportEvent[]>();
-
-function ledgerFor(controllerHome: string, fileName: string): PendingDiagnosticLedger {
-  const root = join(resolve(controllerHome), 'audit');
-  const key = `${root}\0${fileName}`;
-  let ledger = diagnosticLedgers.get(key);
-  if (!ledger) {
-    ledger = { root, fileName, pending: [], pendingBytes: 0 };
-    diagnosticLedgers.set(key, ledger);
-  }
-  return ledger;
-}
-
-async function existingSize(path: string): Promise<number> {
-  try {
-    return (await stat(path)).size;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
-    throw error;
-  }
-}
-
-async function rotateLedger(path: string): Promise<void> {
-  const previous = `${path}.previous`;
-  // This is diagnostic evidence, not a control-plane authority. Keep one bounded
-  // previous segment so a stalled disk cannot turn unbounded telemetry into MCP
-  // dispatch latency.
-  await rm(previous, { force: true });
-  await rename(path, previous);
-}
-
-async function drainLedger(ledger: PendingDiagnosticLedger): Promise<void> {
-  const path = join(ledger.root, ledger.fileName);
-  await mkdir(ledger.root, { recursive: true, mode: 0o700 });
-  let size = await existingSize(path);
-  while (ledger.pending.length > 0) {
-    const records: string[] = [];
-    let bytes = 0;
-    while (ledger.pending.length > 0 && (records.length === 0 || bytes < MCP_DIAGNOSTIC_MAX_BATCH_BYTES)) {
-      const record = ledger.pending.shift()!;
-      ledger.pendingBytes -= Buffer.byteLength(record);
-      records.push(record);
-      bytes += Buffer.byteLength(record);
-    }
-    if (size > 0 && size + bytes > MCP_DIAGNOSTIC_MAX_BYTES) {
-      await rotateLedger(path);
-      size = 0;
-    }
-    const batch = records.join('');
-    await appendFile(path, batch, 'utf-8');
-    size += bytes;
-  }
-}
-
-function scheduleLedgerDrain(ledger: PendingDiagnosticLedger): void {
-  if (ledger.drain) return;
-  ledger.drain = drainLedger(ledger)
-    // Observability is deliberately best-effort. A write failure must not turn
-    // into a failed tool request or retain an unbounded queue in memory.
-    .catch(() => {
-      ledger.pending.length = 0;
-      ledger.pendingBytes = 0;
-    })
-    .finally(() => {
-      ledger.drain = undefined;
-      if (ledger.pending.length > 0) scheduleLedgerDrain(ledger);
-    });
-}
-
-function appendDiagnostic(controllerHome: string, fileName: string, value: Record<string, unknown>): void {
-  const ledger = ledgerFor(controllerHome, fileName);
-  if (ledger.pending.length >= MCP_DIAGNOSTIC_MAX_PENDING_ENTRIES) return;
-  const record = `${JSON.stringify(value)}\n`;
-  ledger.pending.push(record);
-  ledger.pendingBytes += Buffer.byteLength(record);
-  scheduleLedgerDrain(ledger);
-}
-
-/** Wait for queued diagnostic evidence in tests and explicit diagnostic consumers. */
-export async function flushMcpDiagnostics(controllerHome?: string): Promise<void> {
-  const ledgers = controllerHome
-    ? [...diagnosticLedgers.values()].filter((ledger) => ledger.root === join(resolve(controllerHome), 'audit'))
-    : [...diagnosticLedgers.values()];
-  await Promise.all(
-    ledgers.map(async (ledger) => {
-      while (ledger.drain) await ledger.drain;
-    }),
-  );
-}
 
 interface PendingMcpHttpTransportTrace {
   traceId: string;
@@ -369,40 +284,6 @@ export function recentMcpIncidents(controllerHome: string): Array<McpIncident & 
   return [...(recentIncidents.get(resolve(controllerHome)) ?? [])];
 }
 
-function readDiagnosticTail<T>(controllerHome: string, fileName: string, maxBytes: number): T[] {
-  const path = join(resolve(controllerHome), 'audit', fileName);
-  if (!existsSync(path)) return [];
-  let fd: number | undefined;
-  try {
-    const size = statSync(path).size;
-    const length = Math.min(size, maxBytes);
-    const start = Math.max(0, size - length);
-    const buffer = Buffer.alloc(length);
-    fd = openSync(path, 'r');
-    const read = readSync(fd, buffer, 0, length, start);
-    let text = buffer.subarray(0, read).toString('utf8');
-    if (start > 0) {
-      const newline = text.indexOf('\n');
-      text = newline >= 0 ? text.slice(newline + 1) : '';
-    }
-    return text
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .flatMap((line) => {
-        try {
-          const parsed = JSON.parse(line) as T;
-          return parsed && typeof parsed === 'object' ? [parsed] : [];
-        } catch {
-          return [];
-        }
-      });
-  } catch {
-    return [];
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
-
 export interface McpTimingPercentiles {
   p50Ms: number;
   p95Ms: number;
@@ -432,6 +313,7 @@ export interface RecentMcpTimingSummary {
   sampleCount: number;
   httpSpanCount: number;
   tools: McpToolTimingSummary[];
+  diagnosticIntegrity: McpDiagnosticIntegritySnapshot;
 }
 
 function timingPercentiles(values: readonly number[]): McpTimingPercentiles | undefined {
@@ -462,7 +344,8 @@ function timingTimestamp(value: unknown): number | undefined {
  * wait and response-tail time without returning request/session identifiers.
  */
 export function readRecentMcpTimingSummary(controllerHome: string, limit = 128): RecentMcpTimingSummary {
-  const records = readDiagnosticTail<Record<string, unknown>>(controllerHome, 'mcp-timings.jsonl', 512 * 1024);
+  const tail = readDiagnosticTailWithIntegrity<Record<string, unknown>>(controllerHome, 'mcp-timings.jsonl', 512 * 1024);
+  const records = tail.items;
   const boundedLimit = Math.max(1, Math.min(512, Math.trunc(limit) || 128));
   const httpSpans = records.filter((record) => record.spanKind === 'http_transport');
   const httpByTrace = new Map<string, Record<string, unknown>>();
@@ -575,6 +458,10 @@ export function readRecentMcpTimingSummary(controllerHome: string, limit = 128):
     sampleCount: toolRows.length,
     httpSpanCount: httpSpans.length,
     tools,
+    diagnosticIntegrity: buildDiagnosticIntegritySnapshot(controllerHome, {
+      malformedTailLineCount: tail.malformedLineCount,
+      readFailed: tail.readFailed,
+    }),
   };
 }
 

@@ -203,4 +203,75 @@ describe('Event Ingress -> Client/Inbox Traceable & Credential-Safe Projection (
     expect(projection.inboxItems[0]!.summary).toContain('[REDACTED_CREDENTIAL]');
     expect(projection.inboxItems[0]!.summary).not.toContain('super_secret_token_999999');
   });
+
+  test('suppresses non-executed planned dispatches instead of projecting fake delivery items (#718 A39)', async () => {
+    const controllerHome = makeHome();
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-planned-suppression',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['github.issue_watch'], providers: ['github'] },
+      condition: { kind: 'fact', key: 'issue.priority', operator: 'equals', value: 'P0' },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-planned-check',
+          action: { actionRef: 'notification.owner', inputs: { message: { kind: 'fact', key: 'issue.title' } } },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    const evt = createEventEnvelope({
+      eventId: 'evt-planned-only-1',
+      source: 'github.issue_watch',
+      provider: 'github',
+      eventType: 'github.issue.opened',
+      occurredAt: '2026-12-11T08:10:00.000Z',
+      receivedAt: '2026-12-11T08:10:01.000Z',
+      scope: { kind: 'repository', id: 'moretea-labs/forge' },
+      subject: { kind: 'github.issue', id: '718' },
+      idempotencyKey: 'gh-planned-only-1',
+      payloadRef: makePayloadRef('forge://events/gh/planned-only'),
+    });
+
+    const res = await processEventIngressWithRules({
+      controllerHome,
+      event: evt,
+      evaluationContext: { facts: { 'issue.priority': 'P0', 'issue.title': 'Planned suppression check' } },
+    });
+
+    // Simulate a legacy/non-executed 'planned' dispatch entry and an actual 'succeeded' entry
+    res.trace.dispatches = [
+      {
+        ruleId: 'rule-planned-suppression',
+        ruleRevision: 1,
+        routeId: 'route-planned-check',
+        actionRef: 'notification.owner',
+        handlerKind: 'capability',
+        readiness: 'ready',
+        status: 'planned',
+        inboxResultRef: 'inbox:event:evt-planned-only-1:route:route-planned-check',
+      },
+      {
+        ruleId: 'rule-planned-suppression',
+        ruleRevision: 1,
+        routeId: 'route-executed-check',
+        actionRef: 'workflow.triage',
+        handlerKind: 'workflow',
+        readiness: 'ready',
+        workflowId: 'wf-triage',
+        runId: 'run-triage-1',
+        status: 'succeeded',
+        inboxResultRef: 'inbox:event:evt-planned-only-1:run:run-triage-1',
+      },
+    ];
+
+    const projection = projectEventIngressToClientInbox([res]);
+    expect(projection.suppressedNoiseCount).toBe(1);
+    expect(projection.inboxItems).toHaveLength(1);
+    expect(projection.inboxItems[0]!.category).toBe('delivery');
+    expect(projection.inboxItems[0]!.navigationRef.activeRunId).toBe('run-triage-1');
+  });
 });

@@ -1,25 +1,13 @@
+import ForgeExtensionHost
 import SwiftUI
 
 enum WorkflowFilterTab: String, CaseIterable, Identifiable {
   case all = "全部"
   case active = "已启用"
   case inactive = "已停用"
-  case blueprints = "蓝图"
   var id: String { rawValue }
 }
 
-private struct WorkflowBlueprintItem: Identifiable {
-  let id: String
-  let workflowId: String
-  let title: String
-  let symbol: String
-  let summary: String
-  let prompt: String
-}
-
-/// First-class open-canvas Workflows & Automations workspace.
-/// Restores registered workflow catalog, lifecycle activate/deactivate, event automation rules,
-/// reusable workflow blueprints with live policy badges, and direct deep-links to security/credentials/schedules.
 struct WorkflowsWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @Binding var sidebarCollapsed: Bool
@@ -27,34 +15,9 @@ struct WorkflowsWorkspaceView: View {
   @State private var filter: WorkflowFilterTab = .all
   @State private var searchQuery = ""
   @State private var togglingWorkflowId: String?
+  @State private var configuringWorkflow: WorkflowCatalogItem?
+  @State private var showInstallSheet = false
   @Environment(\.forgeTheme) private var theme
-
-  private let blueprints: [WorkflowBlueprintItem] = [
-    WorkflowBlueprintItem(
-      id: "bp-content-publish",
-      workflowId: "content-publish",
-      title: "内容发布与跨平台同步",
-      symbol: "paperplane",
-      summary: "草稿校验、素材整理与多渠道发布；默认启用外发前人工确认门禁。",
-      prompt: "帮我配置或运行「content-publish」工作流：先检查待发布内容与外发确认策略，再生成执行计划。"
-    ),
-    WorkflowBlueprintItem(
-      id: "bp-daily-inbox-brief",
-      workflowId: "daily-inbox-brief",
-      title: "每日收件箱与待办晨报",
-      symbol: "envelope.badge",
-      summary: "定时拉取未读邮件与待决策事项，按优先级整理摘要并输出今日行动清单。",
-      prompt: "帮我创建并启用「daily-inbox-brief」工作流，每天早晨汇总邮件与收件箱待决策事项。"
-    ),
-    WorkflowBlueprintItem(
-      id: "bp-repo-review-verify",
-      workflowId: "repo-review-verify",
-      title: "代码改动审查与自动化验证",
-      symbol: "checkmark.shield",
-      summary: "监听仓库改动或手动触发，自动执行测试、风险检查并输出结构化审查结论。",
-      prompt: "帮我配置「repo-review-verify」工作流，对当前项目的关键改动执行自动化审查与回归验证。"
-    ),
-  ]
 
   private var activeCount: Int {
     model.workflowCatalog.filter(\.isActive).count
@@ -70,7 +33,6 @@ struct WorkflowsWorkspaceView: View {
   }
 
   private var filteredWorkflows: [WorkflowCatalogItem] {
-    guard filter != .blueprints else { return [] }
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     return model.workflowCatalog.filter { wf in
       let matchesFilter: Bool = {
@@ -78,7 +40,6 @@ struct WorkflowsWorkspaceView: View {
         case .all: return true
         case .active: return wf.isActive
         case .inactive: return !wf.isActive
-        case .blueprints: return false
         }
       }()
       guard matchesFilter else { return false }
@@ -86,17 +47,7 @@ struct WorkflowsWorkspaceView: View {
       return wf.displayTitle.localizedCaseInsensitiveContains(q)
         || wf.workflowId.localizedCaseInsensitiveContains(q)
         || (wf.description?.localizedCaseInsensitiveContains(q) ?? false)
-    }
-  }
-
-  private var filteredBlueprints: [WorkflowBlueprintItem] {
-    guard filter == .all || filter == .blueprints else { return [] }
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !q.isEmpty else { return blueprints }
-    return blueprints.filter {
-      $0.title.localizedCaseInsensitiveContains(q)
-        || $0.workflowId.localizedCaseInsensitiveContains(q)
-        || $0.summary.localizedCaseInsensitiveContains(q)
+        || wf.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) })
     }
   }
 
@@ -116,8 +67,6 @@ struct WorkflowsWorkspaceView: View {
       },
       trailing: {
         HStack(spacing: 8) {
-          ForgeSearchField(placeholder: "搜索工作流或蓝图…", text: $searchQuery)
-            .frame(width: 190)
           ForgeInlineTabBar(
             options: WorkflowFilterTab.allCases,
             selection: $filter,
@@ -155,7 +104,7 @@ struct WorkflowsWorkspaceView: View {
             )
           }
 
-          if !activeAutopilotItems.isEmpty && filter != .blueprints {
+          if !activeAutopilotItems.isEmpty {
             ForgeOpenSection("进行中的项目自治流", subtitle: "当前正在执行或等待确认的任务工作流。") {
               ForgeListContainer {
                 ForEach(Array(activeAutopilotItems.enumerated()), id: \.element.id) { idx, item in
@@ -185,16 +134,10 @@ struct WorkflowsWorkspaceView: View {
             }
           }
 
-          if filter != .blueprints {
-            registeredWorkflowsSection
-          }
+          registeredWorkflowsSection
 
-          if !model.eventRules.isEmpty && filter != .blueprints {
+          if !model.eventRules.isEmpty {
             eventRulesSection
-          }
-
-          if !filteredBlueprints.isEmpty {
-            blueprintsSection
           }
         }
         .frame(maxWidth: 920, alignment: .leading)
@@ -204,22 +147,42 @@ struct WorkflowsWorkspaceView: View {
         await model.loadWorkflowGovernance()
       }
     }
+    .sheet(item: $configuringWorkflow) { wf in
+      WorkflowConfigSheet(
+        model: model,
+        workflow: wf,
+        onContinueInBot: { prompt in
+          configuringWorkflow = nil
+          onContinueInBot(prompt)
+        }
+      )
+    }
+    .sheet(isPresented: $showInstallSheet) {
+      InstallWorkflowPackageSheet(model: model)
+    }
     .accessibilityIdentifier("forge.unified.workflows.hub")
   }
 
   private var quickLinksStrip: some View {
     HStack(spacing: 8) {
       Button {
-        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.security)
+        onContinueInBot("请根据我当前的项目或需求，帮我设计、安装并配置一个新的工作流。")
       } label: {
-        Label("授权策略矩阵", systemImage: "checkmark.shield")
+        Label("让 Bot 创建工作流", systemImage: "sparkles")
+      }
+      .buttonStyle(.forgePrimary)
+
+      Button {
+        showInstallSheet = true
+      } label: {
+        Label("安装工作流包", systemImage: "square.and.arrow.down")
       }
       .buttonStyle(.forgeSecondary)
 
       Button {
         NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
       } label: {
-        Label("凭据与密钥库", systemImage: "key")
+        Label("凭据与连接", systemImage: "key")
       }
       .buttonStyle(.forgeSecondary)
 
@@ -231,20 +194,35 @@ struct WorkflowsWorkspaceView: View {
       .buttonStyle(.forgeSecondary)
 
       Spacer()
+
+      ForgeSearchField(placeholder: "搜索已安装工作流…", text: $searchQuery)
+        .frame(width: 220)
     }
   }
 
   private var registeredWorkflowsSection: some View {
     ForgeOpenSection(
-      "已注册工作流",
-      subtitle: "由 Forge Runtime 托管的持久化工作流定义，支持启停生命周期与外发安全策略。"
+      "已安装工作流",
+      subtitle: "工作流作为独立可插拔资产由 Runtime 托管；支持显式安装、动态参数与凭据绑定、启停及彻底卸载。"
     ) {
       if filteredWorkflows.isEmpty {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasActiveFilter = !trimmed.isEmpty || filter != .all
         ForgeInlineEmptyNotice(
           model.workflowCatalog.isEmpty
-            ? "当前尚未注册持久化工作流。可直接从下方蓝图创建，或在对话中让 Forge 生成。"
-            : "当前筛选条件下没有匹配的工作流。"
-        )
+            ? "当前尚未安装任何工作流。你可以让 Bot 按需沉淀并安装新工作流，或手动导入工作流包 JSON。"
+            : (trimmed.isEmpty
+              ? "当前筛选条件下没有匹配的工作流。"
+              : "未找到与「\(trimmed)」匹配的已安装工作流。")
+        ) {
+          if hasActiveFilter {
+            Button("清空搜索") {
+              searchQuery = ""
+              filter = .all
+            }
+            .buttonStyle(.forgeSecondary)
+          }
+        }
       } else {
         ForgeListContainer {
           ForEach(Array(filteredWorkflows.enumerated()), id: \.element.id) { idx, wf in
@@ -256,7 +234,6 @@ struct WorkflowsWorkspaceView: View {
   }
 
   private func registeredWorkflowRow(_ wf: WorkflowCatalogItem, showDivider: Bool) -> some View {
-    let policy = model.workflowPolicy(for: wf.workflowId)
     let isBusy = togglingWorkflowId == wf.workflowId || model.workflowGovernanceLoading
     return ForgeListRow(showDivider: showDivider, verticalPadding: 11) {
       HStack(alignment: .top, spacing: 12) {
@@ -271,6 +248,12 @@ struct WorkflowsWorkspaceView: View {
               showDot: true
             )
             ForgeMetaBadge(text: wf.scopeLabel, tone: .neutral)
+            if let risk = wf.riskLevel, !risk.isEmpty {
+              ForgeMetaBadge(
+                text: wf.requiresApproval ? "\(risk) · 需审批" : risk,
+                tone: wf.requiresApproval ? .caution : .neutral
+              )
+            }
           }
 
           HStack(spacing: 8) {
@@ -301,57 +284,41 @@ struct WorkflowsWorkspaceView: View {
           }
 
           HStack(spacing: 6) {
-            Button {
-              togglingWorkflowId = wf.workflowId
-              Task {
-                await model.saveWorkflowPolicy(
-                  workflowId: wf.workflowId,
-                  allowAutoLogin: !policy.allowAutoLogin,
-                  requireApprovalBeforeExternalWrite: policy.requireApprovalBeforeExternalWrite,
-                  notes: policy.notes
-                )
-                togglingWorkflowId = nil
-              }
-            } label: {
+            if !wf.configSchema.isEmpty {
+              let configuredCount = wf.config?.values.count ?? 0
               ForgeMetaBadge(
-                text: policy.allowAutoLogin ? "允许自动登录" : "禁止自动登录",
-                tone: policy.allowAutoLogin ? .caution : .neutral
+                text: "参数 \(configuredCount)/\(wf.configSchema.count)",
+                tone: configuredCount > 0 ? .positive : .neutral
               )
             }
-            .buttonStyle(.forgeGhost)
-            .disabled(isBusy)
-            .help("点击切换是否允许此工作流自动登录")
-
-            Button {
-              togglingWorkflowId = wf.workflowId
-              Task {
-                await model.saveWorkflowPolicy(
-                  workflowId: wf.workflowId,
-                  allowAutoLogin: policy.allowAutoLogin,
-                  requireApprovalBeforeExternalWrite: !policy.requireApprovalBeforeExternalWrite,
-                  notes: policy.notes
-                )
-                togglingWorkflowId = nil
-              }
-            } label: {
+            if !wf.bindingsContract.isEmpty {
               ForgeMetaBadge(
-                text: policy.requireApprovalBeforeExternalWrite ? "外发前人工确认" : "外发免确认",
-                tone: policy.requireApprovalBeforeExternalWrite ? .positive : .caution
+                text: "绑定 \(wf.boundCount)/\(wf.bindingsContract.count)",
+                tone: wf.boundCount >= wf.bindingsContract.filter(\.required).count ? .positive : .caution
               )
             }
-            .buttonStyle(.forgeGhost)
-            .disabled(isBusy)
-            .help("点击切换外发写操作前是否需要人工确认")
+            ForEach(wf.permissions.prefix(3), id: \.self) { perm in
+              ForgeMetaBadge(text: perm, tone: .neutral)
+            }
+            if wf.permissions.count > 3 {
+              ForgeMetaBadge(text: "+\(wf.permissions.count - 3) 权限", tone: .neutral)
+            }
           }
         }
 
         Spacer(minLength: 8)
 
         HStack(spacing: 6) {
-          Button("运行") {
-            onContinueInBot("请按当前策略执行工作流 `\(wf.workflowId)`（\(wf.displayTitle)）并汇报结果。")
+          Button("配置") {
+            configuringWorkflow = wf
           }
           .buttonStyle(.forgeGhost)
+
+          Button("运行") {
+            onContinueInBot("请按当前配置执行工作流 `\(wf.workflowId)`（\(wf.displayTitle)）并汇报结果。")
+          }
+          .buttonStyle(.forgeGhost)
+          .disabled(!wf.isActive)
 
           Button(wf.isActive ? "停用" : "启用") {
             togglingWorkflowId = wf.workflowId
@@ -366,6 +333,21 @@ struct WorkflowsWorkspaceView: View {
           }
           .buttonStyle(.forgeSecondary)
           .disabled(isBusy)
+
+          if !wf.isActive {
+            Button("卸载") {
+              togglingWorkflowId = wf.workflowId
+              Task {
+                _ = await model.uninstallWorkflow(
+                  workflowId: wf.workflowId,
+                  expectedRevision: wf.revision
+                )
+                togglingWorkflowId = nil
+              }
+            }
+            .buttonStyle(.forgeDestructive)
+            .disabled(isBusy)
+          }
         }
       }
     }
@@ -405,59 +387,350 @@ struct WorkflowsWorkspaceView: View {
       }
     }
   }
+}
 
-  private var blueprintsSection: some View {
-    ForgeOpenSection("可复用工作流蓝图", subtitle: "直接交给 Forge 在对话中按当前项目上下文创建并绑定策略。", showTopDivider: filter == .all) {
-      ForgeListContainer {
-        ForEach(Array(filteredBlueprints.enumerated()), id: \.element.id) { idx, bp in
-          let policy = model.workflowPolicy(for: bp.workflowId)
-          ForgeListRow(showDivider: idx < filteredBlueprints.count - 1, verticalPadding: 11) {
-            HStack(alignment: .top, spacing: 12) {
-              Image(systemName: bp.symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(theme.semantic.accent.color)
-                .frame(width: 28, height: 28)
-                .background(
-                  theme.semantic.accentSoft.color,
-                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+private struct WorkflowConfigSheet: View {
+  @ObservedObject var model: NativeWorkspace
+  let workflow: WorkflowCatalogItem
+  let onContinueInBot: (String) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.forgeTheme) private var theme
+
+  @State private var loading = true
+  @State private var saving = false
+  @State private var detail: WorkflowConfigDetail?
+  @State private var draftValues: [String: WorkflowConfigValue] = [:]
+  @State private var draftBindings: [String: String] = [:]
+  @State private var errorNotice: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("配置工作流：\(workflow.displayTitle)")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Text("\(workflow.workflowId) · v\(workflow.version)")
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Spacer()
+        Button("关闭") { dismiss() }
+          .buttonStyle(.forgeGhost)
+      }
+
+      if let errorNotice, !errorNotice.isEmpty {
+        Text(errorNotice)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+      }
+
+      if loading {
+        ProgressView("正在加载工作流声明与配置…")
+          .frame(maxWidth: .infinity, minHeight: 160)
+      } else {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 18) {
+            if let sduiRaw = detail?.configUiJSON ?? workflow.configUiJSON,
+              let sduiDoc = ForgeSDUIDocument.parse(payloadJSON: sduiRaw)
+            {
+              ForgeOpenSection("工作流声明面板 (SDUI)") {
+                ForgeSDUIRenderView(
+                  document: sduiDoc,
+                  onAction: { action, _ in
+                    onContinueInBot("针对工作流 `\(workflow.workflowId)` 执行面板动作：\(action)")
+                  },
+                  onInvoke: { _, _ in nil }
                 )
+              }
+            }
 
-              VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                  Text(bp.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(theme.ink.primary.color)
-                  Text(bp.workflowId)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(theme.ink.tertiary.color)
+            let schema = detail?.configSchema ?? workflow.configSchema
+            if !schema.isEmpty {
+              ForgeOpenSection("动态参数配置") {
+                ForgeListContainer {
+                  ForEach(Array(schema.enumerated()), id: \.element.id) { idx, field in
+                    ForgeListRow(showDivider: idx < schema.count - 1, verticalPadding: 10) {
+                      configFieldRow(field)
+                    }
+                  }
                 }
-                Text(bp.summary)
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .fixedSize(horizontal: false, vertical: true)
+              }
+            }
+
+            let bindingsContract = detail?.bindingsContract ?? workflow.bindingsContract
+            if !bindingsContract.isEmpty {
+              ForgeOpenSection("凭据与资源绑定", subtitle: "将工作流声明的抽象绑定映射到受管凭据或能力 ID。") {
+                ForgeListContainer {
+                  ForEach(Array(bindingsContract.enumerated()), id: \.element.id) { idx, spec in
+                    ForgeListRow(showDivider: idx < bindingsContract.count - 1, verticalPadding: 10) {
+                      bindingFieldRow(spec)
+                    }
+                  }
+                }
+              }
+            }
+
+            let perms = detail?.permissions ?? workflow.permissions
+            if !perms.isEmpty {
+              ForgeOpenSection("声明权限", showTopDivider: true) {
                 HStack(spacing: 6) {
-                  ForgeMetaBadge(
-                    text: policy.allowAutoLogin ? "允许自动登录" : "禁止自动登录",
-                    tone: policy.allowAutoLogin ? .caution : .neutral
-                  )
-                  ForgeMetaBadge(
-                    text: policy.requireApprovalBeforeExternalWrite ? "外发前人工确认" : "外发免确认",
-                    tone: policy.requireApprovalBeforeExternalWrite ? .positive : .caution
-                  )
+                  ForEach(perms, id: \.self) { perm in
+                    ForgeMetaBadge(text: perm, tone: .neutral)
+                  }
                 }
-                .padding(.top, 2)
               }
+            }
 
-              Spacer(minLength: 8)
-
-              Button("在对话中创建") {
-                onContinueInBot(bp.prompt)
-              }
-              .buttonStyle(.forgeSecondary)
+            if schema.isEmpty && bindingsContract.isEmpty && perms.isEmpty
+              && (detail?.configUiJSON ?? workflow.configUiJSON) == nil
+            {
+              ForgeInlineEmptyNotice("该工作流包未声明额外的动态参数、绑定或权限项。")
             }
           }
+          .padding(.vertical, 4)
+        }
+        .frame(maxHeight: 420)
+      }
+
+      HStack {
+        Button("让 Bot 协助配置") {
+          onContinueInBot("请检查并协助配置工作流 `\(workflow.workflowId)` 的参数、凭据绑定与权限。")
+        }
+        .buttonStyle(.forgeGhost)
+
+        Spacer()
+
+        Button(saving ? "保存中…" : "保存配置") {
+          Task { await save() }
+        }
+        .buttonStyle(.forgePrimary)
+        .disabled(loading || saving)
+      }
+    }
+    .padding(20)
+    .frame(width: 580)
+    .task {
+      await load()
+    }
+  }
+
+  @ViewBuilder
+  private func configFieldRow(_ field: WorkflowConfigFieldSpec) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        Text(field.title)
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+        Text(field.key)
+          .font(.system(size: 10.5, design: .monospaced))
+          .foregroundStyle(theme.ink.tertiary.color)
+        if field.required {
+          ForgeMetaBadge(text: "必填", tone: .caution)
+        }
+        Spacer()
+        Text(field.type)
+          .font(.system(size: 10, design: .monospaced))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+
+      if let desc = field.description, !desc.isEmpty {
+        Text(desc)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.secondary.color)
+      }
+
+      if field.type == "boolean" {
+        Toggle(
+          isOn: Binding(
+            get: { (draftValues[field.key] ?? field.defaultValue)?.boolValue ?? false },
+            set: { draftValues[field.key] = .bool($0) }
+          )
+        ) {
+          Text("启用")
+            .font(.system(size: 12))
+        }
+        .toggleStyle(.switch)
+      } else if !field.enumOptions.isEmpty {
+        Picker(
+          "",
+          selection: Binding(
+            get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? field.enumOptions.first ?? "" },
+            set: { draftValues[field.key] = .string($0) }
+          )
+        ) {
+          ForEach(field.enumOptions, id: \.self) { opt in
+            Text(opt).tag(opt)
+          }
+        }
+        .labelsHidden()
+      } else if field.secret {
+        SecureField(
+          "输入敏感值…",
+          text: Binding(
+            get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
+            set: { draftValues[field.key] = .string($0) }
+          )
+        )
+        .textFieldStyle(.roundedBorder)
+      } else {
+        TextField(
+          field.type == "number" ? "输入数字…" : "输入值…",
+          text: Binding(
+            get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
+            set: { newValue in
+              if field.type == "json" {
+                draftValues[field.key] = .json(newValue)
+              } else {
+                draftValues[field.key] = .string(newValue)
+              }
+            }
+          )
+        )
+        .textFieldStyle(.roundedBorder)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func bindingFieldRow(_ spec: WorkflowBindingSpec) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        Text(spec.title)
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+        ForgeMetaBadge(text: spec.kind, tone: .neutral)
+        if spec.required {
+          ForgeMetaBadge(text: "必需", tone: .caution)
+        }
+        if let cap = spec.capability, !cap.isEmpty {
+          Text(cap)
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
         }
       }
+      if let desc = spec.description, !desc.isEmpty {
+        Text(desc)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.secondary.color)
+      }
+      TextField(
+        "输入绑定的凭据 / 连接 / 资源 ID…",
+        text: Binding(
+          get: { draftBindings[spec.key] ?? "" },
+          set: { draftBindings[spec.key] = $0 }
+        )
+      )
+      .textFieldStyle(.roundedBorder)
+    }
+  }
+
+  private func load() async {
+    loading = true
+    defer { loading = false }
+    if let loaded = await model.readWorkflowConfig(workflowId: workflow.workflowId) {
+      detail = loaded
+      draftValues = loaded.config.values
+      draftBindings = loaded.config.bindings
+    } else if let existing = workflow.config {
+      draftValues = existing.values
+      draftBindings = existing.bindings
+    }
+  }
+
+  private func save() async {
+    saving = true
+    defer { saving = false }
+    let schema = detail?.configSchema ?? workflow.configSchema
+    var payloadValues: [String: Any] = [:]
+    for field in schema {
+      if let val = draftValues[field.key] ?? field.defaultValue,
+        let converted = val.toAny(forType: field.type)
+      {
+        payloadValues[field.key] = converted
+      }
+    }
+    let cleanedBindings = draftBindings.mapValues {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines)
+    }.filter { !$0.value.isEmpty }
+
+    let ok = await model.saveWorkflowConfig(
+      workflowId: workflow.workflowId,
+      values: payloadValues.isEmpty ? nil : payloadValues,
+      bindings: cleanedBindings.isEmpty ? nil : cleanedBindings
+    )
+    if ok {
+      dismiss()
+    } else {
+      errorNotice = model.workflowGovernanceError ?? "保存失败"
+    }
+  }
+}
+
+private struct InstallWorkflowPackageSheet: View {
+  @ObservedObject var model: NativeWorkspace
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.forgeTheme) private var theme
+  @State private var bundleJSON = ""
+  @State private var installing = false
+  @State private var errorMessage: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text("安装工作流包 (JSON)")
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer()
+        Button("关闭") { dismiss() }
+          .buttonStyle(.forgeGhost)
+      }
+
+      Text("粘贴符合 Forge Workflow Package 规范的 JSON 包，安装后默认处于停用状态，需显式启用。")
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.secondary.color)
+
+      TextEditor(text: $bundleJSON)
+        .font(.system(size: 11.5, design: .monospaced))
+        .frame(height: 240)
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(theme.strokes.hairline.color, lineWidth: 1)
+        )
+
+      if let errorMessage, !errorMessage.isEmpty {
+        Text(errorMessage)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+      }
+
+      HStack {
+        Spacer()
+        Button(installing ? "安装中…" : "安装工作流包") {
+          Task { await install() }
+        }
+        .buttonStyle(.forgePrimary)
+        .disabled(installing || bundleJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }
+    .padding(20)
+    .frame(width: 540)
+  }
+
+  private func install() async {
+    installing = true
+    defer { installing = false }
+    guard let data = bundleJSON.data(using: .utf8),
+      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+      errorMessage = "JSON 格式无效：需要顶层 JSON 对象。"
+      return
+    }
+    let ok = await model.installWorkflowPackage(bundle: obj)
+    if ok {
+      dismiss()
+    } else {
+      errorMessage = model.workflowGovernanceError ?? "安装失败"
     }
   }
 }

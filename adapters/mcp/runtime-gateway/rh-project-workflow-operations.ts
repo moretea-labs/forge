@@ -8,10 +8,6 @@ import {
   schedulePublicationOutcomeCollection,
 } from '../../../src/runtime/root/assistant-learning-loop';
 import {
-  ensureXiaohongshuWorkflowInstalled,
-  XIAOHONGSHU_WORKFLOW_IDS,
-} from '../../../src/runtime/workflows/first-party/xiaohongshu';
-import {
   ensureReleaseGrowthWorkflowInstalled,
   RELEASE_GROWTH_WORKFLOW_IDS,
   X_EFFECT_WORKFLOW_IDS,
@@ -65,9 +61,6 @@ export async function callRhProjectWorkflowOperation(
     );
     const executionIdentity = executionIdentityForRepository(selectedRepository);
     const scopeId = `repository:${selectedRepository.repoId}:checkout:${selectedRepository.activeCheckoutId}:workflow:${workflowId}`;
-    if (Object.values(XIAOHONGSHU_WORKFLOW_IDS).includes(workflowId as never)) {
-      ensureXiaohongshuWorkflowInstalled(ctx.controllerHome, workflowId);
-    }
     if (
       Object.values(RELEASE_GROWTH_WORKFLOW_IDS).includes(workflowId as never) ||
       Object.values(X_EFFECT_WORKFLOW_IDS).includes(workflowId as never)

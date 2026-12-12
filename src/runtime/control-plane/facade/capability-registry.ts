@@ -922,6 +922,75 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
             },
           },
         },
+        install_package: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bundle'],
+            properties: {
+              ...scopeProperties,
+              bundle: { type: 'object', additionalProperties: true },
+            },
+          },
+        },
+        uninstall: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['workflow_id'],
+            properties: {
+              ...scopeProperties,
+              workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
+              expected_revision: { type: 'number', minimum: 1 },
+            },
+          },
+        },
+        export_package: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['workflow_id'],
+            properties: {
+              ...scopeProperties,
+              workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
+              metadata: { type: 'object', additionalProperties: true },
+            },
+          },
+        },
+        get_config: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['workflow_id'],
+            properties: {
+              ...scopeProperties,
+              workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
+            },
+          },
+        },
+        save_config: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['workflow_id'],
+            properties: {
+              ...scopeProperties,
+              workflow_id: { type: 'string', minLength: 1, maxLength: 128 },
+              values: { type: 'object', additionalProperties: true },
+              bindings: { type: 'object', additionalProperties: true },
+            },
+          },
+        },
       },
     };
   }

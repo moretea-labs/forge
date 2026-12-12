@@ -434,6 +434,7 @@ export function cleanupControllerResultStore(
   const storage: OutputHandleStorage = { scope: 'instance' };
   const root = canonicalResultRoot(controllerHome);
   const recordsDir = join(root, 'records');
+  const dataDir = join(root, 'data');
   const nowMs = options.nowMs ?? Date.now();
   const ttlMs = Math.max(60_000, Math.trunc(options.ttlMs ?? 7 * 24 * 60 * 60_000));
   const maxRemovals = Math.max(0, Math.min(100_000, Math.trunc(options.maxRemovals ?? 1_000)));
@@ -510,14 +511,55 @@ export function cleanupControllerResultStore(
     }
   }
 
+  // Reclaim orphaned data sidecars left by an interrupted write or cleanup
+  // (data/<id>.json without a matching records/<id>.json) within the remaining scan/removal budget.
+  const remainingScan = Math.max(0, maxScan - candidates.length);
+  const dataEntries = remainingScan > 0 ? readdirSync(dataDir).filter((entry) => entry.endsWith('.json')) : [];
+  const orphanCandidates = dataEntries
+    .flatMap((entry) => {
+      const path = join(dataDir, entry);
+      try {
+        const stat = statSync(path);
+        return [{ entry, path, mtimeMs: Number(stat.mtimeMs), size: Number(stat.size) }];
+      } catch {
+        return [];
+      }
+    })
+    .sort((left, right) => left.mtimeMs - right.mtimeMs)
+    .slice(0, remainingScan);
+
+  for (const orphan of orphanCandidates) {
+    if (existsSync(join(recordsDir, orphan.entry))) continue;
+    if (nowMs - orphan.mtimeMs < ttlMs) continue;
+    const resultId = orphan.entry.slice(0, -'.json'.length);
+    if (protectedIds.has(resultId)) {
+      protectedSkipped += 1;
+      continue;
+    }
+    eligible += 1;
+    if (removed >= maxRemovals) continue;
+    try {
+      deleteOutputHandleIndexEntry(controllerHome, {
+        handleId: resultId,
+        kind: 'result',
+      });
+      rmSync(orphan.path, { force: true });
+      removed += 1;
+      reclaimedBytes += orphan.size;
+      removedResultIds.push(resultId);
+    } catch {
+      failed += 1;
+    }
+  }
+
   return {
-    inspected: candidates.length,
+    inspected: candidates.length + orphanCandidates.length,
     eligible,
     removed,
     protectedSkipped,
     reclaimedBytes,
     failed,
-    scanTruncated: recordEntries.length > candidates.length,
+    scanTruncated: recordEntries.length > candidates.length || dataEntries.length > orphanCandidates.length,
     budgetExhausted: eligible > removed && removed >= maxRemovals,
     removedResultIds,
   };

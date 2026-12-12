@@ -22,6 +22,23 @@ export interface WorkflowInputContract {
   type: 'string' | 'number' | 'boolean' | 'json';
   required?: boolean;
   default?: WorkflowJsonValue;
+  title?: string;
+  description?: string;
+  enum?: WorkflowJsonValue[];
+}
+
+export interface WorkflowBindingContract {
+  kind: 'credential' | 'connection' | 'resource' | 'capability';
+  target?: string;
+  required?: boolean;
+  description?: string;
+}
+
+export interface WorkflowPermissionDeclaration {
+  scope: string;
+  capabilityId?: string;
+  risk?: 'read' | 'workspace_write' | 'external_write' | 'destructive';
+  reason?: string;
 }
 
 interface WorkflowStepBase {
@@ -80,6 +97,10 @@ export interface WorkflowAssetDefinition {
   description?: string;
   inputs?: Record<string, WorkflowJsonValue>;
   inputContract?: Record<string, WorkflowInputContract>;
+  configSchema?: Record<string, WorkflowInputContract>;
+  configUi?: Record<string, WorkflowJsonValue>;
+  bindings?: Record<string, WorkflowBindingContract>;
+  permissions?: WorkflowPermissionDeclaration[];
   credentialRefs?: Record<string, WorkflowCredentialReference>;
   /** Legacy authored inventory only; runtime capability bindings come from executable steps. */
   requiredCapabilities?: string[];
@@ -171,6 +192,26 @@ export function validateWorkflowAsset(asset: WorkflowAssetDefinition): WorkflowA
   for (const [name, contract] of Object.entries(asset.inputContract ?? {})) {
     requireBoundedId(name, 'input_contract_key');
     if (!contract || !['string', 'number', 'boolean', 'json'].includes(contract.type)) throw new Error(`WORKFLOW_ASSET_INPUT_CONTRACT_INVALID: ${name}`);
+  }
+  for (const [name, contract] of Object.entries(asset.configSchema ?? {})) {
+    requireBoundedId(name, 'config_schema_key');
+    if (!contract || !['string', 'number', 'boolean', 'json'].includes(contract.type)) throw new Error(`WORKFLOW_ASSET_CONFIG_SCHEMA_INVALID: ${name}`);
+  }
+  for (const [name, binding] of Object.entries(asset.bindings ?? {})) {
+    requireBoundedId(name, 'binding_key');
+    if (!binding || !['credential', 'connection', 'resource', 'capability'].includes(binding.kind)) {
+      throw new Error(`WORKFLOW_ASSET_BINDING_INVALID: ${name}`);
+    }
+  }
+  if (asset.permissions !== undefined) {
+    if (!Array.isArray(asset.permissions) || asset.permissions.length > 64) {
+      throw new Error('WORKFLOW_ASSET_PERMISSIONS_INVALID');
+    }
+    for (const perm of asset.permissions) {
+      if (!perm || typeof perm.scope !== 'string' || !perm.scope.trim()) {
+        throw new Error('WORKFLOW_ASSET_PERMISSION_SCOPE_INVALID');
+      }
+    }
   }
   for (const capabilityId of asset.requiredCapabilities ?? []) requireBoundedId(capabilityId, 'required_capability_id');
   for (const [name, ref] of Object.entries(asset.credentialRefs ?? {})) {

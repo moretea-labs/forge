@@ -59,12 +59,13 @@ function scrubCredentials(text: string): string {
 function classifyDispatchSignal(dispatch: EventIngressDispatchTraceEntryV1): {
   kind: RawClientSignalEvent['kind'];
   actionRequired?: string;
-} {
+} | null {
   if (
     dispatch.readiness === 'blocked' ||
     dispatch.status.startsWith('blocked') ||
     dispatch.status.startsWith('reconcile_required') ||
-    dispatch.status === 'failed'
+    dispatch.status === 'failed' ||
+    dispatch.status === 'cancelled'
   ) {
     return {
       kind: 'failure',
@@ -79,7 +80,16 @@ function classifyDispatchSignal(dispatch: EventIngressDispatchTraceEntryV1): {
       actionRequired: 'Review model-routed event decision',
     };
   }
-  return { kind: 'delivery' };
+  if (
+    dispatch.status === 'succeeded' ||
+    dispatch.status === 'completed' ||
+    dispatch.status === 'waiting' ||
+    dispatch.status === 'notified' ||
+    dispatch.status === 'delivered'
+  ) {
+    return { kind: 'delivery' };
+  }
+  return null;
 }
 
 export function projectEventIngressToClientInbox(
@@ -98,7 +108,12 @@ export function projectEventIngressToClientInbox(
 
     const timestamp = res.receipt.updatedAt || res.receipt.value.receivedAt;
     for (const dispatch of res.trace.dispatches) {
-      const { kind, actionRequired } = classifyDispatchSignal(dispatch);
+      const classified = classifyDispatchSignal(dispatch);
+      if (!classified) {
+        suppressedNoiseCount += 1;
+        continue;
+      }
+      const { kind, actionRequired } = classified;
       const projectId = dispatch.scopeId ? options?.projectIdByScopeId?.[dispatch.scopeId] : undefined;
       const taskRef = dispatch.runId ? `run:${dispatch.runId}` : `event:${res.trace.eventId}`;
 

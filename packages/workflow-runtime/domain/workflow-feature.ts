@@ -2,9 +2,11 @@ import {
   validateWorkflowAsset,
   workflowCapabilityDependencies,
   type WorkflowAssetDefinition,
+  type WorkflowBindingContract,
   type WorkflowContentIdentity,
   type WorkflowInputContract,
   type WorkflowJsonValue,
+  type WorkflowPermissionDeclaration,
 } from './workflow-asset';
 import { validateWorkflowGraphAsset, type WorkflowGraphAssetDefinition } from './workflow-graph';
 
@@ -17,6 +19,10 @@ export interface WorkflowFeatureDescriptorV1 extends WorkflowContentIdentity {
   title?: string;
   description?: string;
   inputContract: Record<string, WorkflowInputContract>;
+  configSchema?: Record<string, WorkflowInputContract>;
+  configUi?: Record<string, WorkflowJsonValue>;
+  bindings?: Record<string, WorkflowBindingContract>;
+  permissions?: WorkflowPermissionDeclaration[];
   capabilityDependencies: string[];
   childWorkflowDependencies: string[];
 }
@@ -75,6 +81,10 @@ export function workflowFeatureDescriptor(asset: WorkflowExecutableAssetDefiniti
     ...(valid.title ? { title: valid.title } : {}),
     ...(valid.description ? { description: valid.description } : {}),
     inputContract: structuredClone(valid.inputContract ?? {}),
+    ...(valid.configSchema ? { configSchema: structuredClone(valid.configSchema) } : {}),
+    ...(valid.configUi ? { configUi: structuredClone(valid.configUi) } : {}),
+    ...(valid.bindings ? { bindings: structuredClone(valid.bindings) } : {}),
+    ...(valid.permissions ? { permissions: structuredClone(valid.permissions) } : {}),
     capabilityDependencies: workflowFeatureCapabilityDependencies(valid),
     childWorkflowDependencies: workflowFeatureChildWorkflowDependencies(valid),
   };

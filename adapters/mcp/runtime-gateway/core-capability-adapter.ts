@@ -51,6 +51,9 @@ import { validateEventEnvelopeV1, type EventRuleScalar } from '../../../packages
 import { preflightWorkflowProposal } from '../../../src/runtime/workflows/authoring';
 import { applyPackagedWorkflowProposal } from '../../../src/runtime/workflows/packaged-authoring';
 import { setWorkflowLifecycle } from '../../../src/runtime/workflows/lifecycle';
+import { executeWorkflowPackageControl } from '../../../src/runtime/workflows/package-control';
+import { listWorkflowDiscoveryCatalog } from '../../../src/runtime/workflows/package-catalog';
+import { listWorkflowConfigs, readWorkflowConfig, saveWorkflowConfig } from '../../../src/runtime/workflows/package-config-store';
 import { FORGE_VERSION } from '../../../src/runtime/shared/runtime-config';
 import { executeRegisteredWorkflowFeature } from '../../../src/runtime/workflows/feature-runtime';
 import { resumeDueWorkflowGraphWaits } from '../../../src/runtime/workflows/timeout-resume';
@@ -256,10 +259,143 @@ export async function callCoreCapabilityAdapter(
     }
     if (capabilityId === 'workflow.control') {
       const scope = workflowScope(input);
-      if (action === 'list') return result({ workflows: listWorkflowCatalog(ctx.controllerHome, scope) });
+      if (action === 'list') {
+        const discoveryByWorkflow = new Map(
+          listWorkflowDiscoveryCatalog(ctx.controllerHome, scope).map((d) => [d.workflow.descriptor.workflowId, d]),
+        );
+        const configs = listWorkflowConfigs(ctx.controllerHome, scope);
+        const workflows = listWorkflowCatalog(ctx.controllerHome, scope).map((entry) => {
+          const registry = readWorkflowRegistryEntry(ctx.controllerHome, scope, entry.descriptor.workflowId);
+          const discovery = discoveryByWorkflow.get(entry.descriptor.workflowId);
+          const savedConfig = configs[entry.descriptor.workflowId];
+          return {
+            ...entry,
+            ...(registry ? { revision: registry.revision } : {}),
+            ...(discovery ? { packageStatus: discovery.packageStatus } : {}),
+            ...(discovery?.package ? { package: discovery.package } : {}),
+            ...(savedConfig ? { config: savedConfig } : {}),
+          };
+        });
+        return result({ workflows });
+      }
       if (action === 'get') {
-        const entry = getWorkflowCatalogEntry(ctx.controllerHome, scope, workflowId(input));
-        return result(entry ? { workflow: entry } : { workflow: null });
+        const id = workflowId(input);
+        const entry = getWorkflowCatalogEntry(ctx.controllerHome, scope, id);
+        if (!entry) return result({ workflow: null });
+        const registry = readWorkflowRegistryEntry(ctx.controllerHome, scope, id);
+        const savedConfig = readWorkflowConfig(ctx.controllerHome, scope, id);
+        return result({
+          workflow: {
+            ...entry,
+            ...(registry ? { revision: registry.revision } : {}),
+            ...(savedConfig ? { config: savedConfig } : {}),
+          },
+        });
+      }
+      if (action === 'install_package') {
+        if (scope.kind !== 'controller')
+          throw new Error('WORKFLOW_CAPABILITY_PROJECT_INSTALL_REQUIRES_PROJECT_CONTENT_AUTHORITY');
+        const installed = executeWorkflowPackageControl(ctx.controllerHome, {
+          action: 'install',
+          scope,
+          location: { kind: 'controller', controllerHome: ctx.controllerHome },
+          bundle: input.bundle,
+          runtimeVersion: FORGE_VERSION,
+          authorization: { canInstallWorkflows: true },
+        });
+        if (installed.action !== 'install') throw new Error('WORKFLOW_PACKAGE_INSTALL_FAILED');
+        return result({
+          ...installed,
+          workflow: readWorkflowRegistryEntry(ctx.controllerHome, scope, installed.install.workflowId),
+        });
+      }
+      if (action === 'uninstall') {
+        const id = workflowId(input);
+        const existing = readWorkflowRegistryEntry(ctx.controllerHome, scope, id);
+        const expectedRevision =
+          typeof input.expected_revision === 'number'
+            ? Math.trunc(input.expected_revision)
+            : existing?.revision;
+        if (expectedRevision === undefined) throw new Error('WORKFLOW_PACKAGE_UNINSTALL_NOT_INSTALLED:' + id);
+        const uninstalled = executeWorkflowPackageControl(ctx.controllerHome, {
+          action: 'uninstall',
+          scope,
+          workflowId: id,
+          expectedRegistryRevision: expectedRevision,
+          authorization: { canUninstallWorkflows: true },
+        });
+        return result(uninstalled);
+      }
+      if (action === 'export_package') {
+        const id = workflowId(input);
+        const metaInput =
+          input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+            ? (input.metadata as Record<string, unknown>)
+            : {};
+        const exported = executeWorkflowPackageControl(ctx.controllerHome, {
+          action: 'export',
+          scope,
+          workflowId: id,
+          metadata: {
+            tags: Array.isArray(metaInput.tags) ? metaInput.tags.map(String) : [],
+            runtimeCompatibility:
+              metaInput.runtimeCompatibility && typeof metaInput.runtimeCompatibility === 'object'
+                ? (metaInput.runtimeCompatibility as { minRuntimeVersion?: string; maxRuntimeVersionExclusive?: string })
+                : {},
+            risk:
+              metaInput.risk && typeof metaInput.risk === 'object'
+                ? (metaInput.risk as { level: 'read' | 'workspace_write' | 'external_write' | 'destructive'; requiresApproval: boolean })
+                : { level: 'external_write', requiresApproval: true },
+            publisher:
+              metaInput.publisher && typeof metaInput.publisher === 'object'
+                ? (metaInput.publisher as { kind: 'first_party' | 'user' | 'model' | 'plugin' | 'import'; id: string })
+                : { kind: 'user', id: principalFor(ctx) },
+          },
+        });
+        return result(exported);
+      }
+      if (action === 'get_config') {
+        const id = workflowId(input);
+        const entry = getWorkflowCatalogEntry(ctx.controllerHome, scope, id);
+        const saved = readWorkflowConfig(ctx.controllerHome, scope, id);
+        return result({
+          workflowId: id,
+          configSchema: entry?.descriptor.configSchema ?? {},
+          configUi: entry?.descriptor.configUi ?? null,
+          bindingsContract: entry?.descriptor.bindings ?? {},
+          permissions: entry?.descriptor.permissions ?? [],
+          config: saved ?? { schemaVersion: 1, scope, workflowId: id, values: {}, bindings: {}, updatedAt: null },
+        });
+      }
+      if (action === 'save_config') {
+        const id = workflowId(input);
+        const entry = getWorkflowCatalogEntry(ctx.controllerHome, scope, id);
+        if (!entry) throw new Error('WORKFLOW_CATALOG_ENTRY_NOT_FOUND:' + id);
+        const values =
+          input.values && typeof input.values === 'object' && !Array.isArray(input.values)
+            ? (input.values as Record<string, WorkflowJsonValue>)
+            : undefined;
+        const bindingsRaw =
+          input.bindings && typeof input.bindings === 'object' && !Array.isArray(input.bindings)
+            ? (input.bindings as Record<string, unknown>)
+            : undefined;
+        const bindings = bindingsRaw
+          ? Object.fromEntries(Object.entries(bindingsRaw).map(([k, v]) => [k, String(v ?? '')]))
+          : undefined;
+        if (values && entry.descriptor.configSchema && Object.keys(entry.descriptor.configSchema).length > 0) {
+          for (const [k, v] of Object.entries(values)) {
+            const spec = entry.descriptor.configSchema[k];
+            if (!spec) throw new Error(`WORKFLOW_CONFIG_KEY_UNKNOWN:${k}`);
+            const ok =
+              spec.type === 'json' ||
+              (spec.type === 'string' && typeof v === 'string') ||
+              (spec.type === 'number' && typeof v === 'number' && Number.isFinite(v)) ||
+              (spec.type === 'boolean' && typeof v === 'boolean');
+            if (!ok) throw new Error(`WORKFLOW_CONFIG_TYPE_MISMATCH:${k}:${spec.type}`);
+          }
+        }
+        const saved = saveWorkflowConfig(ctx.controllerHome, scope, id, { values, bindings });
+        return result({ workflowId: id, config: saved });
       }
       if (action === 'prepare') {
         const originKind = typeof input.origin_kind === 'string' ? input.origin_kind.trim() : '';

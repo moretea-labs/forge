@@ -31,11 +31,9 @@ import {
   type InteractionSessionRecord,
 } from './interaction-session';
 import type {
-  AssistantPluginActionDescriptor,
   AssistantPluginActionExecutionInput,
   AssistantPluginAuthorizationContext,
   AssistantPluginAuthorizationTarget,
-  AssistantPluginCapability,
 } from './types';
 import {
   executeRemoteXpcHidInput,
@@ -43,6 +41,27 @@ import {
   stopRemoteXpcHidForDevice,
   tryRemoteXpcDaemonScreenshot,
 } from './ios/remote-xpc-hid';
+import {
+  bounded,
+  type DisplayGeometry,
+  hasPdfEofMarkerAtTail,
+  optionalString,
+  physicalInputBatchSteps,
+  pngDisplayGeometry,
+  redacted,
+  requireAppDocumentPath,
+  requireBundleId,
+  requireFiniteNumber,
+  requireString,
+  validatePhysicalInputBatchCoordinates,
+} from './ios/physical-device-validation';
+import {
+  iosPhysicalDeviceActions,
+  iosPhysicalDeviceCapabilities,
+  isIosPhysicalDeviceAction,
+} from './ios/physical-device-manifest';
+
+export { hasPdfEofMarkerAtTail, iosPhysicalDeviceActions, iosPhysicalDeviceCapabilities, isIosPhysicalDeviceAction };
 
 const PROVIDER = 'ios-device' as const;
 const SESSION_EXPIRY_MS = 2 * 60 * 60_000;
@@ -50,10 +69,7 @@ const CORE_DEVICE_READY_CACHE_MS = 5 * 60_000;
 const INPUT_UNLOCK_CACHE_MS = 60_000;
 const INPUT_DISPLAY_CACHE_MS = 5 * 60_000;
 const INPUT_FOREGROUND_OBSERVATION_TTL_MS = 30_000;
-const MAX_JSON_BYTES = 64 * 1024;
 const MAX_EVENTS = 200;
-const MAX_BATCH_STEPS = 20;
-const MAX_BATCH_WAIT_MS = 5_000;
 const MAX_EXPORTED_DOCUMENT_BYTES = 20 * 1024 * 1024;
 const MAX_DOCUMENT_INDEX_BYTES = 512 * 1024;
 const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024;
@@ -216,12 +232,6 @@ interface PhysicalEvent {
   details?: unknown;
 }
 
-interface DisplayGeometry {
-  width: number;
-  height: number;
-  pointScale?: number;
-}
-
 interface CachedDisplayGeometry extends DisplayGeometry {
   observedAt: string;
 }
@@ -340,32 +350,6 @@ function writeState(input: AssistantPluginActionExecutionInput, state: PhysicalS
   return state;
 }
 
-function redacted(value: unknown, key = ''): unknown {
-  if (/^(text|value|password|passcode|token|authorization|cookie)$/i.test(key)) return '<redacted>';
-  if (Array.isArray(value)) return value.map((entry) => redacted(entry));
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([entryKey, entry]) => [
-        entryKey,
-        redacted(entry, entryKey),
-      ]),
-    );
-  }
-  return value;
-}
-
-function bounded(value: unknown): unknown {
-  const safe = redacted(value);
-  const text = JSON.stringify(safe);
-  const bytes = Buffer.byteLength(text, 'utf8');
-  if (bytes <= MAX_JSON_BYTES) return safe;
-  return {
-    truncated: true,
-    byteLength: bytes,
-    preview: Buffer.from(text, 'utf8').subarray(0, MAX_JSON_BYTES).toString('utf8'),
-  };
-}
-
 function appendEvent(
   input: AssistantPluginActionExecutionInput,
   interactionId: string,
@@ -377,73 +361,6 @@ function appendEvent(
   state.events.push({ at: timestamp(), type, details: redacted(details) });
   state.events = state.events.slice(-MAX_EVENTS);
   return writeState(input, state);
-}
-
-function requireString(value: unknown, name: string): string {
-  if (typeof value === 'string' && value.trim()) return value.trim();
-  throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `${name} is required.`, { retryable: false });
-}
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function requireFiniteNumber(value: unknown, name: string): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `${name} must be a finite number.`, {
-    retryable: false,
-  });
-}
-
-function requireAppDocumentPath(value: unknown): string {
-  const path = requireString(value, 'path');
-  const parts = path.split('/');
-  if (
-    parts.length !== 2 ||
-    parts[0] !== 'Documents' ||
-    !/^[^\\/\p{Cc}]+\.(?:pdf|png|jpe?g|heic)$/iu.test(parts[1] ?? '') ||
-    parts[1] === '.' ||
-    parts[1] === '..' ||
-    path.length > 512
-  ) {
-    throw new AssistantPluginError(
-      'IOS_DEVICE_DOCUMENT_PATH_INVALID',
-      'Provide one exact PDF/image filename immediately within the selected app Documents directory.',
-      { retryable: false },
-    );
-  }
-  return path;
-}
-
-/**
- * PDF EOF framing permits only NUL, TAB, LF, FF, CR and ASCII space
- * after %%EOF, matching the legacy validation byte for byte.
- */
-export function hasPdfEofMarkerAtTail(bytes: Buffer): boolean {
-  const tail = bytes.subarray(-2048);
-  let end = tail.length;
-  while (end > 0) {
-    const byte = tail[end - 1]!;
-    if (byte !== 0x00 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d && byte !== 0x20) break;
-    end -= 1;
-  }
-  return end >= 5 && tail.subarray(end - 5, end).toString('latin1') === '%%EOF';
-}
-
-function requireBundleId(value: unknown): string {
-  const bundleId = requireString(value, 'bundle_id');
-  if (
-    !/^[A-Za-z0-9][A-Za-z0-9.-]+$/.test(bundleId) ||
-    !bundleId.includes('.') ||
-    /^[a-z][a-z0-9+.-]*:\/\//i.test(bundleId)
-  ) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'bundle_id must be an installed application bundle identifier, not a URL or deep link.',
-      { retryable: false },
-    );
-  }
-  return bundleId;
 }
 
 function requireBoundedPhysicalAppBundle(input: AssistantPluginActionExecutionInput, value: unknown): string {
@@ -857,58 +774,6 @@ async function physicalDisplayGeometry(
     pointScale:
       typeof primary.pointScale === 'number' && Number.isFinite(primary.pointScale) ? primary.pointScale : undefined,
   };
-}
-
-const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
-  let crc = byte;
-  for (let bit = 0; bit < 8; bit += 1) {
-    crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-  }
-  return crc >>> 0;
-});
-
-function pngDisplayGeometry(image: Buffer, pointScale?: number): DisplayGeometry | undefined {
-  // No screenshot observation is issued until all PNG chunks have valid bounds
-  // and CRCs; a plausible header/trailer alone is not a usable image.
-  if (image.length < 57 || image.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return undefined;
-  let offset = 8;
-  let width = 0;
-  let height = 0;
-  let sawImageData = false;
-  while (offset + 12 <= image.length) {
-    const length = image.readUInt32BE(offset);
-    if (length > image.length - offset - 12) return undefined;
-    const kind = image.toString('ascii', offset + 4, offset + 8);
-    const end = offset + 8 + length;
-    if (!/^[A-Za-z]{4}$/.test(kind)) return undefined;
-    let crc = 0xffffffff;
-    for (let pos = offset + 4; pos < end; pos += 1) {
-      crc = PNG_CRC_TABLE[(crc ^ image[pos]!) & 0xff]! ^ (crc >>> 8);
-    }
-    if ((crc ^ 0xffffffff) >>> 0 !== image.readUInt32BE(end)) return undefined;
-    if (kind === 'IHDR') {
-      if (offset !== 8 || length !== 13) return undefined;
-      width = image.readUInt32BE(offset + 8);
-      height = image.readUInt32BE(offset + 12);
-      if (
-        width <= 1 ||
-        height <= 1 ||
-        width > 10_000 ||
-        height > 10_000 ||
-        image[offset + 18] !== 0 ||
-        image[offset + 19] !== 0 ||
-        (image[offset + 20] ?? 2) > 1
-      )
-        return undefined;
-    } else if (kind === 'IDAT') {
-      if (!width || length === 0) return undefined;
-      sawImageData = true;
-    } else if (kind === 'IEND') {
-      return sawImageData && length === 0 && end + 4 === image.length ? { width, height, pointScale } : undefined;
-    }
-    offset = end + 4;
-  }
-  return undefined;
 }
 
 async function sessionDisplayGeometry(
@@ -1365,148 +1230,6 @@ function consumePhysicalScreenObservation(
   writeState(input, state);
 }
 
-type PhysicalInputBatchKind = 'tap' | 'swipe' | 'type' | 'wait';
-
-interface PhysicalInputBatchStep {
-  kind: PhysicalInputBatchKind;
-  x?: number;
-  y?: number;
-  toX?: number;
-  toY?: number;
-  durationMs?: number;
-  text?: string;
-  textMode?: 'auto' | 'keys' | 'pasteboard';
-  replaceExisting?: boolean;
-}
-
-function physicalInputBatchSteps(value: unknown): PhysicalInputBatchStep[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_BATCH_STEPS) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      `steps must contain between 1 and ${MAX_BATCH_STEPS} physical input steps.`,
-      { retryable: false },
-    );
-  }
-  return value.map((entry, index) => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `steps[${index}] must be an object.`, {
-        retryable: false,
-      });
-    }
-    const row = entry as Record<string, unknown>;
-    const kind = requireString(row.kind, `steps[${index}].kind`) as PhysicalInputBatchKind;
-    if (!['tap', 'swipe', 'type', 'wait'].includes(kind)) {
-      throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `Unsupported steps[${index}].kind: ${kind}.`, {
-        retryable: false,
-      });
-    }
-    if (kind === 'tap') {
-      return {
-        kind,
-        x: requireFiniteNumber(row.x, `steps[${index}].x`),
-        y: requireFiniteNumber(row.y, `steps[${index}].y`),
-      };
-    }
-    if (kind === 'swipe') {
-      const durationMs =
-        typeof row.duration_ms === 'number' && Number.isFinite(row.duration_ms)
-          ? Math.max(80, Math.min(3_000, Math.trunc(row.duration_ms)))
-          : 250;
-      return {
-        kind,
-        x: requireFiniteNumber(row.x, `steps[${index}].x`),
-        y: requireFiniteNumber(row.y, `steps[${index}].y`),
-        toX: requireFiniteNumber(row.to_x, `steps[${index}].to_x`),
-        toY: requireFiniteNumber(row.to_y, `steps[${index}].to_y`),
-        durationMs,
-      };
-    }
-    if (kind === 'type') {
-      const textMode = optionalString(row.input_mode) ?? 'auto';
-      if (!['auto', 'keys', 'pasteboard'].includes(textMode)) {
-        throw new AssistantPluginError(
-          'PLUGIN_ACTION_ARGUMENT_INVALID',
-          `Unsupported steps[${index}].input_mode: ${textMode}.`,
-          { retryable: false },
-        );
-      }
-      const text = requireString(row.text, `steps[${index}].text`);
-      if (text.length > 2048) {
-        throw new AssistantPluginError(
-          'PLUGIN_ACTION_ARGUMENT_INVALID',
-          `steps[${index}].text exceeds the 2048 character input limit.`,
-          { retryable: false },
-        );
-      }
-      if (textMode === 'keys' && [...text].some((character) => character.charCodeAt(0) > 0x7f)) {
-        throw new AssistantPluginError(
-          'IOS_HID_UNICODE_TEXT_UNSUPPORTED',
-          `steps[${index}] requests keys mode for Unicode text; use auto or pasteboard mode.`,
-          { retryable: false },
-        );
-      }
-      return {
-        kind,
-        text,
-        textMode: textMode as 'auto' | 'keys' | 'pasteboard',
-        replaceExisting: row.replace_existing === true,
-      };
-    }
-    const durationMs =
-      typeof row.duration_ms === 'number' && Number.isFinite(row.duration_ms)
-        ? Math.max(0, Math.min(MAX_BATCH_WAIT_MS, Math.trunc(row.duration_ms)))
-        : 120;
-    return { kind, durationMs };
-  });
-}
-
-function validatePhysicalInputBatchCoordinates(
-  steps: PhysicalInputBatchStep[],
-  display: DisplayGeometry | undefined,
-): void {
-  const touchSteps = steps.filter((step) => step.kind === 'tap' || step.kind === 'swipe');
-  if (touchSteps.length === 0) return;
-  if (!display) {
-    throw new AssistantPluginError(
-      'IOS_HID_DISPLAY_INVALID',
-      'Physical input batch contains touch steps without usable display geometry.',
-      { retryable: true },
-    );
-  }
-  const points: Array<{ stepIndex: number; label: string; x: number | undefined; y: number | undefined }> = [];
-  steps.forEach((step, stepIndex) => {
-    if (step.kind === 'tap' || step.kind === 'swipe') points.push({ stepIndex, label: 'from', x: step.x, y: step.y });
-    if (step.kind === 'swipe') points.push({ stepIndex, label: 'to', x: step.toX, y: step.toY });
-  });
-  for (const point of points) {
-    if (
-      point.x === undefined ||
-      point.y === undefined ||
-      point.x < 0 ||
-      point.y < 0 ||
-      point.x > display.width - 1 ||
-      point.y > display.height - 1
-    ) {
-      throw new AssistantPluginError(
-        'IOS_HID_COORDINATE_OUT_OF_BOUNDS',
-        `steps[${point.stepIndex}] ${point.label} coordinate is outside the current CoreDevice display.`,
-        {
-          retryable: false,
-          details: {
-            stepIndex: point.stepIndex,
-            label: point.label,
-            x: point.x,
-            y: point.y,
-            width: display.width,
-            height: display.height,
-            mutationDispatched: false,
-          },
-        },
-      );
-    }
-  }
-}
-
 async function waitPhysicalInputBatch(durationMs: number, signal?: AbortSignal): Promise<void> {
   if (durationMs <= 0) return;
   await new Promise<void>((resolve, reject) => {
@@ -1685,10 +1408,6 @@ async function optionalPostActionCapture(
   }
 }
 
-export function isIosPhysicalDeviceAction(actionId: string): boolean {
-  return actionId.startsWith('physical_device_');
-}
-
 function physicalDeviceAuthorizationTarget(device: PhysicalDevice): AssistantPluginAuthorizationTarget {
   const identityFingerprint = createHash('sha256')
     .update(`${device.identifier}\0${device.udid ?? ''}`)
@@ -1779,436 +1498,6 @@ export async function resolveIosPhysicalDeviceAuthorizationContext(
     target: physicalDeviceAuthorizationTarget(state.device),
     expiresInMinutes: 30 * 24 * 60,
   };
-}
-
-export function iosPhysicalDeviceCapabilities(): AssistantPluginCapability[] {
-  return [
-    {
-      capabilityId: 'ios-physical-device',
-      title: 'Physical iOS Computer Use',
-      description:
-        'CoreDevice lifecycle/observation plus runnerless RemoteXPC HID input for physical iPhones. XCTest remains only an explicit semantic fallback.',
-      scopes: ['ios.discover', 'ios.device'],
-      actions: iosPhysicalDeviceActions().map((action) => action.actionId),
-    },
-  ];
-}
-
-export function iosPhysicalDeviceActions(): AssistantPluginActionDescriptor[] {
-  const readClaim = [{ resource: 'repo-state' as const, mode: 'read' as const }];
-  const stateClaim = [{ resource: 'repo-state' as const, mode: 'write' as const }];
-  const mutationClaims = [{ resource: 'repo-state' as const, mode: 'write' as const }];
-  const interactionProperty = { interaction_id: { type: 'string' } };
-  const actions: AssistantPluginActionDescriptor[] = [
-    {
-      actionId: 'physical_device_status',
-      title: 'Physical iOS device status',
-      description: 'Report CoreDevice readiness. This provider has no XCTest/WDA Runner lifecycle.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.discover'],
-      resourceClaims: [],
-      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
-    },
-    {
-      actionId: 'physical_device_list',
-      title: 'List paired physical iPhones',
-      description:
-        'List bounded CoreDevice metadata for paired physical iOS devices; serial numbers and ECIDs are omitted.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.discover'],
-      resourceClaims: [],
-      argumentsSchema: { type: 'object', properties: {}, additionalProperties: false },
-    },
-    {
-      actionId: 'physical_device_info',
-      title: 'Inspect physical iPhone capabilities',
-      description:
-        'Read CoreDevice details, lock state, display metadata, View Device Screen URL, and HID capability availability without starting a Runner.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 90_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.device'],
-      resourceClaims: [],
-      argumentsSchema: {
-        type: 'object',
-        properties: { device: { type: 'string' } },
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_apps',
-      title: 'Find installed physical-device app',
-      description:
-        'Verify one exact bundle identifier is installed on an exact paired iPhone without reading its data container.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 60_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.device'],
-      resourceClaims: readClaim,
-      argumentsSchema: {
-        type: 'object',
-        properties: { device: { type: 'string' }, bundle_id: { type: 'string' } },
-        required: ['bundle_id'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_install',
-      title: 'Install app on physical iPhone',
-      description:
-        'Install one signed repository-built .app under .forge/ios onto the exact paired iPhone through xcrun devicectl. The repository project.bundleId is production-protected and requires authorization bound to the signed Bundle ID and CDHash; isolated Beta Bundle IDs keep the ordinary device authorization path.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 3 * 60_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: { device: { type: 'string' }, app_path: { type: 'string' } },
-        required: ['app_path'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_open',
-      title: 'Open physical iOS app session',
-      description:
-        'Open or reactivate the target app in the same exact CoreDevice iPhone session; activation metadata never proves foreground. Set observe_after_open=true to return a new screenshot without authorizing input. prewarm_input=true defers isolated RemoteXPC worker startup to the first input action instead of wasting a cross-action prewarm.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 2 * 60_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          device: { type: 'string' },
-          bundle_id: { type: 'string' },
-          relaunch: { type: 'boolean' },
-          prewarm_input: { type: 'boolean' },
-          observe_after_open: { type: 'boolean' },
-        },
-        required: ['bundle_id'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_screenshot',
-      title: 'Capture physical iOS screenshot',
-      description:
-        'Capture the exact paired iPhone display through CoreDevice into Controller-owned bounded artifact storage and return a short-lived observation ID. A screenshot alone never authorizes input.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 60_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty, label: { type: 'string' } },
-        required: ['interaction_id'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_confirm_foreground',
-      title: 'Confirm observed physical iPhone foreground',
-      description:
-        'Bind the latest fresh CoreDevice screenshot observation to the session target bundle after the Controller has visually verified that exact app is foreground. This only writes the short-lived observation fence and sends no device input.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.device'],
-      resourceClaims: stateClaim,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty, observation_id: { type: 'string' }, bundle_id: { type: 'string' } },
-        required: ['interaction_id', 'observation_id', 'bundle_id'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_observed_tap',
-      title: 'Tap a freshly observed physical iPhone screen',
-      description:
-        'One-shot screenshot-bound tap for an independently inspected system-screen navigation, without reactivation. Observation freshness is not app identity: never dispatch from an unseen screenshot or use this system-navigation path for ordinary in-app taps; verify exact target foreground first and use physical_device_confirm_foreground plus physical_device_batch/tap. capture_after=true returns the next screenshot; never retry an uncertain tap.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...interactionProperty,
-          observation_id: { type: 'string' },
-          capture_after: { type: 'boolean' },
-          x: { type: 'number', minimum: 0 },
-          y: { type: 'number', minimum: 0 },
-        },
-        required: ['interaction_id', 'observation_id', 'x', 'y'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_observed_swipe',
-      title: 'Swipe a freshly observed physical iPhone screen',
-      description:
-        'One-shot screenshot-bound swipe for system navigation, consuming the observed screen without app reactivation. capture_after=true returns the next CoreDevice screenshot and new observation in the same call; app form gestures still require foreground confirmation.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...interactionProperty,
-          observation_id: { type: 'string' },
-          capture_after: { type: 'boolean' },
-          x: { type: 'number', minimum: 0 },
-          y: { type: 'number', minimum: 0 },
-          to_x: { type: 'number', minimum: 0 },
-          to_y: { type: 'number', minimum: 0 },
-          duration_ms: { type: 'number', minimum: 80, maximum: 3000 },
-        },
-        required: ['interaction_id', 'observation_id', 'x', 'y', 'to_x', 'to_y'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_batch',
-      title: 'Run fast physical iPhone input batch',
-      description:
-        'Run up to 20 short visually grounded taps, swipes, text edits or waits on the single CoreDevice/HID provider. First independently inspect the screenshot and call physical_device_confirm_foreground with the exact target bundle. observation_id is an optional match check, not an authorization shortcut. capture_after=true returns the NEXT PNG and observation for separate inspection and confirmation. Never retry partially applied or unknown input.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 60_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...interactionProperty,
-          observation_id: { type: 'string' },
-          capture_after: { type: 'boolean' },
-          steps: {
-            type: 'array',
-            minItems: 1,
-            maxItems: MAX_BATCH_STEPS,
-            items: {
-              type: 'object',
-              properties: {
-                kind: { type: 'string', enum: ['tap', 'swipe', 'type', 'wait'] },
-                x: { type: 'number', minimum: 0 },
-                y: { type: 'number', minimum: 0 },
-                to_x: { type: 'number', minimum: 0 },
-                to_y: { type: 'number', minimum: 0 },
-                duration_ms: { type: 'number', minimum: 0, maximum: MAX_BATCH_WAIT_MS },
-                text: { type: 'string', maxLength: 2048 },
-                input_mode: { type: 'string', enum: ['auto', 'keys', 'pasteboard'] },
-                replace_existing: { type: 'boolean' },
-              },
-              required: ['kind'],
-              additionalProperties: false,
-            },
-          },
-        },
-        required: ['interaction_id', 'steps'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_tap',
-      title: 'Tap physical iPhone coordinate',
-      description:
-        'Send one runnerless touch through RemoteXPC only while a fresh screenshot observation has been explicitly confirmed as the target app foreground. The observation is consumed before dispatch. For system-screen navigation use physical_device_observed_tap; for known form steps prefer physical_device_batch.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty, x: { type: 'number', minimum: 0 }, y: { type: 'number', minimum: 0 } },
-        required: ['interaction_id', 'x', 'y'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_swipe',
-      title: 'Swipe physical iPhone',
-      description:
-        'Send one runnerless touchscreen swipe through RemoteXPC HID only while a fresh screenshot observation has been explicitly confirmed as the target app foreground; the observation is consumed before dispatch.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...interactionProperty,
-          x: { type: 'number', minimum: 0 },
-          y: { type: 'number', minimum: 0 },
-          to_x: { type: 'number', minimum: 0 },
-          to_y: { type: 'number', minimum: 0 },
-          duration_ms: { type: 'number', minimum: 80, maximum: 3000 },
-        },
-        required: ['interaction_id', 'x', 'y', 'to_x', 'to_y'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_type_text',
-      title: 'Type physical iPhone text',
-      description:
-        'Type bounded text through reusable runnerless RemoteXPC input only while a fresh screenshot observation has been explicitly confirmed as the target app foreground. Auto mode uses direct HID keys for short ASCII and clipboard-preserving CoreDevice pasteboard + Command-V for Unicode; the observation is consumed before dispatch.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: {
-          ...interactionProperty,
-          text: { type: 'string', maxLength: 2048 },
-          input_mode: { type: 'string', enum: ['auto', 'keys', 'pasteboard'] },
-          replace_existing: { type: 'boolean' },
-        },
-        required: ['interaction_id', 'text'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_documents_list',
-      title: 'Discover selected-app iPhone documents',
-      description:
-        'With explicit interactive confirmation, list bounded PDF/image filenames in the selected app Documents sandbox. No general Files/iCloud or other-app search.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'strong_confirmation',
-      requiredConfirmationText: 'list-iphone-app-documents',
-      defaultTimeoutMs: 60_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.device'],
-      resourceClaims: stateClaim,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty, bundle_id: { type: 'string' } },
-        required: ['interaction_id', 'bundle_id'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_document_export',
-      title: 'Export one selected-app iPhone document',
-      description:
-        'With explicit interactive confirmation, copy one exact PDF/image from the selected app Documents sandbox into private Controller artifacts; no bulk export, deletion or upload.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'strong_confirmation',
-      requiredConfirmationText: 'export-iphone-app-document',
-      defaultTimeoutMs: 90_000,
-      cancellable: true,
-      idempotent: false,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty, bundle_id: { type: 'string' }, path: { type: 'string', maxLength: 512 } },
-        required: ['interaction_id', 'bundle_id', 'path'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_events',
-      title: 'Read physical iOS events',
-      description: 'Read bounded, redacted provider events without input text or credentials.',
-      readOnly: true,
-      risk: 'readonly',
-      confirmation: 'none',
-      defaultTimeoutMs: 30_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.device'],
-      resourceClaims: readClaim,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty, limit: { type: 'number' } },
-        required: ['interaction_id'],
-        additionalProperties: false,
-      },
-    },
-    {
-      actionId: 'physical_device_close',
-      title: 'Close physical iOS session',
-      description:
-        'Release Controller ownership without shutting down or modifying the iPhone. No XCTest/WDA Runner is owned by this provider.',
-      readOnly: false,
-      risk: 'workspace_write',
-      confirmation: 'authorization',
-      defaultTimeoutMs: 60_000,
-      cancellable: true,
-      idempotent: true,
-      scopes: ['ios.device'],
-      resourceClaims: mutationClaims,
-      argumentsSchema: {
-        type: 'object',
-        properties: { ...interactionProperty },
-        required: ['interaction_id'],
-        additionalProperties: false,
-      },
-    },
-  ];
-  return actions.map((action) => (action.readOnly ? action : { ...action, executionMode: 'runtime' }));
 }
 
 export async function executeIosPhysicalDeviceAction(

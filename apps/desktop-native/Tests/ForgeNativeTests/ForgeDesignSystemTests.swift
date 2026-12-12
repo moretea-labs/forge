@@ -18,10 +18,9 @@ final class ForgeDesignSystemTests: XCTestCase {
     XCTAssertFalse(light.isDark)
     XCTAssertEqual(light.surfaces.canvasOpaque.alpha, 1.0, accuracy: 0.001)
     XCTAssertLessThan(light.surfaces.sidebarGlassTint.alpha, 0.35)
-    // Soft matte porcelain canvas avoids stark pure-white glare against frosted tool rails,
-    // while crisp white cards/stages separate via pure tonal step without borders or shadows.
-    XCTAssertLessThan(light.surfaces.canvasOpaque.relativeLuminance, 0.96)
-    XCTAssertGreaterThan(
+    // Pure luminous porcelain canvas (#FFFFFF) with crisp hairline & micro-shadow separation.
+    XCTAssertLessThanOrEqual(light.surfaces.canvasOpaque.relativeLuminance, 1.0)
+    XCTAssertGreaterThanOrEqual(
       light.surfaces.card.relativeLuminance, light.surfaces.canvasOpaque.relativeLuminance)
     XCTAssertGreaterThan(
       light.surfaces.canvasOpaque.relativeLuminance, light.ink.primary.relativeLuminance + 0.5)

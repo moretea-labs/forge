@@ -11,6 +11,7 @@ import {
   recordEventIngress,
 } from '../../src/runtime/events/event-ingress-receipt';
 import { processEventIngressWithRules } from '../../src/runtime/events/event-ingress-pipeline';
+import { createEventActionDefinition } from '../../src/runtime/events/event-action-registry-store';
 import { createEventRule } from '../../src/runtime/events/event-rule-store';
 import { ingestAndProcessPluginEventObservation } from '../../src/runtime/plugins/plugin-event-contract';
 
@@ -479,5 +480,155 @@ describe('Event-driven automation ingress pipeline (#718)', () => {
     expect(replay.duplicates).toHaveLength(1);
     expect(replay.skippedUnchanged).toBe(true);
     expect(replay.requiresModelWakeup).toBe(false);
+  });
+
+  test('deduplicates concurrent ingress calls on received state with single dispatch admission (#718 A38)', async () => {
+    const controllerHome = home();
+
+    createEventActionDefinition(controllerHome, {
+      schemaVersion: 1,
+      actionRef: 'capability.notify.concurrent',
+      revision: 1,
+      enabled: true,
+      handler: { kind: 'capability', capabilityId: 'plugin.agentmail.send_message' },
+      authorization: { risk: 'read', requiresApproval: false },
+    });
+
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-concurrent-718',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['agentmail.watch'], providers: ['agentmail'] },
+      condition: { kind: 'fact', key: 'mail.sender_domain', operator: 'equals', value: 'apple.com' },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-concurrent-1',
+          action: {
+            actionRef: 'capability.notify.concurrent',
+            inputs: { message: { kind: 'fact', key: 'mail.subject' } },
+          },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    const event = createEventEnvelope({
+      eventId: 'evt-concurrent-1',
+      source: 'agentmail.watch',
+      provider: 'agentmail',
+      eventType: 'mail.received',
+      occurredAt: '2026-12-11T08:00:00.000Z',
+      receivedAt: '2026-12-11T08:00:01.000Z',
+      scope: { kind: 'account', id: 'ops@moretea-lab.tech' },
+      subject: { kind: 'mail.message', id: 'msg-concurrent-1' },
+      idempotencyKey: 'mail-concurrent-001',
+      payloadRef: {
+        store: 'forge',
+        key: 'forge://events/mail-concurrent-001',
+        mediaType: 'application/json',
+        schemaVersion: 1,
+        digest: { algorithm: 'sha256', value: 'f'.repeat(64), bytes: 64 },
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      processEventIngressWithRules({
+        controllerHome,
+        event,
+        evaluationContext: { facts: { 'mail.sender_domain': 'apple.com', 'mail.subject': 'Concurrent test' } },
+      }),
+      processEventIngressWithRules({
+        controllerHome,
+        event: { ...event, receivedAt: '2026-12-11T08:00:01.050Z' },
+        evaluationContext: { facts: { 'mail.sender_domain': 'apple.com', 'mail.subject': 'Concurrent test' } },
+      }),
+    ]);
+
+    const kinds = [first.receiptKind, second.receiptKind].sort();
+    expect(kinds).toEqual(['duplicate', 'received']);
+    const primary = first.receiptKind === 'received' ? first : second;
+    const dup = first.receiptKind === 'duplicate' ? first : second;
+    expect(primary.matchedRuleCount).toBe(1);
+    expect(dup.matchedRuleCount).toBe(0);
+    expect(dup.metrics.modelCallCount).toBe(0);
+    expect(dup.metrics.workflowDispatchCount).toBe(0);
+  });
+
+  test('holds unconnected capability/emit_event dispatches as reconcile_required instead of acknowledging (#718 A37)', async () => {
+    const controllerHome = home();
+
+    createEventActionDefinition(controllerHome, {
+      schemaVersion: 1,
+      actionRef: 'capability.unconnected',
+      revision: 1,
+      enabled: true,
+      handler: { kind: 'capability', capabilityId: 'plugin.github.add_comment' },
+      authorization: { risk: 'read', requiresApproval: false },
+    });
+
+    createEventActionDefinition(controllerHome, {
+      schemaVersion: 1,
+      actionRef: 'emit.unconnected',
+      revision: 1,
+      enabled: true,
+      handler: { kind: 'emit_event', source: 'forge.internal', eventType: 'issue.triaged' },
+      authorization: { risk: 'read', requiresApproval: false },
+    });
+
+    createEventRule(controllerHome, {
+      schemaVersion: 1,
+      ruleId: 'rule-unconnected-owners',
+      revision: 1,
+      enabled: true,
+      trigger: { sources: ['github.issue_watch'], providers: ['github'] },
+      condition: { kind: 'fact', key: 'issue.priority', operator: 'equals', value: 'P0' },
+      routing: 'all_matching',
+      routes: [
+        {
+          routeId: 'route-cap',
+          action: { actionRef: 'capability.unconnected', inputs: { body: { kind: 'fact', key: 'issue.title' } } },
+        },
+        {
+          routeId: 'route-emit',
+          action: { actionRef: 'emit.unconnected', inputs: { issue: { kind: 'fact', key: 'issue.title' } } },
+        },
+      ],
+      failure: { onConditionError: 'hold', onRouteError: 'quarantine' },
+    });
+
+    const event = createEventEnvelope({
+      eventId: 'evt-unconnected-1',
+      source: 'github.issue_watch',
+      provider: 'github',
+      eventType: 'github.issue.opened',
+      occurredAt: '2026-12-11T08:05:00.000Z',
+      receivedAt: '2026-12-11T08:05:01.000Z',
+      scope: { kind: 'repository', id: 'moretea-labs/forge' },
+      subject: { kind: 'github.issue', id: '718' },
+      idempotencyKey: 'gh-unconnected-718',
+      payloadRef: {
+        store: 'forge',
+        key: 'forge://events/gh-unconnected-718',
+        mediaType: 'application/json',
+        schemaVersion: 1,
+        digest: { algorithm: 'sha256', value: 'a'.repeat(64), bytes: 64 },
+      },
+    });
+
+    const outcome = await processEventIngressWithRules({
+      controllerHome,
+      event,
+      evaluationContext: { facts: { 'issue.priority': 'P0', 'issue.title': 'Unconnected test' } },
+    });
+
+    expect(outcome.reconcileRequired).toBe(true);
+    expect(outcome.receipt.value.state).toBe('reconcile_required');
+    expect(outcome.trace.dispatches).toHaveLength(2);
+    expect(outcome.trace.dispatches[0]?.status).toBe('reconcile_required:EVENT_CAPABILITY_DISPATCH_NOT_CONNECTED');
+    expect(outcome.trace.dispatches[0]?.readiness).toBe('blocked');
+    expect(outcome.trace.dispatches[1]?.status).toBe('reconcile_required:EVENT_EMIT_EVENT_DISPATCH_NOT_CONNECTED');
+    expect(outcome.trace.dispatches[1]?.readiness).toBe('blocked');
   });
 });

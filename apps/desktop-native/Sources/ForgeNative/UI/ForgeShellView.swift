@@ -15,19 +15,28 @@ struct ForgeShellView: View {
 
   @SceneStorage("forge.v3.destination") private var destinationRaw = DetaillessDestination.bot
     .rawValue
+  @AppStorage("forge.v3.clientMode") private var clientModeRaw = ForgeClientMode.bot.rawValue
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
   @State private var activeSubsystemId: String?
   @State private var settingsTab: SettingsTab = .general
   @State private var activityFilter: ActivityFilterTab = .all
   @State private var selectedActivityItemId: String?
   @State private var extensionsTab: ExtensionsHubTab = .plugins
-  @State private var sidebarCollapsed = false
+  @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 228
+  @State private var dragStartSidebarWidth: Double?
+  @State private var sidebarCollapsed = true
   @State private var inspectorVisible = false
+  @State private var activityPanelOpen = false
+  @State private var activityPanelSelectedId: String?
+  @State private var activityHoveringIcon = false
+  @State private var activityHoveringCard = false
+  @State private var activityHoverVisible = false
   @State private var commandPaletteShown = false
   @State private var commandQuery = ""
   @FocusState private var commandInputFocused: Bool
   @State private var renamingThreadId: String?
   @State private var renameDraft = ""
+  @FocusState private var renameInputFocused: Bool
   @State private var noticePopoverShown = false
 
   init(model: NativeWorkspace) {
@@ -37,6 +46,31 @@ struct ForgeShellView: View {
 
   private var destination: DetaillessDestination {
     DetaillessDestination(rawValue: destinationRaw) ?? .bot
+  }
+
+  private var clientMode: ForgeClientMode {
+    ForgeClientMode(rawValue: clientModeRaw) ?? .bot
+  }
+
+  private var clientModeBinding: Binding<ForgeClientMode> {
+    Binding(
+      get: { clientMode },
+      set: { nextMode in
+        clientModeRaw = nextMode.rawValue
+        let nextCollapsed = (nextMode == .bot)
+        if sidebarCollapsed != nextCollapsed {
+          sidebarCollapsed = nextCollapsed
+        }
+        if nextMode == .agent {
+          activityHoverVisible = false
+          activityPanelOpen = false
+        }
+      }
+    )
+  }
+
+  private var showsGlobalActivityCorner: Bool {
+    !(destination == .bot && clientMode == .agent)
   }
 
   private var runningCount: Int {
@@ -55,14 +89,39 @@ struct ForgeShellView: View {
     HStack(spacing: 0) {
       if !sidebarCollapsed {
         sidebarColumn
-          .frame(width: 244)
+          .frame(width: min(max(sidebarWidth, 188), 360))
           .forgeSidebarGlass(theme: theme)
+          .overlay(alignment: .trailing) {
+            sidebarResizeHandle
+          }
           .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
       }
 
       destinationSurface
+        .environment(\.forgeSidebarCollapsed, sidebarCollapsed)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+      if activityPanelOpen && showsGlobalActivityCorner {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(width: 0.5)
+        ActivityCornerPanelView(
+          model: model,
+          selectedItemId: $activityPanelSelectedId,
+          onClose: { activityPanelOpen = false },
+          onContinueInBot: { itemId in
+            activityPanelOpen = false
+            selectDestination(.bot)
+            model.draft = "继续查看并推进任务 \(itemId)"
+          }
+        )
+        .frame(width: 368)
+        .frame(maxHeight: .infinity)
+        .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+      }
     }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: sidebarCollapsed)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: activityPanelOpen)
     .forgeWindowMaterial(theme: theme)
     .toolbarBackground(.hidden, for: .windowToolbar)
     .toolbar(.hidden, for: .windowToolbar)
@@ -121,6 +180,22 @@ struct ForgeShellView: View {
         if commandPaletteShown { commandQuery = "" }
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityPanel)) { note in
+      if destination == .bot && clientMode == .agent {
+        clientModeRaw = ForgeClientMode.bot.rawValue
+      }
+      if let itemId = note.object as? String, !itemId.isEmpty {
+        activityPanelSelectedId = itemId
+      }
+      activityHoverVisible = false
+      activityPanelOpen = true
+    }
+    .overlay(alignment: .topTrailing) {
+      if !activityPanelOpen && showsGlobalActivityCorner {
+        activityCornerEntry
+      }
+    }
+    .ignoresSafeArea(.container, edges: .top)
     .overlay {
       if commandPaletteShown {
         commandPaletteOverlay
@@ -185,7 +260,8 @@ struct ForgeShellView: View {
         BotWorkspaceView(
           model: model,
           sidebarCollapsed: $sidebarCollapsed,
-          inspectorVisible: $inspectorVisible
+          inspectorVisible: $inspectorVisible,
+          clientMode: clientModeBinding
         )
       case .activity:
         ActivityWorkspaceView(
@@ -255,44 +331,78 @@ struct ForgeShellView: View {
 
   // MARK: - Sidebar
 
+  private var sidebarResizeHandle: some View {
+    Rectangle()
+      .fill(Color.clear)
+      .frame(width: 6)
+      .contentShape(Rectangle())
+      .onHover { hovering in
+        if hovering {
+          NSCursor.resizeLeftRight.push()
+        } else {
+          NSCursor.pop()
+        }
+      }
+      .gesture(
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+          .onChanged { value in
+            let base = dragStartSidebarWidth ?? sidebarWidth
+            if dragStartSidebarWidth == nil {
+              dragStartSidebarWidth = base
+            }
+            sidebarWidth = min(max(base + value.translation.width, 188), 360)
+          }
+          .onEnded { _ in
+            dragStartSidebarWidth = nil
+          }
+      )
+      .onTapGesture(count: 2) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+          sidebarWidth = 228
+        }
+      }
+      .help("拖动调整侧栏宽度，双击恢复默认")
+  }
+
   private var sidebarColumn: some View {
     VStack(alignment: .leading, spacing: 0) {
-      // Top spacing clears macOS traffic lights cleanly
-      HStack(spacing: 8) {
-        Spacer(minLength: 62)
-        Button {
+      // Top bar aligned horizontally with macOS traffic lights
+      HStack(spacing: 4) {
+        Spacer().frame(width: 68)
+        ForgeFlatIconButton(
+          systemName: "sidebar.left",
+          helpText: "切换到 Bot 模式 (⌘\\)"
+        ) {
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            sidebarCollapsed = true
+          }
+        }
+
+        Spacer(minLength: 4)
+
+        ForgeFlatIconButton(
+          systemName: "magnifyingglass",
+          helpText: "命令面板 (⌘K)"
+        ) {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
             commandQuery = ""
             commandPaletteShown = true
           }
-        } label: {
-          HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass")
-              .font(.system(size: 10.5, weight: .medium))
-            Text("⌘K")
-              .font(.system(size: 10, weight: .medium, design: .monospaced))
-          }
-          .foregroundStyle(theme.ink.secondary.color)
-          .padding(.horizontal, 7)
-          .frame(height: 24)
-          .background(
-            theme.surfaces.sidebarHover.color,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-          )
         }
-        .buttonStyle(.plain)
-        .help("打开命令面板 (⌘K)")
 
         ForgeFlatIconButton(
           systemName: "square.and.pencil",
           helpText: "新对话 (⌘N)"
         ) {
           selectDestination(.bot)
-          model.newThread()
+          if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {
+            model.newThread()
+          }
         }
       }
       .padding(.horizontal, 10)
-      .frame(height: 44)
+      .frame(height: 40)
+      .padding(.top, 2)
 
       // Core daily workspace (5) + active Subsystems + collapsible Library (3)
       let showLibrary = libraryExpanded || DetaillessDestination.libraryCases.contains(destination)
@@ -391,21 +501,11 @@ struct ForgeShellView: View {
         }
       }
       .padding(.horizontal, 8)
-      .padding(.bottom, 8)
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.horizontal, 10)
+      .padding(.bottom, 10)
 
       // Contextual middle section: projects on 项目, recent threads otherwise
       sidebarContextList
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.horizontal, 10)
 
       // Pinned Settings footer + optional error dot
       HStack(spacing: 6) {
@@ -482,6 +582,20 @@ struct ForgeShellView: View {
 
         ScrollView {
           LazyVStack(spacing: 2) {
+            if model.projects.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                Text("暂无已注册工作区")
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                Button("添加本地工作区") {
+                  chooseLocalProjectFolder()
+                }
+                .buttonStyle(.forgeSecondary)
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 8)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ForEach(model.projects) { project in
               let isSelected = project.repoId == model.repoId
               Button {
@@ -529,9 +643,12 @@ struct ForgeShellView: View {
         .padding(.horizontal, 12)
         .padding(.top, 8)
 
+        let historyThreads = model.threads.filter {
+          !$0.messages.isEmpty || ($0.id == model.activeConversationId && model.busy)
+        }
         ScrollView {
           LazyVStack(spacing: 2) {
-            if model.threads.isEmpty {
+            if historyThreads.isEmpty {
               Text("暂无历史对话")
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.ink.tertiary.color)
@@ -539,7 +656,7 @@ struct ForgeShellView: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ForEach(model.threads.prefix(24)) { item in
+            ForEach(historyThreads.prefix(15)) { item in
               let isSelected =
                 activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
               let isThreadBusy = model.busy && item.id == model.selectedThreadId
@@ -548,12 +665,16 @@ struct ForgeShellView: View {
                   .textFieldStyle(.plain)
                   .font(.system(size: 12))
                   .foregroundStyle(theme.ink.primary.color)
+                  .focused($renameInputFocused)
                   .padding(.horizontal, 10)
                   .frame(height: 28)
                   .background(
                     theme.surfaces.input.color,
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                   )
+                  .onAppear {
+                    renameInputFocused = true
+                  }
                   .onSubmit {
                     model.renameThread(item.id, to: renameDraft)
                     renamingThreadId = nil
@@ -571,23 +692,18 @@ struct ForgeShellView: View {
                       ForgeStatusDot(status: .running, size: 6)
                     }
                     Text(item.title.isEmpty ? "新对话" : item.title)
-                      .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                      .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
                       .foregroundStyle(
                         isSelected ? theme.ink.primary.color : theme.ink.secondary.color
                       )
                       .lineLimit(1)
                     Spacer(minLength: 4)
-                    if !item.messages.isEmpty {
-                      Text("\(item.messages.count)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                    }
                   }
                   .padding(.horizontal, 10)
-                  .frame(height: 28)
+                  .frame(height: 30)
                   .background(
                     isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                   )
                   .contentShape(Rectangle())
                 }
@@ -608,6 +724,28 @@ struct ForgeShellView: View {
                 }
               }
             }
+            if historyThreads.count > 15 {
+              Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                  commandQuery = ""
+                  commandPaletteShown = true
+                }
+              } label: {
+                HStack(spacing: 6) {
+                  Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10))
+                  Text("还有 \(historyThreads.count - 15) 条更早对话 · ⌘K 搜索")
+                    .font(.system(size: 11))
+                  Spacer(minLength: 0)
+                }
+                .foregroundStyle(theme.ink.tertiary.color)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .forgeHoverFill(cornerRadius: 7)
+            }
           }
           .padding(.horizontal, 8)
           .padding(.vertical, 4)
@@ -627,7 +765,7 @@ struct ForgeShellView: View {
       q.isEmpty || $0.title.lowercased().contains(q) || $0.id.lowercased().contains(q)
     }
     let threadMatches = model.threads.filter {
-      !q.isEmpty && $0.title.lowercased().contains(q)
+      !$0.messages.isEmpty && !q.isEmpty && $0.title.lowercased().contains(q)
     }.prefix(6)
     let projectMatches = model.projects.filter {
       !q.isEmpty && $0.displayName.lowercased().contains(q)
@@ -637,7 +775,9 @@ struct ForgeShellView: View {
         "新对话 new chat", "square.and.pencil", "新建对话",
         {
           selectDestination(.bot)
-          model.newThread()
+          if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {
+            model.newThread()
+          }
         }
       ),
       (
@@ -848,6 +988,96 @@ struct ForgeShellView: View {
       )
       .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.12), radius: 22, y: 10)
       .padding(.top, 72)
+    }
+  }
+
+  private var activityCornerItems: [DetaillessActivityItem] {
+    DetaillessActivityProjectionEngine.build(
+      records: model.records,
+      autopilotStatuses: model.planningAutopilotStatuses,
+      projectName: model.semanticProject?.displayName ?? model.project?.displayName
+    )
+  }
+
+  private var activityCornerEntry: some View {
+    let items = activityCornerItems
+    let hasAttention =
+      model.busy || items.contains { $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked }
+
+    return VStack(alignment: .trailing, spacing: 6) {
+      Button {
+        activityHoverVisible = false
+        activityPanelOpen = true
+      } label: {
+        ZStack(alignment: .topTrailing) {
+          Image(systemName: "waveform.path.ecg")
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(
+              (activityHoveringIcon || activityHoverVisible)
+                ? theme.ink.primary.color : theme.ink.secondary.color
+            )
+            .frame(width: 28, height: 28)
+            .background(
+              (activityHoveringIcon || activityHoverVisible)
+                ? theme.surfaces.controlSecondary.color : .clear,
+              in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+
+          if hasAttention {
+            Circle()
+              .fill(model.busy ? theme.semantic.running.color : theme.semantic.accent.color)
+              .frame(width: 5, height: 5)
+              .offset(x: -4, y: 5)
+          }
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .onHover { hovering in
+        activityHoveringIcon = hovering
+        scheduleActivityHoverUpdate()
+      }
+      .padding(.top, 6)
+      .padding(.trailing, 14)
+
+      if activityHoverVisible {
+        ActivityHoverTaskPopover(
+          items: items,
+          onSelectItem: { item in
+            activityHoverVisible = false
+            activityHoveringIcon = false
+            activityHoveringCard = false
+            activityPanelSelectedId = item.id
+            activityPanelOpen = true
+          },
+          onOpenPanel: {
+            activityHoverVisible = false
+            activityHoveringIcon = false
+            activityHoveringCard = false
+            activityPanelOpen = true
+          }
+        )
+        .padding(.trailing, 14)
+        .onHover { hovering in
+          activityHoveringCard = hovering
+          scheduleActivityHoverUpdate()
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .topTrailing)))
+      }
+    }
+    .animation(.easeOut(duration: 0.12), value: activityHoverVisible)
+  }
+
+  private func scheduleActivityHoverUpdate() {
+    if activityHoveringIcon || activityHoveringCard {
+      activityHoverVisible = true
+    } else {
+      Task { @MainActor in
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        if !activityHoveringIcon && !activityHoveringCard {
+          activityHoverVisible = false
+        }
+      }
     }
   }
 

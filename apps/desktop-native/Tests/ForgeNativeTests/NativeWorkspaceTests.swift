@@ -1,4 +1,5 @@
 import AppKit
+import ForgeExtensionHost
 import XCTest
 
 @testable import ForgeNative

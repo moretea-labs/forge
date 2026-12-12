@@ -868,9 +868,18 @@ export class ForgeExecutorDispatcher {
       this.maxConcurrentPerAccount,
     );
 
+    const poolOrder = new Map<string, number>();
+    pool.forEach((p, idx) => {
+      if (!poolOrder.has(p.id)) poolOrder.set(p.id, idx);
+    });
     const assignableProjects = pool
       .filter((p) => !leasedProjectIds.has(p.id) && !completedCanonicalIds.has(p.id))
-      .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name));
+      .sort(
+        (a, b) =>
+          b.priority - a.priority ||
+          (poolOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (poolOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+          a.name.localeCompare(b.name),
+      );
 
     const selectedAccounts =
       Array.isArray(request.selectedAccountIds) && request.selectedAccountIds.length > 0

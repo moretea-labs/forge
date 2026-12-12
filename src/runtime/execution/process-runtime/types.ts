@@ -151,6 +151,9 @@ export interface ProcessRequestBinding {
   checkoutId?: string;
   requestId: string;
   commandFingerprint: string;
+  principalId?: string;
+  executionIdentityFingerprint?: string;
+  resourceClaimsFingerprint?: string;
   processId: string;
   createdAt: string;
 }

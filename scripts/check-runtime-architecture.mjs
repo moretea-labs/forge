@@ -584,8 +584,8 @@ if (mcpAdapterBoundaryFixture) {
   requireText('src/runtime/extensions/store.ts', 'validateNamedActionParams');
   requireText('adapters/mcp/runtime-gateway/controller-extensions.ts', 'requireReadOnly: true');
   requireText('adapters/mcp/runtime-gateway/controller-extensions.ts', 'projectClientSettingsServiceGroups');
-  requireText('adapters/mcp/runtime-gateway/context-adapter.ts', 'resolveIntentFirstContext');
-  requireText('src/runtime/control-plane/facade/bot-deterministic-dispatch.ts', 'resolveIntentFirstContext');
+  requireText('adapters/mcp/runtime-gateway/context-adapter.ts', 'resolveIntentFirstContextWithPks');
+  requireText('src/runtime/control-plane/facade/bot-deterministic-dispatch.ts', 'resolveIntentFirstContextWithPks');
   requireText('src/runtime/context/intent-context-resolver.ts', 'advisoryOnly: true');
   requireText('src/runtime/context/intent-context-resolver.ts', 'resolveIntentFirstContextWithPks');
 
@@ -3087,11 +3087,15 @@ forbid(
   /\b(?:prompts|scripts|templates|selectors|resources)\s*:/,
   'Workflow machine registry must not persist editable prompt/script/template/selector/resource bodies',
 );
-for (const path of sourceFiles('packages/workflow-runtime')) {
+for (const path of [
+  ...sourceFiles('packages/workflow-runtime'),
+  ...sourceFiles('src/runtime'),
+  ...sourceFiles('adapters'),
+]) {
   forbid(
     path,
     /xiaohongshu|douyin|instagram|reddit|facebook/i,
-    'generic Workflow Runtime contracts must not own site/business choreography',
+    'generic Workflow Runtime & Core must not own site/business choreography',
   );
 }
 requireImportBoundary(

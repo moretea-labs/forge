@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { EventEnvelopeV1, EventRuleEvaluationContext } from '../../../packages/kernel/events';
 import type { RepositoryRecord } from '../../core/repository/types';
 import type { ControlPlaneRecord } from '../control-plane/persistence/sqlite-store';
@@ -7,6 +8,7 @@ import {
   type EventIngressReceiptV1,
   markEventIngressReconcileRequired,
   quarantineEventIngress,
+  readEventIngressReceipt,
   recordEventIngress,
 } from './event-ingress-receipt';
 import { type EventRuleMatch, evaluatePersistedEventRules } from './event-rule-store';
@@ -123,6 +125,138 @@ function buildBaseTrace(
   };
 }
 
+async function dispatchSingleAutomationPlan(
+  input: ProcessEventIngressInput,
+  plan: EventAutomationActionPlanV1,
+  receiptKey: string,
+): Promise<{
+  execution?: EventWorkflowExecutionResultV1;
+  dispatch: EventIngressDispatchTraceEntryV1;
+  reconcileRequired: boolean;
+  requiresModelCall: boolean;
+}> {
+  const handlerKind = plan.handler?.kind ?? 'none';
+  if (plan.readiness !== 'ready') {
+    return {
+      dispatch: {
+        ruleId: plan.ruleId,
+        ruleRevision: plan.ruleRevision,
+        routeId: plan.routeId,
+        actionRef: plan.actionRef,
+        handlerKind,
+        readiness: plan.readiness,
+        status: plan.blocker ? `blocked:${plan.blocker}` : 'blocked',
+        inboxResultRef: `inbox:event:${input.event.eventId}:receipt:${receiptKey}`,
+      },
+      reconcileRequired: false,
+      requiresModelCall: false,
+    };
+  }
+
+  if (plan.handler?.kind === 'model') {
+    // The decision request has no connected durable execution owner here yet.
+    // Keep the ingress receipt reconcilable instead of acknowledging a lost decision.
+    return {
+      dispatch: {
+        ruleId: plan.ruleId,
+        ruleRevision: plan.ruleRevision,
+        routeId: plan.routeId,
+        actionRef: plan.actionRef,
+        handlerKind: 'model',
+        readiness: 'blocked',
+        status: 'reconcile_required:EVENT_MODEL_DISPATCH_NOT_CONNECTED',
+        inboxResultRef: `inbox:event:${input.event.eventId}:model:${plan.routeId}`,
+      },
+      reconcileRequired: true,
+      requiresModelCall: true,
+    };
+  }
+
+  if (plan.handler?.kind === 'workflow' && input.repository) {
+    try {
+      const execResult = await executeEventWorkflowAutomation({
+        controllerHome: input.controllerHome,
+        event: input.event,
+        plan,
+        repository: input.repository,
+        timeoutMs: input.timeoutMs,
+        dependencies: input.dependencies,
+      });
+      return {
+        execution: execResult,
+        dispatch: {
+          ruleId: plan.ruleId,
+          ruleRevision: plan.ruleRevision,
+          routeId: plan.routeId,
+          actionRef: plan.actionRef,
+          handlerKind: 'workflow',
+          readiness: 'ready',
+          workflowId: execResult.workflowId,
+          runId: execResult.runId,
+          scopeId: execResult.scopeId,
+          status: execResult.status,
+          inboxResultRef: `inbox:event:${input.event.eventId}:run:${execResult.runId}`,
+        },
+        reconcileRequired: execResult.status === 'reconcile_required',
+        requiresModelCall: false,
+      };
+    } catch (err) {
+      return {
+        dispatch: {
+          ruleId: plan.ruleId,
+          ruleRevision: plan.ruleRevision,
+          routeId: plan.routeId,
+          actionRef: plan.actionRef,
+          handlerKind: 'workflow',
+          readiness: 'ready',
+          workflowId: plan.handler.workflowId,
+          status: `reconcile_required:${err instanceof Error ? err.message : String(err)}`,
+          inboxResultRef: `inbox:event:${input.event.eventId}:reconcile:${plan.routeId}`,
+        },
+        reconcileRequired: true,
+        requiresModelCall: false,
+      };
+    }
+  }
+
+  if (plan.handler?.kind === 'workflow') {
+    return {
+      dispatch: {
+        ruleId: plan.ruleId,
+        ruleRevision: plan.ruleRevision,
+        routeId: plan.routeId,
+        actionRef: plan.actionRef,
+        handlerKind: 'workflow',
+        readiness: 'blocked',
+        workflowId: plan.handler.workflowId,
+        status: 'reconcile_required:EVENT_WORKFLOW_REPOSITORY_REQUIRED',
+        inboxResultRef: `inbox:event:${input.event.eventId}:reconcile:${plan.routeId}`,
+      },
+      reconcileRequired: true,
+      requiresModelCall: false,
+    };
+  }
+
+  const missingOwnerCode =
+    handlerKind === 'none'
+      ? 'EVENT_HANDLER_NOT_CONNECTED'
+      : `EVENT_${handlerKind.toUpperCase()}_DISPATCH_NOT_CONNECTED`;
+  return {
+    dispatch: {
+      ruleId: plan.ruleId,
+      ruleRevision: plan.ruleRevision,
+      routeId: plan.routeId,
+      actionRef: plan.actionRef,
+      handlerKind,
+      readiness: 'blocked',
+      status: `reconcile_required:${missingOwnerCode}`,
+      inboxResultRef: `inbox:event:${input.event.eventId}:reconcile:${plan.routeId}`,
+    },
+    reconcileRequired: true,
+    requiresModelCall: false,
+  };
+}
+
 async function dispatchAutomationPlans(
   input: ProcessEventIngressInput,
   plans: EventAutomationActionPlanV1[],
@@ -142,98 +276,45 @@ async function dispatchAutomationPlans(
   const modelCallCount = 0;
 
   for (const plan of plans) {
-    const handlerKind = plan.handler?.kind ?? 'none';
-    if (plan.readiness !== 'ready') {
-      dispatches.push({
-        ruleId: plan.ruleId,
-        ruleRevision: plan.ruleRevision,
-        routeId: plan.routeId,
-        actionRef: plan.actionRef,
-        handlerKind,
-        readiness: plan.readiness,
-        status: plan.blocker ? `blocked:${plan.blocker}` : 'blocked',
-        inboxResultRef: `inbox:event:${input.event.eventId}:receipt:${receiptKey}`,
-      });
-      continue;
-    }
-
-    if (plan.handler?.kind === 'model') {
-      requiresModelCall = true;
-      // The decision request has no connected durable execution owner here yet.
-      // Keep the ingress receipt reconcilable instead of acknowledging a lost decision.
-      anyReconcileRequired = true;
-      dispatches.push({
-        ruleId: plan.ruleId,
-        ruleRevision: plan.ruleRevision,
-        routeId: plan.routeId,
-        actionRef: plan.actionRef,
-        handlerKind: 'model',
-        readiness: 'blocked',
-        status: 'reconcile_required:EVENT_MODEL_DISPATCH_NOT_CONNECTED',
-        inboxResultRef: `inbox:event:${input.event.eventId}:model:${plan.routeId}`,
-      });
-      continue;
-    }
-
-    if (plan.handler?.kind === 'workflow' && input.repository) {
-      try {
-        const execResult = await executeEventWorkflowAutomation({
-          controllerHome: input.controllerHome,
-          event: input.event,
-          plan,
-          repository: input.repository,
-          timeoutMs: input.timeoutMs,
-          dependencies: input.dependencies,
-        });
-        executions.push(execResult);
-        if (execResult.status === 'reconcile_required') {
-          anyReconcileRequired = true;
-        }
-        dispatches.push({
-          ruleId: plan.ruleId,
-          ruleRevision: plan.ruleRevision,
-          routeId: plan.routeId,
-          actionRef: plan.actionRef,
-          handlerKind: 'workflow',
-          readiness: 'ready',
-          workflowId: execResult.workflowId,
-          runId: execResult.runId,
-          scopeId: execResult.scopeId,
-          status: execResult.status,
-          inboxResultRef: `inbox:event:${input.event.eventId}:run:${execResult.runId}`,
-        });
-      } catch (err) {
-        // Partial dispatch / lost ACK / unknown remote effect must transition the receipt to
-        // reconcile_required rather than silently acknowledging or blindly replaying.
-        anyReconcileRequired = true;
-        dispatches.push({
-          ruleId: plan.ruleId,
-          ruleRevision: plan.ruleRevision,
-          routeId: plan.routeId,
-          actionRef: plan.actionRef,
-          handlerKind: 'workflow',
-          readiness: 'ready',
-          workflowId: plan.handler.workflowId,
-          status: `reconcile_required:${err instanceof Error ? err.message : String(err)}`,
-          inboxResultRef: `inbox:event:${input.event.eventId}:reconcile:${plan.routeId}`,
-        });
-      }
-      continue;
-    }
-
-    dispatches.push({
-      ruleId: plan.ruleId,
-      ruleRevision: plan.ruleRevision,
-      routeId: plan.routeId,
-      actionRef: plan.actionRef,
-      handlerKind,
-      readiness: 'ready',
-      status: 'planned',
-      inboxResultRef: `inbox:event:${input.event.eventId}:route:${plan.routeId}`,
-    });
+    const outcome = await dispatchSingleAutomationPlan(input, plan, receiptKey);
+    if (outcome.execution) executions.push(outcome.execution);
+    dispatches.push(outcome.dispatch);
+    if (outcome.reconcileRequired) anyReconcileRequired = true;
+    if (outcome.requiresModelCall) requiresModelCall = true;
   }
 
   return { executions, dispatches, anyReconcileRequired, requiresModelCall, modelCallCount };
+}
+
+const inFlightIngressByReceiptKey = new Map<string, Promise<ProcessEventIngressResult>>();
+
+function buildDuplicateIngressResult(
+  startedAt: number,
+  event: EventEnvelopeV1,
+  record: ControlPlaneRecord<EventIngressReceiptV1>,
+): ProcessEventIngressResult {
+  const state = record.value.state;
+  const totalLatencyMs = roundMs(performance.now() - startedAt);
+  return {
+    receiptKind: 'duplicate',
+    receipt: record,
+    matchedRuleCount: 0,
+    plans: [],
+    executions: [],
+    requiresModelCall: false,
+    reconcileRequired: state === 'reconcile_required',
+    trace: buildBaseTrace(event, record, [], []),
+    metrics: {
+      totalLatencyMs,
+      ruleEvalLatencyMs: 0,
+      dispatchLatencyMs: 0,
+      modelCallCount: 0,
+      workflowDispatchCount: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+    },
+  };
 }
 
 /**
@@ -253,101 +334,108 @@ export async function processEventIngressWithRules(
   // receipt means a prior crash (or adapter pre-insert) stopped before dispatch/ack completed
   // and MUST resume rule evaluation & deterministic dispatch rather than silently dropping.
   if (ingress.kind === 'duplicate' && ingress.record.value.state !== 'received') {
-    const state = ingress.record.value.state;
-    const totalLatencyMs = roundMs(performance.now() - startedAt);
-    return {
-      receiptKind: 'duplicate',
-      receipt: ingress.record,
-      matchedRuleCount: 0,
-      plans: [],
-      executions: [],
-      requiresModelCall: false,
-      reconcileRequired: state === 'reconcile_required',
-      trace: buildBaseTrace(input.event, ingress.record, [], []),
-      metrics: {
-        totalLatencyMs,
-        ruleEvalLatencyMs: 0,
-        dispatchLatencyMs: 0,
-        modelCallCount: 0,
-        workflowDispatchCount: 0,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-      },
-    };
+    return buildDuplicateIngressResult(startedAt, input.event, ingress.record);
+  }
+
+  const flightKey = `${resolve(input.controllerHome)}\0${ingress.record.key}`;
+  const existingFlight = inFlightIngressByReceiptKey.get(flightKey);
+  if (existingFlight) {
+    try {
+      await existingFlight;
+    } catch {
+      // Re-read authoritative receipt state below; do not mask or duplicate dispatch.
+    }
+    const latest = readEventIngressReceipt(input.controllerHome, ingress.record.key) ?? ingress.record;
+    if (latest.value.state !== 'received') {
+      return buildDuplicateIngressResult(startedAt, input.event, latest);
+    }
   }
 
   const receiptKind: 'received' | 'recovered' = ingress.kind === 'duplicate' ? 'recovered' : 'received';
-  let currentReceipt = ingress.record;
-  try {
-    const ruleEvalStart = performance.now();
-    const matches = evaluatePersistedEventRules(
-      input.controllerHome,
-      input.event,
-      input.evaluationContext ?? { facts: {} },
-    );
-    const ruleEvalLatencyMs = roundMs(performance.now() - ruleEvalStart);
+  const currentReceipt = readEventIngressReceipt(input.controllerHome, ingress.record.key) ?? ingress.record;
 
-    if (matches.length === 0) {
-      currentReceipt = acknowledgeEventIngress(input.controllerHome, currentReceipt.key, currentReceipt.revision);
+  const executionPromise = (async (): Promise<ProcessEventIngressResult> => {
+    let activeReceipt = currentReceipt;
+    try {
+      const ruleEvalStart = performance.now();
+      const matches = evaluatePersistedEventRules(
+        input.controllerHome,
+        input.event,
+        input.evaluationContext ?? { facts: {} },
+      );
+      const ruleEvalLatencyMs = roundMs(performance.now() - ruleEvalStart);
+
+      if (matches.length === 0) {
+        activeReceipt = acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
+        const totalLatencyMs = roundMs(performance.now() - startedAt);
+        return {
+          receiptKind,
+          receipt: activeReceipt,
+          matchedRuleCount: 0,
+          plans: [],
+          executions: [],
+          requiresModelCall: false,
+          reconcileRequired: false,
+          trace: buildBaseTrace(input.event, activeReceipt, [], []),
+          metrics: {
+            totalLatencyMs,
+            ruleEvalLatencyMs,
+            dispatchLatencyMs: 0,
+            modelCallCount: 0,
+            workflowDispatchCount: 0,
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+          },
+        };
+      }
+
+      const dispatchStart = performance.now();
+      const plans = buildEventAutomationPlans(input.controllerHome, matches);
+      const { executions, dispatches, anyReconcileRequired, requiresModelCall, modelCallCount } =
+        await dispatchAutomationPlans(input, plans, activeReceipt.key);
+      const dispatchLatencyMs = roundMs(performance.now() - dispatchStart);
+
+      activeReceipt = anyReconcileRequired
+        ? markEventIngressReconcileRequired(input.controllerHome, activeReceipt.key, activeReceipt.revision)
+        : acknowledgeEventIngress(input.controllerHome, activeReceipt.key, activeReceipt.revision);
+
       const totalLatencyMs = roundMs(performance.now() - startedAt);
       return {
         receiptKind,
-        receipt: currentReceipt,
-        matchedRuleCount: 0,
-        plans: [],
-        executions: [],
-        requiresModelCall: false,
-        reconcileRequired: false,
-        trace: buildBaseTrace(input.event, currentReceipt, [], []),
+        receipt: activeReceipt,
+        matchedRuleCount: matches.length,
+        plans,
+        executions,
+        requiresModelCall,
+        reconcileRequired: anyReconcileRequired,
+        trace: buildBaseTrace(input.event, activeReceipt, buildRuleTraceEntries(matches, plans), dispatches),
         metrics: {
           totalLatencyMs,
           ruleEvalLatencyMs,
-          dispatchLatencyMs: 0,
-          modelCallCount: 0,
-          workflowDispatchCount: 0,
+          dispatchLatencyMs,
+          modelCallCount,
+          workflowDispatchCount: executions.length,
           promptTokens: 0,
           completionTokens: 0,
           totalTokens: 0,
         },
       };
+    } catch (error) {
+      const latest = readEventIngressReceipt(input.controllerHome, activeReceipt.key);
+      if (latest?.value.state === 'received') {
+        quarantineEventIngress(input.controllerHome, latest.key, latest.revision);
+      }
+      throw error;
     }
+  })();
 
-    const dispatchStart = performance.now();
-    const plans = buildEventAutomationPlans(input.controllerHome, matches);
-    const { executions, dispatches, anyReconcileRequired, requiresModelCall, modelCallCount } =
-      await dispatchAutomationPlans(input, plans, currentReceipt.key);
-    const dispatchLatencyMs = roundMs(performance.now() - dispatchStart);
-
-    currentReceipt = anyReconcileRequired
-      ? markEventIngressReconcileRequired(input.controllerHome, currentReceipt.key, currentReceipt.revision)
-      : acknowledgeEventIngress(input.controllerHome, currentReceipt.key, currentReceipt.revision);
-
-    const totalLatencyMs = roundMs(performance.now() - startedAt);
-    return {
-      receiptKind,
-      receipt: currentReceipt,
-      matchedRuleCount: matches.length,
-      plans,
-      executions,
-      requiresModelCall,
-      reconcileRequired: anyReconcileRequired,
-      trace: buildBaseTrace(input.event, currentReceipt, buildRuleTraceEntries(matches, plans), dispatches),
-      metrics: {
-        totalLatencyMs,
-        ruleEvalLatencyMs,
-        dispatchLatencyMs,
-        modelCallCount,
-        workflowDispatchCount: executions.length,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-      },
-    };
-  } catch (error) {
-    if (currentReceipt.value.state === 'received') {
-      quarantineEventIngress(input.controllerHome, currentReceipt.key, currentReceipt.revision);
+  inFlightIngressByReceiptKey.set(flightKey, executionPromise);
+  try {
+    return await executionPromise;
+  } finally {
+    if (inFlightIngressByReceiptKey.get(flightKey) === executionPromise) {
+      inFlightIngressByReceiptKey.delete(flightKey);
     }
-    throw error;
   }
 }

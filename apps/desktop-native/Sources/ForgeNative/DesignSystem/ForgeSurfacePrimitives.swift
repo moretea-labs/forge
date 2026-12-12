@@ -4,21 +4,29 @@ import SwiftUI
 /// Explicitly separates actively running work from open-but-idle Requirements
 /// and never invents fake percentage progress.
 enum ForgeTaskStatus: String, CaseIterable, Equatable, Sendable {
+  case queued
   case running
+  case paused
   case waitingDecision = "waiting_decision"
   case blocked
   case delivered
+  case cancelled
   case failed
   case idleRequirement = "idle_requirement"
+  case unknown
 
   var label: String {
     switch self {
+    case .queued: return "排队中"
     case .running: return "运行中"
+    case .paused: return "已暂停"
     case .waitingDecision: return "待决策"
     case .blocked: return "受阻"
     case .delivered: return "已交付"
+    case .cancelled: return "已取消"
     case .failed: return "失败"
     case .idleRequirement: return "待办需求"
+    case .unknown: return "状态未知"
     }
   }
 
@@ -26,12 +34,16 @@ enum ForgeTaskStatus: String, CaseIterable, Equatable, Sendable {
 
   func color(in theme: ForgeTheme) -> Color {
     switch self {
+    case .queued: return theme.semantic.idle.color
     case .running: return theme.semantic.running.color
+    case .paused: return theme.semantic.idle.color
     case .waitingDecision: return theme.semantic.decision.color
     case .blocked: return theme.semantic.decision.color
     case .delivered: return theme.semantic.delivered.color
+    case .cancelled: return theme.semantic.idle.color
     case .failed: return theme.semantic.failed.color
     case .idleRequirement: return theme.semantic.idle.color
+    case .unknown: return theme.semantic.decision.color
     }
   }
 }
@@ -125,19 +137,33 @@ struct ForgeMetaBadge: View {
 
 /// Unified 44pt single-row page shell shared by EVERY destination (including 对话).
 /// Guarantees identical header height, baseline alignment, and matte canvas surface across the app.
+private struct ForgeSidebarCollapsedKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+extension EnvironmentValues {
+  var forgeSidebarCollapsed: Bool {
+    get { self[ForgeSidebarCollapsedKey.self] }
+    set { self[ForgeSidebarCollapsedKey.self] = newValue }
+  }
+}
+
 struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
   let title: String
   var statusPill: (status: ForgeTaskStatus, detail: String?)? = nil
   var metaBadge: (tone: ForgeNeutralTone, text: String)? = nil
+  var showHeaderDivider: Bool = true
   @ViewBuilder let leadingExtra: LeadingExtra
   @ViewBuilder let trailing: Trailing
   @ViewBuilder let content: Content
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeSidebarCollapsed) private var sidebarCollapsed
 
   init(
     title: String,
     statusPill: (status: ForgeTaskStatus, detail: String?)? = nil,
     metaBadge: (tone: ForgeNeutralTone, text: String)? = nil,
+    showHeaderDivider: Bool = true,
     @ViewBuilder leadingExtra: () -> LeadingExtra = { EmptyView() },
     @ViewBuilder trailing: () -> Trailing = { EmptyView() },
     @ViewBuilder content: () -> Content
@@ -145,6 +171,7 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
     self.title = title
     self.statusPill = statusPill
     self.metaBadge = metaBadge
+    self.showHeaderDivider = showHeaderDivider
     self.leadingExtra = leadingExtra()
     self.trailing = trailing()
     self.content = content()
@@ -153,6 +180,9 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
+        if sidebarCollapsed {
+          Spacer().frame(width: 68)
+        }
         leadingExtra
         Text(title)
           .font(.system(size: 13.5, weight: .semibold))
@@ -166,13 +196,16 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
         }
         Spacer(minLength: 12)
         trailing
+        Spacer().frame(width: 34)
       }
       .padding(.horizontal, theme.metrics.canvasPadding)
-      .frame(height: 44)
+      .frame(height: 40)
 
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
+      if showHeaderDivider {
+        Rectangle()
+          .fill(theme.strokes.hairline.color.opacity(0.75))
+          .frame(height: 0.5)
+      }
 
       content
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -180,7 +213,7 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
     .background(theme.surfaces.canvasOpaque.color)
     .overlay(alignment: .leading) {
       Rectangle()
-        .fill(theme.strokes.hairline.color)
+        .fill(theme.strokes.hairline.color.opacity(0.65))
         .frame(width: 0.5)
         .allowsHitTesting(false)
     }
@@ -282,8 +315,8 @@ struct ForgeListContainer<Content: View>: View {
 struct ForgeListRow<Content: View>: View {
   var showDivider: Bool = true
   var selected: Bool = false
-  var horizontalPadding: CGFloat = 10
-  var verticalPadding: CGFloat = 9
+  var horizontalPadding: CGFloat = 12
+  var verticalPadding: CGFloat = 10
   @ViewBuilder let content: Content
   @Environment(\.forgeTheme) private var theme
   @State private var hovering = false
@@ -296,14 +329,14 @@ struct ForgeListRow<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           rowBackground,
-          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
 
       if showDivider {
         Rectangle()
-          .fill(theme.strokes.hairline.color)
+          .fill(theme.strokes.hairline.color.opacity(0.65))
           .frame(height: 0.5)
           .padding(.horizontal, horizontalPadding)
       }

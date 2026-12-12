@@ -1542,4 +1542,116 @@ describe('App Store Connect Xcode Cloud workflow actions', () => {
       },
     });
   });
+
+  test('readonly screenshot lists allow WAITING_FOR_REVIEW while writes keep editable-state checks (Refs #757)', async () => {
+    const repoRoot = root();
+    const privateKeyPath = join(repoRoot, 'AuthKey_SCREENSHOT_RO.p8');
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    writeFileSync(privateKeyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    await executeAppStoreConnectPluginAction(input(repoRoot, 'configure', {
+      enabled: true,
+      provider: 'app-store-connect-api',
+      issuer_id: 'issuer-screenshot',
+      key_id: 'key-screenshot',
+      private_key_path: privateKeyPath,
+    }));
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (request: string | URL | Request) => {
+      const url = new URL(String(request));
+      if (url.pathname === '/v1/apps/app-1/appStoreVersions') {
+        return Response.json({
+          data: [
+            { id: 'ver-waiting', attributes: { versionString: '1.0', platform: 'IOS', appStoreState: 'WAITING_FOR_REVIEW' } },
+          ],
+        });
+      }
+      if (url.pathname === '/v1/appStoreVersions/ver-waiting/appStoreVersionLocalizations') {
+        return Response.json({
+          data: [
+            { id: 'loc-en', attributes: { locale: 'en-US' } },
+          ],
+        });
+      }
+      if (url.pathname === '/v1/appStoreVersionLocalizations/loc-en/appScreenshotSets') {
+        return Response.json({
+          data: [
+            { id: 'set-iphone', attributes: { screenshotDisplayType: 'APP_IPHONE_67' } },
+          ],
+        });
+      }
+      if (url.pathname === '/v1/appScreenshotSets/set-iphone/appScreenshots') {
+        return Response.json({
+          data: [
+            {
+              id: 'shot-1',
+              attributes: {
+                fileName: '01.png',
+                fileSize: 1024,
+                sourceFileChecksum: 'abc123',
+                assetDeliveryState: { state: 'COMPLETE', errors: [] },
+              },
+            },
+          ],
+        });
+      }
+      throw new Error('unexpected path ' + url.pathname);
+    }) as typeof fetch;
+    try {
+      const sets = await executeAppStoreConnectPluginAction(input(repoRoot, 'list_app_screenshot_sets', {
+        app_id: 'app-1',
+        version_id: 'ver-waiting',
+        localization_id: 'loc-en',
+        locale: 'en-US',
+      }));
+      expect(sets).toEqual({ data: [{ id: 'set-iphone', displayType: 'APP_IPHONE_67' }] });
+
+      const shots = await executeAppStoreConnectPluginAction(input(repoRoot, 'list_app_screenshots', {
+        app_id: 'app-1',
+        version_id: 'ver-waiting',
+        localization_id: 'loc-en',
+        locale: 'en-US',
+        display_type: 'APP_IPHONE_67',
+      }));
+      expect(shots).toEqual({
+        setId: 'set-iphone',
+        data: [{
+          id: 'shot-1',
+          fileName: '01.png',
+          fileSize: 1024,
+          sourceFileChecksum: 'abc123',
+          state: 'COMPLETE',
+          processingErrorCount: 0,
+        }],
+      });
+
+      await expect(executeAppStoreConnectPluginAction(input(repoRoot, 'list_app_screenshot_sets', {
+        app_id: 'app-1',
+        version_id: 'ver-waiting',
+        localization_id: 'loc-wrong',
+        locale: 'en-US',
+      }))).rejects.toThrow('Screenshot version/locale ownership mismatch.');
+
+      const pngPath = join(repoRoot, 'shot.png');
+      writeFileSync(pngPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]));
+      await expect(executeAppStoreConnectPluginAction(input(repoRoot, 'upload_app_screenshot', {
+        app_id: 'app-1',
+        version_id: 'ver-waiting',
+        localization_id: 'loc-en',
+        locale: 'en-US',
+        display_type: 'APP_IPHONE_67',
+        file_path: 'shot.png',
+      }))).rejects.toThrow('Screenshot target must be an editable iOS version of the specified App.');
+
+      await expect(executeAppStoreConnectPluginAction(input(repoRoot, 'reorder_app_screenshots', {
+        app_id: 'app-1',
+        version_id: 'ver-waiting',
+        localization_id: 'loc-en',
+        locale: 'en-US',
+        display_type: 'APP_IPHONE_67',
+        screenshot_ids: ['shot-1'],
+      }))).rejects.toThrow('Screenshot target must be an editable iOS version of the specified App.');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
 });

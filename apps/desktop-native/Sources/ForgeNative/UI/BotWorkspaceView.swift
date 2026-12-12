@@ -28,27 +28,50 @@ struct BotWorkspaceView: View {
   @StateObject private var voiceDictation = AgentVoiceDictation()
   @Binding var sidebarCollapsed: Bool
   @Binding var inspectorVisible: Bool
+  @Binding var clientMode: ForgeClientMode
   @State private var inspectorTab: BotInspectorTab = .progress
   @State private var progressDisplayMode: BotProgressDisplayMode = .timeline
   @State private var inlineActivityExpanded = false
   @State private var copiedMessageId: String?
   @State private var oneOffModelOverride: String?
+  @State private var showRoutingPopover = false
+  @State private var routingTriggerHover = false
+  @State private var showProjectPopover = false
+  @State private var projectTriggerHover = false
+  @State private var projectSearchQuery = ""
+  @State private var hoveredProjectId: String?
+  @State private var showHiddenProjects = false
+  @State private var pendingRemoveProject: ForgeProject?
+  @AppStorage("forge.v3.hiddenProjectIds") private var hiddenProjectIdsRaw = ""
+  @AppStorage("forge.v3.removedProjectIds") private var removedProjectIdsRaw = "" 
   @State private var isDropTargeted = false
+  @State private var resolvingDecisionIds: Set<String> = []
+  @State private var recentDecisionReceipts: [(id: String, title: String, outcome: String)] = []
   @Environment(\.forgeTheme) private var theme
 
   init(
     model: NativeWorkspace,
     sidebarCollapsed: Binding<Bool>,
-    inspectorVisible: Binding<Bool>
+    inspectorVisible: Binding<Bool>,
+    clientMode: Binding<ForgeClientMode> = .constant(.bot)
   ) {
     self._model = ObservedObject(wrappedValue: model)
     self._extensionHost = ObservedObject(wrappedValue: model.extensionHost)
     self._sidebarCollapsed = sidebarCollapsed
     self._inspectorVisible = inspectorVisible
+    self._clientMode = clientMode
+  }
+
+  private var isAgentDetailMode: Bool {
+    model.repoId != nil
   }
 
   private var messages: [ChatMessage] {
     model.thread?.messages ?? []
+  }
+
+  private var pendingDecisionCards: [DetaillessInboxDedupeItem] {
+    DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests, includeResolved: false)
   }
 
   private var commandSuggestions: [AgentCommandExtensionItem] {
@@ -73,23 +96,17 @@ struct BotWorkspaceView: View {
   }
 
   var body: some View {
+    let isEmptyHero = messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
     ForgePageShell(
-      title: model.thread?.title.isEmpty == false ? (model.thread?.title ?? "新对话") : "新对话",
-      metaBadge: (statusTone, model.agentWorkspaceStatusLabel),
-      leadingExtra: {
-        if sidebarCollapsed {
-          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
-            sidebarCollapsed = false
-          }
-        }
-      },
+      title: isEmptyHero ? "" : (model.thread?.title.isEmpty == false ? (model.thread?.title ?? "新对话") : "新对话"),
+      metaBadge: isEmptyHero ? nil : (statusTone, model.agentWorkspaceStatusLabel),
+      showHeaderDivider: !isEmptyHero,
       trailing: {
         HStack(spacing: 8) {
-          if model.busy || !activeAutopilotItems.isEmpty {
+          if clientMode == .bot && (model.busy || !activeAutopilotItems.isEmpty) {
             Button {
-              inspectorTab = .progress
-              inspectorVisible = true
-              loadInspectorData(for: .progress)
+              NotificationCenter.default.post(
+                name: .forgeOpenActivityPanel, object: activeAutopilotItems.first?.id)
             } label: {
               ForgeMetaBadge(
                 text: model.busy ? "执行中 · 查看进度" : "\(activeAutopilotItems.count) 项活动",
@@ -98,67 +115,20 @@ struct BotWorkspaceView: View {
               )
             }
             .buttonStyle(.plain)
-            .help("在右侧检查栏查看当前执行进度")
+            .help("在全局活动面板查看需求与交付进度")
+          } else if clientMode == .agent && model.busy {
+            Button {
+              inspectorVisible.toggle()
+            } label: {
+              ForgeMetaBadge(text: "会话执行中", tone: .caution, showDot: true)
+            }
+            .buttonStyle(.plain)
+            .help("切换当前会话检查器")
           }
 
-          Menu {
-            if !model.projects.isEmpty {
-              ForEach(model.projects) { proj in
-                Button {
-                  model.openProject(proj.repoId)
-                } label: {
-                  if proj.repoId == model.repoId {
-                    Label(proj.displayName, systemImage: "checkmark")
-                  } else {
-                    Text(proj.displayName)
-                  }
-                }
-              }
-              Divider()
-            }
-            if model.repoId != nil {
-              Button("切换到无绑定目录（个人助手模式）") {
-                model.repoId = nil
-                model.checkoutId = nil
-                model.checkoutRoot = nil
-                model.checkoutBranch = nil
-                model.selectedProjectId = nil
-                model.newThread()
-              }
-              Divider()
-            }
-            Button("添加本地工作区…") {
-              chooseWorkspaceFolder()
-            }
-            Button("管理已注册工作区") {
-              NotificationCenter.default.post(
-                name: .forgeNavigateDestination, object: DetaillessDestination.project)
-            }
-          } label: {
-            HStack(spacing: 4) {
-              Text(model.semanticProject?.displayName ?? model.project?.displayName ?? "无绑定目录")
-                .font(.system(size: 11.5))
-              Image(systemName: "chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
-            }
-            .foregroundStyle(theme.ink.secondary.color)
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-          }
-          .menuStyle(.borderlessButton)
-          .fixedSize()
-          .help("切换或管理当前对话的工作区上下文")
 
-          ForgeFlatIconButton(
-            systemName: inspectorVisible ? "sidebar.right" : "sidebar.trailing",
-            helpText: inspectorVisible ? "关闭检查栏 (⌘])" : "打开检查栏 (⌘])"
-          ) {
-            inspectorVisible.toggle()
-            if inspectorVisible { loadInspectorData(for: inspectorTab) }
-          }
+
+
         }
       }
     ) {
@@ -171,9 +141,29 @@ struct BotWorkspaceView: View {
             .fill(theme.strokes.hairline.color)
             .frame(width: 0.5)
           inspectorColumn
-            .frame(width: 380)
+            .frame(width: 360)
             .frame(maxHeight: .infinity)
         }
+      }
+
+      .animation(.easeOut(duration: 0.12), value: showProjectPopover)
+      .alert(
+        "确认移除工作区？",
+        isPresented: Binding(
+          get: { pendingRemoveProject != nil },
+          set: { if !$0 { pendingRemoveProject = nil } }
+        ),
+        presenting: pendingRemoveProject
+      ) { proj in
+        Button("移除", role: .destructive) {
+          removeProjectFromList(proj)
+          pendingRemoveProject = nil
+        }
+        Button("取消", role: .cancel) {
+          pendingRemoveProject = nil
+        }
+      } message: { proj in
+        Text("将从工作区列表中移除「\(proj.displayName)」，不会删除本地磁盘文件。")
       }
     }
   }
@@ -182,38 +172,86 @@ struct BotWorkspaceView: View {
 
   private var conversationColumn: some View {
     VStack(spacing: 0) {
-      ScrollViewReader { proxy in
-        ScrollView {
-          VStack(alignment: .leading, spacing: 18) {
-            if model.busy || model.liveActivity != nil || !activeAutopilotItems.isEmpty {
-              inlineActivityStrip
-            }
-            if messages.isEmpty && !model.busy {
-              emptyConversationView
-            } else {
+      if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty {
+        VStack(spacing: 0) {
+          if isAgentDetailMode && (model.liveActivity != nil || !activeAutopilotItems.isEmpty) {
+            inlineActivityStrip
+              .frame(maxWidth: 700)
+              .padding(.horizontal, 24)
+              .padding(.top, 12)
+          }
+
+          Spacer(minLength: 24)
+
+          VStack(spacing: 14) {
+            ForgeBotMascotView(
+              isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            )
+            Text("有什么可以帮你？")
+              .font(.system(size: 15, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          .frame(maxWidth: .infinity)
+
+          Spacer(minLength: 24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollViewReader { proxy in
+          ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+              if isAgentDetailMode && (model.busy || model.liveActivity != nil || !activeAutopilotItems.isEmpty) {
+                inlineActivityStrip
+              }
               ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
                 messageRow(message)
                   .id(index)
+              }
+              if !pendingDecisionCards.isEmpty || !recentDecisionReceipts.isEmpty {
+                botDecisionCardsSection
+                  .id("decisions")
               }
               if model.busy {
                 streamingRow
                   .id("streaming")
               }
             }
+            .frame(maxWidth: 740, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
           }
-          .frame(maxWidth: 740, alignment: .leading)
-          .padding(.horizontal, 24)
-          .padding(.vertical, 20)
-          .frame(maxWidth: .infinity)
-        }
-        .onChange(of: messages.count) { _ in
-          proxy.scrollTo(
-            model.busy ? AnyHashable("streaming") : AnyHashable(max(0, messages.count - 1)),
-            anchor: .bottom)
+          .onChange(of: messages.count) { _ in
+            proxy.scrollTo(
+              model.busy ? AnyHashable("streaming") : AnyHashable(max(0, messages.count - 1)),
+              anchor: .bottom)
+          }
+          .onChange(of: pendingDecisionCards.count) { count in
+            guard count > 0 else { return }
+            proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
+          }
+          .onChange(of: model.busy) { busy in
+            guard busy else { return }
+            proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+          }
+          .onChange(of: model.liveActivity?.events?.count ?? 0) { _ in
+            guard model.busy else { return }
+            proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+          }
         }
       }
 
-      VStack(spacing: 6) {
+      VStack(alignment: .leading, spacing: 6) {
+        composerProjectTrigger
+          .overlay(alignment: .bottomLeading) {
+            if showProjectPopover {
+              projectPopoverCard
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 28)
+                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
+            }
+          }
+          .zIndex(20)
         if let activeError = voiceDictation.error ?? model.error, !activeError.isEmpty {
           composerErrorBanner(activeError)
         }
@@ -224,52 +262,37 @@ struct BotWorkspaceView: View {
           commandSuggestionsBar
         }
         composerBar
+          .overlay(alignment: .bottomLeading) {
+            if showRoutingPopover {
+              routingPopoverCard
+                .offset(x: 34, y: -48)
+                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
+            }
+          }
       }
-      .frame(maxWidth: 740)
+      .frame(maxWidth: 720)
       .padding(.horizontal, 24)
-      .padding(.bottom, 16)
+      .padding(.bottom, 20)
       .padding(.top, 6)
       .frame(maxWidth: .infinity)
     }
-  }
-
-  private var emptyConversationView: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text("交代目标，Forge 负责拆分与执行")
-        .font(.system(size: 18, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-      Text("你可以直接提出交付目标、追问当前进度，或让 Forge 编排工作流、子系统与代码改动。")
-        .font(.system(size: 12.5))
-        .foregroundStyle(theme.ink.secondary.color)
-
-      ForgeListContainer {
-        starterPromptRow("梳理当前项目的活跃需求与阻塞项")
-        starterPromptRow("检查当前仓库未提交改动并给出风险结论")
-        starterPromptRow("汇总今天待我决策的收件箱事项", showDivider: false)
-      }
-      .padding(.top, 4)
-    }
-    .padding(.top, 36)
-  }
-
-  private func starterPromptRow(_ prompt: String, showDivider: Bool = true) -> some View {
-    Button {
-      model.draft = prompt
-      Task { await model.send() }
-    } label: {
-      ForgeListRow(showDivider: showDivider, verticalPadding: 8) {
-        HStack(spacing: 8) {
-          Image(systemName: "arrow.up.right")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(theme.ink.tertiary.color)
-          Text(prompt)
-            .font(.system(size: 12.5))
-            .foregroundStyle(theme.ink.primary.color)
-          Spacer()
-        }
+    .background {
+      if showRoutingPopover || showProjectPopover {
+        Color.black.opacity(0.001)
+          .contentShape(Rectangle())
+          .onTapGesture {
+            showRoutingPopover = false
+            showProjectPopover = false
+          }
       }
     }
-    .buttonStyle(.plain)
+    .animation(.easeOut(duration: 0.12), value: showRoutingPopover)
+    .animation(.easeOut(duration: 0.12), value: showProjectPopover)
+    .task {
+      if model.userRequests.isEmpty {
+        await model.loadUserRequests()
+      }
+    }
   }
 
   @ViewBuilder
@@ -284,7 +307,7 @@ struct BotWorkspaceView: View {
             if !imageLabels.isEmpty || !(message.contextPaths ?? []).isEmpty {
               HStack(spacing: 5) {
                 ForEach(Array(imageLabels.enumerated()), id: \.offset) { _, name in
-                  ForgeMetaBadge(text: "🖼 \(name)", tone: .neutral)
+                  ForgeMetaBadge(text: name, tone: .neutral)
                 }
                 ForEach(message.contextPaths ?? [], id: \.self) { p in
                   ForgeMetaBadge(text: URL(fileURLWithPath: p).lastPathComponent, tone: .neutral)
@@ -292,14 +315,16 @@ struct BotWorkspaceView: View {
               }
             }
             Text(message.text)
-              .font(.system(size: 13))
+              .font(.system(size: 13.5))
               .foregroundStyle(theme.ink.primary.color)
+              .multilineTextAlignment(.leading)
+              .fixedSize(horizontal: false, vertical: true)
               .textSelection(.enabled)
-              .padding(.horizontal, 13)
-              .padding(.vertical, 9)
+              .padding(.horizontal, 15)
+              .padding(.vertical, 10)
               .background(
                 theme.surfaces.userBubble.color,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
               )
           }
         }
@@ -313,49 +338,77 @@ struct BotWorkspaceView: View {
       }
     } else {
       VStack(alignment: .leading, spacing: 8) {
-        BotAssistantMessageBody(
+        ForgeContentRenderView(
           text: message.text,
+          style: .from(theme),
           componentResolver: { componentId in
             extensionHost.resolveActiveComponent(id: componentId)
           },
           onReplySelection: { reply in
             model.draft = reply
+          },
+          onComponentAction: { action, payload in
+            model.handleExtensionAction(action: action, payload: payload)
+          },
+          onComponentInvoke: { action, payload in
+            try await model.invokeExtensionHostBridge(actionName: action, params: payload)
           }
         )
 
-        if let events = message.activityEvents, !events.isEmpty {
-          let toolEvents = events.filter { $0.phase == "tool" }
-          if !toolEvents.isEmpty {
-            ForgeDisclosureRow(showDivider: false) {
-              HStack(spacing: 6) {
-                Image(systemName: "wrench.and.screwdriver")
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                Text("已执行 \(message.toolActivityCount ?? toolEvents.count) 项工具调用")
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(theme.ink.secondary.color)
-                Spacer()
-              }
-            } detail: {
-              ForEach(toolEvents.prefix(15)) { ev in
-                HStack(spacing: 8) {
-                  Text(ev.label)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(theme.ink.primary.color)
+        if isAgentDetailMode {
+          if let events = message.activityEvents, !events.isEmpty {
+            let toolEvents = events.filter { $0.phase == "tool" }
+            if !toolEvents.isEmpty {
+              ForgeDisclosureRow(showDivider: false) {
+                HStack(spacing: 6) {
+                  Text("已执行 \(message.toolActivityCount ?? toolEvents.count) 项工具调用")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.ink.secondary.color)
                   Spacer()
-                  Text(ev.status)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(
-                      ev.status == "completed"
-                        ? theme.ink.tertiary.color : theme.semantic.decision.color)
+                  Button(clientMode == .bot ? "查看活动" : "会话检查器") {
+                    if clientMode == .bot {
+                      NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+                    } else {
+                      inspectorVisible = true
+                    }
+                  }
+                  .buttonStyle(.forgeGhost)
+                }
+              } detail: {
+                ForEach(toolEvents.prefix(15)) { ev in
+                  HStack(spacing: 8) {
+                    Text(ev.label)
+                      .font(.system(size: 11, design: .monospaced))
+                      .foregroundStyle(theme.ink.primary.color)
+                    Spacer()
+                    Text(ev.status)
+                      .font(.system(size: 10.5))
+                      .foregroundStyle(
+                        ev.status == "completed"
+                          ? theme.ink.tertiary.color : theme.semantic.decision.color)
+                  }
                 }
               }
             }
+          } else if let count = message.toolActivityCount, count > 0 {
+            Button {
+              NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+            } label: {
+              Text("已执行 \(count) 项工具调用 · 查看活动")
+                .font(.system(size: 11))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+            .buttonStyle(.plain)
           }
-        } else if let count = message.toolActivityCount, count > 0 {
-          Text("已执行 \(count) 项工具调用")
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.tertiary.color)
+        } else if (message.toolActivityCount ?? 0) > 0 || (message.activityEvents?.isEmpty == false) {
+          Button {
+            NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+          } label: {
+            Text("查看活动")
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          .buttonStyle(.plain)
         }
 
         HStack(spacing: 8) {
@@ -395,23 +448,221 @@ struct BotWorkspaceView: View {
   }
 
   private var streamingRow: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 6) {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
         ProgressView().controlSize(.small)
-        Text(model.liveActivity?.lastActivity ?? model.liveActivity?.phase ?? "处理中…")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
+        Text(
+          isAgentDetailMode
+            ? (model.liveActivity?.lastActivity ?? model.liveActivity?.phase ?? "处理中…")
+            : "正在推进…"
+        )
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(theme.ink.secondary.color)
+        .lineLimit(1)
+        Button("查看活动") {
+          NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+        }
+        .buttonStyle(.forgeGhost)
       }
+
+      if isAgentDetailMode {
+        if let events = model.liveActivity?.events, !events.isEmpty {
+          VStack(alignment: .leading, spacing: 4) {
+            ForEach(events.suffix(4)) { ev in
+              HStack(spacing: 6) {
+                Circle()
+                  .fill(
+                    ev.status == "completed"
+                      ? theme.semantic.delivered.color
+                      : (ev.status == "failed"
+                        ? theme.semantic.decision.color : theme.semantic.accent.color)
+                  )
+                  .frame(width: 5, height: 5)
+                Text(ev.label)
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .lineLimit(1)
+              }
+            }
+          }
+          .padding(.leading, 2)
+        }
+        if !model.streamedReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          Text(model.streamedReasoning)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+              theme.surfaces.canvasRecessed.color,
+              in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+        }
+      }
+
       if !model.streamedAnswer.isEmpty {
-        BotAssistantMessageBody(
+        ForgeContentRenderView(
           text: model.streamedAnswer,
+          style: .from(theme),
           componentResolver: { componentId in
             extensionHost.resolveActiveComponent(id: componentId)
           },
           onReplySelection: { reply in
             model.draft = reply
+          },
+          onComponentAction: { action, payload in
+            model.handleExtensionAction(action: action, payload: payload)
+          },
+          onComponentInvoke: { action, payload in
+            try await model.invokeExtensionHostBridge(actionName: action, params: payload)
           }
         )
+      }
+    }
+  }
+
+  private var botDecisionCardsSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if !pendingDecisionCards.isEmpty {
+        HStack(spacing: 6) {
+          Text("待决策事项")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(theme.ink.tertiary.color)
+          if pendingDecisionCards.count > 1 {
+            ForgeMetaBadge(text: "\(pendingDecisionCards.count)", tone: .caution)
+          }
+          Spacer()
+        }
+        ForEach(pendingDecisionCards) { item in
+          botDecisionCard(item)
+        }
+      }
+      ForEach(recentDecisionReceipts, id: \.id) { receipt in
+        HStack(spacing: 8) {
+          Image(systemName: "checkmark.circle")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.delivered.color)
+          Text("\(receipt.outcome) · \(receipt.title)")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+          Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+      }
+    }
+  }
+
+  private func botDecisionCard(_ item: DetaillessInboxDedupeItem) -> some View {
+    let req = item.primaryRequest
+    let tone: ForgeNeutralTone = {
+      switch item.category {
+      case .delivery: return .positive
+      case .decision: return .caution
+      case .failure: return .critical
+      }
+    }()
+    let primaryLabel: String = {
+      switch item.category {
+      case .delivery: return "验收并归档"
+      case .decision: return "同意并继续"
+      case .failure: return "重试并继续"
+      }
+    }()
+
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        ForgeStatusDot(status: item.category.taskStatus)
+        Text(req.title)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(2)
+        ForgeMetaBadge(text: item.category.label, tone: tone)
+        if item.occurrenceCount > 1 {
+          ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
+        }
+        Spacer()
+        Button("查看活动") {
+          NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+        }
+        .buttonStyle(.forgeGhost)
+      }
+
+      if !req.summary.isEmpty {
+        Text(req.summary)
+          .font(.system(size: 12))
+          .foregroundStyle(theme.ink.secondary.color)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if !req.actionRequired.isEmpty {
+        Text("需要操作：\(req.actionRequired)")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theme.semantic.decision.color)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      let isResolving = resolvingDecisionIds.contains(req.requestId)
+      HStack(spacing: 8) {
+        Button(isResolving ? "处理中…" : primaryLabel) {
+          resolveDecision(req, decision: "approved", dismiss: false, outcomeLabel: primaryLabel)
+        }
+        .buttonStyle(.forgePrimary)
+        .disabled(isResolving)
+
+        if item.category == .delivery || item.category == .decision {
+          Button("退回") {
+            resolveDecision(req, decision: "rejected", dismiss: false, outcomeLabel: "已退回")
+          }
+          .buttonStyle(.forgeSecondary)
+          .disabled(isResolving)
+        }
+
+        Button("忽略") {
+          resolveDecision(req, decision: "dismissed", dismiss: true, outcomeLabel: "已忽略")
+        }
+        .buttonStyle(.forgeGhost)
+        .disabled(isResolving)
+
+        Spacer()
+
+        Button("在对话中跟进") {
+          model.draft = "跟进待确认事项「\(req.title)」：\(req.summary)"
+        }
+        .buttonStyle(.forgeGhost)
+      }
+    }
+    .padding(12)
+    .background(
+      theme.surfaces.card.color,
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+    )
+  }
+
+  private func resolveDecision(
+    _ req: UserRequestDetail,
+    decision: String,
+    dismiss: Bool,
+    outcomeLabel: String
+  ) {
+    resolvingDecisionIds.insert(req.requestId)
+    Task {
+      await model.resolveUserRequest(req, decision: decision, dismiss: dismiss)
+      resolvingDecisionIds.remove(req.requestId)
+      if model.error == nil {
+        recentDecisionReceipts.append((id: req.requestId, title: req.title, outcome: outcomeLabel))
+        if recentDecisionReceipts.count > 3 {
+          recentDecisionReceipts.removeFirst(recentDecisionReceipts.count - 3)
+        }
       }
     }
   }
@@ -462,8 +713,6 @@ struct BotWorkspaceView: View {
           HStack(spacing: 6) {
             ForEach(model.pendingImageURLs, id: \.self) { url in
               HStack(spacing: 4) {
-                Image(systemName: "photo")
-                  .font(.system(size: 10))
                 Text(url.lastPathComponent)
                   .font(.system(size: 11))
                   .lineLimit(1)
@@ -482,8 +731,6 @@ struct BotWorkspaceView: View {
             }
             ForEach(model.pendingContextPaths, id: \.self) { path in
               HStack(spacing: 4) {
-                Image(systemName: "doc.text")
-                  .font(.system(size: 10))
                 Text(URL(fileURLWithPath: path).lastPathComponent)
                   .font(.system(size: 11))
                   .lineLimit(1)
@@ -502,8 +749,6 @@ struct BotWorkspaceView: View {
             }
             ForEach(model.selectedSkillIds, id: \.self) { skillId in
               HStack(spacing: 4) {
-                Image(systemName: "wand.and.stars")
-                  .font(.system(size: 10))
                 Text(skillId)
                   .font(.system(size: 11))
                   .lineLimit(1)
@@ -526,9 +771,11 @@ struct BotWorkspaceView: View {
 
       TextField("输入目标或指令，输入 / 可调用快捷命令，回车发送…", text: $model.draft, axis: .vertical)
         .textFieldStyle(.plain)
-        .font(.system(size: 13))
+        .font(.system(size: 14))
         .foregroundStyle(theme.ink.primary.color)
-        .lineLimit(1...6)
+        .lineLimit(1...8)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
         .accessibilityIdentifier("agent.composer")
         .onSubmit {
           guard !model.busy, !voiceDictation.blocksSend else { return }
@@ -537,20 +784,62 @@ struct BotWorkspaceView: View {
           Task { await model.send() }
         }
 
-      HStack(spacing: 8) {
-        ForgeFlatIconButton(
-          systemName: "paperclip",
-          helpText: "附加当前工作区文件作为上下文"
+      HStack(spacing: 6) {
+        ForgeFlatMenuTrigger(
+          systemName: "plus",
+          helpText: "附加文件或图片"
         ) {
-          chooseContextFiles()
+          Button("附加工作区文件…") {
+            chooseContextFiles()
+          }
+          Button("附加图片（最多 4 张）…") {
+            chooseImages()
+          }
         }
 
-        ForgeFlatIconButton(
-          systemName: "photo",
-          helpText: "附加图片（最多 4 张）"
-        ) {
-          chooseImages()
+        Button {
+          showRoutingPopover.toggle()
+        } label: {
+          HStack(spacing: 4) {
+            Text(activeRoutingTitle)
+              .font(.system(size: 12, weight: .medium))
+            Image(systemName: "chevron.down")
+              .font(.system(size: 8.5, weight: .semibold))
+          }
+          .foregroundStyle(
+            (routingTriggerHover || showRoutingPopover)
+              ? theme.ink.primary.color : theme.ink.secondary.color
+          )
+          .padding(.horizontal, 8)
+          .frame(height: 28)
+          .background(
+            (routingTriggerHover || showRoutingPopover)
+              ? theme.surfaces.controlSecondary.color : .clear,
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+          )
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { routingTriggerHover = $0 }
+        .help("会话设置（路由与权限）")
+
+        ForgeSegmentedControl(
+          options: ForgeClientMode.allCases,
+          selection: Binding(
+            get: { clientMode },
+            set: { nextMode in
+              withAnimation(.easeOut(duration: 0.16)) {
+                clientMode = nextMode
+              }
+            }
+          )
+        ) { mode in
+          mode.rawValue
+        }
+        .accessibilityIdentifier("agent.mode.switcher")
+        .help("切换 Bot 模式（极简对话）与 Agent 模式（完整工作台，⌘\\）")
+
+        Spacer()
 
         ForgeFlatIconButton(
           systemName: voiceDictation.isRecording ? "mic.fill" : "mic",
@@ -562,114 +851,66 @@ struct BotWorkspaceView: View {
         .accessibilityLabel(voiceDictation.isRecording ? "完成语音输入" : "开始语音输入")
         .accessibilityIdentifier("agent.voice.toggle")
 
-        ForgeFlatMenuTrigger(
-          systemName: "slider.horizontal.3",
-          helpText: "会话设置（智能路由、单次覆盖与权限）",
-          title: activeRoutingTitle
-        ) {
-          Button {
-            oneOffModelOverride = nil
-            if model.selectedProvider == "codex_chatgpt",
-              let apiProvider = model.localApiSettings?.defaultApiProfile?.providerId
-            {
-              model.selectThreadProvider(apiProvider)
-            }
-          } label: {
-            if oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt" {
-              Label(
-                "Auto 智能路由（\(routingStore.policy.selectionMode.label)）", systemImage: "checkmark")
-            } else {
-              Text("Auto 智能路由（\(routingStore.policy.selectionMode.label)）")
-            }
-          }
-          Divider()
-          Button {
-            model.selectThreadProvider("codex_chatgpt")
-            oneOffModelOverride = "codex-chatgpt"
-          } label: {
-            if model.selectedProvider == "codex_chatgpt" {
-              Label("ChatGPT（Codex 订阅额度）", systemImage: "checkmark")
-            } else {
-              Text("ChatGPT（Codex 订阅额度）")
-            }
-          }
-          if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
-            Divider()
-            ForEach(profiles) { profile in
-              Button {
-                model.selectThreadProvider(profile.providerId)
-                oneOffModelOverride = profile.model
-              } label: {
-                if oneOffModelOverride == profile.model
-                  && model.selectedProvider == profile.providerId
-                {
-                  Label("\(profile.label)（单次指定）", systemImage: "checkmark")
-                } else {
-                  Text(profile.label)
-                }
-              }
-            }
-          }
-          Divider()
-          Button("配置全局路由策略…") {
-            NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
-          }
-          Divider()
-          Button {
-            Task { _ = await model.setRepositoryAccessMode("request") }
-          } label: {
-            if model.repositoryAccessMode == "request" {
-              Label("权限：请求确认", systemImage: "checkmark")
-            } else {
-              Text("权限：请求确认")
-            }
-          }
-          Button {
-            Task { _ = await model.setRepositoryAccessMode("full_access") }
-          } label: {
-            if model.repositoryAccessMode == "full_access" {
-              Label("权限：完全访问", systemImage: "checkmark")
-            } else {
-              Text("权限：完全访问")
-            }
-          }
-        }
-
-        Spacer()
-
         if model.busy {
-          Button("停止") {
+          Button {
             Task { await model.cancel() }
+          } label: {
+            Image(systemName: "stop.fill")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(theme.semantic.failed.color)
+              .frame(width: 28, height: 28)
+              .background(theme.semantic.failed.color.opacity(0.14), in: Circle())
           }
-          .buttonStyle(.forgeDestructive)
+          .buttonStyle(.plain)
+          .help("停止生成")
+          .accessibilityLabel("停止")
           .accessibilityIdentifier("agent.stop")
         } else {
           let canSend =
             !voiceDictation.blocksSend
             && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               || !model.pendingImageURLs.isEmpty)
-          Button("发送") {
+          Button {
             Task { await model.send() }
+          } label: {
+            Image(systemName: "arrow.up")
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(
+                canSend ? theme.ink.onAccent.color : theme.ink.tertiary.color
+              )
+              .frame(width: 28, height: 28)
+              .background(
+                canSend ? theme.semantic.accent.color : theme.surfaces.controlSecondary.color,
+                in: Circle()
+              )
           }
-          .buttonStyle(.forgePrimary)
+          .buttonStyle(.plain)
           .disabled(!canSend)
+          .help("发送 (Return)")
+          .accessibilityLabel("发送")
           .accessibilityValue(canSend ? "可发送" : "不可发送")
           .accessibilityIdentifier("agent.send")
         }
       }
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 11)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 13)
     .background(
       theme.surfaces.input.color,
-      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+      in: RoundedRectangle(cornerRadius: 18, style: .continuous)
     )
     .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
+      RoundedRectangle(cornerRadius: 18, style: .continuous)
         .strokeBorder(
-          isDropTargeted ? theme.semantic.accent.color : Color.clear,
-          lineWidth: isDropTargeted ? 1.5 : 0
+          isDropTargeted ? theme.semantic.accent.color : theme.strokes.hairline.color.opacity(0.85),
+          lineWidth: isDropTargeted ? 1.5 : 0.5
         )
+    )
+    .shadow(
+      color: Color.black.opacity(theme.isDark ? 0.14 : 0.025),
+      radius: 8,
+      x: 0,
+      y: 2
     )
     .overlay(alignment: .topTrailing) {
       if isDropTargeted {
@@ -741,14 +982,18 @@ struct BotWorkspaceView: View {
 
   private func composerErrorBanner(_ message: String) -> some View {
     HStack(spacing: 8) {
-      Image(systemName: "exclamationmark.triangle")
-        .font(.system(size: 11.5))
-        .foregroundStyle(theme.semantic.decision.color)
       Text(message)
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
         .lineLimit(2)
+        .textSelection(.enabled)
       Spacer()
+      if message.contains("额度") || message.contains("Provider") || message.contains("API") {
+        Button("切换模型") {
+          showRoutingPopover = true
+        }
+        .buttonStyle(.forgeGhost)
+      }
       Button("关闭") {
         if voiceDictation.error != nil {
           voiceDictation.cancel()
@@ -757,12 +1002,428 @@ struct BotWorkspaceView: View {
       }
       .buttonStyle(.forgeGhost)
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 7)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 5)
+  }
+
+  private var routingPopoverCard: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      let isAutoSelected = oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt"
+      routingMenuItem(
+        title: "Auto · \(routingStore.policy.optimizeFor.label)",
+        isSelected: isAutoSelected
+      ) {
+        oneOffModelOverride = nil
+        if model.selectedProvider == "codex_chatgpt",
+          let apiProvider = model.localApiSettings?.defaultApiProfile?.providerId
+        {
+          model.selectThreadProvider(apiProvider)
+        }
+        showRoutingPopover = false
+      }
+
+      routingMenuItem(
+        title: "ChatGPT · Codex",
+        isSelected: model.selectedProvider == "codex_chatgpt"
+      ) {
+        model.selectThreadProvider("codex_chatgpt")
+        oneOffModelOverride = "codex-chatgpt"
+        showRoutingPopover = false
+      }
+
+      if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
+        ForEach(profiles) { profile in
+          let selected = oneOffModelOverride == profile.model && model.selectedProvider == profile.providerId
+          routingMenuItem(title: profile.label, isSelected: selected) {
+            model.selectThreadProvider(profile.providerId)
+            oneOffModelOverride = profile.model
+            showRoutingPopover = false
+          }
+        }
+      }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+        .padding(.vertical, 4)
+
+      routingMenuItem(title: "全局路由策略…", isSelected: false, muted: true) {
+        showRoutingPopover = false
+        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
+      }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+        .padding(.vertical, 4)
+
+      routingMenuItem(
+        title: "权限：请求确认",
+        isSelected: model.repositoryAccessMode == "request"
+      ) {
+        showRoutingPopover = false
+        Task { _ = await model.setRepositoryAccessMode("request") }
+      }
+
+      routingMenuItem(
+        title: "权限：完全访问",
+        isSelected: model.repositoryAccessMode == "full_access"
+      ) {
+        showRoutingPopover = false
+        Task { _ = await model.setRepositoryAccessMode("full_access") }
+      }
+    }
+    .padding(6)
+    .frame(width: 224)
     .background(
-      theme.surfaces.canvasRecessed.color,
-      in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+      theme.surfaces.card.color,
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
     )
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+    )
+    .shadow(
+      color: Color.black.opacity(theme.isDark ? 0.28 : 0.07),
+      radius: 14,
+      x: 0,
+      y: 4
+    )
+  }
+
+  private var composerProjectTrigger: some View {
+    let activeProjectName: String? =
+      model.repoId != nil
+      ? (model.semanticProject?.displayName ?? model.project?.displayName)
+      : nil
+    return Button {
+      showRoutingPopover = false
+      showProjectPopover.toggle()
+    } label: {
+      HStack(spacing: 4) {
+        if let activeProjectName {
+          Text(activeProjectName)
+            .font(.system(size: 11.5, weight: .medium))
+            .lineLimit(1)
+        }
+        Image(systemName: "chevron.down")
+          .font(.system(size: 8.5, weight: .semibold))
+          .foregroundStyle(
+            activeProjectName == nil ? theme.ink.tertiary.color : theme.ink.tertiary.color
+          )
+      }
+      .foregroundStyle(
+        (projectTriggerHover || showProjectPopover)
+          ? theme.ink.primary.color : theme.ink.secondary.color
+      )
+      .padding(.horizontal, activeProjectName == nil ? 0 : 8)
+      .frame(minWidth: 24, minHeight: 22)
+      .frame(height: 22)
+      .background(
+        (projectTriggerHover || showProjectPopover)
+          ? theme.surfaces.controlSecondary.color : .clear,
+        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { projectTriggerHover = $0 }
+    .padding(.leading, 4)
+  }
+
+  private var hiddenProjectIds: Set<String> {
+    Set(hiddenProjectIdsRaw.split(separator: ",").map(String.init))
+  }
+
+  private var removedProjectIds: Set<String> {
+    Set(removedProjectIdsRaw.split(separator: ",").map(String.init))
+  }
+
+  private func toggleHiddenProject(_ repoId: String) {
+    var set = hiddenProjectIds
+    if set.contains(repoId) {
+      set.remove(repoId)
+    } else {
+      set.insert(repoId)
+    }
+    hiddenProjectIdsRaw = set.sorted().joined(separator: ",")
+  }
+
+  private func removeProjectFromList(_ proj: ForgeProject) {
+    var set = removedProjectIds
+    set.insert(proj.repoId)
+    removedProjectIdsRaw = set.sorted().joined(separator: ",")
+    model.projects.removeAll { $0.repoId == proj.repoId }
+    if model.repoId == proj.repoId {
+      switchToAssistantMainThread()
+    }
+  }
+
+  private func switchToAssistantMainThread() {
+    let existing =
+      model.threads.first(where: { $0.repoId == nil && !$0.messages.isEmpty })
+      ?? model.threads.first(where: { $0.repoId == nil && $0.id != model.selectedThreadId })
+    if let existing {
+      model.selectThread(existing.id)
+      return
+    }
+    model.repoId = nil
+    model.checkoutId = nil
+    model.checkoutRoot = nil
+    model.checkoutBranch = nil
+    model.selectedProjectId = nil
+    if model.thread?.messages.isEmpty != true {
+      model.newThread()
+    } else if let idx = model.threads.firstIndex(where: { $0.id == model.selectedThreadId }) {
+      model.threads[idx].repoId = nil
+      model.threads[idx].checkoutId = nil
+      model.threads[idx].projectId = nil
+      model.persist()
+    }
+  }
+
+  private var projectPopoverCard: some View {
+    let query = projectSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let availableProjects = model.projects.filter { !removedProjectIds.contains($0.repoId) }
+    let hiddenCount = availableProjects.filter { hiddenProjectIds.contains($0.repoId) }.count
+    let filteredProjects = availableProjects.filter { proj in
+      let matchesQuery = query.isEmpty || proj.displayName.lowercased().contains(query)
+      let visibleByHide = showHiddenProjects || !query.isEmpty || !hiddenProjectIds.contains(proj.repoId)
+      return matchesQuery && visibleByHide
+    }
+
+    return VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 6) {
+        HStack(spacing: 6) {
+          TextField("搜索项目…", text: $projectSearchQuery)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.primary.color)
+          if !projectSearchQuery.isEmpty {
+            Button {
+              projectSearchQuery = ""
+            } label: {
+              Text("清空")
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+
+        Button {
+          showProjectPopover = false
+          projectSearchQuery = ""
+          chooseWorkspaceFolder()
+        } label: {
+          Image(systemName: "plus")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .frame(width: 28, height: 28)
+            .background(
+              theme.surfaces.canvasRecessed.color,
+              in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("添加本地工作区")
+      }
+      .padding(.bottom, 4)
+
+      Button {
+        showProjectPopover = false
+        projectSearchQuery = ""
+        if model.repoId != nil {
+          switchToAssistantMainThread()
+        }
+      } label: {
+        HStack(spacing: 8) {
+          VStack(alignment: .leading, spacing: 1) {
+            Text("助手模式")
+              .font(.system(size: 12, weight: model.repoId == nil ? .medium : .regular))
+              .foregroundStyle(theme.ink.primary.color)
+            Text("自动识别工作目录")
+              .font(.system(size: 10.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          Spacer()
+          if model.repoId == nil {
+            Text("当前")
+              .font(.system(size: 10.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+          model.repoId == nil ? theme.surfaces.controlSecondary.color.opacity(0.65) : .clear,
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .forgeHoverFill(cornerRadius: 7)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if !availableProjects.isEmpty {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(height: 0.5)
+          .padding(.vertical, 4)
+
+        if filteredProjects.isEmpty {
+          Text("无匹配项目")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+        } else {
+          let listHeight = min(CGFloat(filteredProjects.count) * 30 + 4, 220)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+              ForEach(filteredProjects) { proj in
+                let isSelected = proj.repoId == model.repoId
+                let isHovered = hoveredProjectId == proj.repoId
+                let isHidden = hiddenProjectIds.contains(proj.repoId)
+
+                HStack(spacing: 6) {
+                  Button {
+                    showProjectPopover = false
+                    projectSearchQuery = ""
+                    model.openProject(proj.repoId)
+                  } label: {
+                    HStack(spacing: 6) {
+                      Text(proj.displayName)
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(
+                          isHidden ? theme.ink.tertiary.color : theme.ink.primary.color
+                        )
+                        .lineLimit(1)
+                      Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+
+                  if isHovered {
+                    Button {
+                      toggleHiddenProject(proj.repoId)
+                    } label: {
+                      Image(systemName: isHidden ? "eye" : "eye.slash")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isHidden ? "取消隐藏" : "隐藏此项目")
+
+                    Button {
+                      pendingRemoveProject = proj
+                    } label: {
+                      Image(systemName: "trash")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("移除此项目")
+                  } else if isSelected {
+                    Text("当前")
+                      .font(.system(size: 10.5))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                  }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                  isSelected ? theme.surfaces.controlSecondary.color.opacity(0.65) : .clear,
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .forgeHoverFill(cornerRadius: 7)
+                .onHover { inside in
+                  hoveredProjectId = inside ? proj.repoId : (hoveredProjectId == proj.repoId ? nil : hoveredProjectId)
+                }
+              }
+            }
+          }
+          .frame(height: listHeight)
+        }
+
+        if hiddenCount > 0 && query.isEmpty {
+          Button {
+            showHiddenProjects.toggle()
+          } label: {
+            Text(showHiddenProjects ? "收起已隐藏项目" : "显示已隐藏 (\(hiddenCount))")
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 4)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+    .padding(6)
+    .frame(width: 256)
+    .background(
+      theme.surfaces.card.color,
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+    )
+    .shadow(
+      color: Color.black.opacity(theme.isDark ? 0.28 : 0.07),
+      radius: 14,
+      x: 0,
+      y: 4
+    )
+  }
+
+  private func routingMenuItem(
+    title: String,
+    isSelected: Bool,
+    muted: Bool = false,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 8) {
+        Text(title)
+          .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+          .foregroundStyle(
+            isSelected
+              ? theme.ink.primary.color
+              : (muted ? theme.ink.secondary.color : theme.ink.primary.color)
+          )
+          .lineLimit(1)
+        Spacer()
+        if isSelected {
+          Text("当前")
+            .font(.system(size: 10.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+      }
+      .padding(.horizontal, 9)
+      .padding(.vertical, 6)
+      .background(
+        isSelected ? theme.surfaces.controlSecondary.color.opacity(0.65) : .clear,
+        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+      )
+      .forgeHoverFill(cornerRadius: 7)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 
   private var voiceRecordingStrip: some View {
@@ -907,10 +1568,9 @@ struct BotWorkspaceView: View {
           .buttonStyle(.forgeGhost)
         }
 
-        Button("检查栏详情 →") {
-          inspectorTab = .progress
-          inspectorVisible = true
-          loadInspectorData(for: .progress)
+        Button("查看活动") {
+          NotificationCenter.default.post(
+            name: .forgeOpenActivityPanel, object: activeAutopilotItems.first?.id)
         }
         .buttonStyle(.forgeGhost)
       }
@@ -958,12 +1618,25 @@ struct BotWorkspaceView: View {
 
   private var inspectorColumn: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        ForgeInlineTabBar(
-          options: BotInspectorTab.allCases,
-          selection: $inspectorTab,
-          title: { $0.rawValue }
-        )
+      HStack(spacing: 2) {
+        ForEach(BotInspectorTab.allCases) { tab in
+          let isSelected = inspectorTab == tab
+          Button {
+            inspectorTab = tab
+          } label: {
+            Text(tab.rawValue)
+              .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+              .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.tertiary.color)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 5)
+              .background(
+                isSelected ? theme.surfaces.controlSecondary.color.opacity(0.7) : .clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+              )
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
         Spacer()
         ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "刷新检查栏") {
           loadInspectorData(for: inspectorTab)
@@ -997,23 +1670,38 @@ struct BotWorkspaceView: View {
             inspectorCapabilitiesBody
           }
         }
-        .padding(14)
+        .padding(16)
       }
     }
-    .background(theme.surfaces.canvasRecessed.color)
+    .background(theme.surfaces.canvasOpaque.color)
   }
 
   @ViewBuilder
   private var inspectorProgressBody: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        ForgeInlineTabBar(
-          options: BotProgressDisplayMode.allCases,
-          selection: $progressDisplayMode,
-          title: { $0.rawValue }
-        )
+      HStack(spacing: 12) {
+        HStack(spacing: 4) {
+          ForEach(BotProgressDisplayMode.allCases) { mode in
+            let active = progressDisplayMode == mode
+            Button {
+              progressDisplayMode = mode
+            } label: {
+              Text(mode.rawValue)
+                .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                  active ? theme.surfaces.canvasRecessed.color : .clear,
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+          }
+        }
         Spacer()
-        Button("全局活动 →") {
+        Button("全局活动") {
           NotificationCenter.default.post(
             name: .forgeNavigateDestination, object: DetaillessDestination.activity)
         }
@@ -1250,13 +1938,19 @@ struct BotWorkspaceView: View {
   @ViewBuilder
   private var inspectorAttachmentsBody: some View {
     let sentPaths = Array(
-      NSOrderedSet(array: messages.compactMap(\.contextPaths).flatMap { $0 })
+      NSOrderedSet(array: Array(messages.compactMap(\.contextPaths).joined()))
         .compactMap { $0 as? String }
     )
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         ForgeSectionHeader("待发送图片", count: model.pendingImageURLs.count)
         Spacer()
+        if model.pendingImageURLs.count > 1 {
+          Button("清空") {
+            model.pendingImageURLs = []
+          }
+          .buttonStyle(.forgeGhost)
+        }
         Button("添加图片") {
           chooseImages()
         }
@@ -1291,6 +1985,12 @@ struct BotWorkspaceView: View {
       HStack {
         ForgeSectionHeader("待发送文件", count: model.pendingContextPaths.count)
         Spacer()
+        if model.pendingContextPaths.count > 1 {
+          Button("清空") {
+            model.pendingContextPaths = []
+          }
+          .buttonStyle(.forgeGhost)
+        }
         Button("添加文件") {
           chooseContextFiles()
         }
@@ -1673,214 +2373,84 @@ struct BotWorkspaceView: View {
   }
 }
 
-/// Open-canvas rich assistant message renderer supporting Markdown, tables, code blocks,
-/// declarative options, Mermaid diagrams, and registered `forge-component` blocks.
-private struct BotAssistantMessageBody: View {
-  let text: String
-  var componentResolver: ((String) -> ForgeComponentManifest?)?
-  var onReplySelection: ((String) -> Void)?
-  @State private var copiedCodeKey: String?
+/// Minimalist animated Bot mascot for the mobile-style default chat empty state.
+private struct ForgeBotMascotView: View {
+  var isTyping: Bool = false
   @Environment(\.forgeTheme) private var theme
-
-  private var blocks: [AgentMessageBlock] {
-    AgentMessageBlock.parse(text)
-  }
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var floating = false
+  @State private var blinking = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      ForEach(Array(blocks.enumerated()), id: \.offset) { blockIndex, block in
-        blockView(block, blockIndex: blockIndex)
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
+    ZStack {
+      // Soft ambient halo
+      Circle()
+        .fill(theme.semantic.accent.color.opacity(theme.isDark ? 0.14 : 0.08))
+        .frame(width: 78, height: 78)
+        .scaleEffect(floating ? 1.04 : 0.96)
 
-  @ViewBuilder
-  private func blockView(_ block: AgentMessageBlock, blockIndex: Int) -> some View {
-    switch block {
-    case .markdown(let content):
-      markdownText(content)
-    case .heading(let level, let content):
-      Text(content)
-        .font(.system(size: level <= 1 ? 16 : (level == 2 ? 14.5 : 13.5), weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-        .textSelection(.enabled)
-        .padding(.top, level <= 2 ? 4 : 2)
-    case .list(let items):
-      VStack(alignment: .leading, spacing: 4) {
-        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let checked = item.checked {
-              Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .font(.system(size: 11))
-                .foregroundStyle(checked ? theme.semantic.accent.color : theme.ink.tertiary.color)
-            } else {
-              Text(item.marker)
-                .font(.system(size: 12.5))
-                .foregroundStyle(theme.ink.tertiary.color)
-            }
-            markdownText(item.text)
-          }
-          .padding(.leading, CGFloat(min(item.indent, 4)) * 12)
-        }
-      }
-    case .quote(let content):
-      HStack(alignment: .top, spacing: 10) {
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(width: 2)
-        markdownText(content)
-          .foregroundStyle(theme.ink.secondary.color)
-      }
-      .padding(.vertical, 2)
-    case .table(let headers, let rows):
-      ScrollView(.horizontal, showsIndicators: false) {
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: 12) {
-            ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-              Text(header)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(theme.ink.primary.color)
-                .frame(minWidth: 84, alignment: .leading)
-            }
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 7)
-          .background(theme.surfaces.canvasRecessed.color)
+      VStack(spacing: 0) {
+        // Little antenna / spark dot
+        Circle()
+          .fill(theme.semantic.accent.color)
+          .frame(width: 6, height: 6)
+          .offset(y: isTyping ? -2 : 0)
 
-          ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
-            Rectangle()
-              .fill(theme.strokes.hairline.color)
-              .frame(height: 0.5)
-            HStack(spacing: 12) {
-              ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                Text(cell)
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .textSelection(.enabled)
-                  .frame(minWidth: 84, alignment: .leading)
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+          .fill(theme.ink.tertiary.color.opacity(0.6))
+          .frame(width: 2, height: 5)
+
+        // Bot head
+        ZStack {
+          RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(theme.surfaces.card.color)
+            .frame(width: 56, height: 44)
+            .overlay(
+              RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(theme.strokes.hairline.color.opacity(1.4), lineWidth: 0.75)
+            )
+            .shadow(
+              color: Color.black.opacity(theme.isDark ? 0.25 : 0.06),
+              radius: 10,
+              x: 0,
+              y: 4
+            )
+
+          // Expressive visor / eyes
+          RoundedRectangle(cornerRadius: 11, style: .continuous)
+            .fill(theme.ink.primary.color)
+            .frame(width: 40, height: 24)
+            .overlay {
+              HStack(spacing: 9) {
+                Capsule()
+                  .fill(theme.surfaces.canvasOpaque.color)
+                  .frame(width: 5, height: blinking ? 1.5 : (isTyping ? 9 : 7.5))
+                Capsule()
+                  .fill(theme.surfaces.canvasOpaque.color)
+                  .frame(width: 5, height: blinking ? 1.5 : (isTyping ? 9 : 7.5))
               }
+              .offset(y: isTyping ? -1 : 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-              rowIdx % 2 == 1 ? theme.surfaces.canvasRecessed.color.opacity(0.45) : Color.clear)
-          }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-      }
-    case .divider:
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.vertical, 2)
-    case .image(let label, let urlText):
-      if let url = validatedRemoteImageURL(urlText) {
-        AsyncImage(url: url) { phase in
-          switch phase {
-          case .success(let image):
-            image
-              .resizable()
-              .scaledToFit()
-              .frame(maxHeight: 280)
-              .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-          default:
-            Text(label.isEmpty ? urlText : label)
-              .font(.system(size: 11.5))
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
         }
       }
-    case .choices(let prompt, let options):
-      VStack(alignment: .leading, spacing: 8) {
-        if !prompt.isEmpty {
-          Text(prompt)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.ink.primary.color)
-        }
-        HStack(spacing: 8) {
-          ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-            Button(option.label) {
-              onReplySelection?(option.value)
-            }
-            .buttonStyle(.forgeSecondary)
-          }
-        }
-      }
-    case .mermaid(let diagram):
-      ForgeMermaidBlockView(
-        diagram: diagram,
-        onPinToLibrary: onReplySelection.map { reply in
-          { source in
-            reply("请将以下 Mermaid 图表保存为组件库中的可复用组件，后续同类汇总固定使用该样式：\n```mermaid\n\(source)\n```")
-          }
-        }
-      )
-    case .forgeComponent(let payload):
-      ForgeComponentHostBlockView(
-        payload: payload,
-        manifest: componentResolver?(payload.componentId),
-        onAskAgentRestyle: onReplySelection.map { reply in
-          { componentId in
-            reply("请调整组件 `\(componentId)` 的样式或布局配置，并递增组件版本（保持现有数据字段兼容）：")
-          }
-        }
-      )
-    case .code(let language, let code):
-      let codeKey = "\(blockIndex):\(code.hashValue)"
-      VStack(alignment: .leading, spacing: 6) {
-        HStack {
-          Text(language?.isEmpty == false ? (language ?? "code") : "code")
-            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(theme.ink.tertiary.color)
-          Spacer()
-          Button(copiedCodeKey == codeKey ? "✓ 已复制" : "复制代码") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(code, forType: .string)
-            copiedCodeKey = codeKey
-            Task {
-              try? await Task.sleep(for: .seconds(1.5))
-              if copiedCodeKey == codeKey { copiedCodeKey = nil }
-            }
-          }
-          .buttonStyle(.forgeGhost)
-        }
-        ScrollView(.horizontal, showsIndicators: false) {
-          Text(code)
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(theme.ink.primary.color)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-      }
-      .padding(10)
-      .background(
-        theme.surfaces.canvasRecessed.color,
-        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-      )
+      .offset(y: floating ? -4 : 4)
     }
-  }
-
-  @ViewBuilder
-  private func markdownText(_ source: String) -> some View {
-    if let attributed = try? AttributedString(
-      markdown: source,
-      options: AttributedString.MarkdownParsingOptions(
-        interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    ) {
-      Text(attributed)
-        .font(.system(size: 13))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineSpacing(3.5)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    } else {
-      Text(source)
-        .font(.system(size: 13))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineSpacing(3.5)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(width: 84, height: 84)
+    .onAppear {
+      guard !reduceMotion else { return }
+      withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+        floating = true
+      }
     }
+    .task {
+      guard !reduceMotion else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 3_400_000_000)
+        withAnimation(.easeOut(duration: 0.09)) { blinking = true }
+        try? await Task.sleep(nanoseconds: 130_000_000)
+        withAnimation(.easeIn(duration: 0.11)) { blinking = false }
+      }
+    }
+    .accessibilityHidden(true)
   }
 }

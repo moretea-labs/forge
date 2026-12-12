@@ -62,14 +62,12 @@ import {
   readRequirement,
   requirementSemanticView,
 } from '../../../src/runtime/control-plane/persistence/requirement-store';
-import {
-  cognitiveUsageFeedbackForContext,
-  resolveCognitiveAttention,
-} from '../../../src/runtime/context/cognitive-attention';
+import { cognitiveUsageFeedbackForContext } from '../../../src/runtime/context/cognitive-attention';
 import {
   classifyMemoryLayer,
-  resolveIntentFirstContext,
+  resolveIntentFirstContextWithPks,
   type ContextMemoryLayer,
+  type IntentFirstContextWithPksResolution,
 } from '../../../src/runtime/context/intent-context-resolver';
 import { invalidFacadeOperation } from './status-inbox-adapter';
 import { summarizeExecutionJob } from './runtime-tool-shared';
@@ -303,89 +301,40 @@ function rhContextKnowledgeAudit(
   };
 }
 
-function rhContextLearningRecall(
-  ctx: MultiRepositoryMcpToolContext,
-  repository: ReturnType<typeof selected>,
-  query: string,
-  queryVariants: readonly string[] = [],
-  limit = RH_CONTEXT_AUTOMATIC_RECALL_LIMIT,
-  layerFilter?: ContextMemoryLayer,
+function formatLearningRecallProjection(
+  resolution: IntentFirstContextWithPksResolution,
+  scopePolicy: 'unified_relevance_with_narrow_scope_prior' | 'intent_first_entity_resolution',
+  includePksSummary: boolean,
 ): Record<string, unknown> {
-  const resolved = rhContextKnowledgeScopes(ctx, repository);
-  if (!query.trim() || resolved.scopes.length === 0) {
-    return {
-      advisoryOnly: true,
-      scopes: resolved.scopes,
-      items: [],
-      layered: { memory: [], knowledge: [] },
-      gaps: resolved.gaps,
-    };
-  }
-  const usage = cognitiveUsageFeedbackForContext({
-    controllerHome: ctx.controllerHome,
-    repoId: repository.repoId,
-    scopes: resolved.scopes,
-    ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
-  });
-  const sourceKinds =
-    layerFilter === 'knowledge'
-      ? (['knowledge'] as const)
-      : layerFilter === 'memory'
-        ? (['experience', 'outcome', 'controller', 'system', 'external'] as const)
-        : undefined;
-  const activation = resolveCognitiveAttention({
-    controllerHome: ctx.controllerHome,
-    scopes: resolved.scopes,
-    query: query.slice(0, 4_000),
-    queryVariants,
-    now: new Date().toISOString(),
-    maxItems: Math.min(8, Math.max(1, limit)),
-    maxBytes: 12 * 1024,
-    sourceKinds,
-    usageFeedback: usage,
-  });
-  const usageByAddress = new Map(usage.map((item) => [memoryAddressKey(item.address), item]));
-  const items = activation.items.map((entry) => {
-    const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
-    return {
-      memoryId: address,
-      layer: classifyMemoryLayer(entry.memory.provenance.sourceKind),
-      scope: { kind: entry.memory.scope.kind, id: entry.memory.scope.id },
-      revision: entry.memory.revision,
-      text: entry.memory.canonicalText,
-      score: entry.score,
-      reasons: entry.reasons,
-      activationPath: entry.activationPath,
-      facets: entry.memory.facets,
-      concepts: entry.memory.concepts,
-      provenance: entry.memory.provenance,
-      ...(entry.memory.supersedesId ? { supersedesId: entry.memory.supersedesId } : {}),
-      ...(entry.memory.retractedAt ? { retractedAt: entry.memory.retractedAt } : {}),
-      // Rejected/stale memory can still have a high lexical match score.
-      // Present actual feedback to the model; do not make Forge a semantic
-      // supersession judge or silently erase historically useful advice.
-      recentUsage: usageByAddress.get(address),
-    };
-  });
+  const modelDecision =
+    scopePolicy === 'intent_first_entity_resolution'
+      ? resolution.entityResolution.ambiguous
+        ? 'Entity resolution is ambiguous across multiple projects. Ask the user or specify repo_id/alias before binding repository-scoped actions.'
+        : resolution.truncated
+          ? 'This is an initial working set, not semantic completeness. Issue a narrower rh_context query if needed.'
+          : 'Decide whether this working set is semantically sufficient.'
+      : resolution.truncated
+        ? 'This is an initial working set, not semantic completeness. If the current decision still lacks relevant prior context, issue a narrower rh_context query or an explicit knowledge_query/knowledge_limit expansion; otherwise reuse this working set through routine micro-steps.'
+        : 'Decide whether this working set is semantically sufficient. Reuse it through routine micro-steps; only recall again when the task meaning/strategy changes or missing prior context could change the decision.';
   return {
     advisoryOnly: true,
-    authorityBoundary:
-      'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.',
-    scopePolicy: 'unified_relevance_with_narrow_scope_prior',
-    scopes: resolved.scopes,
-    items,
-    layered: {
-      memory: items.filter((item) => item.layer === 'memory'),
-      knowledge: items.filter((item) => item.layer === 'knowledge'),
-    },
-    gaps: [...resolved.gaps, ...activation.gaps],
+    authorityBoundary: resolution.authorityBoundary,
+    scopePolicy,
+    entityResolution: resolution.entityResolution,
+    scopes: resolution.scopes,
+    items: resolution.items,
+    layered: resolution.layered,
+    gaps: resolution.gaps,
+    suppressedPromptInjectionCount: resolution.suppressedPromptInjectionCount,
+    suppressedRetractedCount: resolution.suppressedRetractedCount,
+    estimatedBytes: resolution.estimatedBytes,
+    durationMs: resolution.durationMs,
+    ...(includePksSummary ? { pks: resolution.pks } : {}),
     progressiveAttention: {
       workingSetBounded: true,
-      moreCandidatesAvailable: activation.truncated,
-      inspectedCandidates: activation.inspectedCandidates,
-      modelDecision: activation.truncated
-        ? 'This is an initial working set, not semantic completeness. If the current decision still lacks relevant prior context, issue a narrower rh_context query or an explicit knowledge_query/knowledge_limit expansion; otherwise reuse this working set through routine micro-steps.'
-        : 'Decide whether this working set is semantically sufficient. Reuse it through routine micro-steps; only recall again when the task meaning/strategy changes or missing prior context could change the decision.',
+      moreCandidatesAvailable: resolution.truncated,
+      inspectedCandidates: resolution.inspectedCandidates,
+      modelDecision,
     },
   };
 }
@@ -894,7 +843,7 @@ export async function callContextAdapter(
       args.knowledge_layer === 'memory' || args.knowledge_layer === 'knowledge' ? args.knowledge_layer : undefined;
     const repoFreeResolution =
       !repository && (recallQuery || knowledgeAuditRequested)
-        ? resolveIntentFirstContext({
+        ? await resolveIntentFirstContextWithPks({
             controllerHome: ctx.controllerHome,
             query: recallQuery || (typeof args.knowledge_query === 'string' ? args.knowledge_query : ''),
             queryVariants,
@@ -905,43 +854,36 @@ export async function callContextAdapter(
               enabled: repo.enabled,
             })),
             ...(layerFilter ? { layerFilter } : {}),
+            ...(ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
           })
         : undefined;
     const cognitionAudit =
       repository && knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
-    const learningRecall = repository
-      ? recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
-        ? rhContextLearningRecall(
-            ctx,
-            repository,
-            recallQuery,
+    const explicitRecallResolution =
+      repository && recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
+        ? await resolveIntentFirstContextWithPks({
+            controllerHome: ctx.controllerHome,
+            query: recallQuery,
             queryVariants,
-            RH_CONTEXT_AUTOMATIC_RECALL_LIMIT,
-            layerFilter,
-          )
-        : undefined
-      : repoFreeResolution && args.include_learning_recall !== false
-        ? {
-            advisoryOnly: true,
-            authorityBoundary: repoFreeResolution.authorityBoundary,
-            scopePolicy: 'intent_first_entity_resolution',
-            entityResolution: repoFreeResolution.entityResolution,
-            scopes: repoFreeResolution.scopes,
-            items: repoFreeResolution.items,
-            layered: repoFreeResolution.layered,
-            gaps: repoFreeResolution.gaps,
-            durationMs: repoFreeResolution.durationMs,
-            progressiveAttention: {
-              workingSetBounded: true,
-              moreCandidatesAvailable: repoFreeResolution.truncated,
-              inspectedCandidates: repoFreeResolution.inspectedCandidates,
-              modelDecision: repoFreeResolution.entityResolution.ambiguous
-                ? 'Entity resolution is ambiguous across multiple projects. Ask the user or specify repo_id/alias before binding repository-scoped actions.'
-                : repoFreeResolution.truncated
-                  ? 'This is an initial working set, not semantic completeness. Issue a narrower rh_context query if needed.'
-                  : 'Decide whether this working set is semantically sufficient.',
+            explicitRepository: {
+              repoId: repository.repoId,
+              checkoutId: repository.activeCheckoutId,
+              displayName: repository.displayName,
             },
-          }
+            maxItems: Math.min(8, Math.max(1, RH_CONTEXT_AUTOMATIC_RECALL_LIMIT)),
+            maxBytes: 12 * 1024,
+            ...(layerFilter ? { layerFilter } : {}),
+            ...(ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
+          })
+        : undefined;
+    const learningRecall = explicitRecallResolution
+      ? formatLearningRecallProjection(
+          explicitRecallResolution,
+          'unified_relevance_with_narrow_scope_prior',
+          Boolean(ctx.pksAdapter),
+        )
+      : repoFreeResolution && args.include_learning_recall !== false
+        ? formatLearningRecallProjection(repoFreeResolution, 'intent_first_entity_resolution', Boolean(ctx.pksAdapter))
         : undefined;
     const semanticNavigation =
       repository && explicitSemanticNavigation.length > 0

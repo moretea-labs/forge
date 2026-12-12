@@ -109,32 +109,58 @@ function deriveExecutionState(input: CanonicalRequirementProjectionInput): {
   actuallyRunning: boolean;
   executionState: DetaillessTaskExecutionState;
 } {
+  const normalizedStatus = input.status.trim().toLowerCase();
   const requirementActive = isRequirementOpen(input.status);
   const runStatus = input.activeRun ? String(input.activeRun.status).trim().toLowerCase() : '';
   const actuallyRunning = isRunActuallyRunning(input.activeRun);
+  const hasEvidence =
+    (input.acceptedEvidenceCount ?? 0) > 0 ||
+    (input.evidenceRefs?.length ?? 0) > 0 ||
+    (input.activeRun?.evidenceRefs?.length ?? 0) > 0;
 
+  if (normalizedStatus === 'cancelled' || normalizedStatus === 'canceled' || runStatus === 'cancelled' || runStatus === 'canceled') {
+    return { requirementActive: false, actuallyRunning: false, executionState: 'cancelled' };
+  }
   if (actuallyRunning) {
     return { requirementActive, actuallyRunning: true, executionState: 'running' };
   }
-  if (input.pendingDecisionTitle?.trim() || runStatus === 'paused' || runStatus === 'waiting_approval') {
+  if (input.pendingDecisionTitle?.trim() || runStatus === 'waiting_approval' || normalizedStatus === 'waiting_decision') {
     return { requirementActive, actuallyRunning: false, executionState: 'waiting_decision' };
   }
-  if (runStatus === 'failed' || runStatus === 'error') {
+  if (runStatus === 'paused' || normalizedStatus === 'paused') {
+    return { requirementActive, actuallyRunning: false, executionState: 'paused' };
+  }
+  if (runStatus === 'queued' || normalizedStatus === 'queued') {
+    return { requirementActive, actuallyRunning: false, executionState: 'queued' };
+  }
+  if (runStatus === 'failed' || runStatus === 'error' || normalizedStatus === 'failed') {
     return { requirementActive, actuallyRunning: false, executionState: 'failed' };
   }
   const resolutionBlocked = input.deliveryResolution?.outcome === 'blocked';
   if (
-    input.status.trim().toLowerCase() === 'blocked' ||
+    normalizedStatus === 'blocked' ||
     resolutionBlocked ||
     (input.blockingDependencyIds && input.blockingDependencyIds.length > 0)
   ) {
     return { requirementActive, actuallyRunning: false, executionState: 'blocked' };
   }
+  if (normalizedStatus === 'unknown' || normalizedStatus === 'stale' || runStatus === 'unknown') {
+    return { requirementActive, actuallyRunning: false, executionState: 'unknown' };
+  }
   if (input.deliveryResolution && input.deliveryResolution.outcome !== 'completed') {
     return { requirementActive: true, actuallyRunning: false, executionState: 'idle_requirement' };
   }
-  if (!requirementActive || runStatus === 'completed') {
-    return { requirementActive, actuallyRunning: false, executionState: 'completed' };
+  if (normalizedStatus === 'done' || normalizedStatus === 'completed') {
+    return { requirementActive: false, actuallyRunning: false, executionState: 'completed' };
+  }
+  if (runStatus === 'completed') {
+    if (hasEvidence) {
+      return { requirementActive, actuallyRunning: false, executionState: 'completed' };
+    }
+    return { requirementActive, actuallyRunning: false, executionState: 'waiting_decision' };
+  }
+  if (!requirementActive) {
+    return { requirementActive: false, actuallyRunning: false, executionState: hasEvidence ? 'completed' : 'unknown' };
   }
   // Open Requirement with no active execution: explicitly distinct from running work.
   return { requirementActive: true, actuallyRunning: false, executionState: 'idle_requirement' };
@@ -147,16 +173,24 @@ function deriveCurrentStage(
   if (input.activeRun?.lastSummary?.trim()) return input.activeRun.lastSummary.trim();
   if (input.progressSummary?.trim()) return input.progressSummary.trim();
   switch (state) {
+    case 'queued':
+      return 'Queued for execution';
     case 'running':
       return 'Executing authorized work';
+    case 'paused':
+      return 'Paused by user or checkpoint';
     case 'waiting_decision':
-      return 'Waiting for user decision';
+      return 'Waiting for user decision or acceptance';
     case 'blocked':
       return 'Blocked on dependency or prerequisite';
     case 'failed':
       return input.activeRun?.stopReason?.trim() || 'Execution failed';
     case 'completed':
       return 'Result delivered';
+    case 'cancelled':
+      return 'Cancelled without delivery';
+    case 'unknown':
+      return 'State unknown or missing delivery evidence';
     case 'idle_requirement':
       return 'Active requirement (not currently running)';
   }
@@ -273,10 +307,14 @@ export function projectDetaillessTask(
 const ACTIVITY_STATE_PRIORITY: Record<DetaillessTaskExecutionState, number> = {
   running: 0,
   waiting_decision: 1,
-  failed: 2,
-  blocked: 3,
-  idle_requirement: 4,
-  completed: 5,
+  queued: 2,
+  paused: 3,
+  failed: 4,
+  blocked: 5,
+  unknown: 6,
+  idle_requirement: 7,
+  completed: 8,
+  cancelled: 9,
 };
 
 export function projectActivityAndProjects(

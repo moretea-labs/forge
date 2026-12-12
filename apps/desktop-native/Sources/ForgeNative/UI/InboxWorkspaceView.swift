@@ -1,3 +1,4 @@
+import ForgeExtensionHost
 import SwiftUI
 
 enum InboxFilterTab: String, CaseIterable, Identifiable {
@@ -210,10 +211,19 @@ struct InboxWorkspaceView: View {
                       }
                     }
                     if !req.summary.isEmpty {
-                      Text(req.summary)
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.ink.secondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
+                      ForgeContentRenderView(
+                        text: req.summary,
+                        style: .from(theme, compact: true),
+                        componentResolver: { componentId in
+                          model.extensionHost.resolveActiveComponent(id: componentId)
+                        },
+                        onComponentAction: { action, payload in
+                          model.handleExtensionAction(action: action, payload: payload)
+                        },
+                        onComponentInvoke: { action, payload in
+                          try await model.invokeExtensionHostBridge(actionName: action, params: payload)
+                        }
+                      )
                     }
                     if !req.actionRequired.isEmpty {
                       Text("需要操作：\(req.actionRequired)")

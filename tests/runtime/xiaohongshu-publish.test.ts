@@ -1,190 +1,240 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { workflowCapabilityDependencies } from '../../packages/workflow-runtime/api/index';
 import {
-  buildXiaohongshuPluginManifest,
-  buildXiaohongshuPublishRecipe,
-  executeXiaohongshuPluginAction,
-} from '../../src/runtime/plugins/xiaohongshu-publish';
+  materializeWorkflowPackageBundle,
+  materializeWorkflowAsset,
+  type WorkflowAssetDraft,
+} from '../../packages/workflow-runtime/api/index';
 import { listFirstPartyPluginAdapters } from '../../src/runtime/plugins/first-party-registry';
-import {
-  materializedXiaohongshuWorkflow,
-  ensureXiaohongshuWorkflowInstalled,
-  translateXiaohongshuPublishToWorkflow,
-  XIAOHONGSHU_WORKFLOW_IDS,
-} from '../../src/runtime/workflows/first-party/xiaohongshu';
+import { FORGE_VERSION } from '../../src/runtime/shared/runtime-config';
+import { workflowCapabilityDependencies } from '../../packages/workflow-runtime/api/index';
+import { recordWorkflowBindings } from '../../src/runtime/control-plane/persistence/workflow-registry-store';
+import { listWorkflowCatalog, prepareWorkflowInvocation } from '../../src/runtime/workflows/catalog';
+import { setWorkflowLifecycle } from '../../src/runtime/workflows/lifecycle';
+import { resolveAuthorizationRequest } from '../../src/runtime/control-plane/governance/authorization';
+import { requestWorkflowPackageActivationApproval, verifyWorkflowPackageActivationApproval } from '../../src/runtime/workflows/package-approval';
+import { executeWorkflowPackageControl } from '../../src/runtime/workflows/package-control';
+import { readWorkflowConfig, saveWorkflowConfig } from '../../src/runtime/workflows/package-config-store';
 
-const profileUrl = 'https://www.xiaohongshu.com/user/profile/5fb3e0fd0000000001008089';
-const baseArgs = {
-  session_id: 'browser_test_session',
-  profile_url: profileUrl,
-  title: '一个可以直接收藏的工具帖',
-  body: '正文内容',
-};
+function loadOptionalDraft(filename: string): WorkflowAssetDraft {
+  const path = new URL(`../../assets/workflows/xiaohongshu/${filename}`, import.meta.url).pathname;
+  return JSON.parse(readFileSync(path, 'utf8')) as WorkflowAssetDraft;
+}
 
-describe('xiaohongshu Workflow compatibility', () => {
-  test('deployed bundle retains authored workflow assets outside the source checkout', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'forge-xhs-bundle-'));
+describe('Workflow Core decoupling & optional package lifecycle (#756)', () => {
+  test('Core does not bundle xiaohongshu plugin or auto-install business workflows', () => {
+    expect(listFirstPartyPluginAdapters().map((adapter) => adapter.pluginId)).not.toContain('xiaohongshu');
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-wf-decouple-'));
     try {
-      const entrypoint = join(directory, 'probe.ts');
-      const modulePath = new URL('../../src/runtime/workflows/first-party/xiaohongshu.ts', import.meta.url).pathname;
-      writeFileSync(
-        entrypoint,
-        `import { materializedXiaohongshuWorkflow, XIAOHONGSHU_WORKFLOW_IDS } from ${JSON.stringify(modulePath)};\nconsole.log(JSON.stringify(Object.values(XIAOHONGSHU_WORKFLOW_IDS).map(id => materializedXiaohongshuWorkflow(id).contentDigest)));`,
-      );
-      const build = await Bun.build({ entrypoints: [entrypoint], outdir: directory, target: 'bun' });
-      expect(build.success).toBe(true);
-      const run = Bun.spawnSync([process.execPath, build.outputs[0].path], {
-        cwd: directory,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      expect({ exitCode: run.exitCode, stderr: run.stderr.toString() }).toEqual({ exitCode: 0, stderr: '' });
-      expect(JSON.parse(run.stdout.toString())).toEqual(
-        Object.values(XIAOHONGSHU_WORKFLOW_IDS).map((id) => materializedXiaohongshuWorkflow(id).contentDigest),
-      );
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  test('installed capability bindings follow actual steps, not stale authored metadata', () => {
-    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-xhs-capabilities-'));
-    try {
-      const installed = ensureXiaohongshuWorkflowInstalled(controllerHome, XIAOHONGSHU_WORKFLOW_IDS.longText);
-      const asset = materializedXiaohongshuWorkflow(XIAOHONGSHU_WORKFLOW_IDS.longText);
-      const bound = installed.value.bindings.map((binding) => binding.capabilityId).sort();
-      expect(bound).toEqual(workflowCapabilityDependencies(asset));
-      expect(asset.requiredCapabilities).toContain('browser.attach_local_file');
-      expect(bound).not.toContain('browser.attach_local_file');
+      expect(listWorkflowCatalog(controllerHome, { kind: 'controller' })).toEqual([]);
     } finally {
       rmSync(controllerHome, { recursive: true, force: true });
     }
   });
 
-  test('manifest exposes only read-only translation; remote effects are not plugin-owned', () => {
-    const manifest = buildXiaohongshuPluginManifest();
-    expect(manifest.pluginId).toBe('xiaohongshu');
-    expect(listFirstPartyPluginAdapters().map((adapter) => adapter.pluginId)).toContain('xiaohongshu');
-    expect(manifest.health.ready).toBe(true);
-    expect(manifest.authority.sourceOfTruth).toContain('source:assets/workflows/xiaohongshu/*.draft.json');
-    expect(manifest.compatibility).toMatchObject({
-      replacementOwner: expect.stringContaining('Workflow Runtime'),
-      boundedConsumers: [
-        {
-          surface: 'plugin_action_execute',
-          pluginId: 'xiaohongshu',
-          actionIds: ['get_publish_recipe', 'publish_note'],
+  test('optional xiaohongshu package installs explicitly, activates, deactivates, uninstalls, and never resurrects', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-wf-xhs-opt-'));
+    const scope = { kind: 'controller' } as const;
+    try {
+      const asset = materializeWorkflowAsset(loadOptionalDraft('xiaohongshu.publish-long-text.v1.draft.json'));
+      const bundle = materializeWorkflowPackageBundle(asset, {
+        tags: ['optional', 'social'],
+        runtimeCompatibility: { minRuntimeVersion: '0.1.0' },
+        risk: { level: 'external_write', requiresApproval: true },
+        publisher: { kind: 'import', id: 'optional-catalog' },
+      });
+
+      const installed = executeWorkflowPackageControl(controllerHome, {
+        action: 'install',
+        scope,
+        location: { kind: 'controller', controllerHome },
+        bundle,
+        runtimeVersion: FORGE_VERSION,
+        authorization: { canInstallWorkflows: true },
+      });
+      expect(installed.action).toBe('install');
+      if (installed.action !== 'install') throw new Error('unexpected');
+      expect(installed.install.lifecycleStatus).toBe('installed');
+
+      // Disabled / installed-only cannot be executed
+      const preActive = prepareWorkflowInvocation({
+        controllerHome,
+        scope,
+        workflowId: asset.workflowId,
+        origin: { kind: 'user' },
+        inputs: {
+          account: 'demo',
+          session_id: 's1',
+          profile_url: 'https://www.xiaohongshu.com/user/profile/123',
+          title: 'Draft title',
+          body: 'Draft body',
         },
-      ],
-      removalCondition: {
-        kind: 'no_supported_frozen_contract_actions',
-        surface: 'plugin_action_execute',
-        pluginId: 'xiaohongshu',
-        actionIds: ['get_publish_recipe', 'publish_note'],
-      },
-    });
-    expect(manifest.actions.map((action) => action.actionId)).toEqual(['get_publish_recipe', 'publish_note']);
-    for (const action of manifest.actions) {
-      expect(action.readOnly).toBe(true);
-      expect(action.risk).toBe('readonly');
-      expect(action.confirmation).toBe('none');
-      expect(action.idempotent).toBe(true);
+      });
+      expect(preActive.readiness).toBe('blocked');
+      expect(preActive.blockers).toContain('WORKFLOW_NOT_ACTIVE');
+
+      // Bind declared capabilities before activation
+      const bindings = workflowCapabilityDependencies(asset).map((capabilityId) => ({
+        capabilityId,
+        pluginId: 'browser',
+        actionId: capabilityId.replace(/^browser\./, ''),
+      }));
+      recordWorkflowBindings({
+        controllerHome,
+        scope,
+        expectedIdentity: asset,
+        bindings,
+        expectedRevision: installed.install.registryRevision,
+      });
+
+      // Explicit activation (with package approval proof for external_write)
+      const requestedApproval = requestWorkflowPackageActivationApproval({
+        controllerHome,
+        repositoryId: 'repo_test',
+        scope,
+        workflowId: asset.workflowId,
+        packageDigest: bundle.manifest.packageDigest,
+        risk: 'external_write',
+        principalId: 'test-user',
+        permissionSnapshotVersion: 1,
+      });
+      resolveAuthorizationRequest({
+        controllerHome,
+        repositoryId: 'repo_test',
+        approvalRequestId: requestedApproval.approvalRequestId,
+        principalId: 'test-user',
+        permissionSnapshotVersion: 1,
+        confirm: true,
+      });
+      const approvalProof = verifyWorkflowPackageActivationApproval({
+        controllerHome,
+        repositoryId: 'repo_test',
+        scope,
+        workflowId: asset.workflowId,
+        packageDigest: bundle.manifest.packageDigest,
+        approvalRequestId: requestedApproval.approvalRequestId,
+        principalId: 'test-user',
+        permissionSnapshotVersion: 1,
+      });
+      const activated = setWorkflowLifecycle({
+        controllerHome,
+        scope,
+        workflowId: asset.workflowId,
+        status: 'active',
+        runtimeVersion: FORGE_VERSION,
+        authorization: { canActivateWorkflows: true, approval: approvalProof },
+      });
+      expect(activated.status).toBe('active');
+
+      // Deactivate then uninstall
+      const deactivated = setWorkflowLifecycle({
+        controllerHome,
+        scope,
+        workflowId: asset.workflowId,
+        status: 'inactive',
+        runtimeVersion: FORGE_VERSION,
+        expectedRegistryRevision: activated.registryRevision,
+        authorization: { canActivateWorkflows: true },
+      });
+      const uninstalled = executeWorkflowPackageControl(controllerHome, {
+        action: 'uninstall',
+        scope,
+        workflowId: asset.workflowId,
+        expectedRegistryRevision: deactivated.registryRevision,
+        authorization: { canUninstallWorkflows: true },
+      });
+      expect(uninstalled.action).toBe('uninstall');
+
+      // Never resurrects on catalog list or invocation preparation
+      expect(listWorkflowCatalog(controllerHome, scope)).toEqual([]);
+      expect(() =>
+        prepareWorkflowInvocation({
+          controllerHome,
+          scope,
+          workflowId: asset.workflowId,
+          origin: { kind: 'user' },
+          inputs: {},
+        }),
+      ).toThrow('WORKFLOW_CATALOG_ENTRY_NOT_FOUND');
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
     }
   });
 
-  test('legacy image/generated/long-text inputs translate to exact versioned Workflow identities', () => {
-    const image = translateXiaohongshuPublishToWorkflow({
-      ...baseArgs,
-      mode: 'image_note',
-      image_paths: ['cover.png'],
-    });
-    expect(image).toMatchObject({
-      workflowId: XIAOHONGSHU_WORKFLOW_IDS.imageNote,
-      generationRequired: false,
-      normalizedMode: 'image_note',
-    });
-    expect(image.inputs.image_paths).toEqual(['cover.png']);
-    const generated = translateXiaohongshuPublishToWorkflow({ ...baseArgs, mode: 'generated_image_note' });
-    expect(generated).toMatchObject({
-      workflowId: XIAOHONGSHU_WORKFLOW_IDS.imageNote,
-      generationRequired: true,
-      normalizedMode: 'image_note',
-    });
-    const longText = translateXiaohongshuPublishToWorkflow({ ...baseArgs, mode: 'long_text', summary: '摘要' });
-    expect(longText).toMatchObject({
-      workflowId: XIAOHONGSHU_WORKFLOW_IDS.longText,
-      generationRequired: false,
-      normalizedMode: 'long_text',
-    });
-    expect(longText.inputs.summary).toBe('摘要');
-  });
+  test('unknown platform workflow supports declarative configSchema, configUi, bindings, and permissions without Core changes', () => {
+    const controllerHome = mkdtempSync(join(tmpdir(), 'forge-wf-dynamic-cfg-'));
+    const scope = { kind: 'controller' } as const;
+    try {
+      const asset = materializeWorkflowAsset({
+        schemaVersion: 1,
+        workflowId: 'custom.notes-sync',
+        version: '1.0.0',
+        title: 'Custom Notes Sync',
+        description: 'Syncs notes to an arbitrary platform without any Core special-casing.',
+        configSchema: {
+          targetFolder: { type: 'string', required: true, default: 'Inbox', title: '目标文件夹' },
+          dryRun: { type: 'boolean', default: true, title: '仅演练不写入' },
+        },
+        configUi: {
+          schemaVersion: 1,
+          title: 'Notes Sync 设置',
+          blocks: [
+            { type: 'text', text: '配置同步目标与演练模式' },
+            { type: 'key_value', items: [{ label: '默认目录', value: '{{targetFolder}}' }] },
+          ],
+        },
+        bindings: {
+          notesAccount: { kind: 'connection', required: true, description: 'Notes 账号连接' },
+        },
+        permissions: [
+          { scope: 'notes.write', capabilityId: 'http.request', risk: 'external_write', reason: '同步笔记到远端' },
+        ],
+        steps: [
+          {
+            stepId: 'fetch',
+            kind: 'script',
+            scriptRef: 'echo_ok',
+            idempotency: 'idempotent',
+          },
+        ],
+        scripts: {
+          echo_ok: { runtime: 'shell', body: 'echo ok', deterministic: true, outputFormat: 'text' },
+        },
+      });
 
-  test('auth/selectors/platform sequencing live in assets and uncertain publish has an explicit reconciliation binding', () => {
-    const image = materializedXiaohongshuWorkflow(XIAOHONGSHU_WORKFLOW_IDS.imageNote);
-    expect(image.resources?.creatorBaseUrl).toContain('creator.xiaohongshu.com');
-    expect(image.selectors?.publish).toBe('xhs-publish-btn');
-    expect(image.requiredCapabilities).toContain('browser.reconcile_effect');
-    const effect = image.steps.find((step) => step.stepId === 'publish.semantic_submit');
-    expect(effect).toMatchObject({
-      capabilityId: 'browser.dispatch_event',
-      idempotency: 'non_idempotent',
-      reconcileWithCapabilityId: 'browser.reconcile_effect',
-    });
-    expect(image.publication).toMatchObject({ channel: 'xiaohongshu', effectStepId: 'publish.semantic_submit' });
-    const source = readFileSync(new URL('../../src/runtime/plugins/xiaohongshu-publish.ts', import.meta.url), 'utf8');
-    expect(source).not.toContain('creator.xiaohongshu.com/publish');
-    expect(source).not.toContain('xhs-publish-btn');
-    expect(source).not.toContain('executeBrowserPluginAction');
-  });
+      const bundle = materializeWorkflowPackageBundle(asset, {
+        tags: ['notes', 'sync'],
+        runtimeCompatibility: { minRuntimeVersion: '0.1.0' },
+        risk: { level: 'external_write', requiresApproval: true },
+        publisher: { kind: 'model', id: 'assistant-author' },
+      });
 
-  test('compatibility publish_note never reports a remote publish as completed', async () => {
-    const result = await executeXiaohongshuPluginAction({
-      controllerHome: '/tmp/controller',
-      repoId: 'repo',
-      repoRoot: '/tmp/repo',
-      pluginId: 'xiaohongshu',
-      actionId: 'publish_note',
-      requestId: 'xhs-compat',
-      args: { ...baseArgs, mode: 'image_note', image_paths: ['cover.png'] },
-      origin: { surface: 'local-ui', actor: 'test' },
-    });
-    expect(result.status).toBe('workflow_required');
-    expect(result.execution).toMatchObject({
-      tool: 'rh_project',
-      operation: 'workflow_execute',
-      workflow_id: XIAOHONGSHU_WORKFLOW_IDS.imageNote,
-    });
-    expect(result).not.toHaveProperty('publishedAt');
-    expect(result).not.toHaveProperty('receipts');
-  });
+      executeWorkflowPackageControl(controllerHome, {
+        action: 'install',
+        scope,
+        location: { kind: 'controller', controllerHome },
+        bundle,
+        runtimeVersion: FORGE_VERSION,
+        authorization: { canInstallWorkflows: true },
+      });
 
-  test('generated image request remains a pure generation handoff until image paths exist', async () => {
-    const result = await executeXiaohongshuPluginAction({
-      controllerHome: '/tmp/controller',
-      repoId: 'repo',
-      repoRoot: '/tmp/repo',
-      pluginId: 'xiaohongshu',
-      actionId: 'publish_note',
-      requestId: 'xhs-generation',
-      args: { ...baseArgs, mode: 'generated_image_note' },
-      origin: { surface: 'local-ui', actor: 'test' },
-    });
-    expect(result.status).toBe('generation_required');
-    expect(result.generationHandoff).toMatchObject({ requiredInput: 'image_paths', minImages: 1, maxImages: 18 });
-  });
+      const entries = listWorkflowCatalog(controllerHome, scope);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].descriptor.configSchema?.targetFolder.default).toBe('Inbox');
+      expect(entries[0].descriptor.bindings?.notesAccount.kind).toBe('connection');
+      expect(entries[0].descriptor.permissions?.[0].scope).toBe('notes.write');
 
-  test('recipe projection exposes exact immutable asset identity instead of copied platform steps', () => {
-    const recipe = buildXiaohongshuPublishRecipe({ ...baseArgs, mode: 'long_text' });
-    const asset = materializedXiaohongshuWorkflow(XIAOHONGSHU_WORKFLOW_IDS.longText);
-    expect(recipe).toMatchObject({
-      workflowId: asset.workflowId,
-      workflowVersion: asset.version,
-      workflowContentDigest: asset.contentDigest,
-    });
-    expect(recipe).not.toHaveProperty('steps');
-    expect(recipe).not.toHaveProperty('selectors');
+      saveWorkflowConfig(controllerHome, scope, 'custom.notes-sync', {
+        values: { targetFolder: 'Projects', dryRun: false },
+        bindings: { notesAccount: 'conn_notes_1' },
+      });
+      const saved = readWorkflowConfig(controllerHome, scope, 'custom.notes-sync');
+      expect(saved?.values).toEqual({ targetFolder: 'Projects', dryRun: false });
+      expect(saved?.bindings).toEqual({ notesAccount: 'conn_notes_1' });
+    } finally {
+      rmSync(controllerHome, { recursive: true, force: true });
+    }
   });
 });

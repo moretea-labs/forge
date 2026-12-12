@@ -19,7 +19,7 @@ private struct ForgeRootSceneView: View {
       .environment(\.forgeTheme, activeTheme)
       .environmentObject(appearanceStore)
       .preferredColorScheme(appearanceStore.mode.colorScheme)
-      .frame(minWidth: 860, minHeight: 570)
+      .frame(minWidth: 380, minHeight: 420)
       .tint(activeTheme.semantic.accent.color)
       .navigationTitle("")
       .background(
@@ -40,7 +40,7 @@ struct ForgeNativeApp: App {
     WindowGroup("Forge") {
       ForgeRootSceneView(workspace: workspace, appearanceStore: appearanceStore)
     }
-    .defaultSize(width: 1260, height: 790)
+    .defaultSize(width: 820, height: 580)
     .windowToolbarStyle(.unifiedCompact)
     .commands {
       CommandGroup(replacing: .newItem) {

@@ -1581,22 +1581,18 @@ function safeScreenshot(resource: AscScreenshotResource): Record<string, unknown
     state: resource.attributes?.assetDeliveryState?.state,
     processingErrorCount: resource.attributes?.assetDeliveryState?.errors?.length ?? 0 };
 }
-async function verifyScreenshotOwner(config: AppStoreConnectPluginConfig, args: Record<string, unknown>): Promise<string> {
+async function verifyScreenshotOwner(config: AppStoreConnectPluginConfig, args: Record<string, unknown>, options: { requireEditable?: boolean } = {}): Promise<string> {
+  const requireEditable = options.requireEditable !== false;
   const app = requiredArg(args, 'app_id'), versionId = requiredArg(args, 'version_id');
   const locId = requiredArg(args, 'localization_id'), locale = requiredArg(args, 'locale');
   // Use the exact App's version and that version's localization collections:
   // JSON:API relationships may contain only links, not linkage data.
-  const versions = await apiRequest<AscScreenshotList>(config, {
-    path: '/v1/apps/' + encodeURIComponent(app) + '/appStoreVersions', query: { limit: 200 },
-  });
+  const versions = await apiRequest<AscScreenshotList>(config, { path: '/v1/apps/' + encodeURIComponent(app) + '/appStoreVersions', query: { limit: 200 } });
   const exactVersion = versions.data?.find((v) => v.id === versionId);
-  if (!exactVersion || exactVersion.attributes?.platform !== 'IOS' ||
-      exactVersion.attributes?.appStoreState !== 'PREPARE_FOR_SUBMISSION')
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Screenshot target must be an editable iOS version of the specified App.', { retryable: false });
-  const localizations = await apiRequest<AscScreenshotList>(config, {
-    path: '/v1/appStoreVersions/' + encodeURIComponent(versionId) + '/appStoreVersionLocalizations',
-    query: { 'filter[locale]': locale, limit: 200 },
-  });
+  const badState = requireEditable && exactVersion?.attributes?.appStoreState !== 'PREPARE_FOR_SUBMISSION';
+  if (!exactVersion || exactVersion.attributes?.platform !== 'IOS' || badState)
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', requireEditable ? 'Screenshot target must be an editable iOS version of the specified App.' : 'Screenshot target must be an iOS version of the specified App.', { retryable: false });
+  const localizations = await apiRequest<AscScreenshotList>(config, { path: '/v1/appStoreVersions/' + encodeURIComponent(versionId) + '/appStoreVersionLocalizations', query: { 'filter[locale]': locale, limit: 200 } });
   if (!localizations.data?.some((loc) => loc.id === locId && loc.attributes?.locale === locale))
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Screenshot version/locale ownership mismatch.', { retryable: false });
   return locId;
@@ -2462,12 +2458,12 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
         query: { 'filter[locale]': stringValue(input.args.locale), limit: limit(input.args.limit) },
       });
     case 'list_app_screenshot_sets': {
-      const locId = await verifyScreenshotOwner(config, input.args);
+      const locId = await verifyScreenshotOwner(config, input.args, { requireEditable: false });
       const sets = await listScreenshotSets(config, locId);
       return { data: sets.map((s) => ({ id: s.id, displayType: s.attributes?.screenshotDisplayType })) };
     }
     case 'list_app_screenshots': {
-      const loc = await verifyScreenshotOwner(config, input.args);
+      const loc = await verifyScreenshotOwner(config, input.args, { requireEditable: false });
       const display = screenshotType(input.args);
       const setId = await findScreenshotSet(config, loc, display, false);
       return { setId: setId ?? null, data: setId ? (await listScreenshots(config, setId)).map(safeScreenshot) : [] };
