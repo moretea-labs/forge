@@ -485,4 +485,27 @@ describe('App Store Connect release, localization, and screenshot-delete extras 
       atomicActionId: 'cancel_review_submission',
     });
   });
+
+  test('summarize_asc_analytics degrades gracefully with warnings when Analytics API permission is rejected', async () => {
+    const report = await summarizeAscAnalytics(
+      async (actionId) => {
+        if (actionId === 'list_app_store_versions') {
+          return { data: [{ id: 'ver-1', attributes: { versionString: '1.0.6', appStoreState: 'READY_FOR_SALE' } }] };
+        }
+        if (actionId === 'list_analytics_report_requests') {
+          throw new Error('App Store Connect rejected the API token.');
+        }
+        if (actionId === 'list_customer_reviews') {
+          return { data: [{ id: 'r1', attributes: { rating: 5 } }] };
+        }
+        throw new Error(`Unexpected action: ${actionId}`);
+      },
+      { appId: '6775778505' },
+    );
+    expect(report.ok).toBe(true);
+    expect(report.versions).toHaveLength(1);
+    expect(report.reviews.averageRating).toBe(5);
+    expect(report.analytics.requestCount).toBe(0);
+    expect(report.warnings[0]).toContain('Analytics reports unavailable:');
+  });
 });

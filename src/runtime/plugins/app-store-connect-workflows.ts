@@ -354,72 +354,79 @@ export async function summarizeAscAnalytics(
     };
   });
 
-  actions.push('list_analytics_report_requests');
-  const reqResp = await executeAtomic('list_analytics_report_requests', { ...appScope, limit: 20 });
-  const rawRequests = Array.isArray(reqResp.data) ? reqResp.data : [];
-  const preferredReq =
-    rawRequests.find((entry) => asString(asRecord(asRecord(entry).attributes).accessType) === 'ONGOING') ??
-    rawRequests[0];
-  const selectedRequestId = input.reportRequestId ?? asString(asRecord(preferredReq).id);
-
+  let rawRequests: unknown[] = [];
+  let selectedRequestId = input.reportRequestId;
   let reports: Array<{ id: string; name?: string; category?: string }> = [];
   let selectedReportId = input.reportId;
   let latestInstances: Array<{ id: string; granularity?: string; processingDate?: string }> = [];
   let aggregatedInstance: Record<string, unknown> | undefined;
 
-  if (selectedRequestId) {
-    actions.push('list_analytics_reports');
-    const reportsResp = await executeAtomic('list_analytics_reports', {
-      report_request_id: selectedRequestId,
-      ...(input.category ? { category: input.category } : {}),
-      limit: 50,
-    });
-    const rawReports = Array.isArray(reportsResp.data) ? reportsResp.data : [];
-    reports = rawReports.map((entry) => {
-      const rec = asRecord(entry);
-      const attrs = asRecord(rec.attributes);
-      return {
-        id: asString(rec.id) ?? 'unknown',
-        ...(asString(attrs.name) ? { name: asString(attrs.name) } : {}),
-        ...(asString(attrs.category) ? { category: asString(attrs.category) } : {}),
-      };
-    });
-    selectedReportId = selectedReportId ?? reports[0]?.id;
-  } else {
-    warnings.push('No Analytics report requests found; call request_analytics_report to enable Apple Analytics exports.');
-  }
+  try {
+    actions.push('list_analytics_report_requests');
+    const reqResp = await executeAtomic('list_analytics_report_requests', { ...appScope, limit: 20 });
+    rawRequests = Array.isArray(reqResp.data) ? reqResp.data : [];
+    const preferredReq =
+      rawRequests.find((entry) => asString(asRecord(asRecord(entry).attributes).accessType) === 'ONGOING') ??
+      rawRequests[0];
+    selectedRequestId = input.reportRequestId ?? asString(asRecord(preferredReq).id);
 
-  if (selectedReportId) {
-    actions.push('list_analytics_report_instances');
-    const instResp = await executeAtomic('list_analytics_report_instances', {
-      report_id: selectedReportId,
-      ...(input.granularity ? { granularity: input.granularity } : {}),
-      ...(input.processingDate ? { processing_date: input.processingDate } : {}),
-      limit: 10,
-    });
-    const rawInstances = Array.isArray(instResp.data) ? instResp.data : [];
-    latestInstances = rawInstances.map((entry) => {
-      const rec = asRecord(entry);
-      const attrs = asRecord(rec.attributes);
-      return {
-        id: asString(rec.id) ?? 'unknown',
-        ...(asString(attrs.granularity) ? { granularity: asString(attrs.granularity) } : {}),
-        ...(asString(attrs.processingDate) ? { processingDate: asString(attrs.processingDate) } : {}),
-      };
-    });
-    const latestInstanceId = latestInstances[0]?.id;
-    if (input.groupBy && latestInstanceId) {
-      actions.push('summarize_analytics_instance');
-      aggregatedInstance = await executeAtomic('summarize_analytics_instance', {
-        instance_id: latestInstanceId,
-        group_by: input.groupBy,
-        ...(input.metric ? { metric: input.metric } : {}),
-        ...(input.maxGroups !== undefined ? { max_groups: input.maxGroups } : {}),
-        ...(input.maxSegments !== undefined ? { max_segments: input.maxSegments } : {}),
+    if (selectedRequestId) {
+      actions.push('list_analytics_reports');
+      const reportsResp = await executeAtomic('list_analytics_reports', {
+        report_request_id: selectedRequestId,
+        ...(input.category ? { category: input.category } : {}),
+        limit: 50,
       });
-    } else if (input.groupBy && !latestInstanceId) {
-      warnings.push(`Report ${selectedReportId} has no processed instances yet to aggregate by "${input.groupBy}".`);
+      const rawReports = Array.isArray(reportsResp.data) ? reportsResp.data : [];
+      reports = rawReports.map((entry) => {
+        const rec = asRecord(entry);
+        const attrs = asRecord(rec.attributes);
+        return {
+          id: asString(rec.id) ?? 'unknown',
+          ...(asString(attrs.name) ? { name: asString(attrs.name) } : {}),
+          ...(asString(attrs.category) ? { category: asString(attrs.category) } : {}),
+        };
+      });
+      selectedReportId = selectedReportId ?? reports[0]?.id;
+    } else {
+      warnings.push('No Analytics report requests found; call request_analytics_report to enable Apple Analytics exports.');
     }
+
+    if (selectedReportId) {
+      actions.push('list_analytics_report_instances');
+      const instResp = await executeAtomic('list_analytics_report_instances', {
+        report_id: selectedReportId,
+        ...(input.granularity ? { granularity: input.granularity } : {}),
+        ...(input.processingDate ? { processing_date: input.processingDate } : {}),
+        limit: 10,
+      });
+      const rawInstances = Array.isArray(instResp.data) ? instResp.data : [];
+      latestInstances = rawInstances.map((entry) => {
+        const rec = asRecord(entry);
+        const attrs = asRecord(rec.attributes);
+        return {
+          id: asString(rec.id) ?? 'unknown',
+          ...(asString(attrs.granularity) ? { granularity: asString(attrs.granularity) } : {}),
+          ...(asString(attrs.processingDate) ? { processingDate: asString(attrs.processingDate) } : {}),
+        };
+      });
+      const latestInstanceId = latestInstances[0]?.id;
+      if (input.groupBy && latestInstanceId) {
+        actions.push('summarize_analytics_instance');
+        aggregatedInstance = await executeAtomic('summarize_analytics_instance', {
+          instance_id: latestInstanceId,
+          group_by: input.groupBy,
+          ...(input.metric ? { metric: input.metric } : {}),
+          ...(input.maxGroups !== undefined ? { max_groups: input.maxGroups } : {}),
+          ...(input.maxSegments !== undefined ? { max_segments: input.maxSegments } : {}),
+        });
+      } else if (input.groupBy && !latestInstanceId) {
+        warnings.push(`Report ${selectedReportId} has no processed instances yet to aggregate by "${input.groupBy}".`);
+      }
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    warnings.push(`Analytics reports unavailable: ${msg} (verify API key has Analytics/Reports role in App Store Connect).`);
   }
 
   const lowThreshold = input.lowRatingThreshold ?? 2;
@@ -442,58 +449,63 @@ export async function summarizeAscAnalytics(
 
   let sales: AscAnalyticsSummaryReport['sales'];
   if (input.vendorNumber && input.reportDate) {
-    actions.push('read_sales_report');
-    const salesResp = await executeAtomic('read_sales_report', {
-      vendor_number: input.vendorNumber,
-      report_date: input.reportDate,
-      ...(input.frequency ? { frequency: input.frequency } : {}),
-      ...(input.reportType ? { report_type: input.reportType } : {}),
-      ...(input.reportSubType ? { report_sub_type: input.reportSubType } : {}),
-      ...(input.version ? { version: input.version } : {}),
-    });
-    const columns = Array.isArray(salesResp.columns) ? salesResp.columns.map(String) : [];
-    const rows = Array.isArray(salesResp.rows) ? (salesResp.rows as unknown[][]) : [];
-    const unitsIdx = columns.findIndex((c) => c.toLowerCase() === 'units');
-    const proceedsIdx = columns.findIndex((c) => c.toLowerCase() === 'developer proceeds');
-    const productTypeIdx = columns.findIndex((c) => c.toLowerCase() === 'product type identifier');
-    const countryIdx = columns.findIndex((c) => c.toLowerCase() === 'country code');
+    try {
+      actions.push('read_sales_report');
+      const salesResp = await executeAtomic('read_sales_report', {
+        vendor_number: input.vendorNumber,
+        report_date: input.reportDate,
+        ...(input.frequency ? { frequency: input.frequency } : {}),
+        ...(input.reportType ? { report_type: input.reportType } : {}),
+        ...(input.reportSubType ? { report_sub_type: input.reportSubType } : {}),
+        ...(input.version ? { version: input.version } : {}),
+      });
+      const columns = Array.isArray(salesResp.columns) ? salesResp.columns.map(String) : [];
+      const rows = Array.isArray(salesResp.rows) ? (salesResp.rows as unknown[][]) : [];
+      const unitsIdx = columns.findIndex((c) => c.toLowerCase() === 'units');
+      const proceedsIdx = columns.findIndex((c) => c.toLowerCase() === 'developer proceeds');
+      const productTypeIdx = columns.findIndex((c) => c.toLowerCase() === 'product type identifier');
+      const countryIdx = columns.findIndex((c) => c.toLowerCase() === 'country code');
 
-    let totalUnits = 0;
-    let totalDeveloperProceeds = 0;
-    const byProductType: Record<string, { rows: number; units: number }> = {};
-    const byCountry: Record<string, { rows: number; units: number }> = {};
-    for (const row of rows) {
-      const units = unitsIdx >= 0 ? Number(row[unitsIdx] ?? 0) : 0;
-      const safeUnits = Number.isFinite(units) ? units : 0;
-      totalUnits += safeUnits;
-      const proceeds = proceedsIdx >= 0 ? Number(row[proceedsIdx] ?? 0) : 0;
-      if (Number.isFinite(proceeds)) totalDeveloperProceeds += proceeds;
-      if (productTypeIdx >= 0) {
-        const key = String(row[productTypeIdx] ?? 'UNKNOWN');
-        const bucket = byProductType[key] ?? { rows: 0, units: 0 };
-        bucket.rows += 1;
-        bucket.units += safeUnits;
-        byProductType[key] = bucket;
+      let totalUnits = 0;
+      let totalDeveloperProceeds = 0;
+      const byProductType: Record<string, { rows: number; units: number }> = {};
+      const byCountry: Record<string, { rows: number; units: number }> = {};
+      for (const row of rows) {
+        const units = unitsIdx >= 0 ? Number(row[unitsIdx] ?? 0) : 0;
+        const safeUnits = Number.isFinite(units) ? units : 0;
+        totalUnits += safeUnits;
+        const proceeds = proceedsIdx >= 0 ? Number(row[proceedsIdx] ?? 0) : 0;
+        if (Number.isFinite(proceeds)) totalDeveloperProceeds += proceeds;
+        if (productTypeIdx >= 0) {
+          const key = String(row[productTypeIdx] ?? 'UNKNOWN');
+          const bucket = byProductType[key] ?? { rows: 0, units: 0 };
+          bucket.rows += 1;
+          bucket.units += safeUnits;
+          byProductType[key] = bucket;
+        }
+        if (countryIdx >= 0) {
+          const key = String(row[countryIdx] ?? 'UNKNOWN');
+          const bucket = byCountry[key] ?? { rows: 0, units: 0 };
+          bucket.rows += 1;
+          bucket.units += safeUnits;
+          byCountry[key] = bucket;
+        }
       }
-      if (countryIdx >= 0) {
-        const key = String(row[countryIdx] ?? 'UNKNOWN');
-        const bucket = byCountry[key] ?? { rows: 0, units: 0 };
-        bucket.rows += 1;
-        bucket.units += safeUnits;
-        byCountry[key] = bucket;
-      }
+      sales = {
+        reportDate: input.reportDate,
+        vendorNumber: input.vendorNumber,
+        totalRows: typeof salesResp.totalRows === 'number' ? salesResp.totalRows : rows.length,
+        truncated: salesResp.truncated === true,
+        totalUnits,
+        totalDeveloperProceeds: Number(totalDeveloperProceeds.toFixed(2)),
+        byProductType,
+        byCountry,
+        columns,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      warnings.push(`Sales report unavailable: ${msg}`);
     }
-    sales = {
-      reportDate: input.reportDate,
-      vendorNumber: input.vendorNumber,
-      totalRows: typeof salesResp.totalRows === 'number' ? salesResp.totalRows : rows.length,
-      truncated: salesResp.truncated === true,
-      totalUnits,
-      totalDeveloperProceeds: Number(totalDeveloperProceeds.toFixed(2)),
-      byProductType,
-      byCountry,
-      columns,
-    };
   } else if (input.vendorNumber || input.reportDate) {
     warnings.push('Both vendor_number and report_date are required to include Sales Report aggregation.');
   }
