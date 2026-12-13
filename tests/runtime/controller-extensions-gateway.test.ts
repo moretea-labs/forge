@@ -98,8 +98,11 @@ describe('controller.extensions gateway & investment-tracker preset', () => {
     const presetRes = executeControllerExtensionsAction(presetHome, 'install_preset', {
       presetId: 'investment-tracker',
     });
-    const preset = JSON.parse((presetRes.content[0] as { text: string }).text) as { presetId: string };
-    expect(preset.presetId).toBe('investment-tracker');
+    expect(presetRes.isError).toBe(true);
+    const preset = JSON.parse((presetRes.content[0] as { text: string }).text) as {
+      error: { code: string; message: string };
+    };
+    expect(preset.error.code).toBe('EXTENSION_PRESET_UNSUPPORTED');
 
     // query_subsystem enforces readOnly
     expect(() =>

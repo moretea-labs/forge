@@ -30,15 +30,11 @@ import {
   saveComponent,
   saveSubsystem,
   saveUserPlugin,
+  suggestPrivateComponent,
   setExtensionEnabled,
   uninstallExtension,
   verifyAndIngestUserPluginWebhook,
 } from '../../../src/runtime/extensions';
-import {
-  installGitLabCiPluginPreset,
-  installVercelDeployPluginPreset,
-} from '../../../src/runtime/extensions/presets/http-connector-presets';
-import { installInvestmentTrackerPreset } from '../../../src/runtime/extensions/presets/investment-tracker';
 import type { HttpConnectorFetch } from '../../../src/runtime/plugins/http-api-connector';
 import type { CredentialChallengeState } from '../../../src/runtime/safe-tooling/brokered-connection-authorization';
 import { listCanonicalPluginCapabilityAuthorizations } from '../../../src/runtime/plugins/capability-authorization-grants';
@@ -69,6 +65,29 @@ export function executeControllerExtensionsAction(
 ): CallToolResult {
   switch (action) {
     case 'catalog': {
+      if (input.componentPreviewRequest !== undefined) {
+        const origin = asObject(input.componentPreviewRequest);
+        // Exact native preview metadata, not the underlying result or permissions.
+        const suggestion =
+          origin.structuredBlockKind === 'forge-component-object' &&
+          typeof origin.messageId === 'string' &&
+          typeof origin.blockIndex === 'number' &&
+          typeof origin.componentId === 'string' &&
+          origin.componentId !== 'declarative_json'
+            ? suggestPrivateComponent(
+                {
+                  messageId: origin.messageId,
+                  blockIndex: origin.blockIndex,
+                  componentId: origin.componentId,
+                  // Native checks and parses its own finalized message; no model props cross IPC.
+                  props: { synthetic: true },
+                  catalogState: 'no-match',
+                },
+                controllerHome,
+              )
+            : undefined;
+        return result({ componentSuggestion: suggestion ?? null });
+      }
       const entries = listExtensions(controllerHome);
       const components = entries
         .filter((item) => item.kind === 'component')
@@ -169,35 +188,11 @@ export function executeControllerExtensionsAction(
     }
     case 'install_preset': {
       const presetId = String(input.presetId ?? '').trim();
-      if (presetId === 'investment-tracker') {
-        return result({
-          presetId,
-          installed: installInvestmentTrackerPreset(controllerHome),
-        });
-      }
-      if (presetId === 'gitlab-ci') {
-        return result({
-          presetId,
-          installed: installGitLabCiPluginPreset(controllerHome, {
-            origin: typeof input.origin === 'string' ? input.origin : undefined,
-            credentialRef: typeof input.credentialRef === 'string' ? input.credentialRef : undefined,
-          }),
-        });
-      }
-      if (presetId === 'vercel-deploy') {
-        return result({
-          presetId,
-          installed: installVercelDeployPluginPreset(controllerHome, {
-            origin: typeof input.origin === 'string' ? input.origin : undefined,
-            credentialRef: typeof input.credentialRef === 'string' ? input.credentialRef : undefined,
-          }),
-        });
-      }
       return result(
         {
           error: {
             code: 'EXTENSION_PRESET_UNSUPPORTED',
-            message: `Unsupported extension preset: ${presetId || '<empty>'}`,
+            message: `Unsupported extension preset: ${presetId || '<empty>'}. Install independent extensions via save_subsystem, save_component, save_user_plugin, or import_backup.`,
           },
         },
         true,
