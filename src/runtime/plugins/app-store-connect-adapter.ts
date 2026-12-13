@@ -23,7 +23,17 @@ import {
   auditAscMetadataAndAso,
   executeAscProductionReleaseAction,
   monitorAscReviewAndFeedback,
+  summarizeAscAnalytics,
 } from './app-store-connect-workflows';
+import {
+  ASC_EXTRA_WRITE_SPECS,
+  DELETE_APP_SCREENSHOT_DESCRIPTOR,
+  SUMMARIZE_ASC_ANALYTICS_DESCRIPTOR,
+  buildAscExtraWriteRequest,
+  localizationPatch,
+  versionLocalizationPatch,
+  xcodeCloudWorkflowPatch,
+} from './app-store-connect-release-extras';
 
 const APP_STORE_CONNECT_PLUGIN_ID = 'app_store_connect';
 const API_BASE_URL = 'https://api.appstoreconnect.apple.com';
@@ -606,6 +616,7 @@ function additionalAscActions(): AssistantPluginActionDescriptor[] {
     { id: 'delete_app_store_version_phased_release', title: 'Cancel inactive staged rollout', scope: 'appstoreconnect.release.write', fields: ['phased_release_id'], required: ['phased_release_id'], confirmation: 'strong_confirmation' },
     { id: 'set_app_store_version_build', title: 'Associate processed build with App Store version', scope: 'appstoreconnect.release.write', fields: ['version_id','build_id'], required: ['version_id','build_id'], confirmation: 'strong_confirmation' },
     { id: 'add_review_submission_item', title: 'Add version or purchase version to review submission', scope: 'appstoreconnect.release.write', fields: ['review_submission_id','item_type','item_id'], required: ['review_submission_id','item_type','item_id'], confirmation: 'strong_confirmation' },
+    ...ASC_EXTRA_WRITE_SPECS,
     { id: 'update_app_store_review_detail', title: 'Update App Review contact and notes', scope: 'appstoreconnect.metadata.write', fields: ['review_detail_id','contact_first_name','contact_last_name','contact_phone','contact_email','notes','demo_account_required'], required: ['review_detail_id'], confirmation: 'authorization' },
     { id: 'request_analytics_report', title: 'Request historical snapshot or ongoing Analytics reports', scope: 'appstoreconnect.analytics.write', fields: ['app_id','access_type'], required: ['access_type'], confirmation: 'authorization' },
     { id: 'delete_analytics_report_request', title: 'Delete Apple Analytics request and stop its ongoing reports', scope: 'appstoreconnect.analytics.write', fields: ['report_request_id'], required: ['report_request_id'], confirmation: 'strong_confirmation' },
@@ -1013,6 +1024,8 @@ function additionalAscWriteRequest(actionId: string, args: Record<string, unknow
       },
     } } };
   }
+  const extraWrite = buildAscExtraWriteRequest(actionId, args);
+  if (extraWrite) return extraWrite;
   if (actionId === 'update_app_store_review_detail') {
     const id = requiredArg(args, 'review_detail_id');
     const fields: Record<string, string> = { contact_first_name: 'contactFirstName', contact_last_name: 'contactLastName',
@@ -1347,18 +1360,18 @@ function capabilities(): AssistantPluginCapability[] {
     },
     {
       capabilityId: 'app-store-screenshots', title: 'App Store Screenshots',
-      description: 'Read screenshot sets and safely upload or order localized screenshots through official Apple reservations and upload operations.',
+      description: 'Read screenshot sets and safely upload, order, or delete localized screenshots through official Apple endpoints.',
       scopes: ['appstoreconnect.apps.read', 'appstoreconnect.screenshots.write'],
-      actions: ['list_app_screenshot_sets', 'list_app_screenshots', 'upload_app_screenshot', 'reorder_app_screenshots'],
+      actions: ['list_app_screenshot_sets', 'list_app_screenshots', 'upload_app_screenshot', 'reorder_app_screenshots', 'delete_app_screenshot'],
     },
     {
       capabilityId: 'app-store-metadata',
       title: 'App Metadata Update',
-      description: 'Preview and apply metadata localization updates with dry-run support.',
+      description: 'Create, preview, and apply metadata localization updates with dry-run support.',
       scopes: ['appstoreconnect.metadata.write'],
       actions: [
-        'preview_app_info_localization_update', 'update_app_info_localization',
-        'preview_app_store_version_metadata_update', 'update_app_store_version_metadata',
+        'create_app_info_localization', 'preview_app_info_localization_update', 'update_app_info_localization',
+        'create_app_store_version_localization', 'preview_app_store_version_metadata_update', 'update_app_store_version_metadata',
       ],
     },
     {
@@ -1373,7 +1386,7 @@ function capabilities(): AssistantPluginCapability[] {
       title: 'Release Operations',
       description: 'Create App Store versions and gated review submissions with strong confirmation.',
       scopes: ['appstoreconnect.release.write'],
-      actions: ['create_app_store_version', 'create_review_submission', 'submit_for_review', 'set_app_store_version_build', 'add_review_submission_item', 'get_app_store_version', 'get_app_store_version_build', 'get_review_submission', 'list_review_submission_items', 'get_app_store_review_detail', 'get_app_store_review_detail_by_id', 'list_app_store_review_attachments', 'get_app_store_review_attachment', 'list_app_store_review_attachment_ids', 'get_review_submission_item', 'list_review_submission_item_ids', 'get_app_store_version_phased_release', 'create_app_store_version_phased_release', 'update_app_store_version_phased_release', 'delete_app_store_version_phased_release', 'update_app_store_review_detail', 'check_release_readiness', 'execute_production_release_workflow'],
+      actions: ['create_app_store_version', 'create_review_submission', 'submit_for_review', 'cancel_review_submission', 'set_app_store_version_build', 'release_app_store_version', 'add_review_submission_item', 'delete_review_submission_item', 'get_app_store_version', 'get_app_store_version_build', 'get_review_submission', 'list_review_submission_items', 'get_app_store_review_detail', 'get_app_store_review_detail_by_id', 'list_app_store_review_attachments', 'get_app_store_review_attachment', 'list_app_store_review_attachment_ids', 'get_review_submission_item', 'list_review_submission_item_ids', 'get_app_store_version_phased_release', 'create_app_store_version_phased_release', 'update_app_store_version_phased_release', 'delete_app_store_version_phased_release', 'update_app_store_review_detail', 'check_release_readiness', 'execute_production_release_workflow'],
       // Additional release/version reads are advertised in the commerce and ASO groups below.
     },
     {capabilityId:'app-asset-library',title:'App Asset Library',description:'Read reusable assets, upload pinned images and place/order approved assets through official Apple endpoints.',scopes:['appstoreconnect.apps.read','appstoreconnect.assets.write'],actions:['get_app_asset_library','list_app_asset_library_reference_data','list_app_asset_library_images','get_app_asset_library_image','list_app_asset_library_image_placements','get_asset_library_placement','list_version_asset_library_placements','upload_asset_library_image','upload_asset_library_video','create_asset_library_placement','order_asset_library_placements','delete_asset_library_placement','update_asset_library_image','delete_asset_library_image','update_asset_library_video','delete_asset_library_video','list_app_asset_library_video_placements','list_asset_library_video_placement_ids']},
@@ -1381,7 +1394,7 @@ function capabilities(): AssistantPluginCapability[] {
     {capabilityId:'webhooks-read',title:'Webhook Delivery Diagnostics',description:'Read Apple webhook configuration and delivery state.',scopes:['appstoreconnect.webhooks.read'],actions:additionalAscReads.filter(s=>s.scope==='appstoreconnect.webhooks.read').map(s=>s.id)},
     {capabilityId:'performance-read',title:'Power and Performance Metrics',description:'Read Apple App and build performance metrics.',scopes:['appstoreconnect.diagnostics.read'],actions:additionalAscReads.filter(s=>s.scope==='appstoreconnect.diagnostics.read').map(s=>s.id)},
     { capabilityId: 'sales-finance', title: 'Sales and Finance Reports', description: 'Download bounded official TSV reports.', scopes: ['appstoreconnect.reports.read', 'appstoreconnect.analytics.read'], actions: ['read_sales_report', 'read_finance_report', 'read_analytics_segment_data'] },
-    { capabilityId: 'analytics-and-aso', title: 'Analytics and ASO', description: 'Read Apple Analytics reports, historical snapshots, keyword configuration, and store discovery.', scopes: ['appstoreconnect.analytics.read','appstoreconnect.analytics.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.analytics.read').map(s => s.id), 'request_analytics_report','delete_analytics_report_request','read_analytics_segment_data','summarize_analytics_segment','summarize_analytics_instance','audit_metadata_and_aso'] },
+    { capabilityId: 'analytics-and-aso', title: 'Analytics and ASO', description: 'Read Apple Analytics reports, historical snapshots, keyword configuration, and store discovery.', scopes: ['appstoreconnect.analytics.read','appstoreconnect.analytics.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.analytics.read').map(s => s.id), 'request_analytics_report','delete_analytics_report_request','read_analytics_segment_data','summarize_analytics_segment','summarize_analytics_instance','audit_metadata_and_aso','summarize_asc_analytics'] },
     { capabilityId: 'commerce', title: 'In-App Purchases and Subscriptions', description: 'Read products, subscriptions and manage IAP v2.', scopes: ['appstoreconnect.commerce.read','appstoreconnect.commerce.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.commerce.read').map(s => s.id), ...['create_in_app_purchase','update_in_app_purchase','create_in_app_purchase_version','create_in_app_purchase_version_localization','update_in_app_purchase_version_localization','create_subscription_group','create_subscription','create_subscription_version','create_subscription_version_localization','create_subscription_group_version','create_subscription_group_version_localization','create_subscription_price','create_in_app_purchase_price_schedule']] },
     { capabilityId: 'customer-reviews', title: 'Customer Reviews', description: 'Read ratings and response to reviews.', scopes: ['appstoreconnect.reviews.read','appstoreconnect.reviews.write'], actions: [...additionalAscReads.filter(s => s.scope === 'appstoreconnect.reviews.read').map(s => s.id), 'create_customer_review_response', 'monitor_review_and_feedback'] },
     {
@@ -1428,6 +1441,7 @@ function actions(): AssistantPluginActionDescriptor[] {
     {actionId:'upload_asset_library_image',title:'Upload reusable Apple Asset Library image',description:'Read a pinned PNG/JPEG in checkout, verify app library and reference name, reserve once, PUT Apple signed segments without JWT, commit uploaded=true, and read exact processing state; never auto-place or submit.',readOnly:false,risk:'remote_write',confirmation:'strong_confirmation',requiredConfirmationText:'upload-asset-library-image',defaultTimeoutMs:180_000,cancellable:true,idempotent:false,scopes:['appstoreconnect.assets.write'],resourceClaims:writeRemote,argumentsSchema:{type:'object',properties:{app_id:{type:'string'},file_path:{type:'string'},expected_sha256:{type:'string'},reference_name:{type:'string'},category:{type:'string',enum:['APP_SCREENSHOTS_AND_PREVIEWS','CREATIVE_ASSETS']},dry_run:{type:'boolean'}},required:['file_path','expected_sha256','reference_name','category'],additionalProperties:false}},
     { actionId: 'upload_app_screenshot', title: 'Upload localized App screenshot', description: 'Verify exact App/version/locale/device, reserve Apple upload, PUT signed byte ranges, commit MD5, return processing state. Reconcile by checksum before retry.', readOnly: false, risk: 'remote_write', confirmation: 'authorization', defaultTimeoutMs: 180_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.screenshots.write'], resourceClaims: writeRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_id: { type: 'string' }, localization_id: { type: 'string' }, locale: { type: 'string' }, display_type: { type: 'string' }, file_path: { type: 'string' }, expected_sha256: { type: 'string' }, dry_run: { type: 'boolean' } }, required: ['app_id', 'version_id', 'localization_id', 'locale', 'display_type', 'file_path'], additionalProperties: false } },
     { actionId: 'reorder_app_screenshots', title: 'Reorder localized screenshots', description: 'Replace exact screenshot ID order after reconciling same-set membership and processing state.', readOnly: false, risk: 'remote_write', confirmation: 'authorization', defaultTimeoutMs: 90_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.screenshots.write'], resourceClaims: writeRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_id: { type: 'string' }, localization_id: { type: 'string' }, locale: { type: 'string' }, display_type: { type: 'string' }, screenshot_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, dry_run: { type: 'boolean' } }, required: ['app_id', 'version_id', 'localization_id', 'locale', 'display_type', 'screenshot_ids'], additionalProperties: false } },
+    DELETE_APP_SCREENSHOT_DESCRIPTOR,
     { actionId: 'get_app_info', title: 'Get app info', description: 'Get App Info records and localizations for one app.', readOnly: true, risk: 'readonly', confirmation: 'none', defaultTimeoutMs: 45_000, cancellable: true, idempotent: true, scopes: ['appstoreconnect.apps.read'], resourceClaims: readRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' } }, additionalProperties: false } },
     { actionId: 'list_app_infos', title: 'List app infos', description: 'List App Info records for one app.', readOnly: true, risk: 'readonly', confirmation: 'none', defaultTimeoutMs: 45_000, cancellable: true, idempotent: true, scopes: ['appstoreconnect.apps.read'], resourceClaims: readRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, limit: { type: 'number' } }, additionalProperties: false } },
     { actionId: 'list_builds', title: 'List builds', description: 'List recent builds for one app with processing state fields.', readOnly: true, risk: 'readonly', confirmation: 'none', defaultTimeoutMs: 45_000, cancellable: true, idempotent: true, scopes: ['appstoreconnect.apps.read'], resourceClaims: readRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, limit: { type: 'number' } }, additionalProperties: false } },
@@ -1543,8 +1557,10 @@ function actions(): AssistantPluginActionDescriptor[] {
             enum: [
               'create_review_submission',
               'submit_for_review',
+              'cancel_review_submission',
               'create_app_store_version_phased_release',
               'update_app_store_version_phased_release',
+              'release_app_store_version',
               'assign_build_to_beta_group',
               'submit_beta_app_review',
             ],
@@ -1558,6 +1574,7 @@ function actions(): AssistantPluginActionDescriptor[] {
         additionalProperties: false,
       },
     },
+    SUMMARIZE_ASC_ANALYTICS_DESCRIPTOR,
     ...additionalAscActions(),
   ];
 }
@@ -1929,76 +1946,6 @@ function limit(value: unknown, fallback = 25): number {
   return Math.min(Math.max(normalized, 1), 200);
 }
 
-function localizationPatch(args: Record<string, unknown>): Record<string, unknown> {
-  const attributes: Record<string, string> = {};
-  const mapping = new Map([
-    ['name', 'name'],
-    ['subtitle', 'subtitle'],
-    ['privacy_policy_url', 'privacyPolicyUrl'],
-    ['privacy_policy_text', 'privacyPolicyText'],
-  ]);
-  for (const [argName, attributeName] of mapping) {
-    const value = stringValue(args[argName]);
-    if (value !== undefined) attributes[attributeName] = value;
-  }
-  if (Object.keys(attributes).length === 0) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one metadata field to update.', { retryable: false });
-  const id = stringValue(args.localization_id);
-  if (!id) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'localization_id is required.', { retryable: false });
-  return { data: { type: 'appInfoLocalizations', id, attributes } };
-}
-
-function versionLocalizationPatch(args: Record<string, unknown>): Record<string, unknown> {
-  const attributes: Record<string, string> = {};
-  const mapping = new Map([
-    ['description', 'description'],
-    ['keywords', 'keywords'],
-    ['marketing_url', 'marketingUrl'],
-    ['promotional_text', 'promotionalText'],
-    ['support_url', 'supportUrl'],
-    ['whats_new', 'whatsNew'],
-  ]);
-  for (const [argName, attributeName] of mapping) {
-    const value = stringValue(args[argName]);
-    if (value !== undefined) attributes[attributeName] = value;
-  }
-  if (Object.keys(attributes).length === 0) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one version metadata field to update.', { retryable: false });
-  const id = stringValue(args.localization_id);
-  if (!id) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'localization_id is required.', { retryable: false });
-  return { data: { type: 'appStoreVersionLocalizations', id, attributes } };
-}
-
-function xcodeCloudWorkflowPatch(args: Record<string, unknown>): Record<string, unknown> {
-  const id = requiredArg(args, 'workflow_id');
-  const attributes: Record<string, unknown> = {};
-  const stringFields = new Map([
-    ['name', 'name'],
-    ['description', 'description'],
-    ['container_file_path', 'containerFilePath'],
-  ]);
-  for (const [inputName, attributeName] of stringFields) {
-    const value = stringValue(args[inputName]);
-    if (value !== undefined) attributes[attributeName] = value;
-  }
-  if (typeof args.is_enabled === 'boolean') attributes.isEnabled = args.is_enabled;
-  if (typeof args.clean === 'boolean') attributes.clean = args.clean;
-  const objectFields = new Map([
-    ['branch_start_condition', 'branchStartCondition'],
-    ['tag_start_condition', 'tagStartCondition'],
-    ['pull_request_start_condition', 'pullRequestStartCondition'],
-    ['scheduled_start_condition', 'scheduledStartCondition'],
-    ['manual_branch_start_condition', 'manualBranchStartCondition'],
-    ['manual_tag_start_condition', 'manualTagStartCondition'],
-    ['manual_pull_request_start_condition', 'manualPullRequestStartCondition'],
-  ]);
-  for (const [inputName, attributeName] of objectFields) {
-    const value = args[inputName];
-    if (value === null || (value && typeof value === 'object' && !Array.isArray(value))) attributes[attributeName] = value;
-  }
-  if (Array.isArray(args.actions)) attributes.actions = args.actions;
-  if (Object.keys(attributes).length === 0) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one Xcode Cloud workflow field to update.', { retryable: false });
-  return { data: { type: 'ciWorkflows', id, attributes } };
-}
-
 function requiredArg(args: Record<string, unknown>, name: string): string {
   const value = stringValue(args[name]);
   if (!value) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', `${name} is required.`, { retryable: false });
@@ -2049,6 +1996,8 @@ function mockResponse(actionId: string, args: Record<string, unknown>, config: A
   if (actionId === 'list_app_screenshots') return { setId: stableMockId('screenshot_set', args), data: [], provider: 'mock' };
   if (actionId === 'upload_app_screenshot' || actionId === 'reorder_app_screenshots')
     throw new AssistantPluginError('PLUGIN_ACTION_NOT_SUPPORTED', 'Mock mode cannot perform screenshot uploads or reordering.', { retryable: false });
+  if (actionId === 'delete_app_screenshot')
+    throw new AssistantPluginError('PLUGIN_ACTION_NOT_SUPPORTED', 'Mock mode cannot perform screenshot deletion.', { retryable: false });
   if (actionId === 'list_apps') return { data: [{ type: 'apps', id, attributes: { name: 'Mock App', bundleId: stringValue(args.bundle_id) ?? 'com.example.app', sku: 'MOCK' } }], meta: { provider: 'mock' } };
   if (actionId === 'list_app_store_versions') return { data: [{ type: 'appStoreVersions', id: stableMockId('version', { id }), attributes: { versionString: '1.0.0', appStoreState: 'PREPARE_FOR_SUBMISSION', platform: 'IOS' } }] };
   if (actionId === 'list_app_store_version_localizations') {
@@ -2203,7 +2152,7 @@ function buildAppStoreConnectManifestInternal(
     pluginId: APP_STORE_CONNECT_PLUGIN_ID,
     provider: 'apple',
     displayName: 'App Store Connect API Plugin',
-    pluginVersion: '1.14.0',
+    pluginVersion: '1.15.0',
     authority: { strategy: 'derived' as const, duplicateStateAllowed: false as const, sourceOfTruth: ['controller-global:system/plugins/config/app-store-connect.json', 'legacy-import-only:system/plugins/profiles|repositories/<repoId>/plugins/config|.forge/plugins|.repo-harness/plugins', 'env:FORGE_ASC_*'] },
     enabled: config.enabled,
     capabilities: capabilities(),
@@ -2256,14 +2205,16 @@ export function buildAppStoreConnectPluginManifest(previousRevision = 0, previou
 const ASC_HIGH_LEVEL_WORKFLOW_ACTION_IDS = new Set([
   'monitor_review_and_feedback',
   'audit_metadata_and_aso',
+  'summarize_asc_analytics',
   'execute_production_release_workflow',
 ]);
 
 const ASC_PRODUCTION_WORKFLOW_ALLOWLIST: Record<AscProductionWorkflowKind, readonly string[]> = {
-  submit_for_review: ['create_review_submission', 'submit_for_review'],
+  submit_for_review: ['create_review_submission', 'submit_for_review', 'cancel_review_submission'],
   release_phased_update: [
     'create_app_store_version_phased_release',
     'update_app_store_version_phased_release',
+    'release_app_store_version',
   ],
   distribute_testflight: ['assign_build_to_beta_group', 'submit_beta_app_review'],
 };
@@ -2326,6 +2277,33 @@ async function executeHighLevelAscWorkflow(
       return (await auditAscMetadataAndAso(executeAtomic, {
         versionLocalizationId: requiredArg(input.args, 'version_localization_id'),
         appInfoLocalizationId: requiredArg(input.args, 'app_info_localization_id'),
+      })) as unknown as Record<string, unknown>;
+    }
+
+    if (input.actionId === 'summarize_asc_analytics') {
+      const lowRatingRaw = input.args.low_rating_threshold;
+      const lowRatingThreshold =
+        typeof lowRatingRaw === 'number' && Number.isFinite(lowRatingRaw) && lowRatingRaw >= 1 && lowRatingRaw <= 5
+          ? lowRatingRaw
+          : undefined;
+      return (await summarizeAscAnalytics(executeAtomic, {
+        appId: stringValue(input.args.app_id),
+        category: stringValue(input.args.category),
+        reportRequestId: stringValue(input.args.report_request_id),
+        reportId: stringValue(input.args.report_id),
+        granularity: stringValue(input.args.granularity),
+        processingDate: stringValue(input.args.processing_date),
+        groupBy: stringValue(input.args.group_by),
+        metric: stringValue(input.args.metric),
+        maxGroups: typeof input.args.max_groups === 'number' ? input.args.max_groups : undefined,
+        maxSegments: typeof input.args.max_segments === 'number' ? input.args.max_segments : undefined,
+        vendorNumber: stringValue(input.args.vendor_number),
+        reportDate: stringValue(input.args.report_date),
+        frequency: stringValue(input.args.frequency),
+        reportType: stringValue(input.args.report_type),
+        reportSubType: stringValue(input.args.report_sub_type),
+        version: stringValue(input.args.version),
+        lowRatingThreshold,
       })) as unknown as Record<string, unknown>;
     }
 
@@ -2490,6 +2468,19 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
       if (!next.every((id, i) => id === checked[i]?.id))
         throw new AssistantPluginError('PLUGIN_PROVIDER_ERROR', 'Apple screenshot order does not match the requested order after write.', { retryable: false });
       return { applied: true, setId, screenshotIds: next };
+    }
+    case 'delete_app_screenshot': {
+      const loc = await verifyScreenshotOwner(config, input.args);
+      const setId = await findScreenshotSet(config, loc, screenshotType(input.args), false);
+      if (!setId) throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Cannot delete from a missing screenshot set.', { retryable: false });
+      const screenshotId = requiredArg(input.args, 'screenshot_id');
+      const existing = await listScreenshots(config, setId);
+      if (!existing.some((entry) => entry.id === screenshotId))
+        throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Screenshot ID does not belong to the verified screenshot set.', { retryable: false });
+      const request = { method: 'DELETE' as const, path: '/v1/appScreenshots/' + encodeURIComponent(screenshotId) };
+      if (input.args.dry_run === true) return { dryRun: true, request, setId, screenshotId };
+      await apiRequest(config, request);
+      return { deleted: true, setId, screenshotId };
     }
     case 'get_app_info':
     case 'list_app_infos':

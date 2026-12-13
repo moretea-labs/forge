@@ -277,6 +277,253 @@ export async function auditAscMetadataAndAso(
   };
 }
 
+export interface AscAnalyticsSummaryInput {
+  appId?: string;
+  category?: string;
+  reportRequestId?: string;
+  reportId?: string;
+  granularity?: string;
+  processingDate?: string;
+  groupBy?: string;
+  metric?: string;
+  maxGroups?: number;
+  maxSegments?: number;
+  vendorNumber?: string;
+  reportDate?: string;
+  frequency?: string;
+  reportType?: string;
+  reportSubType?: string;
+  version?: string;
+  lowRatingThreshold?: number;
+}
+
+export interface AscAnalyticsSummaryReport {
+  ok: true;
+  appId?: string;
+  versions: Array<{ id: string; versionString?: string; platform?: string; appStoreState?: string }>;
+  analytics: {
+    requestCount: number;
+    selectedRequestId?: string;
+    reportCount: number;
+    reports: Array<{ id: string; name?: string; category?: string }>;
+    selectedReportId?: string;
+    instanceCount: number;
+    latestInstances: Array<{ id: string; granularity?: string; processingDate?: string }>;
+    aggregatedInstance?: Record<string, unknown>;
+  };
+  reviews: {
+    reviewCount: number;
+    averageRating: number | null;
+    lowRatingCount: number;
+    ratingDistribution: Record<'1' | '2' | '3' | '4' | '5', number>;
+  };
+  sales?: {
+    reportDate: string;
+    vendorNumber: string;
+    totalRows: number;
+    truncated: boolean;
+    totalUnits: number;
+    totalDeveloperProceeds: number;
+    byProductType: Record<string, { rows: number; units: number }>;
+    byCountry: Record<string, { rows: number; units: number }>;
+    columns: string[];
+  };
+  warnings: string[];
+  atomicActionsInvoked: string[];
+}
+
+export async function summarizeAscAnalytics(
+  executeAtomic: AscAtomicActionExecutor,
+  input: AscAnalyticsSummaryInput,
+): Promise<AscAnalyticsSummaryReport> {
+  const actions: string[] = [];
+  const warnings: string[] = [];
+  const appScope = input.appId ? { app_id: input.appId } : {};
+
+  actions.push('list_app_store_versions');
+  const versionsResp = await executeAtomic('list_app_store_versions', { ...appScope, limit: 10 });
+  const rawVersions = Array.isArray(versionsResp.data) ? versionsResp.data : [];
+  const versions = rawVersions.map((entry) => {
+    const rec = asRecord(entry);
+    const attrs = asRecord(rec.attributes);
+    return {
+      id: asString(rec.id) ?? 'unknown',
+      ...(asString(attrs.versionString) ? { versionString: asString(attrs.versionString) } : {}),
+      ...(asString(attrs.platform) ? { platform: asString(attrs.platform) } : {}),
+      ...(asString(attrs.appStoreState) ? { appStoreState: asString(attrs.appStoreState) } : {}),
+    };
+  });
+
+  actions.push('list_analytics_report_requests');
+  const reqResp = await executeAtomic('list_analytics_report_requests', { ...appScope, limit: 20 });
+  const rawRequests = Array.isArray(reqResp.data) ? reqResp.data : [];
+  const preferredReq =
+    rawRequests.find((entry) => asString(asRecord(asRecord(entry).attributes).accessType) === 'ONGOING') ??
+    rawRequests[0];
+  const selectedRequestId = input.reportRequestId ?? asString(asRecord(preferredReq).id);
+
+  let reports: Array<{ id: string; name?: string; category?: string }> = [];
+  let selectedReportId = input.reportId;
+  let latestInstances: Array<{ id: string; granularity?: string; processingDate?: string }> = [];
+  let aggregatedInstance: Record<string, unknown> | undefined;
+
+  if (selectedRequestId) {
+    actions.push('list_analytics_reports');
+    const reportsResp = await executeAtomic('list_analytics_reports', {
+      report_request_id: selectedRequestId,
+      ...(input.category ? { category: input.category } : {}),
+      limit: 50,
+    });
+    const rawReports = Array.isArray(reportsResp.data) ? reportsResp.data : [];
+    reports = rawReports.map((entry) => {
+      const rec = asRecord(entry);
+      const attrs = asRecord(rec.attributes);
+      return {
+        id: asString(rec.id) ?? 'unknown',
+        ...(asString(attrs.name) ? { name: asString(attrs.name) } : {}),
+        ...(asString(attrs.category) ? { category: asString(attrs.category) } : {}),
+      };
+    });
+    selectedReportId = selectedReportId ?? reports[0]?.id;
+  } else {
+    warnings.push('No Analytics report requests found; call request_analytics_report to enable Apple Analytics exports.');
+  }
+
+  if (selectedReportId) {
+    actions.push('list_analytics_report_instances');
+    const instResp = await executeAtomic('list_analytics_report_instances', {
+      report_id: selectedReportId,
+      ...(input.granularity ? { granularity: input.granularity } : {}),
+      ...(input.processingDate ? { processing_date: input.processingDate } : {}),
+      limit: 10,
+    });
+    const rawInstances = Array.isArray(instResp.data) ? instResp.data : [];
+    latestInstances = rawInstances.map((entry) => {
+      const rec = asRecord(entry);
+      const attrs = asRecord(rec.attributes);
+      return {
+        id: asString(rec.id) ?? 'unknown',
+        ...(asString(attrs.granularity) ? { granularity: asString(attrs.granularity) } : {}),
+        ...(asString(attrs.processingDate) ? { processingDate: asString(attrs.processingDate) } : {}),
+      };
+    });
+    const latestInstanceId = latestInstances[0]?.id;
+    if (input.groupBy && latestInstanceId) {
+      actions.push('summarize_analytics_instance');
+      aggregatedInstance = await executeAtomic('summarize_analytics_instance', {
+        instance_id: latestInstanceId,
+        group_by: input.groupBy,
+        ...(input.metric ? { metric: input.metric } : {}),
+        ...(input.maxGroups !== undefined ? { max_groups: input.maxGroups } : {}),
+        ...(input.maxSegments !== undefined ? { max_segments: input.maxSegments } : {}),
+      });
+    } else if (input.groupBy && !latestInstanceId) {
+      warnings.push(`Report ${selectedReportId} has no processed instances yet to aggregate by "${input.groupBy}".`);
+    }
+  }
+
+  const lowThreshold = input.lowRatingThreshold ?? 2;
+  actions.push('list_customer_reviews');
+  const reviewsResp = await executeAtomic('list_customer_reviews', { ...appScope, limit: 50 });
+  const rawReviews = Array.isArray(reviewsResp.data) ? reviewsResp.data : [];
+  const ratingDistribution: Record<'1' | '2' | '3' | '4' | '5', number> = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+  const ratings: number[] = [];
+  for (const entry of rawReviews) {
+    const rating = asRecord(asRecord(entry).attributes).rating;
+    if (typeof rating === 'number' && Number.isFinite(rating)) {
+      ratings.push(rating);
+      const bucket = String(Math.min(5, Math.max(1, Math.round(rating)))) as '1' | '2' | '3' | '4' | '5';
+      ratingDistribution[bucket] += 1;
+    }
+  }
+  const averageRating =
+    ratings.length > 0 ? Number((ratings.reduce((sum, n) => sum + n, 0) / ratings.length).toFixed(2)) : null;
+  const lowRatingCount = ratings.filter((r) => r <= lowThreshold).length;
+
+  let sales: AscAnalyticsSummaryReport['sales'];
+  if (input.vendorNumber && input.reportDate) {
+    actions.push('read_sales_report');
+    const salesResp = await executeAtomic('read_sales_report', {
+      vendor_number: input.vendorNumber,
+      report_date: input.reportDate,
+      ...(input.frequency ? { frequency: input.frequency } : {}),
+      ...(input.reportType ? { report_type: input.reportType } : {}),
+      ...(input.reportSubType ? { report_sub_type: input.reportSubType } : {}),
+      ...(input.version ? { version: input.version } : {}),
+    });
+    const columns = Array.isArray(salesResp.columns) ? salesResp.columns.map(String) : [];
+    const rows = Array.isArray(salesResp.rows) ? (salesResp.rows as unknown[][]) : [];
+    const unitsIdx = columns.findIndex((c) => c.toLowerCase() === 'units');
+    const proceedsIdx = columns.findIndex((c) => c.toLowerCase() === 'developer proceeds');
+    const productTypeIdx = columns.findIndex((c) => c.toLowerCase() === 'product type identifier');
+    const countryIdx = columns.findIndex((c) => c.toLowerCase() === 'country code');
+
+    let totalUnits = 0;
+    let totalDeveloperProceeds = 0;
+    const byProductType: Record<string, { rows: number; units: number }> = {};
+    const byCountry: Record<string, { rows: number; units: number }> = {};
+    for (const row of rows) {
+      const units = unitsIdx >= 0 ? Number(row[unitsIdx] ?? 0) : 0;
+      const safeUnits = Number.isFinite(units) ? units : 0;
+      totalUnits += safeUnits;
+      const proceeds = proceedsIdx >= 0 ? Number(row[proceedsIdx] ?? 0) : 0;
+      if (Number.isFinite(proceeds)) totalDeveloperProceeds += proceeds;
+      if (productTypeIdx >= 0) {
+        const key = String(row[productTypeIdx] ?? 'UNKNOWN');
+        const bucket = byProductType[key] ?? { rows: 0, units: 0 };
+        bucket.rows += 1;
+        bucket.units += safeUnits;
+        byProductType[key] = bucket;
+      }
+      if (countryIdx >= 0) {
+        const key = String(row[countryIdx] ?? 'UNKNOWN');
+        const bucket = byCountry[key] ?? { rows: 0, units: 0 };
+        bucket.rows += 1;
+        bucket.units += safeUnits;
+        byCountry[key] = bucket;
+      }
+    }
+    sales = {
+      reportDate: input.reportDate,
+      vendorNumber: input.vendorNumber,
+      totalRows: typeof salesResp.totalRows === 'number' ? salesResp.totalRows : rows.length,
+      truncated: salesResp.truncated === true,
+      totalUnits,
+      totalDeveloperProceeds: Number(totalDeveloperProceeds.toFixed(2)),
+      byProductType,
+      byCountry,
+      columns,
+    };
+  } else if (input.vendorNumber || input.reportDate) {
+    warnings.push('Both vendor_number and report_date are required to include Sales Report aggregation.');
+  }
+
+  return {
+    ok: true,
+    ...(input.appId ? { appId: input.appId } : {}),
+    versions,
+    analytics: {
+      requestCount: rawRequests.length,
+      ...(selectedRequestId ? { selectedRequestId } : {}),
+      reportCount: reports.length,
+      reports,
+      ...(selectedReportId ? { selectedReportId } : {}),
+      instanceCount: latestInstances.length,
+      latestInstances,
+      ...(aggregatedInstance ? { aggregatedInstance } : {}),
+    },
+    reviews: {
+      reviewCount: ratings.length,
+      averageRating,
+      lowRatingCount,
+      ratingDistribution,
+    },
+    ...(sales ? { sales } : {}),
+    warnings,
+    atomicActionsInvoked: actions,
+  };
+}
+
 export function requiredAscProductionConfirmationPhrase(versionId: string): string {
   return `CONFIRM PRODUCTION ${versionId}`;
 }
