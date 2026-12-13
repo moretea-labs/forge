@@ -6,6 +6,7 @@ export function inspectSavedPasswordTarget(candidate: {
   selector: string;
   kind: 'account' | 'password';
   expectedAccount?: string;
+  allowExplicitFrame?: boolean;
 }): {
   count: number;
   kindValid: boolean;
@@ -16,7 +17,7 @@ export function inspectSavedPasswordTarget(candidate: {
   bounds?: { x: number; y: number; visible: boolean };
 } {
   const empty = { count: 0, kindValid: false, password: false, matches: false, filled: false, actionable: false };
-  if (window.self !== window.top) return empty;
+  if (window.self !== window.top && candidate.allowExplicitFrame !== true) return empty;
   let candidates: Element[];
   try {
     candidates = Array.from(document.querySelectorAll(candidate.selector));

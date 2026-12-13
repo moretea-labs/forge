@@ -949,10 +949,25 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
         {
           expected_origin: { type: 'string', description: 'Exact HTTPS origin; no path.' },
           selector: { type: 'string', minLength: 1, maxLength: 1000 },
-          username_selector: { type: 'string', minLength: 1, maxLength: 1000 },
+          username_selector: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 1000,
+            description:
+              'Optional selector for the visible username/account field. Omit only on two-step logins where step 1 already submitted the account.',
+          },
           credential_ref: { type: 'string', minLength: 1, maxLength: 512 },
+          frame_url: {
+            type: 'string',
+            description: 'Optional exact iframe URL on Playwright/CDP sessions (must match expected_origin).',
+          },
+          frame_name: {
+            type: 'string',
+            description:
+              'Optional exact iframe name on Playwright/CDP sessions (frame origin must match expected_origin).',
+          },
         },
-        ['session_id', 'expected_origin', 'selector', 'username_selector', 'credential_ref'],
+        ['session_id', 'expected_origin', 'selector', 'credential_ref'],
       ),
     },
     {
@@ -989,6 +1004,15 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
             maxLength: 512,
             description:
               'Optional opaque rh_credential binding authorized for this exact HTTPS origin and browser_password_manager account.',
+          },
+          frame_url: {
+            type: 'string',
+            description: 'Optional exact iframe URL on Playwright/CDP sessions (must match expected_origin).',
+          },
+          frame_name: {
+            type: 'string',
+            description:
+              'Optional exact iframe name on Playwright/CDP sessions (frame origin must match expected_origin).',
           },
         },
         ['session_id', 'expected_origin', 'selector'],

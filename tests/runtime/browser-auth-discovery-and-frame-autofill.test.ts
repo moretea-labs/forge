@@ -1,0 +1,300 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { createCipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { nativeReplacementUrlMatchesTarget } from '../../src/runtime/plugins/browser-adapter';
+import {
+  buildBrowserAuthHints,
+  isDetectedAuthPageUrl,
+  isSameSiteHttpsAuthRedirect,
+} from '../../src/runtime/plugins/browser-auth-discovery';
+import { inspectSavedPasswordTarget } from '../../src/runtime/plugins/browser-password-target-policy';
+import {
+  attachForgeLocalVaultNativeOwner,
+  fillForgeVaultPasswordInComputer,
+  lockAllForgeVaultComputerSessions,
+} from '../../src/runtime/safe-tooling/forge-local-vault-computer';
+import { createForgeLocalVaultNativeOwner } from '../../src/runtime/safe-tooling/forge-local-vault-native-owner';
+import { authorizeCredentialUse } from '../../src/runtime/safe-tooling/managed-credential-authorization';
+
+const dirs: string[] = [];
+afterEach(() => {
+  lockAllForgeVaultComputerSessions();
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  chmodSync(dir, 0o700);
+  dirs.push(dir);
+  return dir;
+}
+
+function writeEncryptedVaultRecord(
+  vaultDir: string,
+  key: Buffer,
+  entry: { kind: 'password' | 'totp_seed' | 'api_token'; origin: string; account: string; secret: string },
+): string {
+  const id = randomUUID();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(`forge-local-vault-v1:${id}`));
+  const now = new Date().toISOString();
+  const plaintext = Buffer.from(JSON.stringify({ ...entry, id, createdAt: now, updatedAt: now }), 'utf8');
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const envelope = {
+    schemaVersion: 1,
+    id,
+    iv: iv.toString('base64url'),
+    tag: cipher.getAuthTag().toString('base64url'),
+    ciphertext: ciphertext.toString('base64url'),
+  };
+  writeFileSync(join(vaultDir, `record-${id}.json`), JSON.stringify(envelope), { mode: 0o600 });
+  return id;
+}
+
+describe('Browser auth discovery & same-site auth redirects (#288)', () => {
+  test('detects auth pages and accepts same-site HTTPS auth redirects while rejecting cross-site redirects', () => {
+    const appleContact = 'https://developer.apple.com/contact/';
+    const appleSignIn = 'https://idmsa.apple.com/IDMSWebAuth/signin.html?path=%2Fcontact%2F&rv=0';
+    expect(isDetectedAuthPageUrl(appleSignIn)).toBe(true);
+    expect(isDetectedAuthPageUrl('https://developer.apple.com/documentation/')).toBe(false);
+    expect(isSameSiteHttpsAuthRedirect(appleContact, appleSignIn)).toBe(true);
+    expect(nativeReplacementUrlMatchesTarget(appleContact, appleSignIn)).toBe(true);
+
+    // Cross-site auth redirect must fail closed
+    expect(isSameSiteHttpsAuthRedirect(appleContact, 'https://evil.example/signin')).toBe(false);
+    expect(nativeReplacementUrlMatchesTarget(appleContact, 'https://evil.example/signin')).toBe(false);
+
+    // Non-auth redirect on same site must remain rejected
+    expect(isSameSiteHttpsAuthRedirect('https://chatgpt.com/c/exact', 'https://chatgpt.com/c/other')).toBe(false);
+    expect(nativeReplacementUrlMatchesTarget('https://chatgpt.com/c/exact', 'https://chatgpt.com/c/other')).toBe(false);
+  });
+
+  test('buildBrowserAuthHints stays silent on non-auth pages and surfaces secret-free recommendations on login pages', () => {
+    const controllerHome = tempDir('forge-auth-hints-');
+    const origin = 'https://idmsa.apple.com';
+    const signInUrl = `${origin}/IDMSWebAuth/signin.html?path=%2Fcontact%2F`;
+
+    // Ordinary non-auth page with no grants -> undefined
+    expect(
+      buildBrowserAuthHints({
+        controllerHome,
+        url: 'https://developer.apple.com/documentation/',
+        browserProvider: 'macos-apple-events',
+      }),
+    ).toBeUndefined();
+
+    // Auth page with no grants
+    const noGrantHint = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'macos-apple-events',
+    });
+    expect(noGrantHint).toBeDefined();
+    expect(noGrantHint?.detectedAuthPage).toBe(true);
+    expect(noGrantHint?.recommendedAction).toBe('enroll_or_authorize_credential');
+    expect(noGrantHint?.matchingGrants).toHaveLength(0);
+    expect(noGrantHint?.credentialMaterialReturned).toBe(false);
+
+    // Add browser_password_manager grant
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred_apple_saved',
+      endpoint: origin,
+      provider: 'browser_password_manager',
+      account: 'dev@example.test',
+      confirmAuthorization: true,
+    });
+    const savedHint = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'macos-apple-events',
+    });
+    expect(savedHint?.recommendedAction).toBe('autofill_saved_password');
+    expect(savedHint?.matchingGrants).toHaveLength(1);
+    expect(savedHint?.matchingGrants[0]?.credentialRef).toBe('cred_apple_saved');
+
+    // Add forge_local_vault grant while vault is locked -> unlock_local_vault_or_use_saved_password
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred_apple_vault',
+      endpoint: origin,
+      provider: 'forge_local_vault',
+      account: 'dev@example.test',
+      confirmAuthorization: true,
+    });
+    const lockedVaultHint = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'playwright',
+    });
+    expect(lockedVaultHint?.recommendedAction).toBe('unlock_local_vault_or_use_saved_password');
+    expect(lockedVaultHint?.localVault.unlocked).toBe(false);
+
+    // Attach & unlock local vault
+    const vaultDir = tempDir('forge-auth-hints-vault-');
+    const masterKey = randomBytes(32);
+    const owner = createForgeLocalVaultNativeOwner({
+      vaultDirectory: vaultDir,
+      keyProvider: () => Buffer.from(masterKey),
+    });
+    const detach = attachForgeLocalVaultNativeOwner(controllerHome, owner);
+    owner.unlock();
+
+    // On Playwright -> ready for autofill_forge_vault_password
+    const readyHint = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'playwright',
+    });
+    expect(readyHint?.recommendedAction).toBe('autofill_forge_vault_password');
+    expect(readyHint?.localVault).toEqual({ nativeOwnerAttached: true, unlocked: true });
+
+    // On macos-apple-events -> vault cannot traverse Apple Events
+    const nativeHint = buildBrowserAuthHints({
+      controllerHome,
+      url: signInUrl,
+      browserProvider: 'macos-apple-events',
+    });
+    expect(nativeHint?.recommendedAction).toBe('unlock_local_vault_or_use_saved_password');
+    detach();
+  });
+});
+
+describe('Explicit frame-scoped & two-step login autofill (#288)', () => {
+  test('inspectSavedPasswordTarget refuses iframes by default and allows only when allowExplicitFrame=true', () => {
+    class TestInput {
+      type = 'password';
+      value = '';
+      disabled = false;
+      readOnly = false;
+      hidden = false;
+      isConnected = true;
+      parentElement = null;
+      contains(node: unknown) {
+        return node === this;
+      }
+      hasAttribute() {
+        return false;
+      }
+      getAttribute() {
+        return null;
+      }
+      getBoundingClientRect() {
+        return { left: 20, top: 30, width: 200, height: 32 };
+      }
+    }
+    const run = (allowExplicitFrame?: boolean) => {
+      const input = new TestInput();
+      return runInNewContext('(' + inspectSavedPasswordTarget.toString() + ')(arg)', {
+        arg: {
+          selector: '#password_text_field',
+          kind: 'password',
+          ...(allowExplicitFrame !== undefined ? { allowExplicitFrame } : {}),
+        },
+        HTMLInputElement: TestInput,
+        window: { self: {}, top: {}, innerWidth: 800, innerHeight: 600 },
+        document: {
+          querySelectorAll: () => [input],
+          elementFromPoint: () => input,
+        },
+        getComputedStyle: () => ({
+          display: 'block',
+          visibility: 'visible',
+          opacity: '1',
+          pointerEvents: 'auto',
+        }),
+      }) as ReturnType<typeof inspectSavedPasswordTarget>;
+    };
+
+    expect(run().actionable).toBe(false);
+    expect(run(false).actionable).toBe(false);
+    expect(run(true)).toMatchObject({ count: 1, kindValid: true, actionable: true, filled: false });
+  });
+
+  test('fillForgeVaultPasswordInComputer supports two-step login (no usernameSelector) inside an explicit iframe', async () => {
+    if (process.platform !== 'darwin') return;
+    const controllerHome = tempDir('forge-two-step-ctrl-');
+    const vaultDir = tempDir('forge-two-step-vault-');
+    const masterKey = randomBytes(32);
+    const origin = 'https://idmsa.apple.com';
+    const account = 'dev@moretea.test';
+    const secretPassword = 'synthetic-two-step-password-987';
+    writeEncryptedVaultRecord(vaultDir, masterKey, {
+      kind: 'password',
+      origin,
+      account,
+      secret: secretPassword,
+    });
+
+    const owner = createForgeLocalVaultNativeOwner({
+      vaultDirectory: vaultDir,
+      keyProvider: () => Buffer.from(masterKey),
+    });
+    const detach = attachForgeLocalVaultNativeOwner(controllerHome, owner);
+    owner.unlock();
+
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: 'cred_apple_two_step',
+      endpoint: origin,
+      provider: 'forge_local_vault',
+      account,
+      confirmAuthorization: true,
+    });
+
+    const values: Record<string, string> = { '#password_text_field': '' };
+    const seenAllowFrameFlags: boolean[] = [];
+    const mockFramePage = {
+      url: () => `${origin}/appleauth/auth/authorize/signin`,
+      async evaluate<T>(_fn: (...args: unknown[]) => unknown, input: unknown): Promise<T> {
+        const params = input as {
+          selector: string;
+          kind: 'account' | 'password' | 'otp';
+          allowExplicitFrame?: boolean;
+        };
+        seenAllowFrameFlags.push(params.allowExplicitFrame === true);
+        const value = values[params.selector] ?? '';
+        const exists = Object.hasOwn(values, params.selector);
+        return {
+          count: exists ? 1 : 0,
+          kindValid: exists && params.kind === 'password',
+          actionable: exists && params.allowExplicitFrame === true,
+          filled: value.length > 0,
+          matches: false,
+        } as T;
+      },
+      async fill(selector: string, value: string): Promise<void> {
+        values[selector] = value;
+      },
+    };
+
+    const receipt = await fillForgeVaultPasswordInComputer({
+      controllerHome,
+      credentialRef: 'cred_apple_two_step',
+      origin,
+      account,
+      selector: '#password_text_field',
+      allowExplicitFrame: true,
+      page: mockFramePage,
+      browserProvider: 'playwright',
+    });
+
+    expect(receipt).toEqual({
+      fillDispatched: true,
+      accountFieldFilled: false,
+      passwordFieldFilled: true,
+      formSubmitted: false,
+      loginVerified: false,
+      source: 'forge-local-vault',
+      credentialMaterialReturned: false,
+    });
+    expect(values['#password_text_field']).toBe(secretPassword);
+    expect(seenAllowFrameFlags.every(Boolean)).toBe(true);
+    expect(JSON.stringify(receipt)).not.toContain(secretPassword);
+    detach();
+  });
+});

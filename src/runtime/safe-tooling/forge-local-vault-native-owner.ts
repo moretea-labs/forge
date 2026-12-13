@@ -256,7 +256,12 @@ interface InspectedFormField {
 }
 
 function inspectTopLevelField(input: unknown): InspectedFormField {
-  const params = input as { selector: string; kind: 'account' | 'password' | 'otp'; account?: string };
+  const params = input as {
+    selector: string;
+    kind: 'account' | 'password' | 'otp';
+    account?: string;
+    allowExplicitFrame?: boolean;
+  };
   const result: InspectedFormField = {
     count: 0,
     kindValid: false,
@@ -264,7 +269,8 @@ function inspectTopLevelField(input: unknown): InspectedFormField {
     filled: false,
     matches: false,
   };
-  if (typeof window === 'undefined' || window.self !== window.top) return result;
+  if (typeof window === 'undefined' || (window.self !== window.top && params.allowExplicitFrame !== true))
+    return result;
   let fields: Element[];
   try {
     fields = Array.from(document.querySelectorAll(params.selector));
@@ -457,11 +463,16 @@ export function createForgeLocalVaultNativeOwner(options?: {
           kind,
           selector,
           account: input.account,
+          ...(input.allowExplicitFrame === true ? { allowExplicitFrame: true } : {}),
         });
 
-      const accountBefore = await inspect('account', input.usernameSelector);
-      if (accountBefore.count !== 1 || !accountBefore.kindValid || !accountBefore.actionable) {
-        fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
+      const usernameSelector = typeof input.usernameSelector === 'string' ? input.usernameSelector.trim() : '';
+      let accountBefore: InspectedFormField | undefined;
+      if (usernameSelector) {
+        accountBefore = await inspect('account', usernameSelector);
+        if (accountBefore.count !== 1 || !accountBefore.kindValid || !accountBefore.actionable) {
+          fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
+        }
       }
       const passwordBefore = await inspect('password', input.selector);
       if (
@@ -474,12 +485,12 @@ export function createForgeLocalVaultNativeOwner(options?: {
       }
 
       let accountFieldFilled = false;
-      if (!accountBefore.matches) {
+      if (usernameSelector && accountBefore && !accountBefore.matches) {
         if (accountBefore.filled) fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
-        await input.page.fill(input.usernameSelector, input.account);
+        await input.page.fill(usernameSelector, input.account);
         accountFieldFilled = true;
         if (new URL(input.page.url()).origin !== input.origin) fail('FORGE_VAULT_BROWSER_ORIGIN_MISMATCH');
-        const accountAfter = await inspect('account', input.usernameSelector);
+        const accountAfter = await inspect('account', usernameSelector);
         if (!accountAfter.actionable || !accountAfter.matches) fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
       }
 

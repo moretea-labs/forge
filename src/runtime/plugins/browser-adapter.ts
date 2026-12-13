@@ -20,6 +20,7 @@ import {
   ForgeLocalVaultBridgeError,
 } from '../safe-tooling/forge-local-vault-computer';
 import { inspectSavedPasswordTarget } from './browser-password-target-policy';
+import { buildBrowserAuthHints, isSameSiteHttpsAuthRedirect } from './browser-auth-discovery';
 import { listCanonicalGrants } from '../../../packages/kernel/identity/api/index';
 import { resolveRepoPreferredControllerHome } from '../../effects/controller-home';
 import {
@@ -369,6 +370,7 @@ type FrameLike = {
   url(): string;
   name(): string;
   evaluate<T>(expression: string | ((...args: unknown[]) => unknown), arg?: unknown): Promise<T>;
+  fill?(selector: string, value: string, options?: Record<string, unknown>): Promise<void>;
   frameElement?(): Promise<{ boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }>;
 };
 
@@ -1099,6 +1101,7 @@ function tabKey(url: string, title?: string): string {
 
 export function nativeReplacementUrlMatchesTarget(requestedUrl: string, actualUrl: string): boolean {
   if (comparableUrl(actualUrl) === comparableUrl(requestedUrl)) return true;
+  if (isSameSiteHttpsAuthRedirect(requestedUrl, actualUrl)) return true;
   try {
     const requested = new URL(requestedUrl);
     const actual = new URL(actualUrl);
@@ -4007,11 +4010,16 @@ async function executeBrowserPluginActionInternal(
         const products: MacOsBrowserProduct[] = normalizedNativeProduct
           ? [normalizedNativeProduct]
           : configuredCandidates;
-        const timeout = positiveNumber(input.args.timeout_ms, Math.min(current.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS, 15_000));
+        const timeout = positiveNumber(
+          input.args.timeout_ms,
+          Math.min(current.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS, 15_000),
+        );
         const { summary } = await collectNativeBrowserWindowInventory(products, timeout, {
           filter: {
             ...(stringValue(input.args.url_contains) ? { urlContains: stringValue(input.args.url_contains) } : {}),
-            ...(stringValue(input.args.title_contains) ? { titleContains: stringValue(input.args.title_contains) } : {}),
+            ...(stringValue(input.args.title_contains)
+              ? { titleContains: stringValue(input.args.title_contains) }
+              : {}),
             ...(stringValue(input.args.host) ? { host: stringValue(input.args.host) } : {}),
             ...(input.args.active_only === true ? { activeOnly: true } : {}),
           },
@@ -4573,12 +4581,18 @@ async function executeBrowserPluginActionInternal(
             { ownership: 'user_owned', windowId: adoptedRef.windowId, tabId: adoptedRef.tabId },
           );
           const session = saveBrowserSession(input.repoRoot, sessionFromPage(target, sessionUrl, title, connection));
+          const authHints = buildBrowserAuthHints({
+            controllerHome: input.controllerHome,
+            url: session.url,
+            browserProvider: 'macos-apple-events',
+          });
           return {
             provider: 'macos-apple-events',
             session,
             ...(activated ? { activated: true } : {}),
             ...(adoptedMatchReason ? { matchReason: adoptedMatchReason } : {}),
             navigation: { url: sessionUrl },
+            ...(authHints ? { authHints } : {}),
             browserConnection: {
               ...connection,
               tab: session.browser?.tab,
@@ -4607,10 +4621,17 @@ async function executeBrowserPluginActionInternal(
               input.repoRoot,
               sessionFromPage(target, identity.url, identity.title, connection),
             );
+            const resolvedProvider = browserResultProvider(connection.provider);
+            const authHints = buildBrowserAuthHints({
+              controllerHome: input.controllerHome,
+              url: session.url,
+              browserProvider: resolvedProvider,
+            });
             return {
-              provider: browserResultProvider(connection.provider),
+              provider: resolvedProvider,
               session,
               navigation: diagnostics.navigation,
+              ...(authHints ? { authHints } : {}),
               browserConnection: {
                 ...connection,
                 tab: session.browser?.tab,
@@ -4674,11 +4695,18 @@ async function executeBrowserPluginActionInternal(
               input.repoRoot,
               sessionFromPage(target, identity.url, identity.title, connection),
             );
+            const resolvedProvider = browserResultProvider(connection.provider);
+            const authHints = buildBrowserAuthHints({
+              controllerHome: input.controllerHome,
+              url: session.url,
+              browserProvider: resolvedProvider,
+            });
             return {
-              provider: browserResultProvider(connection.provider),
+              provider: resolvedProvider,
               session,
               navigation: diagnostics.navigation,
               actionId: input.actionId,
+              ...(authHints ? { authHints } : {}),
               browserConnection: {
                 ...connection,
                 tab: session.browser?.tab,
@@ -5432,7 +5460,7 @@ async function executeBrowserPluginActionInternal(
           );
         }
         const selector = requiredString(input.args.selector, 'selector');
-        const usernameSelector = requiredString(input.args.username_selector, 'username_selector');
+        const usernameSelector = stringValue(input.args.username_selector);
         const credentialRef = requiredString(input.args.credential_ref, 'credential_ref');
         // Canonical credential grants are never cloned into external plugins.
         // Validate before reattaching the browser or reading Keychain.
@@ -5476,13 +5504,30 @@ async function executeBrowserPluginActionInternal(
                 { retryable: false },
               );
             }
-            if (new URL(page.url()).origin !== expectedOrigin) {
+            const selection = resolveBrowserEvaluationScope(page, input.args, connection);
+            const effectiveUrl = selection.frame?.url ?? page.url();
+            if (new URL(effectiveUrl).origin !== expectedOrigin) {
               throw new AssistantPluginError(
                 'FORGE_VAULT_BROWSER_ORIGIN_MISMATCH',
                 'Browser origin changed before the trusted vault fill.',
                 { retryable: false },
               );
             }
+            if (selection.frameHandle && typeof selection.frameHandle.fill !== 'function') {
+              throw new AssistantPluginError(
+                'PLUGIN_BROWSER_FRAME_SCOPE_UNAVAILABLE',
+                'The selected Playwright frame does not support direct trusted vault fill.',
+                { retryable: false, details: selection.frame },
+              );
+            }
+            const vaultPage = selection.frameHandle
+              ? {
+                  url: () => selection.frameHandle!.url(),
+                  evaluate: <T>(fn: (...args: unknown[]) => unknown, arg: unknown) =>
+                    selection.frameHandle!.evaluate<T>(fn, arg),
+                  fill: (fieldSelector: string, value: string) => selection.frameHandle!.fill!(fieldSelector, value),
+                }
+              : page;
             try {
               const filled = await fillForgeVaultPasswordInComputer({
                 controllerHome: input.controllerHome,
@@ -5490,8 +5535,9 @@ async function executeBrowserPluginActionInternal(
                 origin: expectedOrigin,
                 account,
                 selector,
-                usernameSelector,
-                page,
+                ...(usernameSelector ? { usernameSelector } : {}),
+                ...(selection.frame ? { allowExplicitFrame: true } : {}),
+                page: vaultPage,
                 browserProvider: 'playwright',
               });
               return {
@@ -5499,7 +5545,8 @@ async function executeBrowserPluginActionInternal(
                 provider: browserResultProvider(connection.provider),
                 sessionId: target.sessionId,
                 origin: expectedOrigin,
-                accountMatched: true,
+                ...(selection.frame ? { frame: selection.frame } : {}),
+                accountMatched: Boolean(usernameSelector),
                 loginVerified: false,
                 credentialMaterialReturned: false,
               };
@@ -5598,15 +5645,19 @@ async function executeBrowserPluginActionInternal(
           target,
           input.args,
           async (page, _diagnostics, connection) => {
-            if (new URL(page.url()).origin !== expectedOrigin) {
+            const selection = resolveBrowserEvaluationScope(page, input.args, connection);
+            const allowExplicitFrame = Boolean(selection.frame);
+            const effectiveOriginUrl = selection.frame?.url ?? page.url();
+            if (new URL(effectiveOriginUrl).origin !== expectedOrigin) {
               throw new AssistantPluginError(
                 'PLUGIN_BROWSER_PASSWORD_ORIGIN_MISMATCH',
-                'The exact browser tab is not at the authorized password-form origin.',
+                'The exact browser tab or selected frame is not at the authorized password-form origin.',
                 { retryable: false },
               );
             }
+            const frameOffset = allowExplicitFrame ? await resolveFrameViewportOffset(page, selection) : undefined;
             if (usernameSelector && expectedUsername) {
-              const account = await page.evaluate<{ count: number; matches: boolean }>(
+              const account = await selection.scope.evaluate<{ count: number; matches: boolean }>(
                 (binding) => {
                   const accountBinding = binding as { selector: string; expected: string };
                   const elements = Array.from(document.querySelectorAll(accountBinding.selector));
@@ -5623,7 +5674,7 @@ async function executeBrowserPluginActionInternal(
               if (account.count !== 1) {
                 throw new AssistantPluginError(
                   'PLUGIN_BROWSER_PASSWORD_ACCOUNT_FIELD_INVALID',
-                  'username_selector must identify exactly one account field in the current top-level page.',
+                  'username_selector must identify exactly one account field in the target document.',
                   { retryable: false },
                 );
               }
@@ -5636,12 +5687,13 @@ async function executeBrowserPluginActionInternal(
               }
             }
             if (usernameSelector && expectedUsername) {
-              const accountSafety = await page.evaluate<ReturnType<typeof inspectSavedPasswordTarget>>(
+              const accountSafety = await selection.scope.evaluate<ReturnType<typeof inspectSavedPasswordTarget>>(
                 inspectSavedPasswordTarget as unknown as (...args: unknown[]) => unknown,
                 {
                   selector: usernameSelector,
                   kind: 'account',
                   expectedAccount: expectedUsername.trim(),
+                  ...(allowExplicitFrame ? { allowExplicitFrame: true } : {}),
                 },
               );
               if (
@@ -5652,7 +5704,7 @@ async function executeBrowserPluginActionInternal(
               ) {
                 throw new AssistantPluginError(
                   'PLUGIN_BROWSER_PASSWORD_ACCOUNT_FIELD_NOT_ACTIONABLE',
-                  'The exact authorized account input must be visible and enabled in the top-level page.',
+                  'The exact authorized account input must be visible and enabled in the target document.',
                   { retryable: false },
                 );
               }
@@ -5660,7 +5712,7 @@ async function executeBrowserPluginActionInternal(
             // Never read a password value into the model, Runtime, provider receipt or logs.
             // The page may return only the presence of a nonempty password field.
             const checkField = async () =>
-              await page.evaluate<{
+              await selection.scope.evaluate<{
                 count: number;
                 password: boolean;
                 filled: boolean;
@@ -5700,17 +5752,18 @@ async function executeBrowserPluginActionInternal(
                 };
               }, selector);
             const before = await checkField();
-            const beforeSafety = await page.evaluate<ReturnType<typeof inspectSavedPasswordTarget>>(
+            const beforeSafety = await selection.scope.evaluate<ReturnType<typeof inspectSavedPasswordTarget>>(
               inspectSavedPasswordTarget as unknown as (...args: unknown[]) => unknown,
               {
                 selector,
                 kind: 'password',
+                ...(allowExplicitFrame ? { allowExplicitFrame: true } : {}),
               },
             );
             if (before.count !== 1 || !before.password) {
               throw new AssistantPluginError(
                 'PLUGIN_BROWSER_PASSWORD_FIELD_INVALID',
-                'Selector must identify exactly one password input in the current top-level page.',
+                'Selector must identify exactly one password input in the target document.',
                 { retryable: false },
               );
             }
@@ -5727,11 +5780,9 @@ async function executeBrowserPluginActionInternal(
               );
             }
             if (!beforeSafety.filled) {
-              if (
-                !beforeSafety.bounds?.visible ||
-                !Number.isFinite(beforeSafety.bounds.x) ||
-                !Number.isFinite(beforeSafety.bounds.y)
-              ) {
+              const clickX = beforeSafety.bounds!.x + (frameOffset?.x ?? 0);
+              const clickY = beforeSafety.bounds!.y + (frameOffset?.y ?? 0);
+              if (!beforeSafety.bounds?.visible || !Number.isFinite(clickX) || !Number.isFinite(clickY)) {
                 throw new AssistantPluginError(
                   'PLUGIN_BROWSER_PASSWORD_FIELD_NOT_ACTIONABLE',
                   'The password field is not visibly actionable in the exact foreground tab.',
@@ -5751,13 +5802,13 @@ async function executeBrowserPluginActionInternal(
                 if (page.trustedInput) {
                   await page.trustedInput({
                     kind: 'click',
-                    x: beforeSafety.bounds!.x,
-                    y: beforeSafety.bounds!.y,
+                    x: clickX,
+                    y: clickY,
                     button: 'left',
                     clickCount: 1,
                   });
                 } else {
-                  await page.mouse!.click(beforeSafety.bounds!.x, beforeSafety.bounds!.y, {
+                  await page.mouse!.click(clickX, clickY, {
                     button: 'left',
                     clickCount: 1,
                   });
@@ -5770,7 +5821,8 @@ async function executeBrowserPluginActionInternal(
                 );
               }
             }
-            if (new URL(page.url()).origin !== expectedOrigin) {
+            const postOriginUrl = selection.frameHandle ? selection.frameHandle.url() : page.url();
+            if (new URL(postOriginUrl).origin !== expectedOrigin) {
               throw new AssistantPluginError(
                 'PLUGIN_BROWSER_PASSWORD_AUTOFILL_OUTCOME_UNKNOWN',
                 'The browser changed origins during autofill; inspect the resulting session before continuing.',
@@ -5778,11 +5830,12 @@ async function executeBrowserPluginActionInternal(
               );
             }
             const after = await checkField();
-            const afterSafety = await page.evaluate<ReturnType<typeof inspectSavedPasswordTarget>>(
+            const afterSafety = await selection.scope.evaluate<ReturnType<typeof inspectSavedPasswordTarget>>(
               inspectSavedPasswordTarget as unknown as (...args: unknown[]) => unknown,
               {
                 selector,
                 kind: 'password',
+                ...(allowExplicitFrame ? { allowExplicitFrame: true } : {}),
               },
             );
             if (
@@ -5802,6 +5855,7 @@ async function executeBrowserPluginActionInternal(
               provider: browserResultProvider(connection.provider),
               sessionId: target.sessionId,
               origin: expectedOrigin,
+              ...(selection.frame ? { frame: selection.frame } : {}),
               ...(usernameSelector ? { accountMatched: true } : {}),
               passwordFieldFilled: after.count === 1 && after.password && after.filled,
               nextAction: after.count === 1 && after.password && after.filled ? 'verify_login' : 'complete_os_autofill',
