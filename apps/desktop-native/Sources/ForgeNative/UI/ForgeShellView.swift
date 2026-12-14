@@ -19,6 +19,7 @@ struct ForgeShellView: View {
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
   @State private var activeSubsystemId: String?
   @State private var settingsTab: SettingsTab = .general
+  @State private var automationTab: AutomationTab = .workflows
   @State private var activityFilter: ActivityFilterTab = .all
   @State private var selectedActivityItemId: String?
   @State private var extensionsTab: ExtensionsHubTab = .plugins
@@ -133,12 +134,6 @@ struct ForgeShellView: View {
       }
       selectDestination(.settings)
     }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityMode)) { note in
-      if let target = note.object as? ActivityFilterTab {
-        activityFilter = target
-      }
-      selectDestination(.activity)
-    }
     .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityItem)) { note in
       if let itemId = note.object as? String, !itemId.isEmpty {
         activityFilter = .all
@@ -201,7 +196,7 @@ struct ForgeShellView: View {
           commandQuery: $commandQuery,
           activeSubsystemId: $activeSubsystemId,
           settingsTab: $settingsTab,
-          activityFilter: $activityFilter,
+          automationTab: $automationTab,
           extensionsTab: $extensionsTab,
           onSelectDestination: selectDestination
         )
@@ -236,7 +231,7 @@ struct ForgeShellView: View {
     case .inbox:
       Task { await model.loadUserRequests() }
     case .workflows:
-      Task { await model.loadWorkflowGovernance() }
+      break
     case .knowledge:
       if model.page != .knowledge { model.page = .knowledge }
       Task { await model.searchKnowledge() }
@@ -307,6 +302,7 @@ struct ForgeShellView: View {
       case .workflows:
         WorkflowsWorkspaceView(
           model: model,
+          tab: $automationTab,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in
             selectDestination(.bot)

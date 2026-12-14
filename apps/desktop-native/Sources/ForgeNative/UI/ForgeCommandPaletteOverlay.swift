@@ -10,7 +10,7 @@ struct ForgeCommandPaletteOverlay: View {
   @Binding var commandQuery: String
   @Binding var activeSubsystemId: String?
   @Binding var settingsTab: SettingsTab
-  @Binding var activityFilter: ActivityFilterTab
+  @Binding var automationTab: AutomationTab
   @Binding var extensionsTab: ExtensionsHubTab
   let onSelectDestination: (DetaillessDestination) -> Void
 
@@ -154,9 +154,11 @@ struct ForgeCommandPaletteOverlay: View {
 
             if !hasAnyMatch {
               HStack(spacing: 8) {
-                Text("未找到与「\(commandQuery.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的页面、对话或操作。")
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.tertiary.color)
+                Text(
+                  "未找到与「\(commandQuery.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的页面、对话或操作。"
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(theme.ink.tertiary.color)
                 Spacer()
                 Button("清空") {
                   commandQuery = ""
@@ -181,7 +183,9 @@ struct ForgeCommandPaletteOverlay: View {
     }
   }
 
-  private func buildQuickActions() -> [(keywords: String, symbol: String, title: String, run: () -> Void)] {
+  private func buildQuickActions() -> [(
+    keywords: String, symbol: String, title: String, run: () -> Void
+  )] {
     [
       (
         "新对话 new chat", "square.and.pencil", "新建对话",
@@ -193,10 +197,17 @@ struct ForgeCommandPaletteOverlay: View {
         }
       ),
       (
+        "工作流 workflow", "point.3.connected.trianglepath.dotted", "前往 工作流",
+        {
+          automationTab = .workflows
+          onSelectDestination(.workflows)
+        }
+      ),
+      (
         "定时任务 调度 schedule automation", "clock.arrow.circlepath", "前往 定时任务调度",
         {
-          activityFilter = .schedules
-          onSelectDestination(.activity)
+          automationTab = .schedules
+          onSelectDestination(.workflows)
         }
       ),
       (
@@ -286,7 +297,8 @@ struct ForgeCommandPaletteOverlay: View {
       .padding(.top, 4)
   }
 
-  private func paletteRow(symbol: String, title: String, action: @escaping () -> Void) -> some View {
+  private func paletteRow(symbol: String, title: String, action: @escaping () -> Void) -> some View
+  {
     Button(action: action) {
       ForgeListRow(showDivider: false, verticalPadding: 7) {
         HStack(spacing: 9) {

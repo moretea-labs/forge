@@ -1,6 +1,12 @@
 import ForgeExtensionHost
 import SwiftUI
 
+enum AutomationTab: String, CaseIterable, Identifiable {
+  case workflows = "工作流"
+  case schedules = "定时任务"
+  var id: String { rawValue }
+}
+
 enum WorkflowFilterTab: String, CaseIterable, Identifiable {
   case all = "全部"
   case active = "已启用"
@@ -10,6 +16,7 @@ enum WorkflowFilterTab: String, CaseIterable, Identifiable {
 
 struct WorkflowsWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
+  @Binding var tab: AutomationTab
   @Binding var sidebarCollapsed: Bool
   let onContinueInBot: (String) -> Void
   @State private var filter: WorkflowFilterTab = .all
@@ -53,11 +60,13 @@ struct WorkflowsWorkspaceView: View {
 
   var body: some View {
     ForgePageShell(
-      title: "工作流",
-      metaBadge: (
-        activeCount > 0 ? .positive : .neutral,
-        "\(activeCount) / \(model.workflowCatalog.count) 已启用"
-      ),
+      title: "自动化",
+      metaBadge: tab == .schedules
+        ? nil
+        : (
+          activeCount > 0 ? .positive : .neutral,
+          "\(activeCount) / \(model.workflowCatalog.count) 已启用"
+        ),
       leadingExtra: {
         if sidebarCollapsed {
           ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
@@ -68,85 +77,91 @@ struct WorkflowsWorkspaceView: View {
       trailing: {
         HStack(spacing: 8) {
           ForgeInlineTabBar(
-            options: WorkflowFilterTab.allCases,
-            selection: $filter,
+            options: AutomationTab.allCases,
+            selection: $tab,
             title: { $0.rawValue }
           )
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
-            helpText: "刷新工作流目录",
-            isLoading: model.workflowGovernanceLoading
+            helpText: "刷新" + tab.rawValue,
+            isLoading: tab == .schedules ? model.schedulesLoading : model.workflowGovernanceLoading
           ) {
-            Task { await model.loadWorkflowGovernance() }
+            Task { await reload() }
           }
         }
-      }
-    ) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 22) {
-          quickLinksStrip
+      },
+      content: {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 22) {
+            if tab == .schedules {
+              schedulesSection
+            } else {
+              quickLinksStrip
 
-          if let err = model.workflowGovernanceError, !err.isEmpty {
-            HStack(spacing: 8) {
-              Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.semantic.decision.color)
-              Text(err)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.secondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-            )
-          }
+              if let err = model.workflowGovernanceError, !err.isEmpty {
+                HStack(spacing: 8) {
+                  Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.semantic.decision.color)
+                  Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.ink.secondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                  theme.surfaces.canvasRecessed.color,
+                  in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+                )
+              }
 
-          if !activeAutopilotItems.isEmpty {
-            ForgeOpenSection("进行中的项目自治流", subtitle: "当前正在执行或等待确认的任务工作流。") {
-              ForgeListContainer {
-                ForEach(Array(activeAutopilotItems.enumerated()), id: \.element.id) { idx, item in
-                  ForgeListRow(showDivider: idx < activeAutopilotItems.count - 1, verticalPadding: 9) {
-                    HStack(spacing: 10) {
-                      ForgeStatusDot(status: item.status)
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                          .font(.system(size: 12.5, weight: .medium))
-                          .foregroundStyle(theme.ink.primary.color)
-                          .lineLimit(1)
-                        Text(item.blocker ?? item.stageSummary)
-                          .font(.system(size: 11.5))
-                          .foregroundStyle(theme.ink.secondary.color)
-                          .lineLimit(1)
+              if !activeAutopilotItems.isEmpty {
+                ForgeOpenSection("进行中的项目自治流", subtitle: "当前正在执行或等待确认的任务工作流。") {
+                  ForgeListContainer {
+                    ForEach(Array(activeAutopilotItems.enumerated()), id: \.element.id) {
+                      idx, item in
+                      ForgeListRow(
+                        showDivider: idx < activeAutopilotItems.count - 1, verticalPadding: 9
+                      ) {
+                        HStack(spacing: 10) {
+                          ForgeStatusDot(status: item.status)
+                          VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                              .font(.system(size: 12.5, weight: .medium))
+                              .foregroundStyle(theme.ink.primary.color)
+                              .lineLimit(1)
+                            Text(item.blocker ?? item.stageSummary)
+                              .font(.system(size: 11.5))
+                              .foregroundStyle(theme.ink.secondary.color)
+                              .lineLimit(1)
+                          }
+                          Spacer()
+                          ForgeStatusPill(status: item.status)
+                          Button("继续") {
+                            onContinueInBot("继续跟进工作流任务 \(item.title) (\(item.taskRef))")
+                          }
+                          .buttonStyle(.forgeGhost)
+                        }
                       }
-                      Spacer()
-                      ForgeStatusPill(status: item.status)
-                      Button("继续") {
-                        onContinueInBot("继续跟进工作流任务 \(item.title) (\(item.taskRef))")
-                      }
-                      .buttonStyle(.forgeGhost)
                     }
                   }
                 }
               }
+
+              registeredWorkflowsSection
+
+              if !model.eventRules.isEmpty {
+                eventRulesSection
+              }
             }
           }
-
-          registeredWorkflowsSection
-
-          if !model.eventRules.isEmpty {
-            eventRulesSection
-          }
+          .frame(maxWidth: 920, alignment: .leading)
+          .padding(theme.metrics.canvasPadding)
         }
-        .frame(maxWidth: 920, alignment: .leading)
-        .padding(theme.metrics.canvasPadding)
+        .task(id: [tab.rawValue, model.repoId ?? ""]) { await reload() }
       }
-      .task {
-        await model.loadWorkflowGovernance()
-      }
-    }
+    )
     .sheet(item: $configuringWorkflow) { wf in
       WorkflowConfigSheet(
         model: model,
@@ -163,40 +178,132 @@ struct WorkflowsWorkspaceView: View {
     .accessibilityIdentifier("forge.unified.workflows.hub")
   }
 
+  private func reload() async {
+    switch tab {
+    case .workflows:
+      await model.loadWorkflowGovernance()
+    case .schedules:
+      model.page = .schedule
+      await model.loadSchedulePage()
+    }
+  }
+
+  @ViewBuilder
+  private var schedulesSection: some View {
+    if model.repoId == nil {
+      ForgeInlineEmptyNotice("选择工作区后即可查看该仓库的定时任务。") {
+        Button("选择工作区") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.project)
+        }
+      }
+    } else if model.schedulesRepoId != model.repoId
+      || (model.schedulesLoading && model.schedules.isEmpty)
+    {
+      ProgressView("正在读取定时任务…")
+    } else if let problem = model.schedulesError {
+      Text(problem).textSelection(.enabled)
+      Button("刷新核对") { Task { await reload() } }
+    } else if model.schedules.isEmpty {
+      ForgeInlineEmptyNotice("当前工作区还没有定时任务。") {
+        Button("查看工作流") { tab = .workflows }
+      }
+    } else {
+      let owner = model.schedulesRepoId
+      ForgeSectionHeader("定时任务", count: model.schedules.count)
+      ForgeListContainer {
+        ForEach(Array(model.schedules.enumerated()), id: \.element.id) { idx, item in
+          ForgeListRow(showDivider: idx < model.schedules.count - 1, verticalPadding: 10) {
+            HStack(spacing: 12) {
+              VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                  Text(item.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                  ForgeMetaBadge(
+                    text: item.enabled ? "已启用" : "已暂停",
+                    tone: item.enabled ? .positive : .neutral,
+                    showDot: true
+                  )
+                }
+                Text("\(item.trigger) · \(item.operation)")
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(theme.ink.secondary.color)
+                if let next = item.nextEligibleAt ?? item.lastTriggeredAt, !next.isEmpty {
+                  Text(item.nextEligibleAt != nil ? "下次执行：\(next)" : "最近触发：\(next)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+              }
+              Spacer()
+              HStack(spacing: 6) {
+                Button("立即触发") {
+                  guard let owner else { return }
+                  Task {
+                    await model.controlSchedule(item, action: .trigger, expectedRepoId: owner)
+                  }
+                }
+                .buttonStyle(.forgeGhost)
+                .disabled(model.schedulesLoading)
+
+                Button(item.enabled ? "暂停" : "恢复") {
+                  guard let owner else { return }
+                  Task {
+                    await model.controlSchedule(
+                      item, action: item.enabled ? .pause : .resume, expectedRepoId: owner)
+                  }
+                }
+                .buttonStyle(.forgeSecondary)
+                .disabled(model.schedulesLoading)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   private var quickLinksStrip: some View {
-    HStack(spacing: 8) {
-      Button {
-        onContinueInBot("请根据我当前的项目或需求，帮我设计、安装并配置一个新的工作流。")
-      } label: {
-        Label("让 Bot 创建工作流", systemImage: "sparkles")
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        Button {
+          onContinueInBot("请根据我当前的项目或需求，帮我设计、安装并配置一个新的工作流。")
+        } label: {
+          Label("让 Bot 创建工作流", systemImage: "sparkles")
+        }
+        .buttonStyle(.forgePrimary)
+
+        Button {
+          showInstallSheet = true
+        } label: {
+          Label("安装工作流包", systemImage: "square.and.arrow.down")
+        }
+        .buttonStyle(.forgeSecondary)
+
+        Button {
+          NotificationCenter.default.post(
+            name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
+        } label: {
+          Label("凭据与连接", systemImage: "key")
+        }
+        .buttonStyle(.forgeSecondary)
+
       }
-      .buttonStyle(.forgePrimary)
+      HStack(spacing: 8) {
+        Picker("筛选工作流", selection: $filter) {
+          ForEach(WorkflowFilterTab.allCases) { option in
+            Text(option.rawValue).tag(option)
+          }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
 
-      Button {
-        showInstallSheet = true
-      } label: {
-        Label("安装工作流包", systemImage: "square.and.arrow.down")
+        Spacer()
+
+        ForgeSearchField(placeholder: "搜索已安装工作流…", text: $searchQuery)
+          .frame(maxWidth: 280)
       }
-      .buttonStyle(.forgeSecondary)
-
-      Button {
-        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
-      } label: {
-        Label("凭据与连接", systemImage: "key")
-      }
-      .buttonStyle(.forgeSecondary)
-
-      Button {
-        NotificationCenter.default.post(name: .forgeOpenActivityMode, object: ActivityFilterTab.schedules)
-      } label: {
-        Label("定时调度", systemImage: "clock")
-      }
-      .buttonStyle(.forgeSecondary)
-
-      Spacer()
-
-      ForgeSearchField(placeholder: "搜索已安装工作流…", text: $searchQuery)
-        .frame(width: 220)
     }
   }
 
@@ -294,7 +401,8 @@ struct WorkflowsWorkspaceView: View {
             if !wf.bindingsContract.isEmpty {
               ForgeMetaBadge(
                 text: "绑定 \(wf.boundCount)/\(wf.bindingsContract.count)",
-                tone: wf.boundCount >= wf.bindingsContract.filter(\.required).count ? .positive : .caution
+                tone: wf.boundCount >= wf.bindingsContract.filter(\.required).count
+                  ? .positive : .caution
               )
             }
             ForEach(wf.permissions.prefix(3), id: \.self) { perm in
@@ -388,4 +496,3 @@ struct WorkflowsWorkspaceView: View {
     }
   }
 }
-

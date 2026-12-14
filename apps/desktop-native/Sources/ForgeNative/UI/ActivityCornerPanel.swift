@@ -126,8 +126,6 @@ struct ActivityCornerPanelView: View {
         }
       case .delivered:
         return allItems.filter { $0.status == .delivered }
-      case .schedules:
-        return []
       }
     }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)

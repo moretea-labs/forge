@@ -5,7 +5,6 @@ enum ActivityFilterTab: String, CaseIterable, Identifiable {
   case all = "全部"
   case running = "推进中"
   case decision = "待确认"
-  case schedules = "定时任务"
   case delivered = "已交付"
   var id: String { rawValue }
 }
@@ -47,8 +46,6 @@ struct ActivityWorkspaceView: View {
         }
       case .delivered:
         return allItems.filter { $0.status == .delivered }
-      case .schedules:
-        return []
       }
     }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,7 +59,7 @@ struct ActivityWorkspaceView: View {
   }
 
   var body: some View {
-    let allItems = filter == .schedules ? [] : model.globalActivityItems
+    let allItems = model.globalActivityItems
     let filteredItems = matchingItems(allItems)
     let selectedItem = filteredItems.first { $0.id == selectedItemId } ?? filteredItems.first
     let runningCount = allItems.filter(\.actuallyRunning).count
@@ -83,7 +80,7 @@ struct ActivityWorkspaceView: View {
             selection: $filter,
             title: { $0.rawValue }
           )
-          Button("工作流") {
+          Button("自动化") {
             NotificationCenter.default.post(
               name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
           }
@@ -91,11 +88,11 @@ struct ActivityWorkspaceView: View {
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
             helpText: "刷新活动",
-            isLoading: filter == .schedules ? model.schedulesLoading : model.globalActivityLoading
+            isLoading: model.globalActivityLoading
           ) {
             Task {
-              await reloadActiveTab()
-              if let id = detail?.requirementId, filter != .schedules {
+              await reloadActivity()
+              if let id = detail?.requirementId {
                 await readDetail(id)
               }
             }
@@ -103,114 +100,104 @@ struct ActivityWorkspaceView: View {
         }
       },
       content: {
-        if filter == .schedules {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-              schedulesSection
+        HStack(spacing: 0) {
+          VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+              ForgeSearchField(placeholder: "筛选活动标题、编号或阻塞原因…", text: $searchQuery)
+              if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ForgeMetaBadge(text: "\(filteredItems.count) / \(allItems.count)", tone: .neutral)
+              }
             }
-            .frame(maxWidth: 920, alignment: .leading)
-            .padding(theme.metrics.canvasPadding)
-          }
-        } else {
-          HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-              HStack(spacing: 8) {
-                ForgeSearchField(placeholder: "筛选活动标题、编号或阻塞原因…", text: $searchQuery)
-                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                  ForgeMetaBadge(text: "\(filteredItems.count) / \(allItems.count)", tone: .neutral)
-                }
-              }
-              .padding(.horizontal, theme.metrics.canvasPadding)
-              .padding(.top, 14)
-              .padding(.bottom, 8)
+            .padding(.horizontal, theme.metrics.canvasPadding)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
 
-              if let problem = model.globalActivityError {
-                Text("活动未能更新。" + problem).font(.caption).textSelection(.enabled)
-              }
-              if model.globalActivityLoading && allItems.isEmpty {
-                ProgressView("正在读取全部任务…")
-              } else if filteredItems.isEmpty && model.globalActivityError == nil {
-                ScrollView {
-                  let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                  if !trimmed.isEmpty {
-                    ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
-                      Button("清空搜索") {
-                        searchQuery = ""
-                      }
-                      .buttonStyle(.forgeSecondary)
+            if let problem = model.globalActivityError {
+              Text("活动未能更新。" + problem).font(.caption).textSelection(.enabled)
+            }
+            if model.globalActivityLoading && allItems.isEmpty {
+              ProgressView("正在读取全部任务…")
+            } else if filteredItems.isEmpty && model.globalActivityError == nil {
+              ScrollView {
+                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                  ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
+                    Button("清空搜索") {
+                      searchQuery = ""
                     }
-                    .padding(.horizontal, theme.metrics.canvasPadding)
-                    .padding(.vertical, 8)
-                  } else {
-                    ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
-                      Button("在对话中交代新任务") {
-                        onContinueInBot("")
-                      }
-                      .buttonStyle(.forgeSecondary)
-                    }
-                    .padding(.horizontal, theme.metrics.canvasPadding)
-                    .padding(.vertical, 8)
+                    .buttonStyle(.forgeSecondary)
                   }
-                }
-              } else {
-                ScrollView {
-                  ForgeListContainer {
-                    ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
-                      let isSelected = selectedItem?.id == item.id
-                      Button {
-                        selectedItemId = item.id
-                      } label: {
-                        ForgeListRow(
-                          showDivider: idx < filteredItems.count - 1,
-                          selected: isSelected,
-                          verticalPadding: 10
-                        ) {
-                          HStack(spacing: 10) {
-                            ForgeStatusDot(status: item.status)
-                            VStack(alignment: .leading, spacing: 2) {
-                              Text(item.title)
-                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(theme.ink.primary.color)
-                                .lineLimit(1)
-                              Text(item.blocker ?? item.stageSummary)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(
-                                  item.blocker != nil
-                                    ? theme.semantic.decision.color : theme.ink.secondary.color
-                                )
-                                .lineLimit(1)
-                            }
-                            Spacer(minLength: 8)
-                            ForgeStatusPill(status: item.status)
-                          }
-                        }
-                      }
-                      .buttonStyle(.plain)
+                  .padding(.horizontal, theme.metrics.canvasPadding)
+                  .padding(.vertical, 8)
+                } else {
+                  ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
+                    Button("在对话中交代新任务") {
+                      onContinueInBot("")
                     }
+                    .buttonStyle(.forgeSecondary)
                   }
                   .padding(.horizontal, theme.metrics.canvasPadding)
                   .padding(.vertical, 8)
                 }
               }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if let detail = selectedItem {
-              Rectangle()
-                .fill(theme.strokes.hairline.color)
-                .frame(width: 0.5)
-              activityDetailPane(detail)
-                .task(id: detail.requirementId) {
-                  await readDetail(detail.requirementId)
+            } else {
+              ScrollView {
+                ForgeListContainer {
+                  ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
+                    let isSelected = selectedItem?.id == item.id
+                    Button {
+                      selectedItemId = item.id
+                    } label: {
+                      ForgeListRow(
+                        showDivider: idx < filteredItems.count - 1,
+                        selected: isSelected,
+                        verticalPadding: 10
+                      ) {
+                        HStack(spacing: 10) {
+                          ForgeStatusDot(status: item.status)
+                          VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                              .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                              .foregroundStyle(theme.ink.primary.color)
+                              .lineLimit(1)
+                            Text(item.blocker ?? item.stageSummary)
+                              .font(.system(size: 11.5))
+                              .foregroundStyle(
+                                item.blocker != nil
+                                  ? theme.semantic.decision.color : theme.ink.secondary.color
+                              )
+                              .lineLimit(1)
+                          }
+                          Spacer(minLength: 8)
+                          ForgeStatusPill(status: item.status)
+                        }
+                      }
+                    }
+                    .buttonStyle(.plain)
+                  }
                 }
-                .frame(width: 390)
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, theme.metrics.canvasPadding)
+                .padding(.vertical, 8)
+              }
             }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+          if let detail = selectedItem {
+            Rectangle()
+              .fill(theme.strokes.hairline.color)
+              .frame(width: 0.5)
+            activityDetailPane(detail)
+              .task(id: detail.requirementId) {
+                await readDetail(detail.requirementId)
+              }
+              .frame(width: 390)
+              .frame(maxHeight: .infinity)
           }
         }
       }
     )
-    .task(id: filter == .schedules) { await reloadActiveTab() }
+    .task { await reloadActivity() }
   }
 
   private func readDetail(_ id: String) async {
@@ -581,77 +568,11 @@ struct ActivityWorkspaceView: View {
     )
   }
 
-  private func reloadActiveTab() async {
-    if filter == .schedules {
-      model.page = .schedule
-      await model.loadSchedulePage()
-    } else {
-      model.page = .requirement
-      async let statuses: Void = model.refreshPlanningAutopilotStatuses()
-      await model.loadGlobalActivity()
-      await statuses
-    }
-  }
-
-  @ViewBuilder
-  private var schedulesSection: some View {
-    if model.schedules.isEmpty {
-      ForgeInlineEmptyNotice("当前还没有配置定时任务。") {
-        Button("前往工作流配置") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
-        }
-        .buttonStyle(.forgeSecondary)
-      }
-    } else {
-      ForgeSectionHeader("定时任务", count: model.schedules.count)
-      ForgeListContainer {
-        ForEach(Array(model.schedules.enumerated()), id: \.element.id) { idx, item in
-          ForgeListRow(showDivider: idx < model.schedules.count - 1, verticalPadding: 10) {
-            HStack(spacing: 12) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                  Text(item.name)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(theme.ink.primary.color)
-                  ForgeMetaBadge(
-                    text: item.enabled ? "已启用" : "已暂停",
-                    tone: item.enabled ? .positive : .neutral,
-                    showDot: true
-                  )
-                }
-                Text("\(item.trigger) · \(item.operation)")
-                  .font(.system(size: 11, design: .monospaced))
-                  .foregroundStyle(theme.ink.secondary.color)
-                if let next = item.nextEligibleAt ?? item.lastTriggeredAt, !next.isEmpty {
-                  Text(item.nextEligibleAt != nil ? "下次执行：\(next)" : "最近触发：\(next)")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                }
-              }
-              Spacer()
-              HStack(spacing: 6) {
-                Button("立即触发") {
-                  model.page = .schedule
-                  Task { await model.controlSchedule(item, action: .trigger) }
-                }
-                .buttonStyle(.forgeGhost)
-                .disabled(model.schedulesLoading)
-
-                Button(item.enabled ? "暂停" : "恢复") {
-                  model.page = .schedule
-                  Task {
-                    await model.controlSchedule(item, action: item.enabled ? .pause : .resume)
-                  }
-                }
-                .buttonStyle(.forgeSecondary)
-                .disabled(model.schedulesLoading)
-              }
-            }
-          }
-        }
-      }
-    }
+  private func reloadActivity() async {
+    model.page = .requirement
+    async let statuses: Void = model.refreshPlanningAutopilotStatuses()
+    await model.loadGlobalActivity()
+    await statuses
   }
 
   private func detailLine(_ label: String, _ value: String) -> some View {

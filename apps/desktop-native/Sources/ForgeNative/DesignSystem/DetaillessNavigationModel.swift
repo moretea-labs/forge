@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Single authoritative navigation model for Forge Desktop (#743).
-/// - 个人助手核心 (4): 对话 · 活动 · 工作流 · 待我确认
+/// - 个人助手核心 (4): 对话 · 活动 · 自动化 · 待我确认
 /// - 更多资源 (4): 工作区 · 知识 · 扩展 · 用量
 /// - 系统 (1): 设置
 /// Primary client interaction mode (#649):
@@ -36,7 +36,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     case .activity: return "活动"
     case .project: return "工作区"
     case .inbox: return "待我确认"
-    case .workflows: return "工作流"
+    case .workflows: return "自动化"
     case .knowledge: return "知识"
     case .plugins: return "扩展"
     case .usage: return "用量"
@@ -118,7 +118,6 @@ extension Notification.Name {
   static let forgeToggleSidebar = Notification.Name("forge.toggle.sidebar")
   static let forgeToggleInspector = Notification.Name("forge.toggle.inspector")
   static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
-  static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
   static let forgeOpenActivityItem = Notification.Name("forge.open.activity.item")
   static let forgeOpenActivityPanel = Notification.Name("forge.open.activity.panel")
   static let forgeOpenSubsystem = Notification.Name("forge.open.subsystem")

@@ -165,6 +165,8 @@ final class NativeWorkspace: ObservableObject {
   var autopilotControlPending = false
   @Published var detail = ""
   @Published var schedules: [ProjectScheduleDetail] = []
+  @Published var schedulesRepoId: String?
+  @Published var schedulesError: String?
   @Published var schedulesReadLoading = false
   @Published var schedulesActionLoading = false
   var scheduleActionRepoId: String?

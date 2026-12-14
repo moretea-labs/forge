@@ -131,24 +131,45 @@ extension NativeWorkspace {
       scheduleRequestGeneration &+= 1
       schedulesReadLoading = false
       schedules = []
+      schedulesRepoId = nil
+      schedulesError = nil
       return
     }
     guard let requestGeneration = beginSchedulePageRefresh(repoId: repoId) else { return }
+    if schedulesRepoId != repoId {
+      schedules = []
+      schedulesRepoId = repoId
+    }
+    schedulesError = nil
     defer { finishSchedulePageRefresh(requestGeneration) }
     do {
       let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
       guard schedulePageRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
       schedules = Self.projectScheduleRows(value)
-      error = nil
+      schedulesError = nil
     } catch {
       guard schedulePageRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
       schedules = []
-      self.error = error.localizedDescription
+      schedulesError = error.localizedDescription
     }
   }
 
-  func controlSchedule(_ schedule: ProjectScheduleDetail, action: ProjectScheduleAction) async {
-    guard let repoId, beginScheduleControl(repoId: repoId) else { return }
+  func canControlSchedule(_ schedule: ProjectScheduleDetail, expectedRepoId: String) -> Bool {
+    repoId == expectedRepoId && schedulesRepoId == expectedRepoId
+      && page == .schedule && schedulesError == nil && !schedulesLoading
+      && schedules.contains {
+        $0.scheduleId == schedule.scheduleId && $0.updatedAt == schedule.updatedAt
+          && $0.enabled == schedule.enabled
+      }
+  }
+
+  func controlSchedule(
+    _ schedule: ProjectScheduleDetail, action: ProjectScheduleAction, expectedRepoId: String
+  ) async {
+    guard canControlSchedule(schedule, expectedRepoId: expectedRepoId),
+      beginScheduleControl(repoId: expectedRepoId)
+    else { return }
+    let repoId = expectedRepoId
     defer { finishScheduleControl(repoId: repoId) }
     do {
       let receipt = try await ForgeBridge.request(
@@ -162,14 +183,14 @@ extension NativeWorkspace {
       guard self.repoId == repoId, self.page == .schedule else { return }
       let refreshed = Self.projectScheduleRows(value)
       schedules = refreshed
-      error = Self.scheduleOutcomeWarning(
+      schedulesError = Self.scheduleOutcomeWarning(
         action: action, receipt: receipt,
         refreshed: refreshed, scheduleId: schedule.scheduleId)
     } catch {
       guard self.repoId == repoId, self.page == .schedule else { return }
       // A transport failure after admission is not evidence that an
       // effect was skipped. Never automatically retry the operation.
-      self.error = "无法确认任务操作结果：\(error.localizedDescription)。请刷新 Scheduler 核对后再操作。"
+      schedulesError = "无法确认任务操作结果：\(error.localizedDescription)。请刷新定时任务核对后再操作。"
     }
   }
 
