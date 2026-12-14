@@ -61,6 +61,33 @@ export interface AscMetadataAndAsoReport {
 
 export type AscProductionWorkflowKind = 'submit_for_review' | 'release_phased_update' | 'distribute_testflight';
 
+export interface AscReleaseAutoTagInput {
+  enabled?: boolean;
+  repoPath: string;
+  version: string;
+  build?: string;
+  platform?: string;
+  prefix?: string;
+  target?: string;
+  push?: boolean;
+  remote?: string;
+  allowDirty?: boolean;
+  message?: string;
+}
+
+export interface AscReleaseAutoTagReceipt {
+  ok: boolean;
+  status: 'created' | 'already_tagged' | 'dry_run' | 'skipped' | 'failed';
+  tag?: string;
+  commit?: string;
+  pushed?: boolean;
+  error?: string;
+}
+
+export type AscReleaseAutoTagExecutor = (
+  input: AscReleaseAutoTagInput & { dryRun: boolean },
+) => Promise<AscReleaseAutoTagReceipt>;
+
 export interface AscProductionActionInput {
   kind: AscProductionWorkflowKind;
   versionId: string;
@@ -69,6 +96,8 @@ export interface AscProductionActionInput {
   dryRun?: boolean;
   confirmProduction?: boolean;
   confirmationPhrase?: string;
+  autoTag?: AscReleaseAutoTagInput;
+  autoTagExecutor?: AscReleaseAutoTagExecutor;
 }
 
 export interface AscProductionActionReceipt {
@@ -79,6 +108,7 @@ export interface AscProductionActionReceipt {
   atomicActionId: string;
   plannedArgs?: Record<string, unknown>;
   receipt?: Record<string, unknown>;
+  autoTag?: AscReleaseAutoTagReceipt;
 }
 
 export type AscWorkflowErrorCode = 'ASC_PRODUCTION_CONFIRMATION_REQUIRED' | 'ASC_PRODUCTION_UNKNOWN_EFFECT';
@@ -540,12 +570,117 @@ export function requiredAscProductionConfirmationPhrase(versionId: string): stri
   return `CONFIRM PRODUCTION ${versionId}`;
 }
 
+export function normalizeReleaseTagName(version: string, prefix = 'v'): string {
+  const match = /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$/.exec(version.trim());
+  if (!match) {
+    throw new Error(`Unsupported release version for git tag: ${version}`);
+  }
+  const [, major, minor, patch = '0'] = match;
+  return `${prefix}${major}.${minor}.${patch}`;
+}
+
+export async function runDefaultReleaseAutoTag(
+  input: AscReleaseAutoTagInput & { dryRun: boolean },
+): Promise<AscReleaseAutoTagReceipt> {
+  if (input.enabled === false) {
+    return { ok: true, status: 'skipped' };
+  }
+  const tag = normalizeReleaseTagName(input.version, input.prefix ?? 'v');
+  const target = input.target ?? 'HEAD';
+  const remote = input.remote ?? 'origin';
+
+  const runGit = async (args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
+    const proc = Bun.spawn(['git', ...args], {
+      cwd: input.repoPath,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { exitCode, stdout: stdout.trim(), stderr: stderr.trim() };
+  };
+
+  try {
+    const resolved = await runGit(['rev-parse', `${target}^{commit}`]);
+    if (resolved.exitCode !== 0 || !resolved.stdout) {
+      return { ok: false, status: 'failed', tag, error: resolved.stderr || `Failed to resolve ${target}` };
+    }
+    const commit = resolved.stdout;
+
+    if (target === 'HEAD' && !input.allowDirty) {
+      const dirty = await runGit(['status', '--porcelain']);
+      if (dirty.stdout.length > 0) {
+        return {
+          ok: false,
+          status: 'failed',
+          tag,
+          commit,
+          error: 'Working tree has uncommitted changes; commit before release tagging or set allowDirty=true.',
+        };
+      }
+    }
+
+    const existing = await runGit(['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]);
+    if (existing.exitCode === 0 && existing.stdout) {
+      if (existing.stdout !== commit) {
+        return {
+          ok: false,
+          status: 'failed',
+          tag,
+          commit,
+          error: `Tag ${tag} already exists at ${existing.stdout.slice(0, 12)} (differs from ${commit.slice(0, 12)}).`,
+        };
+      }
+      let pushed = false;
+      if (input.push && !input.dryRun) {
+        const pushRes = await runGit(['push', remote, `refs/tags/${tag}`]);
+        if (pushRes.exitCode !== 0) {
+          return { ok: false, status: 'failed', tag, commit, error: pushRes.stderr || 'git push tag failed' };
+        }
+        pushed = true;
+      }
+      return { ok: true, status: 'already_tagged', tag, commit, pushed };
+    }
+
+    if (input.dryRun) {
+      return { ok: true, status: 'dry_run', tag, commit, pushed: false };
+    }
+
+    const detail = [input.platform, input.version, input.build ? `build ${input.build}` : undefined]
+      .filter(Boolean)
+      .join(' ');
+    const message = input.message ?? `Release ${tag}${detail ? ` (${detail})` : ''}`;
+    const createRes = await runGit(['tag', '-a', tag, '-m', message, commit]);
+    if (createRes.exitCode !== 0) {
+      return { ok: false, status: 'failed', tag, commit, error: createRes.stderr || 'git tag failed' };
+    }
+
+    let pushed = false;
+    if (input.push) {
+      const pushRes = await runGit(['push', remote, `refs/tags/${tag}`]);
+      if (pushRes.exitCode !== 0) {
+        return { ok: false, status: 'failed', tag, commit, error: pushRes.stderr || 'git push tag failed' };
+      }
+      pushed = true;
+    }
+
+    return { ok: true, status: 'created', tag, commit, pushed };
+  } catch (error) {
+    return { ok: false, status: 'failed', tag, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export async function executeAscProductionReleaseAction(
   executeAtomic: AscAtomicActionExecutor,
   input: AscProductionActionInput,
 ): Promise<AscProductionActionReceipt> {
   const dryRun = input.dryRun ?? true;
+  const tagExec = input.autoTagExecutor ?? runDefaultReleaseAutoTag;
   if (dryRun) {
+    const autoTag = input.autoTag ? await tagExec({ ...input.autoTag, dryRun: true }) : undefined;
     return {
       ok: true,
       kind: input.kind,
@@ -553,6 +688,7 @@ export async function executeAscProductionReleaseAction(
       dryRun: true,
       atomicActionId: input.atomicActionId,
       plannedArgs: input.atomicArgs,
+      ...(autoTag ? { autoTag } : {}),
     };
   }
 
@@ -567,6 +703,7 @@ export async function executeAscProductionReleaseAction(
 
   try {
     const receipt = await executeAtomic(input.atomicActionId, input.atomicArgs);
+    const autoTag = input.autoTag ? await tagExec({ ...input.autoTag, dryRun: false }) : undefined;
     return {
       ok: true,
       kind: input.kind,
@@ -574,6 +711,7 @@ export async function executeAscProductionReleaseAction(
       dryRun: false,
       atomicActionId: input.atomicActionId,
       receipt,
+      ...(autoTag ? { autoTag } : {}),
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
