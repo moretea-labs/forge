@@ -148,6 +148,9 @@ final class NativeWorkspace: ObservableObject {
   @Published var zenGitHubBoardError: String?
   @Published var zenGitHubBoardLoading = false
   var zenGitHubBoardRequestGeneration = 0
+  @Published var globalActivityRecords: [ForgeRecord] = []
+  @Published var globalActivityLoading = false
+  @Published var globalActivityError: String?
   @Published var records: [ForgeRecord] = []
   @Published var selectedRecord: String?
   @Published var recordDetail: SemanticRecordDetail?

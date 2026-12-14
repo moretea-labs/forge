@@ -82,7 +82,9 @@ enum DetaillessActivityProjectionEngine {
     ).lowercased()
     let requirementActive = isRequirementOpen(state: record.state, taskStatus: record.taskStatus)
     let runStatus =
-      (autopilot?.runStatus)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+      (autopilot?.runStatus ?? record.observedRunStatus)?.trimmingCharacters(
+        in: .whitespacesAndNewlines
+      ).lowercased() ?? ""
     // Requirement acceptance belongs to the canonical Requirement, not a Run or its evidence.
     if ["cancelled", "canceled"].contains(normalizedState) {
       return (false, false, .cancelled)
@@ -93,7 +95,7 @@ enum DetaillessActivityProjectionEngine {
     if !requirementActive {
       return (false, false, .unknown)
     }
-    if (autopilot?.hasPendingProcessRecovery == true)
+    if (autopilot?.hasPendingProcessRecovery == true || record.observedRunRecoveryPending)
       && autopilot?.runtimeActive != true
     {
       return (true, false, .unknown)
@@ -101,7 +103,8 @@ enum DetaillessActivityProjectionEngine {
     if autopilot?.runtimeActive == true {
       return (true, true, .running)
     }
-    if autopilot?.requiresReapproval == true || runStatus == "waiting_approval"
+    if autopilot?.requiresReapproval == true || record.observedRunRequiresReapproval
+      || runStatus == "waiting_approval"
       || ["waiting_decision", "waiting_for_user"].contains(normalizedState)
     {
       return (true, false, .waitingDecision)
@@ -131,14 +134,15 @@ enum DetaillessActivityProjectionEngine {
   static func build(
     records: [ForgeRecord],
     autopilotStatuses: [String: AutopilotStatusDetail],
-    projectName: String?
+    projectName: String?, projectNames: [String: String]? = nil
   ) -> [DetaillessActivityItem] {
     let requirements = records.filter { $0.kind == .requirement }
     let items: [DetaillessActivityItem] = requirements.map { record in
       let autopilot = autopilotStatuses[record.recordId]
       let derived = deriveStatus(record: record, autopilot: autopilot)
       let stageSummary: String
-      if let last = autopilot?.lastSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+      if let last = (autopilot?.lastSummary ?? record.progressSummary)?.trimmingCharacters(
+        in: .whitespacesAndNewlines),
         !last.isEmpty
       {
         stageSummary = last
@@ -166,13 +170,17 @@ enum DetaillessActivityProjectionEngine {
         taskRef: "req:\(record.recordId)",
         requirementId: record.recordId,
         title: record.title,
-        projectName: projectName,
+        projectName: projectNames == nil
+          ? projectName
+          : (record.projectId.map { projectNames?[$0] ?? $0 }
+            ?? (record.repositoryId != nil && record.projectAssociation != "unassigned"
+              ? "项目归属待核对" : nil)),
         status: derived.status,
         requirementActive: derived.requirementActive,
         actuallyRunning: derived.actuallyRunning,
         stageSummary: stageSummary,
         blocker: blocker,
-        updatedAt: autopilot?.updatedAt,
+        updatedAt: autopilot?.updatedAt ?? record.observedUpdatedAt,
         currentPlanId: autopilot?.currentPlanId,
         runId: autopilot?.runId,
         model: autopilot?.model,

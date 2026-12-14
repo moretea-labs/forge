@@ -56,7 +56,8 @@ struct ActivityHoverTaskPopover: View {
                     Text(item.blocker ?? item.stageSummary)
                       .font(.system(size: 11))
                       .foregroundStyle(
-                        item.blocker != nil ? theme.semantic.decision.color : theme.ink.secondary.color
+                        item.blocker != nil
+                          ? theme.semantic.decision.color : theme.ink.secondary.color
                       )
                       .lineLimit(1)
                   }
@@ -109,11 +110,7 @@ struct ActivityCornerPanelView: View {
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessActivityItem] {
-    DetaillessActivityProjectionEngine.build(
-      records: model.records,
-      autopilotStatuses: model.planningAutopilotStatuses,
-      projectName: model.semanticProject?.displayName ?? model.project?.displayName
-    )
+    model.globalActivityItems
   }
 
   private var filteredItems: [DetaillessActivityItem] {
@@ -278,7 +275,8 @@ struct ActivityCornerPanelView: View {
                     Text(item.blocker ?? item.stageSummary)
                       .font(.system(size: 11.5))
                       .foregroundStyle(
-                        item.blocker != nil ? theme.semantic.decision.color : theme.ink.secondary.color
+                        item.blocker != nil
+                          ? theme.semantic.decision.color : theme.ink.secondary.color
                       )
                       .lineLimit(isSelected ? 4 : 2)
                       .frame(maxWidth: .infinity, alignment: .leading)
@@ -318,7 +316,7 @@ struct ActivityCornerPanelView: View {
     }
     .background(theme.surfaces.canvasOpaque.color)
     .task {
-      await model.refreshPlanningAutopilotStatuses()
+      await model.loadGlobalActivity()
     }
   }
 }

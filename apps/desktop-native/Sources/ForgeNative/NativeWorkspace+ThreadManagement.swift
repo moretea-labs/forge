@@ -33,7 +33,7 @@ extension NativeWorkspace {
     provider providerOverride: String? = nil,
     requirementId: String? = nil,
     planId: String? = nil,
-    readOnly: Bool = false
+    readOnly: Bool = false, taskBinding: GlobalTaskConversationBinding? = nil
   ) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !busy else {
@@ -47,10 +47,11 @@ extension NativeWorkspace {
       : requestedProvider
     let profile = localApiSettings?.profile(providerId: provider)
     let item = ChatThread(
-      repoId: repoId,
-      checkoutId: checkoutId,
-      projectId: selectedProjectId,
-      requirementId: requirementId,
+      repoId: taskBinding == nil ? repoId : taskBinding?.repositoryId,
+      checkoutId: taskBinding == nil ? checkoutId : taskBinding?.checkoutId,
+      projectId: taskBinding == nil ? selectedProjectId : taskBinding?.projectId,
+      requirementId: taskBinding?.requirementId ?? requirementId,
+      canonicalTaskBinding: taskBinding == nil ? nil : true,
       planId: planId,
       readOnly: readOnly ? true : nil,
       readOnlyRepoId: readOnly ? repoId : nil,
@@ -94,6 +95,7 @@ extension NativeWorkspace {
     }
     let requirement = requirementId?.trimmingCharacters(in: .whitespacesAndNewlines)
     let plan = planId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    threads[index].canonicalTaskBinding = nil
     threads[index].requirementId = requirement?.isEmpty == false ? requirement : nil
     threads[index].planId = plan?.isEmpty == false ? plan : nil
     threads[index].updatedAt = Date()

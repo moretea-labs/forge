@@ -509,6 +509,7 @@ struct ChatThread: Codable, Identifiable {
   var projectId: String? = nil
   // Optional durable planning context. Project/checkout remains sufficient for ordinary Agent use.
   var requirementId: String? = nil
+  var canonicalTaskBinding: Bool? = nil
   var planId: String? = nil
   var readOnly: Bool? = nil
   var readOnlyRepoId: String? = nil

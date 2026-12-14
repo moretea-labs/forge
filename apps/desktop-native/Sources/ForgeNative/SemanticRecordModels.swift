@@ -15,6 +15,15 @@ struct ForgeRecord: Identifiable {
   var taskStatus: String? = nil
   var priority: String? = nil
   var assignee: String? = nil
+  var projectId: String? = nil
+  var projectAssociation: String? = nil
+  var repositoryId: String? = nil
+  var parentRequirementId: String? = nil
+  var progressSummary: String? = nil
+  var observedUpdatedAt: String? = nil
+  var observedRunStatus: String? = nil
+  var observedRunRequiresReapproval = false
+  var observedRunRecoveryPending = false
   var id: String { "\(kind.rawValue):\(recordId)" }
 }
 struct RequirementDependencyDetail: Identifiable {

@@ -30,13 +30,9 @@ struct ActivityWorkspaceView: View {
   @State private var controllingRequirementId: String?
   @Environment(\.forgeTheme) private var theme
 
-  private var projectedItems: [DetaillessActivityItem] {
-    DetaillessActivityProjectionEngine.build(
-      records: model.records,
-      autopilotStatuses: model.planningAutopilotStatuses,
-      projectName: model.semanticProject?.displayName ?? model.project?.displayName
-    )
-  }
+  @State private var detail: RequirementRecordDetail?
+  @State private var detailError: String?
+  @State private var detailGeneration = 0
 
   private func matchingItems(_ allItems: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
@@ -66,7 +62,7 @@ struct ActivityWorkspaceView: View {
   }
 
   var body: some View {
-    let allItems = filter == .schedules ? [] : projectedItems
+    let allItems = filter == .schedules ? [] : model.globalActivityItems
     let filteredItems = matchingItems(allItems)
     let selectedItem = filteredItems.first { $0.id == selectedItemId } ?? filteredItems.first
     let runningCount = allItems.filter(\.actuallyRunning).count
@@ -95,9 +91,14 @@ struct ActivityWorkspaceView: View {
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
             helpText: "刷新活动",
-            isLoading: filter == .schedules ? model.schedulesLoading : false
+            isLoading: filter == .schedules ? model.schedulesLoading : model.globalActivityLoading
           ) {
-            Task { await reloadActiveTab() }
+            Task {
+              await reloadActiveTab()
+              if let id = detail?.requirementId, filter != .schedules {
+                await readDetail(id)
+              }
+            }
           }
         }
       },
@@ -123,7 +124,12 @@ struct ActivityWorkspaceView: View {
               .padding(.top, 14)
               .padding(.bottom, 8)
 
-              if filteredItems.isEmpty {
+              if let problem = model.globalActivityError {
+                Text("活动未能更新。" + problem).font(.caption).textSelection(.enabled)
+              }
+              if model.globalActivityLoading && allItems.isEmpty {
+                ProgressView("正在读取全部任务…")
+              } else if filteredItems.isEmpty && model.globalActivityError == nil {
                 ScrollView {
                   let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                   if !trimmed.isEmpty {
@@ -194,6 +200,9 @@ struct ActivityWorkspaceView: View {
                 .fill(theme.strokes.hairline.color)
                 .frame(width: 0.5)
               activityDetailPane(detail)
+                .task(id: detail.requirementId) {
+                  await readDetail(detail.requirementId)
+                }
                 .frame(width: 390)
                 .frame(maxHeight: .infinity)
             }
@@ -202,6 +211,22 @@ struct ActivityWorkspaceView: View {
       }
     )
     .task(id: filter == .schedules) { await reloadActiveTab() }
+  }
+
+  private func readDetail(_ id: String) async {
+    detailGeneration += 1
+    let generation = detailGeneration
+    detail = nil
+    detailError = nil
+    do {
+      let result = try await model.readGlobalRequirementDetail(id)
+      guard !Task.isCancelled, detailGeneration == generation else { return }
+      detail = result
+    } catch {
+      if !Task.isCancelled && detailGeneration == generation {
+        detailError = error.localizedDescription
+      }
+    }
   }
 
   private func activityDetailPane(_ item: DetaillessActivityItem) -> some View {
@@ -232,6 +257,34 @@ struct ActivityWorkspaceView: View {
             Text(item.taskRef)
               .font(.system(size: 11, design: .monospaced))
               .foregroundStyle(theme.ink.tertiary.color)
+          }
+
+          if let detail, detail.requirementId == item.requirementId {
+            if !detail.outcomeStatement.isEmpty {
+              Text("目标").font(.headline)
+              Text(detail.outcomeStatement).textSelection(.enabled)
+            }
+            if !detail.progressSummary.isEmpty {
+              Text("当前进展").font(.headline)
+              Text(detail.progressSummary).textSelection(.enabled)
+            }
+            if !detail.blockingDependencyIds.isEmpty {
+              Text("等待任务 " + detail.blockingDependencyIds.joined(separator: "、"))
+            }
+            if !detail.remainingWork.isEmpty {
+              DisclosureGroup("尚待完成") {
+                Text(detail.remainingWork.joined(separator: "\n")).textSelection(.enabled)
+              }
+            }
+            if !detail.acceptedEvidenceRefs.isEmpty {
+              Text("已验收成果").font(.headline)
+              Text(detail.acceptedEvidenceRefs.joined(separator: "\n")).textSelection(.enabled)
+            }
+          } else if let detailError {
+            Text(detailError).textSelection(.enabled)
+            Button("重新读取详情") { Task { await readDetail(item.requirementId) } }
+          } else {
+            ProgressView("正在核对任务…")
           }
 
           if detailMode == .tree {
@@ -341,7 +394,10 @@ struct ActivityWorkspaceView: View {
         .frame(height: 0.5)
 
       HStack(spacing: 6) {
-        let isBusy = controllingRequirementId == item.requirementId || model.autopilotLoading
+        let isBusy =
+          model.planningAutopilotStatuses[item.requirementId] == nil
+          || model.globalActivityError != nil || controllingRequirementId == item.requirementId
+          || model.autopilotLoading
         let outcomeUnknown = model.autopilotOutcomeUnknown(for: item.requirementId)
         if item.actuallyRunning && !outcomeUnknown {
           Button("暂停") {
@@ -349,7 +405,7 @@ struct ActivityWorkspaceView: View {
           }
           .buttonStyle(.forgeSecondary)
           .disabled(isBusy)
-        } else if item.status == .waitingDecision && !outcomeUnknown {
+        } else if item.status == .paused && !outcomeUnknown {
           Button("恢复") {
             runAutopilotControl(item, operation: "resume")
           }
@@ -364,15 +420,20 @@ struct ActivityWorkspaceView: View {
           .disabled(isBusy)
         }
         Spacer()
-        Button("工作区") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.project)
+        if item.status == .waitingDecision {
+          Button("待我确认") {
+            NotificationCenter.default.post(
+              name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
+          }
+          .buttonStyle(.forgeGhost)
         }
-        .buttonStyle(.forgeGhost)
-        Button("继续对话 →") {
-          onContinueInBot("继续处理任务 \(item.title) (\(item.taskRef))")
+        if item.requirementActive {
+          Button("继续对话 →") {
+            onContinueInBot(item.requirementId)
+          }
+          .buttonStyle(.forgePrimary)
+          .disabled(model.busy)
         }
-        .buttonStyle(.forgePrimary)
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
@@ -383,13 +444,17 @@ struct ActivityWorkspaceView: View {
   private func runAutopilotControl(_ item: DetaillessActivityItem, operation: String) {
     controllingRequirementId = item.requirementId
     Task {
-      let detail = model.planningAutopilotStatuses[item.requirementId]
+      defer { controllingRequirementId = nil }
+      guard let detail = model.planningAutopilotStatuses[item.requirementId],
+        model.globalActivityError == nil,
+        !model.autopilotOutcomeUnknown(for: item.requirementId)
+      else { return }
       _ = await model.controlAutopilot(
         requirementId: item.requirementId,
         operation: operation,
-        expectedRequirementRevision: detail?.requirementRevision
+        expectedRequirementRevision: detail.requirementRevision
       )
-      controllingRequirementId = nil
+      await model.loadGlobalActivity()
     }
   }
 
@@ -522,8 +587,9 @@ struct ActivityWorkspaceView: View {
       await model.loadSchedulePage()
     } else {
       model.page = .requirement
-      await model.loadPage()
-      await model.refreshPlanningAutopilotStatuses()
+      async let statuses: Void = model.refreshPlanningAutopilotStatuses()
+      await model.loadGlobalActivity()
+      await statuses
     }
   }
 

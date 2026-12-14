@@ -1,3 +1,4 @@
+mod global_activity;
 // One-shot typed IPC adapter for the native SwiftUI client.
 // Reuses the exact Forge MCP and Keychain implementations in main.rs.
 // No daemon, extra token store, shell execution, or general tool gateway.
@@ -275,6 +276,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         }
         "read_project_overview" => read_project_overview(required(args, "repoId")?).await,
         "read_github_project_items" => read_github_project_items(required(args, "repoId")?).await,
+        "read_global_requirements" | "read_global_requirement_detail" => {
+            global_activity::read(operation, args).await
+        }
         "read_project_requirement_list" => {
             read_project_requirement_list(
                 optional_project_text(args, "projectId", 512)?,
@@ -825,9 +829,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
-        "read_event_rules" => {
-            read_event_rules(args.get("limit").and_then(Value::as_u64)).await
-        }
+        "read_event_rules" => read_event_rules(args.get("limit").and_then(Value::as_u64)).await,
         "read_workflow_policies" => read_workflow_policies(),
         "save_workflow_policy" => save_workflow_policy(
             required_bounded(args, "workflowId", 160)?,
@@ -859,9 +861,9 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             required_bounded(args, "credentialRef", 96)?,
             optional_project_text(args, "reason", 240)?,
         ),
-        "run_local_security_scan" => run_local_security_scan(
-            optional_project_text(args, "repoRoot", 1024)?,
-        ),
+        "run_local_security_scan" => {
+            run_local_security_scan(optional_project_text(args, "repoRoot", 1024)?)
+        }
         "ext_catalog" => {
             call_runtime_tool(
                 "capability_execute",
@@ -1521,7 +1523,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn native_api_turn_protocol_is_typed_and_separate_from_one_shot_bridge() {
         let request = parse_api_turn_request(&json!({
@@ -2155,19 +2156,15 @@ mod tests {
             "FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED"
         );
 
-        let bad_limit = tauri::async_runtime::block_on(dispatch(
-            "read_event_rules",
-            &json!({ "limit": 201 }),
-        ));
+        let bad_limit =
+            tauri::async_runtime::block_on(dispatch("read_event_rules", &json!({ "limit": 201 })));
         assert_eq!(
             bad_limit.unwrap_err(),
             "FORGE_DESKTOP_EVENT_RULES_LIMIT_INVALID"
         );
 
-        let zero_limit = tauri::async_runtime::block_on(dispatch(
-            "read_event_rules",
-            &json!({ "limit": 0 }),
-        ));
+        let zero_limit =
+            tauri::async_runtime::block_on(dispatch("read_event_rules", &json!({ "limit": 0 })));
         assert_eq!(
             zero_limit.unwrap_err(),
             "FORGE_DESKTOP_EVENT_RULES_LIMIT_INVALID"
@@ -2189,7 +2186,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("forge-wf-policy-test-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "forge-wf-policy-test-{}-{nonce}",
+            std::process::id()
+        ));
         let path = dir.join("workflow-policies.json");
 
         assert!(load_workflow_policies_from_path(&path).unwrap().is_empty());
@@ -2220,14 +2220,9 @@ mod tests {
         assert_eq!(policies[1]["workflowId"], "repo-review-verify");
 
         // Update existing policy without clobbering sibling entries
-        let updated = save_workflow_policy_to_path(
-            &path,
-            "content-publish".into(),
-            false,
-            false,
-            None,
-        )
-        .unwrap();
+        let updated =
+            save_workflow_policy_to_path(&path, "content-publish".into(), false, false, None)
+                .unwrap();
         let reloaded = load_workflow_policies_from_path(&path).unwrap();
         assert_eq!(reloaded.len(), 2);
         assert_eq!(updated["policies"][0]["allowAutoLogin"], false);

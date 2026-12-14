@@ -70,7 +70,7 @@ struct ForgeShellView: View {
   }
 
   private var runningCount: Int {
-    model.planningAutopilotStatuses.values.filter { $0.runtimeActive }.count
+    model.globalActivityItems.filter(\.actuallyRunning).count
   }
 
   private var pendingInboxCount: Int {
@@ -106,9 +106,7 @@ struct ForgeShellView: View {
           selectedItemId: $activityPanelSelectedId,
           onClose: { activityPanelOpen = false },
           onContinueInBot: { itemId in
-            activityPanelOpen = false
-            selectDestination(.bot)
-            model.draft = "继续查看并推进任务 \(itemId)"
+            continueTask(itemId)
           }
         )
         .frame(width: 368)
@@ -123,6 +121,7 @@ struct ForgeShellView: View {
     .toolbar(.hidden, for: .windowToolbar)
     .task {
       await model.refreshExtensionCatalog()
+      if destination != .activity { await model.loadGlobalActivity() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .forgeNavigateDestination)) { note in
       guard let next = note.object as? DetaillessDestination else { return }
@@ -210,6 +209,16 @@ struct ForgeShellView: View {
     }
   }
 
+  private func continueTask(_ id: String) {
+    Task {
+      if !id.isEmpty {
+        guard await model.prepareGlobalTaskConversation(id) else { return }
+      }
+      activityPanelOpen = false
+      selectDestination(.bot)
+    }
+  }
+
   private func selectDestination(_ next: DetaillessDestination) {
     activeSubsystemId = nil
     destinationRaw = next.rawValue
@@ -218,10 +227,6 @@ struct ForgeShellView: View {
       if model.page != .agent { model.page = .agent }
     case .activity:
       if model.page != .requirement { model.page = .requirement }
-      Task {
-        await model.loadPage()
-        await model.refreshPlanningAutopilotStatuses()
-      }
     case .project:
       if model.page != .requirement { model.page = .requirement }
       Task {
@@ -276,9 +281,8 @@ struct ForgeShellView: View {
           sidebarCollapsed: $sidebarCollapsed,
           filter: $activityFilter,
           selectedItemId: $selectedActivityItemId,
-          onContinueInBot: { prompt in
-            selectDestination(.bot)
-            model.draft = prompt
+          onContinueInBot: { itemId in
+            continueTask(itemId)
           }
         )
       case .project:
@@ -576,18 +580,13 @@ struct ForgeShellView: View {
     .accessibilityIdentifier("forge.shell.sidebar")
   }
 
-  private var activityCornerItems: [DetaillessActivityItem] {
-    DetaillessActivityProjectionEngine.build(
-      records: model.records,
-      autopilotStatuses: model.planningAutopilotStatuses,
-      projectName: model.semanticProject?.displayName ?? model.project?.displayName
-    )
-  }
-
   private var activityCornerEntry: some View {
-    let items = activityCornerItems
+    let items = model.globalActivityItems
     let hasAttention =
-      model.busy || items.contains { $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked }
+      model.busy
+      || items.contains {
+        $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
+      }
 
     return VStack(alignment: .trailing, spacing: 6) {
       Button {

@@ -196,7 +196,35 @@ extension NativeWorkspace {
       error = "自动精化进行中，请先停止当前精化再发送。"
       return
     }
-    await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
+    if threads[index].canonicalTaskBinding == true {
+      guard let taskId = threads[index].requirementId else {
+        self.error = "缺少已绑定的任务 ID，请从任务列表重新进入。"
+        return
+      }
+      let generation = projectContextGeneration
+      do {
+        let target = try await resolveGlobalTaskConversation(taskId)
+        guard !Task.isCancelled, !busy, selectedThreadId == id,
+          projectContextGeneration == generation,
+          threads.indices.contains(index), threads[index].id == id,
+          target.binding.matches(threads[index]),
+          draft.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
+        else {
+          if selectedThreadId == id {
+            self.error = "任务归属、checkout 或输入已改变，请从任务列表重新核对。"
+          }
+          return
+        }
+      } catch {
+        if selectedThreadId == id { self.error = error.localizedDescription }
+        return
+      }
+    } else {
+      await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
+    }
+    guard !busy, selectedThreadId == id, threads.indices.contains(index), threads[index].id == id,
+      draft.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
+    else { return }
     let turnProvider = selectedProvider
     if let reason = agentSendBlockReason {
       self.error = reason
