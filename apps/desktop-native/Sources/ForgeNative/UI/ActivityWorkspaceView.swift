@@ -30,7 +30,7 @@ struct ActivityWorkspaceView: View {
   @State private var controllingRequirementId: String?
   @Environment(\.forgeTheme) private var theme
 
-  private var allItems: [DetaillessActivityItem] {
+  private var projectedItems: [DetaillessActivityItem] {
     DetaillessActivityProjectionEngine.build(
       records: model.records,
       autopilotStatuses: model.planningAutopilotStatuses,
@@ -38,7 +38,7 @@ struct ActivityWorkspaceView: View {
     )
   }
 
-  private var filteredItems: [DetaillessActivityItem] {
+  private func matchingItems(_ allItems: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
       switch filter {
       case .all:
@@ -65,16 +65,11 @@ struct ActivityWorkspaceView: View {
     }
   }
 
-  private var selectedItem: DetaillessActivityItem? {
-    if let selectedItemId, let match = filteredItems.first(where: { $0.id == selectedItemId }) {
-      return match
-    }
-    return filteredItems.first
-  }
-
-  private var runningCount: Int { allItems.filter(\.actuallyRunning).count }
-
   var body: some View {
+    let allItems = filter == .schedules ? [] : projectedItems
+    let filteredItems = matchingItems(allItems)
+    let selectedItem = filteredItems.first { $0.id == selectedItemId } ?? filteredItems.first
+    let runningCount = allItems.filter(\.actuallyRunning).count
     ForgePageShell(
       title: "活动",
       statusPill: runningCount > 0 ? (.running, "\(runningCount) 项推进中") : nil,
@@ -105,109 +100,108 @@ struct ActivityWorkspaceView: View {
             Task { await reloadActiveTab() }
           }
         }
-      }
-    ) {
-      if filter == .schedules {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 16) {
-            schedulesSection
-          }
-          .frame(maxWidth: 920, alignment: .leading)
-          .padding(theme.metrics.canvasPadding)
-        }
-        .task(id: filter) { await reloadActiveTab() }
-      } else {
-        HStack(spacing: 0) {
-          VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-              ForgeSearchField(placeholder: "筛选活动标题、编号或阻塞原因…", text: $searchQuery)
-              if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForgeMetaBadge(text: "\(filteredItems.count) / \(allItems.count)", tone: .neutral)
-              }
+      },
+      content: {
+        if filter == .schedules {
+          ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+              schedulesSection
             }
-            .padding(.horizontal, theme.metrics.canvasPadding)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-
-            if filteredItems.isEmpty {
-              ScrollView {
-                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                  ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
-                    Button("清空搜索") {
-                      searchQuery = ""
-                    }
-                    .buttonStyle(.forgeSecondary)
-                  }
-                  .padding(.horizontal, theme.metrics.canvasPadding)
-                  .padding(.vertical, 8)
-                } else {
-                  ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
-                    Button("在对话中交代新任务") {
-                      onContinueInBot("")
-                    }
-                    .buttonStyle(.forgeSecondary)
-                  }
-                  .padding(.horizontal, theme.metrics.canvasPadding)
-                  .padding(.vertical, 8)
+            .frame(maxWidth: 920, alignment: .leading)
+            .padding(theme.metrics.canvasPadding)
+          }
+        } else {
+          HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+              HStack(spacing: 8) {
+                ForgeSearchField(placeholder: "筛选活动标题、编号或阻塞原因…", text: $searchQuery)
+                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  ForgeMetaBadge(text: "\(filteredItems.count) / \(allItems.count)", tone: .neutral)
                 }
               }
-            } else {
-              ScrollView {
-                ForgeListContainer {
-                  ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
-                    let isSelected = selectedItem?.id == item.id
-                    Button {
-                      selectedItemId = item.id
-                    } label: {
-                      ForgeListRow(
-                        showDivider: idx < filteredItems.count - 1,
-                        selected: isSelected,
-                        verticalPadding: 10
-                      ) {
-                        HStack(spacing: 10) {
-                          ForgeStatusDot(status: item.status)
-                          VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                              .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                              .foregroundStyle(theme.ink.primary.color)
-                              .lineLimit(1)
-                            Text(item.blocker ?? item.stageSummary)
-                              .font(.system(size: 11.5))
-                              .foregroundStyle(
-                                item.blocker != nil
-                                  ? theme.semantic.decision.color : theme.ink.secondary.color
-                              )
-                              .lineLimit(1)
+              .padding(.horizontal, theme.metrics.canvasPadding)
+              .padding(.top, 14)
+              .padding(.bottom, 8)
+
+              if filteredItems.isEmpty {
+                ScrollView {
+                  let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                  if !trimmed.isEmpty {
+                    ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
+                      Button("清空搜索") {
+                        searchQuery = ""
+                      }
+                      .buttonStyle(.forgeSecondary)
+                    }
+                    .padding(.horizontal, theme.metrics.canvasPadding)
+                    .padding(.vertical, 8)
+                  } else {
+                    ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
+                      Button("在对话中交代新任务") {
+                        onContinueInBot("")
+                      }
+                      .buttonStyle(.forgeSecondary)
+                    }
+                    .padding(.horizontal, theme.metrics.canvasPadding)
+                    .padding(.vertical, 8)
+                  }
+                }
+              } else {
+                ScrollView {
+                  ForgeListContainer {
+                    ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
+                      let isSelected = selectedItem?.id == item.id
+                      Button {
+                        selectedItemId = item.id
+                      } label: {
+                        ForgeListRow(
+                          showDivider: idx < filteredItems.count - 1,
+                          selected: isSelected,
+                          verticalPadding: 10
+                        ) {
+                          HStack(spacing: 10) {
+                            ForgeStatusDot(status: item.status)
+                            VStack(alignment: .leading, spacing: 2) {
+                              Text(item.title)
+                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(theme.ink.primary.color)
+                                .lineLimit(1)
+                              Text(item.blocker ?? item.stageSummary)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(
+                                  item.blocker != nil
+                                    ? theme.semantic.decision.color : theme.ink.secondary.color
+                                )
+                                .lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            ForgeStatusPill(status: item.status)
                           }
-                          Spacer(minLength: 8)
-                          ForgeStatusPill(status: item.status)
                         }
                       }
+                      .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                   }
+                  .padding(.horizontal, theme.metrics.canvasPadding)
+                  .padding(.vertical, 8)
                 }
-                .padding(.horizontal, theme.metrics.canvasPadding)
-                .padding(.vertical, 8)
               }
             }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .task(id: filter) { await reloadActiveTab() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-          if let detail = selectedItem {
-            Rectangle()
-              .fill(theme.strokes.hairline.color)
-              .frame(width: 0.5)
-            activityDetailPane(detail)
-              .frame(width: 390)
-              .frame(maxHeight: .infinity)
+            if let detail = selectedItem {
+              Rectangle()
+                .fill(theme.strokes.hairline.color)
+                .frame(width: 0.5)
+              activityDetailPane(detail)
+                .frame(width: 390)
+                .frame(maxHeight: .infinity)
+            }
           }
         }
-        .task(id: filter) { await reloadActiveTab() }
       }
-    }
+    )
+    .task(id: filter == .schedules) { await reloadActiveTab() }
   }
 
   private func activityDetailPane(_ item: DetaillessActivityItem) -> some View {
@@ -309,7 +303,9 @@ struct ActivityWorkspaceView: View {
             VStack(alignment: .leading, spacing: 5) {
               detailLine("来源", autopilot != nil ? "Forge Autopilot" : "项目需求状态")
               if let planId = item.currentPlanId { detailLine("计划", planId) }
-              if let opId = autopilot?.pendingProcessId ?? autopilot?.pendingCommandRequestId ?? item.runId {
+              if let opId = autopilot?.pendingProcessId ?? autopilot?.pendingCommandRequestId
+                ?? item.runId
+              {
                 detailLine("操作", opId)
               }
               if let usedModel = item.model, !usedModel.isEmpty { detailLine("模型", usedModel) }
@@ -324,12 +320,15 @@ struct ActivityWorkspaceView: View {
               if let autopilot, autopilot.toolCalls > 0 || autopilot.totalTokens > 0 {
                 let toolCap = autopilot.maxToolCalls.map { "/\($0)" } ?? ""
                 let tokenCap = autopilot.maxTotalTokens.map { "/\($0)" } ?? ""
-                detailLine("调用", "\(autopilot.toolCalls)\(toolCap) 次 · \(autopilot.totalTokens)\(tokenCap) tok")
+                detailLine(
+                  "调用",
+                  "\(autopilot.toolCalls)\(toolCap) 次 · \(autopilot.totalTokens)\(tokenCap) tok")
               }
               detailLine("证据", "\(item.evidenceCount) 条")
               detailLine(
                 "观测",
-                (autopilot?.updatedAt ?? item.updatedAt).flatMap { $0.isEmpty ? nil : $0 } ?? "未知 (Stale)"
+                (autopilot?.updatedAt ?? item.updatedAt).flatMap { $0.isEmpty ? nil : $0 }
+                  ?? "未知 (Stale)"
               )
             }
           }

@@ -43,6 +43,8 @@ export interface CanonicalRequirementProjectionInput {
     AutopilotRunSummary,
     'runId' | 'status' | 'currentPlanId' | 'lastSummary' | 'stopReason' | 'evidenceRefs' | 'usage' | 'updatedAt'
   > | null;
+  /** Live Runtime observation, independent of the last recorded Run. */
+  runtimeActive?: boolean;
   activeProcessId?: string;
   pendingDecisionTitle?: string;
   routeProviderId?: string;
@@ -98,12 +100,6 @@ function isRequirementOpen(status: string): boolean {
   return !['done', 'completed', 'closed', 'cancelled', 'archived'].includes(normalized);
 }
 
-function isRunActuallyRunning(run: CanonicalRequirementProjectionInput['activeRun']): boolean {
-  if (!run) return false;
-  const status = String(run.status).trim().toLowerCase();
-  return status === 'running' || status === 'active' || status === 'executing';
-}
-
 function deriveExecutionState(input: CanonicalRequirementProjectionInput): {
   requirementActive: boolean;
   actuallyRunning: boolean;
@@ -112,19 +108,30 @@ function deriveExecutionState(input: CanonicalRequirementProjectionInput): {
   const normalizedStatus = input.status.trim().toLowerCase();
   const requirementActive = isRequirementOpen(input.status);
   const runStatus = input.activeRun ? String(input.activeRun.status).trim().toLowerCase() : '';
-  const actuallyRunning = isRunActuallyRunning(input.activeRun);
-  const hasEvidence =
-    (input.acceptedEvidenceCount ?? 0) > 0 ||
-    (input.evidenceRefs?.length ?? 0) > 0 ||
-    (input.activeRun?.evidenceRefs?.length ?? 0) > 0;
-
-  if (normalizedStatus === 'cancelled' || normalizedStatus === 'canceled' || runStatus === 'cancelled' || runStatus === 'canceled') {
+  if (normalizedStatus === 'cancelled' || normalizedStatus === 'canceled') {
     return { requirementActive: false, actuallyRunning: false, executionState: 'cancelled' };
   }
-  if (actuallyRunning) {
+  if (normalizedStatus === 'done' || normalizedStatus === 'completed') {
+    if (input.deliveryResolution && input.deliveryResolution.outcome !== 'completed') {
+      return {
+        requirementActive: true,
+        actuallyRunning: false,
+        executionState: input.deliveryResolution.outcome === 'blocked' ? 'blocked' : 'idle_requirement',
+      };
+    }
+    return { requirementActive: false, actuallyRunning: false, executionState: 'completed' };
+  }
+  if (!requirementActive) {
+    return { requirementActive: false, actuallyRunning: false, executionState: 'unknown' };
+  }
+  if (input.runtimeActive === true) {
     return { requirementActive, actuallyRunning: true, executionState: 'running' };
   }
-  if (input.pendingDecisionTitle?.trim() || runStatus === 'waiting_approval' || normalizedStatus === 'waiting_decision') {
+  if (
+    input.pendingDecisionTitle?.trim() ||
+    runStatus === 'waiting_approval' ||
+    ['waiting_decision', 'waiting_for_user'].includes(normalizedStatus)
+  ) {
     return { requirementActive, actuallyRunning: false, executionState: 'waiting_decision' };
   }
   if (runStatus === 'paused' || normalizedStatus === 'paused') {
@@ -139,37 +146,23 @@ function deriveExecutionState(input: CanonicalRequirementProjectionInput): {
   const resolutionBlocked = input.deliveryResolution?.outcome === 'blocked';
   if (
     normalizedStatus === 'blocked' ||
+    runStatus === 'blocked' ||
     resolutionBlocked ||
     (input.blockingDependencyIds && input.blockingDependencyIds.length > 0)
   ) {
     return { requirementActive, actuallyRunning: false, executionState: 'blocked' };
   }
-  if (normalizedStatus === 'unknown' || normalizedStatus === 'stale' || runStatus === 'unknown') {
+  if (
+    ['unknown', 'stale'].includes(normalizedStatus) ||
+    ['unknown', 'stale', 'running', 'active', 'executing'].includes(runStatus)
+  ) {
     return { requirementActive, actuallyRunning: false, executionState: 'unknown' };
-  }
-  if (input.deliveryResolution && input.deliveryResolution.outcome !== 'completed') {
-    return { requirementActive: true, actuallyRunning: false, executionState: 'idle_requirement' };
-  }
-  if (normalizedStatus === 'done' || normalizedStatus === 'completed') {
-    return { requirementActive: false, actuallyRunning: false, executionState: 'completed' };
-  }
-  if (runStatus === 'completed') {
-    if (hasEvidence) {
-      return { requirementActive, actuallyRunning: false, executionState: 'completed' };
-    }
-    return { requirementActive, actuallyRunning: false, executionState: 'waiting_decision' };
-  }
-  if (!requirementActive) {
-    return { requirementActive: false, actuallyRunning: false, executionState: hasEvidence ? 'completed' : 'unknown' };
   }
   // Open Requirement with no active execution: explicitly distinct from running work.
   return { requirementActive: true, actuallyRunning: false, executionState: 'idle_requirement' };
 }
 
-function deriveCurrentStage(
-  state: DetaillessTaskExecutionState,
-  input: CanonicalRequirementProjectionInput,
-): string {
+function deriveCurrentStage(state: DetaillessTaskExecutionState, input: CanonicalRequirementProjectionInput): string {
   if (input.activeRun?.lastSummary?.trim()) return input.activeRun.lastSummary.trim();
   if (input.progressSummary?.trim()) return input.progressSummary.trim();
   switch (state) {
@@ -204,10 +197,7 @@ export function projectDetaillessTask(
   const { requirementActive, actuallyRunning, executionState } = deriveExecutionState(input);
   const rank = disclosureRank(disclosureLevel);
 
-  const evidenceSet = new Set<string>([
-    ...(input.evidenceRefs ?? []),
-    ...(input.activeRun?.evidenceRefs ?? []),
-  ]);
+  const evidenceSet = new Set<string>([...(input.evidenceRefs ?? []), ...(input.activeRun?.evidenceRefs ?? [])]);
   const artifactRefs = [...evidenceSet].slice(0, 20);
   const derivedAcceptedCount = input.acceptedEvidenceCount ?? input.deliveryResolution?.counts.accepted ?? 0;
   const evidenceCount = Math.max(derivedAcceptedCount, artifactRefs.length);
@@ -250,9 +240,7 @@ export function projectDetaillessTask(
     const blocker =
       executionState === 'blocked'
         ? input.activeRun?.stopReason?.trim() ||
-          (input.blockingDependencyIds?.length
-            ? `Blocked by ${input.blockingDependencyIds.join(', ')}`
-            : 'Blocked')
+          (input.blockingDependencyIds?.length ? `Blocked by ${input.blockingDependencyIds.join(', ')}` : 'Blocked')
         : executionState === 'failed'
           ? input.activeRun?.stopReason?.trim() || 'Execution failed'
           : undefined;

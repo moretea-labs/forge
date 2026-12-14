@@ -408,6 +408,10 @@
       "module": "ios",
       "resource": "temp-isolated"
     },
+    "tests/runtime/app-store-connect-release-extras.test.ts": {
+      "module": "ios",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/architecture-health.test.ts": {
       "module": "architecture",
       "resource": "temp-isolated",
@@ -492,6 +496,10 @@
     "tests/runtime/browser-native-session-service.test.ts": {
       "module": "browser",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/browser-native-window-inventory.test.ts": {
+      "module": "browser",
+      "resource": "temp-isolated"
     },
     "tests/runtime/browser-password-target-policy.test.ts": {
       "module": "browser",
@@ -709,6 +717,10 @@
       "module": "core",
       "resource": "temp-isolated"
     },
+    "tests/runtime/event-ledger-754.test.ts": {
+      "module": "process-runtime",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/event-model-decision-request.test.ts": {
       "module": "core",
       "resource": "pure"
@@ -736,6 +748,10 @@
     "tests/runtime/event-rule.test.ts": {
       "module": "core",
       "resource": "pure"
+    },
+    "tests/runtime/evidence-store-754.test.ts": {
+      "module": "core",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/executable-discovery.test.ts": {
       "module": "process-runtime",
@@ -904,6 +920,10 @@
     "tests/runtime/ios-remote-xpc-hid.test.ts": {
       "module": "ios",
       "resource": "pure"
+    },
+    "tests/runtime/ios-resource-scheduler.test.ts": {
+      "module": "process-runtime",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/ios-workflow-config.test.ts": {
       "module": "ios",

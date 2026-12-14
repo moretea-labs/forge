@@ -62,7 +62,8 @@ struct BotWorkspaceView: View {
   var body: some View {
     let isEmptyHero = messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
     ForgePageShell(
-      title: isEmptyHero ? "" : (model.thread?.title.isEmpty == false ? (model.thread?.title ?? "新对话") : "新对话"),
+      title: isEmptyHero
+        ? "" : (model.thread?.title.isEmpty == false ? (model.thread?.title ?? "新对话") : "新对话"),
       metaBadge: isEmptyHero ? nil : (statusTone, model.agentWorkspaceStatusLabel),
       showHeaderDivider: !isEmptyHero,
       trailing: {
@@ -90,37 +91,34 @@ struct BotWorkspaceView: View {
             .help("切换当前会话检查器")
           }
 
-
-
-
         }
-      }
-    ) {
-      HStack(spacing: 0) {
-        conversationColumn
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      },
+      content: {
+        HStack(spacing: 0) {
+          conversationColumn
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-        if inspectorVisible {
-          Rectangle()
-            .fill(theme.strokes.hairline.color)
-            .frame(width: 0.5)
-          BotInspectorPanel(
-            model: model,
-            extensionHost: extensionHost,
-            inspectorVisible: $inspectorVisible,
-            inspectorTab: $inspectorTab,
-            messages: messages,
-            activeAutopilotItems: activeAutopilotItems,
-            onChooseImages: chooseImages,
-            onChooseContextFiles: chooseContextFiles
-          )
-          .frame(width: 360)
+          if inspectorVisible {
+            Rectangle()
+              .fill(theme.strokes.hairline.color)
+              .frame(width: 0.5)
+            BotInspectorPanel(
+              model: model,
+              extensionHost: extensionHost,
+              inspectorVisible: $inspectorVisible,
+              inspectorTab: $inspectorTab,
+              messages: messages,
+              activeAutopilotItems: activeAutopilotItems,
+              onChooseImages: chooseImages,
+              onChooseContextFiles: chooseContextFiles
+            )
+            .frame(width: 360)
             .frame(maxHeight: .infinity)
+          }
         }
-      }
 
-      .animation(.easeOut(duration: 0.12), value: showProjectPopover)
-    }
+        .animation(.easeOut(duration: 0.12), value: showProjectPopover)
+      })
   }
 
   // MARK: - Conversation Column
@@ -142,7 +140,7 @@ struct BotWorkspaceView: View {
             ForgeBotMascotView(
               isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             )
-            Text("有什么可以帮你？")
+            Text(model.selectedProviderReady ? "有什么可以帮你？" : "可以先写下你的想法")
               .font(.system(size: 15, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
           }
@@ -154,8 +152,10 @@ struct BotWorkspaceView: View {
       } else {
         ScrollViewReader { proxy in
           ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-              if isAgentDetailMode && (model.busy || model.liveActivity != nil || !activeAutopilotItems.isEmpty) {
+            LazyVStack(alignment: .leading, spacing: 24) {
+              if isAgentDetailMode
+                && (model.busy || model.liveActivity != nil || !activeAutopilotItems.isEmpty)
+              {
                 inlineActivityStrip
               }
               ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
@@ -240,7 +240,8 @@ struct BotWorkspaceView: View {
         HStack {
           Spacer(minLength: 48)
           VStack(alignment: .trailing, spacing: 5) {
-            let imageLabels = (message.attachmentPaths ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }
+            let imageLabels =
+              (message.attachmentPaths ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }
               + (message.attachmentNames ?? [])
             if !imageLabels.isEmpty || !(message.contextPaths ?? []).isEmpty {
               HStack(spacing: 5) {
@@ -338,7 +339,8 @@ struct BotWorkspaceView: View {
             }
             .buttonStyle(.plain)
           }
-        } else if (message.toolActivityCount ?? 0) > 0 || (message.activityEvents?.isEmpty == false) {
+        } else if (message.toolActivityCount ?? 0) > 0 || (message.activityEvents?.isEmpty == false)
+        {
           Button {
             NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
           } label: {

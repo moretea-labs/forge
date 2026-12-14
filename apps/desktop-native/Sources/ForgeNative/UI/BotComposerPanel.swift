@@ -27,6 +27,16 @@ struct BotComposerPanel: View {
     )
   }
 
+  private var canSend: Bool {
+    !model.busy && !voiceDictation.blocksSend && model.selectedProviderReady
+      && !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private func submit() {
+    guard canSend, let threadId = model.selectedThreadId else { return }
+    Task { await model.send(expectedThreadId: threadId) }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       BotProjectPickerPopover(
@@ -35,6 +45,22 @@ struct BotComposerPanel: View {
         showRoutingPopover: $showRoutingPopover
       )
       .zIndex(20)
+
+      if !model.busy && !model.selectedProviderReady {
+        if let loading = model.agentOnboardingState.loadingLabel {
+          Text(loading)
+            .foregroundStyle(theme.ink.secondary.color)
+        } else {
+          Button {
+            NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
+          } label: {
+            Label("连接模型后即可发送", systemImage: "gearshape")
+          }
+          .buttonStyle(.forgeGhost)
+          .accessibilityIdentifier("bot.connectModel")
+          .help("打开模型与路由设置，保留当前草稿")
+        }
+      }
 
       if let activeError = voiceDictation.error ?? model.error, !activeError.isEmpty {
         composerErrorBanner(activeError)
@@ -162,12 +188,7 @@ struct BotComposerPanel: View {
         .padding(.top, 2)
         .padding(.bottom, 4)
         .accessibilityIdentifier("agent.composer")
-        .onSubmit {
-          guard !model.busy, !voiceDictation.blocksSend else { return }
-          let trimmed = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !trimmed.isEmpty || !model.pendingImageURLs.isEmpty else { return }
-          Task { await model.send() }
-        }
+        .onSubmit { submit() }
 
       HStack(spacing: 6) {
         ForgeFlatMenuTrigger(
@@ -251,12 +272,8 @@ struct BotComposerPanel: View {
           .accessibilityLabel("停止")
           .accessibilityIdentifier("agent.stop")
         } else {
-          let canSend =
-            !voiceDictation.blocksSend
-            && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              || !model.pendingImageURLs.isEmpty)
           Button {
-            Task { await model.send() }
+            submit()
           } label: {
             Image(systemName: "arrow.up")
               .font(.system(size: 12, weight: .semibold))
@@ -418,7 +435,8 @@ struct BotComposerPanel: View {
 
       if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
         ForEach(profiles) { profile in
-          let selected = oneOffModelOverride == profile.model && model.selectedProvider == profile.providerId
+          let selected =
+            oneOffModelOverride == profile.model && model.selectedProvider == profile.providerId
           routingMenuItem(title: profile.label, isSelected: selected) {
             model.selectThreadProvider(profile.providerId)
             oneOffModelOverride = profile.model

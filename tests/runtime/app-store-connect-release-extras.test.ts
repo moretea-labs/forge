@@ -29,6 +29,7 @@ function actionInput(
   controllerHome = join(repoRoot, '.controller'),
 ) {
   return {
+    origin: { surface: 'mcp' as const, actor: 'test' },
     repoId: 'repo_test',
     repoRoot,
     controllerHome,
@@ -62,7 +63,12 @@ describe('App Store Connect release, localization, and screenshot-delete extras 
     await executeAppStoreConnectPluginAction(
       actionInput(repoRoot, 'configure', { enabled: true, provider: 'mock' }, controllerHome),
     );
-    const manifest = buildAppStoreConnectPluginManifest(1, undefined, repoRoot, { repoRoot, controllerHome });
+    const manifest = buildAppStoreConnectPluginManifest(1, undefined, repoRoot, {
+      repoRoot,
+      controllerHome,
+      repoId: 'repo_test',
+      controllerScoped: false,
+    });
     expect(manifest.pluginVersion).toBe('1.15.0');
     expect(validatePluginManifestConformance(manifest).ok).toBe(true);
 
@@ -320,9 +326,7 @@ describe('App Store Connect release, localization, and screenshot-delete extras 
 
   test('delete_app_screenshot rejects mock mode explicitly', async () => {
     const repoRoot = createRoot();
-    await executeAppStoreConnectPluginAction(
-      actionInput(repoRoot, 'configure', { enabled: true, provider: 'mock' }),
-    );
+    await executeAppStoreConnectPluginAction(actionInput(repoRoot, 'configure', { enabled: true, provider: 'mock' }));
     await expect(
       executeAppStoreConnectPluginAction(
         actionInput(repoRoot, 'delete_app_screenshot', {

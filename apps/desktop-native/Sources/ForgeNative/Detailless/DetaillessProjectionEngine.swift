@@ -70,7 +70,7 @@ enum DetaillessActivityProjectionEngine {
 
   static func isRequirementOpen(state: String, taskStatus: String?) -> Bool {
     let raw = (taskStatus ?? state).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return !["done", "completed", "closed", "cancelled", "archived"].contains(raw)
+    return !["done", "completed", "closed", "cancelled", "canceled", "archived"].contains(raw)
   }
 
   static func deriveStatus(
@@ -82,52 +82,49 @@ enum DetaillessActivityProjectionEngine {
     ).lowercased()
     let requirementActive = isRequirementOpen(state: record.state, taskStatus: record.taskStatus)
     let runStatus =
-      autopilot?.runStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-    let actuallyRunning =
-      (autopilot?.runtimeActive == true)
-      || ["running", "active", "executing"].contains(runStatus)
-    let hasEvidence = !(autopilot?.evidenceRefs.isEmpty ?? true)
-
-    if ["cancelled", "canceled"].contains(normalizedState)
-      || ["cancelled", "canceled"].contains(runStatus)
-    {
+      (autopilot?.runStatus)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    // Requirement acceptance belongs to the canonical Requirement, not a Run or its evidence.
+    if ["cancelled", "canceled"].contains(normalizedState) {
       return (false, false, .cancelled)
     }
-    if actuallyRunning {
-      return (requirementActive, true, .running)
-    }
-    if autopilot?.requiresReapproval == true || runStatus == "waiting_approval"
-      || normalizedState == "waiting_decision"
-    {
-      return (requirementActive, false, .waitingDecision)
-    }
-    if runStatus == "paused" || normalizedState == "paused" {
-      return (requirementActive, false, .paused)
-    }
-    if runStatus == "queued" || normalizedState == "queued" {
-      return (requirementActive, false, .queued)
-    }
-    if runStatus == "failed" || runStatus == "error" || normalizedState == "failed" {
-      return (requirementActive, false, .failed)
-    }
-    if normalizedState == "blocked" {
-      return (requirementActive, false, .blocked)
-    }
-    if ["unknown", "stale"].contains(normalizedState) || runStatus == "unknown" {
-      return (requirementActive, false, .unknown)
-    }
-    if normalizedState == "done" || normalizedState == "completed" {
+    if ["done", "completed"].contains(normalizedState) {
       return (false, false, .delivered)
     }
-    if runStatus == "completed" {
-      if hasEvidence {
-        return (requirementActive, false, .delivered)
-      }
-      return (requirementActive, false, .waitingDecision)
-    }
     if !requirementActive {
-      return (false, false, hasEvidence ? .delivered : .unknown)
+      return (false, false, .unknown)
     }
+    if (autopilot?.hasPendingProcessRecovery == true)
+      && autopilot?.runtimeActive != true
+    {
+      return (true, false, .unknown)
+    }
+    if autopilot?.runtimeActive == true {
+      return (true, true, .running)
+    }
+    if autopilot?.requiresReapproval == true || runStatus == "waiting_approval"
+      || ["waiting_decision", "waiting_for_user"].contains(normalizedState)
+    {
+      return (true, false, .waitingDecision)
+    }
+    if runStatus == "paused" || normalizedState == "paused" {
+      return (true, false, .paused)
+    }
+    if runStatus == "queued" || normalizedState == "queued" {
+      return (true, false, .queued)
+    }
+    if runStatus == "failed" || runStatus == "error" || normalizedState == "failed" {
+      return (true, false, .failed)
+    }
+    if runStatus == "blocked" || normalizedState == "blocked" {
+      return (true, false, .blocked)
+    }
+    if ["unknown", "stale"].contains(normalizedState)
+      || ["unknown", "stale", "running", "active", "executing"].contains(runStatus)
+    {
+      return (true, false, .unknown)
+    }
+    // A stopped or cancelled Run does not end its parent Requirement.
+    // A successful Run alone also does not imply a user decision is pending.
     return (true, false, .idleRequirement)
   }
 

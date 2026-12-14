@@ -57,15 +57,15 @@ describe('Detailless Client Projection & Bot Delegation (#743 / #649)', () => {
     expect([...CLIENT_PRIMARY_DESTINATIONS]).toEqual(['bot', 'activity', 'project', 'inbox']);
     expect([...CLIENT_UTILITY_DESTINATIONS]).toEqual(['settings']);
 
-    expect(() =>
-      assertMobileReadyClientPayload({ endpoint: 'http://localhost:8787/api' }),
-    ).toThrow('CLIENT_MOBILE_BOUNDARY_VIOLATION');
-    expect(() =>
-      assertMobileReadyClientPayload({ path: '/Users/greyson/DevProjects/forge' }),
-    ).toThrow('CLIENT_MOBILE_BOUNDARY_VIOLATION');
-    expect(() =>
-      assertMobileReadyClientPayload({ storage: 'macOS Keychain' }),
-    ).toThrow('CLIENT_MOBILE_BOUNDARY_VIOLATION');
+    expect(() => assertMobileReadyClientPayload({ endpoint: 'http://localhost:8787/api' })).toThrow(
+      'CLIENT_MOBILE_BOUNDARY_VIOLATION',
+    );
+    expect(() => assertMobileReadyClientPayload({ path: '/Users/greyson/DevProjects/forge' })).toThrow(
+      'CLIENT_MOBILE_BOUNDARY_VIOLATION',
+    );
+    expect(() => assertMobileReadyClientPayload({ storage: 'macOS Keychain' })).toThrow(
+      'CLIENT_MOBILE_BOUNDARY_VIOLATION',
+    );
   });
 
   test('projects progressive disclosure (L0/L1 default; L2/L3/L4 only on demand)', () => {
@@ -77,6 +77,7 @@ describe('Detailless Client Projection & Bot Delegation (#743 / #649)', () => {
       goal: 'Deliver canonical Detailless projection without exposing internal noise',
       status: 'in_progress',
       progressSummary: 'Running verification suite',
+      runtimeActive: true,
       remainingWorkCount: 1,
       acceptedEvidenceCount: 2,
       evidenceRefs: ['ev:check-1'],
@@ -117,6 +118,7 @@ describe('Detailless Client Projection & Bot Delegation (#743 / #649)', () => {
     const inputs: CanonicalRequirementProjectionInput[] = [
       {
         requirementId: 'req-running',
+        runtimeActive: true,
         projectId: 'proj-alpha',
         projectDisplayName: 'Alpha',
         title: 'Ship API migration',
@@ -260,7 +262,7 @@ describe('Detailless Client Projection & Bot Delegation (#743 / #649)', () => {
     expect(codingOverride.routePrecedence).toBe('explicit_one_off');
     expect(codingOverride.selectionMode).toBe('strict_pin');
   });
-test('projects truthful terminal/waiting states and never marks cancelled or un-evidenced runs as completed', () => {
+  test('projects truthful terminal/waiting states and never marks cancelled or un-evidenced runs as completed', () => {
     const cancelled = projectDetaillessTask({
       requirementId: 'req-cancel',
       projectId: 'proj-alpha',
@@ -301,34 +303,36 @@ test('projects truthful terminal/waiting states and never marks cancelled or un-
       projectId: 'proj-alpha',
       projectDisplayName: 'Alpha',
       title: 'Queued migration',
-      status: 'in_progress',
-      activeRun: {
-        runId: 'run-q',
-        status: 'queued',
-        evidenceRefs: [],
-        usage: { totalTokens: 0, turns: 0, toolCalls: 0 },
-        updatedAt: '2026-12-09T06:22:00Z',
-      },
+      status: 'queued',
       updatedAt: '2026-12-09T06:22:00Z',
     });
     expect(queued.executionState).toBe('queued');
 
-    const unverifiedCompleted = projectDetaillessTask({
+    const record: CanonicalRequirementProjectionInput = {
       requirementId: 'req-unverified',
-      projectId: 'proj-alpha',
-      projectDisplayName: 'Alpha',
-      title: 'Completed run without evidence',
+      title: 'Run history',
       status: 'in_progress',
-      activeRun: {
-        runId: 'run-u',
-        status: 'completed',
-        evidenceRefs: [],
-        usage: { totalTokens: 200, turns: 2, toolCalls: 3 },
-        updatedAt: '2026-12-09T06:23:00Z',
-      },
       updatedAt: '2026-12-09T06:23:00Z',
-    });
-    expect(unverifiedCompleted.executionState).toBe('waiting_decision');
+    };
+    for (const status of ['completed', 'cancelled', 'running'] as const) {
+      for (const evidenceRefs of [[], ['ev:result']]) {
+        const activeRun = {
+          runId: 'run-u',
+          status,
+          evidenceRefs,
+          usage: { totalTokens: 0, turns: 2, toolCalls: 3 },
+          updatedAt: record.updatedAt,
+        };
+        const task = projectDetaillessTask({ ...record, activeRun });
+        expect(task.executionState).toBe(status === 'running' ? 'unknown' : 'idle_requirement');
+        expect(task.actuallyRunning).toBe(false);
+        expect(task.requirementActive).toBe(true);
+        expect(projectDetaillessTask({ ...record, activeRun, status: 'completed' }).executionState).toBe('completed');
+        expect(projectDetaillessTask({ ...record, activeRun, pendingDecisionTitle: 'Review' }).executionState).toBe(
+          'waiting_decision',
+        );
+      }
+    }
 
     const closedWithoutEvidence = projectDetaillessTask({
       requirementId: 'req-closed-empty',
