@@ -83,6 +83,18 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
           },
         },
         delete_entry: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+        unlock: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ttl_minutes: { type: 'number', minimum: 1, maximum: 60 },
+            },
+          },
+        },
+        lock: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
       },
     };
   }

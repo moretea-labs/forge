@@ -5,6 +5,10 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeControllerCredentialsAction } from '../../adapters/mcp/runtime-gateway/controller-credentials';
+import {
+  attachForgeLocalVaultNativeOwner,
+  lockAllForgeVaultComputerSessions,
+} from '../../src/runtime/safe-tooling/forge-local-vault-computer';
 import type { MultiRepositoryMcpToolContext } from '../../adapters/mcp/multi-repository';
 import { controllerCapabilitySchemaFor } from '../../src/runtime/control-plane/facade/controller-capability-schemas';
 import {
@@ -335,5 +339,90 @@ describe('forge local vault enrollment & importers', () => {
     const listRes = executeControllerCredentialsAction(ctx, 'list_entries', {}, { vaultDir, masterKey });
     const listPayload = JSON.parse(listRes.content[0]?.text ?? '{}') as { entryCount: number };
     expect(listPayload.entryCount).toBe(1);
+  });
+
+  test('controller.credentials unlock and lock manage attached native owner lifecycle without leaking secrets', () => {
+    const workDir = makeTempDir('forge-ctrl-creds-unlock-');
+    const controllerHome = join(workDir, 'controller');
+    const vaultDir = join(workDir, 'vault-v1');
+    const masterKey = randomBytes(32);
+    const ctx = { controllerHome, principalId: 'user:greyson' } as MultiRepositoryMcpToolContext;
+
+    try {
+      const schema = controllerCapabilitySchemaFor('controller.credentials');
+      const actions = schema?.actions as Record<string, unknown> | undefined;
+      expect(actions?.unlock).toBeDefined();
+      expect(actions?.lock).toBeDefined();
+
+      // Without an attached owner, unlock fails closed with FORGE_VAULT_LOCAL_OWNER_UNAVAILABLE.
+      const missingOwnerRes = executeControllerCredentialsAction(ctx, 'unlock', { ttl_minutes: 10 });
+      expect(missingOwnerRes.isError).toBe(true);
+      const missingPayload = JSON.parse(missingOwnerRes.content[0]?.text ?? '{}') as {
+        error?: { code?: string };
+      };
+      expect(missingPayload.error?.code).toBe('FORGE_VAULT_LOCAL_OWNER_UNAVAILABLE');
+
+      let nowMs = 1_700_000_000_000;
+      const owner = createForgeLocalVaultNativeOwner({
+        vaultDirectory: vaultDir,
+        keyProvider: () => Buffer.from(masterKey),
+        now: () => nowMs,
+      });
+      const detach = attachForgeLocalVaultNativeOwner(controllerHome, owner);
+
+      const statusLocked = JSON.parse(
+        executeControllerCredentialsAction(ctx, 'status', {}, { vaultDir, masterKey }).content[0]?.text ?? '{}',
+      ) as { localVault: { nativeOwnerAttached: boolean; unlocked: boolean; expiresAt?: string } };
+      expect(statusLocked.localVault.nativeOwnerAttached).toBe(true);
+      expect(statusLocked.localVault.unlocked).toBe(false);
+      expect(statusLocked.localVault.expiresAt).toBeUndefined();
+
+      const unlockRes = executeControllerCredentialsAction(ctx, 'unlock', { ttl_minutes: 5 });
+      expect(unlockRes.isError).toBeUndefined();
+      const unlockPayload = JSON.parse(unlockRes.content[0]?.text ?? '{}') as {
+        unlocked: boolean;
+        expiresAt: string;
+        credentialMaterialReturned: boolean;
+      };
+      expect(unlockPayload.unlocked).toBe(true);
+      expect(unlockPayload.credentialMaterialReturned).toBe(false);
+      expect(unlockPayload.expiresAt).toBe(new Date(nowMs + 5 * 60_000).toISOString());
+      expect(JSON.stringify(unlockRes)).not.toContain(masterKey.toString('base64url'));
+
+      const statusUnlocked = JSON.parse(
+        executeControllerCredentialsAction(ctx, 'status', {}, { vaultDir, masterKey }).content[0]?.text ?? '{}',
+      ) as { localVault: { nativeOwnerAttached: boolean; unlocked: boolean; expiresAt?: string } };
+      expect(statusUnlocked.localVault.nativeOwnerAttached).toBe(true);
+      expect(statusUnlocked.localVault.unlocked).toBe(true);
+      expect(statusUnlocked.localVault.expiresAt).toBe(unlockPayload.expiresAt);
+
+      // Advance clock past TTL: vault auto-locks.
+      nowMs += 6 * 60_000;
+      const statusExpired = JSON.parse(
+        executeControllerCredentialsAction(ctx, 'status', {}, { vaultDir, masterKey }).content[0]?.text ?? '{}',
+      ) as { localVault: { unlocked: boolean } };
+      expect(statusExpired.localVault.unlocked).toBe(false);
+
+      // Re-unlock and explicitly lock.
+      executeControllerCredentialsAction(ctx, 'unlock', { ttl_minutes: 15 });
+      expect(owner.isUnlocked()).toBe(true);
+      const lockRes = executeControllerCredentialsAction(ctx, 'lock', {});
+      expect(lockRes.isError).toBeUndefined();
+      const lockPayload = JSON.parse(lockRes.content[0]?.text ?? '{}') as {
+        nativeOwnerAttached: boolean;
+        unlocked: boolean;
+        credentialMaterialReturned: boolean;
+      };
+      expect(lockPayload).toEqual({
+        nativeOwnerAttached: true,
+        unlocked: false,
+        credentialMaterialReturned: false,
+      });
+      expect(owner.isUnlocked()).toBe(false);
+
+      detach();
+    } finally {
+      lockAllForgeVaultComputerSessions();
+    }
   });
 });

@@ -22,6 +22,8 @@ import { loadRuntimeReleaseManifest, requireCompleteCompiledRuntimeReleaseManife
 import { ensureActiveRuntimeRelease, readRuntimeReleaseAuthority, type RuntimeReleaseAuthority } from './release-store';
 import { migrateReleaseDurableState } from '../release/release-state-migration';
 import { normalizeLegacyRequirementAcceptance } from '../control-plane/persistence/requirement-store';
+import { attachForgeLocalVaultNativeOwner } from '../safe-tooling/forge-local-vault-computer';
+import { createForgeLocalVaultNativeOwner } from '../safe-tooling/forge-local-vault-native-owner';
 import { bindRuntimeWriteClaim, clearRuntimeWriteClaim } from './write-fence';
 import { startInProcessScheduler, type RuntimeSchedulerHandle } from './scheduler';
 import {
@@ -243,6 +245,7 @@ export class CanonicalForgeRuntime {
   private controller?: RuntimeControllerServices;
   private release?: RuntimeReleaseManifest;
   private releaseAuthorityMonitor?: RuntimeReleaseAuthorityMonitor;
+  private detachLocalVaultOwner?: () => void;
   private stopPromise?: Promise<void>;
   private stoppedResolve!: () => void;
   private readonly stopped = new Promise<void>((resolve) => {
@@ -555,6 +558,12 @@ export class CanonicalForgeRuntime {
       );
       this.controller.initialize();
       normalizeLegacyRequirementAcceptance({ controllerHome: this.config.controllerHome });
+      if (!this.detachLocalVaultOwner) {
+        this.detachLocalVaultOwner = attachForgeLocalVaultNativeOwner(
+          this.config.controllerHome,
+          createForgeLocalVaultNativeOwner(),
+        );
+      }
       // The Canonical Runtime is the only process that keeps a control-plane
       // reader alive across operations. Writers remain short-lived WAL/CAS
       // transactions, while CLI/tests/workers keep their existing close-on-read
@@ -728,6 +737,12 @@ export class CanonicalForgeRuntime {
       await this.dependencies.stopContextReadHelpers().catch(() => undefined);
       await this.localBridge?.close().catch(() => undefined);
       await this.scheduler?.stop().catch(() => undefined);
+      try {
+        this.detachLocalVaultOwner?.();
+      } catch {
+        /* local vault owner lock/detach is best effort */
+      }
+      this.detachLocalVaultOwner = undefined;
       try {
         this.powerAssertion?.stop();
       } catch {

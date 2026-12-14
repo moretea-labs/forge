@@ -38,6 +38,17 @@ type VaultFillInput = {
 export interface ForgeLocalVaultNativeOwner {
   isUnlocked(): boolean;
   lock(): void;
+  unlock?(options?: { ttlMs?: number }): {
+    unlocked: true;
+    expiresAt: string;
+    secretMaterialReturned: false;
+  };
+  status?(): {
+    directoryPresent: boolean;
+    unlocked: boolean;
+    expiresAt?: string;
+    secretMaterialReturned: false;
+  };
   fillAuthorizedForm(input: {
     credentialRef: string;
     origin: string;
@@ -209,6 +220,7 @@ export function lockAllForgeVaultComputerSessions(): void {
 export interface ForgeLocalVaultOwnerStatus {
   nativeOwnerAttached: boolean;
   unlocked: boolean;
+  expiresAt?: string;
   secretMaterialReturned: false;
 }
 
@@ -219,10 +231,61 @@ export function inspectForgeLocalVaultOwnerStatus(controllerHome: string): Forge
     return { nativeOwnerAttached: false, unlocked: false, secretMaterialReturned: false };
   }
   let unlocked = false;
+  let expiresAt: string | undefined;
   try {
     unlocked = owner.isUnlocked() === true;
+    if (unlocked && typeof owner.status === 'function') {
+      const detailed = owner.status();
+      if (detailed.unlocked && typeof detailed.expiresAt === 'string') {
+        expiresAt = detailed.expiresAt;
+      }
+    }
   } catch {
     unlocked = false;
+    expiresAt = undefined;
   }
-  return { nativeOwnerAttached: true, unlocked, secretMaterialReturned: false };
+  return {
+    nativeOwnerAttached: true,
+    unlocked,
+    ...(expiresAt ? { expiresAt } : {}),
+    secretMaterialReturned: false,
+  };
+}
+
+/**
+ * Explicit local vault unlock via the attached release-owned native owner.
+ * Reads the macOS Keychain master key with a bounded session TTL and returns
+ * zero secret material. Website grants never invoke this function.
+ */
+export function unlockAttachedForgeLocalVault(
+  controllerHome: string,
+  options?: { ttlMs?: number },
+): { unlocked: true; expiresAt: string; secretMaterialReturned: false } {
+  const owner = nativeOwners.get(resolve(controllerHome));
+  if (!owner || typeof owner.unlock !== 'function') {
+    return deny('FORGE_VAULT_LOCAL_OWNER_UNAVAILABLE');
+  }
+  const receipt = owner.unlock(options);
+  if (receipt.unlocked !== true || typeof receipt.expiresAt !== 'string') {
+    return deny('FORGE_VAULT_LOCAL_UNLOCK_FAILED');
+  }
+  return {
+    unlocked: true,
+    expiresAt: receipt.expiresAt,
+    secretMaterialReturned: false,
+  };
+}
+
+/** Explicitly locks the attached local vault owner for this controllerHome. */
+export function lockAttachedForgeLocalVault(controllerHome: string): {
+  nativeOwnerAttached: boolean;
+  unlocked: false;
+  secretMaterialReturned: false;
+} {
+  const owner = nativeOwners.get(resolve(controllerHome));
+  if (!owner) {
+    return { nativeOwnerAttached: false, unlocked: false, secretMaterialReturned: false };
+  }
+  owner.lock();
+  return { nativeOwnerAttached: true, unlocked: false, secretMaterialReturned: false };
 }

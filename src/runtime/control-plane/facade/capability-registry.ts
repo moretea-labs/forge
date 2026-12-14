@@ -115,7 +115,7 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     exposedVia: 'capability_execute',
     schemaExposure: 'stable_static',
     summary:
-      'Enroll, import, list, and delete encrypted local vault credentials (direct input, clipboard, Keychain, Chromium SQLite, or CSV) without returning plaintext secrets.',
+      'Enroll, import, list, delete, unlock, and lock encrypted local vault credentials (direct input, clipboard, Keychain, Chromium SQLite, or CSV) without returning plaintext secrets.',
   },
   {
     capabilityId: 'workflow.control',

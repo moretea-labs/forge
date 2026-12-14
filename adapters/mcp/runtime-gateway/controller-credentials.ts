@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
-import { inspectForgeLocalVaultOwnerStatus } from '../../../src/runtime/safe-tooling/forge-local-vault-computer';
+import {
+  ForgeLocalVaultBridgeError,
+  inspectForgeLocalVaultOwnerStatus,
+  lockAttachedForgeLocalVault,
+  unlockAttachedForgeLocalVault,
+} from '../../../src/runtime/safe-tooling/forge-local-vault-computer';
 import {
   deleteForgeLocalVaultEntry,
   enrollVaultCredentialFromClipboard,
@@ -142,6 +147,29 @@ export function executeControllerCredentialsAction(
       return result({
         entries,
         entryCount: entries.length,
+        credentialMaterialReturned: false,
+      });
+    }
+
+    if (action === 'unlock') {
+      const ttlMinutes =
+        typeof input.ttl_minutes === 'number' && Number.isFinite(input.ttl_minutes) ? input.ttl_minutes : undefined;
+      const unlocked = unlockAttachedForgeLocalVault(
+        ctx.controllerHome,
+        ttlMinutes !== undefined ? { ttlMs: Math.round(ttlMinutes * 60_000) } : undefined,
+      );
+      return result({
+        unlocked: true,
+        expiresAt: unlocked.expiresAt,
+        credentialMaterialReturned: false,
+      });
+    }
+
+    if (action === 'lock') {
+      const locked = lockAttachedForgeLocalVault(ctx.controllerHome);
+      return result({
+        nativeOwnerAttached: locked.nativeOwnerAttached,
+        unlocked: false,
         credentialMaterialReturned: false,
       });
     }
@@ -294,7 +322,7 @@ export function executeControllerCredentialsAction(
       true,
     );
   } catch (error) {
-    if (error instanceof ForgeLocalVaultOwnerError) {
+    if (error instanceof ForgeLocalVaultOwnerError || error instanceof ForgeLocalVaultBridgeError) {
       return result(
         {
           error: {
