@@ -6,11 +6,14 @@ struct BotDecisionCardsSection: View {
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
   @Binding var recentDecisionReceipts: [(id: String, title: String, outcome: String)]
 
-  @State private var resolvingDecisionIds: Set<String> = []
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
+      if let problem = model.userRequestsError {
+        Text(problem).font(.callout).textSelection(.enabled)
+        Button("刷新核对") { Task { await model.loadUserRequests() } }
+      }
       if !pendingDecisionCards.isEmpty {
         HStack(spacing: 6) {
           Text("待决策事项")
@@ -55,21 +58,13 @@ struct BotDecisionCardsSection: View {
       case .failure: return .critical
       }
     }()
-    let primaryLabel: String = {
-      switch item.category {
-      case .delivery: return "验收并归档"
-      case .decision: return "同意并继续"
-      case .failure: return "重试并继续"
-      }
-    }()
-
     return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         ForgeStatusDot(status: item.category.taskStatus)
         Text(req.title)
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
         ForgeMetaBadge(text: item.category.label, tone: tone)
         if item.occurrenceCount > 1 {
           ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
@@ -87,42 +82,16 @@ struct BotDecisionCardsSection: View {
           .foregroundStyle(theme.ink.secondary.color)
           .fixedSize(horizontal: false, vertical: true)
       }
-      if !req.actionRequired.isEmpty {
-        Text("需要操作：\(req.actionRequired)")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.semantic.decision.color)
-          .fixedSize(horizontal: false, vertical: true)
+      RequestDecisionActions(model: model, request: req) { outcome in
+        recentDecisionReceipts.removeAll { $0.id == req.requestId }
+        recentDecisionReceipts.append((id: req.requestId, title: req.title, outcome: outcome))
+        recentDecisionReceipts = Array(recentDecisionReceipts.suffix(3))
       }
-
-      let isResolving = resolvingDecisionIds.contains(req.requestId)
-      HStack(spacing: 8) {
-        Button(isResolving ? "处理中…" : primaryLabel) {
-          resolveDecision(req, decision: "approved", dismiss: false, outcomeLabel: primaryLabel)
-        }
-        .buttonStyle(.forgePrimary)
-        .disabled(isResolving)
-
-        if item.category == .delivery || item.category == .decision {
-          Button("退回") {
-            resolveDecision(req, decision: "rejected", dismiss: false, outcomeLabel: "已退回")
-          }
-          .buttonStyle(.forgeSecondary)
-          .disabled(isResolving)
-        }
-
-        Button("忽略") {
-          resolveDecision(req, decision: "dismissed", dismiss: true, outcomeLabel: "已忽略")
-        }
-        .buttonStyle(.forgeGhost)
-        .disabled(isResolving)
-
-        Spacer()
-
-        Button("在对话中跟进") {
-          model.draft = "跟进待确认事项「\(req.title)」：\(req.summary)"
-        }
-        .buttonStyle(.forgeGhost)
+      Button("在对话中跟进") {
+        model.draft = "跟进待确认事项「\(req.title)」：\(req.summary)"
       }
+      .disabled(!model.draft.isEmpty)
+      .buttonStyle(.forgeGhost)
     }
     .padding(12)
     .background(
@@ -135,21 +104,46 @@ struct BotDecisionCardsSection: View {
     )
   }
 
-  private func resolveDecision(
-    _ req: UserRequestDetail,
-    decision: String,
-    dismiss: Bool,
-    outcomeLabel: String
-  ) {
-    resolvingDecisionIds.insert(req.requestId)
-    Task {
-      await model.resolveUserRequest(req, decision: decision, dismiss: dismiss)
-      resolvingDecisionIds.remove(req.requestId)
-      if model.error == nil {
-        recentDecisionReceipts.append((id: req.requestId, title: req.title, outcome: outcomeLabel))
-        if recentDecisionReceipts.count > 3 {
-          recentDecisionReceipts.removeFirst(recentDecisionReceipts.count - 3)
+}
+
+struct RequestDecisionActions: View {
+  @ObservedObject var model: NativeWorkspace
+  let request: UserRequestDetail
+  let onConfirmed: (String) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(request.nextStep)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      if request.supportsGenericDecision {
+        HStack {
+          Button("同意") { submit("approved", outcome: "已记录同意") }
+            .buttonStyle(.forgePrimary)
+          Button("拒绝") { submit("rejected", outcome: "已记录拒绝") }
+            .buttonStyle(.forgeSecondary)
+          Button("关闭请求") { submit("dismissed", outcome: "已关闭请求") }
+            .buttonStyle(.forgeGhost)
         }
+        .disabled(model.userRequestsLoading || model.userRequestsError != nil)
+      } else if request.actionRequired == "login" {
+        Button("连接与凭据") {
+          NotificationCenter.default.post(
+            name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
+        }
+        .buttonStyle(.forgeSecondary)
+      }
+    }
+  }
+
+  private func submit(_ decision: String, outcome: String) {
+    Task {
+      if await model.resolveUserRequest(
+        request, decision: decision, dismiss: decision == "dismissed")
+      {
+        onConfirmed(outcome)
+        await model.loadGlobalActivity()
       }
     }
   }

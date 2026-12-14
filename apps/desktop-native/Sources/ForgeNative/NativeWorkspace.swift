@@ -265,13 +265,7 @@ final class NativeWorkspace: ObservableObject {
   }
   var thread: ChatThread? { threads.first { $0.id == selectedThreadId } }
   var relevantUserRequests: [UserRequestDetail] {
-    userRequests.filter { request in
-      guard request.status == "pending" else { return false }
-      if let targetRepoId = request.targetRepoId {
-        return targetRepoId == repoId
-      }
-      return request.targetScopeKind == nil
-    }
+    Self.relevantUserRequestRows(userRequests, repoId: repoId)
   }
   var canNavigateBack: Bool { !navigationBackStack.isEmpty }
   var navigationBackLabel: String? { navigationBackStack.last?.page.rawValue }

@@ -221,51 +221,35 @@ enum DetaillessInboxProjectionEngine {
     return .decision
   }
 
-  /// Deduplicate repeated UserRequests by canonical scope+action+repo+title while preserving
-  /// all underlying requestIds so independent scopes never conflate (#649 C01).
+  /// Deduplicate repeated observations of the same canonical request only.
+  /// Similar titles, actions or repository scopes never authorize a shared decision.
   static func build(
     from requests: [UserRequestDetail],
     includeResolved: Bool = false
   ) -> [DetaillessInboxDedupeItem] {
-    let scoped = includeResolved ? requests : requests.filter { $0.status == "pending" }
     var order: [String] = []
-    var grouped:
-      [String: (
-        primary: UserRequestDetail, requestIds: [String], category: DetaillessInboxCategory
-      )] = [:]
-
-    for request in scoped {
-      let normalizedTitle = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-      let scopeKind =
-        request.targetScopeKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        ?? "global"
-      let statusBucket = includeResolved ? ":\(request.status.lowercased())" : ""
-      let key =
-        "\(request.actionRequired.lowercased()):\(scopeKind):\(request.targetRepoId ?? "global"):\(normalizedTitle)\(statusBucket)"
-      if var existing = grouped[key] {
-        existing.requestIds.append(request.requestId)
-        if (request.updatedAt ?? "") >= (existing.primary.updatedAt ?? "") {
-          existing.primary = request
+    var latest: [String: UserRequestDetail] = [:]
+    for request in requests {
+      if let previous = latest[request.requestId] {
+        if (request.updatedAt ?? "") >= (previous.updatedAt ?? "") {
+          latest[request.requestId] = request
         }
-        grouped[key] = existing
       } else {
-        order.append(key)
-        grouped[key] = (
-          primary: request, requestIds: [request.requestId], category: category(for: request)
-        )
+        order.append(request.requestId)
+        latest[request.requestId] = request
       }
     }
-
-    return order.compactMap { key in
-      guard let entry = grouped[key] else { return nil }
+    return order.compactMap { id in
+      guard let request = latest[id], includeResolved || request.status == "pending" else {
+        return nil
+      }
       return DetaillessInboxDedupeItem(
-        id: entry.primary.requestId,
-        dedupeKey: key,
-        category: entry.category,
-        primaryRequest: entry.primary,
-        allRequestIds: entry.requestIds,
-        occurrenceCount: entry.requestIds.count
+        id: id,
+        dedupeKey: id,
+        category: category(for: request),
+        primaryRequest: request,
+        allRequestIds: [id],
+        occurrenceCount: 1
       )
     }
   }

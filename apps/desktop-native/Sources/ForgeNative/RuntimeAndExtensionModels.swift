@@ -449,6 +449,23 @@ struct UserRequestDetail: Identifiable, Equatable {
   let targetScopeKind: String?
   let updatedAt: String?
   var id: String { requestId }
+
+  var supportsGenericDecision: Bool {
+    kind == "user_decision_request" && actionRequired == "product_decision"
+      && !requestId.hasPrefix("subsystem:")
+  }
+
+  var nextStep: String {
+    if requestId.hasPrefix("subsystem:") { return "请在对应扩展中处理此事项。" }
+    switch actionRequired {
+    case "login": return "请在对应服务中登录，再返回核对状态。"
+    case "grant_permission", "authorize_run", "approve_scope": return "请在授权界面核对范围和有效期后决定。"
+    case "confirm_destructive": return "请在原操作界面核对影响范围后确认。"
+    case "product_decision" where supportsGenericDecision:
+      return "选择会记录到这条请求。任务是否恢复请在活动中核对。"
+    default: return "请在原任务中核对处理要求和结果。"
+    }
+  }
 }
 
 struct NativeNavigationEntry: Equatable {

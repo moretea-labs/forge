@@ -12,6 +12,7 @@ struct InboxWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @Binding var sidebarCollapsed: Bool
   let onContinueInBot: (String) -> Void
+  @State private var lastDecision: String?
   @State private var filter: InboxFilterTab = .pending
   @State private var searchQuery = ""
   @Environment(\.forgeTheme) private var theme
@@ -62,168 +63,141 @@ struct InboxWorkspaceView: View {
             Task { await model.loadUserRequests() }
           }
         }
-      }
-    ) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          if let err = model.userRequestsError, !err.isEmpty {
-            HStack(spacing: 8) {
-              Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.semantic.decision.color)
-              Text(err)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.secondary.color)
-                .fixedSize(horizontal: false, vertical: true)
+      },
+      content: {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            if let lastDecision {
+              Text(lastDecision).font(.callout).textSelection(.enabled)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-            )
-          }
-          if items.isEmpty {
-            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-              ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的待确认事项。") {
-                Button("清空筛选") {
-                  searchQuery = ""
+            if let err = model.userRequestsError, !err.isEmpty {
+              HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.semantic.decision.color)
+                Text(err)
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              .padding(.horizontal, 12)
+              .padding(.vertical, 8)
+              .background(
+                theme.surfaces.canvasRecessed.color,
+                in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+              )
+            }
+            if items.isEmpty {
+              let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+              if !trimmed.isEmpty {
+                ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的待确认事项。") {
+                  Button("清空筛选") {
+                    searchQuery = ""
+                  }
+                  .buttonStyle(.forgeSecondary)
                 }
-                .buttonStyle(.forgeSecondary)
+              } else {
+                ForgeInlineEmptyNotice("收件箱已清空，当前没有需要你决策或验收的事项。") {
+                  Button("回到对话") {
+                    onContinueInBot("")
+                  }
+                  .buttonStyle(.forgeSecondary)
+                }
               }
             } else {
-              ForgeInlineEmptyNotice("收件箱已清空，当前没有需要你决策或验收的事项。") {
-                Button("回到对话") {
-                  onContinueInBot("")
+              let decisionCount = items.filter { $0.category == .decision }.count
+              let deliveryCount = items.filter { $0.category == .delivery }.count
+              let failureCount = items.filter { $0.category == .failure }.count
+              HStack(spacing: 6) {
+                if decisionCount > 0 {
+                  ForgeMetaBadge(text: "需决策 \(decisionCount)", tone: .caution, showDot: true)
                 }
-                .buttonStyle(.forgeSecondary)
+                if deliveryCount > 0 {
+                  ForgeMetaBadge(text: "待验收 \(deliveryCount)", tone: .positive, showDot: true)
+                }
+                if failureCount > 0 {
+                  ForgeMetaBadge(text: "失败/阻断 \(failureCount)", tone: .critical, showDot: true)
+                }
+                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  ForgeMetaBadge(text: "匹配 \(items.count) / \(allItems.count)", tone: .neutral)
+                }
+                Spacer()
               }
-            }
-          } else {
-            let decisionCount = items.filter { $0.category == .decision }.count
-            let deliveryCount = items.filter { $0.category == .delivery }.count
-            let failureCount = items.filter { $0.category == .failure }.count
-            HStack(spacing: 6) {
-              if decisionCount > 0 {
-                ForgeMetaBadge(text: "需决策 \(decisionCount)", tone: .caution, showDot: true)
-              }
-              if deliveryCount > 0 {
-                ForgeMetaBadge(text: "待验收 \(deliveryCount)", tone: .positive, showDot: true)
-              }
-              if failureCount > 0 {
-                ForgeMetaBadge(text: "失败/阻断 \(failureCount)", tone: .critical, showDot: true)
-              }
-              if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForgeMetaBadge(text: "匹配 \(items.count) / \(allItems.count)", tone: .neutral)
-              }
-              Spacer()
-            }
-            ForgeListContainer {
-              ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                let req = item.primaryRequest
-                let tone: ForgeNeutralTone = {
-                  switch item.category {
-                  case .delivery: return .positive
-                  case .decision: return .caution
-                  case .failure: return .critical
-                  }
-                }()
-                let primaryLabel: String = {
-                  switch item.category {
-                  case .delivery: return "验收交付"
-                  case .decision: return "允许一次"
-                  case .failure: return "重试并继续"
-                  }
-                }()
-                let rejectLabel: String = {
-                  switch item.category {
-                  case .delivery: return "退回修改"
-                  case .decision: return "拒绝"
-                  case .failure: return "退回"
-                  }
-                }()
-                ForgeListRow(showDivider: idx < items.count - 1, verticalPadding: 11) {
-                  VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                      ForgeStatusDot(status: item.category.taskStatus)
-                      Text(req.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.ink.primary.color)
-                      ForgeMetaBadge(text: item.category.label, tone: tone)
-                      if item.occurrenceCount > 1 {
-                        ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
-                      }
-                      if req.status != "pending" {
-                        ForgeMetaBadge(text: req.status, tone: .neutral)
-                      }
-                      Spacer()
-                      Button("在对话中查看") {
-                        onContinueInBot("跟进待确认事项「\(req.title)」：\(req.summary)")
-                      }
-                      .buttonStyle(.forgeGhost)
-                      if req.status == "pending" {
-                        Button(primaryLabel) {
-                          Task { await model.resolveUserRequest(req, decision: "approved") }
+              ForgeListContainer {
+                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                  let req = item.primaryRequest
+                  let tone: ForgeNeutralTone = {
+                    switch item.category {
+                    case .delivery: return .positive
+                    case .decision: return .caution
+                    case .failure: return .critical
+                    }
+                  }()
+                  ForgeListRow(showDivider: idx < items.count - 1, verticalPadding: 11) {
+                    VStack(alignment: .leading, spacing: 6) {
+                      HStack(spacing: 8) {
+                        ForgeStatusDot(status: item.category.taskStatus)
+                        Text(req.title)
+                          .font(.system(size: 13, weight: .semibold))
+                          .foregroundStyle(theme.ink.primary.color)
+                        ForgeMetaBadge(text: item.category.label, tone: tone)
+                        if item.occurrenceCount > 1 {
+                          ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
                         }
-                        .buttonStyle(.forgePrimary)
-                        if item.category == .delivery || item.category == .decision {
-                          Button(rejectLabel) {
-                            Task { await model.resolveUserRequest(req, decision: "rejected") }
-                          }
-                          .buttonStyle(.forgeSecondary)
+                        if req.status != "pending" {
+                          ForgeMetaBadge(text: req.status, tone: .neutral)
                         }
-                        Button(item.category == .failure ? "忽略此异常" : "暂不处理") {
-                          Task {
-                            await model.resolveUserRequest(
-                              req, decision: "dismissed", dismiss: true)
-                          }
+                        Spacer()
+                        Button("在对话中查看") {
+                          onContinueInBot("跟进待确认事项「\(req.title)」：\(req.summary)")
                         }
                         .buttonStyle(.forgeGhost)
+                        .disabled(!model.draft.isEmpty)
                       }
-                    }
-                    if !req.summary.isEmpty {
-                      ForgeContentRenderView(
-                        text: req.summary,
-                        style: .from(theme, compact: true),
-                        componentResolver: { componentId in
-                          model.extensionHost.resolveActiveComponent(id: componentId)
-                        },
-                        onComponentAction: { action, payload in
-                          model.handleExtensionAction(action: action, payload: payload)
-                        },
-                        onComponentInvoke: { action, payload in
-                          try await model.invokeExtensionHostBridge(actionName: action, params: payload)
+                      if !req.summary.isEmpty {
+                        ForgeContentRenderView(
+                          text: req.summary,
+                          style: .from(theme, compact: true),
+                          componentResolver: { componentId in
+                            model.extensionHost.resolveActiveComponent(id: componentId)
+                          },
+                          onComponentAction: { action, payload in
+                            model.handleExtensionAction(action: action, payload: payload)
+                          },
+                          onComponentInvoke: { action, payload in
+                            try await model.invokeExtensionHostBridge(
+                              actionName: action, params: payload)
+                          }
+                        )
+                      }
+                      if req.status == "pending" {
+                        RequestDecisionActions(model: model, request: req) { outcome in
+                          lastDecision = outcome + " · " + req.title
                         }
-                      )
-                    }
-                    if !req.actionRequired.isEmpty {
-                      Text("需要操作：\(req.actionRequired)")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.semantic.decision.color)
-                    }
-                    ForgeDisclosureRow(showDivider: false) {
-                      Text("来源与证据详情")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                    } detail: {
-                      VStack(alignment: .leading, spacing: 3) {
-                        Text("请求 ID：\(req.requestId)")
-                          .font(.system(size: 10.5, design: .monospaced))
-                          .foregroundStyle(theme.ink.secondary.color)
-                          .textSelection(.enabled)
-                        Text("类型：\(req.kind) · 状态：\(req.status)")
-                          .font(.system(size: 10.5, design: .monospaced))
+                      }
+                      ForgeDisclosureRow(showDivider: false) {
+                        Text("来源与证据详情")
+                          .font(.system(size: 11, weight: .medium))
                           .foregroundStyle(theme.ink.tertiary.color)
-                        if let targetRepo = req.targetRepoId, !targetRepo.isEmpty {
-                          Text("工作区：\(targetRepo)")
+                      } detail: {
+                        VStack(alignment: .leading, spacing: 3) {
+                          Text("请求 ID：\(req.requestId)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.ink.secondary.color)
+                            .textSelection(.enabled)
+                          Text("类型：\(req.kind) · 状态：\(req.status)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(theme.ink.tertiary.color)
-                        }
-                        if let updatedAt = req.updatedAt, !updatedAt.isEmpty {
-                          Text("更新时间：\(updatedAt)")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.ink.tertiary.color)
+                          if let targetRepo = req.targetRepoId, !targetRepo.isEmpty {
+                            Text("工作区：\(targetRepo)")
+                              .font(.system(size: 10.5, design: .monospaced))
+                              .foregroundStyle(theme.ink.tertiary.color)
+                          }
+                          if let updatedAt = req.updatedAt, !updatedAt.isEmpty {
+                            Text("更新时间：\(updatedAt)")
+                              .font(.system(size: 10.5, design: .monospaced))
+                              .foregroundStyle(theme.ink.tertiary.color)
+                          }
                         }
                       }
                     }
@@ -232,10 +206,11 @@ struct InboxWorkspaceView: View {
               }
             }
           }
+          .frame(maxWidth: 920, alignment: .leading)
+          .padding(theme.metrics.canvasPadding)
         }
-        .frame(maxWidth: 920, alignment: .leading)
-        .padding(theme.metrics.canvasPadding)
       }
-    }
+    )
+    .onChange(of: model.repoId) { _ in lastDecision = nil }
   }
 }

@@ -79,7 +79,7 @@ final class DetaillessProjectionTests: XCTestCase {
     XCTAssertEqual(items[2].status, .delivered)
   }
 
-  func testInboxProjectionDeduplicatesRepeatedPendingRequestsAndDropsResolved() {
+  func testInboxProjectionKeepsIndependentSameTitleRequestsAndDropsResolved() {
     let r1 = UserRequestDetail(
       requestId: "ur-1",
       kind: "user_action_request",
@@ -115,15 +115,71 @@ final class DetaillessProjectionTests: XCTestCase {
     )
 
     let inbox = DetaillessInboxProjectionEngine.build(from: [r1, r2, resolved])
-    XCTAssertEqual(inbox.count, 1)
-    XCTAssertEqual(inbox[0].occurrenceCount, 2)
-    XCTAssertEqual(inbox[0].primaryRequest.requestId, "ur-2")
+    XCTAssertEqual(inbox.count, 2)
+    XCTAssertEqual(inbox[0].occurrenceCount, 1)
+    XCTAssertEqual(inbox.map(\.primaryRequest.requestId), ["ur-1", "ur-2"])
     XCTAssertEqual(inbox[0].category, .decision)
+    XCTAssertEqual(inbox[0].allRequestIds, ["ur-1"])
+    XCTAssertEqual(inbox[1].allRequestIds, ["ur-2"])
 
     let allInbox = DetaillessInboxProjectionEngine.build(
       from: [r1, r2, resolved], includeResolved: true)
-    XCTAssertEqual(allInbox.count, 2)
-    XCTAssertEqual(allInbox.map(\.primaryRequest.requestId), ["ur-2", "ur-3"])
+    XCTAssertEqual(allInbox.count, 3)
+    XCTAssertEqual(allInbox.map(\.primaryRequest.requestId), ["ur-1", "ur-2", "ur-3"])
+  }
+
+  func testInboxUsesLatestCanonicalRequestBeforeFilteringPending() {
+    let pending = UserRequestDetail(
+      requestId: "same-id", kind: "user_action_request", title: "Approval",
+      summary: "Pending", actionRequired: "product_decision", status: "pending",
+      targetRepoId: "repo-1", targetScopeKind: "repository", updatedAt: "2026-12-09T06:00:00Z")
+    let resolved = UserRequestDetail(
+      requestId: "same-id", kind: "user_action_request", title: "Approval",
+      summary: "Resolved", actionRequired: "product_decision", status: "resolved",
+      targetRepoId: "repo-1", targetScopeKind: "repository", updatedAt: "2026-12-09T06:05:00Z")
+
+    XCTAssertTrue(DetaillessInboxProjectionEngine.build(from: [resolved, pending]).isEmpty)
+    let history = DetaillessInboxProjectionEngine.build(
+      from: [pending, resolved, pending], includeResolved: true)
+    XCTAssertEqual(history.count, 1)
+    XCTAssertEqual(history.first?.primaryRequest.status, "resolved")
+  }
+
+  func testGenericDecisionCannotResolveAuthorizationOrLocalSubsystemRequests() {
+    for (kind, action, id, expected) in [
+      ("user_decision_request", "product_decision", "req-1", true),
+      ("user_action_request", "login", "req-2", false),
+      ("user_action_request", "grant_permission", "req-3", false),
+      ("user_action_request", "confirm_destructive", "req-4", false),
+      ("user_decision_request", "product_decision", "subsystem:local", false),
+      ("unknown", "unknown", "req-5", false),
+    ] {
+      let request = UserRequestDetail(
+        requestId: id, kind: kind, title: "Decision", summary: "",
+        actionRequired: action, status: "pending", targetRepoId: nil,
+        targetScopeKind: nil, updatedAt: nil)
+      XCTAssertEqual(request.supportsGenericDecision, expected)
+    }
+  }
+
+  func testResolutionReceiptMustMatchSubmittedDecision() {
+    let receipt: [String: Any] = [
+      "data": [
+        "item": [
+          "requestId": "req-1", "status": "resolved",
+          "resolution": ["decision": "rejected"],
+        ]
+      ]
+    ]
+    XCTAssertTrue(
+      NativeWorkspace.userRequestResolutionConfirmed(
+        receipt, requestId: "req-1", expectedDecision: "rejected"))
+    XCTAssertFalse(
+      NativeWorkspace.userRequestResolutionConfirmed(
+        receipt, requestId: "req-1", expectedDecision: "approved"))
+    XCTAssertFalse(
+      NativeWorkspace.userRequestResolutionConfirmed(
+        receipt, requestId: "req-2", expectedDecision: "rejected"))
   }
 
   func testTruthfulStatusDistinguishesCancelledPausedQueuedAndUnacceptedRun() {

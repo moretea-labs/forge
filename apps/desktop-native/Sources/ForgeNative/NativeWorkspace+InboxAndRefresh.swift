@@ -15,11 +15,11 @@ extension NativeWorkspace {
       let targetScope = row["targetScope"] as? [String: Any]
       return UserRequestDetail(
         requestId: requestId,
-        kind: row["kind"] as? String ?? "user_action_request",
+        kind: row["kind"] as? String ?? "unknown",
         title: title,
         summary: summary,
-        actionRequired: row["actionRequired"] as? String ?? "product_decision",
-        status: row["status"] as? String ?? "pending",
+        actionRequired: row["actionRequired"] as? String ?? "unknown",
+        status: row["status"] as? String ?? "unknown",
         targetRepoId: targetScope?["repoId"] as? String,
         targetScopeKind: targetScope?["scopeKind"] as? String,
         updatedAt: row["updatedAt"] as? String
@@ -43,7 +43,7 @@ extension NativeWorkspace {
   nonisolated static func relevantUserRequestRows(
     _ rows: [UserRequestDetail], repoId: String?
   ) -> [UserRequestDetail] {
-    rows.filter { request in
+    DetaillessInboxProjectionEngine.build(from: rows).map(\.primaryRequest).filter { request in
       guard request.status == "pending" else { return false }
       if let targetRepoId = request.targetRepoId {
         return targetRepoId == repoId
@@ -108,7 +108,12 @@ extension NativeWorkspace {
       )
       guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
       let localSubsystem = userRequests.filter { $0.requestId.hasPrefix("subsystem:") }
-      userRequests = localSubsystem + Self.userRequestRows(value)
+      let rows = Self.userRequestRows(value)
+      let data = value["data"] as? [String: Any] ?? value
+      guard let records = data["items"] as? [[String: Any]], records.count == rows.count else {
+        throw ForgeBridgeError.invalidResponse
+      }
+      userRequests = localSubsystem + rows
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       userRequestsError = nil
@@ -119,28 +124,41 @@ extension NativeWorkspace {
   }
 
   nonisolated static func userRequestResolutionConfirmed(
-    _ receipt: [String: Any], requestId: String
+    _ receipt: [String: Any], requestId: String, expectedDecision: String? = nil
   ) -> Bool {
     let data = receipt["data"] as? [String: Any] ?? receipt
-    guard let item = data["item"] as? [String: Any] else { return false }
-    return item["requestId"] as? String == requestId
-      && item["status"] as? String == "resolved"
+    guard let item = data["item"] as? [String: Any],
+      item["requestId"] as? String == requestId,
+      item["status"] as? String == "resolved"
+    else { return false }
+    if let expectedDecision {
+      let resolution = item["resolution"] as? [String: Any]
+      return resolution?["decision"] as? String == expectedDecision
+    }
+    return true
   }
 
-  func resolveUserRequest(_ request: UserRequestDetail, decision: String, dismiss: Bool = false)
-    async
-  {
-    guard !userRequestsLoading else { return }
+  @discardableResult
+  func resolveUserRequest(
+    _ request: UserRequestDetail, decision: String, dismiss: Bool = false
+  ) async -> Bool {
+    guard !userRequestsLoading, userRequestsError == nil else { return false }
     let targetRepoId = repoId
     let normalized = decision.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard dismiss || !normalized.isEmpty else {
+    guard !normalized.isEmpty else {
       userRequestsError = "请先输入决定或完成情况。"
-      return
+      return false
     }
-    if request.requestId.hasPrefix("subsystem:") {
-      userRequests.removeAll { $0.requestId == request.requestId }
-      userRequestsError = nil
-      return
+    guard request.supportsGenericDecision else {
+      userRequestsError = "此事项需要在对应的登录、授权或可信操作界面处理，不能通过普通决策确认。"
+      return false
+    }
+    guard request.status == "pending",
+      DetaillessInboxProjectionEngine.build(from: relevantUserRequests)
+        .contains(where: { $0.primaryRequest == request })
+    else {
+      userRequestsError = "请求状态或范围已变化，请刷新核对后再决定。"
+      return false
     }
     userRequestsRequestGeneration += 1
     let requestGeneration = userRequestsRequestGeneration
@@ -155,28 +173,48 @@ extension NativeWorkspace {
           "action": dismiss ? "dismiss" : "resolve",
           "decision": normalized,
         ])
-      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
-      guard Self.userRequestResolutionConfirmed(receipt, requestId: request.requestId) else {
-        userRequestsError = "请求回执未确认已处理，请刷新核对状态，避免重复提交。"
-        return
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+        return false
+      }
+      guard
+        Self.userRequestResolutionConfirmed(
+          receipt, requestId: request.requestId, expectedDecision: normalized)
+      else {
+        userRequestsError = "请求回执未确认此次决定，请刷新核对状态，避免重复提交。"
+        return false
       }
       let value = try await ForgeBridge.request(
         "read_user_requests",
         targetRepoId.map { ["repoId": $0] } ?? [:]
       )
-      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
-      userRequests = Self.userRequestRows(value)
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+        return false
+      }
+      let rows = Self.userRequestRows(value)
+      let data = value["data"] as? [String: Any] ?? value
+      guard let records = data["items"] as? [[String: Any]],
+        records.count == rows.count,
+        !rows.contains(where: { $0.requestId == request.requestId && $0.status == "pending" })
+      else {
+        userRequestsError = "决定回执已收到，但请求列表尚未同步，请刷新核对。"
+        return false
+      }
+      let localSubsystem = userRequests.filter { $0.requestId.hasPrefix("subsystem:") }
+      userRequests = localSubsystem + rows
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       userRequestsError = nil
+      return true
     } catch {
-      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+        return false
+      }
       // Submission may have been accepted before transport failed.
       // Keep the draft and ask for a read-only refresh, never resubmit.
       userRequestsError = "无法确认请求结果：\(error.localizedDescription)。请刷新核对后再操作。"
+      return false
     }
   }
-
   nonisolated static func decodeProjects(_ result: [String: Any]) throws -> [ForgeProject] {
     guard let rows = result["repositories"] as? [[String: Any]] else {
       throw ForgeBridgeError.invalidResponse

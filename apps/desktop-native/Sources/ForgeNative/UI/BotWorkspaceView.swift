@@ -60,7 +60,9 @@ struct BotWorkspaceView: View {
   }
 
   var body: some View {
-    let isEmptyHero = messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
+    let isEmptyHero =
+      messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
+      && recentDecisionReceipts.isEmpty
     ForgePageShell(
       title: isEmptyHero
         ? "" : (model.thread?.title.isEmpty == false ? (model.thread?.title ?? "新对话") : "新对话"),
@@ -125,7 +127,9 @@ struct BotWorkspaceView: View {
 
   private var conversationColumn: some View {
     VStack(spacing: 0) {
-      if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty {
+      if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
+        && recentDecisionReceipts.isEmpty
+      {
         VStack(spacing: 0) {
           if isAgentDetailMode && (model.liveActivity != nil || !activeAutopilotItems.isEmpty) {
             inlineActivityStrip
@@ -226,6 +230,7 @@ struct BotWorkspaceView: View {
     }
     .animation(.easeOut(duration: 0.12), value: showRoutingPopover)
     .animation(.easeOut(duration: 0.12), value: showProjectPopover)
+    .onChange(of: model.selectedThreadId) { _ in recentDecisionReceipts.removeAll() }
     .task {
       if model.userRequests.isEmpty {
         await model.loadUserRequests()
