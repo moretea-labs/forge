@@ -4,9 +4,11 @@ import type { ScopeRef } from '../../../packages/kernel/identity/api/index';
 import { readPluginActionReceipt } from '../plugins/action-receipt-store';
 import type { Requirement } from '../control-plane/persistence/requirement-store';
 
-const hash = (s: string) => createHash('sha256').update(s).digest('hex');
-
 import type { RankSnapshot } from '../control-plane/persistence/cognitive-usage';
+
+import { checkIdentity, verifiedLearningCheck } from '../control-plane/persistence/learning-check';
+
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // A verified successful effect must be referenced by both the accepted outcome and this exact memory.
 // Mere inclusion in a Requirement, a read receipt or model-authored "used" is insufficient.
@@ -19,6 +21,7 @@ export function captureRankContext(
   port: CognitiveReadPort,
   addresses: readonly string[],
   now: string,
+  owner?: { checkoutId: string; principal: string },
 ) {
   const result = new Map<string, RankSnapshot>();
   if (
@@ -28,6 +31,7 @@ export function captureRankContext(
     return result;
   const accepted = new Set(requirement.acceptedEvidenceRefs?.slice(0, 100));
   if (!accepted.size) return result;
+  const checks = new Set([...accepted].map(checkIdentity).filter(Boolean));
   const pack = activateMemory(port, [scope], query, {
     now,
     maxItems: 32,
@@ -44,9 +48,12 @@ export function captureRankContext(
     )
       continue;
     const ref = memory.provenance.evidenceRefs
-      .filter((r) => accepted.has(r))
+      .filter((r) => accepted.has(r) || checks.has(checkIdentity(r)))
       .slice(0, 4)
       .find((id) => {
+        if (/^(?:forge:)?process:/.test(id)) {
+          return owner && verifiedLearningCheck(home, repo, owner.checkoutId, owner.principal, id, now);
+        }
         const receipt = readPluginActionReceipt(home, repo, id);
         return (
           receipt?.repoId === repo &&
@@ -63,7 +70,7 @@ export function captureRankContext(
       baseline: score,
       source: hash(memory.provenance.sourceId),
       query: hash(query.trim().normalize('NFKC').toLowerCase()),
-      ...(ref ? { evidence: hash(ref) } : {}),
+      ...(ref ? { evidence: hash(checkIdentity(ref) ?? ref) } : {}),
     });
   }
   return result;

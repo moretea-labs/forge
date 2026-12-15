@@ -1,3 +1,4 @@
+import { verifiedLearningCheck } from '../control-plane/persistence/learning-check';
 import { createHash } from 'crypto';
 import { captureRankContext } from './rank-samples';
 import { learnAfterFeedback } from './rank-increment';
@@ -102,7 +103,7 @@ function directSourceId(input: {
 
 function directLearningAuthority(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId'>;
+  repository: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>;
   scopes: readonly ScopeRef[];
   principalId?: string;
   sourceId: string;
@@ -126,6 +127,21 @@ function directLearningAuthority(input: {
     },
     evidenceAvailable(ref, scope) {
       if (!scopeAllowed(scope)) return false;
+      if (/^(?:forge:)?process:/.test(ref)) {
+        return (
+          scope.kind === 'project' &&
+          Boolean(
+            verifiedLearningCheck(
+              input.controllerHome,
+              input.repository.repoId,
+              input.repository.activeCheckoutId ?? '',
+              input.principalId?.trim() ?? '',
+              ref,
+              new Date().toISOString(),
+            ),
+          )
+        );
+      }
       const receipt = findPluginActionReceipt(input.controllerHome, ref);
       if (!receipt) return false;
       if (receipt.repoId === input.repository.repoId) return true;
@@ -203,6 +219,7 @@ export function recordDirectControllerLearningFeedback(input: {
         read,
         input.feedback.map((f) => f.memoryAddress),
         now,
+        { checkoutId: input.repository.activeCheckoutId ?? '', principal: principalId },
       );
     } catch {
       /* optional learning cannot invalidate normal feedback */

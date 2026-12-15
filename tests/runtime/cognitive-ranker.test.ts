@@ -197,3 +197,51 @@ test('accepted project effect and explicit paired feedback are both necessary; d
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+import { createProcessRecord } from '../../src/runtime/execution/process-runtime/store';
+import { verifiedLearningCheck, checkIdentity } from '../../src/runtime/control-plane/persistence/learning-check';
+
+test('check evidence resolves by exact checkout and principal, never by PASS text', () => {
+  const home = mkdtempSync(join(tmpdir(), 'rank-check-'));
+  try {
+    ensureControllerHome(home);
+    const now = new Date().toISOString();
+    const ref = 'process:proc_cognitive_1:PASS';
+    const lookup = (id: string, actor = 'tester', checkout = 'checkout_test') =>
+      verifiedLearningCheck(home, 'repo_test', checkout, actor, id, now);
+    expect(lookup(ref)).toBeUndefined();
+    for (const [i, exitCode] of [0, 1].entries()) {
+      createProcessRecord({
+        schemaVersion: 1,
+        controllerHome: home,
+        repoId: 'repo_test',
+        checkoutId: 'checkout_test',
+        principalId: 'tester',
+        processId: 'proc_cognitive_' + (i + 1),
+        status: 'succeeded',
+        terminalWritten: true,
+        route: 'direct',
+        interactiveWaitMs: 1000,
+        timeoutMs: 30000,
+        maxOutputBytes: 65536,
+        exitCode,
+        command: { kind: 'argv', executable: 'bun', args: ['test'], cwd: home },
+        origin: { surface: 'check', checkId: 'test', requestId: 'test_' + i },
+        startedAt: now,
+        finishedAt: now,
+        updatedAt: now,
+        resourceClaims: [],
+        leaseRefs: [],
+        terminalFenceToken: 1,
+      });
+    }
+    expect(lookup(ref)).toBe('proc_cognitive_1');
+    expect(lookup('forge:process:proc_cognitive_1')).toBe(checkIdentity(ref));
+    expect(lookup(ref, 'other')).toBeUndefined();
+    expect(lookup(ref, 'tester', 'other')).toBeUndefined();
+    expect(lookup('process:proc_cognitive_2:PASS')).toBeUndefined();
+    expect(lookup('process:proc_../../escape')).toBeUndefined();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
