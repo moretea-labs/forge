@@ -299,6 +299,24 @@ final class ConversationWindowModel: ObservableObject {
     }
   }
 
+
+  func jumpToMessageId(_ targetId: String, in messages: [ChatMessage], scrollProxy: ScrollViewProxy) {
+    guard let idx = messages.firstIndex(where: { $0.id == targetId }) else { return }
+    if loadedRange.contains(idx) {
+      scrollProxy.scrollTo(AnyHashable(targetId), anchor: .center)
+    } else {
+      let node = ConversationKeyNode(
+        id: targetId,
+        messageIndex: idx,
+        kind: messages[idx].role == "user" ? .userTurn : .taskMilestone,
+        summary: "",
+        toolCount: 0,
+        createdAt: messages[idx].createdAt
+      )
+      jumpToNode(node, totalCount: messages.count, scrollProxy: scrollProxy)
+    }
+  }
+
   func loadOlderSegment(totalCount: Int) {
     guard totalCount > 0, loadedRange.lowerBound > 0 else { return }
     let nextLower = max(0, loadedRange.lowerBound - scrollSegmentStep)

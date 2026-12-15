@@ -201,60 +201,22 @@ struct AgentSessionView: View {
               let visibleMessages = Array(windowModel.visibleSlice(from: messages))
               let hiddenBefore = windowModel.loadedRange.lowerBound
               let hiddenAfter = max(0, messages.count - windowModel.loadedRange.upperBound)
-              if hiddenBefore > 0 {
-                Button {
-                  windowModel.loadOlderSegment(totalCount: messages.count)
-                } label: {
-                  Text("加载更早的 \(min(18, hiddenBefore)) 条（上方还有 \(hiddenBefore) 条）")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.ink.secondary.color)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                      theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .center)
+              ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
+                windowModel.loadOlderSegment(totalCount: messages.count)
               }
               let activityItems = allActivityItems
               ForEach(visibleMessages, id: \.id) { message in
                 messageRow(message, activityItems: activityItems)
                   .id(message.id)
               }
-              if hiddenAfter > 0 {
-                HStack(spacing: 8) {
-                  Button {
-                    windowModel.loadNewerSegment(totalCount: messages.count)
-                  } label: {
-                    Text("向下加载 \(min(18, hiddenAfter)) 条（下方还有 \(hiddenAfter) 条）")
-                      .font(.system(size: 12, weight: .medium))
-                      .foregroundStyle(theme.ink.secondary.color)
-                      .padding(.horizontal, 12)
-                      .padding(.vertical, 6)
-                      .background(
-                        theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
-                  }
-                  .buttonStyle(.plain)
-
-                  Button {
-                    windowModel.jumpToLatest(
-                      totalCount: messages.count,
-                      scrollProxy: proxy,
-                      lastMessageId: messages.last?.id
-                    )
-                  } label: {
-                    Text("回到底部最新")
-                      .font(.system(size: 12, weight: .semibold))
-                      .foregroundStyle(theme.semantic.accent.color)
-                      .padding(.horizontal, 12)
-                      .padding(.vertical, 6)
-                      .background(
-                        theme.semantic.accent.color.opacity(0.12), in: Capsule())
-                  }
-                  .buttonStyle(.plain)
+              ConversationSegmentBottomBar(
+                hiddenAfter: hiddenAfter,
+                onLoadNewer: { windowModel.loadNewerSegment(totalCount: messages.count) },
+                onJumpLatest: {
+                  windowModel.jumpToLatest(
+                    totalCount: messages.count, scrollProxy: proxy, lastMessageId: messages.last?.id)
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-              }
+              )
               if windowModel.isAnchoredToTail {
                 if !pendingDecisionCards.isEmpty
                   || !botStreamStore.decisionReceipts(forBot: model.selectedBotId).isEmpty
@@ -316,20 +278,7 @@ struct AgentSessionView: View {
           }
           .onReceive(NotificationCenter.default.publisher(for: .forgeReturnToMessage)) { note in
             guard let targetId = note.object as? String, !targetId.isEmpty else { return }
-            guard let idx = messages.firstIndex(where: { $0.id == targetId }) else { return }
-            if windowModel.loadedRange.contains(idx) {
-              proxy.scrollTo(AnyHashable(targetId), anchor: .center)
-            } else {
-              let node = ConversationKeyNode(
-                id: targetId,
-                messageIndex: idx,
-                kind: messages[idx].role == "user" ? .userTurn : .taskMilestone,
-                summary: "",
-                toolCount: 0,
-                createdAt: messages[idx].createdAt
-              )
-              windowModel.jumpToNode(node, totalCount: messages.count, scrollProxy: proxy)
-            }
+            windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)
           }
           .onChange(of: pendingDecisionCards.count) { count in
             guard count > 0 else { return }

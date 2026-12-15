@@ -127,3 +127,59 @@ struct ConversationMinimapView: View {
     .fixedSize()
   }
 }
+
+
+struct ConversationSegmentTopPill: View {
+  let hiddenBefore: Int
+  let onLoadOlder: () -> Void
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    if hiddenBefore > 0 {
+      Button(action: onLoadOlder) {
+        Text("加载更早的 \(min(18, hiddenBefore)) 条（上方还有 \(hiddenBefore) 条）")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 6)
+          .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .frame(maxWidth: .infinity, alignment: .center)
+    }
+  }
+}
+
+struct ConversationSegmentBottomBar: View {
+  let hiddenAfter: Int
+  let onLoadNewer: () -> Void
+  let onJumpLatest: () -> Void
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    if hiddenAfter > 0 {
+      HStack(spacing: 8) {
+        Button(action: onLoadNewer) {
+          Text("向下加载 \(min(18, hiddenAfter)) 条（下方还有 \(hiddenAfter) 条）")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
+        }
+        .buttonStyle(.plain)
+
+        Button(action: onJumpLatest) {
+          Text("回到底部最新")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theme.semantic.accent.color)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(theme.semantic.accent.color.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+      }
+      .frame(maxWidth: .infinity, alignment: .center)
+    }
+  }
+}
