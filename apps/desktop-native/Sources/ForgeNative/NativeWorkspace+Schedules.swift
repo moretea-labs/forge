@@ -1,0 +1,251 @@
+import Foundation
+
+@MainActor
+extension NativeWorkspace {
+  nonisolated static func scheduleTriggerLabel(_ trigger: [String: Any]) -> String {
+    switch trigger["type"] as? String ?? "manual" {
+    case "interval":
+      let minutes = (trigger["everyMinutes"] as? NSNumber)?.intValue
+      return minutes.map { "每 \($0) 分钟" } ?? "定时间隔"
+    case "cron":
+      let expression = trigger["cronExpression"] as? String ?? "Cron"
+      if let timezone = trigger["timezone"] as? String, !timezone.isEmpty {
+        return "\(expression) · \(timezone)"
+      }
+      return expression
+    case "calendar":
+      return trigger["calendarAt"] as? String ?? "指定时间"
+    case "condition":
+      return (trigger["condition"] as? [String: Any])?["kind"] as? String ?? "条件触发"
+    case "repository-event":
+      return trigger["eventName"] as? String ?? "仓库事件"
+    case "dependency-checkpoint":
+      let ids = trigger["dependencyJobIds"] as? [String] ?? []
+      return ids.isEmpty ? "依赖完成" : "依赖 \(ids.count) 个任务"
+    default:
+      return "手动"
+    }
+  }
+
+  nonisolated static func projectScheduleRows(
+    _ result: [String: Any],
+    repoId: String? = nil
+  ) -> [ProjectScheduleDetail] {
+    let data = result["data"] as? [String: Any] ?? result
+    let rows = data["schedules"] as? [[String: Any]] ?? []
+    return rows.compactMap { row in
+      guard let scheduleId = row["scheduleId"] as? String else { return nil }
+      return ProjectScheduleDetail(
+        scheduleId: scheduleId,
+        name: row["name"] as? String ?? scheduleId,
+        enabled: row["enabled"] as? Bool == true,
+        trigger: scheduleTriggerLabel(row["trigger"] as? [String: Any] ?? [:]),
+        operation: row["operation"] as? String ?? "unknown",
+        updatedAt: row["updatedAt"] as? String,
+        lastTriggeredAt: row["lastTriggeredAt"] as? String,
+        nextEligibleAt: row["nextEligibleAt"] as? String,
+        pausedReason: row["pausedReason"] as? String,
+        repoId: repoId
+      )
+    }
+  }
+
+  nonisolated static func scheduleOutcomeWarning(
+    action: ProjectScheduleAction,
+    receipt: [String: Any],
+    refreshed: [ProjectScheduleDetail],
+    scheduleId: String
+  ) -> String? {
+    if action == .trigger {
+      return receipt["occurrence"] as? [String: Any] == nil
+        ? "Scheduler 未产生执行实例。请核对任务条件与权威状态，不要当作运行成功。"
+        : nil
+    }
+    guard let updated = refreshed.first(where: { $0.scheduleId == scheduleId }) else {
+      return "操作回执已返回，但刷新列表没有找到该任务，请检查 Scheduler 状态。"
+    }
+    if action == .pause && updated.enabled {
+      return "暂停操作后任务仍显示已启用，请检查 Scheduler 状态。"
+    }
+    if action == .resume && !updated.enabled {
+      return "恢复操作后任务仍显示已暂停，请检查 Scheduler 状态。"
+    }
+    return nil
+  }
+
+  func beginSchedulePageRefresh(repoId targetRepoId: String) -> Int? {
+    guard scheduleActionRepoId != targetRepoId else { return nil }
+    scheduleRequestGeneration &+= 1
+    schedulesReadLoading = true
+    return scheduleRequestGeneration
+  }
+
+  func schedulePageRequestIsCurrent(_ generation: Int, repoId targetRepoId: String) -> Bool {
+    Self.projectScopedRequestIsCurrent(
+      requestRepoId: targetRepoId, currentRepoId: repoId,
+      requestGeneration: generation, currentGeneration: scheduleRequestGeneration
+    ) && page == .schedule
+  }
+
+  func finishSchedulePageRefresh(_ generation: Int) {
+    guard scheduleRequestGeneration == generation else { return }
+    schedulesReadLoading = false
+  }
+
+  func beginScheduleControl(repoId: String) -> Bool {
+    guard !schedulesActionLoading, !schedulesReadLoading else { return false }
+    schedulesActionLoading = true
+    scheduleActionRepoId = repoId
+    return true
+  }
+
+  func finishScheduleControl(repoId: String) {
+    guard scheduleActionRepoId == repoId else { return }
+    scheduleActionRepoId = nil
+    schedulesActionLoading = false
+  }
+
+  func loadSchedulePage() async {
+    guard let repoId else {
+      scheduleRequestGeneration &+= 1
+      schedulesReadLoading = false
+      schedules = []
+      schedulesRepoId = nil
+      schedulesError = nil
+      return
+    }
+    guard let requestGeneration = beginSchedulePageRefresh(repoId: repoId) else { return }
+    if schedulesRepoId != repoId {
+      schedules = []
+      schedulesRepoId = repoId
+    }
+    schedulesError = nil
+    defer { finishSchedulePageRefresh(requestGeneration) }
+    do {
+      let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
+      guard schedulePageRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
+      schedules = Self.projectScheduleRows(value, repoId: repoId)
+      schedulesError = nil
+    } catch {
+      guard schedulePageRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
+      schedules = []
+      schedulesError = error.localizedDescription
+    }
+  }
+
+  func canControlSchedule(_ schedule: ProjectScheduleDetail, expectedRepoId: String) -> Bool {
+    repoId == expectedRepoId && schedulesRepoId == expectedRepoId
+      && (schedule.repoId == nil || schedule.repoId == expectedRepoId)
+      && page == .schedule && schedulesError == nil && !schedulesLoading
+      && schedules.contains {
+        $0.id == schedule.id && $0.updatedAt == schedule.updatedAt
+          && $0.enabled == schedule.enabled
+      }
+  }
+
+  func controlSchedule(
+    _ schedule: ProjectScheduleDetail, action: ProjectScheduleAction, expectedRepoId: String
+  ) async {
+    guard canControlSchedule(schedule, expectedRepoId: expectedRepoId),
+      beginScheduleControl(repoId: expectedRepoId)
+    else { return }
+    let repoId = expectedRepoId
+    defer { finishScheduleControl(repoId: repoId) }
+    do {
+      let receipt = try await ForgeBridge.request(
+        "control_project_schedule",
+        [
+          "repoId": repoId,
+          "scheduleId": schedule.scheduleId,
+          "action": action.rawValue,
+        ])
+      let value = try await ForgeBridge.request("read_project_schedules", ["repoId": repoId])
+      guard self.repoId == repoId, self.page == .schedule else { return }
+      let refreshed = Self.projectScheduleRows(value, repoId: repoId)
+      schedules = refreshed
+      schedulesError = Self.scheduleOutcomeWarning(
+        action: action, receipt: receipt,
+        refreshed: refreshed, scheduleId: schedule.scheduleId)
+    } catch {
+      guard self.repoId == repoId, self.page == .schedule else { return }
+      // A transport failure after admission is not evidence that an
+      // effect was skipped. Never automatically retry the operation.
+      schedulesError = "无法确认任务操作结果：\(error.localizedDescription)。请刷新定时任务核对后再操作。"
+    }
+  }
+
+  func refreshSchedulesForBot() async {
+    guard !schedulesActionLoading else { return }
+    scheduleRequestGeneration &+= 1
+    let generation = scheduleRequestGeneration
+    schedulesRepoId = nil
+    schedulesReadLoading = false
+    var candidateRepos: [String] = []
+    if let current = repoId, !current.isEmpty { candidateRepos.append(current) }
+    for proj in projects.prefix(8) where !candidateRepos.contains(proj.repoId) {
+      candidateRepos.append(proj.repoId)
+    }
+    guard !candidateRepos.isEmpty else {
+      schedules = []
+      return
+    }
+    schedulesReadLoading = true
+    defer { finishSchedulePageRefresh(generation) }
+    var merged: [ProjectScheduleDetail] = []
+    var seenIds = Set<String>()
+    for rid in candidateRepos {
+      guard generation == scheduleRequestGeneration, !Task.isCancelled else { return }
+      if let value = try? await ForgeBridge.request("read_project_schedules", ["repoId": rid]) {
+        for item in Self.projectScheduleRows(value, repoId: rid)
+        where seenIds.insert(item.id).inserted {
+          merged.append(item)
+        }
+      }
+    }
+    guard generation == scheduleRequestGeneration, !Task.isCancelled else { return }
+    schedules = merged
+    schedulesError = nil
+  }
+
+  func controlScheduleForBot(
+    _ schedule: ProjectScheduleDetail,
+    action: ProjectScheduleAction
+  ) async -> String? {
+    guard let targetRepoId = schedule.repoId, schedulesError == nil,
+      schedules.contains(where: {
+        $0.id == schedule.id && $0.updatedAt == schedule.updatedAt && $0.enabled == schedule.enabled
+      }),
+      beginScheduleControl(repoId: targetRepoId)
+    else {
+      return "当前没有可用的项目上下文或任务正在操作中。"
+    }
+    let generation = scheduleRequestGeneration
+    defer { finishScheduleControl(repoId: targetRepoId) }
+    do {
+      let receipt = try await ForgeBridge.request(
+        "control_project_schedule",
+        [
+          "repoId": targetRepoId,
+          "scheduleId": schedule.scheduleId,
+          "action": action.rawValue,
+        ])
+      let value = try await ForgeBridge.request("read_project_schedules", ["repoId": targetRepoId])
+      let refreshed = Self.projectScheduleRows(value, repoId: targetRepoId)
+      guard generation == scheduleRequestGeneration else { return "任务列表已切换，请刷新核对结果。" }
+      let otherRepos = schedules.filter { $0.repoId != nil && $0.repoId != targetRepoId }
+      schedules = refreshed + otherRepos
+      let warning = Self.scheduleOutcomeWarning(
+        action: action,
+        receipt: receipt,
+        refreshed: refreshed,
+        scheduleId: schedule.scheduleId
+      )
+      schedulesError = warning
+      return warning
+    } catch {
+      let message = "无法确认操作结果，请刷新核对后再操作。\(error.localizedDescription)"
+      if generation == scheduleRequestGeneration { schedulesError = message }
+      return message
+    }
+  }
+}

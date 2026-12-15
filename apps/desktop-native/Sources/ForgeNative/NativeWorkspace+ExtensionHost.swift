@@ -5,8 +5,9 @@ import SwiftUI
 
 @MainActor
 extension NativeWorkspace {
-  func refreshExtensionCatalog() async {
-    guard !extensionCatalogLoading else { return }
+  @discardableResult
+  func refreshExtensionCatalog() async -> Bool? {
+    guard !extensionCatalogLoading else { return nil }
     extensionCatalogLoading = true
     defer { extensionCatalogLoading = false }
     do {
@@ -18,13 +19,19 @@ extension NativeWorkspace {
         let subsystems: [ForgeSubsystemManifest]?
       }
       let decoded = try JSONDecoder().decode(CatalogResponse.self, from: data)
+      guard let entries = decoded.entries,
+        let components = decoded.components,
+        let subsystems = decoded.subsystems
+      else { return false }
       extensionHost.applyCatalog(
-        entries: decoded.entries ?? [],
-        components: decoded.components ?? [],
-        subsystems: decoded.subsystems ?? []
+        entries: entries,
+        components: components,
+        subsystems: subsystems
       )
+      return true
     } catch {
-      // Keep existing catalog cache if refresh fails transiently.
+      // Preserve the last catalog but let callers distinguish failure from an empty result.
+      return false
     }
   }
 
@@ -55,7 +62,8 @@ extension NativeWorkspace {
 
     switch normalized {
     case "__forge_ask_bot", "ask_bot":
-      let rawPrompt = (dict?["prompt"] as? String)
+      let rawPrompt =
+        (dict?["prompt"] as? String)
         ?? (payload as? String)
         ?? ""
       let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -69,10 +77,12 @@ extension NativeWorkspace {
         prefix = ""
       }
       draft = "\(prefix)\(prompt)"
-      NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+      NotificationCenter.default.post(
+        name: .forgeNavigateDestination, object: DetaillessDestination.bot)
 
     case "__forge_open_subsystem", "open_subsystem":
-      let targetId = ((dict?["id"] as? String) ?? (dict?["subsystemId"] as? String) ?? (payload as? String) ?? "")
+      let targetId =
+        ((dict?["id"] as? String) ?? (dict?["subsystemId"] as? String) ?? (payload as? String) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
       guard !targetId.isEmpty else { return }
       NotificationCenter.default.post(name: .forgeOpenSubsystem, object: targetId)
@@ -93,7 +103,7 @@ extension NativeWorkspace {
         status: "pending",
         targetRepoId: repoId,
         targetScopeKind: "subsystem",
-        updatedAt: ISO8601DateFormatter().string(from: Date())
+        updatedAt: ForgeISO8601.nowString()
       )
       userRequests.insert(detail, at: 0)
 

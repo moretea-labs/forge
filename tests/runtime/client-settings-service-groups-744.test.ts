@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import { executeControllerExtensionsAction } from '../../adapters/mcp/runtime-gateway/controller-extensions';
 import { projectClientSettingsServiceGroups } from '../../src/runtime/control-plane/facade';
 import { getUserPlugin, saveComponent, saveSubsystem, setExtensionEnabled } from '../../src/runtime/extensions';
+import {
+  installGitLabCiPluginPreset,
+  installVercelDeployPluginPreset,
+} from '../../src/runtime/extensions/presets/http-connector-presets';
 import { enrollBrokeredCredentialConnection } from '../../src/runtime/safe-tooling/brokered-connection-authorization';
 
 const tempDirs: string[] = [];
@@ -20,8 +24,8 @@ describe('Client Settings Service Groups & Actionable Readiness (#744 item 13)',
     const controllerHome = mkdtempSync(join(tmpdir(), 'forge-settings-744-'));
     tempDirs.push(controllerHome);
 
-    executeControllerExtensionsAction(controllerHome, 'install_preset', { presetId: 'gitlab-ci' });
-    executeControllerExtensionsAction(controllerHome, 'install_preset', { presetId: 'vercel-deploy' });
+    installGitLabCiPluginPreset(controllerHome);
+    installVercelDeployPluginPreset(controllerHome);
 
     enrollBrokeredCredentialConnection({
       controllerHome,

@@ -3,55 +3,47 @@ import SwiftUI
 
 /// Workspace/project selector trigger and floating picker popover above the Bot composer.
 struct BotProjectPickerPopover: View {
-  @ObservedObject var model: NativeWorkspace
+  let projects: [ForgeProject]
+  let activeRepoId: String?
+  let activeProjectName: String?
   @Binding var showProjectPopover: Bool
   @Binding var showRoutingPopover: Bool
+  var showTrigger: Bool = true
+  let onOpenProject: (String) -> Void
+  let onSwitchToAssistant: () -> Void
+  let onRemoveProject: (String) -> Void
+  let onRegisterFolder: (String) -> Void
 
   @State private var projectTriggerHover = false
   @State private var projectSearchQuery = ""
   @State private var hoveredProjectId: String?
   @State private var showHiddenProjects = false
-  @State private var pendingRemoveProject: ForgeProject?
-  @AppStorage("forge.v3.hiddenProjectIds") private var hiddenProjectIdsRaw = ""
-  @AppStorage("forge.v3.removedProjectIds") private var removedProjectIdsRaw = ""
+  @State private var activeActionProjectId: String? = nil
+  @ObservedObject private var metadataStore = ForgeProjectMetadataStore.shared
+  @AppStorage("forge.v4.hiddenProjectIds") private var hiddenProjectIdsRaw = ""
+  @AppStorage("forge.v4.removedProjectIds") private var removedProjectIdsRaw = ""
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
-    composerProjectTrigger
-      .overlay(alignment: .bottomLeading) {
-        if showProjectPopover {
-          projectPopoverCard
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 28)
-            .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
-        }
+    Group {
+      if showTrigger {
+        composerProjectTrigger
+      } else {
+        Color.clear.frame(height: 1)
       }
-      .alert(
-        "确认移除工作区？",
-        isPresented: Binding(
-          get: { pendingRemoveProject != nil },
-          set: { if !$0 { pendingRemoveProject = nil } }
-        ),
-        presenting: pendingRemoveProject
-      ) { proj in
-        Button("移除", role: .destructive) {
-          removeProjectFromList(proj)
-          pendingRemoveProject = nil
-        }
-        Button("取消", role: .cancel) {
-          pendingRemoveProject = nil
-        }
-      } message: { proj in
-        Text("将从工作区列表中移除「\(proj.displayName)」，不会删除本地磁盘文件。")
+    }
+    .overlay(alignment: .bottomLeading) {
+      if showProjectPopover {
+        projectPopoverCard
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.bottom, showTrigger ? 28 : 8)
+          .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomLeading)))
       }
+    }
   }
 
   private var composerProjectTrigger: some View {
-    let activeProjectName: String? =
-      model.repoId != nil
-      ? (model.semanticProject?.displayName ?? model.project?.displayName)
-      : nil
-    return Button {
+    Button {
       showRoutingPopover = false
       showProjectPopover.toggle()
     } label: {
@@ -61,8 +53,7 @@ struct BotProjectPickerPopover: View {
             .font(.system(size: 11.5, weight: .medium))
             .lineLimit(1)
         }
-        Image(systemName: "chevron.down")
-          .font(.system(size: 8.5, weight: .semibold))
+        ForgeIcon(systemName: "chevron.down", size: 8.5)
           .foregroundStyle(theme.ink.tertiary.color)
       }
       .foregroundStyle(
@@ -106,43 +97,18 @@ struct BotProjectPickerPopover: View {
     var set = removedProjectIds
     set.insert(proj.repoId)
     removedProjectIdsRaw = set.sorted().joined(separator: ",")
-    model.projects.removeAll { $0.repoId == proj.repoId }
-    if model.repoId == proj.repoId {
-      switchToAssistantMainThread()
-    }
-  }
-
-  private func switchToAssistantMainThread() {
-    let existing =
-      model.threads.first(where: { $0.repoId == nil && !$0.messages.isEmpty })
-      ?? model.threads.first(where: { $0.repoId == nil && $0.id != model.selectedThreadId })
-    if let existing {
-      model.selectThread(existing.id)
-      return
-    }
-    model.repoId = nil
-    model.checkoutId = nil
-    model.checkoutRoot = nil
-    model.checkoutBranch = nil
-    model.selectedProjectId = nil
-    if model.thread?.messages.isEmpty != true {
-      model.newThread()
-    } else if let idx = model.threads.firstIndex(where: { $0.id == model.selectedThreadId }) {
-      model.threads[idx].repoId = nil
-      model.threads[idx].checkoutId = nil
-      model.threads[idx].projectId = nil
-      model.persist()
-    }
+    onRemoveProject(proj.repoId)
   }
 
   private var projectPopoverCard: some View {
-    let query = projectSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let availableProjects = model.projects.filter { !removedProjectIds.contains($0.repoId) }
+    let query = projectSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let availableProjects = projects.filter { !removedProjectIds.contains($0.repoId) }
     let hiddenCount = availableProjects.filter { hiddenProjectIds.contains($0.repoId) }.count
     let filteredProjects = availableProjects.filter { proj in
-      let matchesQuery = query.isEmpty || proj.displayName.lowercased().contains(query)
-      let visibleByHide = showHiddenProjects || !query.isEmpty || !hiddenProjectIds.contains(proj.repoId)
-      return matchesQuery && visibleByHide
+      let visibleByHide =
+        showHiddenProjects || !query.isEmpty || !hiddenProjectIds.contains(proj.repoId)
+      guard visibleByHide else { return false }
+      return query.isEmpty || metadataStore.matchesQuery(proj, query: query)
     }
 
     return VStack(alignment: .leading, spacing: 2) {
@@ -175,8 +141,7 @@ struct BotProjectPickerPopover: View {
           projectSearchQuery = ""
           chooseWorkspaceFolder()
         } label: {
-          Image(systemName: "plus")
-            .font(.system(size: 12, weight: .medium))
+          ForgeIcon(systemName: "plus", size: 12)
             .foregroundStyle(theme.ink.secondary.color)
             .frame(width: 28, height: 28)
             .background(
@@ -193,30 +158,29 @@ struct BotProjectPickerPopover: View {
       Button {
         showProjectPopover = false
         projectSearchQuery = ""
-        if model.repoId != nil {
-          switchToAssistantMainThread()
+        if activeRepoId != nil {
+          onSwitchToAssistant()
         }
       } label: {
         HStack(spacing: 8) {
           VStack(alignment: .leading, spacing: 1) {
             Text("助手模式")
-              .font(.system(size: 12, weight: model.repoId == nil ? .medium : .regular))
+              .font(.system(size: 12, weight: activeRepoId == nil ? .medium : .regular))
               .foregroundStyle(theme.ink.primary.color)
             Text("自动识别工作目录")
               .font(.system(size: 10.5))
               .foregroundStyle(theme.ink.tertiary.color)
           }
           Spacer()
-          if model.repoId == nil {
-            Text("当前")
-              .font(.system(size: 10.5))
-              .foregroundStyle(theme.ink.tertiary.color)
+          if activeRepoId == nil {
+            ForgeIcon(systemName: "checkmark", size: 10.5)
+              .foregroundStyle(theme.ink.primary.color)
           }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(
-          model.repoId == nil ? theme.surfaces.controlSecondary.color.opacity(0.65) : .clear,
+          activeRepoId == nil ? theme.surfaces.controlSecondary.color.opacity(0.65) : .clear,
           in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
         .forgeHoverFill(cornerRadius: 7)
@@ -237,11 +201,11 @@ struct BotProjectPickerPopover: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 8)
         } else {
-          let listHeight = min(CGFloat(filteredProjects.count) * 30 + 4, 220)
-          ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
+          let listHeight = min(CGFloat(filteredProjects.count) * 40 + 4, 260)
+          ForgeScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
               ForEach(filteredProjects) { proj in
-                let isSelected = proj.repoId == model.repoId
+                let isSelected = proj.repoId == activeRepoId
                 let isHovered = hoveredProjectId == proj.repoId
                 let isHidden = hiddenProjectIds.contains(proj.repoId)
 
@@ -249,49 +213,72 @@ struct BotProjectPickerPopover: View {
                   Button {
                     showProjectPopover = false
                     projectSearchQuery = ""
-                    model.openProject(proj.repoId)
+                    onOpenProject(proj.repoId)
                   } label: {
-                    HStack(spacing: 6) {
-                      Text(proj.displayName)
-                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(
-                          isHidden ? theme.ink.tertiary.color : theme.ink.primary.color
-                        )
-                        .lineLimit(1)
-                      Spacer(minLength: 4)
+                    VStack(alignment: .leading, spacing: 1) {
+                      HStack(spacing: 5) {
+                        Text(metadataStore.effectiveName(for: proj))
+                          .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                          .foregroundStyle(
+                            isHidden ? theme.ink.tertiary.color : theme.ink.primary.color
+                          )
+                          .lineLimit(1)
+                        if !proj.isGitRepository {
+                          Text("目录")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(theme.ink.tertiary.color)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(
+                              theme.surfaces.controlSecondary.color.opacity(0.7), in: Capsule())
+                        }
+                      }
+                      if !proj.abbreviatedPath.isEmpty {
+                        Text(proj.abbreviatedPath)
+                          .font(.system(size: 10))
+                          .foregroundStyle(theme.ink.tertiary.color)
+                          .lineLimit(1)
+                          .truncationMode(.middle)
+                      }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
 
-                  if isHovered {
+                  if isHovered || activeActionProjectId == proj.repoId {
                     Button {
-                      toggleHiddenProject(proj.repoId)
+                      activeActionProjectId =
+                        (activeActionProjectId == proj.repoId) ? nil : proj.repoId
                     } label: {
-                      Image(systemName: isHidden ? "eye" : "eye.slash")
-                        .font(.system(size: 10.5))
+                      ForgeIcon(systemName: "ellipsis", size: 11)
                         .foregroundStyle(theme.ink.tertiary.color)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(isHidden ? "取消隐藏" : "隐藏此项目")
-
-                    Button {
-                      pendingRemoveProject = proj
-                    } label: {
-                      Image(systemName: "trash")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
+                    .popover(
+                      isPresented: Binding(
+                        get: { activeActionProjectId == proj.repoId },
+                        set: {
+                          if !$0 && activeActionProjectId == proj.repoId {
+                            activeActionProjectId = nil
+                          }
+                        }
+                      ),
+                      arrowEdge: .trailing
+                    ) {
+                      ForgeProjectActionPopover(
+                        project: proj,
+                        isHidden: isHidden,
+                        onToggleHidden: { toggleHiddenProject(proj.repoId) },
+                        onRemove: { removeProjectFromList(proj) },
+                        onDismiss: { activeActionProjectId = nil }
+                      )
                     }
-                    .buttonStyle(.plain)
-                    .help("移除此项目")
                   } else if isSelected {
-                    Text("当前")
-                      .font(.system(size: 10.5))
-                      .foregroundStyle(theme.ink.tertiary.color)
+                    ForgeIcon(systemName: "checkmark", size: 10.5)
+                      .foregroundStyle(theme.ink.primary.color)
                   }
                 }
                 .padding(.horizontal, 9)
@@ -302,7 +289,9 @@ struct BotProjectPickerPopover: View {
                 )
                 .forgeHoverFill(cornerRadius: 7)
                 .onHover { inside in
-                  hoveredProjectId = inside ? proj.repoId : (hoveredProjectId == proj.repoId ? nil : hoveredProjectId)
+                  hoveredProjectId =
+                    inside
+                    ? proj.repoId : (hoveredProjectId == proj.repoId ? nil : hoveredProjectId)
                 }
               }
             }
@@ -328,20 +317,7 @@ struct BotProjectPickerPopover: View {
     }
     .padding(6)
     .frame(width: 256)
-    .background(
-      theme.surfaces.card.color,
-      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-    )
-    .shadow(
-      color: Color.black.opacity(theme.isDark ? 0.28 : 0.07),
-      radius: 14,
-      x: 0,
-      y: 4
-    )
+    .forgeGlassOverlay(cornerRadius: 14, material: .popover)
   }
 
   private func chooseWorkspaceFolder() {
@@ -351,9 +327,7 @@ struct BotProjectPickerPopover: View {
     panel.allowsMultipleSelection = false
     panel.prompt = "添加工作区"
     if panel.runModal() == .OK, let url = panel.url {
-      Task {
-        _ = await model.registerProject(path: url.path, openConversation: true)
-      }
+      onRegisterFolder(url.path)
     }
   }
 }

@@ -40,6 +40,8 @@ extension NativeWorkspace {
       let index = threads.firstIndex(where: { $0.id == threadId }),
       threads[index].projectId == nil,
       threads[index].repoId == nil,
+      threads[index].requirementId == nil,
+      threads[index].planId == nil,
       threads[index].messages.isEmpty
     else { return }
     do {
@@ -59,6 +61,8 @@ extension NativeWorkspace {
         let currentIndex = threads.firstIndex(where: { $0.id == threadId }),
         threads[currentIndex].projectId == nil,
         threads[currentIndex].repoId == nil,
+        threads[currentIndex].requirementId == nil,
+        threads[currentIndex].planId == nil,
         threads[currentIndex].messages.isEmpty
       else { return }
       threads[currentIndex].projectId = projectId
@@ -320,4 +324,39 @@ extension NativeWorkspace {
     } catch { self.error = error.localizedDescription }
   }
 
+  var effectiveActiveProjectName: String? {
+    guard repoId != nil else { return nil }
+    return project.map { ForgeProjectMetadataStore.shared.effectiveName(for: $0) }
+      ?? semanticProject?.displayName
+  }
+
+  func switchToAssistantMainThread() {
+    if let existing = threads.first(where: { $0.repoId == nil && !$0.messages.isEmpty })
+      ?? threads.first(where: { $0.repoId == nil && $0.id != selectedThreadId })
+    {
+      selectThread(existing.id)
+      return
+    }
+    repoId = nil
+    checkoutId = nil
+    checkoutRoot = nil
+    checkoutBranch = nil
+    selectedProjectId = nil
+    if thread?.messages.isEmpty != true {
+      newThread()
+    } else if let idx = threads.firstIndex(where: { $0.id == selectedThreadId }) {
+      threads[idx].repoId = nil
+      threads[idx].checkoutId = nil
+      threads[idx].projectId = nil
+      persist()
+    }
+  }
+
+  func removeProjectFromList(_ targetRepoId: String) {
+    projects.removeAll { $0.repoId == targetRepoId }
+    if repoId == targetRepoId {
+      repoId = nil
+      selectedProjectId = nil
+    }
+  }
 }

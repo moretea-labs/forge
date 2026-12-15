@@ -138,7 +138,7 @@ function rhContextContinuationProject(
   workspaceId?: string;
   rootRequirementId?: string;
   semanticRequirement?: {
-    authority: 'semantic_context_only';
+    authority: 'forge_requirement';
     requirementId: string;
     revision: number;
     state: string;
@@ -164,7 +164,7 @@ function rhContextContinuationProject(
       return {
         projectId: project.projectId,
         workspaceId: project.workspaceId,
-        gaps: ['project_root_requirement_unbound'],
+        gaps: [],
       };
     }
     const requirement = readRequirement({ controllerHome: ctx.controllerHome }, project.rootRequirementId);
@@ -182,7 +182,7 @@ function rhContextContinuationProject(
       workspaceId: project.workspaceId,
       rootRequirementId: project.rootRequirementId,
       semanticRequirement: {
-        authority: 'semantic_context_only',
+        authority: 'forge_requirement',
         requirementId: semantic.requirementId,
         revision: semantic.revision,
         state: semantic.state,
@@ -1111,7 +1111,7 @@ export async function callContextAdapter(
       ? 'inspect_existing_process_before_retry'
       : continuationJobHandles.length > 0
         ? 'inspect_existing_job_evidence'
-        : 'read_current_github_issue_before_effect';
+        : 'resolve_current_requirement_before_effect';
   const detailCapabilities = capabilities.slice(0, 24);
   const detailData = {
     operation,
@@ -1163,12 +1163,12 @@ export async function callContextAdapter(
             rootRequirementId: continuationProject?.rootRequirementId,
             semanticRequirement: continuationProject?.semanticRequirement,
             projectContextGaps: continuationProject?.gaps ?? [],
-            progressAuthority: 'github_issue_project',
-            issueEvidence: {
-              authority: 'github_issue_project',
+            progressAuthority: 'forge_requirement',
+            externalReferences: {
+              authority: 'optional_external_reference',
               loaded: false,
               requiredDeliveryReferences: continuationProject?.semanticRequirement?.requiredDeliveryReferences ?? [],
-              next: 'read_current_github_issue',
+              next: 'read_only_if_relevant_to_selected_requirement',
             },
             recoveryBlockers: uncertainProcessHandles.map((process) => ({
               code: 'UNKNOWN_PROCESS_EFFECT_REQUIRES_RECONCILIATION',
@@ -1189,7 +1189,7 @@ export async function callContextAdapter(
 
             processScanBound: 50,
             processScanComplete: false,
-            issueProgress: 'read_current_github_issue',
+            taskProgress: 'resolve_current_requirement',
             replayAllowed: false,
           },
         }

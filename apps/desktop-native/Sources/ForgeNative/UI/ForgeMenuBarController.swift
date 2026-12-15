@@ -46,6 +46,7 @@ final class ForgeMenuBarController: NSObject {
   private var hoverCloseTask: Task<Void, Never>?
   private var isRunning = false
   private var pendingDecisionCount = 0
+  private var statusImageCache: [String: NSImage] = [:]
 
   init(workspace: NativeWorkspace, appearanceStore: ForgeAppearanceStore) {
     self.workspace = workspace
@@ -124,19 +125,19 @@ final class ForgeMenuBarController: NSObject {
       self?.refreshStatusAppearance()
     }
     .store(in: &cancellables)
+
+    ForgeMascotStore.shared.$style
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.updateStatusIcon()
+      }
+      .store(in: &cancellables)
   }
 
   private func computeRunningAndPending() -> (running: Bool, pendingCount: Int) {
-    let activeItems = DetaillessActivityProjectionEngine.build(
-      records: workspace.records,
-      autopilotStatuses: workspace.planningAutopilotStatuses,
-      projectName: workspace.semanticProject?.displayName ?? workspace.project?.displayName
-    )
+    let activeItems = workspace.cachedScopedActivityItems
     let hasActiveTask = activeItems.contains(where: { $0.actuallyRunning })
-    let pending = DetaillessInboxProjectionEngine.build(
-      from: workspace.relevantUserRequests,
-      includeResolved: false
-    ).count
+    let pending = workspace.cachedPendingDecisionCards.count
     return (workspace.busy || hasActiveTask, pending)
   }
 
@@ -185,37 +186,18 @@ final class ForgeMenuBarController: NSObject {
   }
 
   private func renderStatusImage(running: Bool, frame: Int) -> NSImage {
-    let size = NSSize(width: 18, height: 18)
-    let image = NSImage(size: size, flipped: false) { rect in
-      NSColor.labelColor.setStroke()
-      NSColor.labelColor.setFill()
-      let center = NSPoint(x: rect.midX, y: rect.midY)
-
-      if running {
-        // Outer rotating arc spinner + inner Forge dot
-        let radius: CGFloat = 6.2
-        let startAngle = CGFloat(frame) * -45.0
-        let arc = NSBezierPath()
-        arc.lineWidth = 1.75
-        arc.lineCapStyle = .round
-        arc.appendArc(withCenter: center, radius: radius, startAngle: startAngle, endAngle: startAngle + 230.0, clockwise: false)
-        arc.stroke()
-
-        let dotRect = NSRect(x: center.x - 2.1, y: center.y - 2.1, width: 4.2, height: 4.2)
-        NSBezierPath(ovalIn: dotRect).fill()
-      } else {
-        // Crisp idle Forge emblem (ring + inner diamond/spark)
-        let ring = NSBezierPath(ovalIn: NSRect(x: center.x - 6, y: center.y - 6, width: 12, height: 12))
-        ring.lineWidth = 1.4
-        ring.stroke()
-
-        let dotRect = NSRect(x: center.x - 2.0, y: center.y - 2.0, width: 4.0, height: 4.0)
-        NSBezierPath(ovalIn: dotRect).fill()
-      }
-      return true
+    let style = ForgeMascotStore.shared.style
+    let key = "\(style.rawValue)-\(running)-\(frame)"
+    if let cached = statusImageCache[key] {
+      return cached
     }
-    image.isTemplate = true
-    return image
+    let rendered = ForgeMascotIconRenderer.renderMenuBarIcon(
+      style: style,
+      running: running,
+      frame: frame
+    )
+    statusImageCache[key] = rendered
+    return rendered
   }
 
   @objc private func togglePopover(_ sender: AnyObject?) {
@@ -258,7 +240,8 @@ final class ForgeMenuBarController: NSObject {
       guard let self, !Task.isCancelled, self.popover.isShown else { return }
       let mouse = NSEvent.mouseLocation
       if let popWin = self.popover.contentViewController?.view.window,
-         popWin.frame.insetBy(dx: -8, dy: -8).contains(mouse) {
+        popWin.frame.insetBy(dx: -8, dy: -8).contains(mouse)
+      {
         self.scheduleHoverClose()
         return
       }
@@ -269,10 +252,24 @@ final class ForgeMenuBarController: NSObject {
 
 private struct ForgeMenuBarPopoverHostView: View {
   @ObservedObject var workspace: NativeWorkspace
+  @ObservedObject private var streamState: AgentStreamState
   @ObservedObject var appearanceStore: ForgeAppearanceStore
   @Environment(\.colorScheme) private var systemColorScheme
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
   let onOpenSpotlight: () -> Void
+
+  init(
+    workspace: NativeWorkspace,
+    appearanceStore: ForgeAppearanceStore,
+    onOpenMainWindow: @escaping (DetaillessDestination, String?) -> Void,
+    onOpenSpotlight: @escaping () -> Void
+  ) {
+    self._workspace = ObservedObject(wrappedValue: workspace)
+    self._streamState = ObservedObject(wrappedValue: workspace.streamState)
+    self._appearanceStore = ObservedObject(wrappedValue: appearanceStore)
+    self.onOpenMainWindow = onOpenMainWindow
+    self.onOpenSpotlight = onOpenSpotlight
+  }
 
   private var activeTheme: ForgeTheme {
     appearanceStore.theme(for: systemColorScheme)
@@ -297,15 +294,13 @@ private struct ForgeMenuBarPopoverView: View {
   let onOpenSpotlight: () -> Void
 
   private var activeTasks: [DetaillessActivityItem] {
-    DetaillessActivityProjectionEngine.build(
-      records: workspace.records,
-      autopilotStatuses: workspace.planningAutopilotStatuses,
-      projectName: workspace.semanticProject?.displayName ?? workspace.project?.displayName
-    ).filter { $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked }
+    workspace.cachedScopedActivityItems.filter {
+      $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
+    }
   }
 
   private var pendingDecisions: [DetaillessInboxDedupeItem] {
-    DetaillessInboxProjectionEngine.build(from: workspace.relevantUserRequests, includeResolved: false)
+    workspace.cachedPendingDecisionCards
   }
 
   var body: some View {
@@ -328,8 +323,7 @@ private struct ForgeMenuBarPopoverView: View {
         Button {
           onOpenSpotlight()
         } label: {
-          Image(systemName: "magnifyingglass")
-            .font(.system(size: 11.5, weight: .medium))
+          ForgeIcon(systemName: "magnifyingglass", size: 11.5)
             .foregroundStyle(theme.ink.secondary.color)
             .frame(width: 24, height: 24)
             .forgeHoverFill(cornerRadius: 6)
@@ -349,7 +343,7 @@ private struct ForgeMenuBarPopoverView: View {
         .fill(theme.strokes.hairline.color)
         .frame(height: 0.5)
 
-      ScrollView {
+      ForgeScrollView {
         VStack(alignment: .leading, spacing: 10) {
           if workspace.busy {
             Button {
@@ -361,17 +355,31 @@ private struct ForgeMenuBarPopoverView: View {
                   Text("Bot 当前对话")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.ink.primary.color)
-                  Text(workspace.liveActivity?.lastActivity ?? "正在执行中…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.ink.secondary.color)
-                    .lineLimit(1)
+                  Text(
+                    BotLiveFeedbackProjection.liveStatusLine(
+                      busy: workspace.busy,
+                      liveActivity: workspace.liveActivity,
+                      admissionReceipt: nil,
+                      hasPendingDecision: !pendingDecisions.isEmpty,
+                      hasStreamedAnswer: !workspace.streamedAnswer.trimmingCharacters(
+                        in: .whitespacesAndNewlines
+                      ).isEmpty
+                    ) ?? "正在处理中…"
+                  )
+                  .font(.system(size: 11))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .lineLimit(1)
                 }
                 Spacer(minLength: 0)
               }
-              .padding(8)
+              .padding(9)
               .background(
                 theme.surfaces.card.color,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                  .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
               )
             }
             .buttonStyle(.plain)
@@ -447,6 +455,6 @@ private struct ForgeMenuBarPopoverView: View {
         .padding(12)
       }
     }
-    .background(theme.surfaces.canvasOpaque.color)
+    .background(theme.surfaces.warmCanvas.color)
   }
 }

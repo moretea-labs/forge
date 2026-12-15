@@ -129,3 +129,64 @@ export function validateWorkflowFeatureInputs(
   }
   return resolved;
 }
+
+export interface WorkflowFeatureGraphNodeSummary {
+  nodeId: string;
+  kind: 'capability' | 'script' | 'workflow' | 'branch' | 'join' | 'wait_event' | 'approval';
+  capabilityId?: string;
+  workflowId?: string;
+  scriptRef?: string;
+  approvalPrompt?: string;
+  waitSources?: string[];
+  joinPolicy?: 'all' | 'any' | 'quorum';
+}
+
+export interface WorkflowFeatureGraphEdgeSummary {
+  edgeId: string;
+  from: string;
+  to: string;
+  on: string;
+}
+
+export interface WorkflowFeatureGraphSummary {
+  nodes: WorkflowFeatureGraphNodeSummary[];
+  edges: WorkflowFeatureGraphEdgeSummary[];
+}
+
+export function workflowFeatureGraphSummary(asset: WorkflowExecutableAssetDefinition): WorkflowFeatureGraphSummary {
+  const valid = validateWorkflowExecutableAsset(asset);
+  if (valid.schemaVersion === 1) {
+    const nodes: WorkflowFeatureGraphNodeSummary[] = valid.steps.map((step) => ({
+      nodeId: step.stepId,
+      kind: step.kind === 'script' ? 'script' : 'capability',
+      ...(step.kind === 'script' ? { scriptRef: step.scriptRef } : { capabilityId: step.capabilityId }),
+    }));
+    const edges: WorkflowFeatureGraphEdgeSummary[] = [];
+    for (let i = 0; i < valid.steps.length - 1; i += 1) {
+      edges.push({
+        edgeId: `seq_${i + 1}`,
+        from: valid.steps[i].stepId,
+        to: valid.steps[i + 1].stepId,
+        on: 'success',
+      });
+    }
+    return { nodes, edges };
+  }
+  const nodes: WorkflowFeatureGraphNodeSummary[] = valid.nodes.map((node) => {
+    const base: WorkflowFeatureGraphNodeSummary = { nodeId: node.nodeId, kind: node.kind };
+    if (node.kind === 'capability') base.capabilityId = node.capabilityId;
+    else if (node.kind === 'workflow') base.workflowId = node.workflowId;
+    else if (node.kind === 'script') base.scriptRef = node.scriptRef;
+    else if (node.kind === 'approval') base.approvalPrompt = node.prompt;
+    else if (node.kind === 'wait_event') base.waitSources = [...node.sources];
+    else if (node.kind === 'join') base.joinPolicy = node.policy;
+    return base;
+  });
+  const edges: WorkflowFeatureGraphEdgeSummary[] = valid.edges.map((edge) => ({
+    edgeId: edge.edgeId,
+    from: edge.from,
+    to: edge.to,
+    on: edge.on,
+  }));
+  return { nodes, edges };
+}

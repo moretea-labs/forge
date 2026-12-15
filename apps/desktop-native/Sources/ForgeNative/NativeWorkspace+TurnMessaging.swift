@@ -13,9 +13,19 @@ extension NativeWorkspace {
     planId: String? = nil,
     advisoryKnowledge: String? = nil,
     selectedSkills: [AgentSelectedSkillContext] = [],
-    invokedCommand: AgentInvokedCommandContext? = nil
+    invokedCommand: AgentInvokedCommandContext? = nil,
+    botInstructions: String? = nil
   ) -> String {
     var result = prompt
+    if let instructions = botInstructions?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !instructions.isEmpty
+    {
+      result += """
+
+        [Forge Bot Persona & Isolation Instructions]
+        \(instructions)
+        """
+    }
     if projectId != nil || requirementId != nil || planId != nil {
       let project = projectId?.trimmingCharacters(in: .whitespacesAndNewlines)
       let requirement = requirementId?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,7 +36,7 @@ extension NativeWorkspace {
         Project: \(project?.isEmpty == false ? project! : "none")
         Requirement: \(requirement?.isEmpty == false ? requirement! : "none")
         Plan: \(plan?.isEmpty == false ? plan! : "none")
-        These identifiers are optional durable planning context, not execution or progress authority. Read the canonical Forge records before relying on their details.
+        Requirement, when present, identifies the canonical user task and its progress authority. Read its current Forge record and relevant Plan before working; preserve the same task ID and record meaningful results there. Project is optional context. These identifiers never grant execution permission. GitHub issues are optional references, not the task queue.
         """
     }
     if !contextPaths.isEmpty,
@@ -146,7 +156,8 @@ extension NativeWorkspace {
     contextPaths: [String],
     advisoryKnowledge: String? = nil,
     selectedSkills: [AgentSelectedSkillContext] = [],
-    invokedCommand: AgentInvokedCommandContext? = nil
+    invokedCommand: AgentInvokedCommandContext? = nil,
+    botInstructions: String? = nil
   ) -> [[String: String]] {
     // An immediately retried failed turn must not put the same user
     // request into model history twice. Keep the failed UI/audit record
@@ -175,7 +186,8 @@ extension NativeWorkspace {
       planId: thread.planId,
       advisoryKnowledge: advisoryKnowledge,
       selectedSkills: selectedSkills,
-      invokedCommand: invokedCommand
+      invokedCommand: invokedCommand,
+      botInstructions: botInstructions
     )
     // A stopped turn is audit evidence, not an authoritative assistant
     // reply. Carry its prior tool receipts forward so continuation can resume
@@ -183,6 +195,10 @@ extension NativeWorkspace {
     if let last = thread.messages.last, last.role == "assistant",
       last.incomplete == true
     {
+      if last.effectOutcomeUnknown == true {
+        content +=
+          "\nPrior client turn \(last.clientTurnId ?? "unknown") ended without a verified effect outcome. Read canonical task/current checkout and original receipts first; never infer completion or replay unknown effects."
+      }
       let toolEvents = (last.activityEvents ?? []).filter { $0.phase == "tool" }
       if !toolEvents.isEmpty || (last.toolActivityCount.map { $0 > 0 } ?? true) {
         let receiptWindow = Array(toolEvents.suffix(40))
@@ -259,6 +275,7 @@ extension NativeWorkspace {
 
   nonisolated static func incompleteTurnRequiresReview(_ message: ChatMessage) -> Bool {
     guard message.incomplete == true else { return false }
+    if message.effectOutcomeUnknown == true { return true }
     // A tool with no confirmed successful terminal receipt must not be
     // silently reissued by the one-click continuation affordance.
     let toolEvents = (message.activityEvents ?? []).filter { $0.phase == "tool" }

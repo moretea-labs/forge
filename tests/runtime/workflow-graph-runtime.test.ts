@@ -16,10 +16,7 @@ import {
   resolveAuthorizationRequest,
 } from '../../src/runtime/control-plane/governance/authorization';
 import { registerRepository } from '../../src/runtime/repositories/registry';
-import {
-  findWorkflowGraphEventWaits,
-  resumeWorkflowGraphEventWait,
-} from '../../src/runtime/workflows/event-wake';
+import { findWorkflowGraphEventWaits, resumeWorkflowGraphEventWait } from '../../src/runtime/workflows/event-wake';
 import { executeRegisteredWorkflowFeature } from '../../src/runtime/workflows/feature-runtime';
 import {
   executeRegisteredWorkflowGraph,
@@ -329,7 +326,16 @@ describe('registered Workflow Graph runtime', () => {
     execFileSync('git', ['init', '-q'], { cwd: repoRoot });
     execFileSync(
       'git',
-      ['-c', 'user.name=Forge Test', '-c', 'user.email=forge-test@example.invalid', 'commit', '--allow-empty', '-m', 'init'],
+      [
+        '-c',
+        'user.name=Forge Test',
+        '-c',
+        'user.email=forge-test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'init',
+      ],
       { cwd: repoRoot },
     );
     const registeredRepo = registerRepository({ controllerHome: h, path: repoRoot, displayName: 'Child Repo' });
@@ -393,7 +399,11 @@ describe('registered Workflow Graph runtime', () => {
     );
 
     const actions: string[] = [];
-    const submitPluginAction = async (_home: string, _repo: unknown, request: { actionId: string; requestId: string }) => {
+    const submitPluginAction = async (
+      _home: string,
+      _repo: unknown,
+      request: { actionId: string; requestId: string },
+    ) => {
       actions.push(request.actionId);
       return {
         receipt: {
@@ -459,12 +469,9 @@ describe('registered Workflow Graph runtime', () => {
     };
     const [childMatch] = findWorkflowGraphEventWaits(h, childSignal);
     expect(childMatch).toBeDefined();
-    const wokenChild = await resumeWorkflowGraphEventWait(
-      h,
-      childMatch!,
-      childSignal,
-      { now: () => new Date('2026-11-26T00:00:20.000Z') },
-    );
+    const wokenChild = await resumeWorkflowGraphEventWait(h, childMatch!, childSignal, {
+      now: () => new Date('2026-11-26T00:00:20.000Z'),
+    });
     expect(wokenChild?.status).toBe('succeeded');
 
     const reconciled = await observeAndReconcileRegisteredWorkflowGraph(
@@ -492,7 +499,16 @@ describe('registered Workflow Graph runtime', () => {
     execFileSync('git', ['init', '-q'], { cwd: repoRoot });
     execFileSync(
       'git',
-      ['-c', 'user.name=Forge Test', '-c', 'user.email=forge-test@example.invalid', 'commit', '--allow-empty', '-m', 'init'],
+      [
+        '-c',
+        'user.name=Forge Test',
+        '-c',
+        'user.email=forge-test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'init',
+      ],
       { cwd: repoRoot },
     );
     const registeredRepo = registerRepository({ controllerHome: h, path: repoRoot, displayName: 'Resume Child Repo' });
@@ -569,12 +585,10 @@ describe('registered Workflow Graph runtime', () => {
     };
     const [wakeMatch] = findWorkflowGraphEventWaits(h, wakeSignal);
     expect(wakeMatch).toBeDefined();
-    const woken = await resumeWorkflowGraphEventWait(
-      h,
-      wakeMatch!,
-      wakeSignal,
-      { executeCommand, now: () => new Date('2026-11-26T00:00:10.000Z') },
-    );
+    const woken = await resumeWorkflowGraphEventWait(h, wakeMatch!, wakeSignal, {
+      executeCommand,
+      now: () => new Date('2026-11-26T00:00:10.000Z'),
+    });
     expect(woken?.status).toBe('succeeded');
 
     await executeRegisteredWorkflowGraph(
@@ -591,11 +605,10 @@ describe('registered Workflow Graph runtime', () => {
       { now: () => new Date('2026-11-26T00:00:00.000Z') },
     );
 
-    const resumed = await resumeDueWorkflowGraphWaits(
-      h,
-      new Date('2026-11-26T00:01:00.000Z'),
-      { executeCommand, now: () => new Date('2026-11-26T00:01:00.000Z') },
-    );
+    const resumed = await resumeDueWorkflowGraphWaits(h, new Date('2026-11-26T00:01:00.000Z'), {
+      executeCommand,
+      now: () => new Date('2026-11-26T00:01:00.000Z'),
+    });
     expect(resumed).toEqual([
       {
         scopeId,
@@ -605,5 +618,270 @@ describe('registered Workflow Graph runtime', () => {
         workflowStatus: 'succeeded',
       },
     ]);
+  });
+
+  test('wires default child runtime on reconcile resume path without explicit executeChild', async () => {
+    const h = home();
+    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-graph-reconcile-child-'));
+    roots.push(repoRoot);
+    execFileSync('git', ['init', '-q'], { cwd: repoRoot });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Forge Test',
+        '-c',
+        'user.email=forge-test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'init',
+      ],
+      { cwd: repoRoot },
+    );
+    const registeredRepo = registerRepository({
+      controllerHome: h,
+      path: repoRoot,
+      displayName: 'Reconcile Child Repo',
+    });
+    const execId = executionIdentityForRepository(registeredRepo);
+
+    install(h, {
+      schemaVersion: 2,
+      workflowId: 'child.after_reconcile',
+      version: '1',
+      entryNodeId: 'done',
+      nodes: [{ kind: 'script', nodeId: 'done', scriptRef: 'ok' }],
+      edges: [],
+      scripts: { ok: { runtime: 'node', deterministic: true, body: '', outputFormat: 'json' } },
+    });
+    install(
+      h,
+      {
+        schemaVersion: 2,
+        workflowId: 'parent.reconcile_child',
+        version: '1',
+        entryNodeId: 'write',
+        nodes: [
+          {
+            kind: 'capability',
+            nodeId: 'write',
+            capabilityId: 'write',
+            idempotency: 'non_idempotent',
+            reconcileWithCapabilityId: 'observe',
+          },
+          {
+            kind: 'workflow',
+            nodeId: 'child_after',
+            workflowId: 'child.after_reconcile',
+          },
+        ],
+        edges: [{ edgeId: 'e1', from: 'write', to: 'child_after', on: 'success' }],
+      },
+      [
+        { capabilityId: 'write', pluginId: 'svc', actionId: 'write' },
+        { capabilityId: 'observe', pluginId: 'svc', actionId: 'observe' },
+      ],
+    );
+
+    const scopeId = `repository:${registeredRepo.repoId}:checkout:${registeredRepo.activeCheckoutId}:workflow:parent.reconcile_child`;
+    const input = {
+      controllerHome: h,
+      repository: registeredRepo,
+      executionIdentity: execId,
+      scopeId,
+      runId: 'run-reconcile-child-1',
+      registryScope: { kind: 'controller' as const },
+      workflowId: 'parent.reconcile_child',
+      inputs: {},
+    };
+    const unknown = await executeRegisteredWorkflowGraph(input, {
+      submitPluginAction: async (_h, _r, request) =>
+        ({
+          receipt: {
+            receiptId: 'r-unknown',
+            requestId: request.requestId,
+            pluginId: 'svc',
+            actionId: request.actionId,
+            status: 'outcome_unknown',
+            createdAt: '2026-11-26T00:00:00.000Z',
+          },
+          result: {
+            schemaVersion: 1,
+            plugin: { pluginId: 'svc' },
+            action: { actionId: request.actionId, requestId: request.requestId },
+            result: { status: 'outcome_unknown' },
+          },
+        }) as never,
+    });
+    expect(unknown.status).toBe('reconcile_required');
+
+    const reconciled = await observeAndReconcileRegisteredWorkflowGraph(input, {
+      submitPluginAction: async (_h, _r, request) =>
+        ({
+          receipt: {
+            receiptId: 'r-observe',
+            requestId: request.requestId,
+            pluginId: 'svc',
+            actionId: request.actionId,
+            status: 'succeeded',
+            createdAt: '2026-11-26T00:00:01.000Z',
+          },
+          result: {
+            schemaVersion: 1,
+            plugin: { pluginId: 'svc' },
+            action: { actionId: request.actionId, requestId: request.requestId },
+            result: {
+              effectRequestId: `workflow-graph:${scopeId}:run-reconcile-child-1:write:1:effect`,
+              outcome: 'applied',
+            },
+          },
+        }) as never,
+      executeCommand: async () =>
+        ({
+          ok: true,
+          process: {
+            processId: 'p-reconcile-child',
+            status: 'succeeded',
+            completed: true,
+            ok: true,
+            stdout: '{"ok":true}',
+          },
+        }) as never,
+    });
+    expect(reconciled.status).toBe('succeeded');
+  });
+
+  test('reconciles waiting child that later fails and retries parent child node via default child runtime', async () => {
+    const h = home();
+    const repoRoot = mkdtempSync(join(tmpdir(), 'forge-graph-child-fail-retry-'));
+    roots.push(repoRoot);
+    execFileSync('git', ['init', '-q'], { cwd: repoRoot });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Forge Test',
+        '-c',
+        'user.email=forge-test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'init',
+      ],
+      { cwd: repoRoot },
+    );
+    const registeredRepo = registerRepository({ controllerHome: h, path: repoRoot, displayName: 'Child Retry Repo' });
+    const execId = executionIdentityForRepository(registeredRepo);
+
+    install(
+      h,
+      {
+        schemaVersion: 2,
+        workflowId: 'child.wait_then_fail',
+        version: '1',
+        entryNodeId: 'wait_child',
+        nodes: [
+          {
+            kind: 'wait_event',
+            nodeId: 'wait_child',
+            sources: ['test'],
+            eventTypes: ['child.done'],
+            correlation: { kind: 'literal', value: 'corr-retry' },
+            timeoutMs: 60_000,
+          },
+          {
+            kind: 'capability',
+            nodeId: 'finish_child',
+            capabilityId: 'finish_child',
+            idempotency: 'idempotent',
+          },
+        ],
+        edges: [{ edgeId: 'e1', from: 'wait_child', to: 'finish_child', on: 'success' }],
+      },
+      [{ capabilityId: 'finish_child', pluginId: 'svc', actionId: 'finish_child' }],
+    );
+    install(h, {
+      schemaVersion: 2,
+      workflowId: 'parent.child_retry',
+      version: '1',
+      entryNodeId: 'child',
+      nodes: [
+        {
+          kind: 'workflow',
+          nodeId: 'child',
+          workflowId: 'child.wait_then_fail',
+          retry: { maxAttempts: 2, strategy: 'fixed', initialDelayMs: 0, maxDelayMs: 0, retryOn: ['failed'] },
+        },
+      ],
+      edges: [],
+    });
+
+    const parentScopeId = `repository:${registeredRepo.repoId}:checkout:${registeredRepo.activeCheckoutId}:workflow:parent.child_retry`;
+    const childScopeId = `repository:${registeredRepo.repoId}:checkout:${registeredRepo.activeCheckoutId}:workflow:child.wait_then_fail`;
+    const parentWaiting = await executeRegisteredWorkflowFeature(
+      {
+        controllerHome: h,
+        repository: registeredRepo,
+        executionIdentity: execId,
+        scopeId: parentScopeId,
+        runId: 'run-parent-retry-1',
+        registryScope: { kind: 'controller' },
+        workflowId: 'parent.child_retry',
+        inputs: {},
+      },
+      { graphDependencies: { now: () => new Date('2026-11-26T00:00:00.000Z') } },
+    );
+    expect(parentWaiting.status).toBe('reconcile_required');
+    expect(readWorkflowGraphRun(h, childScopeId, 'run-parent-retry-1:child:child:1')?.value.status).toBe('waiting');
+
+    const childSignal = {
+      eventId: 'evt-child-fail-1',
+      source: 'test',
+      eventType: 'child.done',
+      correlationKey: 'corr-retry',
+      receivedAt: '2026-11-26T00:00:10.000Z',
+    };
+    const [childMatch] = findWorkflowGraphEventWaits(h, childSignal);
+    expect(childMatch).toBeDefined();
+    const childFailed = await resumeWorkflowGraphEventWait(h, childMatch!, childSignal, {
+      submitPluginAction: async (_h, _r, request) =>
+        ({
+          receipt: {
+            receiptId: 'r-fail',
+            requestId: request.requestId,
+            pluginId: 'svc',
+            actionId: request.actionId,
+            status: 'failed',
+            createdAt: '2026-11-26T00:00:10.000Z',
+            error: { code: 'CHILD_FAIL', message: 'child failed' },
+          },
+          result: {
+            schemaVersion: 1,
+            plugin: { pluginId: 'svc' },
+            action: { actionId: request.actionId, requestId: request.requestId },
+            result: { status: 'failed' },
+          },
+        }) as never,
+      now: () => new Date('2026-11-26T00:00:10.000Z'),
+    });
+    expect(childFailed?.status).toBe('failed');
+
+    const reconciled = await observeAndReconcileRegisteredWorkflowGraph(
+      {
+        controllerHome: h,
+        repository: registeredRepo,
+        executionIdentity: execId,
+        scopeId: parentScopeId,
+        runId: 'run-parent-retry-1',
+        registryScope: { kind: 'controller' },
+        workflowId: 'parent.child_retry',
+        inputs: {},
+      },
+      { now: () => new Date('2026-11-26T00:00:15.000Z') },
+    );
+    expect(reconciled.status).toBe('reconcile_required');
+    expect(reconciled.nodes.find((n) => n.nodeId === 'child')?.attempts).toBe(2);
+    expect(readWorkflowGraphRun(h, childScopeId, 'run-parent-retry-1:child:child:2')?.value.status).toBe('waiting');
   });
 });

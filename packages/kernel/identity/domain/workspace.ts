@@ -1,8 +1,28 @@
+export type WorkspaceKind = 'code_workspace' | 'knowledge_base' | 'general';
+export type WorkspacePksPolicy = 'auto_index' | 'on_demand' | 'excluded';
+export type WorkspaceDefaultAccess = 'read_only' | 'read_write';
+
 /** Portable Workspace/Project identity. Repository registration is node-local placement, never semantic identity. */
 export interface WorkspaceIdentity {
   schemaVersion: 1;
   workspaceId: string;
   title: string;
+  kind?: WorkspaceKind;
+  aliases?: string[];
+  tags?: string[];
+  pksPolicy?: WorkspacePksPolicy;
+  defaultAccess?: WorkspaceDefaultAccess;
+}
+
+/** Node-local mapping from one portable Workspace to a local directory root used by this ForgeInstance. */
+export interface WorkspacePlacement {
+  schemaVersion: 1;
+  workspaceId: string;
+  forgeInstanceId: string;
+  rootPath: string;
+  autoDiscoverProjects?: boolean;
+  scanDepth?: number;
+  ignorePatterns?: string[];
 }
 
 export type ProjectStatus = 'active' | 'archived';
@@ -59,7 +79,50 @@ export function workspaceIdentity(input: Omit<WorkspaceIdentity, 'schemaVersion'
   const workspaceId = boundedId(input.workspaceId, 'WORKSPACE_ID_INVALID');
   const title = input.title.trim();
   if (!title || title.length > 512) throw new Error('WORKSPACE_TITLE_INVALID');
-  return { schemaVersion: 1, workspaceId, title };
+  const kind = input.kind;
+  if (kind && kind !== 'code_workspace' && kind !== 'knowledge_base' && kind !== 'general') {
+    throw new Error('WORKSPACE_KIND_INVALID');
+  }
+  const pksPolicy = input.pksPolicy;
+  if (pksPolicy && pksPolicy !== 'auto_index' && pksPolicy !== 'on_demand' && pksPolicy !== 'excluded') {
+    throw new Error('WORKSPACE_PKS_POLICY_INVALID');
+  }
+  const defaultAccess = input.defaultAccess;
+  if (defaultAccess && defaultAccess !== 'read_only' && defaultAccess !== 'read_write') {
+    throw new Error('WORKSPACE_DEFAULT_ACCESS_INVALID');
+  }
+  const aliases = boundedProjectTerms(input.aliases, 'WORKSPACE_ALIASES_INVALID');
+  const tags = boundedProjectTerms(input.tags, 'WORKSPACE_TAGS_INVALID');
+  return {
+    schemaVersion: 1,
+    workspaceId,
+    title,
+    ...(kind ? { kind } : {}),
+    ...(aliases ? { aliases } : {}),
+    ...(tags ? { tags } : {}),
+    ...(pksPolicy ? { pksPolicy } : {}),
+    ...(defaultAccess ? { defaultAccess } : {}),
+  };
+}
+
+export function workspacePlacement(input: Omit<WorkspacePlacement, 'schemaVersion'>): WorkspacePlacement {
+  const workspaceId = boundedId(input.workspaceId, 'WORKSPACE_ID_INVALID');
+  const forgeInstanceId = boundedId(input.forgeInstanceId, 'FORGE_INSTANCE_ID_INVALID');
+  const rootPath = boundedId(input.rootPath, 'WORKSPACE_ROOT_PATH_INVALID');
+  const scanDepth = input.scanDepth;
+  if (scanDepth !== undefined && (!Number.isInteger(scanDepth) || scanDepth < 1 || scanDepth > 4)) {
+    throw new Error('WORKSPACE_SCAN_DEPTH_INVALID');
+  }
+  const ignorePatterns = boundedProjectTerms(input.ignorePatterns, 'WORKSPACE_IGNORE_PATTERNS_INVALID', 128);
+  return {
+    schemaVersion: 1,
+    workspaceId,
+    forgeInstanceId,
+    rootPath,
+    ...(input.autoDiscoverProjects !== undefined ? { autoDiscoverProjects: Boolean(input.autoDiscoverProjects) } : {}),
+    ...(scanDepth !== undefined ? { scanDepth } : {}),
+    ...(ignorePatterns ? { ignorePatterns } : {}),
+  };
 }
 
 function boundedProjectTerms(values: string[] | undefined, code: string, maxItems = 64): string[] | undefined {

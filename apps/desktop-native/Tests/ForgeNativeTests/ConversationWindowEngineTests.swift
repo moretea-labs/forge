@@ -1,0 +1,52 @@
+import XCTest
+
+@testable import ForgeNative
+
+@MainActor
+final class ConversationWindowEngineTests: XCTestCase {
+  func testKeyNodeIndexerRecordsOnlyUserTurnsAndTaskMilestones() {
+    let messages = [
+      ChatMessage(id: "u1", role: "user", text: "帮我检查构建问题"),
+      ChatMessage(id: "a1", role: "assistant", text: "好的，收到"),  // short ack -> skipped
+      ChatMessage(id: "a2", role: "assistant", text: "已完成编译修复", toolActivityCount: 3),
+      ChatMessage(id: "a3", role: "assistant", text: "重新连接中…"),  // noisy status -> skipped
+      ChatMessage(id: "u2", role: "user", text: "继续部署预览版"),
+    ]
+
+    let nodes = ConversationKeyNodeIndexer.buildIndex(from: messages)
+    XCTAssertEqual(nodes.map(\.id), ["u1", "a2", "u2"])
+    XCTAssertEqual(nodes[0].kind, .userTurn)
+    XCTAssertEqual(nodes[1].kind, .taskMilestone)
+    XCTAssertEqual(nodes[1].toolCount, 3)
+  }
+
+  func testSegmentedCacheRespectsTTLAndFreshnessAndLRU() {
+    let cache = ConversationSegmentCache(indexTTL: 60, windowTTL: 30, maxThreads: 2)
+    let t0 = Date(timeIntervalSince1970: 1000)
+
+    let m1 = [ChatMessage(id: "m1", role: "user", text: "第一条")]
+    let idx1 = cache.cachedIndex(for: "t1", messages: m1, now: t0)
+    XCTAssertEqual(idx1.count, 1)
+
+    // Freshness invalidates when message count changes
+    let m2 = m1 + [ChatMessage(id: "m2", role: "user", text: "第二条")]
+    let idx2 = cache.cachedIndex(for: "t1", messages: m2, now: t0.addingTimeInterval(5))
+    XCTAssertEqual(idx2.count, 2)
+
+    // Window state expires after windowTTL
+    cache.saveWindowState(threadId: "t1", range: 10..<20, anchorMessageId: "m15", now: t0)
+    XCTAssertNotNil(
+      cache.restoreWindowState(for: "t1", totalCount: 50, now: t0.addingTimeInterval(10))
+    )
+    XCTAssertNil(
+      cache.restoreWindowState(for: "t1", totalCount: 50, now: t0.addingTimeInterval(35))
+    )
+
+    // LRU cap evicts oldest accessed thread
+    _ = cache.cachedIndex(for: "t2", messages: m1, now: t0.addingTimeInterval(40))
+    _ = cache.cachedIndex(for: "t3", messages: m1, now: t0.addingTimeInterval(41))
+    // t1 was older than t2 & t3, so t1 is evicted; restoreWindowState on t1 was already expired
+    XCTAssertEqual(
+      cache.cachedIndex(for: "t2", messages: m1, now: t0.addingTimeInterval(42)).count, 1)
+  }
+}

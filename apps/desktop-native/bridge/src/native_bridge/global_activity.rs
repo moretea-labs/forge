@@ -65,3 +65,65 @@ mod tests {
         }
     }
 }
+
+pub(super) async fn execution(args: &Value) -> Result<Value, String> {
+    if args.get("checkoutId").is_some() {
+        return Err("FORGE_DESKTOP_GLOBAL_REQUIREMENT_SCOPE_CONFLICT".into());
+    }
+    let detail = read("read_global_requirement_detail", args).await?;
+    let id = required_bounded(args, "requirementId", 160)?;
+    let requirement = detail
+        .get("requirement")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "FORGE_DESKTOP_GLOBAL_REQUIREMENT_ID_NOT_CONFIRMED".to_string())?;
+    let revision = requirement
+        .get("revision")
+        .and_then(Value::as_u64)
+        .filter(|r| *r > 0)
+        .ok_or_else(|| "FORGE_DESKTOP_GLOBAL_REQUIREMENT_REVISION_NOT_CONFIRMED".to_string())?;
+    let Some(repo_id) = requirement
+        .get("repoId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Ok(json!({"requirementId": id, "requirementRevision": revision,
+                    "scope": "standalone", "requirementDetail": detail}));
+    };
+    let repository = read_project_repository(repo_id.to_owned()).await?;
+    let checkout_id = repository
+        .pointer("/repository/activeCheckoutId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "FORGE_DESKTOP_GLOBAL_TASK_CHECKOUT_NOT_CONFIRMED".to_string())?;
+    let active = repository
+        .pointer("/repository/checkouts")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.get("checkoutId").and_then(Value::as_str) == Some(checkout_id)
+                    && row.get("lifecycle").and_then(Value::as_str) == Some("active")
+            })
+        });
+    if !active {
+        return Err("FORGE_DESKTOP_GLOBAL_TASK_CHECKOUT_NOT_CONFIRMED".into());
+    }
+    let response = call_runtime_tool(
+        "capability_execute",
+        json!({
+            "capability_id": "controller.project_semantics", "action": "autopilot_status",
+            "repo_id": repo_id, "checkout_id": checkout_id,
+            "arguments": {"requirement_id": id},
+            "request_id": request_id("global-task-execution-status")
+        }),
+    )
+    .await?;
+    let status = semantic_facade_data(response);
+    if status.get("requirementRevision").and_then(Value::as_u64) != Some(revision) {
+        return Err("FORGE_DESKTOP_GLOBAL_TASK_EXECUTION_REVISION_CHANGED".into());
+    }
+    Ok(
+        json!({"requirementId": id, "requirementRevision": revision, "scope": "repository",
+                "repoId": repo_id, "checkoutId": checkout_id, "status": status,
+                "requirementDetail": detail}),
+    )
+}

@@ -17,7 +17,10 @@ function sessionTargetSchema(extra: Record<string, unknown> = {}, required: stri
       wait_until: { type: 'string', enum: ['load', 'domcontentloaded', 'networkidle'] },
       timeout_ms: { type: 'number' },
       retries: { type: 'number' },
-      browser_mode: { type: 'string', enum: ['attach_preferred', 'managed_persistent', 'isolated'] },
+      browser_mode: {
+        type: 'string',
+        enum: ['client_webview_preferred', 'attach_preferred', 'managed_persistent', 'isolated'],
+      },
       cdp_attach_fallback: { type: 'string', enum: ['managed_persistent', 'fail_closed'] },
       native_attach_mode: { type: 'string', enum: ['auto', 'disabled'] },
       native_browser_candidates: { type: 'array', items: { type: 'string', enum: ['vivaldi', 'chrome'] }, maxItems: 2 },
@@ -81,7 +84,10 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
         type: 'object',
         properties: {
           enabled: { type: 'boolean' },
-          browser_mode: { type: 'string', enum: ['attach_preferred', 'managed_persistent', 'isolated'] },
+          browser_mode: {
+            type: 'string',
+            enum: ['client_webview_preferred', 'attach_preferred', 'managed_persistent', 'isolated'],
+          },
           profile_mode: { type: 'string', enum: ['repo_local', 'custom'] },
           profile_dir: { type: 'string' },
           profile_directory: { type: 'string' },

@@ -265,31 +265,63 @@ export async function callRhProjectRequirementOperation(
         repoId: semantic.repoId ?? repository?.repoId,
       })),
     );
-    const requirements = page.map((semantic) => ({
-      requirementId: semantic.requirementId,
-      revision: semantic.revision,
-      ...(semantic.repoId ? { repoId: semantic.repoId } : {}),
-      ...(semantic.parentRequirementId ? { parentRequirementId: semantic.parentRequirementId } : {}),
-      ...(semantic.rootRequirementId ? { rootRequirementId: semantic.rootRequirementId } : {}),
-      title: semantic.title.slice(0, 240),
-      outcomeStatement: semantic.outcomeStatement.slice(0, 500),
-      state: semantic.state,
-      status: semantic.status,
-      ...(semantic.priority ? { priority: semantic.priority } : {}),
-      ...(semantic.assignee ? { assignee: semantic.assignee } : {}),
-      progressSummary: semantic.progressSummary.slice(0, 500),
-      remainingWorkCount: semantic.remainingWork.length,
-      acceptedEvidenceCount: semantic.acceptedEvidenceRefs.length,
-      dependencyCount: semantic.dependsOnRequirementIds.length,
-      blockingDependencyIds: blockers(semantic.dependsOnRequirementIds),
-      autopilotRun: autopilotRuns.get(semantic.requirementId) ?? null,
-      legacyAliases: semantic.legacyAliases,
-      ...(semantic.projectId || projectId || requestedProjectId
-        ? { projectId: semantic.projectId ?? projectId ?? requestedProjectId }
-        : {}),
-      createdAt: semantic.createdAt,
-      updatedAt: semantic.updatedAt,
-    }));
+    // Preserve explicit membership. For the global read only, project legacy
+    // repository placements when they identify exactly one Project. This is a
+    // read-only hint, not a task mutation, authorization or dispatch binding.
+    const globalPlacements = !repository && !requestedProjectId ? new Map<string, Set<string>>() : undefined;
+    if (globalPlacements) {
+      const instance = readForgeInstanceIdentity(ctx.controllerHome);
+      if (instance) {
+        const placements = listProjectPlacements(ctx.controllerHome, instance.instanceId);
+        if (placements.length >= 1000) throw new Error('PROJECT_PLACEMENT_LOOKUP_LIMIT');
+        for (const { value } of placements) {
+          const ids = globalPlacements.get(value.repositoryId) ?? new Set<string>();
+          ids.add(value.projectId);
+          globalPlacements.set(value.repositoryId, ids);
+        }
+      }
+    }
+    const requirements = page.map((semantic) => {
+      const candidates = semantic.repoId ? globalPlacements?.get(semantic.repoId) : undefined;
+      const legacyProjectId = candidates?.size === 1 ? [...candidates][0] : undefined;
+      const effectiveProjectId = semantic.projectId ?? projectId ?? (requestedProjectId || legacyProjectId);
+      return {
+        requirementId: semantic.requirementId,
+        revision: semantic.revision,
+        ...(semantic.repoId ? { repoId: semantic.repoId } : {}),
+        ...(semantic.parentRequirementId ? { parentRequirementId: semantic.parentRequirementId } : {}),
+        ...(semantic.rootRequirementId ? { rootRequirementId: semantic.rootRequirementId } : {}),
+        title: semantic.title.slice(0, 240),
+        outcomeStatement: semantic.outcomeStatement.slice(0, 500),
+        state: semantic.state,
+        status: semantic.status,
+        ...(semantic.priority ? { priority: semantic.priority } : {}),
+        ...(semantic.assignee ? { assignee: semantic.assignee } : {}),
+        progressSummary: semantic.progressSummary.slice(0, 500),
+        remainingWorkCount: semantic.remainingWork.length,
+        acceptedEvidenceCount: semantic.acceptedEvidenceRefs.length,
+        dependencyCount: semantic.dependsOnRequirementIds.length,
+        blockingDependencyIds: blockers(semantic.dependsOnRequirementIds),
+        autopilotRun: autopilotRuns.get(semantic.requirementId) ?? null,
+        legacyAliases: semantic.legacyAliases,
+        ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+        ...(globalPlacements
+          ? {
+              projectAssociation: semantic.projectId
+                ? 'explicit'
+                : legacyProjectId
+                  ? 'repository_placement'
+                  : candidates && candidates.size > 1
+                    ? 'ambiguous'
+                    : semantic.repoId
+                      ? 'unresolved_repository'
+                      : 'unassigned',
+            }
+          : {}),
+        createdAt: semantic.createdAt,
+        updatedAt: semantic.updatedAt,
+      };
+    });
     return result(
       buildFacadeResult({
         summary: `${totalCount} canonical Requirement(s) match the selected Project and filters; returning ${requirements.length} from offset ${offset}.`,
@@ -312,8 +344,8 @@ export async function callRhProjectRequirementOperation(
             ...(dependencyFilter ? { dependency: dependencyFilter } : {}),
             ...(searchQuery ? { searchQuery } : {}),
           },
-          authority: 'semantic_context_only',
-          progressAuthority: 'github_issue_project',
+          authority: 'forge_requirement',
+          progressAuthority: 'forge_requirement',
           detailOperation: 'requirement_get',
         },
       }) as unknown as Record<string, unknown>,
@@ -431,7 +463,7 @@ export async function callRhProjectRequirementOperation(
             plans,
             ...(deliverySelection ? { deliverySelection } : {}),
             bounded: true,
-            authority: 'semantic_context_only',
+            authority: 'forge_requirement',
           },
         }) as unknown as Record<string, unknown>,
       );
@@ -452,7 +484,7 @@ export async function callRhProjectRequirementOperation(
           plans,
           ...(deliverySelection ? { deliverySelection } : {}),
           bounded: true,
-          authority: 'semantic_context_only',
+          authority: 'forge_requirement',
           detailOperations: {
             requirement: 'requirement_get',
             plan: 'plan_get',
@@ -628,7 +660,7 @@ export async function callRhProjectRequirementOperation(
       buildFacadeResult({
         summary: `Requirement ${semantic.requirementId} retrieved at semantic revision ${semantic.revision}.`,
         data: {
-          progressAuthority: 'github_issue_project',
+          progressAuthority: 'forge_requirement',
           requirement: {
             ...semantic,
             blockingDependencyIds: blockingDependencies,

@@ -110,6 +110,7 @@ struct AutopilotStatusDetail {
   let toolCalls: Int
   let maxToolCalls: Int?
   let checkpointPlanIds: [String]
+  var providerBlocker: String? = nil
 
   var needsBudgetRenewal: Bool {
     runStatus == "paused"
@@ -199,7 +200,8 @@ struct ProjectScheduleDetail: Identifiable {
   let lastTriggeredAt: String?
   let nextEligibleAt: String?
   let pausedReason: String?
-  var id: String { scheduleId }
+  var repoId: String? = nil
+  var id: String { repoId.map { "\($0):\(scheduleId)" } ?? scheduleId }
 }
 
 struct ProjectPluginDetail: Identifiable {

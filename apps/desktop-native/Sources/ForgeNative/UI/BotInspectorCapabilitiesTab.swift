@@ -5,8 +5,15 @@ import SwiftUI
 /// surfaces MCP tool surface, skills, custom agent profiles, slash commands, hooks, executors, components, and subsystems.
 struct BotInspectorCapabilitiesTab: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var extensionsStore: ExtensionsWorkspaceStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace, extensionHost: ForgeExtensionHostCoordinator) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._extensionsStore = ObservedObject(wrappedValue: model.extensionsStore)
+    self._extensionHost = ObservedObject(wrappedValue: extensionHost)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -45,8 +52,7 @@ struct BotInspectorCapabilitiesTab: View {
                 verticalPadding: 7
               ) {
                 HStack(spacing: 8) {
-                  Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 11.5))
+                  ForgeIcon(systemName: isSelected ? "checkmark.circle.fill" : "circle", size: 11.5)
                     .foregroundStyle(
                       isSelected ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {
@@ -241,8 +247,7 @@ struct BotInspectorCapabilitiesTab: View {
             } label: {
               ForgeListRow(showDivider: idx < min(components.count, 8) - 1, verticalPadding: 6) {
                 HStack(spacing: 8) {
-                  Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 11))
+                  ForgeIcon(systemName: "square.grid.2x2", size: 11)
                     .foregroundStyle(
                       entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {
@@ -283,8 +288,7 @@ struct BotInspectorCapabilitiesTab: View {
             } label: {
               ForgeListRow(showDivider: idx < min(subsystems.count, 8) - 1, verticalPadding: 6) {
                 HStack(spacing: 8) {
-                  Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 11))
+                  ForgeIcon(systemName: "square.stack.3d.up", size: 11)
                     .foregroundStyle(
                       entry.enabled ? theme.semantic.accent.color : theme.ink.tertiary.color)
                   VStack(alignment: .leading, spacing: 2) {

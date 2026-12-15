@@ -1,0 +1,389 @@
+import AppKit
+import ForgeBrowserHost
+import SwiftUI
+
+/// Agent-style right-side browser pane docked to the trailing edge of the active content surface.
+/// Single compact 40pt chrome (no double header), draggable left edge resize handle,
+/// live agent/handoff banner, tab strip, omnibox, and one-click promote to fullscreen.
+struct BrowserSplitDrawerView: View {
+  @ObservedObject var store: ForgeBrowserStore
+  let onExpandFull: () -> Void
+  let onClose: () -> Void
+  var onContinueInBot: ((String) -> Void)? = nil
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @SceneStorage("forge.v3.browserSplitWidth") private var drawerWidth: Double = 520
+  @State private var dragStartWidth: Double?
+  @State private var findBarShown = false
+  @State private var sendingToBot = false
+  @State private var errorNotice: String?
+  @FocusState private var addressFocused: Bool
+
+  private var clampedWidth: CGFloat {
+    CGFloat(min(max(drawerWidth, 380), 900))
+  }
+
+  var body: some View {
+    HStack(spacing: 0) {
+      resizeHandle
+      VStack(spacing: 0) {
+        compactTopChrome
+        Rectangle()
+          .fill(theme.strokes.hairline.color.opacity(0.75))
+          .frame(height: 0.5)
+
+        if !store.tabs.isEmpty {
+          compactTabStrip
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.6))
+            .frame(height: 0.5)
+        }
+
+        if let active = store.activeTab, active.controlState != .idle {
+          compactControlBanner(for: active)
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.6))
+            .frame(height: 0.5)
+        }
+
+        if findBarShown, store.activeTab != nil {
+          BrowserFindBarView(store: store, isPresented: $findBarShown)
+          Rectangle()
+            .fill(theme.strokes.hairline.color.opacity(0.6))
+            .frame(height: 0.5)
+        }
+
+        if let errorNotice {
+          HStack(spacing: 6) {
+            Text(errorNotice)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.semantic.failed.color)
+              .lineLimit(2)
+            Spacer()
+            Button("关闭") { self.errorNotice = nil }
+              .buttonStyle(.plain)
+              .font(.system(size: 11, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(theme.surfaces.controlSecondary.color)
+        }
+
+        if let active = store.activeTab {
+          ForgeBrowserWebViewContainer(store: store, tabId: active.id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          compactEmptyState
+        }
+      }
+      .frame(width: clampedWidth)
+      .frame(maxHeight: .infinity)
+      .background(theme.surfaces.canvasOpaque.color)
+    }
+    .onAppear {
+      if let active = store.activeTab, store.addressInput.isEmpty {
+        store.addressInput = active.url
+      }
+    }
+  }
+
+  private var resizeHandle: some View {
+    ZStack {
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(width: 0.5)
+    }
+    .frame(width: 6)
+    .frame(maxHeight: .infinity)
+    .contentShape(Rectangle())
+    .onHover { hovering in
+      if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+    }
+    .gesture(
+      DragGesture(minimumDistance: 1, coordinateSpace: .global)
+        .onChanged { value in
+          let base = dragStartWidth ?? drawerWidth
+          if dragStartWidth == nil { dragStartWidth = base }
+          drawerWidth = min(max(base - Double(value.translation.width), 380), 900)
+        }
+        .onEnded { _ in dragStartWidth = nil }
+    )
+    .onTapGesture(count: 2) {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+        drawerWidth = 520
+      }
+    }
+    .help("拖动调整浏览器栏宽度，双击恢复默认")
+  }
+
+  private var compactTopChrome: some View {
+    HStack(spacing: 4) {
+      ForgeFlatIconButton(systemName: "chevron.left", helpText: "后退") {
+        if let id = store.activeTab?.id { _ = try? store.goBack(tabId: id) }
+      }
+      .disabled(!(store.activeTab?.canGoBack ?? false))
+
+      ForgeFlatIconButton(systemName: "chevron.right", helpText: "前进") {
+        if let id = store.activeTab?.id { _ = try? store.goForward(tabId: id) }
+      }
+      .disabled(!(store.activeTab?.canGoForward ?? false))
+
+      ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "刷新") {
+        if let id = store.activeTab?.id { _ = try? store.reload(tabId: id) }
+      }
+      .disabled(store.activeTab == nil)
+
+      HStack(spacing: 5) {
+        Circle()
+          .fill(
+            store.pendingHandoffCount > 0
+              ? theme.semantic.decision.color
+              : (store.rpcPort != nil ? theme.semantic.running.color : theme.ink.tertiary.color)
+          )
+          .frame(width: 6, height: 6)
+        TextField("输入网址或搜索…", text: $store.addressInput)
+          .focused($addressFocused)
+          .textFieldStyle(.plain)
+          .font(.system(size: 12))
+          .foregroundStyle(theme.ink.primary.color)
+          .onSubmit { navigateFromOmnibox() }
+        if store.activeTab?.isLoading == true {
+          ProgressView().controlSize(.mini)
+        }
+      }
+      .padding(.horizontal, 8)
+      .frame(height: 26)
+      .frame(maxWidth: .infinity)
+      .background(
+        theme.surfaces.controlSecondary.color,
+        in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+      )
+
+      if onContinueInBot != nil, store.activeTab != nil {
+        ForgeFlatIconButton(
+          systemName: "sparkles",
+          helpText: sendingToBot ? "正在提取页面…" : "提取当前页面发给 Bot (/browser read)"
+        ) {
+          sendActivePageToBot()
+        }
+        .disabled(sendingToBot)
+      }
+
+      if store.activeTab != nil {
+        ForgeFlatIconButton(systemName: "magnifyingglass", helpText: "页内查找") {
+          findBarShown.toggle()
+        }
+        BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
+        BrowserPageToolsMenu(store: store, notice: $errorNotice)
+      }
+
+      ForgeFlatIconButton(systemName: "plus", helpText: "新建标签页") {
+        openNewTab()
+      }
+
+      ForgeFlatIconButton(
+        systemName: "arrow.up.left.and.arrow.down.right",
+        helpText: "全屏展开浏览器 (⌘⌥B)"
+      ) {
+        onExpandFull()
+      }
+
+      ForgeFlatIconButton(systemName: "xmark", helpText: "收起右侧浏览器栏 (⌘⇧B)") {
+        onClose()
+      }
+    }
+    .padding(.horizontal, 8)
+    .frame(height: 40)
+  }
+
+  private var compactTabStrip: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 5) {
+        ForEach(store.tabs) { tab in
+          let selected = store.activeTab?.id == tab.id
+          HStack(spacing: 5) {
+            if tab.controlState == .awaitingHandoff {
+              Circle().fill(theme.semantic.decision.color).frame(width: 6, height: 6)
+            } else if tab.controlState == .agentRunning {
+              Circle().fill(theme.semantic.running.color).frame(width: 6, height: 6)
+            }
+            Text(tab.title.isEmpty ? tab.url : tab.title)
+              .font(.system(size: 11.5, weight: selected ? .medium : .regular))
+              .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
+              .lineLimit(1)
+              .frame(maxWidth: 132, alignment: .leading)
+            Button {
+              try? store.closeTab(tab.id)
+            } label: {
+              ForgeIcon(systemName: "xmark", size: 9)
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+            .buttonStyle(.plain)
+          }
+          .padding(.horizontal, 8)
+          .frame(height: 24)
+          .background(
+            selected
+              ? theme.surfaces.sidebarSelection.color
+              : theme.surfaces.controlSecondary.color.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+          )
+          .contentShape(Rectangle())
+          .onTapGesture { store.selectTab(tab.id) }
+          .contextMenu {
+            Button("重新加载") { _ = try? store.reload(tabId: tab.id) }
+            Button("复制标签页") { _ = try? store.duplicateTab(tabId: tab.id) }
+            Button("复制链接") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(tab.url, forType: .string)
+            }
+            Divider()
+            Button("关闭此标签页") { try? store.closeTab(tab.id) }
+          }
+        }
+      }
+      .padding(.horizontal, 8)
+      .padding(.vertical, 5)
+    }
+  }
+
+  private func compactControlBanner(for tab: ForgeBrowserTabSnapshot) -> some View {
+    HStack(spacing: 8) {
+      Circle()
+        .fill(
+          tab.controlState == .awaitingHandoff
+            ? theme.semantic.decision.color : theme.semantic.running.color
+        )
+        .frame(width: 6.5, height: 6.5)
+      Text(
+        tab.controlState == .awaitingHandoff
+          ? (tab.handoffReason ?? "等待你完成人工登录或验证")
+          : (tab.lastActionSummary.map { "Agent 正在控制 · \($0)" } ?? "Agent 正在静默控制此标签页")
+      )
+      .font(.system(size: 11.5, weight: .medium))
+      .foregroundStyle(theme.ink.primary.color)
+      .lineLimit(1)
+      Spacer(minLength: 4)
+      if tab.controlState == .awaitingHandoff {
+        Button("已完成，交回") {
+          _ = try? store.resolveHandoff(tabId: tab.id)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.semantic.accent.color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(theme.surfaces.controlSecondary.color, in: Capsule())
+      } else {
+        Button("人工接管") {
+          _ = try? store.setControlState(tabId: tab.id, state: .idle)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(theme.ink.secondary.color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(theme.surfaces.controlSecondary.color, in: Capsule())
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(theme.surfaces.controlSecondary.color.opacity(0.6))
+  }
+
+  private var compactEmptyState: some View {
+    VStack(spacing: 12) {
+      ForgeIcon(systemName: "globe", size: 24)
+        .foregroundStyle(theme.ink.tertiary.color)
+      Text("Forge 右侧浏览器")
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(theme.ink.primary.color)
+      Text("在对话中输入 /browser <网址>、/browser new、/browser read，或直接点击下方新建标签页。")
+        .font(.system(size: 12))
+        .foregroundStyle(theme.ink.secondary.color)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 300)
+      Button {
+        openNewTab()
+      } label: {
+        Text("新建标签页")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 5)
+          .background(theme.surfaces.controlSecondary.color, in: Capsule())
+      }
+      .buttonStyle(.plain)
+    }
+    .padding(20)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func openNewTab() {
+    errorNotice = nil
+    let target = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolved =
+      target.isEmpty
+      ? "https://github.com"
+      : (ForgeBrowserURLPolicy.resolveOmniboxInput(target)?.absoluteString ?? "https://github.com")
+    do {
+      _ = try store.openTab(urlString: resolved, background: false)
+    } catch {
+      errorNotice = error.localizedDescription
+    }
+  }
+
+  private func navigateFromOmnibox() {
+    errorNotice = nil
+    let raw = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else { return }
+    guard let resolved = ForgeBrowserURLPolicy.resolveOmniboxInput(raw) else {
+      errorNotice = ForgeBrowserError.invalidURL(raw).localizedDescription
+      return
+    }
+    let target = resolved.absoluteString
+    if let tabId = store.activeTab?.id {
+      Task {
+        do {
+          _ = try await store.navigate(tabId: tabId, urlString: target, waitUntilLoad: false)
+        } catch {
+          errorNotice = error.localizedDescription
+        }
+      }
+    } else {
+      do {
+        _ = try store.openTab(urlString: target, background: false)
+      } catch {
+        errorNotice = error.localizedDescription
+      }
+    }
+  }
+
+  private func sendActivePageToBot() {
+    guard let tabId = store.activeTab?.id, let onContinueInBot else { return }
+    sendingToBot = true
+    errorNotice = nil
+    Task {
+      defer { sendingToBot = false }
+      do {
+        let ctx = try await store.extractPageContext(tabId: tabId, maxChars: 3500)
+        var parts = ["请基于我当前在 Forge 内置浏览器打开的页面协助分析："]
+        if !ctx.title.isEmpty { parts.append("标题：\(ctx.title)") }
+        if !ctx.url.isEmpty { parts.append("链接：\(ctx.url)") }
+        if !ctx.selection.isEmpty {
+          parts.append("选中内容：\n\(ctx.selection)")
+        } else {
+          let article = try? await store.extractReadableArticle(tabId: tabId, maxChars: 4000)
+          let cleaned =
+            (article?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          let bodyText = cleaned.isEmpty ? ctx.text : cleaned
+          if !bodyText.isEmpty { parts.append("页面正文节选：\n\(bodyText)") }
+        }
+        onContinueInBot(parts.joined(separator: "\n\n"))
+      } catch {
+        errorNotice = error.localizedDescription
+      }
+    }
+  }
+}

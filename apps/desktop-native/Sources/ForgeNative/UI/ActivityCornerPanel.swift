@@ -32,15 +32,19 @@ struct ActivityHoverTaskPopover: View {
         .frame(height: 0.5)
 
       if items.isEmpty {
-        Text("当前暂无推进中或待确认的任务")
-          .font(.system(size: 12))
-          .foregroundStyle(theme.ink.tertiary.color)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 16)
+        ForgeCard(style: .inset, horizontalPadding: 10, verticalPadding: 9) {
+          HStack(spacing: 7) {
+            ForgeIcon(systemName: "checkmark.circle", size: 11.5)
+              .foregroundStyle(theme.ink.tertiary.color)
+            Text("当前暂无推进中或待确认的任务")
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+        }
+        .padding(10)
       } else {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 2) {
+        ForgeScrollView {
+          LazyVStack(alignment: .leading, spacing: 2) {
             ForEach(items.prefix(12)) { item in
               Button {
                 onSelectItem(item)
@@ -101,16 +105,36 @@ struct ActivityHoverTaskPopover: View {
 /// clicking a task in the hover list, or clicking activity inside a Bot message.
 struct ActivityCornerPanelView: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var streamState: AgentStreamState
   @Binding var selectedItemId: String?
   let onClose: () -> Void
+  var onReturnToMessage: (() -> Void)? = nil
   let onContinueInBot: (String) -> Void
+
+  init(
+    model: NativeWorkspace,
+    selectedItemId: Binding<String?>,
+    onClose: @escaping () -> Void,
+    onReturnToMessage: (() -> Void)? = nil,
+    onContinueInBot: @escaping (String) -> Void
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._streamState = ObservedObject(wrappedValue: model.streamState)
+    self._selectedItemId = selectedItemId
+    self.onClose = onClose
+    self.onReturnToMessage = onReturnToMessage
+    self.onContinueInBot = onContinueInBot
+  }
 
   @State private var filter: ActivityFilterTab = .all
   @State private var searchQuery = ""
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessActivityItem] {
-    model.globalActivityItems
+    let scoped = model.cachedScopedActivityItems
+    let scopedIds = Set(scoped.map(\.id))
+    let globalExtra = model.globalActivityItems.filter { !scopedIds.contains($0.id) }
+    return scoped + globalExtra
   }
 
   private var filteredItems: [DetaillessActivityItem] {
@@ -120,12 +144,10 @@ struct ActivityCornerPanelView: View {
         return allItems
       case .running:
         return allItems.filter { $0.actuallyRunning }
-      case .decision:
-        return allItems.filter {
-          $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed
-        }
       case .delivered:
         return allItems.filter { $0.status == .delivered }
+      case .decision:
+        return allItems.filter { $0.status == .waitingDecision }
       }
     }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,6 +174,12 @@ struct ActivityCornerPanelView: View {
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
+        if let onReturnToMessage {
+          Button("返回原消息") {
+            onReturnToMessage()
+          }
+          .buttonStyle(.forgeGhost)
+        }
         Button("全部视图") {
           onClose()
           NotificationCenter.default.post(
@@ -173,7 +201,7 @@ struct ActivityCornerPanelView: View {
         ForgeSearchField(placeholder: "筛选任务标题、编号或阻塞…", text: $searchQuery)
 
         HStack(spacing: 4) {
-          ForEach([ActivityFilterTab.all, .running, .decision, .delivered], id: \.self) { tab in
+          ForEach(ActivityFilterTab.allCases, id: \.self) { tab in
             let active = filter == tab
             Button {
               filter = tab
@@ -201,7 +229,7 @@ struct ActivityCornerPanelView: View {
         .fill(theme.strokes.hairline.color)
         .frame(height: 0.5)
 
-      ScrollView {
+      ForgeScrollView {
         VStack(alignment: .leading, spacing: 12) {
           if let live = model.liveActivity {
             VStack(alignment: .leading, spacing: 6) {
@@ -314,7 +342,7 @@ struct ActivityCornerPanelView: View {
     }
     .background(theme.surfaces.canvasOpaque.color)
     .task {
-      await model.loadGlobalActivity()
+      await model.refreshPlanningAutopilotStatuses()
     }
   }
 }

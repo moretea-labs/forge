@@ -1,0 +1,391 @@
+import Foundation
+
+@MainActor
+extension NativeWorkspace {
+  var zenGitHubBoardItems: [ZenGitHubBoardItem] {
+    get { zenBoardStore.items }
+    set { zenBoardStore.items = newValue }
+  }
+  var zenGitHubBoardConfigured: Bool? {
+    get { zenBoardStore.configured }
+    set { zenBoardStore.configured = newValue }
+  }
+  var zenGitHubBoardTruncated: Bool {
+    get { zenBoardStore.truncated }
+    set { zenBoardStore.truncated = newValue }
+  }
+  var zenGitHubBoardError: String? {
+    get { zenBoardStore.error }
+    set { zenBoardStore.error = newValue }
+  }
+  var zenGitHubBoardLoading: Bool {
+    get { zenBoardStore.loading }
+    set { zenBoardStore.loading = newValue }
+  }
+
+  var runtimeStatus: RuntimeStatusDetail? {
+    get { runtimeStore.runtimeStatus }
+    set { runtimeStore.runtimeStatus = newValue }
+  }
+  var runtimeDiagnostics: RuntimeDiagnosticsDetail? {
+    get { runtimeStore.runtimeDiagnostics }
+    set { runtimeStore.runtimeDiagnostics = newValue }
+  }
+  var runtimeLoading: Bool {
+    get { runtimeStore.runtimeLoading }
+    set { runtimeStore.runtimeLoading = newValue }
+  }
+  var connectionStatus: ControllerConnectionDetail? {
+    get { runtimeStore.connectionStatus }
+    set { runtimeStore.connectionStatus = newValue }
+  }
+  var connectionLoading: Bool {
+    get { runtimeStore.connectionLoading }
+    set { runtimeStore.connectionLoading = newValue }
+  }
+
+  var pluginManagement: [PluginManagementItem] {
+    get { extensionsStore.pluginManagement }
+    set { extensionsStore.pluginManagement = newValue }
+  }
+  var pluginManagementLoading: Bool {
+    get { extensionsStore.pluginManagementLoading }
+    set { extensionsStore.pluginManagementLoading = newValue }
+  }
+  var pluginManagementError: String? {
+    get { extensionsStore.pluginManagementError }
+    set { extensionsStore.pluginManagementError = newValue }
+  }
+  var toolSurface: ToolSurfaceDetail? {
+    get { extensionsStore.toolSurface }
+    set { extensionsStore.toolSurface = newValue }
+  }
+  var toolSurfaceLoading: Bool {
+    get { extensionsStore.toolSurfaceLoading }
+    set { extensionsStore.toolSurfaceLoading = newValue }
+  }
+  var toolSurfaceError: String? {
+    get { extensionsStore.toolSurfaceError }
+    set { extensionsStore.toolSurfaceError = newValue }
+  }
+  var agentExtensions: AgentExtensionInventory? {
+    get { extensionsStore.agentExtensions }
+    set { extensionsStore.agentExtensions = newValue }
+  }
+  var agentExtensionsLoading: Bool {
+    get { extensionsStore.agentExtensionsLoading }
+    set { extensionsStore.agentExtensionsLoading = newValue }
+  }
+  var agentExtensionsError: String? {
+    get { extensionsStore.agentExtensionsError }
+    set { extensionsStore.agentExtensionsError = newValue }
+  }
+  var extensionCatalogLoading: Bool {
+    get { extensionsStore.extensionCatalogLoading }
+    set { extensionsStore.extensionCatalogLoading = newValue }
+  }
+  var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot? {
+    get { extensionsStore.pluginAuthorizationSnapshot }
+    set { extensionsStore.pluginAuthorizationSnapshot = newValue }
+  }
+  var pluginAuthorizationRequestedPluginId: String? {
+    get { extensionsStore.pluginAuthorizationRequestedPluginId }
+    set { extensionsStore.pluginAuthorizationRequestedPluginId = newValue }
+  }
+  var pluginAuthorizationLoading: Bool {
+    get { extensionsStore.pluginAuthorizationLoading }
+    set { extensionsStore.pluginAuthorizationLoading = newValue }
+  }
+  var pluginAuthorizationError: String? {
+    get { extensionsStore.pluginAuthorizationError }
+    set { extensionsStore.pluginAuthorizationError = newValue }
+  }
+
+  var workflowCatalog: [WorkflowCatalogItem] {
+    get { governanceStore.workflowCatalog }
+    set { governanceStore.workflowCatalog = newValue }
+  }
+  var eventRules: [EventAutomationRuleItem] {
+    get { governanceStore.eventRules }
+    set { governanceStore.eventRules = newValue }
+  }
+  var workflowGovernanceLoading: Bool {
+    get { governanceStore.loading }
+    set { governanceStore.loading = newValue }
+  }
+  var workflowGovernanceError: String? {
+    get { governanceStore.error }
+    set { governanceStore.error = newValue }
+  }
+  var securityScanReport: LocalSecurityScanReport? {
+    get { governanceStore.securityScanReport }
+    set { governanceStore.securityScanReport = newValue }
+  }
+  var securityScanLoading: Bool {
+    get { governanceStore.securityScanLoading }
+    set { governanceStore.securityScanLoading = newValue }
+  }
+  var securityScanError: String? {
+    get { governanceStore.securityScanError }
+    set { governanceStore.securityScanError = newValue }
+  }
+
+  var knowledgeQuery: String {
+    get { knowledgeStore.query }
+    set { knowledgeStore.query = newValue }
+  }
+  var knowledgeResult: KnowledgeAuditDetail? {
+    get { knowledgeStore.result }
+    set { knowledgeStore.result = newValue }
+  }
+  var knowledgeLoading: Bool {
+    get { knowledgeStore.loading }
+    set { knowledgeStore.loading = newValue }
+  }
+
+  var localApiSettings: LocalApiSettingsDetail? {
+    get { settingsStore.localApiSettings }
+    set { settingsStore.localApiSettings = newValue }
+  }
+  var codexChatgptStatus: CodexChatgptStatus? {
+    get { settingsStore.codexChatgptStatus }
+    set { settingsStore.codexChatgptStatus = newValue }
+  }
+  var codexChatgptChecking: Bool {
+    get { settingsStore.codexChatgptChecking }
+    set { settingsStore.codexChatgptChecking = newValue }
+  }
+  var codexChatgptLoggingIn: Bool {
+    get { settingsStore.codexChatgptLoggingIn }
+    set { settingsStore.codexChatgptLoggingIn = newValue }
+  }
+  var settingsLoading: Bool {
+    get { settingsStore.loading }
+    set { settingsStore.loading = newValue }
+  }
+
+  var liveActivity: AgentLiveActivity? {
+    get { streamState.liveActivity }
+    set { streamState.liveActivity = newValue }
+  }
+  var streamedAnswer: String {
+    get { streamState.streamedAnswer }
+    set { streamState.streamedAnswer = newValue }
+  }
+  var streamedReasoning: String {
+    get { streamState.streamedReasoning }
+    set { streamState.streamedReasoning = newValue }
+  }
+
+  var checkoutRoot: URL? {
+    get { gitContextStore.checkoutRoot }
+    set { gitContextStore.checkoutRoot = newValue }
+  }
+  var checkoutBranch: String? {
+    get { gitContextStore.checkoutBranch }
+    set { gitContextStore.checkoutBranch = newValue }
+  }
+  var checkoutContextLoading: Bool {
+    get { gitContextStore.checkoutContextLoading }
+    set { gitContextStore.checkoutContextLoading = newValue }
+  }
+  var agentChanges: AgentGitDiff? {
+    get { gitContextStore.agentChanges }
+    set { gitContextStore.agentChanges = newValue }
+  }
+  var changesLoading: Bool {
+    get { gitContextStore.changesLoading }
+    set { gitContextStore.changesLoading = newValue }
+  }
+
+  var globalActivityRecords: [ForgeRecord] {
+    get { globalActivityStore.records }
+    set { globalActivityStore.records = newValue }
+  }
+  var globalActivityLoading: Bool {
+    get { globalActivityStore.loading }
+    set { globalActivityStore.loading = newValue }
+  }
+  var globalActivityError: String? {
+    get { globalActivityStore.error }
+    set { globalActivityStore.error = newValue }
+  }
+
+  var schedules: [ProjectScheduleDetail] {
+    get { automationStore.schedules }
+    set { automationStore.schedules = newValue }
+  }
+  var schedulesRepoId: String? {
+    get { automationStore.schedulesRepoId }
+    set { automationStore.schedulesRepoId = newValue }
+  }
+  var schedulesError: String? {
+    get { automationStore.schedulesError }
+    set { automationStore.schedulesError = newValue }
+  }
+  var schedulesReadLoading: Bool {
+    get { automationStore.schedulesReadLoading }
+    set { automationStore.schedulesReadLoading = newValue }
+  }
+  var schedulesActionLoading: Bool {
+    get { automationStore.schedulesActionLoading }
+    set { automationStore.schedulesActionLoading = newValue }
+  }
+  var plugins: [ProjectPluginDetail] {
+    get { automationStore.plugins }
+    set { automationStore.plugins = newValue }
+  }
+  var pluginsLoading: Bool {
+    get { automationStore.pluginsLoading }
+    set { automationStore.pluginsLoading = newValue }
+  }
+  var autopilotStatus: AutopilotStatusDetail? {
+    get { automationStore.autopilotStatus }
+    set { automationStore.autopilotStatus = newValue }
+  }
+  var planningAutopilotStatusError: String? {
+    get { automationStore.planningAutopilotStatusError }
+    set { automationStore.planningAutopilotStatusError = newValue }
+  }
+  var unresolvedAutopilotOutcomes: Set<AutopilotOutcomeContext> {
+    get { automationStore.unresolvedAutopilotOutcomes }
+    set { automationStore.unresolvedAutopilotOutcomes = newValue }
+  }
+  var autopilotLoading: Bool {
+    get { automationStore.autopilotLoading }
+    set { automationStore.autopilotLoading = newValue }
+  }
+
+  var agentProfileConsultingId: String? {
+    get { extensionsStore.agentProfileConsultingId }
+    set { extensionsStore.agentProfileConsultingId = newValue }
+  }
+
+  var zenMode: Bool {
+    get { zenStore.zenMode }
+    set { zenStore.zenMode = newValue }
+  }
+  var zenScreen: ZenScreen {
+    get { zenStore.zenScreen }
+    set { zenStore.zenScreen = newValue }
+  }
+  var zenFocusedRequirementId: String? {
+    get { zenStore.zenFocusedRequirementId }
+    set { zenStore.zenFocusedRequirementId = newValue }
+  }
+  var zenRefinementActive: Bool {
+    get { zenStore.zenRefinementActive }
+    set { zenStore.zenRefinementActive = newValue }
+  }
+  var zenRefinementRound: Int {
+    get { zenStore.zenRefinementRound }
+    set { zenStore.zenRefinementRound = newValue }
+  }
+  var selectedRecord: String? {
+    get { zenStore.selectedRecord }
+    set { zenStore.selectedRecord = newValue }
+  }
+  var recordDetail: SemanticRecordDetail? {
+    get { zenStore.recordDetail }
+    set { zenStore.recordDetail = newValue }
+  }
+  var detail: String {
+    get { zenStore.detail }
+    set { zenStore.detail = newValue }
+  }
+
+  var projectsLoading: Bool {
+    get { projectCatalogStore.projectsLoading }
+    set { projectCatalogStore.projectsLoading = newValue }
+  }
+  var projectsError: String? {
+    get { projectCatalogStore.projectsError }
+    set { projectCatalogStore.projectsError = newValue }
+  }
+  var semanticProjectsLoading: Bool {
+    get { projectCatalogStore.semanticProjectsLoading }
+    set { projectCatalogStore.semanticProjectsLoading = newValue }
+  }
+  var semanticProjectsError: String? {
+    get { projectCatalogStore.semanticProjectsError }
+    set { projectCatalogStore.semanticProjectsError = newValue }
+  }
+  var projectRepositoryRefreshRevision: Int {
+    get { projectCatalogStore.projectRepositoryRefreshRevision }
+    set { projectCatalogStore.projectRepositoryRefreshRevision = newValue }
+  }
+  var registeringProject: Bool {
+    get { projectCatalogStore.registeringProject }
+    set { projectCatalogStore.registeringProject = newValue }
+  }
+  var projectRegistrationError: String? {
+    get { projectCatalogStore.projectRegistrationError }
+    set { projectCatalogStore.projectRegistrationError = newValue }
+  }
+  var onboardingReturnToAgent: Bool {
+    get { projectCatalogStore.onboardingReturnToAgent }
+    set { projectCatalogStore.onboardingReturnToAgent = newValue }
+  }
+  var repositoryAccessMode: String {
+    get { projectCatalogStore.repositoryAccessMode }
+    set { projectCatalogStore.repositoryAccessMode = newValue }
+  }
+  var repositoryAccessLoading: Bool {
+    get { projectCatalogStore.repositoryAccessLoading }
+    set { projectCatalogStore.repositoryAccessLoading = newValue }
+  }
+  var initialRefreshCompleted: Bool {
+    get { projectCatalogStore.initialRefreshCompleted }
+    set { projectCatalogStore.initialRefreshCompleted = newValue }
+  }
+
+  var userRequestsLoading: Bool {
+    get { userRequestsStatusStore.loading }
+    set { userRequestsStatusStore.loading = newValue }
+  }
+  var userRequestsError: String? {
+    get { userRequestsStatusStore.error }
+    set { userRequestsStatusStore.error = newValue }
+  }
+  var userRequestsPossiblyTruncated: Bool {
+    get { userRequestsStatusStore.possiblyTruncated }
+    set { userRequestsStatusStore.possiblyTruncated = newValue }
+  }
+  var userRequestsTotalCount: Int? {
+    get { userRequestsStatusStore.totalCount }
+    set { userRequestsStatusStore.totalCount = newValue }
+  }
+
+  var navigationBackStack: [NativeNavigationEntry] {
+    get { navigationStore.navigationBackStack }
+    set { navigationStore.navigationBackStack = newValue }
+  }
+  var projectDetailReturnContext: NativeProjectDetailReturnContext? {
+    get { navigationStore.projectDetailReturnContext }
+    set { navigationStore.projectDetailReturnContext = newValue }
+  }
+  var search: String {
+    get { navigationStore.search }
+    set { navigationStore.search = newValue }
+  }
+  var showSearch: Bool {
+    get { navigationStore.showSearch }
+    set { navigationStore.showSearch = newValue }
+  }
+
+  func cachedPendingDecisionCards(forBot botId: String) -> [DetaillessInboxDedupeItem] {
+    if cachedBotDecisionCardsRevision != projectionRevision {
+      cachedBotDecisionCardsByBotId.removeAll(keepingCapacity: true)
+      cachedBotDecisionCardsRevision = projectionRevision
+    }
+    if let cached = cachedBotDecisionCardsByBotId[botId] {
+      return cached
+    }
+    let built = DetaillessInboxProjectionEngine.build(
+      from: userRequests(forBot: botId),
+      includeResolved: false
+    )
+    cachedBotDecisionCardsByBotId[botId] = built
+    return built
+  }
+}

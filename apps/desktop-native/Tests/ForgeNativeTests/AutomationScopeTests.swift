@@ -34,6 +34,26 @@ final class AutomationScopeTests: XCTestCase {
     XCTAssertFalse(model.canControlSchedule(item, expectedRepoId: "two"))
   }
 
+  @MainActor
+  func testSameScheduleIDsInDifferentRepositoriesRemainDistinct() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let model = NativeWorkspace(store: folder.appendingPathComponent("conversations.json"))
+    let data = ["schedules": [["scheduleId": "daily", "updatedAt": "v1"]]]
+    let first = try XCTUnwrap(NativeWorkspace.projectScheduleRows(data, repoId: "A").first)
+    let second = try XCTUnwrap(NativeWorkspace.projectScheduleRows(data, repoId: "B").first)
+    XCTAssertNotEqual(first.id, second.id)
+    model.repoId = "B"
+    model.page = .schedule
+    model.schedulesRepoId = "B"
+    model.schedules = [second]
+    XCTAssertFalse(model.canControlSchedule(first, expectedRepoId: "B"))
+    XCTAssertTrue(model.canControlSchedule(second, expectedRepoId: "B"))
+    let rejected = await model.controlScheduleForBot(first, action: .pause)
+    XCTAssertNotNil(rejected)
+    XCTAssertFalse(model.schedulesLoading)
+  }
+
   func testAutomationOwnsSchedules() {
     XCTAssertEqual(AutomationTab.allCases, [.workflows, .schedules])
     XCTAssertEqual(DetaillessDestination.workflows.title, "自动化")

@@ -1,9 +1,16 @@
+import ForgeBrowserHost
 import SwiftUI
 
 /// Advanced runtime health, diagnostics, and local cleanup (#649 C06).
 struct SettingsRuntimeSection: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var runtimeStore: RuntimeConnectionStore
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._runtimeStore = ObservedObject(wrappedValue: model.runtimeStore)
+  }
 
   @State private var cleanupLoading = false
   @State private var cleanupError: String?
@@ -119,6 +126,8 @@ struct SettingsRuntimeSection: View {
           }
         }
       }
+
+      SettingsBuiltInBrowserSection()
 
       runtimeCleanupSection
     }
@@ -292,6 +301,115 @@ struct SettingsRuntimeSection: View {
       cleanupBytes = 0
     } catch {
       cleanupError = "执行清理失败：\(error.localizedDescription)"
+    }
+  }
+}
+
+private struct SettingsBuiltInBrowserSection: View {
+  @ObservedObject private var store = ForgeBrowserStore.shared
+  @AppStorage("forge.browser.preferClientWebView") private var preferClientWebView = false
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    ForgeOpenSection(
+      "内置浏览器（WKWebView 宿主）",
+      subtitle: "免接管本地 WKWebView 引擎（client_webview_preferred），遇到文件上传或受限能力时自动回退至后台 Playwright。",
+      showTopDivider: true
+    ) {
+      ForgeListContainer {
+        ForgeListRow {
+          HStack {
+            Text("本地 RPC 宿主")
+              .font(.system(size: 12.5))
+              .foregroundStyle(theme.ink.secondary.color)
+            Spacer()
+            ForgeMetaBadge(
+              text: store.rpcPort.map { "已就绪 · 127.0.0.1:\($0)" } ?? "未启动",
+              tone: store.rpcPort != nil ? .positive : .neutral,
+              showDot: true
+            )
+          }
+        }
+        ForgeListRow {
+          HStack {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("默认优先使用内置浏览器")
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.ink.primary.color)
+              Text("开启后常规浏览任务静默走内置 WKWebView，不打扰 Chrome / Vivaldi")
+                .font(.system(size: 11))
+                .foregroundStyle(theme.ink.secondary.color)
+            }
+            Spacer()
+            Toggle("", isOn: $preferClientWebView)
+              .labelsHidden()
+              .toggleStyle(.switch)
+              .onChange(of: preferClientWebView) { enabled in
+                Self.persistPreferenceAsync(enabled)
+              }
+          }
+        }
+        ForgeListRow(showDivider: store.pendingHandoffCount > 0) {
+          HStack {
+            Text("活跃标签页 / 隔离环境")
+              .font(.system(size: 12.5))
+              .foregroundStyle(theme.ink.secondary.color)
+            Spacer()
+            Text("\(store.tabs.count) 个标签页 · Profile: \(store.activeProfile)")
+              .font(.system(size: 12).monospacedDigit())
+              .foregroundStyle(theme.ink.primary.color)
+          }
+        }
+        if store.pendingHandoffCount > 0 {
+          ForgeListRow(showDivider: false) {
+            HStack {
+              Text("待人工接管")
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.ink.secondary.color)
+              Spacer()
+              ForgeMetaBadge(
+                text: "\(store.pendingHandoffCount) 个等待操作",
+                tone: .caution,
+                showDot: true
+              )
+            }
+          }
+        }
+      }
+
+      HStack(spacing: 8) {
+        Button("打开右侧浏览器栏 (⌘⇧B)") {
+          NotificationCenter.default.post(
+            name: .forgeOpenBrowserPane,
+            object: ForgeBrowserPaneRequest(action: .open)
+          )
+        }
+        .buttonStyle(.forgeSecondary)
+
+        Button("全屏打开 (⌘⌥B)") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination,
+            object: DetaillessDestination.browser
+          )
+        }
+        .buttonStyle(.forgeSecondary)
+
+        Spacer()
+      }
+    }
+  }
+
+  private static func persistPreferenceAsync(_ enabled: Bool) {
+    Task.detached(priority: .utility) {
+      let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".forge/runtime/client-browser-preference.json")
+      try? FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      if let data = try? JSONSerialization.data(withJSONObject: ["preferClientWebView": enabled]) {
+        try? data.write(to: url, options: .atomic)
+      }
     }
   }
 }

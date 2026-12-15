@@ -1,14 +1,18 @@
 import AppKit
+import ForgeBrowserHost
 import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Single-router Canvas-on-Glass desktop shell.
 /// One navigation state (`destination`), optional direct Subsystem host (`activeSubsystemId`),
-/// one translucent sidebar, one 44pt unified canvas surface.
+/// one unified scrollable translucent sidebar (hidden on dedicated Settings), and one 44pt canvas surface.
 struct ForgeShellView: View {
   @ObservedObject var model: NativeWorkspace
   @ObservedObject private var extensionHost: ForgeExtensionHostCoordinator
+  @ObservedObject private var navigationStore: NavigationAndSearchStore
+  @ObservedObject private var projectCatalogStore: ProjectCatalogStore
+  @ObservedObject private var zenStore: ZenAndRecordsStore
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,26 +23,34 @@ struct ForgeShellView: View {
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
   @State private var activeSubsystemId: String?
   @State private var settingsTab: SettingsTab = .general
+  @State private var lastNonSettingsDestination: DetaillessDestination = .bot
+  @State private var lastNonSettingsSubsystemId: String?
+  @State private var sidebarCollapsedBeforeSettings: Bool?
+  @State private var backHistory: [ForgeShellHistoryEntry] = []
+  @State private var forwardHistory: [ForgeShellHistoryEntry] = []
+  @State private var isReplayingHistory = false
   @State private var automationTab: AutomationTab = .workflows
   @State private var activityFilter: ActivityFilterTab = .all
   @State private var selectedActivityItemId: String?
   @State private var extensionsTab: ExtensionsHubTab = .plugins
-  @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 228
-  @State private var dragStartSidebarWidth: Double?
+  @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 236
   @State private var sidebarCollapsed = true
   @State private var inspectorVisible = false
+  @State private var browserSplitOpen = false
   @State private var activityPanelOpen = false
   @State private var activityPanelSelectedId: String?
-  @State private var activityHoveringIcon = false
-  @State private var activityHoveringCard = false
-  @State private var activityHoverVisible = false
+  @State private var activityReturnMessageId: String?
+  @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
   @State private var commandQuery = ""
-  @State private var noticePopoverShown = false
+  @State private var summonBotRequest: ForgeBotSummonRequest? = nil
 
   init(model: NativeWorkspace) {
     self._model = ObservedObject(wrappedValue: model)
     self._extensionHost = ObservedObject(wrappedValue: model.extensionHost)
+    self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
+    self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+    self._zenStore = ObservedObject(wrappedValue: model.zenStore)
   }
 
   private var destination: DetaillessDestination {
@@ -49,54 +61,72 @@ struct ForgeShellView: View {
     ForgeClientMode(rawValue: clientModeRaw) ?? .bot
   }
 
+  private var isSettingsSurface: Bool {
+    activeSubsystemId == nil && destination == .settings
+  }
+
+  private func captureBotReturnAnchor(messageId: String? = nil, sourceLabel: String? = nil) {
+    navigationStore.botReturnAnchor = BotReturnAnchor(
+      botId: model.selectedBotId, botName: model.activeBot.name,
+      threadId: model.selectedThreadId, messageId: messageId, sourceLabel: sourceLabel
+    )
+  }
+
   private var clientModeBinding: Binding<ForgeClientMode> {
     Binding(
       get: { clientMode },
       set: { nextMode in
+        if clientMode == .bot && nextMode == .agent { captureBotReturnAnchor() }
+        if nextMode == .bot { navigationStore.botReturnAnchor = nil }
         clientModeRaw = nextMode.rawValue
         let nextCollapsed = (nextMode == .bot)
-        if sidebarCollapsed != nextCollapsed {
-          sidebarCollapsed = nextCollapsed
-        }
-        if nextMode == .agent {
-          activityHoverVisible = false
-          activityPanelOpen = false
-        }
+        if sidebarCollapsed != nextCollapsed { sidebarCollapsed = nextCollapsed }
+        if nextMode == .bot { inspectorVisible = false }
+        activityPanelOpen = false
       }
     )
   }
 
   private var showsGlobalActivityCorner: Bool {
-    !(destination == .bot && clientMode == .agent)
-  }
-
-  private var runningCount: Int {
-    model.globalActivityItems.filter(\.actuallyRunning).count
-  }
-
-  private var pendingInboxCount: Int {
-    DetaillessInboxProjectionEngine.build(from: model.relevantUserRequests).count
+    (destination != .activity && !isSettingsSurface && clientMode == .agent)
+      || activeSubsystemId != nil
   }
 
   private var enabledSubsystems: [ForgeExtensionRegistryEntry] {
     extensionHost.entries.filter { $0.kind == .subsystem && $0.enabled }
   }
 
-  var body: some View {
+  private var currentHistoryEntry: ForgeShellHistoryEntry {
+    ForgeShellHistoryEntry(
+      destination: destination,
+      threadId: destination == .bot ? model.selectedThreadId : nil,
+      subsystemId: activeSubsystemId
+    )
+  }
+
+  private var shellLayout: some View {
     HStack(spacing: 0) {
-      if !sidebarCollapsed {
+      if !sidebarCollapsed && !isSettingsSurface {
         sidebarColumn
-          .frame(width: min(max(sidebarWidth, 188), 360))
+          .frame(width: min(max(sidebarWidth, 212), 360))
           .forgeSidebarGlass(theme: theme)
           .overlay(alignment: .trailing) {
-            sidebarResizeHandle
+            SidebarResizeHandle(sidebarWidth: $sidebarWidth)
           }
           .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
       }
 
       destinationSurface
-        .environment(\.forgeSidebarCollapsed, sidebarCollapsed)
+        .environment(\.forgeSidebarCollapsed, isSettingsSurface ? false : sidebarCollapsed)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+      BrowserSplitDrawerSlot(
+        isOpen: $browserSplitOpen, destination: destination, isSettingsSurface: isSettingsSurface,
+        reduceMotion: reduceMotion, onSelectDestination: selectDestination,
+        onContinueInBot: {
+          summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器")
+        }
+      )
 
       if activityPanelOpen && showsGlobalActivityCorner {
         Rectangle()
@@ -105,9 +135,33 @@ struct ForgeShellView: View {
         ActivityCornerPanelView(
           model: model,
           selectedItemId: $activityPanelSelectedId,
-          onClose: { activityPanelOpen = false },
+          onClose: {
+            activityPanelOpen = false
+            activityReturnMessageId = nil
+            activityReturnClientMode = nil
+          },
+          onReturnToMessage: activityReturnMessageId.map { messageId in
+            {
+              let returnMode = activityReturnClientMode ?? .bot
+              activityPanelOpen = false
+              activityReturnMessageId = nil
+              activityReturnClientMode = nil
+              if returnMode == .bot {
+                clientModeRaw = ForgeClientMode.bot.rawValue
+                sidebarCollapsed = true
+              }
+              selectDestination(.bot)
+              NotificationCenter.default.post(name: .forgeReturnToMessage, object: messageId)
+            }
+          },
           onContinueInBot: { itemId in
-            continueTask(itemId)
+            activityPanelOpen = false
+            activityReturnMessageId = nil
+            activityReturnClientMode = nil
+            summonBotRequest = ForgeBotSummonRequest(
+              prompt: "继续查看并推进任务 \(itemId)",
+              contextTitle: "活动"
+            )
           }
         )
         .frame(width: 368)
@@ -115,79 +169,174 @@ struct ForgeShellView: View {
         .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
       }
     }
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: sidebarCollapsed)
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: activityPanelOpen)
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: sidebarCollapsed)
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isSettingsSurface)
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: activityPanelOpen)
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: browserSplitOpen)
+    .overlay(alignment: .topLeading) {
+      if !isSettingsSurface {
+        fixedSidebarToggleButton
+          .padding(.leading, 78)
+          .padding(.top, 8)
+      }
+    }
     .forgeWindowMaterial(theme: theme)
     .toolbarBackground(.hidden, for: .windowToolbar)
     .toolbar(.hidden, for: .windowToolbar)
+    .onAppear {
+      let shouldCollapse = (clientMode == .bot)
+      if sidebarCollapsed != shouldCollapse {
+        sidebarCollapsed = shouldCollapse
+      }
+    }
     .task {
       await model.refreshExtensionCatalog()
-      if destination != .activity { await model.loadGlobalActivity() }
+      await model.loadGlobalActivity()
     }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeNavigateDestination)) { note in
-      guard let next = note.object as? DetaillessDestination else { return }
-      selectDestination(next)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSettingsTab)) { note in
-      if let target = note.object as? SettingsTab {
-        settingsTab = target
+  }
+
+  private var navigationSurface: some View {
+    shellLayout
+      .onReceive(NotificationCenter.default.publisher(for: .forgeNavigateDestination)) { note in
+        guard let next = note.object as? DetaillessDestination else { return }
+        selectDestination(next)
       }
-      selectDestination(.settings)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityItem)) { note in
-      if let itemId = note.object as? String, !itemId.isEmpty {
-        activityFilter = .all
-        selectedActivityItemId = itemId
+      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSettings)) { _ in
+        if isSettingsSurface {
+          returnFromSettings()
+        } else {
+          selectDestination(.settings)
+        }
       }
-      selectDestination(.activity)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenExtensionsTab)) { note in
-      if let target = note.object as? ExtensionsHubTab {
-        extensionsTab = target
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenCredentialVault)) { _ in
+        settingsTab = .credentials
+        selectDestination(.settings)
       }
-      selectDestination(.plugins)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSubsystem)) { note in
-      guard let id = note.object as? String else { return }
-      activeSubsystemId = id
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSidebar)) { _ in
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-        sidebarCollapsed.toggle()
-        clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue
+
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSettingsTab)) { note in
+        if let target = note.object as? SettingsTab {
+          settingsTab = target
+        }
+        selectDestination(.settings)
       }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeToggleInspector)) { _ in
-      if destination != .bot || activeSubsystemId != nil {
-        selectDestination(.bot)
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityMode)) { note in
+        if let target = note.object as? ActivityFilterTab {
+          activityFilter = target
+        }
+        selectDestination(.activity)
       }
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-        inspectorVisible.toggle()
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityItem)) { note in
+        if let itemId = note.object as? String, !itemId.isEmpty {
+          activityFilter = .all
+          selectedActivityItemId = itemId
+        }
+        selectDestination(.activity)
       }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeToggleCommandPalette)) { _ in
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-        commandPaletteShown.toggle()
-        if commandPaletteShown { commandQuery = "" }
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenExtensionsTab)) { note in
+        if let target = note.object as? ExtensionsHubTab {
+          extensionsTab = target
+        }
+        selectDestination(.plugins)
       }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityPanel)) { note in
-      if destination == .bot && clientMode == .agent {
-        clientModeRaw = ForgeClientMode.bot.rawValue
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSubsystem)) { note in
+        guard let id = note.object as? String else { return }
+        openSubsystem(id)
       }
-      if let itemId = note.object as? String, !itemId.isEmpty {
-        activityPanelSelectedId = itemId
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenAutomationTab)) { note in
+        guard let tab = note.object as? AutomationTab else { return }
+        automationTab = tab
+        selectDestination(.workflows)
       }
-      activityHoverVisible = false
-      activityPanelOpen = true
-    }
-    .overlay(alignment: .topTrailing) {
-      if !activityPanelOpen && showsGlobalActivityCorner {
-        activityCornerEntry
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenWorkflowCanvas)) { note in
+        automationTab = .workflows
+        if let wfId = note.object as? String, !wfId.isEmpty {
+          navigationStore.pendingCanvasWorkflowId = wfId
+        }
+        selectDestination(.workflows)
       }
-    }
-    .ignoresSafeArea(.container, edges: .top)
-    .overlay {
+  }
+
+  var body: some View {
+    navigationSurface
+      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSidebar)) { _ in
+        toggleSidebarMode()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleInspector)) { _ in
+        if destination != .bot || activeSubsystemId != nil { selectDestination(.bot) }
+        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+          if clientMode == .bot {
+            captureBotReturnAnchor()
+            clientModeRaw = ForgeClientMode.agent.rawValue
+            sidebarCollapsed = false
+            inspectorVisible = true
+          } else {
+            inspectorVisible.toggle()
+          }
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleCommandPalette)) { _ in
+        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+          commandPaletteShown.toggle()
+          if commandPaletteShown { commandQuery = "" }
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityPanel)) { note in
+        activityReturnClientMode = clientMode
+        let req = note.object as? ForgeActivityOpenRequest
+        if clientMode == .bot {
+          captureBotReturnAnchor(messageId: req?.sourceMessageId, sourceLabel: req?.itemId)
+          clientModeRaw = ForgeClientMode.agent.rawValue
+          sidebarCollapsed = false
+        }
+        if let req {
+          if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
+          activityReturnMessageId = req.sourceMessageId
+        } else {
+          if let itemId = note.object as? String, !itemId.isEmpty {
+            activityPanelSelectedId = itemId
+          }
+          activityReturnMessageId = nil
+        }
+        activityPanelOpen = true
+      }
+      .overlay(alignment: .topTrailing) {
+        if !activityPanelOpen && showsGlobalActivityCorner {
+          ForgeShellActivityCornerView(
+            items: model.globalActivityItems,
+            busy: model.busy,
+            onSelectItem: { item in
+              activityPanelSelectedId = item.id
+              activityPanelOpen = true
+            },
+            onOpenPanel: { activityPanelOpen = true }
+          )
+        }
+      }
+      .ignoresSafeArea(.container, edges: .top)
+      .overlay { shellOverlays }
+  }
+
+  private var shellOverlays: some View {
+    ZStack {
+      if let req = summonBotRequest {
+        ForgeBotQuickComposerOverlay(
+          bots: model.bots,
+          initialBotId: model.selectedBotId,
+          isBusy: model.busy,
+          request: req,
+          onSend: { botId, trimmed in
+            if botId != model.selectedBotId {
+              model.selectBot(botId)
+            }
+            if model.selectedThreadId == nil {
+              model.newThread(botId: botId, switchToAgentPage: false)
+            }
+            model.draft = trimmed
+            Task { await model.send() }
+          },
+          onDismiss: { summonBotRequest = nil }
+        )
+      }
       if commandPaletteShown {
         ForgeCommandPaletteOverlay(
           model: model,
@@ -196,38 +345,123 @@ struct ForgeShellView: View {
           commandQuery: $commandQuery,
           activeSubsystemId: $activeSubsystemId,
           settingsTab: $settingsTab,
-          automationTab: $automationTab,
+          activityFilter: $activityFilter,
           extensionsTab: $extensionsTab,
           onSelectDestination: selectDestination
         )
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .forgeSummonBot)) { note in
+      if let req = note.object as? ForgeBotSummonRequest {
+        summonBotRequest = req
+      } else if let prompt = note.object as? String {
+        summonBotRequest = ForgeBotSummonRequest(prompt: prompt)
+      } else {
+        summonBotRequest = ForgeBotSummonRequest()
+      }
+    }
   }
 
-  private func continueTask(_ id: String) {
-    Task {
-      if !id.isEmpty {
-        guard await model.prepareGlobalTaskConversation(id) else { return }
+  private func pushHistoryIfNeeded() {
+    guard !isReplayingHistory else { return }
+    let snapshot = currentHistoryEntry
+    guard snapshot.destination != .settings else { return }
+    if backHistory.last != snapshot {
+      backHistory.append(snapshot)
+      if backHistory.count > 30 {
+        backHistory.removeFirst(backHistory.count - 30)
       }
-      activityPanelOpen = false
-      selectDestination(.bot)
+    }
+    forwardHistory.removeAll()
+  }
+
+  private func openSubsystem(_ id: String) {
+    if activeSubsystemId != id {
+      pushHistoryIfNeeded()
+    }
+    activeSubsystemId = id
+  }
+
+  private func navigateBack() {
+    guard let previous = backHistory.popLast() else { return }
+    let current = currentHistoryEntry
+    if current.destination != .settings {
+      forwardHistory.append(current)
+    }
+    applyHistoryEntry(previous)
+  }
+
+  private func navigateForward() {
+    guard let next = forwardHistory.popLast() else { return }
+    let current = currentHistoryEntry
+    if current.destination != .settings {
+      backHistory.append(current)
+    }
+    applyHistoryEntry(next)
+  }
+
+  private func applyHistoryEntry(_ entry: ForgeShellHistoryEntry) {
+    isReplayingHistory = true
+    defer { isReplayingHistory = false }
+    if let sub = entry.subsystemId {
+      activeSubsystemId = sub
+      return
+    }
+    selectDestination(entry.destination)
+    if entry.destination == .bot, let threadId = entry.threadId,
+      model.threads.contains(where: { $0.id == threadId })
+    {
+      model.selectThread(threadId)
+    }
+  }
+
+  private func returnFromSettings() {
+    let targetDestination =
+      lastNonSettingsDestination == .settings ? .bot : lastNonSettingsDestination
+    let targetSubsystem = lastNonSettingsSubsystemId
+    if let prevCollapsed = sidebarCollapsedBeforeSettings {
+      sidebarCollapsed = prevCollapsed
+      sidebarCollapsedBeforeSettings = nil
+    }
+    if let sub = targetSubsystem {
+      activeSubsystemId = sub
+      destinationRaw = targetDestination.rawValue
+    } else {
+      selectDestination(targetDestination)
     }
   }
 
   private func selectDestination(_ next: DetaillessDestination) {
+    if next == .settings {
+      if !isSettingsSurface {
+        lastNonSettingsDestination = destination == .settings ? .bot : destination
+        lastNonSettingsSubsystemId = activeSubsystemId
+        sidebarCollapsedBeforeSettings = sidebarCollapsed
+      }
+      activityPanelOpen = false
+    } else {
+      if destination != next || activeSubsystemId != nil {
+        pushHistoryIfNeeded()
+      }
+      lastNonSettingsDestination = next
+      lastNonSettingsSubsystemId = nil
+    }
     activeSubsystemId = nil
     destinationRaw = next.rawValue
     switch next {
     case .bot:
       if model.page != .agent { model.page = .agent }
     case .activity:
-      if model.page != .requirement { model.page = .requirement }
+      activityPanelOpen = false
+      Task { await model.loadGlobalActivity() }
     case .project:
       if model.page != .requirement { model.page = .requirement }
       Task {
         await model.loadPage()
         await model.refreshPlanningAutopilotStatuses()
       }
+    case .browser:
+      break
     case .inbox:
       Task { await model.loadUserRequests() }
     case .workflows:
@@ -255,10 +489,9 @@ struct ForgeShellView: View {
         model: model,
         subsystemId: subsystemId,
         sidebarCollapsed: $sidebarCollapsed,
+        returnLabel: destination == .plugins ? "返回扩展中心" : "关闭子系统",
         onClose: {
           activeSubsystemId = nil
-          extensionsTab = .subsystems
-          selectDestination(.plugins)
         }
       )
     } else {
@@ -276,8 +509,14 @@ struct ForgeShellView: View {
           sidebarCollapsed: $sidebarCollapsed,
           filter: $activityFilter,
           selectedItemId: $selectedActivityItemId,
-          onContinueInBot: { itemId in
-            continueTask(itemId)
+          onContinueInBot: { prompt in
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "活动")
+          },
+          onContinueTask: { requirementId in
+            guard await model.prepareGlobalTaskConversation(requirementId) else { return false }
+            clientModeRaw = ForgeClientMode.bot.rawValue
+            selectDestination(.bot)
+            return true
           }
         )
       case .project:
@@ -286,8 +525,15 @@ struct ForgeShellView: View {
           sidebarCollapsed: $sidebarCollapsed,
           onAddLocalProject: chooseLocalProjectFolder,
           onContinueInBot: { prompt in
-            selectDestination(.bot)
-            model.draft = prompt
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "项目")
+          }
+        )
+      case .browser:
+        BrowserWorkspaceView(
+          store: ForgeBrowserStore.shared,
+          sidebarCollapsed: $sidebarCollapsed,
+          onContinueInBot: { prompt in
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "浏览器")
           }
         )
       case .inbox:
@@ -295,18 +541,15 @@ struct ForgeShellView: View {
           model: model,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in
-            selectDestination(.bot)
-            if !prompt.isEmpty { model.draft = prompt }
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "收件箱")
           }
         )
       case .workflows:
         WorkflowsWorkspaceView(
-          model: model,
-          tab: $automationTab,
+          model: model, tab: $automationTab,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in
-            selectDestination(.bot)
-            model.draft = prompt
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "工作流")
           }
         )
       case .knowledge:
@@ -325,198 +568,83 @@ struct ForgeShellView: View {
           tab: $extensionsTab
         )
       case .usage:
-        UsageWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed)
+        UsageWorkspaceView(
+          threads: model.threads, bots: model.bots, projects: model.projects,
+          sidebarCollapsed: $sidebarCollapsed)
       case .settings:
         SettingsWorkspaceView(
           model: model,
           sidebarCollapsed: $sidebarCollapsed,
-          tab: $settingsTab
+          tab: $settingsTab,
+          onBackToApp: returnFromSettings
         )
       }
     }
   }
 
-  // MARK: - Sidebar
-
-  private var sidebarResizeHandle: some View {
-    Rectangle()
-      .fill(Color.clear)
-      .frame(width: 6)
-      .contentShape(Rectangle())
-      .onHover { hovering in
-        if hovering {
-          NSCursor.resizeLeftRight.push()
-        } else {
-          NSCursor.pop()
-        }
+  private func toggleSidebarMode() {
+    if isSettingsSurface {
+      returnFromSettings()
+      return
+    }
+    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+      if clientMode == .bot && sidebarCollapsed { captureBotReturnAnchor() }
+      sidebarCollapsed.toggle()
+      clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue
+      if sidebarCollapsed {
+        navigationStore.botReturnAnchor = nil
+        inspectorVisible = false
+        activityPanelOpen = false
       }
-      .gesture(
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-          .onChanged { value in
-            let base = dragStartSidebarWidth ?? sidebarWidth
-            if dragStartSidebarWidth == nil {
-              dragStartSidebarWidth = base
-            }
-            sidebarWidth = min(max(base + value.translation.width, 188), 360)
-          }
-          .onEnded { _ in
-            dragStartSidebarWidth = nil
-          }
-      )
-      .onTapGesture(count: 2) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-          sidebarWidth = 228
-        }
-      }
-      .help("拖动调整侧栏宽度，双击恢复默认")
+    }
   }
+
+  private var fixedSidebarToggleButton: some View {
+    SidebarModeToggleButton(
+      sidebarCollapsed: sidebarCollapsed,
+      hasIndicator: sidebarCollapsed && (model.busy || !model.cachedPendingDecisionCards.isEmpty),
+      action: toggleSidebarMode
+    )
+  }
+
+  // MARK: - Sidebar
 
   private var sidebarColumn: some View {
     VStack(alignment: .leading, spacing: 0) {
-      // Top bar aligned horizontally with macOS traffic lights
-      HStack(spacing: 4) {
-        Spacer().frame(width: 68)
-        ForgeFlatIconButton(
-          systemName: "sidebar.left",
-          helpText: "切换到 Bot 模式 (⌘\\)"
-        ) {
-          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-            sidebarCollapsed = true
-            clientModeRaw = ForgeClientMode.bot.rawValue
-          }
-        }
-
-        Spacer(minLength: 4)
-
-        ForgeFlatIconButton(
-          systemName: "magnifyingglass",
-          helpText: "命令面板 (⌘K)"
-        ) {
+      ShellSidebarHeaderBar(
+        backDisabled: backHistory.isEmpty,
+        forwardDisabled: forwardHistory.isEmpty,
+        navigateBack: navigateBack,
+        navigateForward: navigateForward,
+        onOpenCommandPalette: {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
             commandQuery = ""
             commandPaletteShown = true
           }
-        }
-
-        ForgeFlatIconButton(
-          systemName: "square.and.pencil",
-          helpText: "新对话 (⌘N)"
-        ) {
+        },
+        onNewThread: {
           selectDestination(.bot)
           if model.thread?.messages.isEmpty != true || !model.draft.isEmpty {
             model.newThread()
           }
         }
-      }
-      .padding(.horizontal, 10)
-      .frame(height: 40)
-      .padding(.top, 2)
+      )
 
-      // Core daily workspace (5) + active Subsystems + collapsible Library (3)
-      let showLibrary = libraryExpanded || DetaillessDestination.libraryCases.contains(destination)
-      VStack(alignment: .leading, spacing: 2) {
-        ForEach(DetaillessDestination.primaryCases) { item in
-          DetaillessSidebarRow(
-            destination: item,
-            selected: activeSubsystemId == nil && destination == item,
-            badgeCount: item == .inbox ? pendingInboxCount : 0,
-            activeDot: item == .activity && runningCount > 0
-          ) {
-            selectDestination(item)
-          }
-        }
-
-        if !enabledSubsystems.isEmpty {
-          HStack {
-            Text("子系统")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-            Spacer()
-            if enabledSubsystems.count > 4 {
-              Button("全部") {
-                extensionsTab = .subsystems
-                selectDestination(.plugins)
-              }
-              .buttonStyle(.forgeGhost)
-            }
-          }
-          .padding(.horizontal, 10)
-          .padding(.top, 10)
-          .padding(.bottom, 2)
-
-          ForEach(enabledSubsystems.prefix(4), id: \.id) { sub in
-            let isSelected = activeSubsystemId == sub.id
-            Button {
-              activeSubsystemId = sub.id
-            } label: {
-              HStack(spacing: 9) {
-                Image(systemName: "square.stack.3d.up")
-                  .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                  .foregroundStyle(
-                    isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
-                  )
-                  .frame(width: 18)
-                Text(sub.title)
-                  .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                  .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
-                  .lineLimit(1)
-                Spacer(minLength: 4)
-              }
-              .padding(.horizontal, 10)
-              .frame(height: 28)
-              .background(
-                isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-              )
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .forgeHoverFill(cornerRadius: theme.radii.control)
-          }
-        }
-
-        Button {
-          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-            libraryExpanded.toggle()
-          }
-        } label: {
-          HStack(spacing: 4) {
-            Image(systemName: showLibrary ? "chevron.down" : "chevron.right")
-              .font(.system(size: 8.5, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .frame(width: 10)
-            Text("更多资源")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-            Spacer()
-          }
-          .padding(.horizontal, 10)
-          .padding(.top, 10)
-          .padding(.bottom, 2)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-
-        if showLibrary {
-          ForEach(DetaillessDestination.libraryCases) { item in
-            DetaillessSidebarRow(
-              destination: item,
-              selected: activeSubsystemId == nil && destination == item
-            ) {
-              selectDestination(item)
-            }
-          }
-        }
-      }
-      .padding(.horizontal, 8)
-      .padding(.bottom, 10)
-
-      // Contextual middle section: projects on 项目, recent threads otherwise
+      // Unified scrollable sidebar: navigation tools + subsystems + library + Bot switcher + Pinned + Projects + Recents
       ForgeSidebarContextList(
         model: model,
         destination: destination,
         activeSubsystemId: activeSubsystemId,
+        enabledSubsystems: enabledSubsystems,
+        pendingInboxCount: model.cachedPendingDecisionCards.count,
+        runningCount: model.globalActivityItems.filter(\.actuallyRunning).count,
+        libraryExpanded: $libraryExpanded,
         onSelectDestination: selectDestination,
+        onSelectSubsystem: openSubsystem,
+        onOpenSubsystemsCatalog: {
+          extensionsTab = .subsystems
+          selectDestination(.plugins)
+        },
         onOpenCommandPalette: {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
             commandQuery = ""
@@ -526,138 +654,20 @@ struct ForgeShellView: View {
         onAddLocalProject: chooseLocalProjectFolder
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .accessibilityIdentifier("forge.shell.sidebar")
 
-      // Pinned Settings footer + optional error dot
+      // Pinned slim Settings footer + optional error dot
       HStack(spacing: 6) {
         DetaillessSidebarRow(
           destination: .settings,
-          selected: activeSubsystemId == nil && destination == .settings
+          selected: isSettingsSurface
         ) {
           selectDestination(.settings)
         }
-        if model.error != nil {
-          Button {
-            noticePopoverShown.toggle()
-          } label: {
-            Circle()
-              .fill(theme.semantic.decision.color)
-              .frame(width: 8, height: 8)
-              .frame(width: 24, height: 24)
-              .forgeHoverFill(cornerRadius: 6)
-          }
-          .buttonStyle(.plain)
-          .help("查看提醒")
-          .popover(isPresented: $noticePopoverShown, arrowEdge: .trailing) {
-            VStack(alignment: .leading, spacing: 8) {
-              Text("工作区提醒")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.ink.primary.color)
-              Text(model.error ?? "")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.secondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-              HStack {
-                Spacer()
-                Button("清除") {
-                  model.error = nil
-                  noticePopoverShown = false
-                }
-                .buttonStyle(.forgeGhost)
-              }
-            }
-            .padding(12)
-            .frame(width: 260)
-          }
-        }
+        WorkspaceNoticeButton(error: $model.error)
       }
       .padding(.horizontal, 8)
       .padding(.vertical, 8)
-    }
-    .accessibilityIdentifier("forge.shell.sidebar")
-  }
-
-  private var activityCornerEntry: some View {
-    let items = model.globalActivityItems
-    let hasAttention =
-      model.busy
-      || items.contains {
-        $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
-      }
-
-    return VStack(alignment: .trailing, spacing: 6) {
-      Button {
-        activityHoverVisible = false
-        activityPanelOpen = true
-      } label: {
-        ZStack(alignment: .topTrailing) {
-          Image(systemName: "waveform.path.ecg")
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(
-              (activityHoveringIcon || activityHoverVisible)
-                ? theme.ink.primary.color : theme.ink.secondary.color
-            )
-            .frame(width: 28, height: 28)
-            .background(
-              (activityHoveringIcon || activityHoverVisible)
-                ? theme.surfaces.controlSecondary.color : .clear,
-              in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-
-          if hasAttention {
-            Circle()
-              .fill(model.busy ? theme.semantic.running.color : theme.semantic.accent.color)
-              .frame(width: 5, height: 5)
-              .offset(x: -4, y: 5)
-          }
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .onHover { hovering in
-        activityHoveringIcon = hovering
-        scheduleActivityHoverUpdate()
-      }
-      .padding(.top, 6)
-      .padding(.trailing, 14)
-
-      if activityHoverVisible {
-        ActivityHoverTaskPopover(
-          items: items,
-          onSelectItem: { item in
-            activityHoverVisible = false
-            activityHoveringIcon = false
-            activityHoveringCard = false
-            activityPanelSelectedId = item.id
-            activityPanelOpen = true
-          },
-          onOpenPanel: {
-            activityHoverVisible = false
-            activityHoveringIcon = false
-            activityHoveringCard = false
-            activityPanelOpen = true
-          }
-        )
-        .padding(.trailing, 14)
-        .onHover { hovering in
-          activityHoveringCard = hovering
-          scheduleActivityHoverUpdate()
-        }
-        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .topTrailing)))
-      }
-    }
-    .animation(.easeOut(duration: 0.12), value: activityHoverVisible)
-  }
-
-  private func scheduleActivityHoverUpdate() {
-    if activityHoveringIcon || activityHoveringCard {
-      activityHoverVisible = true
-    } else {
-      Task { @MainActor in
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        if !activityHoveringIcon && !activityHoveringCard {
-          activityHoverVisible = false
-        }
-      }
     }
   }
 
@@ -668,9 +678,7 @@ struct ForgeShellView: View {
     panel.allowsMultipleSelection = false
     panel.prompt = "添加项目"
     if panel.runModal() == .OK, let url = panel.url {
-      Task {
-        await model.registerProject(path: url.path, openConversation: false)
-      }
+      Task { await model.registerProject(path: url.path, openConversation: false) }
     }
   }
 }

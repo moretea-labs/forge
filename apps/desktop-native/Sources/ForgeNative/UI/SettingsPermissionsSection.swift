@@ -3,7 +3,15 @@ import SwiftUI
 /// Canonical workspace authority, workflow permission matrix, and local security scan (#649 C06).
 struct SettingsPermissionsSection: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var governanceStore: WorkflowGovernanceStore
+  @ObservedObject private var projectCatalogStore: ProjectCatalogStore
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
+    self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
@@ -43,7 +51,8 @@ struct SettingsPermissionsSection: View {
         } else {
           ForgeListContainer {
             ForEach(Array(model.workflowCatalog.enumerated()), id: \.element.id) { idx, wf in
-              ForgeListRow(showDivider: idx < model.workflowCatalog.count - 1, verticalPadding: 10) {
+              ForgeListRow(showDivider: idx < model.workflowCatalog.count - 1, verticalPadding: 10)
+              {
                 HStack(spacing: 12) {
                   VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {

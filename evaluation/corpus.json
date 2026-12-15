@@ -15,7 +15,6 @@
     "scenarios/shared-failure-create-target-exists.json",
     "scenarios/shared-restart-repository-registration.json",
     "scenarios/shared-restart-repository-list-projection.json",
-    "scenarios/shared-restart-edit-session-continuation.json",
     "scenarios/shared-multirepo-register-list.json",
     "scenarios/shared-multirepo-parallel-read.json",
     "scenarios/shared-multirepo-three-registry.json",

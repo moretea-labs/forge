@@ -1,0 +1,186 @@
+import XCTest
+
+@testable import ForgeNative
+
+final class BotLiveFeedbackTests: XCTestCase {
+  func testCapabilityStageTitlesMapKnownAndSanitizeUnknown() {
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "requirement_get"),
+      "读取任务要求"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "ios.xcode_test"),
+      "运行 iOS 测试"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "forge_ext_save_component"),
+      "保存私有组件"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "forge_task_list"),
+      "读取任务清单"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "forge_task_admit"),
+      "登记任务要求"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "forge_task_revise"),
+      "更新任务要求"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "mcp__custom_unknown_tool"),
+      "执行外部操作"
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "vendor.unknown_action"),
+      "执行外部操作"
+    )
+  }
+
+  func testLiveStatusLineNeverClaimsExecutionWithoutAdmissionAndClearsWhenNotBusy() {
+    let startingActivity = AgentLiveActivity(
+      conversationId: "conv-1",
+      status: "running",
+      phase: "starting",
+      toolActivityCount: 0,
+      lastActivity: "正在连接模型",
+      startedAt: nil,
+      updatedAt: nil,
+      events: []
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.liveStatusLine(
+        busy: true,
+        liveActivity: startingActivity,
+        admissionReceipt: nil,
+        hasPendingDecision: false,
+        hasStreamedAnswer: false
+      ),
+      "正在连接模型"
+    )
+
+    let receipt = BotRequirementAdmissionReceipt(
+      originMessageId: "msg-1",
+      requirementId: "req-1",
+      projectId: "proj-1",
+      revision: 1,
+      outcome: .created
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.liveStatusLine(
+        busy: true,
+        liveActivity: startingActivity,
+        admissionReceipt: receipt,
+        hasPendingDecision: false,
+        hasStreamedAnswer: false
+      ),
+      "已接单，准备执行"
+    )
+
+    let toolActivity = AgentLiveActivity(
+      conversationId: "conv-1",
+      status: "running",
+      phase: "tool",
+      toolActivityCount: 2,
+      lastActivity: "ios.xcode_test",
+      startedAt: nil,
+      updatedAt: nil,
+      events: [
+        AgentLiveActivityEvent(
+          phase: "tool",
+          label: "ios.xcode_test",
+          detail: nil,
+          status: "running",
+          startedAt: "2026-12-13T10:00:00Z",
+          completedAt: nil,
+          toolCallId: "call-1",
+          eventId: "ev-1"
+        )
+      ]
+    )
+    let toolLine = BotLiveFeedbackProjection.liveStatusLine(
+      busy: true,
+      liveActivity: toolActivity,
+      admissionReceipt: receipt,
+      hasPendingDecision: false,
+      hasStreamedAnswer: false
+    )
+    XCTAssertEqual(toolLine, "正在运行 iOS 测试")
+    XCTAssertFalse(toolLine?.contains("2") ?? true)
+    XCTAssertFalse(toolLine?.contains("ios.xcode_test") ?? true)
+
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.liveStatusLine(
+        busy: true,
+        liveActivity: toolActivity,
+        admissionReceipt: receipt,
+        hasPendingDecision: true,
+        hasStreamedAnswer: false
+      ),
+      "需要你确认"
+    )
+
+    XCTAssertNil(
+      BotLiveFeedbackProjection.liveStatusLine(
+        busy: false,
+        liveActivity: toolActivity,
+        admissionReceipt: receipt,
+        hasPendingDecision: false,
+        hasStreamedAnswer: false
+      )
+    )
+  }
+
+  func testHistoricalMessageAttributionAndCompletedSummary() {
+    let unlinkedHistorical = ChatMessage(
+      id: "msg-old",
+      role: "assistant",
+      text: "历史回复",
+      toolActivityCount: 3,
+      activityEvents: [
+        AgentLiveActivityEvent(
+          phase: "tool",
+          label: "forge_ext_save_component",
+          detail: nil,
+          status: "completed",
+          startedAt: "2026-12-13T10:00:00Z",
+          completedAt: "2026-12-13T10:00:01Z",
+          toolCallId: "call-2",
+          eventId: "ev-2"
+        )
+      ],
+      requirementId: nil
+    )
+    XCTAssertNil(BotLiveFeedbackProjection.attributedActivityId(for: unlinkedHistorical))
+    let summary = BotLiveFeedbackProjection.completedSummaryLine(for: unlinkedHistorical)
+    XCTAssertEqual(summary, "已完成保存私有组件")
+    XCTAssertFalse(summary?.contains("3") ?? true)
+    XCTAssertFalse(summary?.contains("forge_ext_save_component") ?? true)
+
+    let interrupted = ChatMessage(
+      id: "msg-int",
+      role: "assistant",
+      text: "中断",
+      activityEvents: [
+        AgentLiveActivityEvent(
+          phase: "tool",
+          label: "ios.xcode_test",
+          detail: nil,
+          status: "failed",
+          startedAt: "2026-12-13T10:00:00Z",
+          completedAt: "2026-12-13T10:00:05Z",
+          toolCallId: "call-3",
+          eventId: "ev-3"
+        )
+      ],
+      incomplete: true,
+      requirementId: "req-99"
+    )
+    XCTAssertEqual(BotLiveFeedbackProjection.attributedActivityId(for: interrupted), "req-99")
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.completedSummaryLine(for: interrupted),
+      "已中断（最近阶段：运行 iOS 测试）"
+    )
+  }
+}

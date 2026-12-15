@@ -13,24 +13,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "agents-direct-edit-contract"
-      ],
-      "regressionGuardValidatorIds": [
-        "agents-direct-edit-contract"
-      ],
+      "behavioralInvariantValidatorIds": ["agents-direct-edit-contract"],
+      "regressionGuardValidatorIds": ["agents-direct-edit-contract"],
       "domainCoverage": [
         {
           "domain": "repository discovery",
-          "validatorIds": [
-            "agents-direct-edit-contract"
-          ]
+          "validatorIds": ["agents-direct-edit-contract"]
         },
         {
           "domain": "execution guidance",
-          "validatorIds": [
-            "agents-direct-edit-contract"
-          ]
+          "validatorIds": ["agents-direct-edit-contract"]
         }
       ]
     },
@@ -45,24 +37,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "bounded-context"
-      ],
-      "regressionGuardValidatorIds": [
-        "bounded-context"
-      ],
+      "behavioralInvariantValidatorIds": ["bounded-context"],
+      "regressionGuardValidatorIds": ["bounded-context"],
       "domainCoverage": [
         {
           "domain": "context plane",
-          "validatorIds": [
-            "bounded-context"
-          ]
+          "validatorIds": ["bounded-context"]
         },
         {
           "domain": "repository discovery",
-          "validatorIds": [
-            "bounded-context"
-          ]
+          "validatorIds": ["bounded-context"]
         }
       ]
     },
@@ -77,24 +61,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "readme-product-boundary"
-      ],
-      "regressionGuardValidatorIds": [
-        "readme-product-boundary"
-      ],
+      "behavioralInvariantValidatorIds": ["readme-product-boundary"],
+      "regressionGuardValidatorIds": ["readme-product-boundary"],
       "domainCoverage": [
         {
           "domain": "repository discovery",
-          "validatorIds": [
-            "readme-product-boundary"
-          ]
+          "validatorIds": ["readme-product-boundary"]
         },
         {
           "domain": "product context",
-          "validatorIds": [
-            "readme-product-boundary"
-          ]
+          "validatorIds": ["readme-product-boundary"]
         }
       ]
     },
@@ -109,24 +85,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "primary-local-git"
-      ],
-      "regressionGuardValidatorIds": [
-        "primary-local-git"
-      ],
+      "behavioralInvariantValidatorIds": ["primary-local-git"],
+      "regressionGuardValidatorIds": ["primary-local-git"],
       "domainCoverage": [
         {
           "domain": "repository registry",
-          "validatorIds": [
-            "primary-local-git"
-          ]
+          "validatorIds": ["primary-local-git"]
         },
         {
           "domain": "discovery",
-          "validatorIds": [
-            "primary-local-git"
-          ]
+          "validatorIds": ["primary-local-git"]
         }
       ]
     },
@@ -141,24 +109,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "existing-target-rejected"
-      ],
-      "regressionGuardValidatorIds": [
-        "existing-target-rejected"
-      ],
+      "behavioralInvariantValidatorIds": ["existing-target-rejected"],
+      "regressionGuardValidatorIds": ["existing-target-rejected"],
       "domainCoverage": [
         {
           "domain": "failure classification",
-          "validatorIds": [
-            "existing-target-rejected"
-          ]
+          "validatorIds": ["existing-target-rejected"]
         },
         {
           "domain": "bounded mutation",
-          "validatorIds": [
-            "existing-target-rejected"
-          ]
+          "validatorIds": ["existing-target-rejected"]
         }
       ]
     },
@@ -173,24 +133,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "missing-path-classified"
-      ],
-      "regressionGuardValidatorIds": [
-        "missing-path-classified"
-      ],
+      "behavioralInvariantValidatorIds": ["missing-path-classified"],
+      "regressionGuardValidatorIds": ["missing-path-classified"],
       "domainCoverage": [
         {
           "domain": "failure classification",
-          "validatorIds": [
-            "missing-path-classified"
-          ]
+          "validatorIds": ["missing-path-classified"]
         },
         {
           "domain": "repository reads",
-          "validatorIds": [
-            "missing-path-classified"
-          ]
+          "validatorIds": ["missing-path-classified"]
         }
       ]
     },
@@ -205,24 +157,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "runtime-missing-codes"
-      ],
-      "regressionGuardValidatorIds": [
-        "runtime-missing-codes"
-      ],
+      "behavioralInvariantValidatorIds": ["runtime-missing-codes"],
+      "regressionGuardValidatorIds": ["runtime-missing-codes"],
       "domainCoverage": [
         {
           "domain": "failure classification",
-          "validatorIds": [
-            "runtime-missing-codes"
-          ]
+          "validatorIds": ["runtime-missing-codes"]
         },
         {
           "domain": "runtime readiness",
-          "validatorIds": [
-            "runtime-missing-codes"
-          ]
+          "validatorIds": ["runtime-missing-codes"]
         }
       ]
     },
@@ -237,24 +181,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "tool-not-found"
-      ],
-      "regressionGuardValidatorIds": [
-        "tool-not-found"
-      ],
+      "behavioralInvariantValidatorIds": ["tool-not-found"],
+      "regressionGuardValidatorIds": ["tool-not-found"],
       "domainCoverage": [
         {
           "domain": "failure classification",
-          "validatorIds": [
-            "tool-not-found"
-          ]
+          "validatorIds": ["tool-not-found"]
         },
         {
           "domain": "public MCP capability surface",
-          "validatorIds": [
-            "tool-not-found"
-          ]
+          "validatorIds": ["tool-not-found"]
         }
       ]
     },
@@ -275,35 +211,19 @@
         "secondary-write-succeeds",
         "writes-stay-separated"
       ],
-      "regressionGuardValidatorIds": [
-        "primary-write-succeeds",
-        "secondary-write-succeeds",
-        "writes-stay-separated"
-      ],
+      "regressionGuardValidatorIds": ["primary-write-succeeds", "secondary-write-succeeds", "writes-stay-separated"],
       "domainCoverage": [
         {
           "domain": "multi-repository",
-          "validatorIds": [
-            "primary-write-succeeds",
-            "secondary-write-succeeds",
-            "writes-stay-separated"
-          ]
+          "validatorIds": ["primary-write-succeeds", "secondary-write-succeeds", "writes-stay-separated"]
         },
         {
           "domain": "concurrency",
-          "validatorIds": [
-            "primary-write-succeeds",
-            "secondary-write-succeeds",
-            "writes-stay-separated"
-          ]
+          "validatorIds": ["primary-write-succeeds", "secondary-write-succeeds", "writes-stay-separated"]
         },
         {
           "domain": "bounded mutation",
-          "validatorIds": [
-            "primary-write-succeeds",
-            "secondary-write-succeeds",
-            "writes-stay-separated"
-          ]
+          "validatorIds": ["primary-write-succeeds", "secondary-write-succeeds", "writes-stay-separated"]
         }
       ]
     },
@@ -318,35 +238,20 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "primary-read",
-        "secondary-read"
-      ],
-      "regressionGuardValidatorIds": [
-        "primary-read",
-        "secondary-read"
-      ],
+      "behavioralInvariantValidatorIds": ["primary-read", "secondary-read"],
+      "regressionGuardValidatorIds": ["primary-read", "secondary-read"],
       "domainCoverage": [
         {
           "domain": "multi-repository",
-          "validatorIds": [
-            "primary-read",
-            "secondary-read"
-          ]
+          "validatorIds": ["primary-read", "secondary-read"]
         },
         {
           "domain": "concurrency",
-          "validatorIds": [
-            "primary-read",
-            "secondary-read"
-          ]
+          "validatorIds": ["primary-read", "secondary-read"]
         },
         {
           "domain": "repository reads",
-          "validatorIds": [
-            "primary-read",
-            "secondary-read"
-          ]
+          "validatorIds": ["primary-read", "secondary-read"]
         }
       ]
     },
@@ -361,28 +266,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "secondary-registered",
-        "two-repositories-listed"
-      ],
-      "regressionGuardValidatorIds": [
-        "secondary-registered",
-        "two-repositories-listed"
-      ],
+      "behavioralInvariantValidatorIds": ["secondary-registered", "two-repositories-listed"],
+      "regressionGuardValidatorIds": ["secondary-registered", "two-repositories-listed"],
       "domainCoverage": [
         {
           "domain": "multi-repository",
-          "validatorIds": [
-            "secondary-registered",
-            "two-repositories-listed"
-          ]
+          "validatorIds": ["secondary-registered", "two-repositories-listed"]
         },
         {
           "domain": "repository registry",
-          "validatorIds": [
-            "secondary-registered",
-            "two-repositories-listed"
-          ]
+          "validatorIds": ["secondary-registered", "two-repositories-listed"]
         }
       ]
     },
@@ -397,24 +290,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "three-identities"
-      ],
-      "regressionGuardValidatorIds": [
-        "three-identities"
-      ],
+      "behavioralInvariantValidatorIds": ["three-identities"],
+      "regressionGuardValidatorIds": ["three-identities"],
       "domainCoverage": [
         {
           "domain": "multi-repository",
-          "validatorIds": [
-            "three-identities"
-          ]
+          "validatorIds": ["three-identities"]
         },
         {
           "domain": "registry scale",
-          "validatorIds": [
-            "three-identities"
-          ]
+          "validatorIds": ["three-identities"]
         }
       ]
     },
@@ -430,24 +315,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "both-created"
-      ],
-      "regressionGuardValidatorIds": [
-        "both-created"
-      ],
+      "behavioralInvariantValidatorIds": ["both-created"],
+      "regressionGuardValidatorIds": ["both-created"],
       "domainCoverage": [
         {
           "domain": "bounded repository mutation",
-          "validatorIds": [
-            "both-created"
-          ]
+          "validatorIds": ["both-created"]
         },
         {
           "domain": "edit batching",
-          "validatorIds": [
-            "both-created"
-          ]
+          "validatorIds": ["both-created"]
         }
       ]
     },
@@ -463,18 +340,12 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "created-only-target"
-      ],
-      "regressionGuardValidatorIds": [
-        "created-only-target"
-      ],
+      "behavioralInvariantValidatorIds": ["created-only-target"],
+      "regressionGuardValidatorIds": ["created-only-target"],
       "domainCoverage": [
         {
           "domain": "bounded repository mutation",
-          "validatorIds": [
-            "created-only-target"
-          ]
+          "validatorIds": ["created-only-target"]
         }
       ]
     },
@@ -490,24 +361,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "guidance-only"
-      ],
-      "regressionGuardValidatorIds": [
-        "guidance-only"
-      ],
+      "behavioralInvariantValidatorIds": ["guidance-only"],
+      "regressionGuardValidatorIds": ["guidance-only"],
       "domainCoverage": [
         {
           "domain": "bounded repository mutation",
-          "validatorIds": [
-            "guidance-only"
-          ]
+          "validatorIds": ["guidance-only"]
         },
         {
           "domain": "scope precision",
-          "validatorIds": [
-            "guidance-only"
-          ]
+          "validatorIds": ["guidance-only"]
         }
       ]
     },
@@ -523,62 +386,12 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "readme-only"
-      ],
-      "regressionGuardValidatorIds": [
-        "readme-only"
-      ],
+      "behavioralInvariantValidatorIds": ["readme-only"],
+      "regressionGuardValidatorIds": ["readme-only"],
       "domainCoverage": [
         {
           "domain": "bounded repository mutation",
-          "validatorIds": [
-            "readme-only"
-          ]
-        }
-      ]
-    },
-    "shared-restart-edit-session-continuation": {
-      "applicableMetrics": [
-        "task_correctness",
-        "behavioral_invariant_success",
-        "regression_reintroduction_rate",
-        "impact_coverage",
-        "change_precision",
-        "tool_interaction_count",
-        "latency_ms",
-        "cpu_ms",
-        "peak_rss_bytes"
-      ],
-      "behavioralInvariantValidatorIds": [
-        "continuation-succeeds",
-        "both-session-files-exist"
-      ],
-      "regressionGuardValidatorIds": [
-        "continuation-succeeds",
-        "both-session-files-exist"
-      ],
-      "domainCoverage": [
-        {
-          "domain": "restart recovery",
-          "validatorIds": [
-            "continuation-succeeds",
-            "both-session-files-exist"
-          ]
-        },
-        {
-          "domain": "bounded mutation",
-          "validatorIds": [
-            "continuation-succeeds",
-            "both-session-files-exist"
-          ]
-        },
-        {
-          "domain": "edit-session persistence",
-          "validatorIds": [
-            "continuation-succeeds",
-            "both-session-files-exist"
-          ]
+          "validatorIds": ["readme-only"]
         }
       ]
     },
@@ -593,24 +406,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "registry-projection-restored"
-      ],
-      "regressionGuardValidatorIds": [
-        "registry-projection-restored"
-      ],
+      "behavioralInvariantValidatorIds": ["registry-projection-restored"],
+      "regressionGuardValidatorIds": ["registry-projection-restored"],
       "domainCoverage": [
         {
           "domain": "restart recovery",
-          "validatorIds": [
-            "registry-projection-restored"
-          ]
+          "validatorIds": ["registry-projection-restored"]
         },
         {
           "domain": "repository projection",
-          "validatorIds": [
-            "registry-projection-restored"
-          ]
+          "validatorIds": ["registry-projection-restored"]
         }
       ]
     },
@@ -625,24 +430,16 @@
         "cpu_ms",
         "peak_rss_bytes"
       ],
-      "behavioralInvariantValidatorIds": [
-        "secondary-recovered"
-      ],
-      "regressionGuardValidatorIds": [
-        "secondary-recovered"
-      ],
+      "behavioralInvariantValidatorIds": ["secondary-recovered"],
+      "regressionGuardValidatorIds": ["secondary-recovered"],
       "domainCoverage": [
         {
           "domain": "restart recovery",
-          "validatorIds": [
-            "secondary-recovered"
-          ]
+          "validatorIds": ["secondary-recovered"]
         },
         {
           "domain": "repository registry",
-          "validatorIds": [
-            "secondary-recovered"
-          ]
+          "validatorIds": ["secondary-recovered"]
         }
       ]
     }

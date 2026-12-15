@@ -37,109 +37,10 @@ fn knowledge_memory_address(
 
 const PLUGIN_AUTHORIZATION_RESULT_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-fn project_plugin_authorizations(payload: &Value, plugin_id: &str) -> Result<Value, String> {
-    let rows = payload
-        .pointer("/result/authorizations")
-        .or_else(|| payload.pointer("/result/data/authorizations"))
-        .or_else(|| payload.pointer("/data/authorizations"))
-        .or_else(|| payload.get("authorizations"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESPONSE_INVALID".to_string())?;
-
-    let mut authorizations = Vec::new();
-    for row in rows {
-        let row_plugin_id = row.get("pluginId").and_then(Value::as_str).ok_or_else(|| {
-            "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESPONSE_INVALID".to_string()
-        })?;
-        if row_plugin_id == plugin_id {
-            authorizations.push(row.clone());
-        }
-    }
-    let total_count = authorizations.len();
-    Ok(json!({
-        "authorizations": authorizations,
-        "totalCount": total_count,
-        "truncated": false
-    }))
-}
-
-async fn read_plugin_authorizations(plugin_id: String) -> Result<Value, String> {
-    let response = call_runtime_tool(
-        "plugin_action_execute",
-        json!({
-            "plugin_id": "plugin_management",
-            "action_id": "list_capability_authorizations",
-            "arguments": {},
-            "request_id": request_id("plugin-authorizations-read")
-        }),
-    )
-    .await?;
-
-    let payload = if response
-        .pointer("/result/externalized")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        let result = response
-            .get("result")
-            .ok_or_else(|| "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESULT_INVALID".to_string())?;
-        let session_id = result
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESULT_INVALID".to_string())?;
-        let result_ref = result
-            .get("resultRef")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESULT_INVALID".to_string())?;
-
-        let mut cursor: Option<u64> = None;
-        let mut body = String::new();
-        loop {
-            let mut arguments = json!({
-                "session_id": session_id,
-                "result_ref": result_ref,
-                "limit": 128,
-                "request_id": request_id("plugin-authorizations-read-page")
-            });
-            if let Some(offset) = cursor {
-                arguments["cursor"] = json!(offset);
-            }
-            let page = call_runtime_tool("result_read", arguments).await?;
-            let chunk = page.get("items").and_then(Value::as_str).ok_or_else(|| {
-                "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_PAGE_INVALID".to_string()
-            })?;
-            if body.len().saturating_add(chunk.len()) > PLUGIN_AUTHORIZATION_RESULT_MAX_BYTES {
-                return Err("FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESULT_TOO_LARGE".to_string());
-            }
-            body.push_str(chunk);
-
-            match page.get("truncated").and_then(Value::as_bool) {
-                Some(false) => break,
-                Some(true) => {
-                    let next = page
-                        .get("nextCursor")
-                        .and_then(Value::as_u64)
-                        .filter(|next| *next > cursor.unwrap_or(0))
-                        .ok_or_else(|| {
-                            "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_CURSOR_INVALID".to_string()
-                        })?;
-                    cursor = Some(next);
-                }
-                None => {
-                    return Err("FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_PAGE_INVALID".to_string())
-                }
-            }
-        }
-        serde_json::from_str::<Value>(&body)
-            .map_err(|_| "FORGE_NATIVE_BRIDGE_PLUGIN_AUTHORIZATION_RESULT_INVALID".to_string())?
-    } else {
-        response
-    };
-
-    project_plugin_authorizations(&payload, &plugin_id)
-}
+mod plugin_authorizations;
+#[cfg(test)]
+use plugin_authorizations::project_plugin_authorizations;
+use plugin_authorizations::read_plugin_authorizations;
 
 fn required_strings(
     arguments: &Value,
@@ -279,6 +180,7 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "read_global_requirements" | "read_global_requirement_detail" => {
             global_activity::read(operation, args).await
         }
+        "read_global_task_execution" => global_activity::execution(args).await,
         "read_project_requirement_list" => {
             read_project_requirement_list(
                 optional_project_text(args, "projectId", 512)?,
@@ -789,6 +691,14 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "read_workflow_catalog" => {
             read_workflow_catalog(optional_project_text(args, "projectId", 512)?).await
         }
+        "execute_workflow" => {
+            execute_workflow(
+                required_bounded(args, "workflowId", 160)?,
+                optional_project_text(args, "projectId", 512)?,
+                args.get("inputs").cloned(),
+            )
+            .await
+        }
         "set_workflow_lifecycle" => {
             set_workflow_lifecycle(
                 required_bounded(args, "workflowId", 160)?,
@@ -865,12 +775,29 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             run_local_security_scan(optional_project_text(args, "repoRoot", 1024)?)
         }
         "ext_catalog" => {
+            let arguments = if let Some(origin) = args.get("componentPreviewRequest") {
+                let index = origin
+                    .get("blockIndex")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value <= 100_000)
+                    .ok_or("FORGE_NATIVE_COMPONENT_BLOCK_INDEX_INVALID")?;
+                json!({
+                    "componentPreviewRequest": {
+                        "messageId": required_bounded(origin, "messageId", 160)?,
+                        "blockIndex": index,
+                        "componentId": required_bounded(origin, "componentId", 64)?,
+                        "structuredBlockKind": required_bounded(origin, "structuredBlockKind", 32)?
+                    }
+                })
+            } else {
+                json!({})
+            };
             call_runtime_tool(
                 "capability_execute",
                 json!({
                     "capability_id": "controller.extensions",
                     "action": "catalog",
-                    "arguments": {},
+                    "arguments": arguments,
                     "request_id": request_id("native-ext-catalog")
                 }),
             )
@@ -1166,6 +1093,9 @@ pub fn run() -> i32 {
     println!("{envelope}");
     0
 }
+
+mod worker;
+pub use worker::run_worker;
 
 #[cfg(test)]
 mod tests {
@@ -1783,6 +1713,39 @@ mod tests {
             invalid_type.unwrap_err(),
             "FORGE_NATIVE_BRIDGE_PROJECT_ROOT_INVALID"
         );
+    }
+
+    #[test]
+    fn native_global_requirement_reads_reject_scope_conflicts_and_invalid_pagination() {
+        let execution = tauri::async_runtime::block_on(dispatch(
+            "read_global_task_execution",
+            &json!({"requirementId": "REQ-a", "checkoutId": "checkout-other"}),
+        ));
+        assert_eq!(
+            execution.unwrap_err(),
+            "FORGE_DESKTOP_GLOBAL_REQUIREMENT_SCOPE_CONFLICT"
+        );
+        let list = tauri::async_runtime::block_on(dispatch(
+            "read_global_requirements",
+            &json!({"projectId": "PROJECT-a"}),
+        ));
+        assert_eq!(
+            list.unwrap_err(),
+            "FORGE_DESKTOP_GLOBAL_REQUIREMENT_SCOPE_CONFLICT"
+        );
+        let detail = tauri::async_runtime::block_on(dispatch(
+            "read_global_requirement_detail",
+            &json!({"repoId": "repo-a", "requirementId": "REQ-a"}),
+        ));
+        assert_eq!(
+            detail.unwrap_err(),
+            "FORGE_DESKTOP_GLOBAL_REQUIREMENT_SCOPE_CONFLICT"
+        );
+        let invalid = tauri::async_runtime::block_on(dispatch(
+            "read_global_requirements",
+            &json!({"limit": 101}),
+        ));
+        assert_eq!(invalid.unwrap_err(), "FORGE_DESKTOP_limit_INVALID");
     }
 
     #[test]

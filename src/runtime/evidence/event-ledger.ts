@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { join } from 'path';
-import { closeSync, fstatSync, openSync, readSync } from 'fs';
+import { closeSync, fstatSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { repositoryControllerRoot } from '../../effects/controller-home';
-import { appendJsonLine } from '../shared/json-files';
+import { appendJsonLine, ensureParent } from '../shared/json-files';
 import type { ExecutionJob, ExecutionJobEvent } from '../execution/jobs/types';
 
 function ledgerPath(controllerHome: string, repoId: string): string {
@@ -164,13 +164,8 @@ function readBoundedJsonlTail<T>(
     const truncatedByLimit = parsedEvents.length > limit;
     const truncated = truncatedByBytes || truncatedByLimit;
     const events = parsedEvents.slice(-limit);
-    const status: EventLedgerReadStatus = corruptLineCount > 0
-      ? 'corrupt'
-      : partialTail
-        ? 'partial_tail'
-        : truncated
-          ? 'truncated'
-          : 'ok';
+    const status: EventLedgerReadStatus =
+      corruptLineCount > 0 ? 'corrupt' : partialTail ? 'partial_tail' : truncated ? 'truncated' : 'ok';
 
     return {
       events,
@@ -219,9 +214,10 @@ export function readRuntimeEvents(
     throwOnIoError: true,
     throwOnCorrupt: true,
     corruptErrorCode: 'RUNTIME_EVENT_LEDGER_CORRUPT',
-    predicate: (event) => event.schemaVersion === 1
-      && event.repoId === repoId
-      && (!options.entityType || event.entityType === options.entityType),
+    predicate: (event) =>
+      event.schemaVersion === 1 &&
+      event.repoId === repoId &&
+      (!options.entityType || event.entityType === options.entityType),
   }).events;
 }
 
@@ -250,13 +246,89 @@ export function appendJobEvent(
   return event;
 }
 
+function readCanonicalJobEvents(
+  controllerHome: string,
+  repoId: string,
+  jobId: string,
+  limit: number,
+): EventLedgerReadResult<ExecutionJobEvent> {
+  return readBoundedJsonlTail<ExecutionJobEvent>(ledgerPath(controllerHome, repoId), {
+    limit,
+    maxLimit: MAX_JOB_EVENT_READ_LIMIT,
+    throwOnIoError: false,
+    throwOnCorrupt: false,
+    corruptErrorCode: 'RUNTIME_EVENT_LEDGER_CORRUPT',
+    predicate: (event) =>
+      event.schemaVersion === 1 && event.repoId === repoId && event.entityType === 'job' && event.entityId === jobId,
+  });
+}
+
+function mergeJobEventLists(
+  primaryEvents: ExecutionJobEvent[],
+  canonicalEvents: ExecutionJobEvent[],
+  limit: number,
+): { events: ExecutionJobEvent[]; truncatedByMerge: boolean } {
+  const seen = new Set(primaryEvents.map((event) => event.eventId));
+  const merged = [...primaryEvents];
+  for (const event of canonicalEvents) {
+    if (!seen.has(event.eventId)) {
+      seen.add(event.eventId);
+      merged.push(event);
+    }
+  }
+  const normalizedLimit = Math.max(1, Math.min(MAX_JOB_EVENT_READ_LIMIT, Math.trunc(limit)));
+  return {
+    events: merged.slice(-normalizedLimit),
+    truncatedByMerge: merged.length > normalizedLimit,
+  };
+}
+
+export function rebuildJobEventProjection(
+  controllerHome: string,
+  repoId: string,
+  jobId: string,
+): { rebuilt: boolean; eventCount: number; sourceStatus: EventLedgerReadStatus } {
+  const canonical = readCanonicalJobEvents(controllerHome, repoId, jobId, MAX_JOB_EVENT_READ_LIMIT);
+  if (canonical.status === 'absent' || canonical.status === 'io_error' || canonical.events.length === 0) {
+    return {
+      rebuilt: false,
+      eventCount: 0,
+      sourceStatus: canonical.status,
+    };
+  }
+  const seen = new Set<string>();
+  const deduped: ExecutionJobEvent[] = [];
+  for (const event of canonical.events) {
+    if (!seen.has(event.eventId)) {
+      seen.add(event.eventId);
+      deduped.push(event);
+    }
+  }
+  const targetPath = jobEventPath(controllerHome, repoId, jobId);
+  ensureParent(targetPath);
+  const temporary = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    const serialized = `${deduped.map((event) => JSON.stringify(event)).join('\n')}\n`;
+    writeFileSync(temporary, serialized, 'utf8');
+    renameSync(temporary, targetPath);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  return {
+    rebuilt: true,
+    eventCount: deduped.length,
+    sourceStatus: canonical.status,
+  };
+}
+
 export function readJobEventsWithStatus(
   controllerHome: string,
   repoId: string,
   jobId: string,
   limit = 200,
 ): EventLedgerReadResult<ExecutionJobEvent> {
-  return readBoundedJsonlTail<ExecutionJobEvent>(jobEventPath(controllerHome, repoId, jobId), {
+  const primary = readBoundedJsonlTail<ExecutionJobEvent>(jobEventPath(controllerHome, repoId, jobId), {
     limit,
     maxLimit: MAX_JOB_EVENT_READ_LIMIT,
     throwOnIoError: false,
@@ -264,6 +336,22 @@ export function readJobEventsWithStatus(
     corruptErrorCode: 'JOB_EVENT_LEDGER_CORRUPT',
     predicate: (event) => event.schemaVersion === 1 && event.repoId === repoId && event.entityId === jobId,
   });
+  if (primary.status === 'io_error' || primary.truncated) {
+    return primary;
+  }
+  const canonical = readCanonicalJobEvents(controllerHome, repoId, jobId, limit);
+  if (canonical.events.length === 0) {
+    return primary;
+  }
+  if (primary.status === 'absent') {
+    return canonical;
+  }
+  const merged = mergeJobEventLists(primary.events, canonical.events, limit);
+  return {
+    ...primary,
+    events: merged.events,
+    truncated: primary.truncated || canonical.truncated || merged.truncatedByMerge,
+  };
 }
 
 export function readJobEvents(controllerHome: string, repoId: string, jobId: string, limit = 200): ExecutionJobEvent[] {

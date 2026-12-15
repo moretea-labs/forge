@@ -42,9 +42,7 @@ extension NativeWorkspace {
     var names: [String: String] = [:]
     for project in semanticProjects { names[project.projectId] = project.displayName }
     return DetaillessActivityProjectionEngine.build(
-      records: globalActivityRecords,
-      autopilotStatuses: globalActivityError == nil ? planningAutopilotStatuses : [:],
-      projectName: nil,
+      records: globalActivityRecords, autopilotStatuses: [:], projectName: nil,
       projectNames: names
     )
   }

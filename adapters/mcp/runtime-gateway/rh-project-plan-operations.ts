@@ -95,7 +95,7 @@ export async function callRhProjectPlanOperation(
           summary: `Plan ${plan.planId} current head retrieved at semantic revision ${planSemanticView(plan).revision}.`,
           data: {
             plan: planSemanticView(plan),
-            progressAuthority: 'github_issue_project',
+            progressAuthority: 'forge_requirement',
             executionLifecycleOwnedBy: 'run_job_process_check',
           },
           detailLevel: args.detail_level === 'detail' ? 'detail' : 'summary',

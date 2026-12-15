@@ -41,9 +41,7 @@ describe('ForgeExecutorDispatcher', () => {
     });
     const res = dispatcher.sync({
       enabledProjects: ['Leafspan', 'Avela', 'Forge'],
-      workers: [
-        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
-      ],
+      workers: [{ workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' }],
       now: 1000,
     });
 
@@ -59,9 +57,7 @@ describe('ForgeExecutorDispatcher', () => {
 
     const first = dispatcher.sync({
       enabledProjects: ['Leafspan'],
-      workers: [
-        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
-      ],
+      workers: [{ workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' }],
       now: 1000,
     });
     assert.equal(first.assignments.length, 1);
@@ -107,16 +103,20 @@ describe('ForgeExecutorDispatcher', () => {
     });
     dispatcher.sync({
       enabledProjects: ['Leafspan'],
-      workers: [
-        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' },
-      ],
+      workers: [{ workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'idle' }],
       now: 1000,
     });
 
     const reassigned = dispatcher.sync({
       enabledProjects: ['Leafspan'],
       workers: [
-        { workerId: 'acct-a', accountId: 'google:acct-a', email: 'acct-a', authUserIndex: 0, status: 'security_paused' },
+        {
+          workerId: 'acct-a',
+          accountId: 'google:acct-a',
+          email: 'acct-a',
+          authUserIndex: 0,
+          status: 'security_paused',
+        },
         { workerId: 'acct-b', accountId: 'google:acct-b', email: 'acct-b', authUserIndex: 1, status: 'idle' },
       ],
       now: 2000,
@@ -186,7 +186,13 @@ describe('ForgeExecutorDispatcher', () => {
     const stateFilePath = join(dir, 'dispatch-state.json');
     const fourProjects = [
       { id: 'leafspan', name: 'Leafspan', aliases: ['leaf', 'ls'], status: 'ready' as const, priority: 40 },
-      { id: 'shenbaobao-v2', name: '肾宝保v2', aliases: ['sbb', 'yao', '肾宝保'], status: 'ready' as const, priority: 35 },
+      {
+        id: 'shenbaobao-v2',
+        name: '肾宝保v2',
+        aliases: ['sbb', 'yao', '肾宝保'],
+        status: 'ready' as const,
+        priority: 35,
+      },
       { id: 'forge', name: 'Forge', aliases: ['fg'], status: 'ready' as const, priority: 30 },
       { id: 'metronome', name: '节拍器', aliases: ['jpq', 'beat'], status: 'ready' as const, priority: 25 },
     ];
@@ -207,9 +213,27 @@ describe('ForgeExecutorDispatcher', () => {
       const syncA = dispatcher.sync({
         executorId: 'chrome_profile_a',
         workers: [
-          { workerId: 'google:ouyangguanling@gmail.com', accountId: 'google:ouyangguanling@gmail.com', email: 'ouyangguanling@gmail.com', authUserIndex: 0, status: 'idle' },
-          { workerId: 'google:goldouyang724@gmail.com', accountId: 'google:goldouyang724@gmail.com', email: 'goldouyang724@gmail.com', authUserIndex: 1, status: 'idle' },
-          { workerId: 'google:randomanxiety0920@gmail.com', accountId: 'google:randomanxiety0920@gmail.com', email: 'randomanxiety0920@gmail.com', authUserIndex: 2, status: 'idle' },
+          {
+            workerId: 'google:ouyangguanling@gmail.com',
+            accountId: 'google:ouyangguanling@gmail.com',
+            email: 'ouyangguanling@gmail.com',
+            authUserIndex: 0,
+            status: 'idle',
+          },
+          {
+            workerId: 'google:goldouyang724@gmail.com',
+            accountId: 'google:goldouyang724@gmail.com',
+            email: 'goldouyang724@gmail.com',
+            authUserIndex: 1,
+            status: 'idle',
+          },
+          {
+            workerId: 'google:randomanxiety0920@gmail.com',
+            accountId: 'google:randomanxiety0920@gmail.com',
+            email: 'randomanxiety0920@gmail.com',
+            authUserIndex: 2,
+            status: 'idle',
+          },
         ],
         now: 2000,
       });
@@ -219,7 +243,13 @@ describe('ForgeExecutorDispatcher', () => {
       const syncB = dispatcher.sync({
         executorId: 'chrome_profile_b',
         workers: [
-          { workerId: 'google:liubingbing0920@gmail.com', accountId: 'google:liubingbing0920@gmail.com', email: 'liubingbing0920@gmail.com', authUserIndex: 0, status: 'idle' },
+          {
+            workerId: 'google:liubingbing0920@gmail.com',
+            accountId: 'google:liubingbing0920@gmail.com',
+            email: 'liubingbing0920@gmail.com',
+            authUserIndex: 0,
+            status: 'idle',
+          },
         ],
         now: 3000,
       });
@@ -252,9 +282,27 @@ describe('ForgeExecutorDispatcher', () => {
       const res = dispatcher.sync({
         executorId: 'chrome_single_profile_all_accounts',
         workers: [
-          { workerId: 'google:a@gmail.com', accountId: 'google:a@gmail.com', email: 'a@gmail.com', authUserIndex: 0, status: 'idle' },
-          { workerId: 'google:b@gmail.com', accountId: 'google:b@gmail.com', email: 'b@gmail.com', authUserIndex: 1, status: 'idle' },
-          { workerId: 'google:c@gmail.com', accountId: 'google:c@gmail.com', email: 'c@gmail.com', authUserIndex: 2, status: 'idle' },
+          {
+            workerId: 'google:a@gmail.com',
+            accountId: 'google:a@gmail.com',
+            email: 'a@gmail.com',
+            authUserIndex: 0,
+            status: 'idle',
+          },
+          {
+            workerId: 'google:b@gmail.com',
+            accountId: 'google:b@gmail.com',
+            email: 'b@gmail.com',
+            authUserIndex: 1,
+            status: 'idle',
+          },
+          {
+            workerId: 'google:c@gmail.com',
+            accountId: 'google:c@gmail.com',
+            email: 'c@gmail.com',
+            authUserIndex: 2,
+            status: 'idle',
+          },
         ],
         now: 1000,
       });
@@ -271,7 +319,13 @@ describe('ForgeExecutorDispatcher', () => {
       const res2 = dispatcher.sync({
         executorId: 'chrome_other_profile',
         workers: [
-          { workerId: 'google:d@gmail.com', accountId: 'google:d@gmail.com', email: 'd@gmail.com', authUserIndex: 0, status: 'idle' },
+          {
+            workerId: 'google:d@gmail.com',
+            accountId: 'google:d@gmail.com',
+            email: 'd@gmail.com',
+            authUserIndex: 0,
+            status: 'idle',
+          },
         ],
         now: 2000,
       });
@@ -369,7 +423,9 @@ describe('ForgeExecutorDispatcher', () => {
       });
 
       assert.equal(syncRes.projects.length, 2);
-      assert.ok(syncRes.leases.some((l) => l.leaseId === legacyLeaseId && l.projectId === 'project_31752809359a9ebc1205c931'));
+      assert.ok(
+        syncRes.leases.some((l) => l.leaseId === legacyLeaseId && l.projectId === 'project_31752809359a9ebc1205c931'),
+      );
       assert.equal(syncRes.assignments.length, 1);
       assert.equal(syncRes.assignments[0]?.projectId, 'avela-site');
       assert.match(syncRes.assignments[0]?.prompt || '', /\/Users\/greyson\/DevProjects\/avela-site/);
@@ -397,6 +453,231 @@ describe('ForgeExecutorDispatcher', () => {
       assert.match(nextSync.assignments[0]?.prompt || '', /已完成节拍器音频引擎检查/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+it('limits one configured executor-account pair without capping other accounts or shared defaults', () => {
+  const paired = { executorId: 'spark-fixture', accountId: 'google:fixture-a' };
+  const dispatcher = new ForgeExecutorDispatcher({
+    loadProjects: () => SAMPLE_PROJECTS,
+    defaultMaxConcurrentPerAccount: 2,
+    singleInFlightBindings: [paired],
+  });
+  const a = {
+    workerId: 'a',
+    accountId: paired.accountId,
+    email: 'fixture-a',
+    authUserIndex: 0,
+    status: 'idle' as const,
+  };
+  const b = {
+    workerId: 'b',
+    accountId: 'google:fixture-b',
+    email: 'fixture-b',
+    authUserIndex: 1,
+    status: 'idle' as const,
+  };
+  const first = dispatcher.sync({ executorId: paired.executorId, workers: [a, b], now: 1000 });
+  assert.deepEqual(
+    first.assignments.map(({ accountId, projectId }) => [accountId, projectId]),
+    [
+      [a.accountId, 'leafspan'],
+      [b.accountId, 'avela'],
+      [b.accountId, 'forge'],
+    ],
+  );
+  assert.equal(first.sharedConfig.maxConcurrentPerAccount, 2);
+});
+
+it('a bound worker cannot claim a second lease by refreshing with a larger shared limit', () => {
+  const paired = { executorId: 'spark-fixture', accountId: 'google:fixture-a' };
+  const dispatcher = new ForgeExecutorDispatcher({
+    loadProjects: () => SAMPLE_PROJECTS,
+    singleInFlightBindings: [paired],
+  });
+  const worker = {
+    workerId: 'a',
+    accountId: paired.accountId,
+    email: 'fixture-a',
+    authUserIndex: 0,
+    status: 'idle' as const,
+  };
+  const first = dispatcher.sync({
+    executorId: paired.executorId,
+    enabledProjects: ['Leafspan'],
+    workers: [worker],
+    now: 1000,
+  });
+  assert.equal(first.assignments.length, 1);
+  const next = dispatcher.sync({
+    executorId: paired.executorId,
+    updateSharedConfig: true,
+    maxConcurrentPerAccount: 5,
+    enabledProjects: ['Leafspan', 'Avela', 'Forge'],
+    workers: [worker],
+    now: 1100,
+  });
+  assert.equal(next.assignments.length, 0);
+  assert.deepEqual(
+    next.leases.map((lease) => lease.leaseId),
+    [first.leases[0]?.leaseId],
+  );
+  assert.equal(next.sharedConfig.maxConcurrentPerAccount, 5);
+});
+
+it('does not apply a local serial binding to the same account on a different executor', () => {
+  const dispatcher = new ForgeExecutorDispatcher({
+    loadProjects: () => SAMPLE_PROJECTS,
+    defaultMaxConcurrentPerAccount: 2,
+    singleInFlightBindings: [{ executorId: 'spark-fixture', accountId: 'google:fixture-a' }],
+  });
+  const response = dispatcher.sync({
+    executorId: 'other-executor',
+    workers: [{ workerId: 'a', accountId: 'google:fixture-a', email: 'fixture-a', authUserIndex: 0, status: 'idle' }],
+    now: 1000,
+  });
+  assert.equal(response.assignments.length, 2);
+});
+
+describe('exact Forge work handoff', () => {
+  const binding = { executorId: 'spark-fixture', accountId: 'google:fixture-a' };
+  const worker = {
+    workerId: 'a',
+    accountId: binding.accountId,
+    email: 'fixture-a',
+    authUserIndex: 0,
+    status: 'idle' as const,
+  };
+  const request = { executorId: binding.executorId, workers: [worker], now: 1000 };
+  const work = {
+    projectId: 'leafspan',
+    requirement: { id: 'REQ-EXACT', revision: 7 },
+    plan: { id: 'PLAN-EXACT', revision: 3 },
+    action: 'Review the approved synthetic diff',
+    deliverable: 'Return three evidence-linked findings',
+  };
+  const makeDispatcher = (overrides = {}) =>
+    new ForgeExecutorDispatcher({
+      loadProjects: () => SAMPLE_PROJECTS,
+      exactWorkBindings: [binding],
+      exactWorkAuthority: {
+        requirement: () => ({ id: 'REQ-EXACT', revision: 7, projectId: 'leafspan', ready: true }),
+        plan: () => ({
+          id: 'PLAN-EXACT',
+          revision: 3,
+          requirementId: 'REQ-EXACT',
+          requirementRevision: 7,
+          current: true,
+        }),
+        ...overrides,
+      },
+    });
+
+  it('does not accept work embedded in a loopback request or synthesize a fallback', () => {
+    const received = makeDispatcher().sync({ ...request, exactWork: work } as typeof request);
+    assert.equal(received.assignments.length, 0);
+    assert.equal(received.leases.length, 0);
+  });
+
+  it('leases only the project with a verified exact Requirement/Plan snapshot', () => {
+    const received = makeDispatcher().sync(request, { ...binding, work });
+    assert.equal(received.assignments.length, 1);
+    assert.equal(received.assignments[0]?.projectId, 'leafspan');
+    assert.deepEqual(received.assignments[0]?.exactWork, work);
+    assert.match(received.assignments[0]?.prompt || '', /REQ-EXACT@7/);
+    assert.match(received.assignments[0]?.prompt || '', /PLAN-EXACT@3/);
+    assert.match(received.assignments[0]?.prompt || '', /Return three evidence-linked findings/);
+    assert.doesNotMatch(received.assignments[0]?.prompt || '', /自动推进|本地目录/);
+  });
+
+  it('refuses stale revisions, superseded Plan, cross-project work, and unbounded action', () => {
+    const stalePlan = () => ({ id: 'PLAN-EXACT', revision: 3, requirementId: 'REQ-EXACT', current: false });
+    const staleRequirement = makeDispatcher().sync(request, {
+      ...binding,
+      work: {
+        ...work,
+        requirement: { ...work.requirement, revision: 6 },
+      },
+    });
+    assert.equal(staleRequirement.leases.length, 0);
+    assert.equal(makeDispatcher({ plan: stalePlan }).sync(request, { ...binding, work }).leases.length, 0);
+    for (const candidate of [
+      { ...work, projectId: 'avela' },
+      { ...work, action: 'x'.repeat(581) },
+      { ...work, deliverable: '' },
+    ]) {
+      assert.equal(makeDispatcher().sync(request, { ...binding, work: candidate }).leases.length, 0);
+    }
+  });
+
+  it('rejects the right work under a different trusted account and accepts Requirement without a Plan', () => {
+    const noPlan = { ...work, plan: undefined };
+    assert.equal(
+      makeDispatcher().sync(request, {
+        executorId: binding.executorId,
+        accountId: 'google:wrong',
+        work: noPlan,
+      }).leases.length,
+      0,
+    );
+    assert.equal(makeDispatcher().sync(request, { ...binding, work: noPlan }).leases.length, 1);
+  });
+  it('keeps exact-work admission intact across untrusted heartbeat and lease expiry', () => {
+    const dispatcher = makeDispatcher();
+    const admitted = dispatcher.sync(request, { ...binding, work }).leases[0]!;
+    const heartbeat = dispatcher.sync({ ...request, now: admitted.renewedAt + 2_000 });
+    assert.equal(heartbeat.leases[0]?.expiresAt, admitted.expiresAt);
+    const missing = dispatcher.sync({ ...request, workers: [], now: admitted.expiresAt + 1 });
+    assert.equal(missing.leases[0]?.leaseId, admitted.leaseId);
+    const retry = dispatcher.sync({ ...request, now: admitted.expiresAt + 100 }, { ...binding, work });
+    assert.equal(retry.assignments.length, 0);
+  });
+
+  it('rejects legacy release and whole-project completion of an exact-work lease', () => {
+    const dispatcher = makeDispatcher();
+    const leaseId = dispatcher.sync(request, { ...binding, work }).leases[0]!.leaseId;
+    const release = dispatcher.release({
+      leaseId,
+      accountId: binding.accountId,
+      executorId: binding.executorId,
+      now: 1100,
+    });
+    assert.equal(release.ok, false);
+    assert.equal(release.releasedCount, 0);
+    const finish = dispatcher.complete({ projectId: 'Leafspan', summary: 'unverified result', now: 1200 });
+    assert.equal(finish.ok, false);
+    assert.equal(finish.completedProjectId, '');
+    assert.ok(finish.leases.some((lease) => lease.leaseId === leaseId));
+    const state = dispatcher.getState(1300);
+    assert.equal(state.projects.find((project) => project.id === 'leafspan')?.status, 'running');
+    assert.equal(state.checkpoints.leafspan, undefined);
+  });
+
+  it('isolates legacy worker HTTP traffic from a trusted exact admission on an ephemeral port', async () => {
+    const dispatcher = makeDispatcher();
+    const instance = await startForgeDispatchServer({ host: '127.0.0.1', port: 0, dispatcher });
+    const post = (action: string, body: object) =>
+      fetch(`http://127.0.0.1:${instance.port}/v1/dispatch/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    try {
+      const raw = await post('sync', { ...request, exactWork: work });
+      assert.deepEqual((await raw.json()).assignments, []);
+      const exact = dispatcher.sync(request, { ...binding, work });
+      const leaseId = exact.leases[0]?.leaseId;
+      assert.ok(leaseId);
+      const released = await post('release', { ...binding, leaseId, now: 1100 });
+      assert.equal(released.status, 409);
+      assert.equal((await released.json()).reason, 'trusted_exact_work_receipt_required');
+      const completed = await post('complete', { projectId: 'leafspan', now: 1200 });
+      assert.equal(completed.status, 409);
+      assert.equal((await completed.json()).completedProjectId, '');
+      assert.equal(dispatcher.getState(1300).leases[0]?.leaseId, leaseId);
+    } finally {
+      await instance.close();
     }
   });
 });

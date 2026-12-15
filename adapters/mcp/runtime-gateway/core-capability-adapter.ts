@@ -34,7 +34,8 @@ import {
   readWorkflowRegistryEntry,
   type WorkflowRegistryScope,
 } from '../../../src/runtime/control-plane/persistence/workflow-registry-store';
-import type { WorkflowJsonValue } from '../../../packages/workflow-runtime/api/index';
+import { workflowFeatureGraphSummary, type WorkflowJsonValue } from '../../../packages/workflow-runtime/api/index';
+import { readWorkflowExecutableContentFile } from '../../../src/runtime/control-plane/persistence/workflow-content-store';
 import { applyEventRuleProposal, preflightEventRuleProposal } from '../../../src/runtime/events/event-rule-authoring';
 import {
   evaluatePersistedEventRules,
@@ -53,7 +54,11 @@ import { applyPackagedWorkflowProposal } from '../../../src/runtime/workflows/pa
 import { setWorkflowLifecycle } from '../../../src/runtime/workflows/lifecycle';
 import { executeWorkflowPackageControl } from '../../../src/runtime/workflows/package-control';
 import { listWorkflowDiscoveryCatalog } from '../../../src/runtime/workflows/package-catalog';
-import { listWorkflowConfigs, readWorkflowConfig, saveWorkflowConfig } from '../../../src/runtime/workflows/package-config-store';
+import {
+  listWorkflowConfigs,
+  readWorkflowConfig,
+  saveWorkflowConfig,
+} from '../../../src/runtime/workflows/package-config-store';
 import { FORGE_VERSION } from '../../../src/runtime/shared/runtime-config';
 import { executeRegisteredWorkflowFeature } from '../../../src/runtime/workflows/feature-runtime';
 import { resumeDueWorkflowGraphWaits } from '../../../src/runtime/workflows/timeout-resume';
@@ -274,6 +279,7 @@ export async function callCoreCapabilityAdapter(
             ...(discovery ? { packageStatus: discovery.packageStatus } : {}),
             ...(discovery?.package ? { package: discovery.package } : {}),
             ...(savedConfig ? { config: savedConfig } : {}),
+            graph: workflowFeatureGraphSummary(readWorkflowExecutableContentFile(entry.contentLocation.path)),
           };
         });
         return result({ workflows });
@@ -289,6 +295,7 @@ export async function callCoreCapabilityAdapter(
             ...entry,
             ...(registry ? { revision: registry.revision } : {}),
             ...(savedConfig ? { config: savedConfig } : {}),
+            graph: workflowFeatureGraphSummary(readWorkflowExecutableContentFile(entry.contentLocation.path)),
           },
         });
       }
@@ -313,9 +320,7 @@ export async function callCoreCapabilityAdapter(
         const id = workflowId(input);
         const existing = readWorkflowRegistryEntry(ctx.controllerHome, scope, id);
         const expectedRevision =
-          typeof input.expected_revision === 'number'
-            ? Math.trunc(input.expected_revision)
-            : existing?.revision;
+          typeof input.expected_revision === 'number' ? Math.trunc(input.expected_revision) : existing?.revision;
         if (expectedRevision === undefined) throw new Error('WORKFLOW_PACKAGE_UNINSTALL_NOT_INSTALLED:' + id);
         const uninstalled = executeWorkflowPackageControl(ctx.controllerHome, {
           action: 'uninstall',
@@ -340,11 +345,17 @@ export async function callCoreCapabilityAdapter(
             tags: Array.isArray(metaInput.tags) ? metaInput.tags.map(String) : [],
             runtimeCompatibility:
               metaInput.runtimeCompatibility && typeof metaInput.runtimeCompatibility === 'object'
-                ? (metaInput.runtimeCompatibility as { minRuntimeVersion?: string; maxRuntimeVersionExclusive?: string })
+                ? (metaInput.runtimeCompatibility as {
+                    minRuntimeVersion?: string;
+                    maxRuntimeVersionExclusive?: string;
+                  })
                 : {},
             risk:
               metaInput.risk && typeof metaInput.risk === 'object'
-                ? (metaInput.risk as { level: 'read' | 'workspace_write' | 'external_write' | 'destructive'; requiresApproval: boolean })
+                ? (metaInput.risk as {
+                    level: 'read' | 'workspace_write' | 'external_write' | 'destructive';
+                    requiresApproval: boolean;
+                  })
                 : { level: 'external_write', requiresApproval: true },
             publisher:
               metaInput.publisher && typeof metaInput.publisher === 'object'

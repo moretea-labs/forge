@@ -1,8 +1,15 @@
-export type BrowserMode = 'attach_preferred' | 'managed_persistent' | 'isolated';
+export type BrowserMode = 'client_webview_preferred' | 'attach_preferred' | 'managed_persistent' | 'isolated';
 export type BrowserProfileMode = 'repo_local' | 'custom';
 export type BrowserCdpAttachFallback = 'managed_persistent' | 'fail_closed';
 export type BrowserNativeProduct = 'chrome' | 'vivaldi';
-export type BrowserTabMatchReason = 'owned_token' | 'recovered_tab' | 'saved_url_title' | 'saved_url' | 'exact_url' | 'blank' | 'new_page';
+export type BrowserTabMatchReason =
+  | 'owned_token'
+  | 'recovered_tab'
+  | 'saved_url_title'
+  | 'saved_url'
+  | 'exact_url'
+  | 'blank'
+  | 'new_page';
 
 export interface CdpAttachAttempt {
   endpoint: string;
@@ -54,7 +61,7 @@ export interface BrowserTabResumeState {
 export interface BrowserSessionConnectionState {
   mode: BrowserMode;
   activeMode: BrowserMode;
-  provider: 'playwright-cdp' | 'playwright-persistent-context' | 'macos-apple-events';
+  provider: 'forge-client-webview' | 'playwright-cdp' | 'playwright-persistent-context' | 'macos-apple-events';
   endpoint?: string;
   browserVersion?: string;
   browserProduct?: BrowserNativeProduct;

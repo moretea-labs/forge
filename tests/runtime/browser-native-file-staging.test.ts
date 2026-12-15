@@ -30,7 +30,13 @@ function fixture(): { first: string; second: string; firstSize: number; secondSi
   return { first, second, firstSize: 4, secondSize: 6 };
 }
 
-function mockBrowser(options: { failOnStage?: number; failPreflight?: boolean } = {}) {
+function mockBrowser(
+  options: { failOnStage?: number; failPreflight?: boolean; files?: { name: string; size: number }[] } = {},
+) {
+  const files = options.files ?? [
+    { name: 'one.txt', size: 4 },
+    { name: 'two.pdf', size: 6 },
+  ];
   const scripts: string[] = [];
   let stages = 0;
   setMacOsBrowserRuntimeHooksForTest({
@@ -48,13 +54,11 @@ function mockBrowser(options: { failOnStage?: number; failPreflight?: boolean } 
       if (code.includes('__forgeFileInputStaged')) {
         stages += 1;
         if (stages === options.failOnStage) throw new Error('BROWSER_AUTOMATION_TIMEOUT: staging failed');
-        const value = stages === 1 ? { name: 'one.txt', size: 4 } : { name: 'two.pdf', size: 6 };
+        const value = files[stages - 1];
         return JSON.stringify({ ok: true, value, page: { url, title: 'Upload' } });
       }
       if (code.includes('__forgeFileInputCommit')) {
-        return JSON.stringify({ ok: true, value: [
-          { name: 'one.txt', size: 4 }, { name: 'two.pdf', size: 6 },
-        ], page: { url, title: 'Upload' } });
+        return JSON.stringify({ ok: true, value: files, page: { url, title: 'Upload' } });
       }
       return JSON.stringify({ ok: true, value: true, page: { url, title: 'Upload' } });
     },
@@ -70,8 +74,10 @@ describe('macOS native Browser staged upload', () => {
     await attached.page.setInputFiles('#upload', [files.first, files.second]);
     const scripts = browser.scripts;
     const preflight = scripts.findIndex((code) => code.includes('__forgeFileInputPreflight'));
-    const staged = scripts.map((code, i) => code.includes('__forgeFileInputStaged') ? i : -1).filter((i) => i >= 0);
-    const committed = scripts.map((code, i) => code.includes('__forgeFileInputCommit') ? i : -1).filter((i) => i >= 0);
+    const staged = scripts.map((code, i) => (code.includes('__forgeFileInputStaged') ? i : -1)).filter((i) => i >= 0);
+    const committed = scripts
+      .map((code, i) => (code.includes('__forgeFileInputCommit') ? i : -1))
+      .filter((i) => i >= 0);
     expect(preflight).toBe(0);
     expect(staged).toHaveLength(2);
     expect(committed).toHaveLength(1);
@@ -82,6 +88,26 @@ describe('macOS native Browser staged upload', () => {
     expect(commitScript).toContain('element.files = transfer.files');
     expect(commitScript.match(/dispatchEvent\(new Event\('change'/g)).toHaveLength(1);
     expect(scripts.at(-1)).toContain('delete globalThis');
+  });
+
+  test('stages MP4 and MOV video with browser-native video MIME types', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'forge-native-video-mime-'));
+    roots.push(root);
+    const mp4 = join(root, 'launch.MP4');
+    const mov = join(root, 'launch.mov');
+    writeFileSync(mp4, 'one!');
+    writeFileSync(mov, 'twice!');
+    const browser = mockBrowser({
+      files: [
+        { name: 'launch.MP4', size: 4 },
+        { name: 'launch.mov', size: 6 },
+      ],
+    });
+    const attached = await reattachMacOsBrowserOwnedPage('chrome', { windowId: '7', tabId: '9' }, 1000);
+    await attached.page.setInputFiles('#upload', [mp4, mov]);
+    const staged = browser.scripts.filter((code) => code.includes('__forgeFileInputStaged'));
+    expect(staged[0]).toContain('type: "video/mp4"');
+    expect(staged[1]).toContain('type: "video/quicktime"');
   });
 
   test('preflight failure does not stream bytes or change file input', async () => {

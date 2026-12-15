@@ -1,0 +1,376 @@
+import ForgeExtensionHost
+import SwiftUI
+
+/// Scrollable navigation tools section (primary destinations, enabled subsystems, collapsible library)
+/// rendered inside the unified sidebar ForgeScrollView.
+struct ForgeSidebarToolsSection: View {
+  let destination: DetaillessDestination
+  let activeSubsystemId: String?
+  let enabledSubsystems: [ForgeExtensionRegistryEntry]
+  let pendingInboxCount: Int
+  let runningCount: Int
+  @Binding var libraryExpanded: Bool
+  let onSelectDestination: (DetaillessDestination) -> Void
+  let onSelectSubsystem: (String) -> Void
+  let onOpenSubsystemsCatalog: () -> Void
+
+  @AppStorage("forge.v4.subsystemsExpanded") private var subsystemsExpanded = false
+  @AppStorage("forge.v4.showProjectsInSidebar") private var showProjectsInSidebar = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    let showLibrary = libraryExpanded
+    ForEach(DetaillessDestination.primaryCases.filter { $0 != .project || showProjectsInSidebar }) {
+      item in
+      DetaillessSidebarRow(
+        destination: item,
+        selected: activeSubsystemId == nil && destination == item,
+        badgeCount: item == .inbox ? pendingInboxCount : 0,
+        activeDot: item == .activity && runningCount > 0
+      ) {
+        onSelectDestination(item)
+      }
+    }
+
+    if !enabledSubsystems.isEmpty {
+      HStack(spacing: 4) {
+        Button {
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            subsystemsExpanded.toggle()
+          }
+        } label: {
+          HStack(spacing: 5) {
+            Text("子系统")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(theme.ink.tertiary.color)
+            ForgeIcon(subsystemsExpanded ? .chevronDown : .chevronRight, size: 9)
+              .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        Spacer(minLength: 4)
+
+        Button {
+          onOpenSubsystemsCatalog()
+        } label: {
+          ForgeIcon(.plus, size: 12)
+            .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 22, height: 22)
+            .forgeHoverFill(cornerRadius: 6)
+        }
+        .buttonStyle(.plain)
+        .help("打开扩展中心管理子系统")
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 10)
+      .padding(.bottom, 2)
+
+      if subsystemsExpanded {
+        ForEach(enabledSubsystems, id: \.id) { sub in
+          let isSelected = activeSubsystemId == sub.id
+          Button {
+            onSelectSubsystem(sub.id)
+          } label: {
+            HStack(alignment: .center, spacing: ForgeRhythm.navIconTextGap) {
+              ForgeIcon(.cube, size: ForgeRhythm.navIconSize)
+                .foregroundStyle(
+                  isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
+                )
+                .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+              Text(sub.title)
+                .font(
+                  .system(size: ForgeRhythm.navTextSize, weight: isSelected ? .medium : .regular)
+                )
+                .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+                .lineLimit(1)
+              Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: ForgeRhythm.navRowHeight)
+            .background(
+              isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .forgeHoverFill(cornerRadius: theme.radii.control)
+        }
+      }
+    }
+
+    Button {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+        libraryExpanded.toggle()
+      }
+    } label: {
+      HStack(spacing: 5) {
+        Text("更多资源")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(theme.ink.tertiary.color)
+        ForgeIcon(showLibrary ? .chevronDown : .chevronRight, size: 9)
+          .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
+        Spacer()
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 10)
+      .padding(.bottom, 2)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+
+    if showLibrary {
+      ForEach(DetaillessDestination.libraryCases.filter { $0 != .project || showProjectsInSidebar })
+      { item in
+        DetaillessSidebarRow(
+          destination: item,
+          selected: activeSubsystemId == nil && destination == item
+        ) {
+          if item == .browser {
+            NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+          } else {
+            onSelectDestination(item)
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Compact Projects quick-access section inside the unified scrollable sidebar (Codex-style).
+struct ForgeSidebarProjectsSection: View {
+  let projects: [ForgeProject]
+  let activeRepoId: String?
+  let runningRepoId: String?
+  let destination: DetaillessDestination
+  @Binding var projectsExpanded: Bool
+  let onOpenProject: (String) -> Void
+  let onAddLocalProject: () -> Void
+
+  @State private var collapsedGroupIds: Set<String> = []
+  @State private var hoveredProjectId: String? = nil
+  @State private var activeActionProjectId: String? = nil
+  @AppStorage("forge.v4.hiddenProjectIds") private var hiddenProjectIdsRaw = ""
+  @AppStorage("forge.v4.removedProjectIds") private var removedProjectIdsRaw = ""
+  @ObservedObject private var metadataStore = ForgeProjectMetadataStore.shared
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var visibleProjects: [ForgeProject] {
+    let hidden = Set(hiddenProjectIdsRaw.split(separator: ",").map(String.init))
+    let removed = Set(removedProjectIdsRaw.split(separator: ",").map(String.init))
+    return projects.filter { !removed.contains($0.repoId) && !hidden.contains($0.repoId) }
+  }
+
+  private var workspaceGroups: [ForgeWorkspaceGroup] {
+    metadataStore.groupedByParentFolder(visibleProjects)
+  }
+
+  var body: some View {
+    let expanded = projectsExpanded
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 4) {
+        Button {
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            projectsExpanded.toggle()
+          }
+        } label: {
+          HStack(spacing: 5) {
+            Text("项目")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(theme.ink.tertiary.color)
+            ForgeIcon(expanded ? .chevronDown : .chevronRight, size: 9)
+              .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        Spacer(minLength: 4)
+
+        Button {
+          onAddLocalProject()
+        } label: {
+          ForgeIcon(.plus, size: 12)
+            .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 22, height: 22)
+            .forgeHoverFill(cornerRadius: 6)
+        }
+        .buttonStyle(.plain)
+        .help("添加本地工作区")
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 10)
+      .padding(.bottom, 2)
+
+      if expanded {
+        if visibleProjects.isEmpty {
+          Button {
+            onAddLocalProject()
+          } label: {
+            HStack(spacing: ForgeRhythm.navIconTextGap) {
+              ForgeIcon(.folder, size: ForgeRhythm.compactIconSize)
+                .foregroundStyle(theme.ink.tertiary.color)
+                .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+              Text("添加本地项目…")
+                .font(.system(size: ForgeRhythm.compactTextSize))
+                .foregroundStyle(theme.ink.tertiary.color)
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .forgeHoverFill(cornerRadius: 7)
+        } else {
+          let showGroupHeaders = workspaceGroups.count > 1
+          ForEach(workspaceGroups) { group in
+            let groupExpanded = !showGroupHeaders || !collapsedGroupIds.contains(group.id)
+            if showGroupHeaders {
+              Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                  if collapsedGroupIds.contains(group.id) {
+                    collapsedGroupIds.remove(group.id)
+                  } else {
+                    collapsedGroupIds.insert(group.id)
+                  }
+                }
+              } label: {
+                HStack(spacing: 5) {
+                  ForgeIcon(groupExpanded ? .chevronDown : .chevronRight, size: 8)
+                    .foregroundStyle(theme.ink.tertiary.color.opacity(0.75))
+                  Text(group.title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .lineLimit(1)
+                  Spacer(minLength: 4)
+                  Text("\(group.projects.count)")
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(theme.ink.tertiary.color.opacity(0.8))
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 5)
+                .padding(.bottom, 1)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+
+            if groupExpanded {
+              ForEach(group.projects) { project in
+                let isSelected = project.repoId == activeRepoId && destination == .project
+                let hasRunningThread = runningRepoId == project.repoId
+                let isHovered =
+                  hoveredProjectId == project.repoId || activeActionProjectId == project.repoId
+                HStack(alignment: .center, spacing: 2) {
+                  Button {
+                    onOpenProject(project.repoId)
+                  } label: {
+                    HStack(alignment: .center, spacing: ForgeRhythm.navIconTextGap) {
+                      ForgeIcon(.folder, size: ForgeRhythm.compactIconSize)
+                        .foregroundStyle(
+                          isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
+                        )
+                        .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+                      Text(metadataStore.effectiveName(for: project))
+                        .font(
+                          .system(
+                            size: ForgeRhythm.compactTextSize,
+                            weight: isSelected ? .medium : .regular)
+                        )
+                        .foregroundStyle(
+                          isSelected ? theme.ink.primary.color : theme.ink.secondary.color
+                        )
+                        .lineLimit(1)
+                      Spacer(minLength: 4)
+                      if hasRunningThread && !isHovered {
+                        ForgeStatusDot(status: .running, size: 6)
+                      }
+                    }
+                    .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+
+                  if isHovered {
+                    Button {
+                      activeActionProjectId = project.repoId
+                    } label: {
+                      ForgeIcon(.ellipsis, size: 11)
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .frame(width: 20, height: 20)
+                        .forgeHoverFill(cornerRadius: 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("更多操作")
+                    .popover(
+                      isPresented: Binding(
+                        get: { activeActionProjectId == project.repoId },
+                        set: { if !$0 { activeActionProjectId = nil } }
+                      ),
+                      arrowEdge: .trailing
+                    ) {
+                      ForgeProjectActionPopover(
+                        project: project,
+                        isHidden: false,
+                        onToggleHidden: nil,
+                        onRemove: nil,
+                        onDismiss: { activeActionProjectId = nil }
+                      )
+                    }
+                  }
+                }
+                .padding(.leading, showGroupHeaders ? 18 : 10)
+                .padding(.trailing, 8)
+                .frame(height: 28)
+                .background(
+                  isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .forgeHoverFill(cornerRadius: 7)
+                .onHover { inside in
+                  hoveredProjectId =
+                    inside
+                    ? project.repoId : (hoveredProjectId == project.repoId ? nil : hoveredProjectId)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Sidebar visibility toggle shown in General Settings.
+struct SettingsSidebarPreferencesRow: View {
+  @AppStorage("forge.v4.showProjectsInSidebar") private var showProjectsInSidebar = false
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      Rectangle()
+        .fill(theme.strokes.hairline.color.opacity(0.6))
+        .frame(height: 0.5)
+
+      HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("侧栏显示项目 (Projects)")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Text("默认隐藏侧栏中的项目分组；开启后可在侧栏直接浏览并切换本地代码项目。")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Spacer()
+        Toggle("", isOn: $showProjectsInSidebar)
+          .labelsHidden()
+          .toggleStyle(.switch)
+      }
+    }
+  }
+}

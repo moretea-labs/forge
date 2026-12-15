@@ -1,0 +1,408 @@
+import Foundation
+import XCTest
+
+@testable import ForgeBrowserHost
+
+final class ForgeBrowserHostTests: XCTestCase {
+  func testURLPolicyBlocksUnsafeSchemesAndNormalizesDomains() {
+    XCTAssertNil(ForgeBrowserURLPolicy.normalizeAndValidate(""))
+    XCTAssertNil(ForgeBrowserURLPolicy.normalizeAndValidate("file:///etc/passwd"))
+    XCTAssertNil(ForgeBrowserURLPolicy.normalizeAndValidate("javascript:alert(1)"))
+    XCTAssertNil(ForgeBrowserURLPolicy.normalizeAndValidate("data:text/html,hi"))
+
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("about:blank")?.absoluteString, "about:blank")
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("github.com")?.absoluteString, "https://github.com"
+    )
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("localhost:3000")?.absoluteString,
+      "http://localhost:3000")
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("https://example.com/path")?.absoluteString,
+      "https://example.com/path")
+  }
+
+  func testProfileStoreGeneratesDeterministicIsolatedUUIDs() {
+    let devA = ForgeBrowserProfileStore.deterministicUUID(for: "developer")
+    let devB = ForgeBrowserProfileStore.deterministicUUID(for: "developer")
+    let growth = ForgeBrowserProfileStore.deterministicUUID(for: "growth")
+    XCTAssertEqual(devA, devB)
+    XCTAssertNotEqual(devA, growth)
+    XCTAssertEqual(ForgeBrowserProfileStore.normalizeProfileId("  Growth Ops! "), "growth-ops-")
+    XCTAssertEqual(ForgeBrowserProfileStore.normalizeProfileId(nil), "default")
+  }
+
+  @MainActor
+  func testStoreManagesBackgroundTabsAndHandoffLifecycle() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab1 = try store.openTab(urlString: "about:blank", background: false)
+    let tab2 = try store.openTab(urlString: "about:blank", background: true)
+
+    XCTAssertEqual(store.tabs.count, 2)
+    XCTAssertEqual(store.selectedTabId, tab1.id, "Background tab must not steal active selection")
+    XCTAssertEqual(tab2.controlState, .agentRunning)
+    XCTAssertEqual(store.agentRunningCount, 1)
+
+    let handoff = try store.requestHandoff(tabId: tab2.id, reason: "需要完成 2FA 验证")
+    XCTAssertEqual(handoff.controlState, .awaitingHandoff)
+    XCTAssertEqual(store.selectedTabId, tab2.id, "Handoff should bring tab into view for the user")
+    XCTAssertEqual(store.pendingHandoffCount, 1)
+
+    let resumed = try store.resolveHandoff(tabId: tab2.id)
+    XCTAssertEqual(resumed.controlState, .agentRunning)
+    XCTAssertEqual(store.pendingHandoffCount, 0)
+
+    try store.closeTab(tab1.id)
+    try store.closeTab(tab2.id)
+    XCTAssertTrue(store.tabs.isEmpty)
+  }
+
+  func testRpcServerLoopbackAuthManifestAndTabOperations() async throws {
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let manifestURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-browser-host-test-\(UUID().uuidString).json")
+    let server = ForgeBrowserRpcServer(store: store, manifestURL: manifestURL)
+    let manifest = try await server.start()
+    defer { server.stop() }
+
+    XCTAssertTrue(FileManager.default.fileExists(atPath: manifestURL.path))
+    let attrs = try FileManager.default.attributesOfItem(atPath: manifestURL.path)
+    XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+
+    // 1. Unauthorized request must be rejected with 401.
+    let healthURL = try XCTUnwrap(URL(string: manifest.healthEndpoint))
+    let (_, unauthResp) = try await URLSession.shared.data(from: healthURL)
+    XCTAssertEqual((unauthResp as? HTTPURLResponse)?.statusCode, 401)
+
+    // 2. Authorized health check.
+    var authHealthReq = URLRequest(url: healthURL)
+    authHealthReq.setValue("Bearer \(manifest.token)", forHTTPHeaderField: "Authorization")
+    let (healthData, healthResp) = try await URLSession.shared.data(for: authHealthReq)
+    XCTAssertEqual((healthResp as? HTTPURLResponse)?.statusCode, 200)
+    let healthJSON = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: healthData) as? [String: Any])
+    XCTAssertEqual(healthJSON["ok"] as? Bool, true)
+
+    // 3. Open background tab, list tabs, request/resolve handoff, close tab via JSON-RPC.
+    let rpcURL = try XCTUnwrap(URL(string: manifest.endpoint))
+    let openResult = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.open",
+      params: [
+        "url": "about:blank",
+        "background": true,
+        "profile": "developer",
+      ])
+    let tabId = try XCTUnwrap((openResult["result"] as? [String: Any])?["id"] as? String)
+    XCTAssertEqual((openResult["result"] as? [String: Any])?["profile"] as? String, "developer")
+
+    let profilesRes = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "profile.list", params: [:])
+    let profiles = try XCTUnwrap(profilesRes["result"] as? [[String: Any]])
+    XCTAssertGreaterThanOrEqual(profiles.count, 4)
+
+    let listResult = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.list", params: [:])
+    let list = try XCTUnwrap(listResult["result"] as? [[String: Any]])
+    XCTAssertEqual(list.count, 1)
+
+    _ = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.request",
+      params: [
+        "tabId": tabId,
+        "reason": "请扫码登录",
+      ])
+    let statusPending = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.status",
+      params: [
+        "tabId": tabId
+      ])
+    XCTAssertEqual((statusPending["result"] as? [String: Any])?["resolved"] as? Bool, false)
+
+    _ = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.resolve",
+      params: [
+        "tabId": tabId
+      ])
+    let statusResolved = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "handoff.status",
+      params: [
+        "tabId": tabId
+      ])
+    XCTAssertEqual((statusResolved["result"] as? [String: Any])?["resolved"] as? Bool, true)
+
+    let actionLogRes = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.action_log", params: ["tabId": tabId])
+    let actionLog = try XCTUnwrap(actionLogRes["result"] as? [[String: Any]])
+    XCTAssertEqual(actionLog.last?["action"] as? String, "handoff")
+
+    let clearRes = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "profile.clear_data",
+      params: ["profile": "testing"])
+    XCTAssertEqual((clearRes["result"] as? [String: Any])?["profile"] as? String, "testing")
+
+    _ = try await callRPC(
+      url: rpcURL, token: manifest.token, method: "tab.close", params: ["tabId": tabId])
+    server.stop()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: manifestURL.path))
+  }
+
+  func callRPC(url: URL, token: String, method: String, params: [String: Any]) async throws
+    -> [String: Any]
+  {
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = try JSONSerialization.data(withJSONObject: [
+      "jsonrpc": "2.0",
+      "id": UUID().uuidString,
+      "method": method,
+      "params": params,
+    ])
+    let (data, resp) = try await URLSession.shared.data(for: req)
+    XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+    return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+  }
+
+  func testRpcServerDecodesChunkedTransferEncodingRequests() async throws {
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "forge-browser-chunked-\(UUID().uuidString)")
+    let manifestURL = tempDir.appendingPathComponent("client-browser-host.json")
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let server = ForgeBrowserRpcServer(store: store, manifestURL: manifestURL)
+    let manifest = try await server.start()
+    defer { server.stop() }
+
+    let url = try XCTUnwrap(URL(string: manifest.endpoint))
+    let port = try XCTUnwrap(url.port)
+    let body = #"{"jsonrpc":"2.0","id":"chunk_1","method":"profile.list","params":{}}"#
+    let bodyData = Data(body.utf8)
+    let part1 = bodyData.prefix(20)
+    let part2 = bodyData.dropFirst(20)
+    let chunkedPayload =
+      "POST /rpc HTTP/1.1\r\n"
+      + "Host: 127.0.0.1:\(port)\r\n"
+      + "Authorization: Bearer \(manifest.token)\r\n"
+      + "Content-Type: application/json\r\n"
+      + "Transfer-Encoding: chunked\r\n\r\n"
+      + String(format: "%x\r\n", part1.count) + String(decoding: part1, as: UTF8.self) + "\r\n"
+      + String(format: "%x\r\n", part2.count) + String(decoding: part2, as: UTF8.self) + "\r\n"
+      + "0\r\n\r\n"
+
+    let sock = socket(AF_INET, SOCK_STREAM, 0)
+    XCTAssertGreaterThanOrEqual(sock, 0)
+    defer { close(sock) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(UInt16(port).bigEndian)
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+    let connectResult = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        connect(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    XCTAssertEqual(connectResult, 0)
+
+    let reqBytes = Array(chunkedPayload.utf8)
+    _ = reqBytes.withUnsafeBytes { send(sock, $0.baseAddress, $0.count, 0) }
+
+    var responseData = Data()
+    var buf = [UInt8](repeating: 0, count: 4096)
+    while true {
+      let n = recv(sock, &buf, buf.count, 0)
+      if n <= 0 { break }
+      responseData.append(buf, count: n)
+    }
+    let responseText = String(decoding: responseData, as: UTF8.self)
+    XCTAssertTrue(responseText.hasPrefix("HTTP/1.1 200 OK"), "Unexpected response: \(responseText)")
+    XCTAssertTrue(responseText.contains("\"developer\""))
+  }
+
+  func testRpcCookieAndActivateLifecycle() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let server = ForgeBrowserRpcServer(
+      store: store, manifestURL: dir.appendingPathComponent("host.json"))
+    let manifest = try await server.start()
+    defer { server.stop() }
+
+    func callRPC(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+      var req = URLRequest(url: URL(string: manifest.endpoint)!)
+      req.httpMethod = "POST"
+      req.setValue("Bearer \(manifest.token)", forHTTPHeaderField: "Authorization")
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.httpBody = try JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0",
+        "id": UUID().uuidString,
+        "method": method,
+        "params": params,
+      ])
+      let (data, resp) = try await URLSession.shared.data(for: req)
+      XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+      return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    // Open a background tab then activate it
+    let opened = try await callRPC(
+      "tab.open", ["url": "about:blank", "background": true, "profile": "testing"])
+    let tabId = try XCTUnwrap((opened["result"] as? [String: Any])?["id"] as? String)
+    let activated = try await callRPC("tab.activate", ["tabId": tabId])
+    XCTAssertEqual((activated["result"] as? [String: Any])?["background"] as? Bool, false)
+
+    // Set HttpOnly cookie via native WKHTTPCookieStore, list it, then delete it
+    let setRes = try await callRPC(
+      "cookie.set",
+      [
+        "profile": "testing",
+        "name": "forge_session",
+        "value": "tok_phase7",
+        "domain": "example.com",
+        "path": "/",
+        "secure": true,
+        "httpOnly": true,
+      ])
+    let setResult = try XCTUnwrap(setRes["result"] as? [String: Any])
+    XCTAssertEqual(setResult["ok"] as? Bool, true)
+    XCTAssertEqual((setResult["cookie"] as? [String: Any])?["isHTTPOnly"] as? Bool, true)
+
+    let listRes = try await callRPC("cookie.list", ["profile": "testing", "domain": "example.com"])
+    let cookies = try XCTUnwrap(
+      (listRes["result"] as? [String: Any])?["cookies"] as? [[String: Any]])
+    XCTAssertTrue(
+      cookies.contains(where: {
+        ($0["name"] as? String) == "forge_session" && ($0["value"] as? String) == "tok_phase7"
+      }))
+
+    let delRes = try await callRPC(
+      "cookie.delete", ["profile": "testing", "name": "forge_session", "domain": "example.com"])
+    XCTAssertEqual((delRes["result"] as? [String: Any])?["deleted"] as? Int, 1)
+
+    let listAfter = try await callRPC(
+      "cookie.list", ["profile": "testing", "domain": "example.com"])
+    let cookiesAfter = try XCTUnwrap(
+      (listAfter["result"] as? [String: Any])?["cookies"] as? [[String: Any]])
+    XCTAssertFalse(cookiesAfter.contains(where: { ($0["name"] as? String) == "forge_session" }))
+  }
+
+  func testDownloadManagerSanitizesFilenamesAndRpcListsDownloads() async throws {
+    XCTAssertEqual(
+      ForgeBrowserDownloadManager.sanitizeFilename("../../etc/passwd", fallbackId: "12345678"),
+      "passwd")
+    XCTAssertEqual(
+      ForgeBrowserDownloadManager.sanitizeFilename("report.csv", fallbackId: "12345678"),
+      "report.csv")
+    XCTAssertTrue(
+      ForgeBrowserDownloadManager.sanitizeFilename("..", fallbackId: "abcdef12").hasPrefix(
+        "download-"))
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true, downloadDirectory: dir) }
+    let server = ForgeBrowserRpcServer(
+      store: store, manifestURL: dir.appendingPathComponent("host.json"))
+    let manifest = try await server.start()
+    defer { server.stop() }
+
+    var req = URLRequest(url: URL(string: manifest.endpoint)!)
+    req.httpMethod = "POST"
+    req.setValue("Bearer \(manifest.token)", forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = try JSONSerialization.data(withJSONObject: [
+      "jsonrpc": "2.0",
+      "id": "dl_list_1",
+      "method": "download.list",
+      "params": [:],
+    ])
+    let (data, resp) = try await URLSession.shared.data(for: req)
+    XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+    let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let result = try XCTUnwrap(json["result"] as? [String: Any])
+    XCTAssertEqual(result["ok"] as? Bool, true)
+    XCTAssertEqual((result["downloads"] as? [Any])?.count, 0)
+  }
+
+  func testRpcBookmarksAddListAndRemove() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let store = await MainActor.run { ForgeBrowserStore(ephemeral: true) }
+    let server = ForgeBrowserRpcServer(
+      store: store, manifestURL: dir.appendingPathComponent("host.json"))
+    let manifest = try await server.start()
+    defer { server.stop() }
+
+    func callRPC(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+      var req = URLRequest(url: URL(string: manifest.endpoint)!)
+      req.httpMethod = "POST"
+      req.setValue("Bearer \(manifest.token)", forHTTPHeaderField: "Authorization")
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.httpBody = try JSONSerialization.data(withJSONObject: [
+        "jsonrpc": "2.0",
+        "id": UUID().uuidString,
+        "method": method,
+        "params": params,
+      ])
+      let (data, resp) = try await URLSession.shared.data(for: req)
+      XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+      return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    let added = try await callRPC(
+      "bookmark.add",
+      ["title": "Forge Docs", "url": "https://example.com/docs", "profile": "developer"])
+    let bm = try XCTUnwrap((added["result"] as? [String: Any])?["bookmark"] as? [String: Any])
+    let bmId = try XCTUnwrap(bm["id"] as? String)
+    XCTAssertEqual(bm["title"] as? String, "Forge Docs")
+
+    let listed = try await callRPC("bookmark.list", [:])
+    let items = try XCTUnwrap(
+      (listed["result"] as? [String: Any])?["bookmarks"] as? [[String: Any]])
+    XCTAssertTrue(items.contains(where: { ($0["id"] as? String) == bmId }))
+
+    let removed = try await callRPC("bookmark.remove", ["id": bmId])
+    XCTAssertEqual((removed["result"] as? [String: Any])?["removed"] as? Bool, true)
+  }
+
+  func testSessionPersistenceRoundTripRestoresForegroundTabsAndSkipsBackgroundTabs() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sessionURL = dir.appendingPathComponent("session.json")
+
+    await MainActor.run {
+      let store1 = ForgeBrowserStore(ephemeral: false, sessionFileURL: sessionURL)
+      store1.activeProfile = "developer"
+      _ = try? store1.openTab(
+        urlString: "https://example.com", background: false, profile: "developer")
+      _ = try? store1.openTab(urlString: "https://github.com", background: true, profile: "testing")
+      _ = try? store1.openTab(urlString: "about:blank", background: false, profile: "developer")
+      store1.scheduleSessionPersist(debounceMs: 0)
+    }
+
+    try? await Task.sleep(nanoseconds: 250_000_000)
+
+    let restoredCount = await MainActor.run { () -> Int in
+      let store2 = ForgeBrowserStore(ephemeral: false, sessionFileURL: sessionURL)
+      let count = store2.restoreSessionIfNeeded()
+      XCTAssertEqual(store2.activeProfile, "developer")
+      XCTAssertEqual(store2.tabs.count, 1)
+      XCTAssertEqual(store2.tabs.first?.url, "https://example.com")
+      return count
+    }
+    XCTAssertEqual(restoredCount, 1)
+  }
+}

@@ -3,6 +3,7 @@ import type { WorkflowJsonValue } from '../../../packages/workflow-runtime/api/i
 import {
   executeWorkflowGraph,
   resolveWorkflowGraphWait,
+  wakeWorkflowGraphRetry,
   reconcileWorkflowGraphNodeEffect,
   reconcileWorkflowGraphCompensationEffect,
   resolveWorkflowGraphBinding,
@@ -31,6 +32,7 @@ import {
   type WorkflowEffectRuntimeDependencies,
 } from './effect-runtime';
 import { assertWorkflowExecutionScope, type ExecuteRegisteredWorkflowInput } from './runtime';
+import { executeRegisteredWorkflowFeature } from './feature-runtime';
 
 export interface WorkflowGraphRuntimeChildResult {
   workflowId: string;
@@ -114,11 +116,21 @@ function readPinnedGraphAsset(
   return asset;
 }
 
+function withDefaultChildRuntime(dependencies: WorkflowGraphRuntimeDependencies): WorkflowGraphRuntimeDependencies {
+  if (dependencies.executeChild) return dependencies;
+  const { executeChild: _ignored, ...graphDependencies } = dependencies;
+  return {
+    ...dependencies,
+    executeChild: async (child) => (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never,
+  };
+}
+
 export async function executeRegisteredWorkflowGraph(
   input: ExecuteRegisteredWorkflowInput,
   dependencies: WorkflowGraphRuntimeDependencies = {},
 ): Promise<WorkflowGraphCheckpoint> {
   assertWorkflowExecutionScope(input);
+  const resolvedDependencies = withDefaultChildRuntime(dependencies);
   return withControllerLockAsync(
     input.controllerHome,
     { scope: 'task', repoId: input.repository.repoId, taskId: `workflow:${input.scopeId}` },
@@ -188,7 +200,17 @@ export async function executeRegisteredWorkflowGraph(
           }
         : undefined;
       if (resumedCheckpoint?.status === 'waiting') {
-        const resolved = resolveApprovedWorkflowWaits(effectiveInput, asset, resumedCheckpoint);
+        let resolved = resolveApprovedWorkflowWaits(effectiveInput, asset, resumedCheckpoint);
+        const now = dependencies.now?.() ?? new Date();
+        for (const node of resolved.nodes) {
+          if (
+            node.status === 'waiting' &&
+            node.wait?.kind === 'retry_backoff' &&
+            Date.parse(node.wait.wakeAt) <= now.getTime()
+          ) {
+            resolved = wakeWorkflowGraphRetry(asset, resolved, node.nodeId, now);
+          }
+        }
         if (resolved !== resumedCheckpoint) {
           const stored = writeWorkflowGraphRunCheckpoint({
             controllerHome: input.controllerHome,
@@ -238,7 +260,7 @@ export async function executeRegisteredWorkflowGraph(
                 arguments: plan.input,
                 requestId,
                 idempotency: plan.idempotency,
-                dependencies,
+                dependencies: resolvedDependencies,
               });
             }
             if (plan.kind === 'script') {
@@ -249,13 +271,13 @@ export async function executeRegisteredWorkflowGraph(
                 script,
                 arguments: plan.input,
                 requestId,
-                dependencies,
+                dependencies: resolvedDependencies,
               });
             }
-            return executeChildWorkflow(effectiveInput, plan, dependencies);
+            return executeChildWorkflow(effectiveInput, plan, resolvedDependencies);
           },
           executeCompensation: async ({ plan, requestId }) =>
-            executeGraphCompensation(effectiveInput, asset, plan, requestId, context, dependencies),
+            executeGraphCompensation(effectiveInput, asset, plan, requestId, context, resolvedDependencies),
           registerWait: async ({ plan, requestId }) =>
             registerGraphWait(effectiveInput, asset, plan, requestId, dependencies.now?.() ?? new Date()),
         },
@@ -585,7 +607,13 @@ export async function observeAndReconcileRegisteredWorkflowGraph(
       };
     }
   } else {
-    const effectRequestId = graphEffectRequestId(input.scopeId, input.runId, target.state.nodeId, attempt, target.phase);
+    const effectRequestId = graphEffectRequestId(
+      input.scopeId,
+      input.runId,
+      target.state.nodeId,
+      attempt,
+      target.phase,
+    );
     const reconciliationRequestId =
       input.reconciliationRequestId ??
       graphReconciliationRequestId(input.scopeId, input.runId, target.state.nodeId, attempt, target.phase);
@@ -628,12 +656,23 @@ export async function observeAndReconcileRegisteredWorkflowGraph(
     expectedRevision: storedRevision,
     now: dependencies.now?.() ?? new Date(recordedAt),
   });
+  const resumeNowMs = (dependencies.now?.() ?? new Date(recordedAt)).getTime();
+  const hasDueRetry =
+    resolved.status === 'waiting' &&
+    resolved.nodes.some(
+      (node) =>
+        node.status === 'waiting' && node.wait?.kind === 'retry_backoff' && Date.parse(node.wait.wakeAt) <= resumeNowMs,
+    );
   if (
     resolved.status === 'running' ||
+    hasDueRetry ||
     resolved.status === 'compensating' ||
     (resolved.status === 'failed' && asset.failurePolicy?.mode === 'compensate')
   ) {
-    return executeRegisteredWorkflowGraph({ ...input, inputs: storedValue.inputs }, dependencies);
+    return executeRegisteredWorkflowGraph(
+      { ...input, inputs: storedValue.inputs },
+      withDefaultChildRuntime(dependencies),
+    );
   }
   return resolved;
 }

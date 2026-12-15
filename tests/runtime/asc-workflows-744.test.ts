@@ -92,6 +92,85 @@ describe('ASC High-Level Workflows (#744 item 09)', () => {
     expect(asoReport.keywordCount).toBe(2);
   });
 
+  test('auditAscMetadataAndAso supports app-level multi-locale auto-audit and IAP v2 offer code manifest conformance', async () => {
+    const manifest = buildAppStoreConnectDiscoveryManifest();
+    const conformance = validatePluginManifestConformance(manifest);
+    expect(conformance.ok).toBe(true);
+    const actionIds = new Set(manifest.actions.map((a) => a.actionId));
+    expect(actionIds.has('list_in_app_purchase_offer_codes')).toBe(true);
+    expect(actionIds.has('get_in_app_purchase_offer_code')).toBe(true);
+    expect(actionIds.has('list_in_app_purchase_offer_code_one_time_use_codes')).toBe(true);
+    expect(actionIds.has('list_in_app_purchase_offer_code_custom_codes')).toBe(true);
+    expect(actionIds.has('get_in_app_purchase_offer_code_one_time_use_code')).toBe(true);
+
+    const stub: AscAtomicActionExecutor = async (actionId) => {
+      switch (actionId) {
+        case 'list_app_store_versions':
+          return {
+            data: [
+              {
+                id: 'ver-live',
+                attributes: { versionString: '1.2', platform: 'IOS', appStoreState: 'READY_FOR_SALE' },
+              },
+            ],
+          };
+        case 'list_app_store_version_localizations':
+          return {
+            data: [
+              {
+                id: 'vloc-zh',
+                attributes: {
+                  locale: 'zh-Hans',
+                  description: '本地优先知识库',
+                  keywords: '笔记,手写,PDF',
+                  marketingUrl: null,
+                },
+              },
+              {
+                id: 'vloc-en',
+                attributes: {
+                  locale: 'en-US',
+                  description: 'Local-first notes',
+                  keywords: 'notes,notebook,markdown,pdf,annotate,mindmap,pkm,wikilinks,local,offline,study,outline',
+                  marketingUrl: 'https://moretea.top/leafspan',
+                },
+              },
+            ],
+          };
+        case 'list_app_infos':
+          return {
+            data: [{ id: 'info-1' }],
+            included: [
+              {
+                type: 'appInfoLocalizations',
+                id: 'iloc-zh',
+                attributes: { locale: 'zh-Hans', name: 'Leafspan', subtitle: '本地笔记' },
+              },
+              {
+                type: 'appInfoLocalizations',
+                id: 'iloc-en',
+                attributes: { locale: 'en-US', name: 'Leafspan', subtitle: 'Local Notes' },
+              },
+            ],
+          };
+        default:
+          return {};
+      }
+    };
+
+    const report = await auditAscMetadataAndAso(stub, { appId: '6831932674', platform: 'IOS' });
+    expect(report.compliant).toBe(true);
+    expect(report.versionId).toBe('ver-live');
+    expect(report.versionString).toBe('1.2');
+    expect(report.locales?.length).toBe(2);
+    expect(report.locales?.[0]?.locale).toBe('zh-Hans');
+    expect(report.locales?.[0]?.hasMarketingUrl).toBe(false);
+    expect(report.locales?.[0]?.keywordCharsRemaining).toBe(91);
+    expect(report.locales?.[1]?.hasMarketingUrl).toBe(true);
+    expect(report.warnings?.some((w) => w.includes('Missing marketingUrl'))).toBe(true);
+    expect(report.warnings?.some((w) => w.includes('under-utilized'))).toBe(true);
+  });
+
   test('executeAscProductionReleaseAction enforces dry-run default, strong confirmation, and unknownEffect on failure', async () => {
     let called = false;
     const executor: AscAtomicActionExecutor = async () => {

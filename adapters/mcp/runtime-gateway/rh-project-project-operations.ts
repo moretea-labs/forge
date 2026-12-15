@@ -448,7 +448,7 @@ export function callRhProjectProjectOperation(
           summary: `Listed ${projects.length} of ${totalCount} Forge projects from canonical Project identity${statusFilter ? ` (${statusFilter})` : ''}${searchQuery ? ` matching "${searchQuery}"` : ''}, starting at offset ${offset}.`,
           data: {
             authority: 'project_semantic',
-            progressAuthority: 'github_issue_project',
+            progressAuthority: 'forge_requirement',
             bounded: true,
             limit,
             offset,
@@ -709,7 +709,7 @@ export function callRhProjectProjectOperation(
           summary: `Project ${projectId} retrieved at record revision ${record.revision}.`,
           data: {
             authority: 'project_semantic',
-            progressAuthority: 'github_issue_project',
+            progressAuthority: 'forge_requirement',
             project,
             activeBroadcasts: {
               count: broadcastView.items.length,

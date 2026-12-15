@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync } from 'crypto';
 import { gzipSync } from 'zlib';
@@ -5,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, promises as fsPromises, readFileSyn
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { controllerSystemRoot } from '../../src/effects/controller-home';
+import { registerRepository } from '../../src/runtime/repositories/registry';
 import { controllerPluginConfigPath, migrateLegacyControllerPluginConfigs } from '../../src/runtime/plugins/config-store';
 import {
   buildAppStoreConnectPluginManifest,
@@ -1650,6 +1652,94 @@ describe('App Store Connect Xcode Cloud workflow actions', () => {
         display_type: 'APP_IPHONE_67',
         screenshot_ids: ['shot-1'],
       }))).rejects.toThrow('Screenshot target must be an editable iOS version of the specified App.');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test('upload_app_screenshot accepts absolute paths inside registered repository checkouts under controller scope and rejects outside paths', async () => {
+    const controllerHome = root();
+    const systemRoot = controllerSystemRoot(controllerHome);
+    mkdirSync(systemRoot, { recursive: true });
+    const projectRepo = root();
+    execFileSync('git', ['init', '-q', projectRepo]);
+    registerRepository({
+      controllerHome,
+      displayName: 'Test iOS App',
+      path: projectRepo,
+    });
+    const outsideDir = root();
+    const keyPath = join(controllerHome, 'AuthKey_SCOPE.p8');
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+
+    const controllerInput = (actionId: string, args: Record<string, unknown>) => ({
+      controllerHome,
+      repoId: CONTROLLER_PLUGIN_CONFIG_SCOPE,
+      repoRoot: systemRoot,
+      pluginId: 'app_store_connect',
+      actionId,
+      requestId: `test-controller-${actionId}`,
+      args,
+      origin: { surface: 'mcp' as const, actor: 'test' },
+    });
+
+    await executeAppStoreConnectPluginAction(controllerInput('configure', {
+      enabled: true,
+      provider: 'app-store-connect-api',
+      issuer_id: 'scope-issuer',
+      key_id: 'scope-key',
+      private_key_path: keyPath,
+    }));
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+    const repoPng = join(projectRepo, 'promo-01.png');
+    const outsidePng = join(outsideDir, 'outside.png');
+    writeFileSync(repoPng, pngBytes);
+    writeFileSync(outsidePng, pngBytes);
+
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL) => {
+      const value = String(url);
+      if (value.includes('/v1/apps/app-1/appStoreVersions')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'ver-edit', type: 'appStoreVersions', attributes: { platform: 'IOS', appStoreState: 'PREPARE_FOR_SUBMISSION' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.includes('/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations')) {
+        return new Response(JSON.stringify({
+          data: [{ id: 'loc-en', type: 'appStoreVersionLocalizations', attributes: { locale: 'en-US' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (value.includes('/v1/appStoreVersionLocalizations/loc-en/appScreenshotSets')) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      throw new Error(`Unexpected fetch: ${value}`);
+    }) as typeof fetch;
+
+    try {
+      const preview = await executeAppStoreConnectPluginAction(controllerInput('upload_app_screenshot', {
+        app_id: 'app-1',
+        version_id: 'ver-edit',
+        localization_id: 'loc-en',
+        locale: 'en-US',
+        display_type: 'APP_IPAD_PRO_3GEN_129',
+        file_path: repoPng,
+        dry_run: true,
+      }));
+      expect(preview.dryRun).toBe(true);
+      expect((preview.file as { relativePath: string; name: string }).relativePath).toBe('promo-01.png');
+      expect((preview.file as { relativePath: string; name: string }).name).toBe('promo-01.png');
+
+      await expect(executeAppStoreConnectPluginAction(controllerInput('upload_app_screenshot', {
+        app_id: 'app-1',
+        version_id: 'ver-edit',
+        localization_id: 'loc-en',
+        locale: 'en-US',
+        display_type: 'APP_IPAD_PRO_3GEN_129',
+        file_path: outsidePng,
+        dry_run: true,
+      }))).rejects.toThrow('Screenshot file must be inside the authorized checkout.');
     } finally {
       globalThis.fetch = original;
     }

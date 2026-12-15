@@ -108,7 +108,8 @@ struct ObservableUsageSummary: Equatable {
         return $0.id < $1.id
       }
 
-    let autopilotRows = autopilotStatuses
+    let autopilotRows =
+      autopilotStatuses
       .map { key, status in
         AutopilotBudgetRow(
           id: key,
@@ -134,12 +135,6 @@ struct ObservableUsageSummary: Equatable {
       modelRows: modelRows,
       autopilotRows: autopilotRows
     )
-  }
-}
-
-private extension String {
-  var nonEmptyValue: String? {
-    isEmpty ? nil : self
   }
 }
 
@@ -237,9 +232,10 @@ struct SettingsUsageSection: View {
                   if row.needsBudgetRenewal {
                     ForgeMetaBadge(text: "需续批预算", tone: .caution, showDot: true)
                   }
-                  let budgetText = row.maxTotalTokens.map {
-                    "\(formattedCount(row.totalTokens)) / \(formattedCount($0))"
-                  } ?? "\(formattedCount(row.totalTokens)) / 未知上限"
+                  let budgetText =
+                    row.maxTotalTokens.map {
+                      "\(formattedCount(row.totalTokens)) / \(formattedCount($0))"
+                    } ?? "\(formattedCount(row.totalTokens)) / 未知上限"
                   ForgeMetaBadge(text: budgetText, tone: .neutral)
                 }
               }

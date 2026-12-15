@@ -2,67 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// User-selectable appearance preference for Forge Desktop.
-enum ForgeAppearanceMode: String, CaseIterable, Identifiable, Sendable {
-  case system
-  case light
-  case dark
-
-  var id: String { rawValue }
-
-  var title: String {
-    switch self {
-    case .system: return "跟随系统"
-    case .light: return "亮色"
-    case .dark: return "暗色"
-    }
-  }
-
-  var colorScheme: ColorScheme? {
-    switch self {
-    case .system: return nil
-    case .light: return .light
-    case .dark: return .dark
-    }
-  }
-
-  var nsAppearance: NSAppearance? {
-    switch self {
-    case .system: return nil
-    case .light: return NSAppearance(named: .aqua)
-    case .dark: return NSAppearance(named: .darkAqua)
-    }
-  }
-}
-
-@MainActor
-final class ForgeAppearanceStore: ObservableObject {
-  static let shared = ForgeAppearanceStore()
-  private static let storageKey = "forge.appearance.mode"
-
-  @Published var mode: ForgeAppearanceMode {
-    didSet {
-      UserDefaults.standard.set(mode.rawValue, forKey: Self.storageKey)
-    }
-  }
-
-  init() {
-    let raw = UserDefaults.standard.string(forKey: Self.storageKey) ?? ForgeAppearanceMode.system.rawValue
-    self.mode = ForgeAppearanceMode(rawValue: raw) ?? .system
-  }
-
-  func theme(for systemColorScheme: ColorScheme) -> ForgeTheme {
-    switch mode {
-    case .system:
-      return systemColorScheme == .dark ? .precisionGraphite : .precisionPorcelain
-    case .light:
-      return .precisionPorcelain
-    case .dark:
-      return .precisionGraphite
-    }
-  }
-}
-
 /// Immutable, unit-testable RGBA color specification used by `ForgeTheme`.
 /// Keeping raw channel values explicit lets tests verify contrast/opacity invariants
 /// without depending on AppKit dynamic catalog resolution.
@@ -102,7 +41,7 @@ struct ForgeColorSpec: Equatable, Sendable {
 
 /// Canonical semantic design token contract for Forge Desktop.
 /// Supports symmetric Light ("Precision Porcelain") and Dark ("Precision Graphite")
-/// Canvas-on-Glass themes with strictly flat surfaces and 1px hairline hierarchy.
+/// Canvas-on-Glass themes with flat open-canvas lists and calibrated tactile floating layers.
 struct ForgeTheme: Equatable, Sendable {
   struct Surfaces: Equatable, Sendable {
     let windowBackdrop: ForgeColorSpec
@@ -110,9 +49,11 @@ struct ForgeTheme: Equatable, Sendable {
     let sidebarSelection: ForgeColorSpec
     let sidebarHover: ForgeColorSpec
     let canvasOpaque: ForgeColorSpec
+    let warmCanvas: ForgeColorSpec
     let canvasRecessed: ForgeColorSpec
     let card: ForgeColorSpec
     let cardElevated: ForgeColorSpec
+    let glassOverlay: ForgeColorSpec
     let input: ForgeColorSpec
     let userBubble: ForgeColorSpec
     let controlSecondary: ForgeColorSpec
@@ -126,6 +67,21 @@ struct ForgeTheme: Equatable, Sendable {
 
     /// Alias for card/panel borders so callers stay aligned with the semantic hairline token.
     var cardBorder: ForgeColorSpec { hairline }
+
+    /// Alias for top-edge inner highlight on floating capsules, popovers, and cards.
+    var innerHighlight: ForgeColorSpec { topHighlight }
+  }
+
+  struct ShadowLayer: Equatable, Sendable {
+    let color: ForgeColorSpec
+    let radius: CGFloat
+    let y: CGFloat
+  }
+
+  struct Elevation: Equatable, Sendable {
+    let ambient: ShadowLayer
+    let key: ShadowLayer
+    let focusGlow: ForgeColorSpec
   }
 
   struct Ink: Equatable, Sendable {
@@ -143,6 +99,30 @@ struct ForgeTheme: Equatable, Sendable {
     let delivered: ForgeColorSpec
     let failed: ForgeColorSpec
     let idle: ForgeColorSpec
+    let primaryButtonBackground: ForgeColorSpec
+    let primaryButtonForeground: ForgeColorSpec
+
+    init(
+      accent: ForgeColorSpec,
+      accentSoft: ForgeColorSpec,
+      running: ForgeColorSpec,
+      decision: ForgeColorSpec,
+      delivered: ForgeColorSpec,
+      failed: ForgeColorSpec,
+      idle: ForgeColorSpec,
+      primaryButtonBackground: ForgeColorSpec? = nil,
+      primaryButtonForeground: ForgeColorSpec? = nil
+    ) {
+      self.accent = accent
+      self.accentSoft = accentSoft
+      self.running = running
+      self.decision = decision
+      self.delivered = delivered
+      self.failed = failed
+      self.idle = idle
+      self.primaryButtonBackground = primaryButtonBackground ?? ForgeColorSpec(hex: 0x151821)
+      self.primaryButtonForeground = primaryButtonForeground ?? ForgeColorSpec(hex: 0xFAF9F6)
+    }
   }
 
   struct Radii: Equatable, Sendable {
@@ -160,59 +140,116 @@ struct ForgeTheme: Equatable, Sendable {
     let headerHeight: CGFloat
   }
 
+  /// Unified micro-interaction spring across hover states, Bot <-> Agent mode switching, and card folding.
+  static let interactiveSpring: Animation = .spring(response: 0.28, dampingFraction: 0.86)
+
   let id: String
   let name: String
   let isDark: Bool
   let surfaces: Surfaces
   let strokes: Strokes
+  let elevatedShadow: Elevation
   let ink: Ink
   let semantic: Semantic
   let radii: Radii
   let metrics: Metrics
+
+  /// Delicate, appearance-aware scrollbar thumb tint (short, thin, light/translucent).
+  var scrollThumb: ForgeColorSpec {
+    isDark
+      ? ForgeColorSpec(hex: 0xF8FAFC, alpha: 0.16)
+      : ForgeColorSpec(hex: 0x0F172A, alpha: 0.14)
+  }
+
+  var scrollThumbHover: ForgeColorSpec {
+    isDark
+      ? ForgeColorSpec(hex: 0xF8FAFC, alpha: 0.30)
+      : ForgeColorSpec(hex: 0x0F172A, alpha: 0.26)
+  }
+
+  func withPrimaryButtonColor(preset: ForgeButtonColorPreset, customHex: UInt32) -> ForgeTheme {
+    guard preset != .monochrome else { return self }
+    let bg = preset.swatchSpec(isDark: isDark, customHex: customHex)
+    let fg =
+      bg.relativeLuminance > 0.56
+      ? ForgeColorSpec(hex: 0x151821, alpha: 1.0)
+      : ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0)
+    return ForgeTheme(
+      id: id,
+      name: name,
+      isDark: isDark,
+      surfaces: surfaces,
+      strokes: strokes,
+      elevatedShadow: elevatedShadow,
+      ink: ink,
+      semantic: Semantic(
+        accent: semantic.accent,
+        accentSoft: semantic.accentSoft,
+        running: semantic.running,
+        decision: semantic.decision,
+        delivered: semantic.delivered,
+        failed: semantic.failed,
+        idle: semantic.idle,
+        primaryButtonBackground: bg,
+        primaryButtonForeground: fg
+      ),
+      radii: radii,
+      metrics: metrics
+    )
+  }
 
   static func current(for appearance: NSAppearance? = NSApp?.effectiveAppearance) -> ForgeTheme {
     let isDark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     return isDark ? .precisionGraphite : .precisionPorcelain
   }
 
-  /// Dark Theme: Canvas-on-Glass (Frosted Dark Glass Sidebar + Linear Deep Graphite Canvas).
+  /// Dark Theme: Canvas-on-Glass (Frosted Dark Glass Sidebar + Deep Charcoal Graphite Canvas).
   static let precisionGraphite = ForgeTheme(
     id: "precision-graphite",
     name: "Precision Graphite",
     isDark: true,
     surfaces: Surfaces(
-      windowBackdrop: ForgeColorSpec(hex: 0x171717, alpha: 0.28),
-      sidebarGlassTint: ForgeColorSpec(hex: 0x171717, alpha: 0.22),
-      sidebarSelection: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.075),
-      sidebarHover: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.04),
-      canvasOpaque: ForgeColorSpec(hex: 0x212121, alpha: 1.0),
-      canvasRecessed: ForgeColorSpec(hex: 0x2A2A2A, alpha: 1.0),
-      card: ForgeColorSpec(hex: 0x2A2A2A, alpha: 1.0),
-      cardElevated: ForgeColorSpec(hex: 0x323232, alpha: 1.0),
-      input: ForgeColorSpec(hex: 0x2B2B2B, alpha: 1.0),
-      userBubble: ForgeColorSpec(hex: 0x2F3540, alpha: 1.0),
-      controlSecondary: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.06),
-      controlHover: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.10)
+      windowBackdrop: ForgeColorSpec(hex: 0x121317, alpha: 0.30),
+      sidebarGlassTint: ForgeColorSpec(hex: 0x14161B, alpha: 0.24),
+      sidebarSelection: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.085),
+      sidebarHover: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.045),
+      canvasOpaque: ForgeColorSpec(hex: 0x15171C, alpha: 1.0),
+      warmCanvas: ForgeColorSpec(hex: 0x16171C, alpha: 1.0),
+      canvasRecessed: ForgeColorSpec(hex: 0x101216, alpha: 1.0),
+      card: ForgeColorSpec(hex: 0x1C1E25, alpha: 1.0),
+      cardElevated: ForgeColorSpec(hex: 0x232630, alpha: 1.0),
+      glassOverlay: ForgeColorSpec(hex: 0x1C1F27, alpha: 0.78),
+      input: ForgeColorSpec(hex: 0x1E2028, alpha: 1.0),
+      userBubble: ForgeColorSpec(hex: 0x242E40, alpha: 1.0),
+      controlSecondary: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.07),
+      controlHover: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.12)
     ),
     strokes: Strokes(
-      hairline: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.07),
-      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.08),
-      focusRing: ForgeColorSpec(hex: 0x3B9EFF, alpha: 0.55)
+      hairline: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.085),
+      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.115),
+      focusRing: ForgeColorSpec(hex: 0x60A5FA, alpha: 0.52)
+    ),
+    elevatedShadow: Elevation(
+      ambient: ShadowLayer(color: ForgeColorSpec(hex: 0x000000, alpha: 0.34), radius: 18, y: 6),
+      key: ShadowLayer(color: ForgeColorSpec(hex: 0x000000, alpha: 0.18), radius: 4, y: 1.5),
+      focusGlow: ForgeColorSpec(hex: 0x60A5FA, alpha: 0.16)
     ),
     ink: Ink(
-      primary: ForgeColorSpec(hex: 0xECECF1, alpha: 1.0),
-      secondary: ForgeColorSpec(hex: 0xA0A0AB, alpha: 1.0),
-      tertiary: ForgeColorSpec(hex: 0x71717A, alpha: 1.0),
+      primary: ForgeColorSpec(hex: 0xF2F4F8, alpha: 1.0),
+      secondary: ForgeColorSpec(hex: 0x9CA3B2, alpha: 1.0),
+      tertiary: ForgeColorSpec(hex: 0x6E7687, alpha: 1.0),
       onAccent: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0)
     ),
     semantic: Semantic(
-      accent: ForgeColorSpec(hex: 0x3B9EFF, alpha: 1.0),
-      accentSoft: ForgeColorSpec(hex: 0x3B9EFF, alpha: 0.14),
-      running: ForgeColorSpec(hex: 0x2DD4BF, alpha: 1.0),
-      decision: ForgeColorSpec(hex: 0xF59E0B, alpha: 1.0),
+      accent: ForgeColorSpec(hex: 0x60A5FA, alpha: 1.0),
+      accentSoft: ForgeColorSpec(hex: 0x60A5FA, alpha: 0.14),
+      running: ForgeColorSpec(hex: 0x38BDF8, alpha: 1.0),
+      decision: ForgeColorSpec(hex: 0xFBBF24, alpha: 1.0),
       delivered: ForgeColorSpec(hex: 0x34D399, alpha: 1.0),
-      failed: ForgeColorSpec(hex: 0xF87171, alpha: 1.0),
-      idle: ForgeColorSpec(hex: 0x64748B, alpha: 1.0)
+      failed: ForgeColorSpec(hex: 0xFB7185, alpha: 1.0),
+      idle: ForgeColorSpec(hex: 0x94A3B8, alpha: 1.0),
+      primaryButtonBackground: ForgeColorSpec(hex: 0xF2F4F8, alpha: 1.0),
+      primaryButtonForeground: ForgeColorSpec(hex: 0x15171C, alpha: 1.0)
     ),
     radii: Radii(
       shell: 16,
@@ -229,45 +266,54 @@ struct ForgeTheme: Equatable, Sendable {
     )
   )
 
-  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Clean Matte Porcelain Canvas).
+  /// Light Theme: Canvas-on-Glass (Frosted Porcelain Glass Sidebar + Warm Matte Porcelain Canvas).
   /// Calibrated for pure surface-step hierarchy with ultra-quiet hairlines and zero muddy borders.
   static let precisionPorcelain = ForgeTheme(
     id: "precision-porcelain",
     name: "Precision Porcelain",
     isDark: false,
     surfaces: Surfaces(
-      windowBackdrop: ForgeColorSpec(hex: 0xF9F9F9, alpha: 0.36),
-      sidebarGlassTint: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.34),
-      sidebarSelection: ForgeColorSpec(hex: 0x000000, alpha: 0.045),
-      sidebarHover: ForgeColorSpec(hex: 0x000000, alpha: 0.03),
-      canvasOpaque: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
-      canvasRecessed: ForgeColorSpec(hex: 0xF7F7F8, alpha: 1.0),
+      windowBackdrop: ForgeColorSpec(hex: 0xF7F5F1, alpha: 0.38),
+      sidebarGlassTint: ForgeColorSpec(hex: 0xF9F7F4, alpha: 0.34),
+      sidebarSelection: ForgeColorSpec(hex: 0x18181B, alpha: 0.06),
+      sidebarHover: ForgeColorSpec(hex: 0x18181B, alpha: 0.032),
+      canvasOpaque: ForgeColorSpec(hex: 0xFAF9F6, alpha: 1.0),
+      warmCanvas: ForgeColorSpec(hex: 0xFBF9F6, alpha: 1.0),
+      canvasRecessed: ForgeColorSpec(hex: 0xF2EFEA, alpha: 1.0),
       card: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
-      cardElevated: ForgeColorSpec(hex: 0xFAFAFA, alpha: 1.0),
+      cardElevated: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
+      glassOverlay: ForgeColorSpec(hex: 0xFCFBF9, alpha: 0.80),
       input: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0),
-      userBubble: ForgeColorSpec(hex: 0xEBF3FE, alpha: 1.0),
-      controlSecondary: ForgeColorSpec(hex: 0x000000, alpha: 0.04),
-      controlHover: ForgeColorSpec(hex: 0x000000, alpha: 0.065)
+      userBubble: ForgeColorSpec(hex: 0xEEF2FA, alpha: 1.0),
+      controlSecondary: ForgeColorSpec(hex: 0x18181B, alpha: 0.048),
+      controlHover: ForgeColorSpec(hex: 0x18181B, alpha: 0.082)
     ),
     strokes: Strokes(
-      hairline: ForgeColorSpec(hex: 0x000000, alpha: 0.055),
-      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.0),
-      focusRing: ForgeColorSpec(hex: 0x0285FF, alpha: 0.42)
+      hairline: ForgeColorSpec(hex: 0x18181B, alpha: 0.072),
+      topHighlight: ForgeColorSpec(hex: 0xFFFFFF, alpha: 0.94),
+      focusRing: ForgeColorSpec(hex: 0x2563EB, alpha: 0.38)
+    ),
+    elevatedShadow: Elevation(
+      ambient: ShadowLayer(color: ForgeColorSpec(hex: 0x18181B, alpha: 0.055), radius: 16, y: 5),
+      key: ShadowLayer(color: ForgeColorSpec(hex: 0x18181B, alpha: 0.030), radius: 3, y: 1),
+      focusGlow: ForgeColorSpec(hex: 0x2563EB, alpha: 0.10)
     ),
     ink: Ink(
-      primary: ForgeColorSpec(hex: 0x202123, alpha: 1.0),
-      secondary: ForgeColorSpec(hex: 0x6E6E80, alpha: 1.0),
-      tertiary: ForgeColorSpec(hex: 0x9A9AA6, alpha: 1.0),
+      primary: ForgeColorSpec(hex: 0x151821, alpha: 1.0),
+      secondary: ForgeColorSpec(hex: 0x5A6272, alpha: 1.0),
+      tertiary: ForgeColorSpec(hex: 0x8C94A4, alpha: 1.0),
       onAccent: ForgeColorSpec(hex: 0xFFFFFF, alpha: 1.0)
     ),
     semantic: Semantic(
-      accent: ForgeColorSpec(hex: 0x0285FF, alpha: 1.0),
-      accentSoft: ForgeColorSpec(hex: 0x0285FF, alpha: 0.10),
-      running: ForgeColorSpec(hex: 0x0D9488, alpha: 1.0),
+      accent: ForgeColorSpec(hex: 0x2563EB, alpha: 1.0),
+      accentSoft: ForgeColorSpec(hex: 0x2563EB, alpha: 0.09),
+      running: ForgeColorSpec(hex: 0x0284C7, alpha: 1.0),
       decision: ForgeColorSpec(hex: 0xD97706, alpha: 1.0),
       delivered: ForgeColorSpec(hex: 0x059669, alpha: 1.0),
-      failed: ForgeColorSpec(hex: 0xDC2626, alpha: 1.0),
-      idle: ForgeColorSpec(hex: 0x64748B, alpha: 1.0)
+      failed: ForgeColorSpec(hex: 0xE11D48, alpha: 1.0),
+      idle: ForgeColorSpec(hex: 0x64748B, alpha: 1.0),
+      primaryButtonBackground: ForgeColorSpec(hex: 0x151821, alpha: 1.0),
+      primaryButtonForeground: ForgeColorSpec(hex: 0xFAF9F6, alpha: 1.0)
     ),
     radii: Radii(
       shell: 16,
@@ -357,7 +403,7 @@ struct ForgeHoverFillModifier: ViewModifier {
         in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
       )
       .onHover { hovering = $0 }
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
   }
 }
 
@@ -378,20 +424,174 @@ extension View {
   func forgeWindowMaterial(theme: ForgeTheme) -> some View {
     background {
       ZStack {
-        ForgeVisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
+        Rectangle()
+          .fill(Material.ultraThin)
           .ignoresSafeArea()
         theme.surfaces.windowBackdrop.color.ignoresSafeArea()
       }
+      .allowsHitTesting(false)
     }
   }
 
   func forgeSidebarGlass(theme: ForgeTheme) -> some View {
     background {
       ZStack {
-        ForgeVisualEffectView(material: .sidebar, blendingMode: .behindWindow)
+        Rectangle()
+          .fill(Material.thin)
           .ignoresSafeArea()
         theme.surfaces.sidebarGlassTint.color.ignoresSafeArea()
       }
+      .allowsHitTesting(false)
     }
+  }
+}
+
+/// Calibrated Craft/Amie-grade surface elevation for floating composers, popovers, and inline decision cards.
+/// Applies a crisp hairline border, subtle top-edge inner highlight, soft dual-layer ambient shadow,
+/// and an optional focus halo.
+struct ForgeElevatedSurfaceModifier: ViewModifier {
+  let cornerRadius: CGFloat
+  var surfaceColor: Color?
+  var isFocused: Bool = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  func body(content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let fill = surfaceColor ?? theme.surfaces.cardElevated.color
+    let elevation = theme.elevatedShadow
+    content
+      .background(fill, in: shape)
+      .overlay(
+        shape
+          .strokeBorder(
+            isFocused ? theme.strokes.focusRing.color : theme.strokes.hairline.color,
+            lineWidth: isFocused ? 1.0 : 0.5
+          )
+      )
+      .overlay(alignment: .top) {
+        shape
+          .strokeBorder(
+            LinearGradient(
+              colors: [
+                theme.strokes.innerHighlight.color,
+                .clear,
+              ],
+              startPoint: .top,
+              endPoint: .center
+            ),
+            lineWidth: 0.75
+          )
+          .allowsHitTesting(false)
+      }
+      .shadow(
+        color: isFocused ? elevation.focusGlow.color : .clear,
+        radius: isFocused ? 14 : 0,
+        x: 0,
+        y: 0
+      )
+      .shadow(
+        color: elevation.ambient.color.color,
+        radius: elevation.ambient.radius,
+        x: 0,
+        y: elevation.ambient.y
+      )
+      .shadow(
+        color: elevation.key.color.color,
+        radius: elevation.key.radius,
+        x: 0,
+        y: elevation.key.y
+      )
+      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isFocused)
+  }
+}
+
+/// Native macOS `NSVisualEffectView` glass elevation exclusively for floating overlays
+/// (popovers, Command Palette, Spotlight). Never applied to ordinary list rows.
+struct ForgeGlassOverlayModifier: ViewModifier {
+  let cornerRadius: CGFloat
+  var material: NSVisualEffectView.Material = .popover
+  var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
+  var isFocused: Bool = false
+  @Environment(\.forgeTheme) private var theme
+
+  func body(content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let elevation = theme.elevatedShadow
+    content
+      .background {
+        ZStack {
+          shape.fill(Material.regular)
+          theme.surfaces.glassOverlay.color
+        }
+        .clipShape(shape)
+        .allowsHitTesting(false)
+      }
+      .overlay(
+        shape
+          .strokeBorder(
+            isFocused ? theme.strokes.focusRing.color : theme.strokes.hairline.color,
+            lineWidth: isFocused ? 1.0 : 0.5
+          )
+      )
+      .overlay(alignment: .top) {
+        shape
+          .strokeBorder(
+            LinearGradient(
+              colors: [
+                theme.strokes.innerHighlight.color,
+                .clear,
+              ],
+              startPoint: .top,
+              endPoint: .center
+            ),
+            lineWidth: 0.75
+          )
+          .allowsHitTesting(false)
+      }
+      .shadow(
+        color: elevation.ambient.color.color,
+        radius: elevation.ambient.radius,
+        x: 0,
+        y: elevation.ambient.y
+      )
+      .shadow(
+        color: elevation.key.color.color,
+        radius: elevation.key.radius,
+        x: 0,
+        y: elevation.key.y
+      )
+  }
+}
+
+extension View {
+  func forgeElevatedSurface(
+    cornerRadius: CGFloat = 16,
+    surfaceColor: Color? = nil,
+    isFocused: Bool = false
+  ) -> some View {
+    modifier(
+      ForgeElevatedSurfaceModifier(
+        cornerRadius: cornerRadius,
+        surfaceColor: surfaceColor,
+        isFocused: isFocused
+      )
+    )
+  }
+
+  func forgeGlassOverlay(
+    cornerRadius: CGFloat = 14,
+    material: NSVisualEffectView.Material = .popover,
+    blendingMode: NSVisualEffectView.BlendingMode = .withinWindow,
+    isFocused: Bool = false
+  ) -> some View {
+    modifier(
+      ForgeGlassOverlayModifier(
+        cornerRadius: cornerRadius,
+        material: material,
+        blendingMode: blendingMode,
+        isFocused: isFocused
+      )
+    )
   }
 }

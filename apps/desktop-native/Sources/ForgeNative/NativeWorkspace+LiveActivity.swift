@@ -136,7 +136,7 @@ extension NativeWorkspace {
 
   nonisolated static func apiActivityEvents(_ raw: Any?) -> [AgentLiveActivityEvent]? {
     guard let rows = raw as? [[String: Any]], !rows.isEmpty else { return nil }
-    let now = ISO8601DateFormatter().string(from: Date())
+    let now = ForgeISO8601.nowString()
     let events = rows.compactMap { row -> AgentLiveActivityEvent? in
       guard let name = row["name"] as? String else { return nil }
       let ok = row["ok"] as? Bool == true
@@ -296,7 +296,7 @@ extension NativeWorkspace {
     guard activeConversationId == conversationId,
       let kind = payload["kind"] as? String
     else { return }
-    let now = ISO8601DateFormatter().string(from: Date())
+    let now = ForgeISO8601.nowString()
     var title = liveActivity?.lastActivity ?? "正在请求模型"
     var phase = liveActivity?.phase ?? "thinking"
     var events = liveActivity?.events ?? []
@@ -466,7 +466,7 @@ extension NativeWorkspace {
     guard activeConversationId == conversationId,
       let name = payload["name"] as? String
     else { return }
-    let now = ISO8601DateFormatter().string(from: Date())
+    let now = ForgeISO8601.nowString()
     let previousEvents = liveActivity?.events ?? []
     let toolActivityCount = Self.toolActivityCountAfterProgress(
       previousCount: liveActivity?.toolActivityCount ?? 0,

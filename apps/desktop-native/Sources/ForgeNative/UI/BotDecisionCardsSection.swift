@@ -1,52 +1,96 @@
 import SwiftUI
 
-/// Inline human-in-the-loop decision cards and recent resolution receipts inside `BotWorkspaceView`.
+/// Inline human-in-the-loop decision cards and bidirectionally synced resolution receipts
+/// inside `BotChatView` / `AgentSessionView`.
 struct BotDecisionCardsSection: View {
   @ObservedObject var model: NativeWorkspace
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
-  @Binding var recentDecisionReceipts: [(id: String, title: String, outcome: String)]
+  var isBotMode: Bool = true
 
+  @ObservedObject private var botStreamStore = BotStreamStore.shared
+  @State private var resolvingDecisionIds: Set<String> = []
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var syncedReceipts: [BotDecisionSyncReceipt] {
+    botStreamStore.decisionReceipts(forBot: model.selectedBotId)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      if let problem = model.userRequestsError {
-        Text(problem).font(.callout).textSelection(.enabled)
-        Button("刷新核对") { Task { await model.loadUserRequests() } }
-      }
       if !pendingDecisionCards.isEmpty {
-        HStack(spacing: 6) {
-          Text("待决策事项")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(theme.ink.tertiary.color)
-          if pendingDecisionCards.count > 1 {
-            ForgeMetaBadge(text: "\(pendingDecisionCards.count)", tone: .caution)
+        if !isBotMode {
+          HStack(spacing: 6) {
+            Text("待决策事项")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(theme.ink.tertiary.color)
+            if pendingDecisionCards.count > 1 {
+              ForgeMetaBadge(text: "\(pendingDecisionCards.count)", tone: .caution)
+            }
+            Spacer()
           }
-          Spacer()
         }
         ForEach(pendingDecisionCards) { item in
           botDecisionCard(item)
+            .transition(
+              reduceMotion
+                ? .opacity
+                : .asymmetric(
+                  insertion: .move(edge: .bottom).combined(with: .opacity),
+                  removal: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)
+                )
+            )
         }
       }
-      ForEach(recentDecisionReceipts, id: \.id) { receipt in
+      if let error = model.userRequestsError, !error.isEmpty, !pendingDecisionCards.isEmpty {
+        Text(error)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      ForEach(syncedReceipts) { receipt in
         HStack(spacing: 8) {
-          Image(systemName: "checkmark.circle")
-            .font(.system(size: 11.5))
+          ForgeIcon(systemName: "checkmark.circle.fill", size: 12)
             .foregroundStyle(theme.semantic.delivered.color)
-          Text("\(receipt.outcome) · \(receipt.title)")
-            .font(.system(size: 11.5))
+          Text(receipt.displayText)
+            .font(.system(size: 12, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
           Spacer()
+          Button {
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+              botStreamStore.dismissDecisionReceipt(id: receipt.id, botId: receipt.botId)
+            }
+          } label: {
+            ForgeIcon(.x, size: 10.5)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 20, height: 20)
+              .forgeHoverFill(cornerRadius: 5)
+          }
+          .buttonStyle(.plain)
+          .help("收起已同步回执")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(
           theme.surfaces.canvasRecessed.color,
-          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+          in: Capsule()
+        )
+        .overlay(
+          Capsule()
+            .strokeBorder(theme.strokes.hairline.color.opacity(0.6), lineWidth: 0.5)
+        )
+        .transition(
+          reduceMotion
+            ? .opacity
+            : .move(edge: .top).combined(with: .opacity)
         )
       }
     }
+    .animation(
+      reduceMotion ? nil : ForgeTheme.interactiveSpring, value: pendingDecisionCards.map(\.id)
+    )
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: syncedReceipts.map(\.id))
   }
 
   private func botDecisionCard(_ item: DetaillessInboxDedupeItem) -> some View {
@@ -58,93 +102,92 @@ struct BotDecisionCardsSection: View {
       case .failure: return .critical
       }
     }()
-    return VStack(alignment: .leading, spacing: 8) {
+
+    return VStack(alignment: .leading, spacing: 10) {
+      if isBotMode {
+        HStack(spacing: 7) {
+          ForgeBotMascotView(overrideStyle: model.activeBotMascotStyle, scale: 0.21)
+            .frame(width: 20, height: 20)
+          Text(model.activeBot.name)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          ForgeMetaBadge(text: "需要你拍板", tone: tone)
+          Spacer()
+        }
+      }
       HStack(spacing: 8) {
-        ForgeStatusDot(status: item.category.taskStatus)
+        if !isBotMode {
+          ForgeStatusDot(status: item.category.taskStatus, size: 7)
+        }
         Text(req.title)
-          .font(.system(size: 13, weight: .semibold))
+          .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-          .fixedSize(horizontal: false, vertical: true)
-        ForgeMetaBadge(text: item.category.label, tone: tone)
+          .lineLimit(2)
+        if !isBotMode {
+          ForgeMetaBadge(text: item.category.label, tone: tone)
+        }
         if item.occurrenceCount > 1 {
           ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
         }
         Spacer()
-        Button("查看活动") {
-          NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+        if !isBotMode {
+          Button("查看活动") {
+            NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+          }
+          .buttonStyle(.forgeGhost)
         }
-        .buttonStyle(.forgeGhost)
       }
 
       if !req.summary.isEmpty {
         Text(req.summary)
-          .font(.system(size: 12))
+          .font(.system(size: 12.5))
+          .lineSpacing(2)
           .foregroundStyle(theme.ink.secondary.color)
           .fixedSize(horizontal: false, vertical: true)
       }
-      RequestDecisionActions(model: model, request: req) { outcome in
-        recentDecisionReceipts.removeAll { $0.id == req.requestId }
-        recentDecisionReceipts.append((id: req.requestId, title: req.title, outcome: outcome))
-        recentDecisionReceipts = Array(recentDecisionReceipts.suffix(3))
+      if !req.actionRequired.isEmpty {
+        Text(isBotMode ? req.actionRequired : "需要操作：\(req.actionRequired)")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.semantic.decision.color)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      Button("在对话中跟进") {
-        model.draft = "跟进待确认事项「\(req.title)」：\(req.summary)"
+
+      let isResolving = resolvingDecisionIds.contains(req.requestId)
+      HStack(spacing: 8) {
+        UserRequestDecisionActions(
+          request: req, isBusy: isResolving || model.userRequestsLoading
+        ) { decision in
+          resolveDecision(
+            req, decision: decision, dismiss: false,
+            outcomeLabel: decision == "approved" ? "已同意" : "已拒绝")
+        }
+
+        Spacer()
+
+        Button(isBotMode ? "先聊聊细节" : "在对话中跟进") {
+          model.draft = "跟进待确认事项「\(req.title)」：\(req.summary)"
+        }
+        .buttonStyle(.forgeGhost)
       }
-      .disabled(!model.draft.isEmpty)
-      .buttonStyle(.forgeGhost)
     }
-    .padding(12)
-    .background(
-      theme.surfaces.card.color,
-      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+    .padding(isBotMode ? 16 : 14)
+    .forgeElevatedSurface(
+      cornerRadius: isBotMode ? 18 : 16,
+      surfaceColor: theme.surfaces.cardElevated.color
     )
   }
 
-}
-
-struct RequestDecisionActions: View {
-  @ObservedObject var model: NativeWorkspace
-  let request: UserRequestDetail
-  let onConfirmed: (String) -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(request.nextStep)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      if request.supportsGenericDecision {
-        HStack {
-          Button("同意") { submit("approved", outcome: "已记录同意") }
-            .buttonStyle(.forgePrimary)
-          Button("拒绝") { submit("rejected", outcome: "已记录拒绝") }
-            .buttonStyle(.forgeSecondary)
-          Button("关闭请求") { submit("dismissed", outcome: "已关闭请求") }
-            .buttonStyle(.forgeGhost)
-        }
-        .disabled(model.userRequestsLoading || model.userRequestsError != nil)
-      } else if request.actionRequired == "login" {
-        Button("连接与凭据") {
-          NotificationCenter.default.post(
-            name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
-        }
-        .buttonStyle(.forgeSecondary)
-      }
-    }
-  }
-
-  private func submit(_ decision: String, outcome: String) {
+  private func resolveDecision(
+    _ req: UserRequestDetail,
+    decision: String,
+    dismiss: Bool,
+    outcomeLabel: String
+  ) {
+    resolvingDecisionIds.insert(req.requestId)
     Task {
-      if await model.resolveUserRequest(
-        request, decision: decision, dismiss: decision == "dismissed")
-      {
-        onConfirmed(outcome)
-        await model.loadGlobalActivity()
-      }
+      _ = await model.resolveUserRequest(
+        req, decision: decision, dismiss: dismiss, source: .botStream)
+      resolvingDecisionIds.remove(req.requestId)
     }
   }
 }

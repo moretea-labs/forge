@@ -14,6 +14,7 @@ import {
   type LoopRuntimeContext,
 } from './native-agent-state';
 import { handleToolCallTurn } from './native-agent-tools';
+import { isLocalCodexCandidate, CODEX_LOCAL_BINDING } from '../agents/codex-native-transport';
 export { readNativeAgentRun, reconcileUnknownExternalEffects } from './native-agent-state';
 export type {
   CredentialKind,
@@ -144,6 +145,22 @@ function saveCancelledRun(ctx: LoopRuntimeContext): ControlPlaneRecord<NativeAge
   return saveNativeAgentRun(ctx.controllerHome, ctx.state, ctx.revision, 'native_agent_cancelled');
 }
 
+function resolveNativeTransportCredential(
+  provider: RoutableModelCandidate,
+  records: readonly ProviderCredentialRecord[],
+  localCodexTransport?: NativeProviderTransport,
+): CredentialResolution {
+  if (isLocalCodexCandidate(provider) && localCodexTransport) {
+    // The official app-server verifies ChatGPT sign-in at inference time.
+    return { status: 'ready', endpoint: provider.endpoint, credentialRef: CODEX_LOCAL_BINDING };
+  }
+  return resolveProviderCredentialBinding({
+    endpoint: provider.endpoint,
+    credentialRef: provider.credentialBindingRef ?? '',
+    records,
+  });
+}
+
 function handleQuotaExhaustedTurn(ctx: LoopRuntimeContext): ControlPlaneRecord<NativeAgentRunState> | null {
   appendEvent(ctx.state, 'quota_exhausted', ctx.provider);
   const switchCheck = canSwitchModelSafely({
@@ -161,11 +178,7 @@ function handleQuotaExhaustedTurn(ctx: LoopRuntimeContext): ControlPlaneRecord<N
   if (exhaustedTarget) exhaustedTarget.quotaState = 'exhausted';
   const nextRoute = routeModelCandidate({ workType: ctx.workType, candidates: ctx.mutableCandidates });
   const nextProvider = nextRoute.selected;
-  const nextCred = resolveProviderCredentialBinding({
-    endpoint: nextProvider.endpoint,
-    credentialRef: nextProvider.credentialBindingRef ?? '',
-    records: ctx.credentials,
-  });
+  const nextCred = resolveNativeTransportCredential(nextProvider, ctx.credentials, ctx.localCodexTransport);
   if (nextCred.status !== 'ready') throw new Error(nextCred.reason);
   ctx.provider = nextProvider;
   ctx.state.activeProviderId = nextProvider.providerId;
@@ -250,6 +263,7 @@ export async function runNativeAgentLoop(input: {
   credentials: readonly ProviderCredentialRecord[];
   directTools: DirectToolDispatcher;
   transport: NativeProviderTransport;
+  localCodexTransport?: NativeProviderTransport;
   signal?: AbortSignal;
   maxSteps?: number;
   maxTokens?: number;
@@ -257,6 +271,57 @@ export async function runNativeAgentLoop(input: {
   const signal = input.signal ?? new AbortController().signal;
   const runId = input.runId ?? `native_run_${randomUUID().replaceAll('-', '')}`;
   const existing = readNativeAgentRun(input.controllerHome, input.repoId, runId);
+  if (existing) {
+    const saved = existing.value;
+    if (saved.runId !== runId || saved.repoId !== input.repoId || saved.taskId !== input.taskId) {
+      throw new Error('NATIVE_AGENT_RUN_IDENTITY_MISMATCH');
+    }
+    // Read an already completed execution without requiring a provider or
+    // invoking a second model round. A new objective needs a new Run.
+    if (saved.status === 'completed' && !saved.pendingToolDispatch && !saved.hasUnknownExternalEffects) {
+      return existing;
+    }
+    // Recovery belongs to the original Run, even when every provider is
+    // offline. Never route or check credentials before preserving unknown effects.
+    if (saved.pendingToolDispatch || saved.hasUnknownExternalEffects) {
+      if (!saved.pendingToolDispatch && saved.status === 'paused') return existing;
+      const state = structuredClone(saved);
+      const interrupted = state.pendingToolDispatch;
+      if (interrupted) {
+        const now = new Date().toISOString();
+        state.pendingToolDispatch = undefined;
+        state.hasUnknownExternalEffects = true;
+        state.pendingUnknownEffect = {
+          toolName: interrupted.toolName,
+          receiptId: interrupted.receiptId,
+          argsDigest: interrupted.argsDigest,
+          error: 'INTERRUPTED_DURING_TOOL_DISPATCH',
+          detectedAt: now,
+        };
+        appendEvent(
+          state,
+          'unknown_effect_detected',
+          {
+            providerId: saved.activeProviderId,
+            modelId: saved.activeModelId,
+            protocol: saved.activeProtocol,
+          },
+          {
+            toolName: interrupted.toolName,
+            detail: 'INTERRUPTED_DURING_TOOL_DISPATCH:receipt=' + interrupted.receiptId,
+          },
+        );
+      }
+      state.status = 'paused';
+      state.updatedAt = new Date().toISOString();
+      return saveNativeAgentRun(
+        input.controllerHome,
+        state,
+        existing.revision,
+        'native_agent_interrupted_dispatch_paused',
+      );
+    }
+  }
   const maxSteps = input.maxSteps ?? 16;
   const workType =
     existing?.value.workType ??
@@ -267,12 +332,20 @@ export async function runNativeAgentLoop(input: {
     });
 
   const mutableCandidates = input.candidates.map((c) => ({ ...c }));
-  const provider = routeModelCandidate({ workType, candidates: mutableCandidates }).selected;
-  const cred = resolveProviderCredentialBinding({
-    endpoint: provider.endpoint,
-    credentialRef: provider.credentialBindingRef ?? '',
-    records: input.credentials,
-  });
+  // Preserve the active provider when it remains eligible. A newly ranked
+  // default alone is not a reason to switch an existing execution.
+  const previousCandidate =
+    existing &&
+    mutableCandidates.find(
+      (c) =>
+        c.providerId === existing.value.activeProviderId &&
+        c.modelId === existing.value.activeModelId &&
+        c.protocol === existing.value.activeProtocol &&
+        c.availability === 'ready' &&
+        c.quotaState !== 'exhausted',
+    );
+  const provider = previousCandidate || routeModelCandidate({ workType, candidates: mutableCandidates }).selected;
+  const cred = resolveNativeTransportCredential(provider, input.credentials, input.localCodexTransport);
   if (cred.status !== 'ready') throw new Error(cred.reason);
 
   const state = initializeRunState({
@@ -293,40 +366,21 @@ export async function runNativeAgentLoop(input: {
     workType,
     credentials: input.credentials,
     directTools: input.directTools,
+    localCodexTransport: input.localCodexTransport,
     mutableCandidates,
     state,
     provider,
     revision: existing?.revision ?? null,
   };
 
-  if (existing && state.pendingToolDispatch) {
-    const interrupted = state.pendingToolDispatch;
-    const now = new Date().toISOString();
-    state.pendingToolDispatch = undefined;
-    state.hasUnknownExternalEffects = true;
-    state.pendingUnknownEffect = {
-      toolName: interrupted.toolName,
-      receiptId: interrupted.receiptId,
-      argsDigest: interrupted.argsDigest,
-      error: 'INTERRUPTED_DURING_TOOL_DISPATCH',
-      detectedAt: now,
-    };
-    appendEvent(state, 'unknown_effect_detected', provider, {
-      toolName: interrupted.toolName,
-      detail: `INTERRUPTED_DURING_TOOL_DISPATCH:receipt=${interrupted.receiptId}`,
-    });
-    state.status = 'paused';
-    state.updatedAt = now;
-    return saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_interrupted_dispatch_paused');
-  }
-
-  if (existing && state.hasUnknownExternalEffects) {
-    state.status = 'paused';
-    state.updatedAt = new Date().toISOString();
-    return saveNativeAgentRun(input.controllerHome, state, ctx.revision, 'native_agent_blocked_unknown_effect');
-  }
-
   if (existing) {
+    if (
+      state.activeProviderId !== provider.providerId ||
+      state.activeModelId !== provider.modelId ||
+      state.activeProtocol !== provider.protocol
+    ) {
+      appendEvent(state, 'provider_switched', provider, { detail: 'explicit_resume_eligible_candidates' });
+    }
     state.status = 'running';
     state.activeProviderId = provider.providerId;
     state.activeModelId = provider.modelId;
@@ -356,7 +410,9 @@ export async function runNativeAgentLoop(input: {
     const lastToolResult = state.toolResults[state.toolResults.length - 1];
     let turn: NativeProviderTurnResponse;
     try {
-      turn = await input.transport({
+      const transport = isLocalCodexCandidate(ctx.provider) ? ctx.localCodexTransport : input.transport;
+      if (!transport) throw new Error('CODEX_NATIVE_TRANSPORT_NOT_CONFIGURED');
+      turn = await transport({
         provider: ctx.provider,
         credentialRef: ctx.provider.credentialBindingRef ?? '',
         stepIndex: step,

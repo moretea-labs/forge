@@ -1,5 +1,17 @@
-import type { ProjectIdentity, ProjectPlacement, WorkspaceIdentity } from '../../../../packages/kernel/identity/api/index';
-import { projectIdentity, projectPlacement, workspaceIdentity } from '../../../../packages/kernel/identity/api/index';
+import { existsSync, readdirSync, realpathSync, statSync } from 'fs';
+import { basename, join, resolve } from 'path';
+import type {
+  ProjectIdentity,
+  ProjectPlacement,
+  WorkspaceIdentity,
+  WorkspacePlacement,
+} from '../../../../packages/kernel/identity/api/index';
+import {
+  projectIdentity,
+  projectPlacement,
+  workspaceIdentity,
+  workspacePlacement,
+} from '../../../../packages/kernel/identity/api/index';
 import {
   listControlPlaneRecords,
   listControlPlaneRecordsWithinTransaction,
@@ -14,6 +26,7 @@ import {
 } from '../persistence/sqlite-store';
 
 export const WORKSPACE_SEMANTIC_NAMESPACE = 'workspace_semantic';
+export const WORKSPACE_PLACEMENT_NAMESPACE = 'workspace_placement';
 export const PROJECT_SEMANTIC_NAMESPACE = 'project_semantic';
 export const PROJECT_PLACEMENT_NAMESPACE = 'project_placement';
 const PROJECT_REVISION_NAMESPACE = 'project_revision';
@@ -22,14 +35,23 @@ const CONTROLLER_SCOPE = 'controller';
 export interface ProjectRevisionRecord extends ProjectIdentity {
   revision: number;
   recordedAt: string;
-  action: 'project_semantic_create' | 'project_semantic_onboard' | 'project_semantic_write' | 'project_root_requirement_bound';
+  action:
+    | 'project_semantic_create'
+    | 'project_semantic_onboard'
+    | 'project_semantic_write'
+    | 'project_root_requirement_bound';
 }
 
 function writeProjectRevisionWithinTransaction(
   database: SqliteDatabase,
   input: { value: ProjectIdentity; revision: number; recordedAt: string; action: ProjectRevisionRecord['action'] },
 ): void {
-  const value: ProjectRevisionRecord = { ...input.value, revision: input.revision, recordedAt: input.recordedAt, action: input.action };
+  const value: ProjectRevisionRecord = {
+    ...input.value,
+    revision: input.revision,
+    recordedAt: input.recordedAt,
+    action: input.action,
+  };
   writeControlPlaneRecordWithinTransaction(database, {
     namespace: PROJECT_REVISION_NAMESPACE,
     scope: value.projectId,
@@ -50,13 +72,16 @@ export function bindProjectRootRequirementWithinTransaction(
 ): ProjectIdentity {
   const projectId = String(projectIdInput ?? '').trim();
   const requirementId = String(requirementIdInput ?? '').trim();
-  if (!projectId || !requirementId || requirementId.length > 160) throw new Error('PROJECT_ROOT_REQUIREMENT_ID_INVALID');
+  if (!projectId || !requirementId || requirementId.length > 160)
+    throw new Error('PROJECT_ROOT_REQUIREMENT_ID_INVALID');
   const projects = listControlPlaneRecordsWithinTransaction<ProjectIdentity>(database, {
-    namespace: PROJECT_SEMANTIC_NAMESPACE, limit: 1_000,
+    namespace: PROJECT_SEMANTIC_NAMESPACE,
+    limit: 1_000,
   });
   if (projects.length >= 1_000) throw new Error('PROJECT_IDENTITY_LOOKUP_LIMIT');
   const matches = projects.filter(({ value }) => value.projectId === projectId);
-  if (matches.length !== 1) throw new Error(matches.length ? `PROJECT_IDENTITY_AMBIGUOUS:${projectId}` : `PROJECT_NOT_FOUND:${projectId}`);
+  if (matches.length !== 1)
+    throw new Error(matches.length ? `PROJECT_IDENTITY_AMBIGUOUS:${projectId}` : `PROJECT_NOT_FOUND:${projectId}`);
   const current = matches[0]!;
   if ((current.value.status ?? 'active') === 'archived') throw new Error(`PROJECT_ARCHIVED:${projectId}`);
   if (current.value.rootRequirementId && current.value.rootRequirementId !== requirementId) {
@@ -65,11 +90,19 @@ export function bindProjectRootRequirementWithinTransaction(
   if (current.value.rootRequirementId === requirementId) return current.value;
   const updated = projectIdentity({ ...current.value, rootRequirementId: requirementId });
   const written = writeControlPlaneRecordWithinTransaction(database, {
-    namespace: PROJECT_SEMANTIC_NAMESPACE, scope: updated.workspaceId, key: updated.projectId,
-    schemaVersion: 1, value: updated, action: 'project_root_requirement_bound', expectedRevision: current.revision,
+    namespace: PROJECT_SEMANTIC_NAMESPACE,
+    scope: updated.workspaceId,
+    key: updated.projectId,
+    schemaVersion: 1,
+    value: updated,
+    action: 'project_root_requirement_bound',
+    expectedRevision: current.revision,
   });
   writeProjectRevisionWithinTransaction(database, {
-    value: written.value, revision: written.revision, recordedAt, action: 'project_root_requirement_bound',
+    value: written.value,
+    revision: written.revision,
+    recordedAt,
+    action: 'project_root_requirement_bound',
   });
   return written.value;
 }
@@ -98,28 +131,53 @@ export interface EnsureProjectWorkspaceBindingResult {
   createdPlacement: boolean;
 }
 
-export function writeWorkspaceIdentity(input: { controllerHome: string; value: Omit<WorkspaceIdentity, 'schemaVersion'> | WorkspaceIdentity; expectedRevision?: number | null }): ControlPlaneRecord<WorkspaceIdentity> {
+export function writeWorkspaceIdentity(input: {
+  controllerHome: string;
+  value: Omit<WorkspaceIdentity, 'schemaVersion'> | WorkspaceIdentity;
+  expectedRevision?: number | null;
+}): ControlPlaneRecord<WorkspaceIdentity> {
   const value = workspaceIdentity(input.value);
   return writeControlPlaneRecord(input.controllerHome, {
-    namespace: WORKSPACE_SEMANTIC_NAMESPACE, scope: CONTROLLER_SCOPE, key: value.workspaceId, schemaVersion: 1, value,
-    action: 'workspace_semantic_write', expectedRevision: input.expectedRevision,
+    namespace: WORKSPACE_SEMANTIC_NAMESPACE,
+    scope: CONTROLLER_SCOPE,
+    key: value.workspaceId,
+    schemaVersion: 1,
+    value,
+    action: 'workspace_semantic_write',
+    expectedRevision: input.expectedRevision,
   });
 }
 
-export function readWorkspaceIdentity(controllerHome: string, workspaceId: string): ControlPlaneRecord<WorkspaceIdentity> | undefined {
+export function readWorkspaceIdentity(
+  controllerHome: string,
+  workspaceId: string,
+): ControlPlaneRecord<WorkspaceIdentity> | undefined {
   return readControlPlaneRecord(controllerHome, WORKSPACE_SEMANTIC_NAMESPACE, CONTROLLER_SCOPE, workspaceId.trim());
 }
 
 export function listWorkspaceIdentities(controllerHome: string): ControlPlaneRecord<WorkspaceIdentity>[] {
-  return listControlPlaneRecords<WorkspaceIdentity>(controllerHome, { namespace: WORKSPACE_SEMANTIC_NAMESPACE, scope: CONTROLLER_SCOPE, limit: 1_000 });
+  return listControlPlaneRecords<WorkspaceIdentity>(controllerHome, {
+    namespace: WORKSPACE_SEMANTIC_NAMESPACE,
+    scope: CONTROLLER_SCOPE,
+    limit: 1_000,
+  });
 }
 
-export function writeProjectIdentity(input: { controllerHome: string; value: Omit<ProjectIdentity, 'schemaVersion'> | ProjectIdentity; expectedRevision?: number | null }): ControlPlaneRecord<ProjectIdentity> {
+export function writeProjectIdentity(input: {
+  controllerHome: string;
+  value: Omit<ProjectIdentity, 'schemaVersion'> | ProjectIdentity;
+  expectedRevision?: number | null;
+}): ControlPlaneRecord<ProjectIdentity> {
   let value = projectIdentity(input.value);
   const workspace = readWorkspaceIdentity(input.controllerHome, value.workspaceId);
   if (!workspace) throw new Error(`PROJECT_WORKSPACE_NOT_FOUND: ${value.workspaceId}`);
   return withControlPlaneTransaction(input.controllerHome, (database) => {
-    const current = readControlPlaneRecordWithinTransaction<ProjectIdentity>(database, PROJECT_SEMANTIC_NAMESPACE, value.workspaceId, value.projectId);
+    const current = readControlPlaneRecordWithinTransaction<ProjectIdentity>(
+      database,
+      PROJECT_SEMANTIC_NAMESPACE,
+      value.workspaceId,
+      value.projectId,
+    );
     if (current?.value.rootRequirementId) {
       if (value.rootRequirementId && value.rootRequirementId !== current.value.rootRequirementId) {
         throw new Error('PROJECT_ROOT_REQUIREMENT_BINDING_REQUIRES_REQUIREMENT_TRANSACTION');
@@ -129,43 +187,78 @@ export function writeProjectIdentity(input: { controllerHome: string; value: Omi
       throw new Error('PROJECT_ROOT_REQUIREMENT_BINDING_REQUIRES_REQUIREMENT_TRANSACTION');
     }
     const record = writeControlPlaneRecordWithinTransaction(database, {
-      namespace: PROJECT_SEMANTIC_NAMESPACE, scope: value.workspaceId, key: value.projectId, schemaVersion: 1, value,
-      action: 'project_semantic_write', expectedRevision: input.expectedRevision,
+      namespace: PROJECT_SEMANTIC_NAMESPACE,
+      scope: value.workspaceId,
+      key: value.projectId,
+      schemaVersion: 1,
+      value,
+      action: 'project_semantic_write',
+      expectedRevision: input.expectedRevision,
     });
     writeProjectRevisionWithinTransaction(database, {
-      value: record.value, revision: record.revision, recordedAt: record.updatedAt,
+      value: record.value,
+      revision: record.revision,
+      recordedAt: record.updatedAt,
       action: record.revision === 1 ? 'project_semantic_create' : 'project_semantic_write',
     });
     return record;
   });
 }
 
-export function readProjectIdentity(controllerHome: string, workspaceId: string, projectId: string): ControlPlaneRecord<ProjectIdentity> | undefined {
+export function readProjectIdentity(
+  controllerHome: string,
+  workspaceId: string,
+  projectId: string,
+): ControlPlaneRecord<ProjectIdentity> | undefined {
   return readControlPlaneRecord(controllerHome, PROJECT_SEMANTIC_NAMESPACE, workspaceId.trim(), projectId.trim());
 }
 
-export function listProjectIdentities(controllerHome: string, workspaceId: string): ControlPlaneRecord<ProjectIdentity>[] {
-  return listControlPlaneRecords<ProjectIdentity>(controllerHome, { namespace: PROJECT_SEMANTIC_NAMESPACE, scope: workspaceId.trim(), limit: 1_000 });
+export function listProjectIdentities(
+  controllerHome: string,
+  workspaceId: string,
+): ControlPlaneRecord<ProjectIdentity>[] {
+  return listControlPlaneRecords<ProjectIdentity>(controllerHome, {
+    namespace: PROJECT_SEMANTIC_NAMESPACE,
+    scope: workspaceId.trim(),
+    limit: 1_000,
+  });
 }
 
 export function listAllProjectIdentities(controllerHome: string): ControlPlaneRecord<ProjectIdentity>[] {
-  return listControlPlaneRecords<ProjectIdentity>(controllerHome, { namespace: PROJECT_SEMANTIC_NAMESPACE, limit: 1_000 });
+  return listControlPlaneRecords<ProjectIdentity>(controllerHome, {
+    namespace: PROJECT_SEMANTIC_NAMESPACE,
+    limit: 1_000,
+  });
 }
 
-export function listProjectPlacements(controllerHome: string, forgeInstanceId: string): ControlPlaneRecord<ProjectPlacement>[] {
-  return listControlPlaneRecords<ProjectPlacement>(controllerHome, { namespace: PROJECT_PLACEMENT_NAMESPACE, scope: forgeInstanceId.trim(), limit: 1_000 });
+export function listProjectPlacements(
+  controllerHome: string,
+  forgeInstanceId: string,
+): ControlPlaneRecord<ProjectPlacement>[] {
+  return listControlPlaneRecords<ProjectPlacement>(controllerHome, {
+    namespace: PROJECT_PLACEMENT_NAMESPACE,
+    scope: forgeInstanceId.trim(),
+    limit: 1_000,
+  });
 }
 
 export function listProjectRevisionRecords(
-  controllerHome: string, projectId: string, currentRevision: number, limit = 200,
+  controllerHome: string,
+  projectId: string,
+  currentRevision: number,
+  limit = 200,
 ): ProjectRevisionRecord[] {
   const boundedLimit = Math.max(1, Math.min(Math.trunc(limit), 1_000));
-  if (!Number.isSafeInteger(currentRevision) || currentRevision < 1) throw new Error('PROJECT_HISTORY_REVISION_INVALID');
+  if (!Number.isSafeInteger(currentRevision) || currentRevision < 1)
+    throw new Error('PROJECT_HISTORY_REVISION_INVALID');
   return withControlPlaneReadDatabase(controllerHome, (database) => {
     const history: ProjectRevisionRecord[] = [];
     for (let revision = currentRevision; revision >= 1 && history.length < boundedLimit; revision--) {
       const record = readControlPlaneRecordWithinTransaction<ProjectRevisionRecord>(
-        database, PROJECT_REVISION_NAMESPACE, projectId.trim(), String(revision),
+        database,
+        PROJECT_REVISION_NAMESPACE,
+        projectId.trim(),
+        String(revision),
       );
       if (record) history.push(record.value);
     }
@@ -189,7 +282,10 @@ export function createProjectIdentity(input: {
     if (projects.some(({ value: current }) => current.projectId === value.projectId)) {
       throw new Error(`PROJECT_ALREADY_EXISTS: ${value.projectId}`);
     }
-    if (value.sourceFingerprint && projects.some(({ value: current }) => current.sourceFingerprint === value.sourceFingerprint)) {
+    if (
+      value.sourceFingerprint &&
+      projects.some(({ value: current }) => current.sourceFingerprint === value.sourceFingerprint)
+    ) {
       throw new Error('PROJECT_SOURCE_IDENTITY_ALREADY_EXISTS');
     }
 
@@ -200,8 +296,12 @@ export function createProjectIdentity(input: {
       value.workspaceId,
     );
     if (!workspace) {
-      if (value.workspaceId !== DEFAULT_PERSONAL_WORKSPACE_ID) throw new Error(`PROJECT_WORKSPACE_NOT_FOUND: ${value.workspaceId}`);
-      const workspaceValue = workspaceIdentity({ workspaceId: value.workspaceId, title: DEFAULT_PERSONAL_WORKSPACE_TITLE });
+      if (value.workspaceId !== DEFAULT_PERSONAL_WORKSPACE_ID)
+        throw new Error(`PROJECT_WORKSPACE_NOT_FOUND: ${value.workspaceId}`);
+      const workspaceValue = workspaceIdentity({
+        workspaceId: value.workspaceId,
+        title: DEFAULT_PERSONAL_WORKSPACE_TITLE,
+      });
       workspace = writeControlPlaneRecordWithinTransaction(database, {
         namespace: WORKSPACE_SEMANTIC_NAMESPACE,
         scope: CONTROLLER_SCOPE,
@@ -232,19 +332,34 @@ export function createProjectIdentity(input: {
   });
 }
 
-export function writeProjectPlacement(input: { controllerHome: string; value: Omit<ProjectPlacement, 'schemaVersion'> | ProjectPlacement; expectedRevision?: number | null }): ControlPlaneRecord<ProjectPlacement> {
+export function writeProjectPlacement(input: {
+  controllerHome: string;
+  value: Omit<ProjectPlacement, 'schemaVersion'> | ProjectPlacement;
+  expectedRevision?: number | null;
+}): ControlPlaneRecord<ProjectPlacement> {
   const value = projectPlacement(input.value);
   return writeControlPlaneRecord(input.controllerHome, {
-    namespace: PROJECT_PLACEMENT_NAMESPACE, scope: value.forgeInstanceId, key: value.projectId, schemaVersion: 1, value,
-    action: 'project_placement_write', expectedRevision: input.expectedRevision,
+    namespace: PROJECT_PLACEMENT_NAMESPACE,
+    scope: value.forgeInstanceId,
+    key: value.projectId,
+    schemaVersion: 1,
+    value,
+    action: 'project_placement_write',
+    expectedRevision: input.expectedRevision,
   });
 }
 
-export function readProjectPlacement(controllerHome: string, forgeInstanceId: string, projectId: string): ControlPlaneRecord<ProjectPlacement> | undefined {
+export function readProjectPlacement(
+  controllerHome: string,
+  forgeInstanceId: string,
+  projectId: string,
+): ControlPlaneRecord<ProjectPlacement> | undefined {
   return readControlPlaneRecord(controllerHome, PROJECT_PLACEMENT_NAMESPACE, forgeInstanceId.trim(), projectId.trim());
 }
 
-export function ensureProjectWorkspaceBinding(input: EnsureProjectWorkspaceBindingInput): EnsureProjectWorkspaceBindingResult {
+export function ensureProjectWorkspaceBinding(
+  input: EnsureProjectWorkspaceBindingInput,
+): EnsureProjectWorkspaceBindingResult {
   const preferredProjectId = input.preferredProjectId?.trim();
   const fallbackProjectId = input.fallbackProjectId?.trim();
   const candidateProjectId = preferredProjectId || fallbackProjectId;
@@ -272,18 +387,28 @@ export function ensureProjectWorkspaceBinding(input: EnsureProjectWorkspaceBindi
     const exact = exactMatches[0]?.value;
     const sameSource = sourceMatches[0]?.value;
     if (exact && sameSource && exact.projectId !== sameSource.projectId) {
-      throw new Error(`PROJECT_IDENTITY_SOURCE_ALIAS_CONFLICT: project=${exact.projectId} source_project=${sameSource.projectId}`);
+      throw new Error(
+        `PROJECT_IDENTITY_SOURCE_ALIAS_CONFLICT: project=${exact.projectId} source_project=${sameSource.projectId}`,
+      );
     }
     if (preferredProjectId && sameSource && sameSource.projectId !== preferredProjectId) {
-      throw new Error(`PROJECT_IDENTITY_SOURCE_ALIAS_CONFLICT: declared=${preferredProjectId} existing=${sameSource.projectId}`);
+      throw new Error(
+        `PROJECT_IDENTITY_SOURCE_ALIAS_CONFLICT: declared=${preferredProjectId} existing=${sameSource.projectId}`,
+      );
     }
 
     const existingProject = exact ?? sameSource;
-    if (existingProject?.sourceFingerprint && sourceFingerprint && existingProject.sourceFingerprint !== sourceFingerprint) {
+    if (
+      existingProject?.sourceFingerprint &&
+      sourceFingerprint &&
+      existingProject.sourceFingerprint !== sourceFingerprint
+    ) {
       throw new Error(`PROJECT_IDENTITY_SOURCE_MISMATCH: ${existingProject.projectId}`);
     }
     if (preferredProjectId && existingProject && existingProject.projectId !== preferredProjectId) {
-      throw new Error(`PROJECT_IDENTITY_DECLARATION_MISMATCH: declared=${preferredProjectId} existing=${existingProject.projectId}`);
+      throw new Error(
+        `PROJECT_IDENTITY_DECLARATION_MISMATCH: declared=${preferredProjectId} existing=${existingProject.projectId}`,
+      );
     }
 
     const projectId = existingProject?.projectId ?? candidateProjectId;
@@ -311,7 +436,11 @@ export function ensureProjectWorkspaceBinding(input: EnsureProjectWorkspaceBindi
     }
 
     let projectRecord = existingProject
-      ? projects.find((entry) => entry.value.workspaceId === existingProject.workspaceId && entry.value.projectId === existingProject.projectId)
+      ? projects.find(
+          (entry) =>
+            entry.value.workspaceId === existingProject.workspaceId &&
+            entry.value.projectId === existingProject.projectId,
+        )
       : undefined;
     let createdProject = false;
     if (!projectRecord) {
@@ -349,7 +478,9 @@ export function ensureProjectWorkspaceBinding(input: EnsureProjectWorkspaceBindi
     if (repositoryPlacements.length > 1) throw new Error('PROJECT_REPOSITORY_PLACEMENT_AMBIGUOUS');
     const repositoryPlacement = repositoryPlacements[0]?.value;
     if (repositoryPlacement && repositoryPlacement.projectId !== projectId) {
-      throw new Error(`PROJECT_REPOSITORY_ALREADY_BOUND: repository=${input.repositoryId} existing=${repositoryPlacement.projectId} requested=${projectId}`);
+      throw new Error(
+        `PROJECT_REPOSITORY_ALREADY_BOUND: repository=${input.repositoryId} existing=${repositoryPlacement.projectId} requested=${projectId}`,
+      );
     }
 
     let placementRecord = readControlPlaneRecordWithinTransaction<ProjectPlacement>(
@@ -359,7 +490,9 @@ export function ensureProjectWorkspaceBinding(input: EnsureProjectWorkspaceBindi
       projectId,
     );
     if (placementRecord && placementRecord.value.repositoryId !== input.repositoryId) {
-      throw new Error(`PROJECT_PLACEMENT_REPOSITORY_CONFLICT: project=${projectId} existing=${placementRecord.value.repositoryId} requested=${input.repositoryId}`);
+      throw new Error(
+        `PROJECT_PLACEMENT_REPOSITORY_CONFLICT: project=${projectId} existing=${placementRecord.value.repositoryId} requested=${input.repositoryId}`,
+      );
     }
     let createdPlacement = false;
     if (!placementRecord) {
@@ -393,21 +526,154 @@ export function ensureProjectWorkspaceBinding(input: EnsureProjectWorkspaceBindi
 
 /** Resolve semantic project through current placement; never derive identity from a path. */
 export function resolveProjectForRepositoryPlacement(input: {
-  controllerHome: string; forgeInstanceId: string; repositoryId: string; checkoutId?: string; projectId?: string;
+  controllerHome: string;
+  forgeInstanceId: string;
+  repositoryId: string;
+  checkoutId?: string;
+  projectId?: string;
 }): ProjectIdentity | undefined {
   const placements = listControlPlaneRecords<ProjectPlacement>(input.controllerHome, {
-    namespace: PROJECT_PLACEMENT_NAMESPACE, scope: input.forgeInstanceId, limit: 1000,
+    namespace: PROJECT_PLACEMENT_NAMESPACE,
+    scope: input.forgeInstanceId,
+    limit: 1000,
   });
   if (placements.length >= 1000) throw new Error('PROJECT_PLACEMENT_LOOKUP_LIMIT');
-  const matches = placements.filter(({ value }) => value.repositoryId === input.repositoryId
-    && (!value.checkoutId || value.checkoutId === input.checkoutId)
-    && (!input.projectId || value.projectId === input.projectId));
+  const matches = placements.filter(
+    ({ value }) =>
+      value.repositoryId === input.repositoryId &&
+      (!value.checkoutId || value.checkoutId === input.checkoutId) &&
+      (!input.projectId || value.projectId === input.projectId),
+  );
   if (matches.length > 1) throw new Error('PROJECT_PLACEMENT_AMBIGUOUS');
   const placement = matches[0]?.value;
   if (!placement) return undefined;
-  const projects = listControlPlaneRecords<ProjectIdentity>(input.controllerHome, { namespace: PROJECT_SEMANTIC_NAMESPACE, limit: 1000 });
+  const projects = listControlPlaneRecords<ProjectIdentity>(input.controllerHome, {
+    namespace: PROJECT_SEMANTIC_NAMESPACE,
+    limit: 1000,
+  });
   if (projects.length >= 1000) throw new Error('PROJECT_IDENTITY_LOOKUP_LIMIT');
   const identities = projects.filter(({ value }) => value.projectId === placement.projectId);
   if (identities.length !== 1) throw new Error('PROJECT_PLACEMENT_IDENTITY_UNRESOLVED');
   return identities[0]!.value;
+}
+
+export function writeWorkspacePlacement(input: {
+  controllerHome: string;
+  value: Omit<WorkspacePlacement, 'schemaVersion'> | WorkspacePlacement;
+  expectedRevision?: number | null;
+}): ControlPlaneRecord<WorkspacePlacement> {
+  const value = workspacePlacement(input.value);
+  const workspace = readWorkspaceIdentity(input.controllerHome, value.workspaceId);
+  if (!workspace) throw new Error(`WORKSPACE_NOT_FOUND: ${value.workspaceId}`);
+  return writeControlPlaneRecord(input.controllerHome, {
+    namespace: WORKSPACE_PLACEMENT_NAMESPACE,
+    scope: value.forgeInstanceId,
+    key: value.workspaceId,
+    schemaVersion: 1,
+    value,
+    action: 'workspace_placement_write',
+    expectedRevision: input.expectedRevision,
+  });
+}
+
+export function readWorkspacePlacement(
+  controllerHome: string,
+  forgeInstanceId: string,
+  workspaceId: string,
+): ControlPlaneRecord<WorkspacePlacement> | undefined {
+  return readControlPlaneRecord(
+    controllerHome,
+    WORKSPACE_PLACEMENT_NAMESPACE,
+    forgeInstanceId.trim(),
+    workspaceId.trim(),
+  );
+}
+
+export function listWorkspacePlacements(
+  controllerHome: string,
+  forgeInstanceId: string,
+): ControlPlaneRecord<WorkspacePlacement>[] {
+  return listControlPlaneRecords<WorkspacePlacement>(controllerHome, {
+    namespace: WORKSPACE_PLACEMENT_NAMESPACE,
+    scope: forgeInstanceId.trim(),
+    limit: 1_000,
+  });
+}
+
+const DEFAULT_WORKSPACE_IGNORED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'DerivedData',
+  '.build',
+  '.swiftpm',
+  '.idea',
+  '.vscode',
+  '.Trash',
+  'dist',
+  'build',
+]);
+
+const PROJECT_SIGNAL_FILES = [
+  '.git',
+  'package.json',
+  'Package.swift',
+  'pyproject.toml',
+  'Cargo.toml',
+  'go.mod',
+  '.obsidian',
+  'AGENTS.md',
+  'README.md',
+];
+
+export interface DiscoveredWorkspaceProjectCandidate {
+  path: string;
+  name: string;
+  hasGit: boolean;
+  signals: string[];
+}
+
+export function discoverWorkspaceDirectoryCandidates(input: {
+  rootPath: string;
+  scanDepth?: number;
+  ignorePatterns?: string[];
+  includePlainDirectories?: boolean;
+}): DiscoveredWorkspaceProjectCandidate[] {
+  const resolvedRoot = resolve(input.rootPath);
+  if (!existsSync(resolvedRoot) || !statSync(resolvedRoot).isDirectory()) return [];
+  const canonicalRoot = realpathSync(resolvedRoot);
+  const maxDepth = Math.min(Math.max(1, input.scanDepth ?? 1), 3);
+  const ignored = new Set([...DEFAULT_WORKSPACE_IGNORED_DIRS, ...(input.ignorePatterns ?? [])]);
+  const results: DiscoveredWorkspaceProjectCandidate[] = [];
+
+  function walk(dir: string, depth: number): void {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith('.') || ignored.has(entry.name)) continue;
+      const childPath = join(dir, entry.name);
+      const signals = PROJECT_SIGNAL_FILES.filter((marker) => existsSync(join(childPath, marker)));
+      const hasGit = signals.includes('.git');
+      if (signals.length > 0 || input.includePlainDirectories) {
+        results.push({
+          path: childPath,
+          name: basename(childPath),
+          hasGit,
+          signals,
+        });
+        if (hasGit) continue;
+      }
+      if (depth < maxDepth) {
+        walk(childPath, depth + 1);
+      }
+    }
+  }
+
+  walk(canonicalRoot, 1);
+  return results;
 }

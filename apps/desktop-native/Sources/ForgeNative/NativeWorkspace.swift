@@ -8,61 +8,80 @@ final class NativeWorkspace: ObservableObject {
   @Published var page: NativePage = .agent
   // Presentation mode only; does not own a second execution or project state.
   // 1A: cold start is Agent conversation, not the Zen workbench.
-  @Published var zenMode = false
-  @Published var zenScreen: ZenScreen = .board
-  @Published var zenFocusedRequirementId: String?
-  @Published var navigationBackStack: [NativeNavigationEntry] = []
-  @Published var projectDetailReturnContext: NativeProjectDetailReturnContext?
-  @Published var projects: [ForgeProject] = []
-  @Published var projectsLoading = true
-  @Published var projectsError: String?
-  @Published var semanticProjects: [ForgeSemanticProject] = []
-  @Published var semanticProjectsLoading = false
-  @Published var semanticProjectsError: String?
-  @Published var selectedProjectId: String?
+  let zenStore = ZenAndRecordsStore()
+  let navigationStore = NavigationAndSearchStore()
+  let projectCatalogStore = ProjectCatalogStore()
+  @Published var projects: [ForgeProject] = [] { didSet { projectionRevision &+= 1 } }
+  @Published var semanticProjects: [ForgeSemanticProject] = [] {
+    didSet { projectionRevision &+= 1 }
+  }
+  @Published var selectedProjectId: String? { didSet { projectionRevision &+= 1 } }
   var semanticProjectListRequestGeneration = 0
   var projectListRequestGeneration = 0
   var workspaceRefreshRequestGeneration = 0
   var projectRepositoryRequestGeneration = 0
-  @Published var projectRepositoryRefreshRevision = 0
   var planningPageRequestGeneration = 0
-  @Published var repoId: String?
+  @Published var repoId: String? { didSet { projectionRevision &+= 1 } }
   @Published var checkoutId: String?
+  @Published var bots: [ForgeBotProfile] = []
+  @Published var selectedBotId: String = ForgeBotProfile.defaultId
   @Published var threads: [ChatThread] = []
   @Published var selectedThreadId: String?
   @Published var conversationScrollRequest: ConversationScrollRequest?
-  // Read/write through the selected ChatThread: one owner for both the
-  // visible composer and its persisted draft across conversation switches.
+  let composerState = ForgeComposerState()
+  // Read/write through composerState so typing never mutates `@Published var threads`.
   var draft: String {
-    get { thread?.pendingDraft ?? "" }
+    get { composerState.text }
     set {
-      guard let index = threads.firstIndex(where: { $0.id == selectedThreadId }) else { return }
-      let value = newValue.isEmpty ? nil : newValue
-      guard threads[index].pendingDraft != value else { return }
-      threads[index].pendingDraft = value
+      guard composerState.text != newValue else { return }
+      composerState.text = newValue
       scheduleComposerPersistence()
     }
   }
   var draftSaveTask: Task<Void, Never>?
+  var loadedThreadIds: Set<String> = []
+  var threadAccessOrder: [String] = []
+  var dirtyThreadIds: Set<String> = []
+  var deletedThreadIds: Set<String> = []
+  var projectionRevision: UInt64 = 0
+  private var cachedPendingDecisionCardsRevision: UInt64 = .max
+  private var cachedPendingDecisionCardsStorage: [DetaillessInboxDedupeItem] = []
+  private var cachedScopedActivityRevision: UInt64 = .max
+  private var cachedScopedActivityStorage: [DetaillessActivityItem] = []
+  var cachedBotDecisionCardsRevision: UInt64 = .max
+  var cachedBotDecisionCardsByBotId: [String: [DetaillessInboxDedupeItem]] = [:]
+
   private func scheduleComposerPersistence() {
     draftSaveTask?.cancel()
     draftSaveTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(400))
-      guard !Task.isCancelled else { return }
-      self?.persist()
+      guard !Task.isCancelled, let self else { return }
+      let activeDraft = self.composerState.text.isEmpty ? nil : self.composerState.text
+      let entries = self.threads.prefix(100).map { item -> ThreadIndexEntry in
+        var copy = item
+        if copy.id == self.selectedThreadId { copy.pendingDraft = activeDraft }
+        return ThreadIndexEntry(from: copy)
+      }
+      let index = ThreadStorageIndex(
+        entries: entries,
+        selectedThreadId: self.selectedThreadId,
+        selectedProjectId: self.selectedProjectId,
+        repoId: self.repoId,
+        checkoutId: self.checkoutId,
+        bots: self.bots,
+        selectedBotId: self.selectedBotId
+      )
+      let storeURL = self.store
+      Task.detached(priority: .utility) {
+        await ThreadPersistenceActor.shared.writeIndex(index, to: storeURL)
+      }
     }
   }
-  @Published var search = ""
-  @Published var showSearch = false
-  @Published var userRequests: [UserRequestDetail] = []
-  @Published var userRequestsLoading = false
+  @Published var userRequests: [UserRequestDetail] = [] { didSet { projectionRevision &+= 1 } }
+  let userRequestsStatusStore = UserRequestsStatusStore()
   var userRequestsRequestGeneration = 0
   var userRequestsLoadingRepoId: String?
-  @Published var userRequestsError: String?
-  @Published var userRequestsPossiblyTruncated = false
-  @Published var userRequestsTotalCount: Int?
   @Published var busy = false
-  @Published var agentProfileConsultingId: String?
   @Published var activeConversationId: String?
   var activeConversationGeneration = 0
   var activeApiTurn: ForgeApiTurn?
@@ -71,8 +90,6 @@ final class NativeWorkspace: ObservableObject {
   var sessionRecalledThreadIds: Set<String> = []
   var activeKnowledgeRecall: Task<KnowledgeRecallDetail, Error>?
   var cancelRequestedBeforeTurn = false
-  @Published var repositoryAccessMode = "request"
-  @Published var repositoryAccessLoading = false
   var repositoryAccessRequestGeneration = 0
   var pendingImageURLs: [URL] {
     get { (thread?.pendingImagePaths ?? []).map { URL(fileURLWithPath: $0) } }
@@ -106,28 +123,34 @@ final class NativeWorkspace: ObservableObject {
       persist()
     }
   }
-  @Published var checkoutRoot: URL?
-  @Published var checkoutBranch: String?
-  @Published var checkoutContextLoading = false
+  let gitContextStore = GitContextStore()
 
   var checkoutIsAvailable: Bool {
     checkoutId != nil && Self.checkoutPathIsGitWorktree(checkoutRoot)
   }
-  @Published var agentChanges: AgentGitDiff?
-  @Published var changesLoading = false
   var agentChangesRequestGeneration = 0
   var projectContextGeneration = 0
   let streamState = AgentStreamState()
-  @Published var liveActivity: AgentLiveActivity? {
-    didSet { streamState.liveActivity = liveActivity }
+  struct BotFollowUpItem: Identifiable, Equatable {
+    let id = UUID()
+    let botId: String
+    let threadId: String
+    let text: String
   }
-  // Transient model deltas. Only a finished turn becomes canonical thread history.
-  @Published var streamedAnswer = "" {
-    didSet { streamState.streamedAnswer = streamedAnswer }
+
+  /// Bot mode always-append follow-up queue scoped by `(botId, threadId)` (never leaks across Bots).
+  @Published var pendingBotFollowUps: [BotFollowUpItem] = []
+  var draftsByBotId: [String: String] = [:]
+
+  var activePendingBotFollowUps: [BotFollowUpItem] {
+    guard let threadId = selectedThreadId else { return [] }
+    return pendingBotFollowUps.filter { $0.botId == selectedBotId && $0.threadId == threadId }
   }
-  @Published var streamedReasoning = "" {
-    didSet { streamState.streamedReasoning = streamedReasoning }
+
+  var isActiveThreadBusy: Bool {
+    busy && (activeConversationId == nil || activeConversationId == selectedThreadId)
   }
+
   var connection: String {
     Self.connectionLabel(connectionStatus, loading: connectionLoading)
   }
@@ -138,87 +161,33 @@ final class NativeWorkspace: ObservableObject {
     Self.runtimeDescription(runtimeStatus, loading: runtimeLoading)
   }
   @Published var error: String?
-  @Published var zenRefinementActive = false
-  @Published var zenRefinementRound = 0
   var zenRefinementThreadId: String?
   var zenRefinementCancelRequested = false
-  @Published var zenGitHubBoardItems: [ZenGitHubBoardItem] = []
-  @Published var zenGitHubBoardConfigured: Bool?
-  @Published var zenGitHubBoardTruncated = false
-  @Published var zenGitHubBoardError: String?
-  @Published var zenGitHubBoardLoading = false
+  let zenBoardStore = ZenGitHubBoardStore()
   var zenGitHubBoardRequestGeneration = 0
-  @Published var globalActivityRecords: [ForgeRecord] = []
-  @Published var globalActivityLoading = false
-  @Published var globalActivityError: String?
-  @Published var records: [ForgeRecord] = []
-  @Published var selectedRecord: String?
-  @Published var recordDetail: SemanticRecordDetail?
-  @Published var autopilotStatus: AutopilotStatusDetail?
-  @Published var planningAutopilotStatuses: [String: AutopilotStatusDetail] = [:]
-  @Published var planningAutopilotStatusError: String?
-  // Unknown effects stay attached to their original Requirement and execution context.
-  // Page/record invalidation must not erase an outcome that has not been read back.
-  @Published var unresolvedAutopilotOutcomes: Set<AutopilotOutcomeContext> = []
-  @Published var autopilotLoading = false
+  @Published var records: [ForgeRecord] = [] { didSet { projectionRevision &+= 1 } }
+  let globalActivityStore = GlobalActivityStore()
+  let automationStore = AutomationWorkspaceStore()
+  @Published var planningAutopilotStatuses: [String: AutopilotStatusDetail] = [:] {
+    didSet { projectionRevision &+= 1 }
+  }
   var autopilotRequestGeneration = 0
   var autopilotControlPending = false
-  @Published var detail = ""
-  @Published var schedules: [ProjectScheduleDetail] = []
-  @Published var schedulesRepoId: String?
-  @Published var schedulesError: String?
-  @Published var schedulesReadLoading = false
-  @Published var schedulesActionLoading = false
   var scheduleActionRepoId: String?
   var scheduleRequestGeneration = 0
   var schedulesLoading: Bool { schedulesReadLoading || schedulesActionLoading }
-  @Published var plugins: [ProjectPluginDetail] = []
-  @Published var pluginsLoading = false
   var pluginsRequestGeneration = 0
-  @Published var runtimeStatus: RuntimeStatusDetail?
-  @Published var runtimeDiagnostics: RuntimeDiagnosticsDetail?
-  @Published var runtimeLoading = false
-  @Published var connectionStatus: ControllerConnectionDetail?
-  @Published var connectionLoading = false
-  @Published var pluginManagement: [PluginManagementItem] = []
-  @Published var pluginManagementLoading = false
-  @Published var pluginManagementError: String?
-  @Published var toolSurface: ToolSurfaceDetail?
-  @Published var toolSurfaceLoading = false
-  @Published var toolSurfaceError: String?
-  @Published var agentExtensions: AgentExtensionInventory?
-  @Published var agentExtensionsLoading = false
-  @Published var agentExtensionsError: String?
+  let runtimeStore = RuntimeConnectionStore()
+  let extensionsStore = ExtensionsWorkspaceStore()
   let extensionHost = ForgeExtensionHostCoordinator()
-  @Published var extensionCatalogLoading = false
-  @Published var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot?
-  @Published var pluginAuthorizationRequestedPluginId: String?
-  @Published var pluginAuthorizationLoading = false
-  @Published var pluginAuthorizationError: String?
-  @Published var workflowCatalog: [WorkflowCatalogItem] = []
-  @Published var eventRules: [EventAutomationRuleItem] = []
-  @Published var workflowGovernanceLoading = false
-  @Published var workflowGovernanceError: String?
+  let governanceStore = WorkflowGovernanceStore()
   @Published var brokeredCredentials: [BrokeredCredentialConnectionItem] = []
   @Published var brokeredCredentialsLoading = false
   @Published var brokeredCredentialsError: String?
-  @Published var securityScanReport: LocalSecurityScanReport?
-  @Published var securityScanLoading = false
-  @Published var securityScanError: String?
-  @Published var knowledgeQuery = ""
-  @Published var knowledgeResult: KnowledgeAuditDetail?
-  @Published var knowledgeLoading = false
+  let knowledgeStore = KnowledgeWorkspaceStore()
   var knowledgeSearchRequestGeneration = 0
-  @Published var localApiSettings: LocalApiSettingsDetail?
-  @Published var codexChatgptStatus: CodexChatgptStatus?
-  @Published var codexChatgptChecking = false
-  @Published var codexChatgptLoggingIn = false
+  let settingsStore = SettingsWorkspaceStore()
   @Published var managedApiCredentials: [ManagedApiCredentialDetail] = []
-  @Published var settingsLoading = false
-  @Published var initialRefreshCompleted = false
-  @Published var registeringProject = false
-  @Published var projectRegistrationError: String?
-  @Published var onboardingReturnToAgent = false
   let store: URL
 
   init(store: URL? = nil) {
@@ -226,30 +195,52 @@ final class NativeWorkspace: ObservableObject {
       store
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("ForgeNative/conversations.json")
-    if let bytes = try? Data(contentsOf: self.store),
-      let snapshot = try? NativeWorkspaceStore.decode(bytes)
-    {
-      threads = Array(snapshot.threads.prefix(100))
-      selectedProjectId = snapshot.selectedProjectId
-      repoId = snapshot.repoId
-      checkoutId = snapshot.checkoutId
-      if let savedThreadId = snapshot.selectedThreadId,
-        threads.contains(where: { $0.id == savedThreadId })
-      {
-        selectedThreadId = savedThreadId
-      } else if snapshot.repoId == nil,
-        let assistantMain =
-          threads.first(where: { $0.repoId == nil && !$0.messages.isEmpty })
-          ?? threads.first(where: { $0.repoId == nil })
-      {
-        selectedThreadId = assistantMain.id
-      } else if let first = threads.first {
-        selectedThreadId = first.id
+    if let loaded = ThreadStorageEngine.loadInitial(from: self.store) {
+      let savedThreads = Array(loaded.threads.prefix(100))
+      let interrupted = savedThreads.contains { $0.pendingClientTurn != nil }
+      threads = Self.recoverPendingClientTurns(savedThreads)
+      loadedThreadIds = loaded.loadedThreadIds
+      selectedProjectId = loaded.selectedProjectId
+      repoId = loaded.repoId
+      checkoutId = loaded.checkoutId
+      selectedThreadId = loaded.selectedThreadId
+      bots = loaded.bots
+      if let savedBotId = loaded.selectedBotId, bots.contains(where: { $0.id == savedBotId }) {
+        selectedBotId = savedBotId
       }
+      if loaded.migratedFromLegacy {
+        dirtyThreadIds.formUnion(threads.map(\.id))
+      }
+      if interrupted, let selectedThreadId {
+        dirtyThreadIds.insert(selectedThreadId)
+      }
+      if interrupted || loaded.migratedFromLegacy { persist() }
+    }
+    if bots.isEmpty {
+      bots = [
+        ForgeBotProfile(
+          id: ForgeBotProfile.defaultId,
+          name: "默认助手",
+          mascotStyleRaw: ForgeMascotStore.shared.style.rawValue
+        )
+      ]
+    }
+    if !bots.contains(where: { $0.id == selectedBotId }), let firstBot = bots.first {
+      selectedBotId = firstBot.id
+    }
+    for idx in threads.indices where threads[idx].botId == nil {
+      threads[idx].botId = ForgeBotProfile.defaultId
     }
     if threads.isEmpty {
-      newThread()
+      newThread(botId: selectedBotId)
+    } else if let current = threads.first(where: { $0.id == selectedThreadId }),
+      let threadBotId = current.botId,
+      bots.contains(where: { $0.id == threadBotId })
+    {
+      selectedBotId = threadBotId
     }
+    ForgeMascotStore.shared.style = activeBotMascotStyle
+    composerState.text = threads.first(where: { $0.id == selectedThreadId })?.pendingDraft ?? ""
     // 1A: empty/bootstrap store opens Agent with the draft thread selected.
     page = .agent
     zenMode = false
@@ -265,7 +256,45 @@ final class NativeWorkspace: ObservableObject {
     else { return nil }
     return repoId
   }
-  var thread: ChatThread? { threads.first { $0.id == selectedThreadId } }
+  var thread: ChatThread? {
+    guard var item = threads.first(where: { $0.id == selectedThreadId }) else { return nil }
+    item.pendingDraft = composerState.text.isEmpty ? nil : composerState.text
+    return item
+  }
+
+  var cachedPendingDecisionCards: [DetaillessInboxDedupeItem] {
+    if cachedPendingDecisionCardsRevision != projectionRevision {
+      cachedPendingDecisionCardsStorage = DetaillessInboxProjectionEngine.build(
+        from: relevantUserRequests,
+        includeResolved: false
+      )
+      cachedPendingDecisionCardsRevision = projectionRevision
+    }
+    return cachedPendingDecisionCardsStorage
+  }
+
+  var cachedScopedActivityItems: [DetaillessActivityItem] {
+    if cachedScopedActivityRevision != projectionRevision {
+      cachedScopedActivityStorage = DetaillessActivityProjectionEngine.build(
+        records: records,
+        autopilotStatuses: planningAutopilotStatuses,
+        projectName: semanticProject?.displayName ?? project?.displayName
+      )
+      cachedScopedActivityRevision = projectionRevision
+    }
+    return cachedScopedActivityStorage
+  }
+  var activeBot: ForgeBotProfile {
+    bots.first(where: { $0.id == selectedBotId })
+      ?? bots.first
+      ?? ForgeBotProfile(
+        id: ForgeBotProfile.defaultId,
+        name: "默认助手",
+        mascotStyleRaw: ForgeMascotStore.shared.style.rawValue
+      )
+  }
+  var activeBotMascotStyle: ForgeBotMascotStyle { activeBot.mascotStyle }
+
   var relevantUserRequests: [UserRequestDetail] {
     Self.relevantUserRequestRows(userRequests, repoId: repoId)
   }
@@ -478,8 +507,12 @@ final class NativeWorkspace: ObservableObject {
   var visibleThreads: [ChatThread] {
     let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
     return threads.filter { t in
-      needle.isEmpty || t.title.localizedCaseInsensitiveContains(needle)
-        || (t.pendingDraft?.localizedCaseInsensitiveContains(needle) == true)
+      let effectiveDraft =
+        (t.id == selectedThreadId)
+        ? (composerState.text.isEmpty ? nil : composerState.text)
+        : t.pendingDraft
+      return needle.isEmpty || t.title.localizedCaseInsensitiveContains(needle)
+        || (effectiveDraft?.localizedCaseInsensitiveContains(needle) == true)
         || t.messages.contains { message in
           message.text.localizedCaseInsensitiveContains(needle)
             || (message.attachmentNames ?? []).contains {

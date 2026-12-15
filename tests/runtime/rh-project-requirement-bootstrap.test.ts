@@ -508,7 +508,7 @@ describe('rh_project Requirement bootstrap', () => {
       }),
     );
     expect(listed.status).toBe('ok');
-    expect(listed.data).toMatchObject({ bounded: true, limit: 100, authority: 'semantic_context_only' });
+    expect(listed.data).toMatchObject({ bounded: true, limit: 100, authority: 'forge_requirement' });
     expect(listed.data.requirements).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -803,6 +803,21 @@ describe('rh_project Requirement bootstrap', () => {
     expect(properties.search_query).toMatchObject({ type: 'string', maxLength: 256 });
     expect(properties.operation.enum).toContain('requirement_get');
     expect(properties.operation.enum).toContain('requirement_revise');
+
+    const globalList = structured(
+      await callRuntimeTool(globalContext, 'rh_project', {
+        operation: 'requirement_list',
+        limit: 100,
+      }),
+    );
+    expect(globalList.status).toBe('ok');
+    expect(globalList.data.requirements).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ requirementId: 'REQ-FILTER-A-URGENT', projectId: 'project-filter-a' }),
+        expect.objectContaining({ requirementId: 'REQ-FILTER-B-HIGH', projectId: 'project-filter-b' }),
+        expect.objectContaining({ requirementId: 'REQ-FILTER-STANDALONE', projectId: 'project-filter-standalone' }),
+      ]),
+    );
 
     const projectList = structured(
       await callRuntimeTool(globalContext, 'rh_project', {
@@ -1835,8 +1850,13 @@ describe('rh_project Requirement bootstrap', () => {
     expect(repeatedCreate.data.planContractCreated).toBe(false);
     expect(repeatedCreate.data.repairRequired).toBe(true);
     expect(repeatedCreate.suggestedNextActions[0]).toMatchObject({
-      operation: 'repair',
-      payload: { plan_id: 'PLAN-LEGACY-MALFORMED', repair_operation: 'repair', dry_run: false },
+      tool: 'capability_execute',
+      operation: 'execute',
+      payload: {
+        capability_id: 'controller.project_semantics',
+        action: 'repair',
+        arguments: { plan_id: 'PLAN-LEGACY-MALFORMED', repair_operation: 'repair', dry_run: false },
+      },
     });
 
     const diagnosed = structured(

@@ -1,0 +1,423 @@
+import SwiftUI
+
+// MARK: - Two-Column Distribution Charts
+
+struct UsageBreakdownSection: View {
+  let data: UsageAnalyticsSnapshot
+  let threads: [ChatThread]
+  let projects: [ForgeProject]
+  @Binding var distributionMode: UsageDimension
+  @Binding var breakdownDimension: UsageDimension
+  @Binding var filter: UsageFilterState
+  @Binding var expandedRowIds: Set<String>
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 28) {
+      distributionBody
+      projectDistributionBody
+      breakdownBody
+    }
+  }
+
+  private var distributionBody: some View {
+    HStack(alignment: .top, spacing: 32) {
+      // Left: Work Mode & Auto Routing Distribution
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          Text("工作模式分布")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Spacer()
+          if data.autoRoutedMessages > 0 {
+            ForgeMetaBadge(
+              text: String(format: "Auto %.0f%%", data.autoRoutedShare * 100.0),
+              tone: .positive,
+              showDot: true
+            )
+          }
+        }
+
+        if data.workModeRows.isEmpty {
+          ForgeInlineEmptyNotice("暂无工作模式记录。")
+        } else {
+          // Segmented proportion bar
+          GeometryReader { geo in
+            HStack(spacing: 2) {
+              ForEach(Array(data.workModeRows.enumerated()), id: \.element.id) { idx, row in
+                let width = max(6, geo.size.width * CGFloat(row.share))
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                  .fill(modeColor(for: row.id, index: idx))
+                  .frame(width: width)
+              }
+            }
+          }
+          .frame(height: 8)
+          .clipShape(Capsule())
+
+          VStack(spacing: 8) {
+            ForEach(Array(data.workModeRows.enumerated()), id: \.element.id) { idx, row in
+              Button {
+                if let mode = UsageWorkMode(rawValue: row.id) {
+                  filter.workMode = (filter.workMode == mode) ? nil : mode
+                }
+              } label: {
+                HStack(spacing: 8) {
+                  Circle()
+                    .fill(modeColor(for: row.id, index: idx))
+                    .frame(width: 7, height: 7)
+                  Text(row.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.ink.primary.color)
+                  Spacer()
+                  Text("\(row.messages) 次")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.ink.secondary.color)
+                  Text(
+                    row.tokens > 0
+                      ? UsageAnalyticsEngine.formatCompact(row.tokens)
+                      : String(format: "%.0f%%", row.share * 100.0)
+                  )
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .frame(minWidth: 46, alignment: .trailing)
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      // Right: Provider / Model / Bot Distribution Bar Chart
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          Text("\(distributionMode.title)排行")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Spacer()
+          HStack(spacing: 2) {
+            ForEach([UsageDimension.provider, .model, .bot]) { dim in
+              let active = distributionMode == dim
+              Button {
+                distributionMode = dim
+              } label: {
+                Text(dim.title)
+                  .font(.system(size: 11, weight: active ? .medium : .regular))
+                  .foregroundStyle(active ? theme.ink.primary.color : theme.ink.secondary.color)
+                  .padding(.horizontal, 7)
+                  .frame(height: 21)
+                  .background(
+                    active ? theme.surfaces.controlSecondary.color : .clear,
+                    in: Capsule()
+                  )
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .padding(2)
+          .background(theme.surfaces.canvasRecessed.color.opacity(0.65), in: Capsule())
+        }
+
+        let rows = data.rows(for: distributionMode)
+        if rows.isEmpty {
+          ForgeInlineEmptyNotice("暂无\(distributionMode.title)分布数据。")
+        } else {
+          VStack(spacing: 9) {
+            ForEach(Array(rows.prefix(5).enumerated()), id: \.element.id) { _, row in
+              Button {
+                applyDistributionTap(row: row, dimension: distributionMode)
+              } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                  HStack {
+                    Text(row.title)
+                      .font(
+                        .system(
+                          size: 12, design: distributionMode == .model ? .monospaced : .default)
+                      )
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    Spacer()
+                    Text("\(row.messages) 次")
+                      .font(.system(size: 11))
+                      .foregroundStyle(theme.ink.secondary.color)
+                    if row.tokens > 0 {
+                      Text(UsageAnalyticsEngine.formatCompact(row.tokens))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                  }
+                  GeometryReader { barGeo in
+                    ZStack(alignment: .leading) {
+                      Capsule().fill(theme.surfaces.canvasRecessed.color)
+                      Capsule()
+                        .fill(theme.semantic.accent.color.opacity(0.78))
+                        .frame(width: max(6, barGeo.size.width * CGFloat(row.share)))
+                    }
+                  }
+                  .frame(height: 4)
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
+  private func modeColor(for modeId: String, index: Int) -> Color {
+    switch UsageWorkMode(rawValue: modeId) {
+    case .autoRoute: return theme.semantic.running.color
+    case .botMode: return theme.semantic.accent.color
+    case .agentMode: return theme.semantic.decision.color
+    case .preferencePin: return theme.semantic.delivered.color
+    case .none:
+      return index == 0 ? theme.semantic.accent.color : theme.ink.secondary.color
+    }
+  }
+
+  private func applyDistributionTap(row: UsageBreakdownRow, dimension: UsageDimension) {
+    switch dimension {
+    case .provider:
+      filter.provider = (filter.provider == row.title) ? nil : row.title
+    case .model:
+      filter.model = (filter.model == row.title) ? nil : row.title
+    case .bot:
+      filter.botId = (filter.botId == row.id) ? nil : row.id
+    case .workMode:
+      if let mode = UsageWorkMode(rawValue: row.id) {
+        filter.workMode = (filter.workMode == mode) ? nil : mode
+      }
+    case .date:
+      filter.pinnedDateBucket = (filter.pinnedDateBucket == row.id) ? nil : row.id
+    }
+  }
+
+  // MARK: - Multi-Dimensional Breakdown Table
+
+  private struct ProjectUsageRow: Identifiable {
+    let id: String
+    let name: String
+    let count: Int
+    let tokens: Int
+    let missing: Int
+  }
+
+  private func computeProjectRows() -> [ProjectUsageRow] {
+    var grouped: [String: [ChatThread]] = [:]
+    for thread in threads {
+      grouped[thread.repoId ?? "", default: []].append(thread)
+    }
+    var rows: [ProjectUsageRow] = []
+    for (repoId, items) in grouped {
+      let name =
+        repoId.isEmpty
+        ? "未绑定项目"
+        : (projects.first(where: { $0.repoId == repoId })?.displayName ?? repoId)
+      var tokens = 0
+      var missing = 0
+      for item in items {
+        for msg in item.messages where msg.role == "assistant" {
+          if let usage = msg.usage {
+            tokens += usage.totalTokens
+          } else {
+            missing += 1
+          }
+        }
+      }
+      rows.append(
+        ProjectUsageRow(
+          id: repoId, name: name, count: items.count, tokens: tokens, missing: missing))
+    }
+    return rows.sorted { $0.tokens > $1.tokens }
+  }
+
+  private var projectDistributionBody: some View {
+    let projectRows = computeProjectRows()
+    let totalReceipts = data.receiptMessages
+    let missingReceipts = max(0, data.assistantMessages - totalReceipts)
+
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("按项目用量分布")
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer()
+        Text("回执覆盖 \(totalReceipts)/\(data.assistantMessages) · \(missingReceipts) 无用量回执")
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+      if projectRows.isEmpty {
+        ForgeInlineEmptyNotice("暂无项目用量分布。")
+      } else {
+        ForgeListContainer {
+          ForEach(Array(projectRows.prefix(6).enumerated()), id: \.element.id) { idx, row in
+            HStack(spacing: 10) {
+              Text(row.name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.ink.primary.color)
+                .lineLimit(1)
+              Spacer()
+              if row.missing > 0 {
+                ForgeMetaBadge(text: "\(row.missing) 无用量回执", tone: .caution)
+              }
+              Text("\(row.count) 会话")
+                .font(.system(size: 11))
+                .foregroundStyle(theme.ink.tertiary.color)
+              Text(row.tokens > 0 ? UsageAnalyticsEngine.formatCompact(row.tokens) : "—")
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.ink.secondary.color)
+                .frame(minWidth: 56, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            if idx < min(projectRows.count, 6) - 1 {
+              Divider().opacity(0.35)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private var breakdownBody: some View {
+    let rows = data.rows(for: breakdownDimension)
+    return VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("多维明细")
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer()
+        HStack(spacing: 2) {
+          ForEach(UsageDimension.allCases) { dim in
+            let active = breakdownDimension == dim
+            Button {
+              breakdownDimension = dim
+            } label: {
+              Text(dim.breakdownLabel)
+                .font(.system(size: 11, weight: active ? .medium : .regular))
+                .foregroundStyle(active ? theme.ink.primary.color : theme.ink.secondary.color)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(
+                  active ? theme.surfaces.controlSecondary.color : .clear,
+                  in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(2)
+        .background(theme.surfaces.canvasRecessed.color.opacity(0.65), in: Capsule())
+      }
+
+      if rows.isEmpty {
+        ForgeInlineEmptyNotice("当前筛选条件下暂无明细记录。")
+      } else {
+        ForgeListContainer {
+          ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+            breakdownRowView(row: row, showDivider: idx < rows.count - 1)
+          }
+        }
+      }
+    }
+  }
+
+  private func breakdownRowView(row: UsageBreakdownRow, showDivider: Bool) -> some View {
+    let isExpanded = Binding<Bool>(
+      get: { expandedRowIds.contains(row.id) },
+      set: { next in
+        if next {
+          expandedRowIds.insert(row.id)
+        } else {
+          expandedRowIds.remove(row.id)
+        }
+      }
+    )
+    return ForgeDisclosureRow(
+      isExpanded: isExpanded,
+      showDivider: showDivider,
+      summary: {
+        breakdownRowSummary(row: row)
+      },
+      detail: {
+        breakdownRowDetail(row: row)
+      }
+    )
+  }
+
+  private func breakdownRowSummary(row: UsageBreakdownRow) -> some View {
+    let tokenText =
+      row.tokens > 0 ? "\(UsageAnalyticsEngine.formatCompact(row.tokens)) tok" : "未上报"
+    return HStack(spacing: 10) {
+      ForgeIcon(systemName: row.iconSystemName, size: ForgeRhythm.compactIconSize)
+        .foregroundStyle(theme.ink.secondary.color)
+        .frame(width: 16, height: 16)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(row.title)
+          .font(
+            .system(
+              size: 12.5,
+              weight: .medium,
+              design: breakdownDimension == .model ? .monospaced : .default
+            )
+          )
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        Text(row.subtitle)
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.tertiary.color)
+          .lineLimit(1)
+      }
+      Spacer()
+      if row.missingReceipts > 0 {
+        ForgeMetaBadge(text: "\(row.missingReceipts) 无回执", tone: .caution)
+      }
+      Text("\(row.messages) 次")
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.secondary.color)
+        .frame(minWidth: 44, alignment: .trailing)
+      Text(tokenText)
+        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+        .foregroundStyle(row.tokens > 0 ? theme.ink.primary.color : theme.ink.tertiary.color)
+        .frame(minWidth: 72, alignment: .trailing)
+    }
+  }
+
+  private func breakdownRowDetail(row: UsageBreakdownRow) -> some View {
+    let inputStr = UsageAnalyticsEngine.formatCompact(row.inputTokens)
+    let outputStr = UsageAnalyticsEngine.formatCompact(row.outputTokens)
+    let shareStr = String(format: "%.1f%%", row.share * 100.0)
+    return VStack(alignment: .leading, spacing: 6) {
+      if row.tokens > 0 {
+        Text("输入 \(inputStr) · 输出 \(outputStr) · 占比 \(shareStr)")
+          .font(.system(size: 11))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+      ForEach(row.children.prefix(8)) { sub in
+        HStack(spacing: 8) {
+          Text(sub.label)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+          Spacer()
+          Text(sub.detail)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+          if sub.tokens > 0 {
+            Text(UsageAnalyticsEngine.formatCompact(sub.tokens))
+              .font(.system(size: 11, weight: .medium, design: .monospaced))
+              .foregroundStyle(theme.ink.primary.color)
+              .frame(minWidth: 52, alignment: .trailing)
+          }
+        }
+      }
+    }
+    .padding(.leading, 26)
+  }
+}

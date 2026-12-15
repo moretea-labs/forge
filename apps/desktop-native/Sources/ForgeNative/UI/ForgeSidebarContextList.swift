@@ -1,220 +1,381 @@
 import AppKit
+import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Contextual middle section of the desktop sidebar:
-/// registered workspaces on `.project`, recent conversation threads otherwise.
+/// Unified scrollable sidebar body (Codex-style):
+/// primary navigation tools, enabled subsystems, collapsible library links,
+/// Bot switcher, Pinned threads, Projects quick-access, and Recent threads
+/// all scroll together in one continuous ForgeScrollView.
 struct ForgeSidebarContextList: View {
   @ObservedObject var model: NativeWorkspace
   let destination: DetaillessDestination
   let activeSubsystemId: String?
+  let enabledSubsystems: [ForgeExtensionRegistryEntry]
+  let pendingInboxCount: Int
+  let runningCount: Int
+  @Binding var libraryExpanded: Bool
   let onSelectDestination: (DetaillessDestination) -> Void
+  let onSelectSubsystem: (String) -> Void
+  let onOpenSubsystemsCatalog: () -> Void
   let onOpenCommandPalette: () -> Void
   let onAddLocalProject: () -> Void
 
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("forge.v4.showProjectsInSidebar") private var showProjectsInSidebar = false
+  @State private var projectsExpanded = true
+  @State private var showAllRecentThreads = false
   @State private var renamingThreadId: String?
+  @State private var hoveredThreadId: String?
+  @State private var activeActionThreadId: String?
   @State private var renameDraft = ""
+  @State private var editingBotSheet: ForgeBotProfile?
+  @State private var creatingBotSheet = false
+  @State private var botSwitcherPresented = false
   @FocusState private var renameInputFocused: Bool
 
-  var body: some View {
-    if destination == .project && activeSubsystemId == nil {
-      registeredProjectsList
-    } else {
-      recentThreadsList
+  private var historyThreads: [ChatThread] {
+    model.activeBotThreads.filter {
+      $0.hasMessages || ($0.id == model.activeConversationId && model.busy) || $0.isPinned == true
     }
   }
 
-  private var registeredProjectsList: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack {
-        Text("已注册工作区")
-          .font(.system(size: 10.5, weight: .semibold))
-          .foregroundStyle(theme.ink.tertiary.color)
-        Spacer()
-        Button {
-          onAddLocalProject()
-        } label: {
-          Image(systemName: "plus")
-            .font(.system(size: 10.5, weight: .medium))
+  private var pinnedThreads: [ChatThread] {
+    historyThreads.filter { $0.isPinned == true }
+  }
+
+  private var recentThreads: [ChatThread] {
+    historyThreads.filter { $0.isPinned != true }
+  }
+
+  var body: some View {
+    ForgeScrollView {
+      LazyVStack(alignment: .leading, spacing: 2) {
+        ForgeSidebarToolsSection(
+          destination: destination,
+          activeSubsystemId: activeSubsystemId,
+          enabledSubsystems: enabledSubsystems,
+          pendingInboxCount: pendingInboxCount,
+          runningCount: runningCount,
+          libraryExpanded: $libraryExpanded,
+          onSelectDestination: onSelectDestination,
+          onSelectSubsystem: onSelectSubsystem,
+          onOpenSubsystemsCatalog: onOpenSubsystemsCatalog
+        )
+        botContextHeader
+        if !pinnedThreads.isEmpty {
+          pinnedThreadsSection
+        }
+        if showProjectsInSidebar {
+          ForgeSidebarProjectsSection(
+            projects: model.projects,
+            activeRepoId: model.repoId,
+            runningRepoId: model.busy ? model.thread?.repoId : nil,
+            destination: destination,
+            projectsExpanded: $projectsExpanded,
+            onOpenProject: { repoId in
+              if destination != .project {
+                onSelectDestination(.bot)
+              }
+              model.openProject(repoId)
+            },
+            onAddLocalProject: onAddLocalProject
+          )
+        }
+        recentThreadsSection
+      }
+      .padding(.horizontal, 8)
+      .padding(.top, 4)
+      .padding(.bottom, 12)
+    }
+    .sheet(isPresented: $creatingBotSheet) {
+      BotEditorSheet(
+        input: BotEditorInput(
+          bots: model.bots,
+          apiProfiles: model.localApiSettings?.profiles ?? [],
+          codexSignedIn: model.codexChatgptStatus?.signedIn == true,
+          projects: model.projects
+        ),
+        editingBot: nil,
+        onSave: { name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
+          _ = model.createBot(
+            name: name, mascotStyle: style, roleSummary: role,
+            systemInstructions: instructions, defaultProvider: provider,
+            defaultModel: defaultModel, defaultRepoId: repoId,
+            boundWorkspaceIds: workspaceIds.isEmpty ? nil : workspaceIds
+          )
+        },
+        onDismiss: { creatingBotSheet = false }
+      )
+    }
+    .sheet(item: $editingBotSheet) { bot in
+      BotEditorSheet(
+        input: BotEditorInput(
+          bots: model.bots,
+          apiProfiles: model.localApiSettings?.profiles ?? [],
+          codexSignedIn: model.codexChatgptStatus?.signedIn == true,
+          projects: model.projects
+        ),
+        editingBot: bot,
+        onSave: { name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
+          model.updateBot(
+            bot.id, name: name, mascotStyle: style, roleSummary: .some(role),
+            systemInstructions: .some(instructions), defaultProvider: .some(provider),
+            defaultModel: .some(defaultModel), defaultRepoId: .some(repoId),
+            boundWorkspaceIds: .some(workspaceIds.isEmpty ? nil : workspaceIds)
+          )
+        },
+        onDelete: { model.deleteBot(bot.id) },
+        onDismiss: { editingBotSheet = nil }
+      )
+    }
+  }
+
+  // MARK: - Active Bot Switcher
+
+  private var botContextHeader: some View {
+    HStack(spacing: 4) {
+      Button {
+        botSwitcherPresented.toggle()
+      } label: {
+        HStack(spacing: 5) {
+          ForgeBotMascotView(
+            isTyping: model.busy,
+            overrideStyle: model.activeBotMascotStyle,
+            scale: 0.16
+          )
+          .frame(width: 15, height: 15)
+          Text(model.activeBot.name)
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 22, height: 22)
-            .forgeHoverFill(cornerRadius: 5)
+            .lineLimit(1)
+          ForgeIcon(.chevronDown, size: 9)
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 22)
+        .forgeHoverFill(cornerRadius: 6)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .fixedSize()
+      .help("切换 Bot 实例或进入 Bot 管理（按 Bot 隔离对话）")
+      .popover(isPresented: $botSwitcherPresented, arrowEdge: .bottom) {
+        ForgeCompactBotMenuPopover(
+          bots: model.bots,
+          selectedBotId: model.selectedBotId,
+          onSelectBot: { model.selectBot($0) },
+          onCreateBot: { creatingBotSheet = true },
+          onEditActiveBot: { editingBotSheet = model.activeBot },
+          manageTitle: "管理全部 Bot…",
+          onManageBots: {
+            NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+          },
+          onDismiss: { botSwitcherPresented = false }
+        )
+      }
+
+      Spacer(minLength: 4)
+
+      Button {
+        creatingBotSheet = true
+      } label: {
+        ForgeIcon(.plus, size: 12)
+          .foregroundStyle(theme.ink.tertiary.color)
+          .frame(width: 22, height: 22)
+          .forgeHoverFill(cornerRadius: 6)
+      }
+      .buttonStyle(.plain)
+      .help("新建 Bot")
+
+      Button {
+        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+      } label: {
+        ForgeIcon(.slidersHorizontal, size: 11.5)
+          .foregroundStyle(theme.ink.tertiary.color)
+          .frame(width: 22, height: 22)
+          .forgeHoverFill(cornerRadius: 6)
+      }
+      .buttonStyle(.plain)
+      .help("管理 Bot 实例")
+    }
+    .padding(.horizontal, 4)
+    .padding(.top, 14)
+    .padding(.bottom, 2)
+  }
+
+  // MARK: - Pinned Threads
+
+  @ViewBuilder
+  private var pinnedThreadsSection: some View {
+    sidebarSectionHeader("已置顶")
+    ForEach(pinnedThreads) { item in
+      threadRow(item)
+    }
+  }
+
+  // MARK: - Recent Threads
+
+  @ViewBuilder
+  private var recentThreadsSection: some View {
+    let limit = showAllRecentThreads ? recentThreads.count : 18
+    let visibleThreads = Array(recentThreads.prefix(limit))
+
+    sidebarSectionHeader("最近对话")
+    if recentThreads.isEmpty && pinnedThreads.isEmpty {
+      Text("暂无历史对话")
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    } else if recentThreads.isEmpty {
+      Text("暂无其他近期对话")
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    ForEach(visibleThreads) { item in
+      threadRow(item)
+    }
+
+    if recentThreads.count > 18 && !showAllRecentThreads {
+      HStack(spacing: 4) {
+        Button {
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            showAllRecentThreads = true
+          }
+        } label: {
+          Text("展开其余 \(recentThreads.count - 18) 条")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("添加本地工作区")
-      }
-      .padding(.horizontal, 12)
-      .padding(.top, 8)
+        .forgeHoverFill(cornerRadius: 7)
 
-      ScrollView {
-        LazyVStack(spacing: 2) {
-          if model.projects.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-              Text("暂无已注册工作区")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.tertiary.color)
-              Button("添加本地工作区") {
-                onAddLocalProject()
-              }
-              .buttonStyle(.forgeSecondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          }
-          ForEach(model.projects) { project in
-            let isSelected = project.repoId == model.repoId
-            Button {
-              model.openProject(project.repoId)
-            } label: {
-              HStack(spacing: 7) {
-                Image(systemName: isSelected ? "folder.fill" : "folder")
-                  .font(.system(size: 11))
-                  .foregroundStyle(
-                    isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
-                  )
-                  .frame(width: 14)
-                Text(project.displayName)
-                  .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                  .foregroundStyle(
-                    isSelected ? theme.ink.primary.color : theme.ink.secondary.color
-                  )
-                  .lineLimit(1)
-                Spacer(minLength: 0)
-              }
-              .padding(.horizontal, 10)
-              .frame(height: 28)
-              .background(
-                isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-              )
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .forgeHoverFill(cornerRadius: 7)
-          }
+        Spacer(minLength: 2)
+
+        Button {
+          onOpenCommandPalette()
+        } label: {
+          ForgeIcon(.search, size: 12)
+            .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 24, height: 24)
+            .forgeHoverFill(cornerRadius: 6)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .buttonStyle(.plain)
+        .help("在命令面板中搜索全部对话 (⌘K)")
       }
     }
   }
 
-  private var recentThreadsList: some View {
-    let historyThreads = model.threads.filter {
-      !$0.messages.isEmpty || ($0.id == model.activeConversationId && model.busy)
-    }
-    return VStack(alignment: .leading, spacing: 4) {
-      HStack {
-        Text("最近对话")
-          .font(.system(size: 10.5, weight: .semibold))
-          .foregroundStyle(theme.ink.tertiary.color)
-        Spacer()
-      }
-      .padding(.horizontal, 12)
-      .padding(.top, 8)
+  private func sidebarSectionHeader(_ title: String) -> some View {
+    Text(title)
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(theme.ink.tertiary.color)
+      .padding(.horizontal, 10)
+      .padding(.top, 10)
+      .padding(.bottom, 2)
+  }
 
-      ScrollView {
-        LazyVStack(spacing: 2) {
-          if historyThreads.isEmpty {
-            Text("暂无历史对话")
-              .font(.system(size: 11.5))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 8)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-          ForEach(historyThreads.prefix(15)) { item in
-            let isSelected =
-              activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
-            let isThreadBusy = model.busy && item.id == model.selectedThreadId
-            if renamingThreadId == item.id {
-              TextField("输入对话标题…", text: $renameDraft)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(theme.ink.primary.color)
-                .focused($renameInputFocused)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                  theme.surfaces.input.color,
-                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-                .onAppear {
-                  renameInputFocused = true
-                }
-                .onSubmit {
-                  model.renameThread(item.id, to: renameDraft)
-                  renamingThreadId = nil
-                }
-                .onExitCommand {
-                  renamingThreadId = nil
-                }
-            } else {
-              Button {
-                onSelectDestination(.bot)
-                model.selectThread(item.id)
-              } label: {
-                HStack(spacing: 6) {
-                  if isThreadBusy {
-                    ForgeStatusDot(status: .running, size: 6)
-                  }
-                  Text(item.title.isEmpty ? "新对话" : item.title)
-                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(
-                      isSelected ? theme.ink.primary.color : theme.ink.secondary.color
-                    )
-                    .lineLimit(1)
-                  Spacer(minLength: 4)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                  isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                  in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .forgeHoverFill(cornerRadius: 7)
-              .contextMenu {
-                Button("重命名对话") {
-                  renameDraft = item.title
-                  renamingThreadId = item.id
-                }
-                Button("导出 Markdown…") {
-                  exportThreadMarkdown(item)
-                }
-                Divider()
-                Button("删除对话", role: .destructive) {
-                  model.deleteThread(item.id)
-                }
-              }
-            }
-          }
-          if historyThreads.count > 15 {
-            Button {
-              onOpenCommandPalette()
-            } label: {
-              HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                  .font(.system(size: 10))
-                Text("还有 \(historyThreads.count - 15) 条更早对话 · ⌘K 搜索")
-                  .font(.system(size: 11))
-                Spacer(minLength: 0)
-              }
-              .foregroundStyle(theme.ink.tertiary.color)
-              .padding(.horizontal, 10)
-              .frame(height: 26)
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .forgeHoverFill(cornerRadius: 7)
+  @ViewBuilder
+  private func threadRow(_ item: ChatThread) -> some View {
+    let isSelected =
+      activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
+    let isThreadBusy = model.busy && item.id == model.selectedThreadId
+    let hasUnsent = !isSelected && item.hasUnsentContent
+    if renamingThreadId == item.id {
+      TextField("输入对话标题…", text: $renameDraft)
+        .textFieldStyle(.plain)
+        .font(.system(size: 12))
+        .foregroundStyle(theme.ink.primary.color)
+        .focused($renameInputFocused)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(
+          theme.surfaces.input.color,
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .onAppear { renameInputFocused = true }
+        .onSubmit {
+          model.renameThread(item.id, to: renameDraft)
+          renamingThreadId = nil
+        }
+        .onExitCommand { renamingThreadId = nil }
+    } else {
+      Button {
+        onSelectDestination(.bot)
+        model.selectThread(item.id)
+      } label: {
+        HStack(spacing: 6) {
+          Text(item.title.isEmpty ? "新对话" : item.title)
+            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          if isThreadBusy {
+            ForgeStatusDot(status: .running, size: 6)
+          } else if hasUnsent {
+            Circle()
+              .fill(theme.semantic.accent.color.opacity(0.65))
+              .frame(width: 5, height: 5)
           }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.leading, 10)
+        .padding(
+          .trailing, (hoveredThreadId == item.id || activeActionThreadId == item.id) ? 30 : 10
+        )
+        .frame(height: 30)
+        .background(
+          isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .forgeHoverFill(cornerRadius: 7)
+      .overlay(alignment: .trailing) {
+        if hoveredThreadId == item.id || activeActionThreadId == item.id {
+          Button {
+            activeActionThreadId = (activeActionThreadId == item.id) ? nil : item.id
+          } label: {
+            ForgeIcon(.ellipsis, size: 12)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .frame(width: 22, height: 22)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .padding(.trailing, 4)
+          .popover(
+            isPresented: Binding(
+              get: { activeActionThreadId == item.id },
+              set: { if !$0 && activeActionThreadId == item.id { activeActionThreadId = nil } }
+            ),
+            arrowEdge: .trailing
+          ) {
+            ForgeThreadActionPopover(
+              isPinned: item.isPinned == true,
+              onTogglePin: { model.togglePinThread(item.id) },
+              onRename: {
+                renameDraft = item.title
+                renamingThreadId = item.id
+              },
+              onExportMarkdown: { exportThreadMarkdown(item) },
+              onDelete: { model.deleteThread(item.id) },
+              onDismiss: { activeActionThreadId = nil }
+            )
+          }
+        }
+      }
+      .onHover { inside in
+        hoveredThreadId = inside ? item.id : (hoveredThreadId == item.id ? nil : hoveredThreadId)
       }
     }
   }

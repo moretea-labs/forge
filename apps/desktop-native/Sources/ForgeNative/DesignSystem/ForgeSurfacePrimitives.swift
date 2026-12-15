@@ -75,12 +75,17 @@ struct ForgeStatusPill: View {
       ForgeStatusDot(status: status, size: 6)
       Text(detail.map { "\(status.label) · \($0)" } ?? status.label)
         .font(.system(size: 10.5, weight: .medium))
+        .monospacedDigit()
         .foregroundStyle(tint)
         .lineLimit(1)
     }
     .padding(.horizontal, 8)
     .padding(.vertical, 3)
-    .background(tint.opacity(0.11), in: Capsule())
+    .background(tint.opacity(theme.isDark ? 0.16 : 0.095), in: Capsule())
+    .overlay(
+      Capsule()
+        .strokeBorder(tint.opacity(theme.isDark ? 0.24 : 0.18), lineWidth: 0.5)
+    )
     .accessibilityElement(children: .combine)
   }
 }
@@ -122,15 +127,19 @@ struct ForgeMetaBadge: View {
       }
       Text(text)
         .font(.system(size: 10.5, weight: .medium))
+        .monospacedDigit()
         .foregroundStyle(tone == .neutral ? theme.ink.secondary.color : tint)
         .lineLimit(1)
     }
-    .padding(.horizontal, 6)
-    .padding(.vertical, 2)
+    .padding(.horizontal, 9)
+    .padding(.vertical, 3)
     .background(
-      tone == .neutral ? theme.surfaces.controlSecondary.color : tint.opacity(0.10),
-      in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+      tone == .neutral
+        ? theme.surfaces.controlSecondary.color
+        : tint.opacity(theme.isDark ? 0.15 : 0.095),
+      in: Capsule()
     )
+    .fixedSize(horizontal: true, vertical: false)
     .accessibilityElement(children: .combine)
   }
 }
@@ -153,6 +162,9 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
   var statusPill: (status: ForgeTaskStatus, detail: String?)? = nil
   var metaBadge: (tone: ForgeNeutralTone, text: String)? = nil
   var showHeaderDivider: Bool = true
+  var headerHeight: CGFloat? = nil
+  var reserveActivityCornerSpace: Bool = true
+  var backgroundColor: Color? = nil
   @ViewBuilder let leadingExtra: LeadingExtra
   @ViewBuilder let trailing: Trailing
   @ViewBuilder let content: Content
@@ -164,6 +176,9 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
     statusPill: (status: ForgeTaskStatus, detail: String?)? = nil,
     metaBadge: (tone: ForgeNeutralTone, text: String)? = nil,
     showHeaderDivider: Bool = true,
+    headerHeight: CGFloat? = nil,
+    reserveActivityCornerSpace: Bool = true,
+    backgroundColor: Color? = nil,
     @ViewBuilder leadingExtra: () -> LeadingExtra = { EmptyView() },
     @ViewBuilder trailing: () -> Trailing = { EmptyView() },
     @ViewBuilder content: () -> Content
@@ -172,6 +187,9 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
     self.statusPill = statusPill
     self.metaBadge = metaBadge
     self.showHeaderDivider = showHeaderDivider
+    self.headerHeight = headerHeight
+    self.reserveActivityCornerSpace = reserveActivityCornerSpace
+    self.backgroundColor = backgroundColor
     self.leadingExtra = leadingExtra()
     self.trailing = trailing()
     self.content = content()
@@ -181,14 +199,16 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
         if sidebarCollapsed {
-          Spacer().frame(width: 68)
+          Spacer().frame(width: 98)
         }
         leadingExtra
-        Text(title)
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-          .lineLimit(1)
-          .truncationMode(.tail)
+        if !title.isEmpty {
+          Text(title)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
         if let pill = statusPill {
           ForgeStatusPill(status: pill.status, detail: pill.detail)
         } else if let meta = metaBadge {
@@ -196,10 +216,12 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
         }
         Spacer(minLength: 12)
         trailing
-        Spacer().frame(width: 34)
+        if reserveActivityCornerSpace {
+          Spacer().frame(width: 34)
+        }
       }
       .padding(.horizontal, theme.metrics.canvasPadding)
-      .frame(height: 40)
+      .frame(height: headerHeight ?? theme.metrics.headerHeight)
 
       if showHeaderDivider {
         Rectangle()
@@ -210,12 +232,14 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
       content
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
-    .background(theme.surfaces.canvasOpaque.color)
+    .background(backgroundColor ?? theme.surfaces.canvasOpaque.color)
     .overlay(alignment: .leading) {
-      Rectangle()
-        .fill(theme.strokes.hairline.color.opacity(0.65))
-        .frame(width: 0.5)
-        .allowsHitTesting(false)
+      if !sidebarCollapsed {
+        Rectangle()
+          .fill(theme.strokes.hairline.color.opacity(0.65))
+          .frame(width: 0.5)
+          .allowsHitTesting(false)
+      }
     }
   }
 }
@@ -240,12 +264,20 @@ struct ForgeSectionHeader<Trailing: View>: View {
   var body: some View {
     HStack(spacing: 6) {
       Text(title)
-        .font(.system(size: 11.5, weight: .semibold))
+        .font(.system(size: 11, weight: .semibold))
+        .tracking(0.35)
         .foregroundStyle(theme.ink.secondary.color)
       if let count {
         Text("\(count)")
           .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+          .monospacedDigit()
           .foregroundStyle(theme.ink.tertiary.color)
+          .padding(.horizontal, 5)
+          .padding(.vertical, 1)
+          .background(
+            theme.surfaces.canvasRecessed.color,
+            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+          )
       }
       Spacer(minLength: 8)
       trailing
@@ -352,27 +384,42 @@ struct ForgeListRow<Content: View>: View {
 
 /// True #743 L0/L1 -> L2-L4 progressive disclosure row (no enclosing card box).
 struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
+  var externalExpanded: Binding<Bool>? = nil
   var showDivider: Bool = true
   var expandLabel: String = "详情"
   var collapseLabel: String = "收起"
-  @State private var expanded = false
+  @State private var internalExpanded = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ViewBuilder let summary: Summary
   @ViewBuilder let detail: Detail
 
   init(
+    isExpanded: Binding<Bool>? = nil,
     showDivider: Bool = true,
     expandLabel: String = "详情",
     collapseLabel: String = "收起",
     @ViewBuilder summary: () -> Summary,
     @ViewBuilder detail: () -> Detail
   ) {
+    self.externalExpanded = isExpanded
     self.showDivider = showDivider
     self.expandLabel = expandLabel
     self.collapseLabel = collapseLabel
     self.summary = summary()
     self.detail = detail()
+  }
+
+  private var isExpanded: Bool {
+    externalExpanded?.wrappedValue ?? internalExpanded
+  }
+
+  private func toggleExpanded() {
+    if let externalExpanded {
+      externalExpanded.wrappedValue.toggle()
+    } else {
+      internalExpanded.toggle()
+    }
   }
 
   var body: some View {
@@ -383,17 +430,16 @@ struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
           Button {
             if reduceMotion {
-              expanded.toggle()
+              toggleExpanded()
             } else {
-              withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() }
+              withAnimation(.easeOut(duration: 0.14)) { toggleExpanded() }
             }
           } label: {
-            HStack(spacing: 4) {
-              Text(expanded ? collapseLabel : expandLabel)
-              Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
+            HStack(alignment: .center, spacing: 4) {
+              Text(isExpanded ? collapseLabel : expandLabel)
+              ForgeIcon(isExpanded ? .chevronUp : .chevronDown, size: ForgeRhythm.chevronSize)
             }
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -402,7 +448,7 @@ struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
           .buttonStyle(.plain)
         }
 
-        if expanded {
+        if isExpanded {
           VStack(alignment: .leading, spacing: 6) {
             detail
           }
@@ -411,67 +457,5 @@ struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
         }
       }
     }
-  }
-}
-
-/// Quiet single-row empty notice on open canvas (no enclosing box).
-struct ForgeInlineEmptyNotice<Trailing: View>: View {
-  let text: String
-  @ViewBuilder let trailing: Trailing
-  @Environment(\.forgeTheme) private var theme
-
-  init(
-    _ text: String,
-    @ViewBuilder trailing: () -> Trailing = { EmptyView() }
-  ) {
-    self.text = text
-    self.trailing = trailing()
-  }
-
-  var body: some View {
-    HStack(spacing: 10) {
-      Text(text)
-        .font(.system(size: 12))
-        .foregroundStyle(theme.ink.secondary.color)
-      Spacer(minLength: 8)
-      trailing
-    }
-    .padding(.horizontal, 4)
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-/// Compact transient notice bar (borderless tonal strip).
-struct ForgeInlineNoticeBanner: View {
-  let text: String
-  var tone: ForgeNeutralTone = .positive
-  let onDismiss: () -> Void
-  @Environment(\.forgeTheme) private var theme
-
-  var body: some View {
-    let tint = tone.color(in: theme)
-    HStack(spacing: 8) {
-      Circle()
-        .fill(tint)
-        .frame(width: 6, height: 6)
-        .accessibilityHidden(true)
-      Text(text)
-        .font(.system(size: 11.5))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineLimit(2)
-      Spacer(minLength: 8)
-      Button(action: onDismiss) {
-        Image(systemName: "xmark")
-          .font(.system(size: 10, weight: .semibold))
-          .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 20, height: 20)
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("关闭提示")
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 7)
-    .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
   }
 }

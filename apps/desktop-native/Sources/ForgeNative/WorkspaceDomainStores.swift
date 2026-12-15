@@ -1,0 +1,172 @@
+import Combine
+import Foundation
+
+@MainActor
+final class KnowledgeWorkspaceStore: ObservableObject {
+  @Published var query = ""
+  @Published var result: KnowledgeAuditDetail?
+  @Published var loading = false
+}
+
+@MainActor
+final class WorkflowGovernanceStore: ObservableObject {
+  @Published var workflowCatalog: [WorkflowCatalogItem] = []
+  @Published var eventRules: [EventAutomationRuleItem] = []
+  @Published var loading = false
+  @Published var error: String?
+  @Published var securityScanReport: LocalSecurityScanReport?
+  @Published var securityScanLoading = false
+  @Published var securityScanError: String?
+}
+
+@MainActor
+final class ExtensionsWorkspaceStore: ObservableObject {
+  @Published var pluginManagement: [PluginManagementItem] = []
+  @Published var pluginManagementLoading = false
+  @Published var pluginManagementError: String?
+  @Published var toolSurface: ToolSurfaceDetail?
+  @Published var toolSurfaceLoading = false
+  @Published var toolSurfaceError: String?
+  @Published var agentExtensions: AgentExtensionInventory?
+  @Published var agentExtensionsLoading = false
+  @Published var agentExtensionsError: String?
+  @Published var extensionCatalogLoading = false
+  @Published var pluginAuthorizationSnapshot: PluginAuthorizationSnapshot?
+  @Published var pluginAuthorizationRequestedPluginId: String?
+  @Published var pluginAuthorizationLoading = false
+  @Published var pluginAuthorizationError: String?
+  @Published var agentProfileConsultingId: String?
+}
+
+@MainActor
+final class RuntimeConnectionStore: ObservableObject {
+  @Published var runtimeStatus: RuntimeStatusDetail?
+  @Published var runtimeDiagnostics: RuntimeDiagnosticsDetail?
+  @Published var runtimeLoading = false
+  @Published var connectionStatus: ControllerConnectionDetail?
+  @Published var connectionLoading = false
+}
+
+@MainActor
+final class SettingsWorkspaceStore: ObservableObject {
+  @Published var localApiSettings: LocalApiSettingsDetail?
+  @Published var codexChatgptStatus: CodexChatgptStatus?
+  @Published var codexChatgptChecking = false
+  @Published var codexChatgptLoggingIn = false
+  @Published var loading = false
+}
+
+@MainActor
+final class ZenGitHubBoardStore: ObservableObject {
+  @Published var items: [ZenGitHubBoardItem] = []
+  @Published var configured: Bool?
+  @Published var truncated = false
+  @Published var error: String?
+  @Published var loading = false
+}
+
+@MainActor
+final class AutomationWorkspaceStore: ObservableObject {
+  @Published var schedules: [ProjectScheduleDetail] = []
+  @Published var schedulesRepoId: String?
+  @Published var schedulesError: String?
+  @Published var schedulesReadLoading = false
+  @Published var schedulesActionLoading = false
+  @Published var plugins: [ProjectPluginDetail] = []
+  @Published var pluginsLoading = false
+  @Published var autopilotStatus: AutopilotStatusDetail?
+  @Published var planningAutopilotStatusError: String?
+  @Published var unresolvedAutopilotOutcomes: Set<AutopilotOutcomeContext> = []
+  @Published var autopilotLoading = false
+}
+
+@MainActor
+final class GlobalActivityStore: ObservableObject {
+  @Published var records: [ForgeRecord] = []
+  @Published var loading = false
+  @Published var error: String?
+}
+
+@MainActor
+final class GitContextStore: ObservableObject {
+  @Published var checkoutRoot: URL?
+  @Published var checkoutBranch: String?
+  @Published var checkoutContextLoading = false
+  @Published var agentChanges: AgentGitDiff?
+  @Published var changesLoading = false
+}
+
+@MainActor
+final class ZenAndRecordsStore: ObservableObject {
+  @Published var zenMode = false
+  @Published var zenScreen: ZenScreen = .board
+  @Published var zenFocusedRequirementId: String?
+  @Published var zenRefinementActive = false
+  @Published var zenRefinementRound = 0
+  @Published var selectedRecord: String?
+  @Published var recordDetail: SemanticRecordDetail?
+  @Published var detail = ""
+}
+
+@MainActor
+final class ProjectCatalogStore: ObservableObject {
+  @Published var projectsLoading = true
+  @Published var projectsError: String?
+  @Published var semanticProjectsLoading = false
+  @Published var semanticProjectsError: String?
+  @Published var projectRepositoryRefreshRevision = 0
+  @Published var registeringProject = false
+  @Published var projectRegistrationError: String?
+  @Published var onboardingReturnToAgent = false
+  @Published var repositoryAccessMode = "request"
+  @Published var repositoryAccessLoading = false
+  @Published var initialRefreshCompleted = false
+}
+
+@MainActor
+final class UserRequestsStatusStore: ObservableObject {
+  @Published var loading = false
+  @Published var error: String?
+  @Published var possiblyTruncated = false
+  @Published var totalCount: Int?
+}
+
+@MainActor
+final class NavigationAndSearchStore: ObservableObject {
+  @Published var navigationBackStack: [NativeNavigationEntry] = []
+  @Published var projectDetailReturnContext: NativeProjectDetailReturnContext?
+  @Published var botReturnAnchor: BotReturnAnchor?
+  @Published var pendingCanvasWorkflowId: String?
+  @Published var search = ""
+  @Published var showSearch = false
+}
+
+enum ForgeISO8601 {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f
+  }()
+  nonisolated(unsafe) private static let standard: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime]
+    return f
+  }()
+
+  static func nowString() -> String {
+    string(from: Date())
+  }
+
+  static func string(from date: Date) -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    return standard.string(from: date)
+  }
+
+  static func parse(_ value: String) -> Date? {
+    lock.lock()
+    defer { lock.unlock() }
+    return fractional.date(from: value) ?? standard.date(from: value)
+  }
+}

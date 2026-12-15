@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// file/image drop zone, model routing & access popover, and send/stop controls.
 struct BotComposerPanel: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var composerState: ForgeComposerState
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
   @StateObject private var voiceDictation = AgentVoiceDictation()
   @Binding var clientMode: ForgeClientMode
@@ -15,104 +17,109 @@ struct BotComposerPanel: View {
   let onChooseContextFiles: () -> Void
   let onChooseImages: () -> Void
 
+  init(
+    model: NativeWorkspace,
+    clientMode: Binding<ForgeClientMode>,
+    showRoutingPopover: Binding<Bool>,
+    showProjectPopover: Binding<Bool>,
+    onChooseContextFiles: @escaping () -> Void,
+    onChooseImages: @escaping () -> Void
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._composerState = ObservedObject(wrappedValue: model.composerState)
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+    self._clientMode = clientMode
+    self._showRoutingPopover = showRoutingPopover
+    self._showProjectPopover = showProjectPopover
+    self.onChooseContextFiles = onChooseContextFiles
+    self.onChooseImages = onChooseImages
+  }
+
   @State private var oneOffModelOverride: String?
   @State private var routingTriggerHover = false
   @State private var isDropTargeted = false
+  @State private var highlightedSlashIndex = 0
+  @State private var slashPopupDismissed = false
+  @FocusState private var isComposerFocused: Bool
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var builtInSlashSuggestions: [BotSlashCommandSpec] {
+    BotLocalIntentRouter.matchingSlashCommands(for: composerState.text).filter {
+      clientMode == .bot || $0.command == "/browser"
+    }
+  }
 
   private var commandSuggestions: [AgentCommandExtensionItem] {
     NativeWorkspace.commandSuggestions(
-      draft: model.draft,
+      draft: composerState.text,
       commands: model.currentAgentCommands
     )
   }
 
-  private var canSend: Bool {
-    !model.busy && !voiceDictation.blocksSend && model.selectedProviderReady
-      && !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  private var totalSuggestionCount: Int {
+    builtInSlashSuggestions.count + commandSuggestions.count
   }
 
-  private func submit() {
-    guard canSend, let threadId = model.selectedThreadId else { return }
-    Task { await model.send(expectedThreadId: threadId) }
+  private var showsSuggestionsBar: Bool {
+    !slashPopupDismissed && totalSuggestionCount > 0
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      BotProjectPickerPopover(
-        model: model,
-        showProjectPopover: $showProjectPopover,
-        showRoutingPopover: $showRoutingPopover
-      )
-      .zIndex(20)
-
-      if !model.busy && !model.selectedProviderReady {
-        if let loading = model.agentOnboardingState.loadingLabel {
-          Text(loading)
-            .foregroundStyle(theme.ink.secondary.color)
-        } else {
-          Button {
-            NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
-          } label: {
-            Label("连接模型后即可发送", systemImage: "gearshape")
+      if clientMode == .agent || showProjectPopover {
+        BotProjectPickerPopover(
+          projects: model.projects, activeRepoId: model.repoId,
+          activeProjectName: model.effectiveActiveProjectName,
+          showProjectPopover: $showProjectPopover, showRoutingPopover: $showRoutingPopover,
+          showTrigger: clientMode == .agent,
+          onOpenProject: { model.openProject($0) },
+          onSwitchToAssistant: { model.switchToAssistantMainThread() },
+          onRemoveProject: { model.removeProjectFromList($0) },
+          onRegisterFolder: { p in
+            Task { _ = await model.registerProject(path: p, openConversation: true) }
           }
-          .buttonStyle(.forgeGhost)
-          .accessibilityIdentifier("bot.connectModel")
-          .help("打开模型与路由设置，保留当前草稿")
-        }
+        )
+        .zIndex(20)
       }
 
       if let activeError = voiceDictation.error ?? model.error, !activeError.isEmpty {
         composerErrorBanner(activeError)
       }
       if voiceDictation.isStarting || voiceDictation.isRecording {
-        voiceRecordingStrip
+        VoiceRecordingStrip(
+          voiceDictation: voiceDictation, finishVoiceDictation: finishVoiceDictation)
       }
-      if !commandSuggestions.isEmpty {
-        commandSuggestionsBar
+      if showsSuggestionsBar {
+        BotComposerSuggestionsBar(
+          builtInSpecs: builtInSlashSuggestions,
+          customCommands: commandSuggestions,
+          highlightedIndex: min(highlightedSlashIndex, max(0, totalSuggestionCount - 1)),
+          onSelectBuiltIn: { spec in
+            composerState.text = spec.command
+            slashPopupDismissed = false
+            Task { await model.sendOrAppendInBot() }
+          },
+          onSelectCustom: { cmd in
+            slashPopupDismissed = false
+            model.prepareCommand(cmd)
+          }
+        )
       }
       composerBar
+        .onChange(of: model.selectedThreadId) { _ in oneOffModelOverride = nil }
+        .onChange(of: composerState.text) { _ in
+          highlightedSlashIndex = 0
+          slashPopupDismissed = false
+        }
         .overlay(alignment: .bottomLeading) {
           if showRoutingPopover {
             routingPopoverCard
               .offset(x: 34, y: -48)
-              .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
+              .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomLeading)))
           }
         }
     }
-  }
-
-  private var commandSuggestionsBar: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      ForEach(commandSuggestions) { cmd in
-        Button {
-          model.prepareCommand(cmd)
-        } label: {
-          HStack(spacing: 8) {
-            Text(cmd.name)
-              .font(.system(size: 12, weight: .medium, design: .monospaced))
-              .foregroundStyle(theme.semantic.accent.color)
-            if let desc = cmd.description, !desc.isEmpty {
-              Text(desc)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.secondary.color)
-                .lineLimit(1)
-            }
-            Spacer()
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .forgeHoverFill(cornerRadius: 6)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-      }
-    }
-    .padding(4)
-    .background(
-      theme.surfaces.canvasRecessed.color,
-      in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-    )
   }
 
   private var composerBar: some View {
@@ -124,38 +131,31 @@ struct BotComposerPanel: View {
           HStack(spacing: 6) {
             ForEach(model.pendingImageURLs, id: \.self) { url in
               HStack(spacing: 4) {
-                Text(url.lastPathComponent)
-                  .font(.system(size: 11))
-                  .lineLimit(1)
+                Text(url.lastPathComponent).font(.system(size: 11)).lineLimit(1)
                 Button {
                   model.removePendingImage(url)
                 } label: {
-                  Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                }
-                .buttonStyle(.plain)
+                  ForgeIcon(.x, size: 11)
+                }.buttonStyle(.plain)
               }
-              .foregroundStyle(theme.ink.secondary.color)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
+              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
+                .vertical, 3
+              )
               .background(theme.surfaces.card.color, in: Capsule())
             }
             ForEach(model.pendingContextPaths, id: \.self) { path in
               HStack(spacing: 4) {
-                Text(URL(fileURLWithPath: path).lastPathComponent)
-                  .font(.system(size: 11))
+                Text(URL(fileURLWithPath: path).lastPathComponent).font(.system(size: 11))
                   .lineLimit(1)
                 Button {
                   model.removePendingContextPath(path)
                 } label: {
-                  Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                }
-                .buttonStyle(.plain)
+                  ForgeIcon(.x, size: 11)
+                }.buttonStyle(.plain)
               }
-              .foregroundStyle(theme.ink.secondary.color)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
+              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
+                .vertical, 3
+              )
               .background(theme.surfaces.card.color, in: Capsule())
             }
             ForEach(model.selectedSkillIds, id: \.self) { skillId in
@@ -166,8 +166,7 @@ struct BotComposerPanel: View {
                 Button {
                   model.toggleSelectedSkill(skillId)
                 } label: {
-                  Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                  ForgeIcon(.x, size: 11)
                 }
                 .buttonStyle(.plain)
               }
@@ -180,20 +179,50 @@ struct BotComposerPanel: View {
         }
       }
 
-      TextField("输入目标或指令，输入 / 可调用快捷命令，回车发送…", text: $model.draft, axis: .vertical)
-        .textFieldStyle(.plain)
-        .font(.system(size: 14))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineLimit(1...8)
-        .padding(.top, 2)
-        .padding(.bottom, 4)
-        .accessibilityIdentifier("agent.composer")
-        .onSubmit { submit() }
+      TextField(
+        clientMode == .bot
+          ? "聊点什么，或输入 / 调出快捷指令…"
+          : "输入目标或指令，输入 / 可调用快捷命令，回车发送…",
+        text: $composerState.text,
+        axis: .vertical
+      )
+      .textFieldStyle(.plain)
+      .font(.system(size: clientMode == .bot ? 14.5 : 14))
+      .foregroundStyle(theme.ink.primary.color)
+      .lineLimit(1...8)
+      .padding(.top, clientMode == .bot ? 3 : 2)
+      .padding(.bottom, clientMode == .bot ? 6 : 4)
+      .focused($isComposerFocused)
+      .accessibilityIdentifier("agent.composer")
+      .forgeSlashKeyboardNavigation(
+        enabled: showsSuggestionsBar && totalSuggestionCount > 0,
+        onMoveUp: {
+          highlightedSlashIndex =
+            (highlightedSlashIndex - 1 + totalSuggestionCount) % totalSuggestionCount
+        },
+        onMoveDown: {
+          highlightedSlashIndex = (highlightedSlashIndex + 1) % totalSuggestionCount
+        },
+        onTabComplete: { applyHighlightedSuggestion(execute: false) },
+        onDismiss: { slashPopupDismissed = true }
+      )
+      .onSubmit {
+        guard !voiceDictation.blocksSend else { return }
+        if showsSuggestionsBar, applyHighlightedSuggestion(execute: true) { return }
+        let trimmed = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !model.pendingImageURLs.isEmpty else { return }
+        if clientMode == .bot {
+          Task { await model.sendOrAppendInBot() }
+        } else {
+          guard !model.busy else { return }
+          Task { await model.send() }
+        }
+      }
 
       HStack(spacing: 6) {
         ForgeFlatMenuTrigger(
           systemName: "plus",
-          helpText: "附加文件或图片"
+          helpText: clientMode == .bot ? "附加文件、图片或切换工作区" : "附加文件或图片"
         ) {
           Button("附加工作区文件…") {
             onChooseContextFiles()
@@ -201,49 +230,68 @@ struct BotComposerPanel: View {
           Button("附加图片（最多 4 张）…") {
             onChooseImages()
           }
-        }
-
-        Button {
-          showRoutingPopover.toggle()
-        } label: {
-          HStack(spacing: 4) {
-            Text(activeRoutingTitle)
-              .font(.system(size: 12, weight: .medium))
-            Image(systemName: "chevron.down")
-              .font(.system(size: 8.5, weight: .semibold))
-          }
-          .foregroundStyle(
-            (routingTriggerHover || showRoutingPopover)
-              ? theme.ink.primary.color : theme.ink.secondary.color
-          )
-          .padding(.horizontal, 8)
-          .frame(height: 28)
-          .background(
-            (routingTriggerHover || showRoutingPopover)
-              ? theme.surfaces.controlSecondary.color : .clear,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-          )
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { routingTriggerHover = $0 }
-        .help("会话设置（路由与权限）")
-
-        ForgeSegmentedControl(
-          options: ForgeClientMode.allCases,
-          selection: Binding(
-            get: { clientMode },
-            set: { nextMode in
-              withAnimation(.easeOut(duration: 0.16)) {
-                clientMode = nextMode
+          if clientMode == .bot {
+            Divider()
+            Button("切换工作区…") {
+              showRoutingPopover = false
+              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                showProjectPopover = true
               }
             }
-          )
-        ) { mode in
-          mode.rawValue
+          }
         }
-        .accessibilityIdentifier("agent.mode.switcher")
-        .help("切换 Bot 模式（极简对话）与 Agent 模式（完整工作台，⌘\\）")
+
+        if clientMode == .agent || !model.hasConfiguredModelProvider {
+          Button {
+            showProjectPopover = false
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+              showRoutingPopover.toggle()
+            }
+          } label: {
+            HStack(alignment: .center, spacing: 4) {
+              Text(clientMode == .bot ? compactRoutingTitle : activeRoutingTitle)
+                .font(.system(size: 12, weight: .medium))
+              ForgeIcon(.chevronDown, size: ForgeRhythm.chevronSize)
+            }
+            .foregroundStyle(
+              (routingTriggerHover || showRoutingPopover)
+                ? theme.ink.primary.color
+                : (clientMode == .bot ? theme.ink.tertiary.color : theme.ink.secondary.color)
+            )
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(
+              (routingTriggerHover || showRoutingPopover)
+                ? theme.surfaces.controlSecondary.color
+                : (clientMode == .bot
+                  ? theme.surfaces.controlSecondary.color.opacity(0.45) : .clear),
+              in: Capsule()
+            )
+            .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .onHover { routingTriggerHover = $0 }
+          .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: routingTriggerHover)
+          .help("模型路由、权限与模式设置")
+        }
+
+        if clientMode == .agent {
+          ForgeSegmentedControl(
+            options: ForgeClientMode.allCases,
+            selection: Binding(
+              get: { clientMode },
+              set: { nextMode in
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  clientMode = nextMode
+                }
+              }
+            )
+          ) { mode in
+            mode.rawValue
+          }
+          .accessibilityIdentifier("agent.mode.switcher")
+          .help("切换 Bot 模式（极简对话）与 Agent 模式（完整工作台，⌘\\）")
+        }
 
         Spacer()
 
@@ -257,14 +305,14 @@ struct BotComposerPanel: View {
         .accessibilityLabel(voiceDictation.isRecording ? "完成语音输入" : "开始语音输入")
         .accessibilityIdentifier("agent.voice.toggle")
 
-        if model.busy {
+        let actionButtonSize: CGFloat = clientMode == .bot ? 30 : 28
+        if clientMode == .agent && model.busy {
           Button {
             Task { await model.cancel() }
           } label: {
-            Image(systemName: "stop.fill")
-              .font(.system(size: 10, weight: .semibold))
+            ForgeIcon(systemName: "stop.fill", size: 10)
               .foregroundStyle(theme.semantic.failed.color)
-              .frame(width: 28, height: 28)
+              .frame(width: actionButtonSize, height: actionButtonSize)
               .background(theme.semantic.failed.color.opacity(0.14), in: Circle())
           }
           .buttonStyle(.plain)
@@ -272,47 +320,46 @@ struct BotComposerPanel: View {
           .accessibilityLabel("停止")
           .accessibilityIdentifier("agent.stop")
         } else {
+          let canSend =
+            !voiceDictation.blocksSend
+            && (!composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || !model.pendingImageURLs.isEmpty)
           Button {
-            submit()
+            if clientMode == .bot {
+              Task { await model.sendOrAppendInBot() }
+            } else {
+              Task { await model.send() }
+            }
           } label: {
-            Image(systemName: "arrow.up")
-              .font(.system(size: 12, weight: .semibold))
+            ForgeIcon(.arrowUp, size: ForgeRhythm.toolbarIconSize)
               .foregroundStyle(
-                canSend ? theme.ink.onAccent.color : theme.ink.tertiary.color
+                canSend ? theme.semantic.primaryButtonForeground.color : theme.ink.tertiary.color
               )
-              .frame(width: 28, height: 28)
+              .frame(width: actionButtonSize, height: actionButtonSize)
               .background(
-                canSend ? theme.semantic.accent.color : theme.surfaces.controlSecondary.color,
+                canSend
+                  ? theme.semantic.primaryButtonBackground.color
+                  : theme.surfaces.controlSecondary.color,
                 in: Circle()
               )
+              .scaleEffect(canSend ? 1.0 : 0.94)
+              .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: canSend)
           }
           .buttonStyle(.plain)
           .disabled(!canSend)
-          .help("发送 (Return)")
-          .accessibilityLabel("发送")
+          .help(clientMode == .bot && model.busy ? "追加消息 (Return)" : "发送 (Return)")
+          .accessibilityLabel(clientMode == .bot && model.busy ? "追加消息" : "发送")
           .accessibilityValue(canSend ? "可发送" : "不可发送")
           .accessibilityIdentifier("agent.send")
         }
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 13)
-    .background(
-      theme.surfaces.input.color,
-      in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(
-          isDropTargeted ? theme.semantic.accent.color : theme.strokes.hairline.color.opacity(0.85),
-          lineWidth: isDropTargeted ? 1.5 : 0.5
-        )
-    )
-    .shadow(
-      color: Color.black.opacity(theme.isDark ? 0.14 : 0.025),
-      radius: 8,
-      x: 0,
-      y: 2
+    .padding(.horizontal, 18)
+    .padding(.vertical, 14)
+    .forgeElevatedSurface(
+      cornerRadius: clientMode == .bot ? 22 : 18,
+      surfaceColor: theme.surfaces.input.color,
+      isFocused: isDropTargeted || isComposerFocused
     )
     .overlay(alignment: .topTrailing) {
       if isDropTargeted {
@@ -331,12 +378,8 @@ struct BotComposerPanel: View {
     let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff"]
     for provider in providers {
       provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-        let url: URL? = {
-          if let data = item as? Data {
-            return URL(dataRepresentation: data, relativeTo: nil)
-          }
-          return item as? URL
-        }()
+        let url: URL? =
+          (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? (item as? URL)
         guard let url else { return }
         DispatchQueue.main.async {
           if imageExts.contains(url.pathExtension.lowercased()) {
@@ -348,6 +391,30 @@ struct BotComposerPanel: View {
       }
     }
     return true
+  }
+
+  private var compactRoutingTitle: String {
+    if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
+      return "Codex"
+    }
+    let profiles = model.localApiSettings?.profiles ?? []
+    if let override = oneOffModelOverride, !override.isEmpty {
+      if let profile = profiles.first(where: { $0.model == override }) {
+        return profile.label
+      }
+      return override
+    }
+    switch routingStore.policy.selectionMode {
+    case .auto:
+      return "Auto"
+    case .preference, .strictPin:
+      let availableModelIds = profiles.map(\.model).filter { !$0.isEmpty }
+      let resolved = routingStore.policy.resolveEffectiveSelection(
+        oneOffOverrideModelId: nil,
+        availableModelIds: availableModelIds
+      )
+      return resolved.modelId ?? "Auto"
+    }
   }
 
   private var activeRoutingTitle: String {
@@ -428,8 +495,8 @@ struct BotComposerPanel: View {
         title: "ChatGPT · Codex",
         isSelected: model.selectedProvider == "codex_chatgpt"
       ) {
+        oneOffModelOverride = nil
         model.selectThreadProvider("codex_chatgpt")
-        oneOffModelOverride = "codex-chatgpt"
         showRoutingPopover = false
       }
 
@@ -475,23 +542,26 @@ struct BotComposerPanel: View {
         showRoutingPopover = false
         Task { _ = await model.setRepositoryAccessMode("full_access") }
       }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+        .padding(.vertical, 4)
+
+      routingMenuItem(
+        title: clientMode == .bot ? "切换到 Agent 工作台 (⌘\\)" : "切换到 Bot 极简对话 (⌘\\)",
+        isSelected: false,
+        muted: true
+      ) {
+        showRoutingPopover = false
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+          clientMode = (clientMode == .bot ? .agent : .bot)
+        }
+      }
     }
     .padding(6)
-    .frame(width: 224)
-    .background(
-      theme.surfaces.card.color,
-      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-    )
-    .shadow(
-      color: Color.black.opacity(theme.isDark ? 0.28 : 0.07),
-      radius: 14,
-      x: 0,
-      y: 4
-    )
+    .frame(width: 240)
+    .forgeGlassOverlay(cornerRadius: 14, material: .popover)
   }
 
   private func routingMenuItem(
@@ -529,50 +599,6 @@ struct BotComposerPanel: View {
     .buttonStyle(.plain)
   }
 
-  private var voiceRecordingStrip: some View {
-    HStack(spacing: 10) {
-      if voiceDictation.isStarting {
-        ProgressView().controlSize(.small)
-      } else {
-        ForgeStatusDot(status: .waitingDecision)
-      }
-      VStack(alignment: .leading, spacing: 1) {
-        Text(voiceDictation.isStarting ? "正在准备麦克风与语音识别…" : "正在听写")
-          .font(.system(size: 11.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-          .accessibilityIdentifier("agent.voice.recording")
-        if !voiceDictation.transcript.isEmpty {
-          Text(voiceDictation.transcript)
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.secondary.color)
-            .lineLimit(2)
-        } else {
-          Text("仅转写到输入框草稿，不会自动发送或调用工具。")
-            .font(.system(size: 10.5))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-      }
-      Spacer()
-      Button("完成") {
-        finishVoiceDictation()
-      }
-      .buttonStyle(.forgePrimary)
-      .disabled(!voiceDictation.isRecording)
-      .accessibilityIdentifier("agent.voice.finish")
-      Button("取消") {
-        voiceDictation.cancel()
-      }
-      .buttonStyle(.forgeGhost)
-      .accessibilityIdentifier("agent.voice.cancel")
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .background(
-      theme.surfaces.canvasRecessed.color,
-      in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-    )
-  }
-
   private func toggleVoiceDictation() {
     if voiceDictation.isRecording {
       finishVoiceDictation()
@@ -581,6 +607,24 @@ struct BotComposerPanel: View {
     } else {
       Task { await voiceDictation.start() }
     }
+  }
+
+  private func applyHighlightedSuggestion(execute: Bool) -> Bool {
+    let idx = min(highlightedSlashIndex, max(0, totalSuggestionCount - 1))
+    if idx < builtInSlashSuggestions.count {
+      let spec = builtInSlashSuggestions[idx]
+      composerState.text = spec.command
+      if execute {
+        Task { await model.sendOrAppendInBot() }
+      }
+      return true
+    }
+    let customIdx = idx - builtInSlashSuggestions.count
+    if customIdx >= 0 && customIdx < commandSuggestions.count {
+      model.prepareCommand(commandSuggestions[customIdx])
+      return true
+    }
+    return false
   }
 
   private func finishVoiceDictation() {

@@ -1,0 +1,226 @@
+import Foundation
+
+@MainActor
+extension NativeWorkspace {
+  nonisolated static func userRequestRows(_ result: [String: Any]) -> [UserRequestDetail] {
+    let outer = result["data"] as? [String: Any] ?? result
+    let data = outer["data"] as? [String: Any] ?? outer
+    let rows = data["items"] as? [[String: Any]] ?? []
+    return rows.compactMap { row in
+      guard let requestId = row["requestId"] as? String,
+        let title = row["title"] as? String,
+        let summary = row["summary"] as? String
+      else { return nil }
+      let targetScope = row["targetScope"] as? [String: Any]
+      return UserRequestDetail(
+        requestId: requestId,
+        kind: row["kind"] as? String ?? "unknown",
+        title: title,
+        summary: summary,
+        actionRequired: row["actionRequired"] as? String ?? "unknown",
+        status: row["status"] as? String ?? "unknown",
+        targetRepoId: targetScope?["repoId"] as? String,
+        targetScopeKind: targetScope?["scopeKind"] as? String,
+        updatedAt: row["updatedAt"] as? String,
+        targetScopeId: targetScope?["scopeId"] as? String,
+        targetRequirementId: targetScope?["requirementId"] as? String
+      )
+    }
+  }
+
+  nonisolated static func userRequestsPossiblyTruncated(_ result: [String: Any]) -> Bool {
+    let outer = result["data"] as? [String: Any] ?? result
+    let data = outer["data"] as? [String: Any] ?? outer
+    return data["possiblyTruncated"] as? Bool == true
+  }
+
+  nonisolated static func userRequestsTotalCount(_ result: [String: Any]) -> Int? {
+    let outer = result["data"] as? [String: Any] ?? result
+    let data = outer["data"] as? [String: Any] ?? outer
+    guard data["countExact"] as? Bool == true else { return nil }
+    return (data["totalCount"] as? NSNumber)?.intValue
+  }
+
+  nonisolated static func relevantUserRequestRows(
+    _ rows: [UserRequestDetail], repoId: String?
+  ) -> [UserRequestDetail] {
+    DetaillessInboxProjectionEngine.build(from: rows).map(\.primaryRequest).filter { request in
+      if let targetRepoId = request.targetRepoId {
+        return targetRepoId == repoId
+      }
+      return request.targetScopeKind == nil
+    }
+  }
+
+  nonisolated static func projectScopedRequestIsCurrent(
+    requestRepoId: String?, currentRepoId: String?,
+    requestGeneration: Int, currentGeneration: Int
+  ) -> Bool {
+    requestRepoId == currentRepoId && requestGeneration == currentGeneration
+  }
+
+  nonisolated static func liveActivityRequestIsCurrent(
+    requestConversationId: String, currentConversationId: String?,
+    requestGeneration: Int, currentGeneration: Int
+  ) -> Bool {
+    requestConversationId == currentConversationId && requestGeneration == currentGeneration
+  }
+
+  nonisolated static func autopilotRequestIsCurrent(
+    requestRepoId: String?, currentRepoId: String?,
+    requestCheckoutId: String?, currentCheckoutId: String?,
+    requestGeneration: Int, currentGeneration: Int,
+    requestContextGeneration: Int, currentContextGeneration: Int
+  ) -> Bool {
+    requestRepoId == currentRepoId
+      && requestCheckoutId == currentCheckoutId
+      && requestGeneration == currentGeneration
+      && requestContextGeneration == currentContextGeneration
+  }
+
+  func userRequestsOperationIsCurrent(_ generation: Int, repoId targetRepoId: String?)
+    -> Bool
+  {
+    Self.projectScopedRequestIsCurrent(
+      requestRepoId: targetRepoId, currentRepoId: repoId,
+      requestGeneration: generation, currentGeneration: userRequestsRequestGeneration
+    )
+  }
+
+  func finishUserRequestsOperation(_ generation: Int) {
+    guard userRequestsRequestGeneration == generation else { return }
+    userRequestsLoading = false
+    userRequestsLoadingRepoId = nil
+  }
+
+  nonisolated static func validatedRequestRows(_ value: [String: Any]) throws -> [UserRequestDetail]
+  {
+    let outer = value["data"] as? [String: Any] ?? value
+    let data = outer["data"] as? [String: Any] ?? outer
+    let rows = userRequestRows(value)
+    guard let records = data["items"] as? [[String: Any]], records.count == rows.count,
+      rows.allSatisfy({ !$0.requestId.isEmpty })
+    else { throw ForgeBridgeError.invalidResponse }
+    return rows
+  }
+
+  func loadUserRequests() async {
+    let targetRepoId = repoId
+    if userRequestsLoading && userRequestsLoadingRepoId == targetRepoId { return }
+    userRequestsRequestGeneration += 1
+    let requestGeneration = userRequestsRequestGeneration
+    userRequestsLoadingRepoId = targetRepoId
+    userRequestsLoading = true
+    defer { finishUserRequestsOperation(requestGeneration) }
+    do {
+      let value = try await ForgeBridge.request(
+        "read_user_requests",
+        targetRepoId.map { ["repoId": $0] } ?? [:]
+      )
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      let localSubsystem = userRequests.filter { $0.requestId.hasPrefix("subsystem:") }
+      userRequests = try localSubsystem + Self.validatedRequestRows(value)
+      userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
+      userRequestsTotalCount = Self.userRequestsTotalCount(value)
+      userRequestsError = nil
+    } catch {
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      userRequestsError = error.localizedDescription
+    }
+  }
+
+  nonisolated static func userRequestResolutionConfirmed(
+    _ receipt: [String: Any], requestId: String, expectedDecision: String? = nil
+  ) -> Bool {
+    let data = receipt["data"] as? [String: Any] ?? receipt
+    guard let item = data["item"] as? [String: Any],
+      item["requestId"] as? String == requestId,
+      item["status"] as? String == "resolved"
+    else { return false }
+    if let expectedDecision {
+      let resolution = item["resolution"] as? [String: Any]
+      return resolution?["decision"] as? String == expectedDecision
+    }
+    return true
+  }
+
+  @discardableResult
+  func resolveUserRequest(
+    _ request: UserRequestDetail, decision: String, dismiss: Bool = false,
+    source: BotDecisionSyncSource = .botStream
+  ) async -> Bool {
+    guard !userRequestsLoading else { return false }
+    let targetRepoId = repoId
+    let normalized = decision.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !normalized.isEmpty else {
+      userRequestsError = "请先输入决定或完成情况。"
+      return false
+    }
+    guard request.supportsGenericDecision else {
+      userRequestsError = "此事项需要在对应的登录、授权或可信操作界面处理，不能通过普通决策确认。"
+      return false
+    }
+    guard request.status == "pending",
+      DetaillessInboxProjectionEngine.build(from: relevantUserRequests)
+        .contains(where: { $0.primaryRequest == request })
+    else {
+      userRequestsError = "请求状态或范围已变化，请刷新核对后再决定。"
+      return false
+    }
+    userRequestsRequestGeneration += 1
+    let requestGeneration = userRequestsRequestGeneration
+    userRequestsLoadingRepoId = targetRepoId
+    userRequestsLoading = true
+    defer { finishUserRequestsOperation(requestGeneration) }
+    do {
+      let receipt = try await ForgeBridge.request(
+        "control_user_request",
+        [
+          "requestId": request.requestId,
+          "action": dismiss ? "dismiss" : "resolve",
+          "decision": normalized,
+        ])
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+        return false
+      }
+      guard
+        Self.userRequestResolutionConfirmed(
+          receipt, requestId: request.requestId, expectedDecision: normalized)
+      else {
+        userRequestsError = "请求回执未确认此次决定，请刷新核对状态，避免重复提交。"
+        return false
+      }
+      let value = try await ForgeBridge.request(
+        "read_user_requests",
+        targetRepoId.map { ["repoId": $0] } ?? [:]
+      )
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+        return false
+      }
+      let rows = try Self.validatedRequestRows(value)
+      let localSubsystem = userRequests.filter { $0.requestId.hasPrefix("subsystem:") }
+      userRequests = localSubsystem + rows
+      userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
+      userRequestsTotalCount = Self.userRequestsTotalCount(value)
+      if rows.contains(where: { $0.requestId == request.requestId && $0.status == "pending" }) {
+        userRequestsError = "决定回执已收到，但请求列表尚未同步，请刷新核对。"
+        return false
+      }
+      userRequestsError = nil
+      let outcome = normalized == "approved" ? "已同意" : (normalized == "rejected" ? "已拒绝" : "已处理")
+      BotStreamStore.shared.recordDecisionReceipt(
+        requestId: request.requestId, botId: bot(for: request).id,
+        title: request.title, outcomeLabel: outcome, source: source
+      )
+      return true
+    } catch {
+      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else {
+        return false
+      }
+      // Submission may have been accepted before transport failed.
+      // Keep the draft and ask for a read-only refresh, never resubmit.
+      userRequestsError = "无法确认请求结果：\(error.localizedDescription)。请刷新核对后再操作。"
+      return false
+    }
+  }
+}

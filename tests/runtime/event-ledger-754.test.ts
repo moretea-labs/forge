@@ -8,6 +8,7 @@ import {
   readJobEvents,
   readJobEventsWithStatus,
   readRuntimeEvents,
+  rebuildJobEventProjection,
 } from '../../src/runtime/evidence/event-ledger';
 import { summarizeJobEventsWithStatus } from '../../adapters/mcp/runtime-gateway/runtime-tool-shared';
 import { deriveExecutionJobTimingSnapshots } from '../../src/runtime/diagnostics/connectivity-observability';
@@ -89,11 +90,7 @@ describe('event-ledger bounded reader and status (#754 A07)', () => {
     // Append an unterminated partial JSON tail
     const path = jobLedgerFile(home, repoId, job.jobId);
     const partialLine = '{"schemaVersion":1,"eventId":"EVT-partial"';
-    writeFileSync(
-      path,
-      `${JSON.stringify(e1)}\n${JSON.stringify(e2)}\n${partialLine}`,
-      'utf8',
-    );
+    writeFileSync(path, `${JSON.stringify(e1)}\n${JSON.stringify(e2)}\n${partialLine}`, 'utf8');
 
     const partialResult = readJobEventsWithStatus(home, repoId, job.jobId);
     expect(partialResult.status).toBe('partial_tail');
@@ -103,11 +100,7 @@ describe('event-ledger bounded reader and status (#754 A07)', () => {
     expect(readJobEvents(home, repoId, job.jobId).map((e) => e.eventId)).toEqual([e1.eventId, e2.eventId]);
 
     // Now write a malformed line in the middle and keep valid lines around it
-    writeFileSync(
-      path,
-      `${JSON.stringify(e1)}\n{not-valid-json\n${JSON.stringify(e2)}\n`,
-      'utf8',
-    );
+    writeFileSync(path, `${JSON.stringify(e1)}\n{not-valid-json\n${JSON.stringify(e2)}\n`, 'utf8');
 
     const corruptResult = readJobEventsWithStatus(home, repoId, job.jobId);
     expect(corruptResult.status).toBe('corrupt');
@@ -126,18 +119,20 @@ describe('event-ledger bounded reader and status (#754 A07)', () => {
     const pad = 'x'.repeat(2048);
     const lines: string[] = [];
     for (let i = 0; i < 650; i += 1) {
-      lines.push(JSON.stringify({
-        schemaVersion: 1,
-        eventId: `EVT-${i}`,
-        eventType: 'job_progress',
-        repoId,
-        entityType: 'job',
-        entityId: job.jobId,
-        requestId: job.requestId,
-        revision: 1,
-        occurredAt: '2026-12-11T00:00:05.000Z',
-        data: { index: i, pad },
-      }));
+      lines.push(
+        JSON.stringify({
+          schemaVersion: 1,
+          eventId: `EVT-${i}`,
+          eventType: 'job_progress',
+          repoId,
+          entityType: 'job',
+          entityId: job.jobId,
+          requestId: job.requestId,
+          revision: 1,
+          occurredAt: '2026-12-11T00:00:05.000Z',
+          data: { index: i, pad },
+        }),
+      );
     }
     writeFileSync(path, `${lines.join('\n')}\n`, 'utf8');
 
@@ -176,7 +171,9 @@ describe('event-ledger bounded reader and status (#754 A07)', () => {
     const timings = deriveExecutionJobTimingSnapshots(home, repoId, [job], '2026-12-11T00:00:10.000Z');
     expect(timings).toHaveLength(1);
     expect(timings[0]?.evidence.some((line) => line.includes('job_dispatched @'))).toBe(true);
-    expect(timings[0]?.evidence.some((line) => line.includes('job event ledger corrupt (JOB_EVENT_LEDGER_CORRUPT)'))).toBe(true);
+    expect(
+      timings[0]?.evidence.some((line) => line.includes('job event ledger corrupt (JOB_EVENT_LEDGER_CORRUPT)')),
+    ).toBe(true);
   });
 
   test('readRuntimeEvents keeps throwing RUNTIME_EVENT_LEDGER_CORRUPT on malformed runtime ledger', () => {
@@ -193,5 +190,42 @@ describe('event-ledger bounded reader and status (#754 A07)', () => {
     const runtimePath = join(repositoryControllerRoot(home, repoId), 'events', 'ledger.jsonl');
     writeFileSync(runtimePath, '{"bad-json"\n', { flag: 'a' });
     expect(() => readRuntimeEvents(home, repoId)).toThrow('RUNTIME_EVENT_LEDGER_CORRUPT');
+  });
+
+  test('reconciles missing or lagging per-job projection from canonical repo ledger after crash between writes (#754 A06)', () => {
+    const home = makeHome();
+    const repoId = 'repo-a06';
+    const job = makeJob(repoId, 'job-crash');
+    const otherJob = makeJob(repoId, 'job-other');
+
+    const e1 = appendJobEvent(home, job, 'job_dispatched', { step: 1 });
+    appendJobEvent(home, otherJob, 'job_dispatched', { step: 0 });
+    const e2 = appendJobEvent(home, job, 'job_running', { step: 2 });
+
+    // Simulate crash between canonical ledgerPath write and jobEventPath write by
+    // truncating jobEventPath back to only e1 (or deleting it completely).
+    const path = jobLedgerFile(home, repoId, job.jobId);
+    writeFileSync(path, `${JSON.stringify(e1)}\n`, 'utf8');
+
+    const lagging = readJobEventsWithStatus(home, repoId, job.jobId);
+    expect(lagging.status).toBe('ok');
+    expect(lagging.events.map((e) => e.eventId)).toEqual([e1.eventId, e2.eventId]);
+
+    // Simulate complete absence of per-job projection file while canonical ledger has both events.
+    rmSync(path, { force: true });
+    const recovered = readJobEventsWithStatus(home, repoId, job.jobId);
+    expect(recovered.status).toBe('ok');
+    expect(recovered.events.map((e) => e.eventId)).toEqual([e1.eventId, e2.eventId]);
+
+    // Explicit rebuild restores the per-job projection file on disk without mixing other jobs.
+    const rebuilt = rebuildJobEventProjection(home, repoId, job.jobId);
+    expect(rebuilt).toEqual({ rebuilt: true, eventCount: 2, sourceStatus: 'ok' });
+
+    // Remove canonical ledger to prove the rebuilt projection file on disk now holds both events.
+    const runtimePath = join(repositoryControllerRoot(home, repoId), 'events', 'ledger.jsonl');
+    rmSync(runtimePath, { force: true });
+    const fromRebuiltFile = readJobEventsWithStatus(home, repoId, job.jobId);
+    expect(fromRebuiltFile.status).toBe('ok');
+    expect(fromRebuiltFile.events.map((e) => e.eventId)).toEqual([e1.eventId, e2.eventId]);
   });
 });

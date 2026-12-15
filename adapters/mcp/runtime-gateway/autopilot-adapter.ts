@@ -37,8 +37,16 @@ export async function callAutopilotAdapter(
     const reqId = requirementId(args);
     switch (operation) {
       case 'status': {
-        const provider = autopilotProviderReadiness();
         const current = autopilotStatus(ctx.controllerHome, repository.repoId, reqId);
+        const pinned = current.grant?.constraints ?? current.run?.policy;
+        const pinnedProfile: Parameters<typeof autopilotProviderReadiness>[0] =
+          pinned &&
+          typeof pinned.endpoint === 'string' &&
+          typeof pinned.model === 'string' &&
+          (pinned.protocol === 'responses' || pinned.protocol === 'chat_completions')
+            ? { endpoint: pinned.endpoint, model: pinned.model, protocol: pinned.protocol }
+            : undefined;
+        const provider = autopilotProviderReadiness(pinnedProfile);
         const policy =
           current.grant?.constraints ??
           current.run?.policy ??
@@ -60,6 +68,7 @@ export async function callAutopilotAdapter(
           policy,
           requiresReapproval,
           providerReady: provider.ready,
+          providerBlocker: provider.blocker,
           providerEndpoint: provider.profile?.endpoint,
           providerProtocol: provider.profile?.protocol,
           providerModel: provider.profile?.model,
@@ -74,7 +83,16 @@ export async function callAutopilotAdapter(
       }
       case 'authorize': {
         const provider = autopilotProviderReadiness();
-        if (!provider.profile) throw new Error('AUTOPILOT_API_PROFILE_REQUIRED');
+        if (!provider.profile) {
+          throw new Error(
+            provider.blocker === 'codex_transport_unsupported'
+              ? 'AUTOPILOT_CODEX_TRANSPORT_UNSUPPORTED'
+              : 'AUTOPILOT_API_PROFILE_REQUIRED',
+          );
+        }
+        if (provider.blocker === 'managed_credential_transport_unsupported') {
+          throw new Error('AUTOPILOT_MANAGED_CREDENTIAL_TRANSPORT_UNSUPPORTED');
+        }
         const expectedRequirementRevision = args.expected_requirement_revision;
         if (
           typeof expectedRequirementRevision !== 'number' ||

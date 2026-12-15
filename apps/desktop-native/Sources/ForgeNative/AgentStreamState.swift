@@ -19,3 +19,8 @@ final class AgentStreamState: ObservableObject {
     streamedReasoning = ""
   }
 }
+
+@MainActor
+final class ForgeComposerState: ObservableObject {
+  @Published var text = ""
+}

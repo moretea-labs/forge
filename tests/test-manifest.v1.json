@@ -372,6 +372,10 @@
       "module": "runner",
       "resource": "process-tree"
     },
+    "tests/node/forge-dispatch-doctor.test.mjs": {
+      "module": "controller",
+      "resource": "pure"
+    },
     "tests/node/portable-env.test.mjs": {
       "module": "core",
       "resource": "temp-isolated"
@@ -405,6 +409,10 @@
       "resource": "pure"
     },
     "tests/runtime/app-store-connect-auto-tag.test.ts": {
+      "module": "ios",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/app-store-connect-build-upload.test.ts": {
       "module": "ios",
       "resource": "temp-isolated"
     },
@@ -486,6 +494,10 @@
       "resource": "temp-isolated"
     },
     "tests/runtime/browser-auth-discovery-and-frame-autofill.test.ts": {
+      "module": "browser",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/browser-client-webview.test.ts": {
       "module": "browser",
       "resource": "temp-isolated"
     },
@@ -1468,6 +1480,18 @@
     },
     "tests/runtime/workflow-timeout-resume.test.ts": {
       "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/workspace-governance.test.ts": {
+      "module": "repository",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/workspace-pks-router.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
+    "tests/runtime/workspace-project-discovery.test.ts": {
+      "module": "repository",
       "resource": "controller-home-isolated"
     },
     "tests/runtime/workspace-semantic-sync.test.ts": {

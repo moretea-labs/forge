@@ -626,7 +626,7 @@ describe('rh_project Project operations', () => {
     expect(listed.status).toBe('ok');
     expect(listed.data).toMatchObject({
       authority: 'project_semantic',
-      progressAuthority: 'github_issue_project',
+      progressAuthority: 'forge_requirement',
       bounded: true,
       limit: 20,
       offset: 0,
@@ -852,7 +852,7 @@ describe('rh_project Project operations', () => {
       revision: 3,
     });
     expect(fetched.data).toMatchObject({
-      progressAuthority: 'github_issue_project',
+      progressAuthority: 'forge_requirement',
       requirementCount: 1,
       requirementsTruncated: false,
     });
@@ -1063,7 +1063,7 @@ describe('rh_project Project operations', () => {
         { operation: 'requirement_get', requirement_id: 'REQ-PROJECT-A-TASK', detail_level: 'detail' },
       ),
     );
-    expect(taskDetailAfterRestart.data.progressAuthority).toBe('github_issue_project');
+    expect(taskDetailAfterRestart.data.progressAuthority).toBe('forge_requirement');
     expect(taskDetailAfterRestart.data.requirement).toMatchObject({
       projectId: 'project-a',
       status: 'active',

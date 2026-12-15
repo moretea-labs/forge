@@ -1,251 +1,422 @@
 import AppKit
 import SwiftUI
 
-/// Open-canvas Workspace view: active delivery targets + registered repositories, zero card walls.
+private struct RequirementTreeNode: Identifiable {
+  let id: String
+  let record: ForgeRecord
+  let activity: DetaillessActivityItem?
+  let childRequirements: [RequirementTreeNode]
+  let linkedPlans: [ForgeRecord]
+
+  var totalDescendants: Int {
+    childRequirements.count + linkedPlans.count
+  }
+}
+
+private enum RequirementTreeFilter: String, CaseIterable, Identifiable {
+  case all = "全部"
+  case running = "推进中"
+  case attention = "待确认"
+  case delivered = "已交付"
+  var id: String { rawValue }
+}
+
+/// Open-canvas Workspace & Requirement Tree (Figure-4 aesthetic):
+/// zero SaaS KPI boxes, zero prose clutter, clean indented Requirement tree, and open 2-column repo grid.
 struct ProjectWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var projectCatalogStore: ProjectCatalogStore
+  @ObservedObject private var zenStore: ZenAndRecordsStore
   @Binding var sidebarCollapsed: Bool
   let onAddLocalProject: () -> Void
   let onContinueInBot: (String) -> Void
+
+  init(
+    model: NativeWorkspace,
+    sidebarCollapsed: Binding<Bool>,
+    onAddLocalProject: @escaping () -> Void,
+    onContinueInBot: @escaping (String) -> Void
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+    self._zenStore = ObservedObject(wrappedValue: model.zenStore)
+    self._sidebarCollapsed = sidebarCollapsed
+    self.onAddLocalProject = onAddLocalProject
+    self.onContinueInBot = onContinueInBot
+  }
+
   @State private var searchQuery = ""
+  @State private var treeFilter: RequirementTreeFilter = .all
+  @State private var viewMode: RequirementViewMode = .board
+  @State private var inspectingRequirement: RequirementDisplayItem?
+  @State private var collapsedNodeIds: Set<String> = []
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var projectItems: [DetaillessActivityItem] {
-    DetaillessActivityProjectionEngine.build(
-      records: model.records,
-      autopilotStatuses: model.planningAutopilotStatuses,
-      projectName: model.semanticProject?.displayName ?? model.project?.displayName
-    )
+    model.cachedScopedActivityItems
   }
 
-  private var filteredProjects: [ForgeProject] {
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !q.isEmpty else { return model.projects }
-    return model.projects.filter {
-      $0.displayName.localizedCaseInsensitiveContains(q)
-        || ($0.localRoot?.localizedCaseInsensitiveContains(q) ?? false)
-        || ($0.remoteUrl?.localizedCaseInsensitiveContains(q) ?? false)
+  private var activityByRequirementId: [String: DetaillessActivityItem] {
+    Dictionary(uniqueKeysWithValues: projectItems.map { ($0.requirementId, $0) })
+  }
+
+  private var requirementTreeRoots: [RequirementTreeNode] {
+    let requirements = model.records.filter { $0.kind == .requirement }
+    let plans = model.records.filter { $0.kind == .plan }
+    let reqById = Dictionary(uniqueKeysWithValues: requirements.map { ($0.recordId, $0) })
+
+    func buildNode(_ rec: ForgeRecord, visited: Set<String>) -> RequirementTreeNode {
+      let nextVisited = visited.union([rec.recordId])
+      let children =
+        requirements
+        .filter { $0.parentRequirementId == rec.recordId && !nextVisited.contains($0.recordId) }
+        .map { buildNode($0, visited: nextVisited) }
+      let directPlans = plans.filter { $0.requirementId == rec.recordId }
+      return RequirementTreeNode(
+        id: rec.recordId,
+        record: rec,
+        activity: activityByRequirementId[rec.recordId],
+        childRequirements: children,
+        linkedPlans: directPlans
+      )
     }
-  }
 
-  private var activeProject: ForgeProject? {
-    model.projects.first { $0.repoId == model.repoId }
-  }
-
-  private var otherProjects: [ForgeProject] {
-    filteredProjects.filter { $0.repoId != model.repoId }
-  }
-
-  private var headerBadgeText: String {
-    if !projectItems.isEmpty {
-      return "\(projectItems.count) 项交付目标"
+    let roots = requirements.filter { rec in
+      guard let parentId = rec.parentRequirementId, !parentId.isEmpty else { return true }
+      return reqById[parentId] == nil
     }
-    if activeProject != nil {
-      return "已绑定代码仓库"
+    return roots.map { buildNode($0, visited: []) }
+  }
+
+  private var filteredRoots: [RequirementTreeNode] {
+    guard treeFilter != .all else { return requirementTreeRoots }
+
+    func matches(_ node: RequirementTreeNode) -> Bool {
+      let status = node.activity?.status ?? statusFromRecord(node.record)
+      let selfMatches: Bool = {
+        switch treeFilter {
+        case .all: return true
+        case .running: return node.activity?.actuallyRunning == true || status == .running
+        case .attention:
+          return status == .waitingDecision || status == .blocked || status == .failed
+        case .delivered: return status == .delivered
+        }
+      }()
+      return selfMatches || node.childRequirements.contains(where: matches)
     }
-    return "个人助手上下文"
+
+    return requirementTreeRoots.filter(matches)
   }
 
   var body: some View {
     ForgePageShell(
-      title: model.semanticProject?.displayName ?? model.project?.displayName ?? "工作区",
-      metaBadge: (.neutral, headerBadgeText),
+      title: "",
+      showHeaderDivider: false,
       leadingExtra: {
-        if sidebarCollapsed {
-          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
-            sidebarCollapsed = false
-          }
-        }
       },
       trailing: {
-        HStack(spacing: 8) {
-          ForgeFlatIconButton(
-            systemName: "arrow.clockwise",
-            helpText: "刷新工作区",
-            isLoading: model.projectsLoading
-          ) {
-            Task { await model.refresh() }
-          }
-          Button("添加本地工作区", action: onAddLocalProject)
-            .buttonStyle(.forgeSecondary)
+        ForgeFlatIconButton(
+          systemName: "arrow.clockwise",
+          helpText: "刷新",
+          isLoading: model.projectsLoading
+        ) {
+          Task { await model.refresh() }
         }
       }
     ) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 22) {
-          ForgeOpenSection(
-            "当前交付目标",
-            subtitle: "按真实需求与执行证据投影状态计数，不伪造进度百分比；点击可查看活动或进入对话推进。"
-          ) {
-            if projectItems.isEmpty {
-              ForgeInlineEmptyNotice("当前工作区暂无活跃需求。")
-            } else {
-              let runningCount = projectItems.filter(\.actuallyRunning).count
-              let decisionCount = projectItems.filter { $0.status == .waitingDecision }.count
-              let blockedCount = projectItems.filter {
-                $0.status == .blocked || $0.status == .failed
-              }.count
-              let idleCount = projectItems.filter { $0.status == .idleRequirement }.count
-              let deliveredCount = projectItems.filter { $0.status == .delivered }.count
-              HStack(spacing: 6) {
-                if runningCount > 0 {
-                  ForgeMetaBadge(text: "推进中 \(runningCount)", tone: .accent, showDot: true)
-                }
-                if decisionCount > 0 {
-                  ForgeMetaBadge(text: "待确认 \(decisionCount)", tone: .caution, showDot: true)
-                }
-                if blockedCount > 0 {
-                  ForgeMetaBadge(text: "阻塞/失败 \(blockedCount)", tone: .critical, showDot: true)
-                }
-                if idleCount > 0 {
-                  ForgeMetaBadge(text: "待推进 \(idleCount)", tone: .neutral)
-                }
-                if deliveredCount > 0 {
-                  ForgeMetaBadge(text: "已交付 \(deliveredCount)", tone: .positive)
-                }
-                Spacer()
+      ForgeScrollView {
+        VStack(alignment: .leading, spacing: 28) {
+          // Clean Figure-4 Hero Header
+          HStack(spacing: 12) {
+            Text(model.semanticProject?.displayName ?? model.project?.displayName ?? "工作区")
+              .font(.system(size: 22, weight: .semibold))
+              .foregroundStyle(theme.ink.primary.color)
+              .lineLimit(1)
+
+            Spacer()
+
+            if model.projects.count > 2 {
+              ForgeSearchField(placeholder: "搜索工作区、项目或标签", text: $searchQuery)
+                .frame(width: 210)
+            }
+
+            Button("添加工作区", action: onAddLocalProject)
+              .buttonStyle(.forgePrimary)
+          }
+
+          // Requirement Tree Section (open, zero SaaS KPI cards, zero filler prose)
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+              Text("需求")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.ink.primary.color)
+
+              if !requirementTreeRoots.isEmpty {
+                ForgeInlineTabBar(
+                  options: RequirementTreeFilter.allCases,
+                  selection: $treeFilter,
+                  title: { $0.rawValue }
+                )
               }
 
-              ForgeListContainer {
-                ForEach(Array(projectItems.enumerated()), id: \.element.id) { idx, item in
-                  ForgeListRow(showDivider: idx < projectItems.count - 1) {
-                    HStack(spacing: 10) {
-                      ForgeStatusDot(status: item.status)
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                          .font(.system(size: 12.5, weight: .medium))
-                          .foregroundStyle(theme.ink.primary.color)
-                        Text(item.blocker ?? item.stageSummary)
-                          .font(.system(size: 11.5))
-                          .foregroundStyle(
-                            item.blocker != nil
-                              ? theme.semantic.decision.color : theme.ink.secondary.color
-                          )
-                          .lineLimit(1)
-                      }
-                      Spacer()
-                      ForgeStatusPill(status: item.status)
-                      Button("查看活动") {
-                        NotificationCenter.default.post(
-                          name: .forgeOpenActivityItem, object: item.id)
-                      }
-                      .buttonStyle(.forgeGhost)
-                      Button("在对话中推进") {
-                        onContinueInBot("继续推进工作区任务：\(item.title) (\(item.taskRef))")
-                      }
-                      .buttonStyle(.forgeGhost)
-                    }
+              Spacer()
+
+              ForgeSegmentedControl(
+                options: RequirementViewMode.allCases,
+                selection: $viewMode,
+                title: { $0.rawValue }
+              )
+
+              Button("新建任务") {
+                onContinueInBot("")
+              }
+              .buttonStyle(.forgeGhost)
+            }
+
+            if filteredRoots.isEmpty {
+              HStack(spacing: 10) {
+                Text(requirementTreeRoots.isEmpty ? "暂无需求" : "当前筛选下无需求")
+                  .font(.system(size: 13))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                Spacer()
+              }
+              .padding(.vertical, 8)
+            } else {
+              switch viewMode {
+              case .tree:
+                VStack(alignment: .leading, spacing: 4) {
+                  ForEach(filteredRoots) { root in
+                    requirementTreeBranch(node: root, depth: 0)
                   }
                 }
+              case .board:
+                RequirementKanbanBoardView(
+                  items: requirementDisplayItems,
+                  onInspect: { inspectingRequirement = $0 },
+                  onOpenActivity: { id in
+                    NotificationCenter.default.post(name: .forgeOpenActivityItem, object: id)
+                  },
+                  onContinueInBot: { item in
+                    onContinueInBot(
+                      "继续推进工作区任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
+                    )
+                  }
+                )
+              case .canvas:
+                RequirementSpatialCanvasView(
+                  records: filteredRequirementRecords,
+                  activityByRequirementId: activityByRequirementId,
+                  statusResolver: statusFromRecord,
+                  onInspect: { inspectingRequirement = $0 },
+                  onOpenActivity: { id in
+                    NotificationCenter.default.post(name: .forgeOpenActivityItem, object: id)
+                  },
+                  onContinueInBot: { item in
+                    onContinueInBot(
+                      "继续推进工作区任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
+                    )
+                  }
+                )
               }
             }
           }
 
-          ForgeOpenSection(
-            "关联资源（代码仓库）",
-            subtitle: activeProject == nil
-              ? "当前处于个人助手上下文，无需绑定仓库；如需操作本地代码，可从下方选择或添加工作区。"
-              : "仓库作为项目资源按需绑定，不在每行重复暴露全局操作。",
-            showTopDivider: true
-          ) {
-            if let current = activeProject {
-              ForgeListContainer {
-                ForgeListRow(showDivider: false, selected: true, verticalPadding: 10) {
-                  HStack(spacing: 10) {
-                    Image(systemName: "folder.fill")
-                      .font(.system(size: 12.5))
-                      .foregroundStyle(theme.semantic.accent.color)
-                    VStack(alignment: .leading, spacing: 2) {
-                      HStack(spacing: 6) {
-                        Text(current.displayName)
-                          .font(.system(size: 12.5, weight: .semibold))
-                          .foregroundStyle(theme.ink.primary.color)
-                        if let branch = current.defaultBranch, !branch.isEmpty {
-                          ForgeMetaBadge(text: branch, tone: .neutral)
-                        }
-                        ForgeMetaBadge(text: "当前绑定", tone: .accent)
-                      }
-                      if let root = current.localRoot, !root.isEmpty {
-                        Text(root)
-                          .font(.system(size: 10.5, design: .monospaced))
-                          .foregroundStyle(theme.ink.tertiary.color)
-                          .lineLimit(1)
-                          .truncationMode(.middle)
-                      }
-                    }
-                    Spacer()
-                    if let root = current.localRoot, !root.isEmpty {
-                      Button("Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([
-                          URL(fileURLWithPath: root)
-                        ])
-                      }
-                      .buttonStyle(.forgeGhost)
-                    }
-                    Button("在此对话") {
-                      onContinueInBot("")
-                    }
-                    .buttonStyle(.forgeSecondary)
+          WorkspaceGroupsSection(
+            projects: model.projects,
+            searchQuery: searchQuery,
+            onOpenProject: { repoId in model.openProject(repoId) },
+            onRemoveProject: { repoId in model.projects.removeAll { $0.repoId == repoId } }
+          )
+        }
+        .frame(maxWidth: 960, alignment: .leading)
+        .padding(.horizontal, 36)
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .center)
+      }
+    }
+    .sheet(item: $inspectingRequirement) { item in
+      RequirementDetailSheet(
+        item: item,
+        onOpenActivity: { id in
+          NotificationCenter.default.post(name: .forgeOpenActivityItem, object: id)
+        },
+        onContinueInBot: { target in
+          onContinueInBot(
+            "继续推进工作区任务：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))"
+          )
+        }
+      )
+    }
+  }
+
+  private var requirementDisplayItems: [RequirementDisplayItem] {
+    let requirements = model.records.filter { $0.kind == .requirement }
+    let plans = model.records.filter { $0.kind == .plan }
+    let childrenByParent = Dictionary(grouping: requirements) { $0.parentRequirementId ?? "" }
+    let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
+
+    return requirements.compactMap { rec in
+      let activity = activityByRequirementId[rec.recordId]
+      let status = activity?.status ?? statusFromRecord(rec)
+      let matchesFilter: Bool = {
+        switch treeFilter {
+        case .all: return true
+        case .running: return activity?.actuallyRunning == true || status == .running
+        case .attention:
+          return status == .waitingDecision || status == .blocked || status == .failed
+        case .delivered: return status == .delivered
+        }
+      }()
+      guard matchesFilter else { return nil }
+      return RequirementDisplayItem(
+        id: rec.recordId,
+        record: rec,
+        activity: activity,
+        status: status,
+        childCount: (childrenByParent[rec.recordId] ?? []).count,
+        planCount: (plansByReq[rec.recordId] ?? []).count
+      )
+    }
+  }
+
+  private var filteredRequirementRecords: [ForgeRecord] {
+    let validIds = Set(requirementDisplayItems.map(\.id))
+    return model.records.filter { rec in
+      rec.kind == .plan || validIds.contains(rec.recordId)
+    }
+  }
+
+  private func requirementTreeBranch(node: RequirementTreeNode, depth: Int) -> AnyView {
+    let status = node.activity?.status ?? statusFromRecord(node.record)
+    let hasChildren = node.totalDescendants > 0
+    let isExpanded = !collapsedNodeIds.contains(node.id)
+    let summary =
+      node.activity?.blocker ?? node.activity?.stageSummary ?? node.record.progressSummary ?? ""
+
+    return AnyView(
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: 0) {
+          if depth > 0 {
+            treeConnectorRail(depth: depth)
+          }
+
+          HStack(spacing: 10) {
+            if hasChildren {
+              Button {
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  if collapsedNodeIds.contains(node.id) {
+                    collapsedNodeIds.remove(node.id)
+                  } else {
+                    collapsedNodeIds.insert(node.id)
                   }
                 }
+              } label: {
+                ForgeIcon(isExpanded ? .chevronDown : .chevronRight, size: ForgeRhythm.chevronSize)
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .frame(width: 20, height: 20)
+                  .forgeHoverFill(cornerRadius: 10)
+              }
+              .buttonStyle(.plain)
+            } else {
+              ForgeStatusDot(status: status, size: 7)
+                .frame(width: 20, height: 20)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                Text(node.record.title)
+                  .font(
+                    .system(
+                      size: depth == 0 ? 13.5 : 12.5, weight: depth == 0 ? .semibold : .medium)
+                  )
+                  .foregroundStyle(theme.ink.primary.color)
+                  .lineLimit(1)
+                if !node.childRequirements.isEmpty {
+                  Text("\(node.childRequirements.count)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+              }
+              if !summary.isEmpty {
+                Text(summary)
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(
+                    node.activity?.blocker != nil
+                      ? theme.semantic.decision.color : theme.ink.secondary.color
+                  )
+                  .lineLimit(1)
               }
             }
 
-            if !model.projects.isEmpty {
-              ForgeDisclosureRow(showDivider: false) {
-                Text("切换其他已注册仓库（\(model.projects.count)）")
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.secondary.color)
-              } detail: {
-                VStack(alignment: .leading, spacing: 10) {
-                  ForgeSearchField(placeholder: "筛选仓库名称或本地路径…", text: $searchQuery)
-                    .frame(maxWidth: 340)
+            Spacer(minLength: 8)
 
-                  if otherProjects.isEmpty {
-                    ForgeInlineEmptyNotice("未找到其他匹配的本地仓库。")
-                  } else {
-                    ForgeListContainer {
-                      ForEach(Array(otherProjects.enumerated()), id: \.element.id) { idx, proj in
-                        ForgeListRow(showDivider: idx < otherProjects.count - 1, verticalPadding: 9) {
-                          HStack(spacing: 10) {
-                            Image(systemName: "folder")
-                              .font(.system(size: 12))
-                              .foregroundStyle(theme.ink.secondary.color)
-                            VStack(alignment: .leading, spacing: 2) {
-                              HStack(spacing: 6) {
-                                Text(proj.displayName)
-                                  .font(.system(size: 12.5, weight: .medium))
-                                  .foregroundStyle(theme.ink.primary.color)
-                                if let branch = proj.defaultBranch, !branch.isEmpty {
-                                  ForgeMetaBadge(text: branch, tone: .neutral)
-                                }
-                              }
-                              if let root = proj.localRoot, !root.isEmpty {
-                                Text(root)
-                                  .font(.system(size: 10.5, design: .monospaced))
-                                  .foregroundStyle(theme.ink.tertiary.color)
-                                  .lineLimit(1)
-                                  .truncationMode(.middle)
-                              }
-                            }
-                            Spacer()
-                            Button("设为当前") {
-                              model.openProject(proj.repoId)
-                            }
-                            .buttonStyle(.forgeSecondary)
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
+            ForgeStatusPill(status: status)
+
+            ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
+              NotificationCenter.default.post(
+                name: .forgeOpenActivityItem, object: node.activity?.id ?? node.record.recordId)
+            }
+            ForgeFlatIconButton(systemName: "arrow.up.right", helpText: "在对话中推进") {
+              onContinueInBot(
+                "继续推进工作区任务：\(node.record.title) (\(node.activity?.taskRef ?? node.record.recordId))"
+              )
+            }
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 9)
+          .forgeHoverFill(cornerRadius: 12)
+        }
+
+        if hasChildren && isExpanded {
+          ForEach(node.childRequirements) { child in
+            requirementTreeBranch(node: child, depth: depth + 1)
+          }
+          ForEach(node.linkedPlans) { plan in
+            HStack(spacing: 0) {
+              treeConnectorRail(depth: depth + 1)
+              HStack(alignment: .center, spacing: 8) {
+                ForgeIcon(.fileText, size: ForgeRhythm.compactIconSize)
+                  .foregroundStyle(theme.ink.tertiary.color)
+                Text(plan.title)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .lineLimit(1)
+                Spacer()
               }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 6)
             }
           }
         }
-        .frame(maxWidth: 920, alignment: .leading)
-        .padding(theme.metrics.canvasPadding)
       }
+    )
+  }
+
+  private func treeConnectorRail(depth: Int) -> some View {
+    HStack(spacing: 0) {
+      Spacer().frame(width: CGFloat(max(0, depth - 1)) * 22 + 9)
+      VStack(spacing: 0) {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(width: 1, height: 14)
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(width: 12, height: 1)
+      }
+      .frame(width: 14, alignment: .leading)
+      Spacer().frame(width: 4)
+    }
+  }
+
+  private func statusFromRecord(_ rec: ForgeRecord) -> ForgeTaskStatus {
+    switch (rec.observedRunStatus ?? rec.taskStatus ?? rec.state).lowercased() {
+    case "running", "active_run": return .running
+    case "waiting_decision", "paused": return .waitingDecision
+    case "blocked": return .blocked
+    case "failed": return .failed
+    case "delivered", "completed", "done": return .delivered
+    default: return .idleRequirement
     }
   }
 }

@@ -214,8 +214,13 @@ extension NativeWorkspace {
         }
         plan = parsed
       }
-    } else if thread.requirementId != nil || thread.planId != nil {
-      throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_PROJECT_CONTEXT_REQUIRED")
+    } else {
+      if let requirementId = thread.requirementId, !requirementId.isEmpty {
+        requirement = try await readGlobalRequirementDetail(requirementId)
+      }
+      if thread.planId != nil {
+        throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_PLAN_CONTEXT_REQUIRED")
+      }
     }
 
     let planning = Self.agentProfilePlanningSnapshot(requirement: requirement, plan: plan)

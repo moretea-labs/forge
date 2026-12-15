@@ -1,0 +1,115 @@
+import Foundation
+
+@MainActor
+extension NativeWorkspace {
+  func executeApiTurnWithFailover(
+    conversationId id: String,
+    turnId: String,
+    threadItem item: ChatThread,
+    prompt: String,
+    contextPaths: [String],
+    advisoryKnowledge: String?,
+    selectedSkills: [AgentSelectedSkillContext],
+    invokedCommand: AgentInvokedCommandContext?,
+    requestedProvider: String
+  ) async throws -> (
+    response: [String: Any],
+    executedProvider: String,
+    executedModel: String?,
+    failoverFromProvider: String?,
+    failoverNote: String?
+  ) {
+    let route = ModelStabilityRouter.shared.resolveExecutionRoute(
+      selectedProvider: requestedProvider,
+      threadModel: item.model,
+      profiles: localApiSettings?.profiles ?? [],
+      codexSignedIn: codexChatgptStatus?.signedIn == true,
+      policy: DetaillessRoutingPolicyStore.shared.policy
+    )
+
+    if let note = route.routeNote {
+      updateLiveActivityText(note)
+    }
+
+    func runSingleAttempt(provider: String, model: String?) async throws -> [String: Any] {
+      var apiArguments: [String: Any] = [
+        "conversationId": id,
+        "provider": provider,
+        "allowEffects": Self.apiTurnAllowsEffects(
+          provider: provider, thread: item, accessMode: repositoryAccessMode
+        ),
+        "messages": Self.apiTurnMessages(
+          item, prompt: prompt, contextPaths: contextPaths, advisoryKnowledge: advisoryKnowledge,
+          selectedSkills: selectedSkills, invokedCommand: invokedCommand,
+          botInstructions: bot(forThread: item).systemInstructions
+        ),
+        "model": model ?? "",
+      ]
+      if let repo = item.repoId { apiArguments["repoId"] = repo }
+      if let checkout = item.checkoutId { apiArguments["checkoutId"] = checkout }
+
+      let turn = try ForgeBridge.startApiTurn(apiArguments)
+      activeApiTurn = turn
+      return try await turn.wait { [weak self] payload in
+        if payload["kind"] is String {
+          self?.applyApiModelProgress(payload, conversationId: id)
+        } else {
+          self?.applyApiToolProgress(payload, conversationId: id)
+          self?.checkpointClientTurn(conversationId: id, turnId: turnId)
+        }
+      }
+    }
+
+    do {
+      let response = try await runSingleAttempt(
+        provider: route.primaryProvider,
+        model: route.primaryModel
+      )
+      ModelStabilityRouter.shared.recordSuccess(providerId: route.primaryProvider)
+      let proactiveFrom = route.routeNote != nil ? requestedProvider : nil
+      return (response, route.primaryProvider, route.primaryModel, proactiveFrom, route.routeNote)
+    } catch {
+      let rawError = error.localizedDescription
+      ModelStabilityRouter.shared.recordFailure(
+        providerId: route.primaryProvider,
+        errorMessage: rawError
+      )
+
+      let hasToolSideEffects = !(liveActivity?.events?.isEmpty ?? true)
+      if !cancelRequestedBeforeTurn,
+        !Task.isCancelled,
+        !hasToolSideEffects,
+        ModelStabilityRouter.isRecoverableError(rawError),
+        let fallbackProvider = route.fallbackProvider
+      {
+        updateLiveActivityText(
+          "主模型请求受限，正在自动切换至 \(route.fallbackModel ?? fallbackProvider) 重试…"
+        )
+        streamedAnswer = ""
+        streamedReasoning = ""
+        do {
+          let fallbackResponse = try await runSingleAttempt(
+            provider: fallbackProvider,
+            model: route.fallbackModel
+          )
+          ModelStabilityRouter.shared.recordSuccess(providerId: fallbackProvider)
+          let fallbackLabel = route.fallbackModel ?? fallbackProvider
+          return (
+            fallbackResponse,
+            fallbackProvider,
+            route.fallbackModel,
+            route.primaryProvider,
+            "主线路暂不可用，已自动切至 \(fallbackLabel)"
+          )
+        } catch {
+          ModelStabilityRouter.shared.recordFailure(
+            providerId: fallbackProvider,
+            errorMessage: error.localizedDescription
+          )
+          throw error
+        }
+      }
+      throw error
+    }
+  }
+}

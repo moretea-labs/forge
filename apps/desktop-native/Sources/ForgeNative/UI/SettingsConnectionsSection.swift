@@ -240,3 +240,50 @@ struct SettingsConnectionsSection: View {
     )
   }
 }
+
+/// Reusable modal sheet so Credential Vault can be opened directly from Workflows,
+/// Extensions, Command Palette, or any contextual surface—not only inside Settings.
+struct CredentialVaultSheet: View {
+  @ObservedObject var model: NativeWorkspace
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 10) {
+        ForgeIcon(.key, size: 16)
+          .foregroundStyle(theme.ink.primary.color)
+        Text("凭据管理")
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        if !model.brokeredCredentials.isEmpty {
+          ForgeMetaBadge(text: "\(model.brokeredCredentials.count) 项", tone: .neutral)
+        }
+        Spacer()
+        Button("前往设置页") {
+          dismiss()
+          NotificationCenter.default.post(
+            name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
+        }
+        .buttonStyle(.forgeGhost)
+        Button("关闭") { dismiss() }
+          .buttonStyle(.forgeSecondary)
+      }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+
+      ForgeScrollView {
+        SettingsConnectionsSection(model: model)
+          .padding(.vertical, 4)
+      }
+      .frame(maxHeight: 460)
+    }
+    .padding(20)
+    .frame(width: 660)
+    .task {
+      await model.loadBrokeredCredentials()
+    }
+  }
+}

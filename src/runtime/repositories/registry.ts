@@ -38,9 +38,13 @@ interface RegisterRepositoryInput {
   path: string;
   controllerHome?: string;
   displayName?: string;
+  workspaceId?: string;
+  aliases?: string[];
+  tags?: string[];
   remoteUrl?: string;
   defaultBranch?: string;
   repositoryType?: RepositoryType;
+  allowNonGit?: boolean;
   enabled?: boolean;
   stateStorageStrategy?: RepositoryStateStorageStrategy;
   repoIdOverride?: string;
@@ -48,6 +52,9 @@ interface RegisterRepositoryInput {
 
 interface UpdateRepositoryInput {
   displayName?: string;
+  workspaceId?: string;
+  aliases?: string[];
+  tags?: string[];
   enabled?: boolean;
   defaultBranch?: string;
   stateStorageStrategy?: RepositoryStateStorageStrategy;
@@ -575,12 +582,19 @@ export function consolidateRepositoryRegistry(controllerHome?: string): Reposito
   return readRegistryFile(registryPath(controllerHome), true) ?? defaultRegistry();
 }
 
-function resolveGitRoot(inputPath: string): string {
+function resolveProjectRoot(inputPath: string, allowNonGit = false): { canonicalRoot: string; isGit: boolean } {
   const candidate = resolve(inputPath);
   if (!existsSync(candidate)) throw new Error(`repository path does not exist: ${candidate}`);
   const topLevel = git(candidate, ['rev-parse', '--show-toplevel']);
-  if (!topLevel) throw new Error(`path is not a Git repository: ${candidate}`);
-  return realpathSync(topLevel);
+  if (topLevel) return { canonicalRoot: realpathSync(topLevel), isGit: true };
+  if (allowNonGit && statSync(candidate).isDirectory()) {
+    return { canonicalRoot: realpathSync(candidate), isGit: false };
+  }
+  throw new Error(`path is not a Git repository: ${candidate}`);
+}
+
+function resolveGitRoot(inputPath: string): string {
+  return resolveProjectRoot(inputPath, false).canonicalRoot;
 }
 
 function readLocalIdentity(canonicalRoot: string): { repoId?: string } {
@@ -629,7 +643,8 @@ function readLegacyGitHubPluginConfig(canonicalRoot: string): Partial<Repository
   }
 }
 
-function repositoryType(root: string, remoteUrl: string | undefined): RepositoryType {
+function repositoryType(root: string, remoteUrl: string | undefined, isGit = true): RepositoryType {
+  if (!isGit) return 'directory';
   const bare = git(root, ['rev-parse', '--is-bare-repository']);
   if (bare === 'true') return 'bare';
   return remoteUrl ? 'git' : 'local-git';
@@ -856,12 +871,13 @@ export function selectRepositoryCheckout(
 export function registerRepository(input: RegisterRepositoryInput): RepositoryRecord {
   const home = ensureRegistryHome(input.controllerHome);
   if (!input.path?.trim()) throw new Error('REPOSITORY_PATH_REQUIRED');
-  const canonicalRoot = resolveGitRoot(input.path);
+  const { canonicalRoot, isGit } = resolveProjectRoot(input.path, input.allowNonGit);
   registrationPathPolicy(home, canonicalRoot);
   if (input.defaultBranch && !validBranch(input.defaultBranch.trim()))
     throw new Error(`BRANCH_INVALID: ${input.defaultBranch}`);
   const requestedRemote = input.remoteUrl?.trim();
-  const rawRemote = requestedRemote || git(canonicalRoot, ['config', '--get', 'remote.origin.url']);
+  const rawRemote =
+    requestedRemote || (isGit ? git(canonicalRoot, ['config', '--get', 'remote.origin.url']) : undefined);
   const canonicalRemote = normalizeRemoteUrl(rawRemote);
   if (requestedRemote && !canonicalRemote) throw new Error(`REMOTE_URL_INVALID: ${requestedRemote}`);
   const localIdentity = readLocalIdentity(canonicalRoot);
@@ -869,9 +885,9 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
   const timestamp = now();
   const registry = loadRepositoryRegistry(home);
   const existingByRoot = uniqueCanonicalRecord(registry.repositories, canonicalRoot);
-  const gitDirectory = git(canonicalRoot, ['rev-parse', '--git-dir']);
-  const commonDirectory = git(canonicalRoot, ['rev-parse', '--git-common-dir']);
-  const worktree = Boolean(commonDirectory && gitDirectory !== commonDirectory);
+  const gitDirectory = isGit ? git(canonicalRoot, ['rev-parse', '--git-dir']) : undefined;
+  const commonDirectory = isGit ? git(canonicalRoot, ['rev-parse', '--git-common-dir']) : undefined;
+  const worktree = Boolean(isGit && commonDirectory && gitDirectory !== commonDirectory);
   const explicitRepoId = input.repoIdOverride?.trim();
   // Both registration orders share one Git identity: primary -> linked and
   // linked -> primary. Comparing remote URLs is insufficient: independent
@@ -909,7 +925,7 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
     localRoot: canonicalRoot,
     canonicalRoot,
     worktree,
-    branch: git(canonicalRoot, ['branch', '--show-current']) ?? null,
+    branch: isGit ? (git(canonicalRoot, ['branch', '--show-current']) ?? null) : null,
     createdAt: existing?.checkouts.find((value) => value.checkoutId === checkoutId)?.createdAt ?? timestamp,
     updatedAt: timestamp,
     lastSeenAt: timestamp,
@@ -948,6 +964,11 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
     repoId,
     sourceId,
     displayName: input.displayName?.trim() || existing?.displayName || inferDisplayName(canonicalRoot, canonicalRemote),
+    ...(input.workspaceId?.trim() || existing?.workspaceId
+      ? { workspaceId: input.workspaceId?.trim() || existing?.workspaceId }
+      : {}),
+    ...((input.aliases ?? existing?.aliases) ? { aliases: input.aliases ?? existing?.aliases } : {}),
+    ...((input.tags ?? existing?.tags) ? { tags: input.tags ?? existing?.tags } : {}),
     localRoot: canonicalRoot,
     canonicalRoot,
     activeCheckoutId: checkoutId,
@@ -955,8 +976,9 @@ export function registerRepository(input: RegisterRepositoryInput): RepositoryRe
     remoteUrl: rawRemote,
     canonicalRemote,
     github: defaultGitHubMapping(canonicalRemote, existing?.github, existing?.canonicalRemote, legacyGitHub),
-    defaultBranch: input.defaultBranch?.trim() || existing?.defaultBranch || defaultBranch(canonicalRoot),
-    repositoryType: input.repositoryType ?? existing?.repositoryType ?? repositoryType(canonicalRoot, rawRemote),
+    defaultBranch:
+      input.defaultBranch?.trim() || existing?.defaultBranch || (isGit ? defaultBranch(canonicalRoot) : undefined),
+    repositoryType: input.repositoryType ?? existing?.repositoryType ?? repositoryType(canonicalRoot, rawRemote, isGit),
     enabled,
     createdAt: existing?.createdAt ?? timestamp,
     updatedAt: timestamp,
@@ -985,7 +1007,7 @@ export function findIdenticalRepositoryRegistration(
 ): { repository: RepositoryRecord; identical: boolean; reasons: string[] } | undefined {
   const home = ensureRegistryHome(input.controllerHome);
   if (!input.path?.trim()) return undefined;
-  const canonicalRoot = resolveGitRoot(input.path);
+  const { canonicalRoot } = resolveProjectRoot(input.path, input.allowNonGit);
   const registry = loadRepositoryRegistry(home);
   const existing = uniqueCanonicalRecord(registry.repositories, canonicalRoot);
   if (!existing) return undefined;
@@ -1247,7 +1269,8 @@ export function validateRepository(repoId: string, controllerHome?: string): Rep
       : record.github.owner.toLowerCase() === githubRemote!.owner.toLowerCase() &&
         record.github.repo.toLowerCase() === githubRemote!.repo.toLowerCase();
   if (!rootExists) errors.push('checkout root does not exist');
-  if (rootExists && !gitRepository) errors.push('checkout root is no longer a Git repository');
+  if (rootExists && !gitRepository && record.repositoryType !== 'directory')
+    errors.push('checkout root is no longer a Git repository');
   if (gitRepository && !identityMatches) errors.push('repository identity does not match the registry record');
   if (record.canonicalRemote && canonicalRemote && record.canonicalRemote !== canonicalRemote) {
     warnings.push(

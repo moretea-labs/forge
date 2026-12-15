@@ -77,7 +77,7 @@ final class BotSpotlightPanelController: NSObject {
       nil,
       &hotKeyHandlerRef
     )
-    let hotKeyID = EventHotKeyID(signature: OSType(0x46474254), id: 1) // 'FGBT'
+    let hotKeyID = EventHotKeyID(signature: OSType(0x4647_4254), id: 1)  // 'FGBT'
     RegisterEventHotKey(
       UInt32(kVK_Space),
       UInt32(optionKey),
@@ -111,9 +111,12 @@ final class BotSpotlightPanelController: NSObject {
 
   func expandToMainWindow() {
     hide()
-    NotificationCenter.default.post(name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+    NotificationCenter.default.post(
+      name: .forgeNavigateDestination, object: DetaillessDestination.bot)
     NSApp.activate(ignoringOtherApps: true)
-    if let mainWindow = NSApp.windows.first(where: { !($0 is BotSpotlightPanel) && $0.canBecomeMain }) {
+    if let mainWindow = NSApp.windows.first(where: {
+      !($0 is BotSpotlightPanel) && $0.canBecomeMain
+    }) {
       mainWindow.makeKeyAndOrderFront(nil)
     }
   }
@@ -163,20 +166,22 @@ final class BotSpotlightPanelController: NSObject {
 
   private func positionPanel(_ panel: BotSpotlightPanel) {
     let mouse = NSEvent.mouseLocation
-    let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
+    let screen =
+      NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
     let width: CGFloat = 640
     let hasHistory = !(workspace.thread?.messages.isEmpty ?? true) || workspace.busy
     let height: CGFloat = hasHistory ? 420 : 108
     let x = visible.midX - width / 2
     let y = visible.maxY - min(visible.height * 0.22, 180) - height
-    panel.setFrame(NSRect(x: x, y: max(visible.minY + 40, y), width: width, height: height), display: true)
+    panel.setFrame(
+      NSRect(x: x, y: max(visible.minY + 40, y), width: width, height: height), display: true)
   }
 
   private func installLocalKeyMonitor() {
     removeLocalKeyMonitor()
     localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      if event.keyCode == 53 { // Escape
+      if event.keyCode == 53 {  // Escape
         Task { @MainActor in
           self?.hide()
         }
@@ -219,99 +224,127 @@ private struct BotSpotlightHostView: View {
 
 struct BotSpotlightView: View {
   @ObservedObject var workspace: NativeWorkspace
+  @ObservedObject private var streamState: AgentStreamState
+  @ObservedObject private var composerState: ForgeComposerState
+  @ObservedObject private var mascotStore = ForgeMascotStore.shared
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var inputFocused: Bool
+  @State private var botSwitcherPresented = false
+
   let onClose: () -> Void
   let onExpandToMain: () -> Void
+
+  init(
+    workspace: NativeWorkspace,
+    onClose: @escaping () -> Void,
+    onExpandToMain: @escaping () -> Void
+  ) {
+    self._workspace = ObservedObject(wrappedValue: workspace)
+    self._streamState = ObservedObject(wrappedValue: workspace.streamState)
+    self._composerState = ObservedObject(wrappedValue: workspace.composerState)
+    self.onClose = onClose
+    self.onExpandToMain = onExpandToMain
+  }
 
   private var messages: [ChatMessage] {
     workspace.thread?.messages ?? []
   }
 
   private var canSend: Bool {
-    !workspace.busy && !workspace.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private var humanizedStatus: String {
+    if !workspace.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return "正在回复…"
+    }
+    switch workspace.liveActivity?.phase {
+    case "tool": return "正在核对…"
+    case "thinking", "model": return "正在整理…"
+    default: return "正在思考…"
+    }
   }
 
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
-        Image(systemName: workspace.busy ? "sparkles" : "sparkle")
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(workspace.busy ? theme.semantic.running.color : theme.semantic.accent.color)
-          .frame(width: 24, height: 24)
+        ForgeBotMascotView(
+          isTyping: workspace.isActiveThreadBusy, overrideStyle: workspace.activeBotMascotStyle,
+          scale: 0.30
+        )
+        .frame(width: 28, height: 28)
 
-        TextField("向 Forge Bot 提问或下达指令… (Enter 发送 · Esc 收起)", text: $workspace.draft)
+        TextField("向 Forge Bot 提问或下达指令… (Enter 发送 · Esc 收起)", text: $composerState.text)
           .textFieldStyle(.plain)
-          .font(.system(size: 15, weight: .regular))
+          .font(.system(size: 14.5, weight: .regular))
           .foregroundStyle(theme.ink.primary.color)
           .focused($inputFocused)
           .onSubmit {
             submitDraft()
           }
 
-        if workspace.busy {
-          Button {
-            Task { await workspace.cancel() }
-          } label: {
-            Image(systemName: "stop.fill")
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(theme.semantic.failed.color)
-              .frame(width: 26, height: 26)
-              .background(theme.surfaces.controlSecondary.color, in: Circle())
-          }
-          .buttonStyle(.plain)
-          .help("停止生成")
-        } else {
-          Button {
-            submitDraft()
-          } label: {
-            Image(systemName: "arrow.up.circle.fill")
-              .font(.system(size: 20))
-              .foregroundStyle(canSend ? theme.semantic.accent.color : theme.ink.tertiary.color)
-          }
-          .buttonStyle(.plain)
-          .disabled(!canSend)
-          .help("发送 (Enter)")
+        Button {
+          submitDraft()
+        } label: {
+          ForgeIcon(.arrowUp, size: ForgeRhythm.toolbarIconSize)
+            .foregroundStyle(canSend ? theme.surfaces.canvasOpaque.color : theme.ink.tertiary.color)
+            .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
+            .background(
+              canSend ? theme.ink.primary.color : theme.surfaces.controlSecondary.color,
+              in: Circle()
+            )
+            .scaleEffect(canSend ? 1.0 : 0.94)
+            .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: canSend)
         }
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .help(workspace.busy ? "追加消息 (Enter)" : "发送 (Enter)")
 
         Button {
           onExpandToMain()
         } label: {
-          Image(systemName: "arrow.up.forward.app")
-            .font(.system(size: 13, weight: .medium))
+          ForgeIcon(.externalLink, size: ForgeRhythm.toolbarIconSize)
             .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 26, height: 26)
-            .forgeHoverFill(cornerRadius: 6)
+            .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
+            .forgeHoverFill(cornerRadius: 14)
         }
         .buttonStyle(.plain)
         .help("在主窗口继续处理")
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, 18)
       .frame(height: 58)
 
-      if !messages.isEmpty || workspace.busy {
+      if !messages.isEmpty || workspace.isActiveThreadBusy {
         Rectangle()
-          .fill(theme.strokes.hairline.color)
+          .fill(theme.strokes.hairline.color.opacity(0.75))
           .frame(height: 0.5)
 
         ScrollViewReader { proxy in
-          ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-              ForEach(Array(messages.suffix(8).enumerated()), id: \.offset) { idx, msg in
+          ForgeScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+              ForEach(Array(messages.suffix(8)), id: \.id) { msg in
                 if msg.role == "user" {
                   HStack {
-                    Spacer(minLength: 40)
+                    Spacer(minLength: 48)
                     Text(msg.text)
-                      .font(.system(size: 13))
+                      .font(.system(size: 13.5))
                       .foregroundStyle(theme.ink.primary.color)
-                      .padding(.horizontal, 12)
-                      .padding(.vertical, 8)
+                      .padding(.horizontal, 14)
+                      .padding(.vertical, 9)
                       .background(
                         theme.surfaces.userBubble.color,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                      )
+                      .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                          .strokeBorder(
+                            theme.semantic.accent.color.opacity(theme.isDark ? 0.20 : 0.10),
+                            lineWidth: 0.5
+                          )
                       )
                   }
-                  .id(idx)
+                  .id(msg.id)
                 } else {
                   ForgeContentRenderView(
                     text: msg.text,
@@ -320,40 +353,47 @@ struct BotSpotlightView: View {
                       workspace.extensionHost.resolveActiveComponent(id: id)
                     }
                   )
-                  .id(idx)
+                  .id(msg.id)
                 }
               }
 
-              if workspace.busy {
-                VStack(alignment: .leading, spacing: 6) {
-                  HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(workspace.liveActivity?.lastActivity ?? "正在思考与执行…")
-                      .font(.system(size: 11.5, weight: .medium))
+              if workspace.isActiveThreadBusy {
+                VStack(alignment: .leading, spacing: 8) {
+                  HStack(spacing: 7) {
+                    Circle()
+                      .fill(theme.semantic.accent.color.opacity(0.85))
+                      .frame(width: 6, height: 6)
+                    Text(humanizedStatus)
+                      .font(.system(size: 12, weight: .medium))
                       .foregroundStyle(theme.ink.secondary.color)
                       .lineLimit(1)
                   }
-                  if !workspace.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(workspace.streamedAnswer)
-                      .font(.system(size: 13))
-                      .foregroundStyle(theme.ink.primary.color)
-                      .fixedSize(horizontal: false, vertical: true)
+                  if !workspace.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .isEmpty
+                  {
+                    ForgeContentRenderView(
+                      text: workspace.streamedAnswer,
+                      style: .from(theme),
+                      componentResolver: { id in
+                        workspace.extensionHost.resolveActiveComponent(id: id)
+                      }
+                    )
                   }
                 }
                 .id("spotlight-streaming")
               }
             }
-            .padding(16)
+            .padding(18)
           }
           .onChange(of: messages.count) { _ in
-            if workspace.busy {
+            if workspace.isActiveThreadBusy {
               proxy.scrollTo("spotlight-streaming", anchor: .bottom)
-            } else if !messages.isEmpty {
-              proxy.scrollTo(max(0, min(7, messages.count - 1)), anchor: .bottom)
+            } else if let lastId = messages.last?.id {
+              proxy.scrollTo(lastId, anchor: .bottom)
             }
           }
           .onChange(of: workspace.streamedAnswer) { _ in
-            if workspace.busy {
+            if workspace.isActiveThreadBusy {
               proxy.scrollTo("spotlight-streaming", anchor: .bottom)
             }
           }
@@ -362,17 +402,55 @@ struct BotSpotlightView: View {
       }
 
       Rectangle()
-        .fill(theme.strokes.hairline.color.opacity(0.6))
+        .fill(theme.strokes.hairline.color.opacity(0.55))
         .frame(height: 0.5)
 
       HStack(spacing: 10) {
+        Button {
+          botSwitcherPresented.toggle()
+        } label: {
+          HStack(spacing: 5) {
+            ForgeBotMascotView(
+              isTyping: workspace.isActiveThreadBusy,
+              overrideStyle: workspace.activeBotMascotStyle,
+              scale: 0.16
+            )
+            .frame(width: 15, height: 15)
+            Text(workspace.activeBot.name)
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+            ForgeIcon(.chevronDown, size: 9)
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          .padding(.horizontal, 6)
+          .frame(height: 22)
+          .forgeHoverFill(cornerRadius: 6)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("切换 Spotlight 当前使用的 Bot")
+        .popover(isPresented: $botSwitcherPresented, arrowEdge: .top) {
+          ForgeCompactBotMenuPopover(
+            bots: workspace.bots,
+            selectedBotId: workspace.selectedBotId,
+            onSelectBot: { workspace.selectBot($0) },
+            manageTitle: "管理 Bot…",
+            onManageBots: {
+              onExpandToMain()
+              NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+            },
+            onDismiss: { botSwitcherPresented = false }
+          )
+        }
+
         Text("⌥Space 唤醒 · Esc 收起")
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
         if !messages.isEmpty {
           Button("新对话") {
-            workspace.newThread()
+            workspace.newThread(switchToAgentPage: false)
           }
           .buttonStyle(.forgeGhost)
         }
@@ -381,16 +459,14 @@ struct BotSpotlightView: View {
         }
         .buttonStyle(.forgeSecondary)
       }
-      .padding(.horizontal, 14)
-      .frame(height: 36)
+      .padding(.horizontal, 16)
+      .frame(height: 38)
     }
-    .background(
-      theme.surfaces.canvasOpaque.color,
-      in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 1)
+    .forgeGlassOverlay(
+      cornerRadius: 22,
+      material: .hudWindow,
+      blendingMode: .behindWindow,
+      isFocused: inputFocused
     )
     .onAppear {
       inputFocused = true
@@ -400,7 +476,7 @@ struct BotSpotlightView: View {
   private func submitDraft() {
     guard canSend else { return }
     Task {
-      await workspace.send()
+      await workspace.sendOrAppendInBot()
     }
   }
 }

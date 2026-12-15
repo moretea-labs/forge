@@ -45,16 +45,37 @@ export interface AscReviewAndFeedbackReport {
 }
 
 export interface AscMetadataAndAsoInput {
-  versionLocalizationId: string;
-  appInfoLocalizationId: string;
+  versionLocalizationId?: string;
+  appInfoLocalizationId?: string;
+  appId?: string;
+  platform?: string;
+  versionId?: string;
+}
+
+export interface AscMetadataAndAsoLocaleAudit {
+  locale: string;
+  versionLocalizationId?: string;
+  appInfoLocalizationId?: string;
+  name?: string;
+  subtitle?: string;
+  hasDescription: boolean;
+  hasMarketingUrl: boolean;
+  keywordLength: number;
+  keywordCharsRemaining: number;
+  issues: string[];
 }
 
 export interface AscMetadataAndAsoReport {
   ok: true;
-  versionLocalizationId: string;
-  appInfoLocalizationId: string;
+  versionLocalizationId?: string;
+  appInfoLocalizationId?: string;
+  appId?: string;
+  versionId?: string;
+  versionString?: string;
   compliant: boolean;
   issues: string[];
+  warnings?: string[];
+  locales?: AscMetadataAndAsoLocaleAudit[];
   keywordCount: number;
   atomicActionsInvoked: string[];
 }
@@ -262,10 +283,125 @@ export async function auditAscMetadataAndAso(
 ): Promise<AscMetadataAndAsoReport> {
   const actions: string[] = [];
   const issues: string[] = [];
+  const warnings: string[] = [];
+
+  if (input.appId && (!input.versionLocalizationId || !input.appInfoLocalizationId)) {
+    actions.push('list_app_store_versions');
+    const versionsResp = await executeAtomic('list_app_store_versions', {
+      app_id: input.appId,
+      ...(input.platform ? { platform: input.platform } : {}),
+    });
+    const versions = Array.isArray(versionsResp.data) ? versionsResp.data.map(asRecord) : [];
+    const selectedVersion =
+      (input.versionId ? versions.find((v) => asString(v.id) === input.versionId) : undefined) ??
+      versions.find((v) => asString(asRecord(v.attributes).appStoreState) === 'READY_FOR_SALE') ??
+      versions[0];
+    const versionId = asString(selectedVersion?.id) ?? input.versionId;
+    const versionString = asString(asRecord(selectedVersion?.attributes).versionString);
+    if (!versionId) {
+      issues.push(`No App Store version found for app ${input.appId}.`);
+      return {
+        ok: true,
+        appId: input.appId,
+        compliant: false,
+        issues,
+        warnings,
+        locales: [],
+        keywordCount: 0,
+        atomicActionsInvoked: actions,
+      };
+    }
+
+    actions.push('list_app_store_version_localizations');
+    const verLocsResp = await executeAtomic('list_app_store_version_localizations', {
+      version_id: versionId,
+    });
+    const verLocs = Array.isArray(verLocsResp.data) ? verLocsResp.data.map(asRecord) : [];
+
+    actions.push('list_app_infos');
+    const appInfosResp = await executeAtomic('list_app_infos', {
+      app_id: input.appId,
+      include: 'appInfoLocalizations',
+    });
+    const included = Array.isArray(appInfosResp.included) ? appInfosResp.included.map(asRecord) : [];
+    const appInfoLocByLocale = new Map<string, { id?: string; attrs: Record<string, unknown> }>();
+    for (const item of included) {
+      if (asString(item.type) !== 'appInfoLocalizations') continue;
+      const attrs = asRecord(item.attributes);
+      const locale = asString(attrs.locale);
+      if (locale) appInfoLocByLocale.set(locale, { id: asString(item.id), attrs });
+    }
+
+    const locales: AscMetadataAndAsoLocaleAudit[] = [];
+    for (const loc of verLocs) {
+      const attrs = asRecord(loc.attributes);
+      const locale = asString(attrs.locale) ?? 'unknown';
+      const description = asString(attrs.description);
+      const keywords = asString(attrs.keywords) ?? '';
+      const marketingUrl = asString(attrs.marketingUrl);
+      const hasMarketingUrl = Boolean(marketingUrl);
+      const keywordLength = keywords.length;
+      const keywordCharsRemaining = Math.max(0, 100 - keywordLength);
+      const localeIssues: string[] = [];
+
+      if (!description) localeIssues.push(`[${locale}] Missing localized version description.`);
+      if (keywordLength > 100) {
+        localeIssues.push(`[${locale}] Keywords exceed 100-character App Store limit (${keywordLength}).`);
+      }
+
+      const infoEntry = appInfoLocByLocale.get(locale);
+      const name = asString(infoEntry?.attrs.name);
+      const subtitle = asString(infoEntry?.attrs.subtitle);
+      if (!name) localeIssues.push(`[${locale}] Missing localized app name.`);
+      else if (name.length > 30) localeIssues.push(`[${locale}] App name exceeds 30-character limit (${name.length}).`);
+      if (subtitle && subtitle.length > 30) {
+        localeIssues.push(`[${locale}] Subtitle exceeds 30-character limit (${subtitle.length}).`);
+      }
+
+      if (!hasMarketingUrl) {
+        warnings.push(`[${locale}] Missing marketingUrl.`);
+      }
+      if (keywordCharsRemaining >= 20) {
+        warnings.push(
+          `[${locale}] Keywords under-utilized (${keywordLength}/100 chars, ${keywordCharsRemaining} remaining).`,
+        );
+      }
+
+      issues.push(...localeIssues);
+      locales.push({
+        locale,
+        ...(asString(loc.id) ? { versionLocalizationId: asString(loc.id) } : {}),
+        ...(infoEntry?.id ? { appInfoLocalizationId: infoEntry.id } : {}),
+        ...(name ? { name } : {}),
+        ...(subtitle ? { subtitle } : {}),
+        hasDescription: Boolean(description),
+        hasMarketingUrl,
+        keywordLength,
+        keywordCharsRemaining,
+        issues: localeIssues,
+      });
+    }
+
+    return {
+      ok: true,
+      appId: input.appId,
+      versionId,
+      ...(versionString ? { versionString } : {}),
+      compliant: issues.length === 0,
+      issues,
+      warnings,
+      locales,
+      keywordCount: locales.reduce((acc, entry) => acc + (entry.keywordLength > 0 ? 1 : 0), 0),
+      atomicActionsInvoked: actions,
+    };
+  }
+
+  const versionLocalizationId = input.versionLocalizationId ?? '';
+  const appInfoLocalizationId = input.appInfoLocalizationId ?? '';
 
   actions.push('get_app_store_version_localization');
   const verLocResp = await executeAtomic('get_app_store_version_localization', {
-    localization_id: input.versionLocalizationId,
+    localization_id: versionLocalizationId,
   });
   const verAttrs = asRecord(asRecord(verLocResp.data).attributes);
   const description = asString(verAttrs.description);
@@ -278,7 +414,7 @@ export async function auditAscMetadataAndAso(
 
   actions.push('get_app_info_localization');
   const infoLocResp = await executeAtomic('get_app_info_localization', {
-    localization_id: input.appInfoLocalizationId,
+    localization_id: appInfoLocalizationId,
   });
   const infoAttrs = asRecord(asRecord(infoLocResp.data).attributes);
   const name = asString(infoAttrs.name);
@@ -292,14 +428,14 @@ export async function auditAscMetadataAndAso(
 
   actions.push('list_version_localization_search_keywords');
   const kwResp = await executeAtomic('list_version_localization_search_keywords', {
-    localization_id: input.versionLocalizationId,
+    localization_id: versionLocalizationId,
   });
   const keywordList = Array.isArray(kwResp.data) ? kwResp.data : [];
 
   return {
     ok: true,
-    versionLocalizationId: input.versionLocalizationId,
-    appInfoLocalizationId: input.appInfoLocalizationId,
+    versionLocalizationId,
+    appInfoLocalizationId,
     compliant: issues.length === 0,
     issues,
     keywordCount: keywordList.length,

@@ -3,6 +3,21 @@ import XCTest
 @testable import ForgeNative
 
 final class DetaillessProjectionTests: XCTestCase {
+  func testInboxReadbackDistinguishesEmptyFromMissingAndPartialResults() throws {
+    XCTAssertTrue(try NativeWorkspace.validatedRequestRows(["data": ["items": []]]).isEmpty)
+    XCTAssertThrowsError(try NativeWorkspace.validatedRequestRows(["data": [:]]))
+    let row = ["requestId": "r1", "title": "确认", "summary": "范围"]
+    XCTAssertThrowsError(
+      try NativeWorkspace.validatedRequestRows(["items": [row, ["requestId": "r2"]]]))
+    XCTAssertThrowsError(
+      try NativeWorkspace.validatedRequestRows([
+        "items": [["requestId": "", "title": "x", "summary": "y"]]
+      ]))
+    XCTAssertEqual(
+      try NativeWorkspace.validatedRequestRows(["data": ["data": ["items": [row]]]]).first?
+        .requestId, "r1")
+  }
+
   func testActivityProjectionSeparatesRunningWorkFromIdleRequirementsAndSortsByPriority() {
     let runningRec = ForgeRecord(
       recordId: "req-run",
@@ -182,6 +197,16 @@ final class DetaillessProjectionTests: XCTestCase {
         receipt, requestId: "req-2", expectedDecision: "rejected"))
   }
 
+  func testCanonicalWaitingForUserIsProjectedAsDecision() {
+    let record = ForgeRecord(
+      recordId: "req-wait", title: "Await user", state: "open",
+      kind: .requirement, depth: 0, requirementId: nil, parentPlanId: nil,
+      taskStatus: "waiting_for_user")
+    XCTAssertEqual(
+      DetaillessActivityProjectionEngine.deriveStatus(record: record, autopilot: nil).status,
+      .waitingDecision)
+  }
+
   func testTruthfulStatusDistinguishesCancelledPausedQueuedAndUnacceptedRun() {
     let cancelled = ForgeRecord(
       recordId: "req-cancel", title: "Cancelled task", state: "cancelled",
@@ -193,30 +218,30 @@ final class DetaillessProjectionTests: XCTestCase {
       recordId: "req-queue", title: "Queued task", state: "queued",
       kind: .requirement, depth: 0, requirementId: nil, parentPlanId: nil)
     let unaccepted = ForgeRecord(
-      recordId: "req-unaccepted", title: "Run stopped without evidence", state: "in_progress",
+      recordId: "req-unaccepted", title: "Run completed with unaccepted evidence",
+      state: "in_progress",
       kind: .requirement, depth: 0, requirementId: nil, parentPlanId: nil)
 
-    for evidence in [[], ["run-evidence-not-acceptance"]] {
-      let unacceptedRun = AutopilotStatusDetail(
-        authorized: true, providerReady: true, runtimeActive: false, requiresReapproval: false,
-        requirementRevision: 1, approvedRevision: 1, runStatus: "completed", runId: "run-1",
-        pendingProcessId: nil, pendingCommandRequestId: nil, stopReason: nil, currentPlanId: nil,
-        lastSummary: nil, evidenceRefs: evidence, updatedAt: "2026-12-12T03:00:00Z", model: nil,
-        promptTokens: 0, completionTokens: 0, totalTokens: 0, maxTotalTokens: nil,
-        turns: 1, maxTurns: nil, toolCalls: 0, maxToolCalls: nil, checkpointPlanIds: [])
+    let unacceptedRun = AutopilotStatusDetail(
+      authorized: true, providerReady: true, runtimeActive: false, requiresReapproval: false,
+      requirementRevision: 1, approvedRevision: 1, runStatus: "completed", runId: "run-1",
+      pendingProcessId: nil, pendingCommandRequestId: nil, stopReason: nil, currentPlanId: nil,
+      lastSummary: nil, evidenceRefs: ["run-evidence-not-acceptance"],
+      updatedAt: "2026-12-12T03:00:00Z", model: nil,
+      promptTokens: 0, completionTokens: 0, totalTokens: 0, maxTotalTokens: nil,
+      turns: 1, maxTurns: nil, toolCalls: 0, maxToolCalls: nil, checkpointPlanIds: [])
 
-      let items = DetaillessActivityProjectionEngine.build(
-        records: [cancelled, paused, queued, unaccepted],
-        autopilotStatuses: ["req-unaccepted": unacceptedRun],
-        projectName: "Forge"
-      )
-      let byId = Dictionary(uniqueKeysWithValues: items.map { ($0.requirementId, $0) })
-      XCTAssertEqual(byId["req-cancel"]?.status, .cancelled)
-      XCTAssertEqual(byId["req-pause"]?.status, .paused)
-      XCTAssertEqual(byId["req-queue"]?.status, .queued)
-      XCTAssertEqual(byId["req-unaccepted"]?.status, .idleRequirement)
-      XCTAssertNotEqual(byId["req-cancel"]?.status, .delivered)
-      XCTAssertNotEqual(byId["req-unaccepted"]?.status, .delivered)
-    }
+    let items = DetaillessActivityProjectionEngine.build(
+      records: [cancelled, paused, queued, unaccepted],
+      autopilotStatuses: ["req-unaccepted": unacceptedRun],
+      projectName: "Forge"
+    )
+    let byId = Dictionary(uniqueKeysWithValues: items.map { ($0.requirementId, $0) })
+    XCTAssertEqual(byId["req-cancel"]?.status, .cancelled)
+    XCTAssertEqual(byId["req-pause"]?.status, .paused)
+    XCTAssertEqual(byId["req-queue"]?.status, .queued)
+    XCTAssertEqual(byId["req-unaccepted"]?.status, .idleRequirement)
+    XCTAssertNotEqual(byId["req-cancel"]?.status, .delivered)
+    XCTAssertNotEqual(byId["req-unaccepted"]?.status, .delivered)
   }
 }

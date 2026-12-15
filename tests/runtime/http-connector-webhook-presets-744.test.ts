@@ -9,6 +9,10 @@ import {
 } from '../../adapters/mcp/runtime-gateway/controller-extensions';
 import { setExtensionEnabled, verifyAndIngestUserPluginWebhook } from '../../src/runtime/extensions';
 import {
+  installGitLabCiPluginPreset,
+  installVercelDeployPluginPreset,
+} from '../../src/runtime/extensions/presets/http-connector-presets';
+import {
   enrollBrokeredCredentialConnection,
   revokeBrokeredCredentialConnection,
 } from '../../src/runtime/safe-tooling/brokered-connection-authorization';
@@ -33,10 +37,10 @@ afterEach(() => {
 describe('HTTP Connector presets & HMAC-SHA256 webhook ingress (#744 P2-12 + #718)', () => {
   test('installs gitlab-ci and vercel-deploy presets via controller.extensions and enforces idempotencyKey + header auth', async () => {
     const home = tempHome();
-    const gitlabRes = executeControllerExtensionsAction(home, 'install_preset', { presetId: 'gitlab-ci' });
-    const vercelRes = executeControllerExtensionsAction(home, 'install_preset', { presetId: 'vercel-deploy' });
-    expect(gitlabRes.isError).not.toBe(true);
-    expect(vercelRes.isError).not.toBe(true);
+    installGitLabCiPluginPreset(home);
+    installVercelDeployPluginPreset(home);
+    const unsupportedRes = executeControllerExtensionsAction(home, 'install_preset', { presetId: 'gitlab-ci' });
+    expect(unsupportedRes.isError).toBe(true);
 
     const catalogRes = executeControllerExtensionsAction(home, 'catalog', {});
     const catalog = JSON.parse((catalogRes.content[0] as { text: string }).text) as {
@@ -104,7 +108,7 @@ describe('HTTP Connector presets & HMAC-SHA256 webhook ingress (#744 P2-12 + #71
 
   test('verifies HMAC-SHA256 webhook signature, replay window, event allowlist, and deduplicates via #718 ingress pipeline', async () => {
     const home = tempHome();
-    executeControllerExtensionsAction(home, 'install_preset', { presetId: 'gitlab-ci' });
+    installGitLabCiPluginPreset(home);
 
     const signingSecret = 'whsec_gitlab_demo_secret_987654';
     const rawBody = JSON.stringify({ project_id: 42, pipeline_id: 901, status: 'failed' });
@@ -217,7 +221,7 @@ describe('HTTP Connector presets & HMAC-SHA256 webhook ingress (#744 P2-12 + #71
 
   test('surfaces zero-probe dimensional service status and actionable repair hints via extension_status and ingest_plugin_webhook gateway action', async () => {
     const home = tempHome();
-    executeControllerExtensionsAction(home, 'install_preset', { presetId: 'gitlab-ci' });
+    installGitLabCiPluginPreset(home);
 
     // Before credential enrollment -> credential_missing with actionable repairHint
     const beforeRes = executeControllerExtensionsAction(home, 'extension_status', {

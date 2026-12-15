@@ -31,6 +31,12 @@ import {
 } from './config-store';
 import { browserActions, browserCapabilities, browserPermissions } from './browser-manifest-surface';
 import { executeBrowserActionThroughNode, shouldUseBrowserNodeBridge } from './browser-node-bridge';
+import { probeClientBrowserHost, readClientBrowserPreference } from './browser-client-webview-client';
+import {
+  CLIENT_WEBVIEW_CAPABILITIES,
+  executeClientWebViewAction,
+  supportsClientWebViewAction,
+} from './browser-client-webview-provider';
 import { MAX_BROWSER_CDP_ENDPOINT_CANDIDATES } from '../../../packages/plugin-runtime/browser/runtime-contract';
 import {
   ALL_BROWSER_PROVIDER_CAPABILITIES,
@@ -3595,7 +3601,13 @@ async function executeBrowserPluginActionInternal(
   }
   if (!runtimeAlreadyRouted) {
     const runtimeKey = browserRuntimeKey(input);
+    const preferClientWebView =
+      current.browserMode === 'client_webview_preferred' ||
+      (current.browserMode === 'attach_preferred' && readClientBrowserPreference().preferClientWebView);
+    const clientWebViewHost =
+      preferClientWebView && supportsClientWebViewAction(input.actionId) ? await probeClientBrowserHost() : undefined;
     const nodeBridgeEligible =
+      !clientWebViewHost &&
       input.pluginId !== 'computer' &&
       shouldUseBrowserNodeBridge(
         input.actionId,
@@ -3606,33 +3618,51 @@ async function executeBrowserPluginActionInternal(
     const result = await executeBrowserRuntimeAction({
       runtimeKey,
       input,
-      providers: nodeBridgeEligible
+      providers: clientWebViewHost
         ? [
             {
-              providerId: 'browser.node_bridge',
-              capabilities: ALL_BROWSER_PROVIDER_CAPABILITIES.filter(
-                (capability) => capability !== 'browser.persistent_handle',
-              ),
-              foreground: 'none' as const,
-              verifiesPostconditions: true,
-              persistentHandle: false,
-              supportsInput: () => true,
-              execute: async (routedInput: AssistantPluginActionExecutionInput) =>
-                await executeBrowserActionThroughNode(routedInput),
-            },
-          ]
-        : [
-            {
-              providerId: 'browser.local',
-              capabilities: ALL_BROWSER_PROVIDER_CAPABILITIES,
+              providerId: 'browser.client_webview',
+              capabilities: CLIENT_WEBVIEW_CAPABILITIES,
               foreground: 'none' as const,
               verifiesPostconditions: true,
               persistentHandle: true,
-              supportsInput: () => true,
+              supportsInput: (routedInput: AssistantPluginActionExecutionInput) =>
+                supportsClientWebViewAction(routedInput.actionId),
               execute: async (routedInput: AssistantPluginActionExecutionInput) =>
-                executeBrowserPluginActionInternal(routedInput, true),
+                await executeClientWebViewAction({
+                  actionId: routedInput.actionId,
+                  args: routedInput.args,
+                  manifest: clientWebViewHost.manifest,
+                }),
             },
-          ],
+          ]
+        : nodeBridgeEligible
+          ? [
+              {
+                providerId: 'browser.node_bridge',
+                capabilities: ALL_BROWSER_PROVIDER_CAPABILITIES.filter(
+                  (capability) => capability !== 'browser.persistent_handle',
+                ),
+                foreground: 'none' as const,
+                verifiesPostconditions: true,
+                persistentHandle: false,
+                supportsInput: () => true,
+                execute: async (routedInput: AssistantPluginActionExecutionInput) =>
+                  await executeBrowserActionThroughNode(routedInput),
+              },
+            ]
+          : [
+              {
+                providerId: 'browser.local',
+                capabilities: ALL_BROWSER_PROVIDER_CAPABILITIES,
+                foreground: 'none' as const,
+                verifiesPostconditions: true,
+                persistentHandle: true,
+                supportsInput: () => true,
+                execute: async (routedInput: AssistantPluginActionExecutionInput) =>
+                  executeBrowserPluginActionInternal(routedInput, true),
+              },
+            ],
     });
     if (input.actionId === 'configure') {
       invalidateBrowserRuntime(runtimeKey, 'configuration_changed');

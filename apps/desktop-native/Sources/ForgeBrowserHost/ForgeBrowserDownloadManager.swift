@@ -1,0 +1,248 @@
+import Foundation
+import WebKit
+
+public enum ForgeBrowserDownloadStatus: String, Codable, Equatable, Sendable {
+  case inProgress = "in_progress"
+  case completed
+  case failed
+}
+
+public struct ForgeBrowserDownloadRecord: Identifiable, Codable, Equatable, Sendable {
+  public let id: String
+  public let tabId: String
+  public let profile: String
+  public var sourceURL: String
+  public var suggestedFilename: String
+  public var localPath: String?
+  public var mimeType: String?
+  public var bytesWritten: Int64
+  public var status: ForgeBrowserDownloadStatus
+  public var errorMessage: String?
+  public let startedAt: String
+  public var finishedAt: String?
+
+  public init(
+    id: String,
+    tabId: String,
+    profile: String,
+    sourceURL: String,
+    suggestedFilename: String,
+    localPath: String? = nil,
+    mimeType: String? = nil,
+    bytesWritten: Int64 = 0,
+    status: ForgeBrowserDownloadStatus = .inProgress,
+    errorMessage: String? = nil,
+    startedAt: String,
+    finishedAt: String? = nil
+  ) {
+    self.id = id
+    self.tabId = tabId
+    self.profile = profile
+    self.sourceURL = sourceURL
+    self.suggestedFilename = suggestedFilename
+    self.localPath = localPath
+    self.mimeType = mimeType
+    self.bytesWritten = bytesWritten
+    self.status = status
+    self.errorMessage = errorMessage
+    self.startedAt = startedAt
+    self.finishedAt = finishedAt
+  }
+}
+
+@MainActor
+public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
+  @Published public private(set) var downloads: [ForgeBrowserDownloadRecord] = []
+
+  public let baseDirectory: URL
+  private var activeDownloads: [ObjectIdentifier: String] = [:]
+  private var waiters:
+    [(
+      tabId: String?, since: Date?,
+      continuation: CheckedContinuation<ForgeBrowserDownloadRecord, Error>
+    )] = []
+
+  public init(baseDirectory: URL? = nil) {
+    self.baseDirectory = baseDirectory ?? Self.defaultBaseDirectory()
+    super.init()
+  }
+
+  public nonisolated static func defaultBaseDirectory() -> URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".forge", isDirectory: true)
+      .appendingPathComponent("runtime", isDirectory: true)
+      .appendingPathComponent("browser-downloads", isDirectory: true)
+  }
+
+  public nonisolated static func sanitizeFilename(_ raw: String, fallbackId: String) -> String {
+    let base = (raw as NSString).lastPathComponent
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: "[/:\\\0]", with: "_", options: .regularExpression)
+    if base.isEmpty || base == "." || base == ".." {
+      return "download-\(fallbackId.prefix(8))"
+    }
+    return String(base.prefix(160))
+  }
+
+  public func attach(_ download: WKDownload, tabId: String, profile: String) {
+    let id = "dl_" + UUID().uuidString.prefix(10).lowercased()
+    let sourceURL = download.originalRequest?.url?.absoluteString ?? ""
+    let record = ForgeBrowserDownloadRecord(
+      id: id,
+      tabId: tabId,
+      profile: ForgeBrowserProfileStore.normalizeProfileId(profile),
+      sourceURL: sourceURL,
+      suggestedFilename: Self.sanitizeFilename(
+        download.originalRequest?.url?.lastPathComponent ?? "", fallbackId: id),
+      startedAt: ISO8601DateFormatter().string(from: Date())
+    )
+    activeDownloads[ObjectIdentifier(download)] = id
+    downloads.insert(record, at: 0)
+    if downloads.count > 50 { downloads.removeLast(downloads.count - 50) }
+    download.delegate = self
+  }
+
+  public func list(tabId: String? = nil, profile: String? = nil) -> [ForgeBrowserDownloadRecord] {
+    downloads.filter { rec in
+      if let tabId, !tabId.isEmpty, rec.tabId != tabId { return false }
+      if let profile, !profile.isEmpty,
+        rec.profile != ForgeBrowserProfileStore.normalizeProfileId(profile)
+      {
+        return false
+      }
+      return true
+    }
+  }
+
+  public func clearHistory() {
+    downloads.removeAll { $0.status != .inProgress }
+  }
+
+  public func waitForDownload(
+    tabId: String? = nil,
+    since: Date? = nil,
+    timeoutMs: Int = 30_000
+  ) async throws -> ForgeBrowserDownloadRecord {
+    let iso = ISO8601DateFormatter()
+    if let existing = downloads.first(where: { rec in
+      guard rec.status == .completed else { return false }
+      if let tabId, !tabId.isEmpty, rec.tabId != tabId { return false }
+      if let since, let finished = rec.finishedAt.flatMap({ iso.date(from: $0) }), finished < since
+      {
+        return false
+      }
+      return true
+    }) {
+      return existing
+    }
+
+    return try await withCheckedThrowingContinuation { cont in
+      waiters.append((tabId: tabId, since: since, continuation: cont))
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(nanoseconds: UInt64(max(timeoutMs, 200)) * 1_000_000)
+        guard let self else { return }
+        if let idx = self.waiters.firstIndex(where: { $0.tabId == tabId && $0.since == since }) {
+          let entry = self.waiters.remove(at: idx)
+          entry.continuation.resume(
+            throwing: ForgeBrowserError.navigationTimeout(
+              "Download did not complete within \(timeoutMs)ms"))
+        }
+      }
+    }
+  }
+
+  private func resolveDestinationURL(profile: String, filename: String) -> URL {
+    let dir = baseDirectory.appendingPathComponent(
+      ForgeBrowserProfileStore.normalizeProfileId(profile), isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var candidate = dir.appendingPathComponent(filename)
+    let stem = candidate.deletingPathExtension().lastPathComponent
+    let ext = candidate.pathExtension
+    var index = 2
+    while FileManager.default.fileExists(atPath: candidate.path) {
+      let nextName = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
+      candidate = dir.appendingPathComponent(nextName)
+      index += 1
+    }
+    return candidate
+  }
+
+  public nonisolated func download(
+    _ download: WKDownload,
+    decideDestinationUsing response: URLResponse,
+    suggestedFilename: String,
+    completionHandler: @escaping (URL?) -> Void
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self, let id = self.activeDownloads[ObjectIdentifier(download)],
+        let idx = self.downloads.firstIndex(where: { $0.id == id })
+      else {
+        completionHandler(nil)
+        return
+      }
+      let safeName = Self.sanitizeFilename(suggestedFilename, fallbackId: id)
+      let dest = self.resolveDestinationURL(
+        profile: self.downloads[idx].profile, filename: safeName)
+      self.downloads[idx].suggestedFilename = safeName
+      self.downloads[idx].localPath = dest.path
+      self.downloads[idx].mimeType = response.mimeType
+      if let url = response.url?.absoluteString, !url.isEmpty {
+        self.downloads[idx].sourceURL = url
+      }
+      completionHandler(dest)
+    }
+  }
+
+  public nonisolated func downloadDidFinish(_ download: WKDownload) {
+    Task { @MainActor [weak self] in
+      guard let self, let id = self.activeDownloads.removeValue(forKey: ObjectIdentifier(download)),
+        let idx = self.downloads.firstIndex(where: { $0.id == id })
+      else { return }
+      if let path = self.downloads[idx].localPath,
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+        let size = attrs[.size] as? NSNumber
+      {
+        self.downloads[idx].bytesWritten = size.int64Value
+      }
+      self.downloads[idx].status = .completed
+      self.downloads[idx].finishedAt = ISO8601DateFormatter().string(from: Date())
+      let finished = self.downloads[idx]
+      self.resolveMatchingWaiters(with: .success(finished), tabId: finished.tabId)
+    }
+  }
+
+  public nonisolated func download(
+    _ download: WKDownload,
+    didFailWithError error: Error,
+    resumeData: Data?
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self, let id = self.activeDownloads.removeValue(forKey: ObjectIdentifier(download)),
+        let idx = self.downloads.firstIndex(where: { $0.id == id })
+      else { return }
+      self.downloads[idx].status = .failed
+      self.downloads[idx].errorMessage = error.localizedDescription
+      self.downloads[idx].finishedAt = ISO8601DateFormatter().string(from: Date())
+      let failedTabId = self.downloads[idx].tabId
+      self.resolveMatchingWaiters(with: .failure(error), tabId: failedTabId)
+    }
+  }
+
+  private func resolveMatchingWaiters(
+    with result: Result<ForgeBrowserDownloadRecord, Error>, tabId: String
+  ) {
+    var remaining:
+      [(
+        tabId: String?, since: Date?,
+        continuation: CheckedContinuation<ForgeBrowserDownloadRecord, Error>
+      )] = []
+    for waiter in waiters {
+      if waiter.tabId == nil || waiter.tabId?.isEmpty == true || waiter.tabId == tabId {
+        waiter.continuation.resume(with: result)
+      } else {
+        remaining.append(waiter)
+      }
+    }
+    waiters = remaining
+  }
+}

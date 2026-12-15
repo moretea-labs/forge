@@ -94,7 +94,8 @@ extension NativeWorkspace {
       maxTurns: policy["maxTurns"] as? Int,
       toolCalls: usage["toolCalls"] as? Int ?? 0,
       maxToolCalls: policy["maxToolCalls"] as? Int,
-      checkpointPlanIds: policy["checkpointPlanIds"] as? [String] ?? []
+      checkpointPlanIds: policy["checkpointPlanIds"] as? [String] ?? [],
+      providerBlocker: data["providerBlocker"] as? String
     )
   }
 

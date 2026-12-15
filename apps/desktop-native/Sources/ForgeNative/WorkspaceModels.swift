@@ -17,7 +17,21 @@ struct ForgeProject: Identifiable, Decodable {
   let checkoutId: String?
   let remoteUrl: String?
   let defaultBranch: String?
+  var workspaceId: String? = nil
+  var aliases: [String]? = nil
+  var tags: [String]? = nil
+  var repositoryType: String? = nil
   var id: String { repoId }
+  var isGitRepository: Bool { repositoryType != "directory" }
+  var abbreviatedPath: String {
+    guard let localRoot, !localRoot.isEmpty else { return "" }
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    if localRoot == home { return "~" }
+    if localRoot.hasPrefix(home + "/") {
+      return "~" + localRoot.dropFirst(home.count)
+    }
+    return localRoot
+  }
   var label: String {
     guard let remoteUrl, remoteUrl.contains("github.com") else { return displayName }
     return remoteUrl.replacingOccurrences(of: ".git", with: "").split(separator: "/").suffix(2)
@@ -289,12 +303,7 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
   }
 
   private static func parseTimestamp(_ value: String) -> Date? {
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractional.date(from: value) { return date }
-    let standard = ISO8601DateFormatter()
-    standard.formatOptions = [.withInternetDateTime]
-    return standard.date(from: value)
+    ForgeISO8601.parse(value)
   }
 
   private static let toolDisplayTitles: [String: String] = [
@@ -310,6 +319,13 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
     "git_commit_paths": "提交代码",
     "rh_status": "读取运行状态",
     "rh_context": "读取项目上下文",
+    "requirement_get": "读取任务要求",
+    "ios.xcode_test": "运行 iOS 测试",
+    "forge_ext_save_component": "保存私有组件",
+    "forge_ext_catalog": "读取组件目录",
+    "forge_task_list": "读取任务清单",
+    "forge_task_admit": "登记任务要求",
+    "forge_task_revise": "更新任务要求",
     "rh_project": "更新任务记录",
     "forge_project": "读取 Forge 项目上下文",
     "forge_context": "发现 Forge 能力",
@@ -482,74 +498,4 @@ struct AgentProviderTiming: Codable, Equatable {
     }
     return parts.joined(separator: " · ")
   }
-}
-
-struct ChatMessage: Codable, Identifiable {
-  var id = UUID().uuidString
-  let role: String
-  let text: String
-  var attachmentNames: [String]?
-  // Only explicit user-selected image paths, never model-authored filesystem paths.
-  var attachmentPaths: [String]? = nil
-  var contextPaths: [String]?
-  var toolActivityCount: Int?
-  var activityEvents: [AgentLiveActivityEvent]?
-  var incomplete: Bool? = nil
-  var usage: AgentTokenUsage? = nil
-  var providerTiming: AgentProviderTiming? = nil
-  var providerUsed: String? = nil
-  var modelUsed: String? = nil
-  var createdAt = Date()
-}
-struct ChatThread: Codable, Identifiable {
-  var id = UUID().uuidString
-  var title = "新会话"
-  var repoId: String?
-  var checkoutId: String?
-  var projectId: String? = nil
-  // Optional durable planning context. Project/checkout remains sufficient for ordinary Agent use.
-  var requirementId: String? = nil
-  var canonicalTaskBinding: Bool? = nil
-  var planId: String? = nil
-  var readOnly: Bool? = nil
-  var readOnlyRepoId: String? = nil
-  var readOnlyCheckoutId: String? = nil
-  var provider: String?
-  var model: String?
-  var messages: [ChatMessage] = []
-  // The complete unfinished composer belongs to this conversation.
-  var pendingDraft: String? = nil
-  var pendingImagePaths: [String]? = nil
-  var pendingContextPaths: [String]? = nil
-  var selectedSkillIds: [String]? = nil
-  var hasUnsentContent: Bool {
-    !(pendingDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !(pendingImagePaths ?? []).isEmpty
-      || !(pendingContextPaths ?? []).isEmpty
-  }
-  var markdownTranscript: String {
-    var sections = ["# \(title)"]
-    for message in messages {
-      let speaker =
-        message.role == "user" ? "用户" : message.role == "assistant" ? "Agent" : message.role
-      var section = "## \(speaker)\n\n\(message.text)"
-      let files = (message.contextPaths ?? []) + (message.attachmentPaths ?? [])
-      let names =
-        (message.attachmentNames ?? []) + files.map { URL(fileURLWithPath: $0).lastPathComponent }
-      if !names.isEmpty {
-        section += "\n\n附件：" + names.joined(separator: "、")
-      }
-      if let events = message.activityEvents, !events.isEmpty {
-        section += "\n\n### 执行记录"
-        for event in events {
-          section += "\n- [\(event.status)] \(event.label)"
-          if let detail = event.detail, !detail.isEmpty { section += " — \(detail)" }
-        }
-      }
-      if message.incomplete == true { section += "\n\n（回复未完成）" }
-      sections.append(section)
-    }
-    return sections.joined(separator: "\n\n") + "\n"
-  }
-  var updatedAt = Date()
 }

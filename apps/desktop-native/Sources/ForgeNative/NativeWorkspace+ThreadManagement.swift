@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 extension NativeWorkspace {
   nonisolated static func isStaleBlankThread(_ thread: ChatThread) -> Bool {
-    thread.messages.isEmpty
+    !thread.hasMessages
       && thread.pendingDraft?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
       && (thread.pendingImagePaths ?? []).isEmpty
       && (thread.pendingContextPaths ?? []).isEmpty
@@ -16,58 +16,171 @@ extension NativeWorkspace {
       && thread.readOnly != true
       && thread.repoId == nil
   }
-  func persist() {
+
+  func ensureThreadLoaded(_ id: String) {
+    threadAccessOrder.removeAll { $0 == id }
+    threadAccessOrder.append(id)
+
+    if !loadedThreadIds.contains(id),
+      let index = threads.firstIndex(where: { $0.id == id })
+    {
+      if let messages = ThreadStorageEngine.loadMessages(threadId: id, storeURL: store) {
+        threads[index].messages = messages
+        threads[index].cachedMessageCount = messages.count
+      }
+      loadedThreadIds.insert(id)
+    }
+
+    let maxLoadedThreadsInMemory = 12
+    if loadedThreadIds.count > maxLoadedThreadsInMemory {
+      for candidateId in threadAccessOrder {
+        guard loadedThreadIds.count > maxLoadedThreadsInMemory else { break }
+        guard candidateId != selectedThreadId,
+          candidateId != activeConversationId,
+          !dirtyThreadIds.contains(candidateId),
+          let idx = threads.firstIndex(where: { $0.id == candidateId }),
+          threads[idx].pendingClientTurn == nil
+        else { continue }
+        threads[idx].cachedMessageCount = threads[idx].messages.count
+        if let lastText = threads[idx].messages.last?.text.trimmingCharacters(
+          in: .whitespacesAndNewlines),
+          !lastText.isEmpty
+        {
+          threads[idx].cachedLastMessagePreview = String(lastText.prefix(120))
+        }
+        threads[idx].messages = []
+        loadedThreadIds.remove(candidateId)
+      }
+    }
+  }
+
+  func syncActiveComposerDraftToSelectedThread() {
+    guard let currentId = selectedThreadId,
+      let index = threads.firstIndex(where: { $0.id == currentId })
+    else { return }
+    let value = composerState.text.isEmpty ? nil : composerState.text
+    if threads[index].pendingDraft != value {
+      threads[index].pendingDraft = value
+      dirtyThreadIds.insert(currentId)
+    }
+  }
+
+  @discardableResult
+  func persist() -> Bool {
+    syncActiveComposerDraftToSelectedThread()
     do {
-      try FileManager.default.createDirectory(
-        at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
       let threadRepositoryContext = selectedProjectId == nil && repoId == nil ? thread : nil
-      let snapshot = NativeWorkspaceStore(
-        threads: Array(threads.prefix(100)), selectedThreadId: selectedThreadId,
-        selectedProjectId: selectedProjectId, repoId: repoId ?? threadRepositoryContext?.repoId,
-        checkoutId: checkoutId ?? threadRepositoryContext?.checkoutId
+      let essential = threads.filter {
+        $0.pendingClientTurn != nil || $0.id == selectedThreadId || $0.isPinned == true
+      }
+      let essentialIDs = Set(essential.map(\.id))
+      let retained = Array(
+        (essential + threads.filter { !essentialIDs.contains($0.id) }).prefix(100))
+
+      var idsToWrite = dirtyThreadIds
+      for item in retained {
+        if item.id == selectedThreadId && loadedThreadIds.contains(item.id) {
+          idsToWrite.insert(item.id)
+        } else if item.messages.count != (item.cachedMessageCount ?? 0) {
+          idsToWrite.insert(item.id)
+        }
+      }
+
+      try ThreadStorageEngine.persist(
+        threads: retained,
+        dirtyThreadIds: idsToWrite,
+        deletedThreadIds: deletedThreadIds,
+        selectedThreadId: selectedThreadId,
+        selectedProjectId: selectedProjectId,
+        repoId: repoId ?? threadRepositoryContext?.repoId,
+        checkoutId: checkoutId ?? threadRepositoryContext?.checkoutId,
+        bots: bots,
+        selectedBotId: selectedBotId,
+        to: store
       )
-      try JSONEncoder().encode(snapshot).write(to: store, options: .atomic)
-    } catch { self.error = "无法保存会话：\(error.localizedDescription)" }
+      for idx in threads.indices where idsToWrite.contains(threads[idx].id) {
+        threads[idx].cachedMessageCount = threads[idx].messages.count
+      }
+      dirtyThreadIds.removeAll()
+      deletedThreadIds.removeAll()
+      return true
+    } catch {
+      self.error = "无法保存会话：\(error.localizedDescription)"
+      return false
+    }
   }
   func newThread(
     provider providerOverride: String? = nil,
     requirementId: String? = nil,
     planId: String? = nil,
-    readOnly: Bool = false, taskBinding: GlobalTaskConversationBinding? = nil
+    readOnly: Bool = false,
+    taskBinding: GlobalTaskConversationBinding? = nil,
+    botId: String? = nil,
+    switchToAgentPage: Bool = true
   ) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !busy else {
       self.error = "请先停止正在运行的会话。"
       return
     }
-    let requestedProvider = providerOverride ?? localApiSettings?.defaultProvider ?? "api"
+    let resolvedBotId = botId ?? selectedBotId
+    let targetBot = bots.first(where: { $0.id == resolvedBotId }) ?? activeBot
+    let botProvider = targetBot.defaultProvider?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let requestedProvider =
+      providerOverride
+      ?? (botProvider?.isEmpty == false ? botProvider : nil)
+      ?? localApiSettings?.defaultProvider
+      ?? "api"
     let provider =
       (requestedProvider == "codex" || requestedProvider == "api")
       ? (localApiSettings?.defaultApiProfile?.providerId ?? "api")
       : requestedProvider
     let profile = localApiSettings?.profile(providerId: provider)
+    let botModel = targetBot.defaultModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedModel =
+      provider == "codex_chatgpt"
+      ? "codex-chatgpt"
+      : ((botModel?.isEmpty == false
+        && (providerOverride == nil || providerOverride == targetBot.defaultProvider))
+        ? botModel
+        : profile?.model)
+    let resolvedRepoId: String? =
+      taskBinding?.repositoryId
+      ?? repoId
+      ?? (targetBot.defaultRepoId.flatMap { candidate in
+        projects.contains(where: { $0.repoId == candidate }) ? candidate : nil
+      })
+    let resolvedProjectId: String? =
+      taskBinding?.projectId
+      ?? selectedProjectId
+      ?? resolvedRepoId.flatMap { rId in
+        semanticProjects.first(where: { $0.repositoryIds.contains(rId) })?.projectId
+      }
     let item = ChatThread(
-      repoId: taskBinding == nil ? repoId : taskBinding?.repositoryId,
+      botId: resolvedBotId,
+      repoId: resolvedRepoId,
       checkoutId: taskBinding == nil ? checkoutId : taskBinding?.checkoutId,
-      projectId: taskBinding == nil ? selectedProjectId : taskBinding?.projectId,
+      projectId: resolvedProjectId,
       requirementId: taskBinding?.requirementId ?? requirementId,
-      canonicalTaskBinding: taskBinding == nil ? nil : true,
       planId: planId,
+      canonicalTaskBinding: taskBinding == nil ? nil : true,
       readOnly: readOnly ? true : nil,
       readOnlyRepoId: readOnly ? repoId : nil,
       readOnlyCheckoutId: readOnly ? checkoutId : nil,
       provider: provider,
-      model: provider == "codex_chatgpt" ? "codex-chatgpt" : profile?.model
+      model: resolvedModel
     )
     threads.insert(item, at: 0)
+    loadedThreadIds.insert(item.id)
+    dirtyThreadIds.insert(item.id)
     // A new conversation must be immediately visible, even when launched
     // with ⌘N while an unrelated search query is active.
     showSearch = false
     search = ""
-    if page != .agent { pushNavigationOrigin() }
+    if switchToAgentPage && page != .agent { pushNavigationOrigin() }
     zenMode = false
     activateThreadContext(item)
-    page = .agent
+    if switchToAgentPage { page = .agent }
     error = nil
     persist()
   }
@@ -95,9 +208,9 @@ extension NativeWorkspace {
     }
     let requirement = requirementId?.trimmingCharacters(in: .whitespacesAndNewlines)
     let plan = planId?.trimmingCharacters(in: .whitespacesAndNewlines)
-    threads[index].canonicalTaskBinding = nil
     threads[index].requirementId = requirement?.isEmpty == false ? requirement : nil
     threads[index].planId = plan?.isEmpty == false ? plan : nil
+    threads[index].canonicalTaskBinding = nil
     threads[index].updatedAt = Date()
     persist()
     self.error = nil
@@ -149,7 +262,13 @@ extension NativeWorkspace {
       threadId: item.id,
       messageId: targetMessageId
     )
+    let switchingThread = selectedThreadId != item.id
+    if switchingThread { syncActiveComposerDraftToSelectedThread() }
     selectedThreadId = item.id
+    if switchingThread {
+      let nextDraft = item.pendingDraft ?? ""
+      if composerState.text != nextDraft { composerState.text = nextDraft }
+    }
     invalidateAgentChangesRequests(clearSnapshot: contextChanged || refreshProjectContext)
     if contextChanged || refreshProjectContext {
       checkoutRoot = nil
@@ -179,8 +298,13 @@ extension NativeWorkspace {
   @discardableResult
   func duplicateThread(_ id: String) -> String? {
     guard !rejectConversationMutationDuringZenRefinement() else { return nil }
+    ensureThreadLoaded(id)
     guard !busy, let source = threads.first(where: { $0.id == id }) else {
       if busy { error = "请先停止正在运行的会话。" }
+      return nil
+    }
+    guard source.pendingClientTurn == nil else {
+      error = "原会话执行结果尚未确认，不能复制运行中的会话。"
       return nil
     }
     var copy = source
@@ -197,6 +321,8 @@ extension NativeWorkspace {
     }
     copy.updatedAt = Date()
     threads.insert(copy, at: 0)
+    loadedThreadIds.insert(copy.id)
+    dirtyThreadIds.insert(copy.id)
     showSearch = false
     search = ""
     if page != .agent { pushNavigationOrigin() }
@@ -233,7 +359,15 @@ extension NativeWorkspace {
       self.error = "请先停止正在运行的会话。"
       return
     }
+    ensureThreadLoaded(id)
     guard let item = threads.first(where: { $0.id == id }) else { return }
+    let threadBotId = item.botId ?? ForgeBotProfile.defaultId
+    if bots.contains(where: { $0.id == threadBotId }), selectedBotId != threadBotId {
+      syncActiveComposerDraftToSelectedThread()
+      draftsByBotId[selectedBotId] = composerState.text
+      selectedBotId = threadBotId
+      ForgeMascotStore.shared.style = activeBotMascotStyle
+    }
     if page != .agent { pushNavigationOrigin() }
     activateThreadContext(item, refreshProjectContext: !busy, scrollToMessageId: messageId)
     zenMode = false
@@ -315,6 +449,15 @@ extension NativeWorkspace {
     guard !title.isEmpty, let index = threads.firstIndex(where: { $0.id == id }) else { return }
     threads[index].title = String(title.prefix(80))
     threads[index].updatedAt = Date()
+    dirtyThreadIds.insert(id)
+    persist()
+  }
+
+  func togglePinThread(_ id: String) {
+    guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+    let nextPinned = !(threads[index].isPinned == true)
+    threads[index].isPinned = nextPinned ? true : nil
+    dirtyThreadIds.insert(id)
     persist()
   }
   func deleteThread(_ id: String) {
@@ -333,6 +476,9 @@ extension NativeWorkspace {
     }
     let removedSelectedThread = selectedThreadId == id
     threads.removeAll { $0.id == id }
+    loadedThreadIds.remove(id)
+    dirtyThreadIds.remove(id)
+    deletedThreadIds.insert(id)
     if threads.isEmpty {
       newThread()
     } else {
@@ -386,4 +532,5 @@ extension NativeWorkspace {
     }
     self.error = notes.isEmpty ? nil : Array(Set(notes)).sorted().joined(separator: " ")
   }
+
 }

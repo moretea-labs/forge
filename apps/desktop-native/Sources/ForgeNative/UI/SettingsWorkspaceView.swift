@@ -96,14 +96,32 @@ extension SettingsTab {
   }
 }
 
-/// Scalable two-column open-canvas Settings workspace (#649 C06):
-/// General / Bot / Models / Connections / Permissions / Usage / Data / Advanced.
+/// Dedicated full-takeover Settings workspace (Codex-style, #649 C06):
+/// replaces the main app sidebar with a single translucent Settings sidebar
+/// (`← 返回应用`, search, active Bot profile, and grouped navigation) alongside a clean matte detail canvas.
 struct SettingsWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var runtimeStore: RuntimeConnectionStore
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @Binding var sidebarCollapsed: Bool
   @Binding var tab: SettingsTab
+  let onBackToApp: () -> Void
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
+
+  init(
+    model: NativeWorkspace,
+    sidebarCollapsed: Binding<Bool>,
+    tab: Binding<SettingsTab>,
+    onBackToApp: @escaping () -> Void = {}
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._runtimeStore = ObservedObject(wrappedValue: model.runtimeStore)
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+    self._sidebarCollapsed = sidebarCollapsed
+    self._tab = tab
+    self.onBackToApp = onBackToApp
+  }
 
   @State private var settingsSearchQuery = ""
   @State private var backupLoading = false
@@ -131,42 +149,30 @@ struct SettingsWorkspaceView: View {
   }
 
   var body: some View {
-    ForgePageShell(
-      title: "设置",
-      metaBadge: model.selectedProviderReady ? (.positive, "服务就绪") : (.neutral, "待配置"),
-      leadingExtra: {
-        if sidebarCollapsed {
-          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
-            sidebarCollapsed = false
-          }
-        }
-      },
-      trailing: {
-        HStack(spacing: 8) {
-          ForgeMetaBadge(text: tab.rawValue, tone: .neutral)
+    HStack(spacing: 0) {
+      settingsNavigationColumn
+        .frame(width: 232)
+        .frame(maxHeight: .infinity)
+        .forgeSidebarGlass(theme: theme)
+
+      ForgePageShell(
+        title: "",
+        showHeaderDivider: false,
+        reserveActivityCornerSpace: false,
+        trailing: {
           if tab != .general && tab != .bot && tab != .usage {
             ForgeFlatIconButton(
               systemName: "arrow.clockwise",
-              helpText: "刷新当前设置页",
+              helpText: "刷新",
               isLoading: isCurrentTabLoading
             ) {
               Task { await loadDataForTab(tab) }
             }
           }
         }
-      }
-    ) {
-      HStack(spacing: 0) {
-        settingsNavigationColumn
-          .frame(width: 216)
-          .frame(maxHeight: .infinity)
-
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(width: 0.5)
-
-        ScrollView {
-          VStack(alignment: .leading, spacing: 24) {
+      ) {
+        ForgeScrollView {
+          VStack(alignment: .leading, spacing: 26) {
             settingsDetailHeader
 
             switch tab {
@@ -192,14 +198,18 @@ struct SettingsWorkspaceView: View {
               SettingsRuntimeSection(model: model)
             }
           }
-          .frame(maxWidth: 820, alignment: .leading)
-          .padding(theme.metrics.canvasPadding)
+          .frame(maxWidth: 760, alignment: .leading)
+          .padding(.horizontal, 40)
+          .padding(.top, 12)
+          .padding(.bottom, 36)
+          .frame(maxWidth: .infinity, alignment: .center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .task(id: tab) {
-        await loadDataForTab(tab)
-      }
+      .environment(\.forgeSidebarCollapsed, false)
+    }
+    .task(id: tab) {
+      await loadDataForTab(tab)
     }
   }
 
@@ -207,6 +217,29 @@ struct SettingsWorkspaceView: View {
     let matches = filteredSettingsTabs
     let trimmed = settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     return VStack(alignment: .leading, spacing: 0) {
+      // Traffic-light clearance + "← 返回应用" (Codex-style)
+      Button(action: onBackToApp) {
+        HStack(alignment: .center, spacing: 8) {
+          ForgeIcon(.arrowRight, size: 13)
+            .scaleEffect(x: -1, y: 1)
+            .foregroundStyle(theme.ink.secondary.color)
+            .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+          Text("返回应用")
+            .font(.system(size: ForgeRhythm.navTextSize, weight: .medium))
+            .foregroundStyle(theme.ink.primary.color)
+          Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .forgeHoverFill(cornerRadius: theme.radii.control)
+      .padding(.horizontal, 8)
+      .padding(.top, 40)
+      .help("返回应用 (⌘,)")
+      .accessibilityIdentifier("settings.backToApp")
+
       ForgeSearchField(placeholder: "搜索设置…", text: $settingsSearchQuery)
         .onSubmit {
           if let first = matches.first {
@@ -214,11 +247,46 @@ struct SettingsWorkspaceView: View {
           }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
 
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
+      ForgeScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if trimmed.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("当前助手")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
+
+              Button {
+                tab = .bot
+              } label: {
+                HStack(alignment: .center, spacing: 8) {
+                  ForgeBotMascotView(
+                    isTyping: model.busy,
+                    overrideStyle: model.activeBotMascotStyle,
+                    scale: 0.18
+                  )
+                  .frame(width: 18, height: 18)
+                  Text(model.activeBot.name)
+                    .font(.system(size: ForgeRhythm.navTextSize, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .lineLimit(1)
+                  Spacer(minLength: 4)
+                  ForgeIcon(.arrowUpRight, size: 11)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .forgeHoverFill(cornerRadius: theme.radii.control)
+            }
+          }
+
           if matches.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               Text("未找到与「\(trimmed)」匹配的设置项。")
@@ -244,7 +312,14 @@ struct SettingsWorkspaceView: View {
                     .padding(.bottom, 2)
 
                   ForEach(groupTabs) { item in
-                    settingsNavRow(item)
+                    SettingsNavRow(
+                      item: item,
+                      isSelected: tab == item,
+                      providerReady: model.selectedProviderReady,
+                      credentialCount: model.brokeredCredentials.count
+                    ) {
+                      tab = item
+                    }
                   }
                 }
               }
@@ -252,71 +327,21 @@ struct SettingsWorkspaceView: View {
           }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.top, 4)
+        .padding(.bottom, 16)
       }
     }
-    .background(theme.surfaces.canvasRecessed.color.opacity(0.45))
-  }
-
-  private func settingsNavRow(_ item: SettingsTab) -> some View {
-    let isSelected = tab == item
-    return Button {
-      tab = item
-    } label: {
-      HStack(spacing: 8) {
-        Image(systemName: item.systemSymbol)
-          .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-          .foregroundStyle(
-            isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
-          )
-          .frame(width: 16)
-        Text(item.rawValue)
-          .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-          .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
-          .lineLimit(1)
-        Spacer(minLength: 4)
-        if item == .models {
-          Circle()
-            .fill(
-              model.selectedProviderReady
-                ? theme.semantic.delivered.color : theme.semantic.decision.color
-            )
-            .frame(width: 6, height: 6)
-        } else if item == .credentials && !model.brokeredCredentials.isEmpty {
-          Text("\(model.brokeredCredentials.count)")
-            .font(.system(size: 10.5, design: .monospaced))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-      }
-      .padding(.horizontal, 10)
-      .frame(height: 30)
-      .background(
-        isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-        in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .forgeHoverFill(cornerRadius: theme.radii.control)
   }
 
   private var settingsDetailHeader: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 8) {
-        Image(systemName: tab.systemSymbol)
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(theme.semantic.accent.color)
-        Text(tab.rawValue)
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-      }
+      Text(tab.rawValue)
+        .font(.system(size: 22, weight: .semibold))
+        .foregroundStyle(theme.ink.primary.color)
       Text(tab.subtitle)
-        .font(.system(size: 12))
+        .font(.system(size: 12.5))
         .foregroundStyle(theme.ink.secondary.color)
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.top, 6)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -340,17 +365,132 @@ struct SettingsWorkspaceView: View {
   // MARK: - General
 
   private var generalSection: some View {
-    VStack(alignment: .leading, spacing: 22) {
-      ForgeOpenSection(
-        "外观主题",
-        subtitle: "亮色（Precision Porcelain）与暗色（Precision Graphite）保持对称的开放画布层级。"
-      ) {
+    VStack(alignment: .leading, spacing: 24) {
+      HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("外观")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Text("选择浅色、深色或跟随系统外观。")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Spacer()
         ForgeSegmentedControl(
           options: ForgeAppearanceMode.allCases,
           selection: $appearanceStore.mode,
           title: { $0.title }
         )
       }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color.opacity(0.6))
+        .frame(height: 0.5)
+
+      HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("主按钮颜色")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Text("自定义应用内主要操作按钮的强调色。")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Spacer()
+        HStack(spacing: 8) {
+          ForEach(ForgeButtonColorPreset.allCases.filter { $0 != .custom }) { preset in
+            let isSelected = appearanceStore.buttonColorPreset == preset
+            let spec = preset.swatchSpec(
+              isDark: theme.isDark, customHex: appearanceStore.customButtonColorHex)
+            Button {
+              appearanceStore.buttonColorPreset = preset
+            } label: {
+              Circle()
+                .fill(spec.color)
+                .frame(width: 20, height: 20)
+                .overlay(
+                  Circle()
+                    .strokeBorder(
+                      isSelected ? theme.strokes.focusRing.color : theme.strokes.hairline.color,
+                      lineWidth: isSelected ? 2 : 0.75
+                    )
+                    .padding(-3)
+                )
+                .overlay {
+                  if isSelected {
+                    ForgeIcon(.check, size: 10)
+                      .foregroundStyle(
+                        spec.relativeLuminance > 0.56
+                          ? ForgeColorSpec(hex: 0x151821).color
+                          : .white
+                      )
+                  }
+                }
+            }
+            .buttonStyle(.plain)
+            .help(preset.title)
+          }
+
+          ColorPicker("", selection: $appearanceStore.customSwiftUIColor, supportsOpacity: false)
+            .labelsHidden()
+            .frame(width: 24, height: 22)
+            .help("自定义主按钮颜色")
+
+          Button("示例") {}
+            .buttonStyle(.forgePrimary)
+            .allowsHitTesting(false)
+        }
+      }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color.opacity(0.6))
+        .frame(height: 0.5)
+
+      ForgeMascotPickerGallery()
+      SettingsSidebarPreferencesRow()
     }
+  }
+}
+
+private struct SettingsNavRow: View {
+  let item: SettingsTab
+  let isSelected: Bool
+  let providerReady: Bool
+  let credentialCount: Int
+  let action: () -> Void
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    Button(action: action) {
+      HStack(alignment: .center, spacing: ForgeRhythm.navIconTextGap) {
+        ForgeIcon(systemName: item.systemSymbol, size: ForgeRhythm.navIconSize)
+          .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+          .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox, alignment: .center)
+        Text(item.rawValue)
+          .font(.system(size: ForgeRhythm.navTextSize, weight: isSelected ? .medium : .regular))
+          .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        if item == .models {
+          Circle()
+            .fill(providerReady ? theme.semantic.delivered.color : theme.semantic.decision.color)
+            .frame(width: 6, height: 6)
+        } else if item == .credentials && credentialCount > 0 {
+          Text("\(credentialCount)")
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+      }
+      .padding(.horizontal, 10)
+      .frame(height: ForgeRhythm.navRowHeight)
+      .background(
+        isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+        in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .contentShape(Rectangle())
+    .forgeHoverFill(cornerRadius: theme.radii.control)
   }
 }

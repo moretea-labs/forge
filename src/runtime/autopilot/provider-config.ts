@@ -9,8 +9,21 @@ export interface AutopilotProviderProfile {
   endpoint: string;
   protocol: AutopilotProviderProtocol;
   model: string;
-  source: 'runtime-environment' | 'desktop-local-api';
+  source: 'runtime-environment' | 'desktop-local-api' | 'authorized-policy';
 }
+
+export type AutopilotProviderBlocker =
+  | 'profile_missing'
+  | 'codex_transport_unsupported'
+  | 'desktop_provider_unsupported'
+  | 'desktop_profile_invalid'
+  | 'managed_credential_transport_unsupported'
+  | 'endpoint_credential_missing';
+
+type ProviderSelection = {
+  profile?: AutopilotProviderProfile;
+  blocker?: AutopilotProviderBlocker;
+};
 
 const KEYCHAIN_SERVICE = 'com.moretea.forge.desktop.api';
 
@@ -47,16 +60,22 @@ function localApiProfile(
 }
 
 function selectedDesktopProfileId(parsed: Record<string, unknown>): string {
-  const selected = typeof parsed.defaultProvider === 'string'
-    ? parsed.defaultProvider.trim()
-    : typeof parsed.provider === 'string'
-      ? parsed.provider.trim()
-      : '';
+  const selected =
+    typeof parsed.defaultProvider === 'string'
+      ? parsed.defaultProvider.trim()
+      : typeof parsed.provider === 'string'
+        ? parsed.provider.trim()
+        : '';
   return selected.startsWith('api:') ? selected.slice('api:'.length) : '';
 }
 
-function selectedSchemaV2ApiProfile(parsed: Record<string, unknown>): AutopilotProviderProfile | undefined {
+function selectedSchemaV2ApiProfile(parsed: Record<string, unknown>): ProviderSelection {
   const profiles = Array.isArray(parsed.apiProfiles) ? parsed.apiProfiles : [];
+  const selection = typeof parsed.defaultProvider === 'string' ? parsed.defaultProvider.trim() : 'api';
+  if (selection === 'codex_chatgpt') return { blocker: 'codex_transport_unsupported' };
+  if (selection !== 'api' && !/^api:[A-Za-z0-9._-]{1,64}$/.test(selection)) {
+    return { blocker: 'desktop_provider_unsupported' };
+  }
   const selectedId = selectedDesktopProfileId(parsed);
   const selected = selectedId
     ? profiles.find((entry) => {
@@ -65,7 +84,18 @@ function selectedSchemaV2ApiProfile(parsed: Record<string, unknown>): AutopilotP
       })
     : profiles[0];
   const profile = localApiProfile(selected);
-  return profile ? { ...profile, source: 'desktop-local-api' } : undefined;
+  if (!profile) return { blocker: 'desktop_profile_invalid' };
+  // The current legacy runner has no managed credential-use transport.
+  // Do not substitute a historical endpoint key for a selected credential ref.
+  const managed =
+    selected &&
+    typeof selected === 'object' &&
+    typeof (selected as Record<string, unknown>).credentialRef === 'string' &&
+    Boolean((selected as Record<string, unknown>).credentialRef);
+  return {
+    profile: { ...profile, source: 'desktop-local-api' },
+    ...(managed ? { blocker: 'managed_credential_transport_unsupported' as const } : {}),
+  };
 }
 
 function runtimeApiProfile(env: NodeJS.ProcessEnv): AutopilotProviderProfile | undefined {
@@ -86,25 +116,32 @@ function runtimeApiProfile(env: NodeJS.ProcessEnv): AutopilotProviderProfile | u
   return { endpoint: normalized, protocol, model: normalizedModel, source: 'runtime-environment' };
 }
 
+export function resolveAutopilotProviderSelection(
+  homeDir = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): ProviderSelection {
+  const runtimeProfile = runtimeApiProfile(env);
+  if (runtimeProfile) return { profile: runtimeProfile };
+  const path = profilePath(homeDir);
+  if (!existsSync(path)) return { blocker: 'profile_missing' };
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    if (parsed.schemaVersion === 2 || Array.isArray(parsed.apiProfiles)) {
+      return selectedSchemaV2ApiProfile(parsed);
+    }
+    // Read-only migration compatibility for the historical single generic API slot.
+    const legacy = localApiProfile(parsed);
+    return legacy ? { profile: { ...legacy, source: 'desktop-local-api' } } : { blocker: 'desktop_profile_invalid' };
+  } catch {
+    return { blocker: 'desktop_profile_invalid' };
+  }
+}
+
 export function readAutopilotProviderProfile(
   homeDir = homedir(),
   env: NodeJS.ProcessEnv = process.env,
 ): AutopilotProviderProfile | undefined {
-  const runtimeProfile = runtimeApiProfile(env);
-  if (runtimeProfile) return runtimeProfile;
-  const path = profilePath(homeDir);
-  if (!existsSync(path)) return undefined;
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    const schemaV2Profile = selectedSchemaV2ApiProfile(parsed);
-    if (schemaV2Profile) return schemaV2Profile;
-
-    // Read-only migration compatibility for the historical single generic API slot.
-    const legacy = localApiProfile(parsed);
-    return legacy ? { ...legacy, source: 'desktop-local-api' } : undefined;
-  } catch {
-    return undefined;
-  }
+  return resolveAutopilotProviderSelection(homeDir, env).profile;
 }
 
 export function readAutopilotProviderApiKey(
@@ -137,17 +174,30 @@ export function readAutopilotProviderApiKey(
   return undefined;
 }
 
-export function autopilotProviderReadiness(): {
+export function autopilotProviderReadiness(
+  pinnedPolicy?: Pick<AutopilotProviderProfile, 'endpoint' | 'protocol' | 'model'>,
+  homeDir = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): {
   profile?: AutopilotProviderProfile;
   ready: boolean;
   credentialSource: 'endpoint-scoped' | 'missing';
+  blocker?: AutopilotProviderBlocker;
 } {
-  const profile = readAutopilotProviderProfile();
-  if (!profile) return { ready: false, credentialSource: 'missing' };
-  const ready = Boolean(readAutopilotProviderApiKey(profile.endpoint));
+  // Existing grants explicitly pin the legacy endpoint transport. The current
+  // desktop default is irrelevant to the credential of that authorized Run.
+  const selection: ProviderSelection = pinnedPolicy
+    ? { profile: { ...pinnedPolicy, source: 'authorized-policy' } }
+    : resolveAutopilotProviderSelection(homeDir, env);
+  const profile = selection.profile;
+  if (!profile || selection.blocker) {
+    return { profile, ready: false, credentialSource: 'missing', blocker: selection.blocker ?? 'profile_missing' };
+  }
+  const ready = Boolean(readAutopilotProviderApiKey(profile.endpoint, env, homeDir));
   return {
     profile,
     ready,
     credentialSource: ready ? 'endpoint-scoped' : 'missing',
+    ...(ready ? {} : { blocker: 'endpoint_credential_missing' as const }),
   };
 }

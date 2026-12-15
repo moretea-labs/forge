@@ -1,4 +1,4 @@
-export type ModelWireProtocol = 'chat_completions' | 'responses' | 'anthropic_messages';
+export type ModelWireProtocol = 'chat_completions' | 'responses' | 'anthropic_messages' | 'codex_app_server';
 export type ModelWorkType = 'simple' | 'coding' | 'review' | 'planning' | 'research' | 'triage';
 export type ModelQuotaState = 'available' | 'low' | 'exhausted' | 'unknown';
 export type ModelAvailabilityState = 'ready' | 'degraded' | 'offline' | 'unknown';

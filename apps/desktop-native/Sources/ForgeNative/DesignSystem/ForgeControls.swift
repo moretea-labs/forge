@@ -33,37 +33,35 @@ enum ForgeControlSize {
   }
 }
 
-/// Strictly flat button style (no macOS 3D bezel, no gradient highlight, no drop shadow).
+/// Strictly flat borderless capsule button style matching Bot mode's calm, raised-free aesthetic.
 struct ForgeFlatButtonStyle: ButtonStyle {
   let variant: ForgeButtonVariant
   var size: ForgeControlSize = .sm
   @Environment(\.forgeTheme) private var theme
   @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hovering = false
 
   func makeBody(configuration: Configuration) -> some View {
-    let radius = theme.radii.control
-    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    let shape = Capsule()
     configuration.label
       .font(.system(size: size.fontSize, weight: .medium))
+      .lineLimit(1)
+      .fixedSize(horizontal: true, vertical: false)
       .foregroundStyle(foregroundColor)
-      .padding(.horizontal, size.horizontalPadding)
+      .padding(.horizontal, size.horizontalPadding + 4)
       .frame(height: size.height)
       .background(backgroundColor(pressed: configuration.isPressed), in: shape)
-      .overlay {
-        if let stroke = borderColor {
-          shape.strokeBorder(stroke, lineWidth: 0.75)
-        }
-      }
-      .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1.0) : 0.45)
+      .opacity(isEnabled ? (configuration.isPressed ? 0.84 : 1.0) : 0.42)
       .contentShape(shape)
       .onHover { hovering = $0 }
+      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
   }
 
   private var foregroundColor: Color {
     switch variant {
     case .primary:
-      return theme.ink.onAccent.color
+      return theme.semantic.primaryButtonForeground.color
     case .secondary:
       return theme.ink.primary.color
     case .ghost:
@@ -76,16 +74,17 @@ struct ForgeFlatButtonStyle: ButtonStyle {
   private func backgroundColor(pressed: Bool) -> Color {
     switch variant {
     case .primary:
-      let base = theme.semantic.accent.color
-      if pressed { return base.opacity(0.84) }
-      return hovering ? base.opacity(0.92) : base
+      let base = theme.semantic.primaryButtonBackground.color
+      if pressed { return base.opacity(0.80) }
+      return hovering ? base.opacity(0.88) : base
     case .secondary:
       if pressed { return theme.surfaces.controlHover.color }
       return hovering ? theme.surfaces.controlHover.color : theme.surfaces.controlSecondary.color
     case .ghost:
       return hovering ? theme.surfaces.controlSecondary.color : .clear
     case .destructive:
-      return hovering ? theme.semantic.failed.color.opacity(0.16) : theme.semantic.failed.color.opacity(0.10)
+      return hovering
+        ? theme.semantic.failed.color.opacity(0.16) : theme.semantic.failed.color.opacity(0.10)
     }
   }
 
@@ -139,27 +138,28 @@ struct ForgeSegmentedControl<Option: Hashable>: View {
           if reduceMotion {
             selection = option
           } else {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(ForgeTheme.interactiveSpring) {
               selection = option
             }
           }
         } label: {
           Text(titleForOption(option))
             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(
               isSelected || isHovered ? theme.ink.primary.color : theme.ink.secondary.color
             )
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(height: 24)
             .background {
               if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                  .fill(theme.surfaces.card.color)
-                  .shadow(color: .black.opacity(theme.isDark ? 0.28 : 0.055), radius: 2, y: 1)
+                Capsule()
+                  .fill(theme.surfaces.cardElevated.color)
                   .matchedGeometryEffect(id: "forge.segmented.pill", in: indicatorNamespace)
               }
             }
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -169,8 +169,8 @@ struct ForgeSegmentedControl<Option: Hashable>: View {
     }
     .padding(3)
     .background(
-      theme.surfaces.controlSecondary.color.opacity(0.8),
-      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      theme.surfaces.controlSecondary.color.opacity(0.85),
+      in: Capsule()
     )
   }
 }
@@ -205,7 +205,7 @@ struct ForgeInlineTabBar<Option: Hashable>: View {
           if reduceMotion {
             selection = option
           } else {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(ForgeTheme.interactiveSpring) {
               selection = option
             }
           }
@@ -216,20 +216,20 @@ struct ForgeInlineTabBar<Option: Hashable>: View {
               isSelected || isHovered ? theme.ink.primary.color : theme.ink.secondary.color
             )
             .lineLimit(1)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(height: 24)
             .background {
               if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                  .fill(theme.surfaces.card.color)
-                  .shadow(color: .black.opacity(theme.isDark ? 0.28 : 0.055), radius: 2, y: 1)
+                Capsule()
+                  .fill(theme.surfaces.cardElevated.color)
                   .matchedGeometryEffect(id: "forge.inlineTab.pill", in: tabNamespace)
               }
             }
             .fixedSize(horizontal: true, vertical: false)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("forge.tab.\(titleForOption(option))")
         .onHover { inside in
           hoveredOption = inside ? option : (hoveredOption == option ? nil : hoveredOption)
         }
@@ -237,8 +237,8 @@ struct ForgeInlineTabBar<Option: Hashable>: View {
     }
     .padding(3)
     .background(
-      theme.surfaces.controlSecondary.color.opacity(0.8),
-      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      theme.surfaces.controlSecondary.color.opacity(0.85),
+      in: Capsule()
     )
   }
 }
@@ -259,17 +259,16 @@ struct ForgeFlatIconButton: View {
         if isLoading {
           ProgressView().controlSize(.small)
         } else {
-          Image(systemName: systemName)
-            .font(.system(size: 12, weight: .medium))
+          ForgeIcon(systemName: systemName, size: ForgeRhythm.toolbarIconSize)
             .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
         }
       }
-      .frame(width: 28, height: 28)
+      .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
       .background(
         hovering ? theme.surfaces.controlSecondary.color : .clear,
-        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        in: Circle()
       )
-      .contentShape(Rectangle())
+      .contentShape(Circle())
     }
     .buttonStyle(.plain)
     .disabled(disabled || isLoading)
@@ -286,35 +285,30 @@ struct ForgeSearchField: View {
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
-    HStack(spacing: 6) {
-      Image(systemName: "magnifyingglass")
-        .font(.system(size: 11, weight: .medium))
+    HStack(alignment: .center, spacing: 7) {
+      ForgeIcon(.search, size: ForgeRhythm.compactIconSize)
         .foregroundStyle(theme.ink.tertiary.color)
       TextField(placeholder, text: $text)
         .textFieldStyle(.plain)
-        .font(.system(size: 12))
+        .font(.system(size: ForgeRhythm.compactTextSize))
         .foregroundStyle(theme.ink.primary.color)
       if !text.isEmpty {
         Button {
           text = ""
         } label: {
-          Image(systemName: "xmark.circle.fill")
-            .font(.system(size: 11))
+          ForgeIcon(.x, size: 12)
             .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 18, height: 18)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("清空搜索")
       }
     }
-    .padding(.horizontal, 9)
-    .frame(height: 28)
+    .padding(.horizontal, 11)
+    .frame(height: 30)
     .background(
       theme.surfaces.canvasRecessed.color,
-      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+      in: Capsule()
     )
   }
 }
@@ -345,16 +339,14 @@ struct ForgeFlatMenuTrigger<MenuContent: View>: View {
     Menu {
       menuContent
     } label: {
-      HStack(spacing: 4) {
+      HStack(alignment: .center, spacing: 4) {
         if let systemName {
-          Image(systemName: systemName)
-            .font(.system(size: 12, weight: .medium))
+          ForgeIcon(systemName: systemName, size: ForgeRhythm.toolbarIconSize)
         }
         if let title {
           Text(title)
-            .font(.system(size: 11.5, weight: .medium))
-          Image(systemName: "chevron.down")
-            .font(.system(size: 8.5, weight: .semibold))
+            .font(.system(size: 12, weight: .medium))
+          ForgeIcon(.chevronDown, size: ForgeRhythm.chevronSize)
         }
       }
       .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
@@ -363,9 +355,9 @@ struct ForgeFlatMenuTrigger<MenuContent: View>: View {
       .frame(height: 28)
       .background(
         hovering ? theme.surfaces.controlSecondary.color : .clear,
-        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        in: Capsule()
       )
-      .contentShape(Rectangle())
+      .contentShape(Capsule())
     }
     .menuStyle(.borderlessButton)
     .menuIndicator(.hidden)

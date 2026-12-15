@@ -1,0 +1,410 @@
+import AppKit
+import Foundation
+import SwiftUI
+import WebKit
+
+public enum ForgeBrowserError: LocalizedError, Sendable {
+  case invalidURL(String)
+  case tabNotFound(String)
+  case scriptFailed(String)
+  case navigationTimeout(String)
+  case unsupportedAction(String)
+
+  public var errorDescription: String? {
+    switch self {
+    case .invalidURL(let raw): return "Blocked or invalid browser URL: \(raw)"
+    case .tabNotFound(let id): return "Browser tab not found: \(id)"
+    case .scriptFailed(let msg): return "Browser script failed: \(msg)"
+    case .navigationTimeout(let url): return "Navigation timed out: \(url)"
+    case .unsupportedAction(let action): return "Unsupported browser interaction: \(action)"
+    }
+  }
+}
+
+@MainActor
+final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate,
+  WKScriptMessageHandler
+{
+  let id: String
+  let webView: WKWebView
+  var snapshot: ForgeBrowserTabSnapshot
+  var diagnostics: [ForgeBrowserDiagnosticEntry] = []
+  var dialogLog: [ForgeBrowserDialogRecord] = []
+  var nextDialogAccept: Bool = true
+  var nextDialogPromptText: String? = nil
+  private var loadContinuations: [CheckedContinuation<Void, Error>] = []
+  private weak var store: ForgeBrowserStore?
+
+  init(
+    id: String,
+    profile: String,
+    initialURL: URL,
+    background: Bool,
+    dataStore: WKWebsiteDataStore,
+    store: ForgeBrowserStore,
+    popupConfiguration: WKWebViewConfiguration? = nil
+  ) {
+    self.id = id
+    self.store = store
+    let now = ISO8601DateFormatter().string(from: Date())
+    self.snapshot = ForgeBrowserTabSnapshot(
+      id: id,
+      profile: profile,
+      url: initialURL.absoluteString,
+      title: initialURL.host ?? "New Tab",
+      isLoading: initialURL.absoluteString != "about:blank",
+      background: background,
+      controlState: background ? .agentRunning : .idle,
+      createdAt: now,
+      updatedAt: now
+    )
+
+    let config = popupConfiguration ?? WKWebViewConfiguration()
+    if popupConfiguration == nil {
+      config.websiteDataStore = dataStore
+    }
+    let controller = config.userContentController
+    let hookSource = """
+      (function() {
+        if (window.__forgeDiagInstalled) return;
+        window.__forgeDiagInstalled = true;
+        function emit(kind, message, url, status) {
+          try {
+            var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.forgeBrowserDiag;
+            if (h) h.postMessage({ kind: kind, message: String(message || ''), url: url || location.href, status: status || 0 });
+          } catch (_) {}
+        }
+        var origErr = console.error;
+        console.error = function() {
+          try {
+            var msg = Array.prototype.slice.call(arguments).map(function(a) {
+              return typeof a === 'string' ? a : JSON.stringify(a);
+            }).join(' ');
+            emit('console_error', msg, location.href, 0);
+          } catch (_) {}
+          if (origErr) origErr.apply(console, arguments);
+        };
+        window.addEventListener('error', function(ev) {
+          emit('console_error', ev.message || 'Unhandled error', ev.filename || location.href, 0);
+        });
+        window.addEventListener('unhandledrejection', function(ev) {
+          var reason = ev && ev.reason;
+          var msg = reason && reason.message ? reason.message : String(reason || 'Unhandled promise rejection');
+          emit('console_error', msg, location.href, 0);
+        });
+        if (window.XMLHttpRequest && XMLHttpRequest.prototype) {
+          var origOpen = XMLHttpRequest.prototype.open;
+          var origSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function(method, url) {
+            this.__forgeUrl = typeof url === 'string' ? url : String(url || '');
+            return origOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function() {
+            var xhr = this;
+            xhr.addEventListener('load', function() {
+              if (xhr.status >= 400) {
+                emit('failed_request', 'XHR HTTP ' + xhr.status, xhr.responseURL || xhr.__forgeUrl || location.href, xhr.status);
+              }
+            });
+            xhr.addEventListener('error', function() {
+              emit('failed_request', 'XHR network error', xhr.__forgeUrl || location.href, 0);
+            });
+            return origSend.apply(this, arguments);
+          };
+        }
+        var origFetch = window.fetch;
+        if (origFetch) {
+          window.fetch = function(input, init) {
+            var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+            return origFetch.apply(this, arguments).then(function(res) {
+              if (!res.ok) emit('failed_request', 'HTTP ' + res.status, res.url || reqUrl, res.status);
+              return res;
+            }, function(err) {
+              emit('failed_request', String(err && err.message || err), reqUrl, 0);
+              throw err;
+            });
+          };
+        }
+      })();
+      """
+    controller.addUserScript(
+      WKUserScript(source: hookSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    )
+    config.userContentController = controller
+    // Give background tabs a realistic desktop viewport even before attaching to a window.
+    self.webView = WKWebView(
+      frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
+    super.init()
+    controller.add(self, name: "forgeBrowserDiag")
+    webView.navigationDelegate = self
+    webView.uiDelegate = self
+    if popupConfiguration == nil {
+      if initialURL.absoluteString == "about:blank" {
+        webView.loadHTMLString(
+          "<html><head><title>Blank</title></head><body></body></html>", baseURL: nil)
+      } else {
+        webView.load(URLRequest(url: initialURL))
+      }
+    }
+  }
+
+  func cleanup() {
+    webView.configuration.userContentController.removeScriptMessageHandler(
+      forName: "forgeBrowserDiag")
+    webView.navigationDelegate = nil
+    webView.uiDelegate = nil
+    resumeLoadWaiters(with: .success(()))
+  }
+
+  func syncMetadata() {
+    snapshot.url = webView.url?.absoluteString ?? snapshot.url
+    if let t = webView.title, !t.isEmpty {
+      snapshot.title = t
+    }
+    snapshot.isLoading = webView.isLoading
+    snapshot.canGoBack = webView.canGoBack
+    snapshot.canGoForward = webView.canGoForward
+    snapshot.updatedAt = ISO8601DateFormatter().string(from: Date())
+    store?.publishTabUpdate(snapshot)
+  }
+
+  func waitForLoad(timeoutMs: Int) async throws {
+    if !webView.isLoading { return }
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+      loadContinuations.append(cont)
+      let currentUrl = snapshot.url
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(nanoseconds: UInt64(max(timeoutMs, 200)) * 1_000_000)
+        guard let self, !self.loadContinuations.isEmpty else { return }
+        self.resumeLoadWaiters(with: .failure(ForgeBrowserError.navigationTimeout(currentUrl)))
+      }
+    }
+  }
+
+  private func resumeLoadWaiters(with result: Result<Void, Error>) {
+    let waiters = loadContinuations
+    loadContinuations.removeAll()
+    for waiter in waiters {
+      waiter.resume(with: result)
+    }
+  }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    snapshot.isLoading = true
+    syncMetadata()
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    snapshot.isLoading = false
+    syncMetadata()
+    if !snapshot.background {
+      store?.historyStore.record(
+        url: snapshot.url, title: snapshot.title, profile: snapshot.profile)
+    }
+    resumeLoadWaiters(with: .success(()))
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    snapshot.isLoading = false
+    syncMetadata()
+    resumeLoadWaiters(with: .failure(error))
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    snapshot.isLoading = false
+    syncMetadata()
+    resumeLoadWaiters(with: .failure(error))
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = navigationAction.request.url else {
+      decisionHandler(.cancel)
+      return
+    }
+    let scheme = url.scheme?.lowercased() ?? ""
+    if navigationAction.shouldPerformDownload
+      && (scheme == "http" || scheme == "https" || scheme == "blob" || scheme == "data")
+    {
+      decisionHandler(.download)
+      return
+    }
+    if url.absoluteString == "about:blank"
+      || ForgeBrowserURLPolicy.normalizeAndValidate(url.absoluteString) != nil
+    {
+      decisionHandler(.allow)
+    } else {
+      decisionHandler(.cancel)
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationResponse: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    if !navigationResponse.canShowMIMEType {
+      decisionHandler(.download)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) {
+    store?.downloadManager.attach(download, tabId: id, profile: snapshot.profile)
+    store?.recordAction(
+      tabId: id, action: "download",
+      target: navigationAction.request.url?.lastPathComponent ?? "file")
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    store?.downloadManager.attach(download, tabId: id, profile: snapshot.profile)
+    store?.recordAction(
+      tabId: id, action: "download", target: navigationResponse.response.suggestedFilename ?? "file"
+    )
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction,
+    windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    let url = navigationAction.request.url
+    if let url, url.absoluteString != "about:blank",
+      ForgeBrowserURLPolicy.normalizeAndValidate(url.absoluteString) == nil
+    {
+      return nil
+    }
+    return store?.openPopupTab(
+      configuration: configuration,
+      profile: snapshot.profile,
+      initialURL: url ?? URL(string: "about:blank")!,
+      background: snapshot.background
+    )
+  }
+
+  func webViewDidClose(_ webView: WKWebView) {
+    try? store?.closeTab(id)
+  }
+
+  private func recordDialog(
+    kind: String, message: String, defaultText: String? = nil, accepted: Bool,
+    responseText: String? = nil
+  ) {
+    dialogLog.append(
+      ForgeBrowserDialogRecord(
+        kind: kind,
+        message: String(message.prefix(500)),
+        defaultText: defaultText,
+        accepted: accepted,
+        responseText: responseText
+      ))
+    if dialogLog.count > 30 { dialogLog.removeFirst(dialogLog.count - 30) }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runJavaScriptAlertPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping () -> Void
+  ) {
+    if snapshot.background || snapshot.controlState == .agentRunning || webView.window == nil {
+      recordDialog(kind: "alert", message: message, accepted: true)
+      completionHandler()
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = snapshot.title.isEmpty ? "网页提示" : snapshot.title
+    alert.informativeText = message
+    alert.addButton(withTitle: "好")
+    alert.runModal()
+    recordDialog(kind: "alert", message: message, accepted: true)
+    completionHandler()
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runJavaScriptConfirmPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    if snapshot.background || snapshot.controlState == .agentRunning || webView.window == nil {
+      let accepted = nextDialogAccept
+      recordDialog(kind: "confirm", message: message, accepted: accepted)
+      completionHandler(accepted)
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = snapshot.title.isEmpty ? "确认操作" : snapshot.title
+    alert.informativeText = message
+    alert.addButton(withTitle: "确定")
+    alert.addButton(withTitle: "取消")
+    let accepted = alert.runModal() == .alertFirstButtonReturn
+    recordDialog(kind: "confirm", message: message, accepted: accepted)
+    completionHandler(accepted)
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runJavaScriptTextInputPanelWithPrompt prompt: String,
+    defaultText: String?,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping (String?) -> Void
+  ) {
+    if snapshot.background || snapshot.controlState == .agentRunning || webView.window == nil {
+      let accepted = nextDialogAccept
+      let reply = accepted ? (nextDialogPromptText ?? defaultText ?? "") : nil
+      recordDialog(
+        kind: "prompt", message: prompt, defaultText: defaultText, accepted: accepted,
+        responseText: reply)
+      completionHandler(reply)
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = snapshot.title.isEmpty ? "网页输入" : snapshot.title
+    alert.informativeText = prompt
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    field.stringValue = defaultText ?? ""
+    alert.accessoryView = field
+    alert.addButton(withTitle: "确定")
+    alert.addButton(withTitle: "取消")
+    let accepted = alert.runModal() == .alertFirstButtonReturn
+    let reply = accepted ? field.stringValue : nil
+    recordDialog(
+      kind: "prompt", message: prompt, defaultText: defaultText, accepted: accepted,
+      responseText: reply)
+    completionHandler(reply)
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard message.name == "forgeBrowserDiag",
+      let body = message.body as? [String: Any],
+      let kind = body["kind"] as? String
+    else { return }
+    let entry = ForgeBrowserDiagnosticEntry(
+      kind: kind,
+      message: body["message"] as? String ?? "",
+      url: body["url"] as? String,
+      status: body["status"] as? Int,
+      timestamp: ISO8601DateFormatter().string(from: Date())
+    )
+    diagnostics.append(entry)
+    if diagnostics.count > 100 {
+      diagnostics.removeFirst(diagnostics.count - 100)
+    }
+  }
+}

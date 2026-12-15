@@ -1,10 +1,12 @@
 import { createHash, createPrivateKey, sign } from 'crypto';
 import { gunzipSync } from 'zlib';
 import { accessSync, constants as fsConstants, createReadStream, createWriteStream, existsSync, promises as fsPromises, readFileSync, statSync } from 'fs';
-import { basename, extname, isAbsolute, join, relative, resolve } from 'path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'path';
+import { listRepositories } from '../repositories/registry';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { tmpdir } from 'os';
+import { UPLOAD_SIGNED_ARCHIVE, uploadSignedArchive } from './app-store-connect-build-upload';
 import type {
   AssistantPluginActionDescriptor,
   AssistantPluginActionExecutionInput,
@@ -27,9 +29,11 @@ import {
 } from './app-store-connect-workflows';
 import {
   ASC_EXTRA_WRITE_SPECS,
+  ASC_RELEASE_TYPES,
   DELETE_APP_SCREENSHOT_DESCRIPTOR,
   SUMMARIZE_ASC_ANALYTICS_DESCRIPTOR,
   buildAscExtraWriteRequest,
+  buildCreateAppStoreVersionBody,
   localizationPatch,
   versionLocalizationPatch,
   xcodeCloudWorkflowPatch,
@@ -513,6 +517,11 @@ const additionalAscReads: AscReadSpec[] = [
   { id: 'list_in_app_purchases', title: 'List in-app purchases v2', scope: 'appstoreconnect.commerce.read', path: '/v1/apps/:app_id/inAppPurchasesV2', required: [], },
   { id: 'get_in_app_purchase', title: 'Read in-app purchase v2', scope: 'appstoreconnect.commerce.read', path: '/v2/inAppPurchases/:purchase_id', required: ['purchase_id'], },
   { id: 'list_in_app_purchase_versions', title: 'List in-app purchase versions', scope: 'appstoreconnect.commerce.read', path: '/v2/inAppPurchases/:purchase_id/versions', required: ['purchase_id'], },
+  { id: 'list_in_app_purchase_offer_codes', title: 'List in-app purchase offer codes', scope: 'appstoreconnect.commerce.read', path: '/v2/inAppPurchases/:purchase_id/offerCodes', required: ['purchase_id'], },
+  { id: 'get_in_app_purchase_offer_code', title: 'Read in-app purchase offer code', scope: 'appstoreconnect.commerce.read', path: '/v1/inAppPurchaseOfferCodes/:offer_code_id', required: ['offer_code_id'], },
+  { id: 'list_in_app_purchase_offer_code_one_time_use_codes', title: 'List IAP offer code one-time-use batches', scope: 'appstoreconnect.commerce.read', path: '/v1/inAppPurchaseOfferCodes/:offer_code_id/oneTimeUseCodes', required: ['offer_code_id'], },
+  { id: 'list_in_app_purchase_offer_code_custom_codes', title: 'List IAP offer code custom codes', scope: 'appstoreconnect.commerce.read', path: '/v1/inAppPurchaseOfferCodes/:offer_code_id/customCodes', required: ['offer_code_id'], },
+  { id: 'get_in_app_purchase_offer_code_one_time_use_code', title: 'Read IAP offer code one-time-use batch', scope: 'appstoreconnect.commerce.read', path: '/v1/inAppPurchaseOfferCodeOneTimeUseCodes/:one_time_code_id', required: ['one_time_code_id'], },
   { id: 'list_subscription_groups', title: 'List subscription groups', scope: 'appstoreconnect.commerce.read', path: '/v1/apps/:app_id/subscriptionGroups', required: [], },
   { id: 'list_subscriptions', title: 'List subscriptions in a group', scope: 'appstoreconnect.commerce.read', path: '/v1/subscriptionGroups/:group_id/subscriptions', required: ['group_id'], },
   { id: 'get_subscription', title: 'Read subscription', scope: 'appstoreconnect.commerce.read', path: '/v1/subscriptions/:subscription_id', required: ['subscription_id'], },
@@ -663,7 +672,7 @@ function additionalAscActions(): AssistantPluginActionDescriptor[] {
   ];
   return [...reads, ...reports, ...writes.map((spec): AssistantPluginActionDescriptor => {
     const properties: Record<string, unknown> = { dry_run: { type: 'boolean' } };
-    for (const field of spec.fields) properties[field] = field === 'placement_ids' ? { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 } : { type: ['demo_account_required','family_sharable','is_internal_group','public_link_enabled','archived'].includes(field) ? 'boolean' : field === 'public_link_limit' ? 'number' : 'string' };
+    for (const field of spec.fields) properties[field] = field === 'placement_ids' ? { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 } : field === 'release_type' ? { type: 'string', enum: [...ASC_RELEASE_TYPES] } : { type: ['demo_account_required','family_sharable','is_internal_group','public_link_enabled','archived'].includes(field) ? 'boolean' : field === 'public_link_limit' ? 'number' : 'string' };
     return {
       actionId: spec.id, title: spec.title, description: spec.title + '. Review dry_run before applying.',
       readOnly: false, risk: 'remote_write', confirmation: spec.confirmation,
@@ -1386,7 +1395,7 @@ function capabilities(): AssistantPluginCapability[] {
       title: 'Release Operations',
       description: 'Create App Store versions and gated review submissions with strong confirmation.',
       scopes: ['appstoreconnect.release.write'],
-      actions: ['create_app_store_version', 'create_review_submission', 'submit_for_review', 'cancel_review_submission', 'set_app_store_version_build', 'release_app_store_version', 'add_review_submission_item', 'delete_review_submission_item', 'get_app_store_version', 'get_app_store_version_build', 'get_review_submission', 'list_review_submission_items', 'get_app_store_review_detail', 'get_app_store_review_detail_by_id', 'list_app_store_review_attachments', 'get_app_store_review_attachment', 'list_app_store_review_attachment_ids', 'get_review_submission_item', 'list_review_submission_item_ids', 'get_app_store_version_phased_release', 'create_app_store_version_phased_release', 'update_app_store_version_phased_release', 'delete_app_store_version_phased_release', 'update_app_store_review_detail', 'check_release_readiness', 'execute_production_release_workflow'],
+      actions: ['upload_signed_archive', 'create_app_store_version', 'update_app_store_version', 'create_review_submission', 'submit_for_review', 'cancel_review_submission', 'set_app_store_version_build', 'release_app_store_version', 'add_review_submission_item', 'delete_review_submission_item', 'get_app_store_version', 'get_app_store_version_build', 'get_review_submission', 'list_review_submission_items', 'get_app_store_review_detail', 'get_app_store_review_detail_by_id', 'list_app_store_review_attachments', 'get_app_store_review_attachment', 'list_app_store_review_attachment_ids', 'get_review_submission_item', 'list_review_submission_item_ids', 'get_app_store_version_phased_release', 'create_app_store_version_phased_release', 'update_app_store_version_phased_release', 'delete_app_store_version_phased_release', 'update_app_store_review_detail', 'check_release_readiness', 'execute_production_release_workflow'],
       // Additional release/version reads are advertised in the commerce and ASO groups below.
     },
     {capabilityId:'app-asset-library',title:'App Asset Library',description:'Read reusable assets, upload pinned images and place/order approved assets through official Apple endpoints.',scopes:['appstoreconnect.apps.read','appstoreconnect.assets.write'],actions:['get_app_asset_library','list_app_asset_library_reference_data','list_app_asset_library_images','get_app_asset_library_image','list_app_asset_library_image_placements','get_asset_library_placement','list_version_asset_library_placements','upload_asset_library_image','upload_asset_library_video','create_asset_library_placement','order_asset_library_placements','delete_asset_library_placement','update_asset_library_image','delete_asset_library_image','update_asset_library_video','delete_asset_library_video','list_app_asset_library_video_placements','list_asset_library_video_placement_ids']},
@@ -1439,6 +1448,7 @@ function actions(): AssistantPluginActionDescriptor[] {
     { actionId: 'list_app_screenshots', title: 'List localized screenshots', description: 'Read screenshot upload state and checksum for an exact device screenshot set.', readOnly: true, risk: 'readonly', confirmation: 'none', defaultTimeoutMs: 60_000, cancellable: true, idempotent: true, scopes: ['appstoreconnect.apps.read'], resourceClaims: readRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_id: { type: 'string' }, localization_id: { type: 'string' }, locale: { type: 'string' }, display_type: { type: 'string' } }, required: ['app_id', 'version_id', 'localization_id', 'locale', 'display_type'], additionalProperties: false } },
     {actionId:'upload_asset_library_video',title:'Stream reusable Apple Asset Library video',description:'SHA-256 pin a checkout-contained MP4/M4V/MOV up to 500 MB, inspect Apple library and duplicate reference name, reserve once, stream signed byte ranges without JWT, commit uploaded=true, then read processing state; no placement or review.',readOnly:false,risk:'remote_write',confirmation:'strong_confirmation',requiredConfirmationText:'upload-asset-library-video',defaultTimeoutMs:600_000,cancellable:true,idempotent:false,scopes:['appstoreconnect.assets.write'],resourceClaims:writeRemote,argumentsSchema:{type:'object',properties:{app_id:{type:'string'},file_path:{type:'string'},expected_sha256:{type:'string'},reference_name:{type:'string'},category:{type:'string',enum:['APP_SCREENSHOTS_AND_PREVIEWS','CREATIVE_ASSETS']},preview_frame_time_code:{type:'string'},dry_run:{type:'boolean'}},required:['file_path','expected_sha256','reference_name','category'],additionalProperties:false}},
     {actionId:'upload_asset_library_image',title:'Upload reusable Apple Asset Library image',description:'Read a pinned PNG/JPEG in checkout, verify app library and reference name, reserve once, PUT Apple signed segments without JWT, commit uploaded=true, and read exact processing state; never auto-place or submit.',readOnly:false,risk:'remote_write',confirmation:'strong_confirmation',requiredConfirmationText:'upload-asset-library-image',defaultTimeoutMs:180_000,cancellable:true,idempotent:false,scopes:['appstoreconnect.assets.write'],resourceClaims:writeRemote,argumentsSchema:{type:'object',properties:{app_id:{type:'string'},file_path:{type:'string'},expected_sha256:{type:'string'},reference_name:{type:'string'},category:{type:'string',enum:['APP_SCREENSHOTS_AND_PREVIEWS','CREATIVE_ASSETS']},dry_run:{type:'boolean'}},required:['file_path','expected_sha256','reference_name','category'],additionalProperties:false}},
+    UPLOAD_SIGNED_ARCHIVE,
     { actionId: 'upload_app_screenshot', title: 'Upload localized App screenshot', description: 'Verify exact App/version/locale/device, reserve Apple upload, PUT signed byte ranges, commit MD5, return processing state. Reconcile by checksum before retry.', readOnly: false, risk: 'remote_write', confirmation: 'authorization', defaultTimeoutMs: 180_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.screenshots.write'], resourceClaims: writeRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_id: { type: 'string' }, localization_id: { type: 'string' }, locale: { type: 'string' }, display_type: { type: 'string' }, file_path: { type: 'string' }, expected_sha256: { type: 'string' }, dry_run: { type: 'boolean' } }, required: ['app_id', 'version_id', 'localization_id', 'locale', 'display_type', 'file_path'], additionalProperties: false } },
     { actionId: 'reorder_app_screenshots', title: 'Reorder localized screenshots', description: 'Replace exact screenshot ID order after reconciling same-set membership and processing state.', readOnly: false, risk: 'remote_write', confirmation: 'authorization', defaultTimeoutMs: 90_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.screenshots.write'], resourceClaims: writeRemote, argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_id: { type: 'string' }, localization_id: { type: 'string' }, locale: { type: 'string' }, display_type: { type: 'string' }, screenshot_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, dry_run: { type: 'boolean' } }, required: ['app_id', 'version_id', 'localization_id', 'locale', 'display_type', 'screenshot_ids'], additionalProperties: false } },
     DELETE_APP_SCREENSHOT_DESCRIPTOR,
@@ -1460,10 +1470,10 @@ function actions(): AssistantPluginActionDescriptor[] {
     { actionId: 'preview_app_store_version_metadata_update', title: 'Preview version metadata update', description: 'Build the App Store Version Localization PATCH payload without sending it.', readOnly: true, risk: 'readonly', confirmation: 'none', defaultTimeoutMs: 10_000, cancellable: true, idempotent: true, scopes: ['appstoreconnect.metadata.write'], resourceClaims: [], argumentsSchema: { type: 'object', properties: { localization_id: { type: 'string' }, description: { type: 'string' }, keywords: { type: 'string' }, marketing_url: { type: 'string' }, promotional_text: { type: 'string' }, support_url: { type: 'string' }, whats_new: { type: 'string' } }, required: ['localization_id'], additionalProperties: false } },
     { actionId: 'update_app_store_version_metadata', title: 'Update version metadata localization', description: 'Patch App Store Version Localization metadata. Use dry_run=true before applying.', readOnly: false, risk: 'remote_write', confirmation: 'authorization', defaultTimeoutMs: 60_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.metadata.write'], resourceClaims: writeRemote, argumentsSchema: { type: 'object', properties: { localization_id: { type: 'string' }, description: { type: 'string' }, keywords: { type: 'string' }, marketing_url: { type: 'string' }, promotional_text: { type: 'string' }, support_url: { type: 'string' }, whats_new: { type: 'string' }, dry_run: { type: 'boolean' } }, required: ['localization_id'], additionalProperties: false } },
     {
-      actionId: 'create_app_store_version', title: 'Create App Store version', description: 'Create a new App Store version for an app platform. Requires strong confirmation.',
+      actionId: 'create_app_store_version', title: 'Create App Store version', description: 'Create a new App Store version for an app platform (defaults release_type to AFTER_APPROVAL). Requires strong confirmation.',
       readOnly: false, risk: 'remote_write', confirmation: 'strong_confirmation', requiredConfirmationText: 'create-app-store-version',
       defaultTimeoutMs: 60_000, cancellable: true, idempotent: false, scopes: ['appstoreconnect.release.write'], resourceClaims: writeRemote,
-      argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_string: { type: 'string' }, platform: { type: 'string', enum: ['IOS', 'MAC_OS', 'TV_OS', 'VISION_OS'] }, copyright: { type: 'string' }, dry_run: { type: 'boolean' } }, required: ['version_string'], additionalProperties: false },
+      argumentsSchema: { type: 'object', properties: { app_id: { type: 'string' }, version_string: { type: 'string' }, platform: { type: 'string', enum: ['IOS', 'MAC_OS', 'TV_OS', 'VISION_OS'] }, copyright: { type: 'string' }, release_type: { type: 'string', enum: [...ASC_RELEASE_TYPES] }, earliest_release_date: { type: 'string' }, dry_run: { type: 'boolean' } }, required: ['version_string'], additionalProperties: false },
     },
     {
       actionId: 'assign_build_to_beta_group', title: 'Assign build to TestFlight group', description: 'Add a build to a TestFlight beta group. Requires strong confirmation.',
@@ -1515,22 +1525,24 @@ function actions(): AssistantPluginActionDescriptor[] {
     {
       actionId: 'audit_metadata_and_aso',
       title: 'Audit localized App Store metadata and ASO compliance',
-      description: 'Compose localized version description, app name/subtitle length checks, and search keywords strictly over atomic App Store Connect read actions.',
+      description: 'Compose localized version description, app name/subtitle length checks, marketingUrl coverage, and search keyword utilization strictly over atomic App Store Connect read actions. Supports either explicit localization IDs or app-level multi-locale auto-discovery via app_id.',
       readOnly: true,
       risk: 'readonly',
       confirmation: 'none',
       defaultTimeoutMs: 90_000,
       cancellable: true,
       idempotent: true,
-      scopes: ['appstoreconnect.analytics.read'],
+      scopes: ['appstoreconnect.analytics.read', 'appstoreconnect.apps.read'],
       resourceClaims: readRemote,
       argumentsSchema: {
         type: 'object',
         properties: {
+          app_id: { type: 'string' },
+          version_id: { type: 'string' },
+          platform: { type: 'string', enum: ['IOS', 'MAC_OS', 'TV_OS', 'VISION_OS'] },
           version_localization_id: { type: 'string' },
           app_info_localization_id: { type: 'string' },
         },
-        required: ['version_localization_id', 'app_info_localization_id'],
         additionalProperties: false,
       },
     },
@@ -1645,12 +1657,74 @@ async function listScreenshots(config: AppStoreConnectPluginConfig, setId: strin
   if (!Array.isArray(response.data)) throw new AssistantPluginError('PLUGIN_PROVIDER_ERROR', 'Malformed screenshot inventory.', { retryable: false });
   return response.data;
 }
-async function screenshotFile(repoRoot: string, inputPath: string) {
-  const root = await fsPromises.realpath(repoRoot);
-  const path = await fsPromises.realpath(resolve(root, inputPath));
-  const rel = relative(root, path);
-  if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel))
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Screenshot file must be inside the authorized checkout.', { retryable: false });
+function authorizedCheckoutRoots(repoRoot: string, controllerHome?: string): string[] {
+  const roots = new Set<string>();
+  if (repoRoot) roots.add(repoRoot);
+  if (controllerHome) {
+    try {
+      for (const repo of listRepositories(controllerHome, { includeRemoved: false })) {
+        if (repo.enabled === false || repo.removedAt) continue;
+        if (repo.canonicalRoot) roots.add(repo.canonicalRoot);
+        for (const checkout of repo.checkouts ?? []) {
+          if (checkout.localRoot && checkout.lifecycle !== 'removed') roots.add(checkout.localRoot);
+        }
+      }
+    } catch {
+      // Isolated test controllerHome may not have a repository registry; fall back to repoRoot.
+    }
+  }
+  return [...roots];
+}
+
+function strictlyInsideRoot(root: string, target: string): string | undefined {
+  const rel = relative(root, target);
+  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) return undefined;
+  return rel;
+}
+
+async function resolveAuthorizedCheckoutFile(
+  repoRoot: string,
+  inputPath: string,
+  controllerHome: string | undefined,
+  outsideErrorMessage: string,
+): Promise<{ path: string; relativePath: string }> {
+  const resolvedRoots: string[] = [];
+  for (const candidate of authorizedCheckoutRoots(repoRoot, controllerHome)) {
+    try {
+      resolvedRoots.push(await fsPromises.realpath(candidate));
+    } catch {
+      // Skip unreadable or non-existent roots
+    }
+  }
+  if (isAbsolute(inputPath)) {
+    let target: string;
+    try {
+      target = await fsPromises.realpath(inputPath);
+    } catch {
+      throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', outsideErrorMessage, { retryable: false });
+    }
+    for (const root of resolvedRoots) {
+      const rel = strictlyInsideRoot(root, target);
+      if (rel) return { path: target, relativePath: rel };
+    }
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', outsideErrorMessage, { retryable: false });
+  }
+  const primaryRoot = resolvedRoots[0];
+  if (primaryRoot) {
+    const target = await fsPromises.realpath(resolve(primaryRoot, inputPath));
+    const rel = strictlyInsideRoot(primaryRoot, target);
+    if (rel) return { path: target, relativePath: rel };
+  }
+  throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', outsideErrorMessage, { retryable: false });
+}
+
+async function screenshotFile(repoRoot: string, inputPath: string, controllerHome?: string) {
+  const { path, relativePath: rel } = await resolveAuthorizedCheckoutFile(
+    repoRoot,
+    inputPath,
+    controllerHome,
+    'Screenshot file must be inside the authorized checkout.',
+  );
   const stat = await fsPromises.stat(path);
   if (!stat.isFile() || stat.size === 0 || stat.size > 25 * 1024 * 1024)
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Screenshot must be a nonempty image under 25 MiB.', { retryable: false });
@@ -1661,12 +1735,13 @@ async function screenshotFile(repoRoot: string, inputPath: string) {
   return { bytes, name, relativePath: rel, sha256: createHash('sha256').update(bytes).digest('hex'), md5: createHash('md5').update(bytes).digest('hex') };
 }
 
-async function assetVideoFile(repoRoot: string, inputPath: string) {
-  const root = await fsPromises.realpath(repoRoot);
-  const path = await fsPromises.realpath(resolve(root, inputPath));
-  const rel = relative(root, path);
-  if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel))
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Video must be inside the authorized checkout.', {retryable:false});
+async function assetVideoFile(repoRoot: string, inputPath: string, controllerHome?: string) {
+  const { path, relativePath: rel } = await resolveAuthorizedCheckoutFile(
+    repoRoot,
+    inputPath,
+    controllerHome,
+    'Video must be inside the authorized checkout.',
+  );
   const stat = await fsPromises.stat(path);
   if (!stat.isFile() || stat.size === 0 || stat.size > 524_288_000)
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Video must be a nonempty file up to 500 MiB (524288000 bytes).', {retryable:false});
@@ -1768,8 +1843,8 @@ async function waitForScreenshotProcessing(config: AppStoreConnectPluginConfig, 
     await new Promise<void>((resolve) => setTimeout(resolve, Math.min(2_500, deadline - Date.now())));
   }
 }
-async function uploadOfficialScreenshot(config: AppStoreConnectPluginConfig, args: Record<string, unknown>, repoRoot: string): Promise<Record<string, unknown>> {
-  const file = await screenshotFile(repoRoot, requiredArg(args, 'file_path'));
+async function uploadOfficialScreenshot(config: AppStoreConnectPluginConfig, args: Record<string, unknown>, repoRoot: string, controllerHome?: string): Promise<Record<string, unknown>> {
+  const file = await screenshotFile(repoRoot, requiredArg(args, 'file_path'), controllerHome);
   if (args.expected_sha256 && (stringValue(args.expected_sha256)?.toLowerCase() !== file.sha256))
     throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Screenshot SHA-256 differs from expected.', { retryable: false });
   const display = screenshotType(args), loc = await verifyScreenshotOwner(config, args);
@@ -1829,9 +1904,9 @@ type AscAssetLibraryMediaResource = {
   };
 };
 async function uploadAppAssetLibraryMedia(config: AppStoreConnectPluginConfig, args: Record<string, unknown>, repoRoot: string,
-  mediaKind: 'image' | 'video'): Promise<Record<string, unknown>> {
-  const file = mediaKind === 'image' ? await screenshotFile(repoRoot, requiredArg(args, 'file_path'))
-    : await assetVideoFile(repoRoot, requiredArg(args, 'file_path'));
+  mediaKind: 'image' | 'video', controllerHome?: string): Promise<Record<string, unknown>> {
+  const file = mediaKind === 'image' ? await screenshotFile(repoRoot, requiredArg(args, 'file_path'), controllerHome)
+    : await assetVideoFile(repoRoot, requiredArg(args, 'file_path'), controllerHome);
   const fileSize = 'bytes' in file ? file.bytes.length : file.size;
   const resourceType = mediaKind === 'image' ? 'appAssetLibraryImages' : 'appAssetLibraryVideos';
   const libraryCollection = mediaKind === 'image' ? 'images' : 'videos';
@@ -2073,17 +2148,7 @@ function mockResponse(actionId: string, args: Record<string, unknown>, config: A
     return { dryRun: false, provider: 'mock', data: versionLocalizationPatch(args).data, applied: true };
   }
   if (actionId === 'create_app_store_version') {
-    const body = {
-      data: {
-        type: 'appStoreVersions',
-        attributes: {
-          platform: stringValue(args.platform) ?? 'IOS',
-          versionString: requiredArg(args, 'version_string'),
-          copyright: stringValue(args.copyright),
-        },
-        relationships: { app: { data: { type: 'apps', id } } },
-      },
-    };
+    const body = buildCreateAppStoreVersionBody(id, args);
     if (args.dry_run === true) return { dryRun: true, request: { method: 'POST', path: '/v1/appStoreVersions', body }, provider: 'mock' };
     return { dryRun: false, provider: 'mock', data: { ...body.data, id: stableMockId('version', body) }, applied: true };
   }
@@ -2274,9 +2339,21 @@ async function executeHighLevelAscWorkflow(
     }
 
     if (input.actionId === 'audit_metadata_and_aso') {
+      const versionLocalizationId = stringValue(input.args.version_localization_id);
+      const appInfoLocalizationId = stringValue(input.args.app_info_localization_id);
+      if ((versionLocalizationId && !appInfoLocalizationId) || (!versionLocalizationId && appInfoLocalizationId)) {
+        throw new AssistantPluginError(
+          'PLUGIN_ACTION_ARGUMENT_INVALID',
+          'Provide both version_localization_id and app_info_localization_id for single-locale audit, or omit both to auto-audit all locales by app_id.',
+          { retryable: false },
+        );
+      }
       return (await auditAscMetadataAndAso(executeAtomic, {
-        versionLocalizationId: requiredArg(input.args, 'version_localization_id'),
-        appInfoLocalizationId: requiredArg(input.args, 'app_info_localization_id'),
+        appId: stringValue(input.args.app_id),
+        versionId: stringValue(input.args.version_id),
+        platform: stringValue(input.args.platform),
+        versionLocalizationId,
+        appInfoLocalizationId,
       })) as unknown as Record<string, unknown>;
     }
 
@@ -2390,11 +2467,14 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
   }
   if (!config.enabled || !auth.ready) throw new AssistantPluginError('PLUGIN_NOT_READY', 'App Store Connect plugin is not ready.', { retryable: false, details: { enabled: config.enabled, errors: auth.errors } });
 
+  if (input.actionId === 'upload_signed_archive') return uploadSignedArchive({ args: input.args, repoRoot: input.repoRoot, authorizedRoots: authorizedCheckoutRoots(input.repoRoot, input.controllerHome), teamId: config.teamId,
+    read: (path, query) => apiRequest(config, { path, query }), auth: () => resolveAppStoreConnectXcodeAuthenticationReference(input.repoRoot, input.controllerHome, input.repoId) });
+
   if (input.actionId === 'check_release_readiness') return inspectAppStoreReleaseReadiness(config, input.args);
   if (input.actionId === 'list_app_territory_availabilities') return listAppTerritoryAvailabilities(config, input.args);
   if (input.actionId === 'upload_asset_library_image' || input.actionId === 'upload_asset_library_video')
-    return uploadAppAssetLibraryMedia(config,input.args,input.repoRoot,
-      input.actionId === 'upload_asset_library_image' ? 'image' : 'video');
+    return uploadAppAssetLibraryMedia(config, input.args, input.repoRoot,
+      input.actionId === 'upload_asset_library_image' ? 'image' : 'video', input.controllerHome);
   if (input.actionId === 'summarize_analytics_instance') return summarizeAppleAnalyticsInstance(config,input.args);
   if (['read_analytics_segment_data','summarize_analytics_segment','read_sales_report','read_finance_report'].includes(input.actionId))
     return downloadAppleReport(config, input.actionId, input.args);
@@ -2447,7 +2527,7 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
       return { setId: setId ?? null, data: setId ? (await listScreenshots(config, setId)).map(safeScreenshot) : [] };
     }
     case 'upload_app_screenshot':
-      return uploadOfficialScreenshot(config, input.args, input.repoRoot);
+      return uploadOfficialScreenshot(config, input.args, input.repoRoot, input.controllerHome);
     case 'reorder_app_screenshots': {
       const loc = await verifyScreenshotOwner(config, input.args);
       const setId = await findScreenshotSet(config, loc, screenshotType(input.args), false);
@@ -2542,17 +2622,7 @@ export async function executeAppStoreConnectPluginAction(input: AssistantPluginA
       return apiRequest(config, { path: `/v1/appStoreVersionLocalizations/${encodeURIComponent(localizationId)}`, method: 'PATCH', body });
     }
     case 'create_app_store_version': {
-      const body = {
-        data: {
-          type: 'appStoreVersions',
-          attributes: {
-            platform: stringValue(input.args.platform) ?? 'IOS',
-            versionString: requiredArg(input.args, 'version_string'),
-            copyright: stringValue(input.args.copyright),
-          },
-          relationships: { app: { data: { type: 'apps', id: appId(input.args, config) } } },
-        },
-      };
+      const body = buildCreateAppStoreVersionBody(appId(input.args, config), input.args);
       if (input.args.dry_run === true) return { dryRun: true, request: { method: 'POST', path: '/v1/appStoreVersions', body } };
       return apiRequest(config, { path: '/v1/appStoreVersions', method: 'POST', body });
     }

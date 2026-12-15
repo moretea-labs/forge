@@ -592,6 +592,10 @@ export async function callRepositoryTool(
           displayName: typeof args.display_name === 'string' ? args.display_name : undefined,
           remoteUrl: typeof args.remote_url === 'string' ? args.remote_url : undefined,
           defaultBranch: typeof args.default_branch === 'string' ? args.default_branch : undefined,
+          allowNonGit: args.allow_non_git === undefined ? true : Boolean(args.allow_non_git),
+          workspaceId: typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+          aliases: Array.isArray(args.aliases) ? args.aliases.map(String) : undefined,
         };
         const identical = findIdenticalRepositoryRegistration(registerInput);
         if (identical?.identical) {

@@ -1,0 +1,49 @@
+import XCTest
+
+@testable import ForgeNative
+
+@MainActor
+final class BotIsolationTests: XCTestCase {
+  func testCreateAndSwitchBotsIsolatesThreadsAndMascotStyle() throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-bot-isolation-\(UUID().uuidString)", isDirectory: true)
+    let storeURL = dir.appendingPathComponent("conversations.json")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let workspace = NativeWorkspace(store: storeURL)
+    XCTAssertEqual(workspace.bots.count, 1)
+    XCTAssertEqual(workspace.activeBot.id, ForgeBotProfile.defaultId)
+
+    workspace.createBot(name: "工作", mascotStyle: .prismStar)
+    XCTAssertEqual(workspace.bots.count, 2)
+    XCTAssertEqual(workspace.activeBot.name, "工作")
+    XCTAssertEqual(workspace.activeBotMascotStyle, .prismStar)
+    let workBotId = workspace.selectedBotId
+    let workThreadId = workspace.selectedThreadId
+
+    workspace.createBot(name: "生活", mascotStyle: .jellyBuddy)
+    XCTAssertEqual(workspace.bots.count, 3)
+    XCTAssertEqual(workspace.activeBot.name, "生活")
+    XCTAssertEqual(workspace.activeBotMascotStyle, .jellyBuddy)
+    let lifeBotId = workspace.selectedBotId
+    XCTAssertNotEqual(workspace.selectedThreadId, workThreadId)
+
+    workspace.selectBot(workBotId)
+    XCTAssertEqual(workspace.selectedBotId, workBotId)
+    XCTAssertEqual(workspace.activeBotMascotStyle, .prismStar)
+    XCTAssertEqual(workspace.selectedThreadId, workThreadId)
+
+    // Reload from disk and verify bots + selection persist
+    let reloaded = NativeWorkspace(store: storeURL)
+    XCTAssertEqual(reloaded.bots.count, 3)
+    XCTAssertEqual(reloaded.selectedBotId, workBotId)
+    XCTAssertEqual(reloaded.activeBot.name, "工作")
+    XCTAssertEqual(reloaded.activeBotMascotStyle, .prismStar)
+    XCTAssertTrue(reloaded.bots.contains(where: { $0.id == lifeBotId && $0.name == "生活" }))
+  }
+
+  func testActivityIncludesDecisionsAndInboxUsesUnifiedTitle() {
+    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .decision, .delivered])
+    XCTAssertEqual(DetaillessDestination.inbox.title, "收件箱")
+  }
+}

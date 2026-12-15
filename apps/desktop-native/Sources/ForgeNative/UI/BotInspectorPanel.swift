@@ -2,25 +2,13 @@ import AppKit
 import ForgeExtensionHost
 import SwiftUI
 
-enum BotInspectorTab: String, CaseIterable, Identifiable {
-  case progress = "进度"
-  case attachments = "附件"
-  case changes = "改动"
-  case knowledge = "记忆"
-  case capabilities = "能力"
-  var id: String { rawValue }
-}
-
-enum BotProgressDisplayMode: String, CaseIterable, Identifiable {
-  case timeline = "时间轴"
-  case tree = "执行树"
-  var id: String { rawValue }
-}
-
 /// On-demand right-side Inspector for `BotWorkspaceView`:
 /// surfaces turn progress (timeline & execution tree), attachments, workspace diff, memory, and capabilities.
 struct BotInspectorPanel: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var streamState: AgentStreamState
+  @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
+  @ObservedObject private var gitContextStore: GitContextStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var inspectorVisible: Bool
   @Binding var inspectorTab: BotInspectorTab
@@ -28,6 +16,29 @@ struct BotInspectorPanel: View {
   let activeAutopilotItems: [DetaillessActivityItem]
   let onChooseImages: () -> Void
   let onChooseContextFiles: () -> Void
+
+  init(
+    model: NativeWorkspace,
+    extensionHost: ForgeExtensionHostCoordinator,
+    inspectorVisible: Binding<Bool>,
+    inspectorTab: Binding<BotInspectorTab>,
+    messages: [ChatMessage],
+    activeAutopilotItems: [DetaillessActivityItem],
+    onChooseImages: @escaping () -> Void,
+    onChooseContextFiles: @escaping () -> Void
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._streamState = ObservedObject(wrappedValue: model.streamState)
+    self._knowledgeStore = ObservedObject(wrappedValue: model.knowledgeStore)
+    self._gitContextStore = ObservedObject(wrappedValue: model.gitContextStore)
+    self._extensionHost = ObservedObject(wrappedValue: extensionHost)
+    self._inspectorVisible = inspectorVisible
+    self._inspectorTab = inspectorTab
+    self.messages = messages
+    self.activeAutopilotItems = activeAutopilotItems
+    self.onChooseImages = onChooseImages
+    self.onChooseContextFiles = onChooseContextFiles
+  }
 
   @State private var progressDisplayMode: BotProgressDisplayMode = .timeline
   @Environment(\.forgeTheme) private var theme
@@ -71,7 +82,7 @@ struct BotInspectorPanel: View {
         .fill(theme.strokes.hairline.color)
         .frame(height: 0.5)
 
-      ScrollView {
+      ForgeScrollView {
         VStack(alignment: .leading, spacing: 14) {
           switch inspectorTab {
           case .progress:
@@ -136,7 +147,8 @@ struct BotInspectorPanel: View {
     if let liveEvents = model.liveActivity?.events, !liveEvents.isEmpty {
       return liveEvents
     }
-    return messages.last(where: { $0.role == "assistant" && !($0.activityEvents ?? []).isEmpty })?.activityEvents ?? []
+    return messages.last(where: { $0.role == "assistant" && !($0.activityEvents ?? []).isEmpty })?
+      .activityEvents ?? []
   }
 
   @ViewBuilder
@@ -232,14 +244,18 @@ struct BotInspectorPanel: View {
     if model.liveActivity == nil && !latestTurnActivityEvents.isEmpty {
       ForgeSectionHeader("上一轮执行记录", count: latestTurnActivityEvents.count)
       ForgeListContainer {
-        ForEach(Array(latestTurnActivityEvents.suffix(12).enumerated()), id: \.element.id) { idx, ev in
-          ForgeListRow(showDivider: idx < min(latestTurnActivityEvents.count, 12) - 1, verticalPadding: 7) {
+        ForEach(Array(latestTurnActivityEvents.suffix(12).enumerated()), id: \.element.id) {
+          idx, ev in
+          ForgeListRow(
+            showDivider: idx < min(latestTurnActivityEvents.count, 12) - 1, verticalPadding: 7
+          ) {
             HStack(alignment: .top, spacing: 8) {
               Circle()
                 .fill(
                   ev.status == "completed"
                     ? theme.semantic.delivered.color
-                    : (ev.status == "failed" ? theme.semantic.decision.color : theme.semantic.accent.color)
+                    : (ev.status == "failed"
+                      ? theme.semantic.decision.color : theme.semantic.accent.color)
                 )
                 .frame(width: 6, height: 6)
                 .padding(.top, 5)
@@ -259,7 +275,9 @@ struct BotInspectorPanel: View {
               VStack(alignment: .trailing, spacing: 2) {
                 Text(ev.statusLabel)
                   .font(.system(size: 10.5))
-                  .foregroundStyle(ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color)
+                  .foregroundStyle(
+                    ev.status == "failed"
+                      ? theme.semantic.decision.color : theme.ink.secondary.color)
                 if let duration = ev.durationLabel {
                   Text(duration)
                     .font(.system(size: 10, design: .monospaced))
@@ -272,7 +290,8 @@ struct BotInspectorPanel: View {
       }
     }
 
-    if model.liveActivity == nil && latestTurnActivityEvents.isEmpty && activeAutopilotItems.isEmpty {
+    if model.liveActivity == nil && latestTurnActivityEvents.isEmpty && activeAutopilotItems.isEmpty
+    {
       ForgeInlineEmptyNotice("当前对话暂无进行中的活动") {
         Button("刷新") { Task { await model.refreshPlanningAutopilotStatuses() } }
           .buttonStyle(.forgeGhost)
@@ -380,8 +399,7 @@ struct BotInspectorPanel: View {
           ForEach(Array(model.pendingImageURLs.enumerated()), id: \.offset) { idx, url in
             ForgeListRow(showDivider: idx < model.pendingImageURLs.count - 1, verticalPadding: 7) {
               HStack(spacing: 8) {
-                Image(systemName: "photo")
-                  .font(.system(size: 11))
+                ForgeIcon(systemName: "photo", size: 11)
                   .foregroundStyle(theme.ink.secondary.color)
                 Text(url.lastPathComponent)
                   .font(.system(size: 12, weight: .medium))
@@ -421,8 +439,7 @@ struct BotInspectorPanel: View {
             ForgeListRow(showDivider: idx < model.pendingContextPaths.count - 1, verticalPadding: 7)
             {
               HStack(spacing: 8) {
-                Image(systemName: "doc.text")
-                  .font(.system(size: 11))
+                ForgeIcon(systemName: "doc.text", size: 11)
                   .foregroundStyle(theme.ink.secondary.color)
                 VStack(alignment: .leading, spacing: 1) {
                   Text(URL(fileURLWithPath: path).lastPathComponent)

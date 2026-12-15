@@ -15,10 +15,7 @@ export interface RegisterForgeDispatchRoutesOptions {
 
 function isAllowedDispatchOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
-  return (
-    origin.startsWith('chrome-extension://') ||
-    /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(origin)
-  );
+  return origin.startsWith('chrome-extension://') || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(origin);
 }
 
 function applyDispatchCors(req: Request, res: Response, next: NextFunction): void {
@@ -62,12 +59,14 @@ export function registerForgeDispatchHttpRoutes(
 
   router.post('/release', (req: Request, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as DispatchReleaseRequest;
-    res.json(dispatcher.release(body));
+    const outcome = dispatcher.release(body);
+    res.status(outcome.ok ? 200 : 409).json(outcome);
   });
 
   router.post('/complete', (req: Request, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as DispatchCompleteRequest;
-    res.json(dispatcher.complete(body));
+    const outcome = dispatcher.complete(body);
+    res.status(outcome.ok ? 200 : 409).json(outcome);
   });
 
   app.use('/v1/dispatch', router);

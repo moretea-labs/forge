@@ -1,0 +1,387 @@
+import ForgeExtensionHost
+import SwiftUI
+
+/// Compact single-line task capsule in Bot chat that bridges seamlessly into Agent Workbench
+/// while keeping the Bot stream free of engineering logs and telemetry.
+struct BotCompactTaskCapsule: View {
+  let summary: String?
+  let activityId: String
+  let onOpenWorkbench: () -> Void
+
+  @State private var hovering = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    Button(action: onOpenWorkbench) {
+      HStack(spacing: 7) {
+        Circle()
+          .fill(theme.semantic.accent.color)
+          .frame(width: 6, height: 6)
+        Text(summary ?? "关联任务")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        Text("·")
+          .foregroundStyle(theme.ink.tertiary.color)
+        Text("进入工作台")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(theme.semantic.accent.color)
+        ForgeIcon(.arrowUpRight, size: 10.5)
+          .foregroundStyle(theme.semantic.accent.color)
+      }
+      .padding(.horizontal, 11)
+      .padding(.vertical, 5.5)
+      .background(
+        hovering
+          ? theme.surfaces.controlSecondary.color
+          : theme.surfaces.controlSecondary.color.opacity(0.55),
+        in: Capsule()
+      )
+      .overlay(
+        Capsule()
+          .strokeBorder(theme.strokes.hairline.color.opacity(hovering ? 1.0 : 0.7), lineWidth: 0.5)
+      )
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+    .help("进入 Agent 工作台查看任务 \(activityId) 详情，可一键返回原对话")
+    .accessibilityIdentifier("bot.message.viewProgress")
+  }
+}
+
+/// Calm, non-anxious route annotation shown only when automatic model failover occurred.
+struct BotFailoverRouteNotice: View {
+  let note: String
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    HStack(spacing: 5) {
+      ForgeIcon(.zap, size: 10.5)
+        .foregroundStyle(theme.semantic.accent.color.opacity(0.85))
+      Text(note)
+        .font(.system(size: 11))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .lineLimit(1)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 3)
+    .background(theme.surfaces.controlSecondary.color.opacity(0.45), in: Capsule())
+    .help("主线路波动时已自动切换至健康线路，保证回复连续完成")
+  }
+}
+
+/// Inline verification strip surfaced right after Bot creates or repairs a component,
+/// closing the "repair → preview → verify / rollback" loop without leaving the chat stream.
+struct BotUpdatedComponentsStrip: View {
+  let entries: [ForgeExtensionRegistryEntry]
+  let onPreview: (ForgeExtensionRegistryEntry) -> Void
+  let onRollback: (ForgeExtensionRegistryEntry) -> Void
+
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    if !entries.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        ForEach(entries, id: \.id) { entry in
+          HStack(spacing: 8) {
+            ForgeIcon(.checkCircle, size: 12.5)
+              .foregroundStyle(theme.semantic.delivered.color)
+            Text("组件已更新：\(entry.title)")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+              .lineLimit(1)
+            ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .positive)
+            Spacer(minLength: 4)
+            Button("预览效果") {
+              onPreview(entry)
+            }
+            .buttonStyle(.forgePrimary)
+            if entry.activeVersion > 1 {
+              Button("回退 v\(entry.activeVersion - 1)") {
+                onRollback(entry)
+              }
+              .buttonStyle(.forgeGhost)
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(
+            theme.surfaces.cardElevated.color,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+              .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75)
+          )
+        }
+      }
+    }
+  }
+}
+
+/// Inline `/model` body with live cooldown countdown and per-route health probing.
+struct BotInlineModelSwitcherBody: View {
+  let item: BotInlineSystemItem
+  let context: BotInlineCardContext
+
+  @ObservedObject private var stabilityRouter = ModelStabilityRouter.shared
+  @State private var testingRouteId: String?
+  @State private var routeTestNotice: (text: String, isError: Bool)?
+  @Environment(\.forgeTheme) private var theme
+
+  private var anyRouteCooling: Bool {
+    context.modelOptions.contains { stabilityRouter.isInCooldown($0.providerId) }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if context.modelOptions.isEmpty {
+        BotInlineProviderSetupBody(item: item, context: context)
+      } else {
+        TimelineView(.periodic(from: .now, by: anyRouteCooling ? 1.0 : 60.0)) { timeline in
+          VStack(spacing: 5) {
+            ForEach(context.modelOptions) { option in
+              let liveCooldown = stabilityRouter.cooldownRemainingSeconds(
+                for: option.providerId, now: timeline.date)
+              HStack(spacing: 8) {
+                Button {
+                  context.onSelectModelRoute(option)
+                } label: {
+                  HStack(spacing: 8) {
+                    Circle()
+                      .fill(
+                        liveCooldown != nil
+                          ? theme.semantic.decision.color
+                          : (option.isActive
+                            ? theme.semantic.delivered.color
+                            : theme.ink.tertiary.color.opacity(0.45))
+                      )
+                      .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 1) {
+                      Text(option.title)
+                        .font(.system(size: 12.5, weight: option.isActive ? .semibold : .medium))
+                        .foregroundStyle(theme.ink.primary.color)
+                      Text(option.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                    Spacer()
+                    if let cooldown = liveCooldown {
+                      ForgeMetaBadge(text: "冷却 \(cooldown)s", tone: .caution)
+                    } else if option.isActive {
+                      ForgeMetaBadge(text: "当前", tone: .positive)
+                    }
+                  }
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button(testingRouteId == option.providerId ? "测活中…" : "测活") {
+                  testingRouteId = option.providerId
+                  Task {
+                    let err = await context.onTestProvider(option.providerId)
+                    testingRouteId = nil
+                    routeTestNotice =
+                      err.map { ($0, true) }
+                      ?? ("「\(option.title)」连通正常，冷却已解除。", false)
+                  }
+                }
+                .buttonStyle(.forgeGhost)
+                .disabled(testingRouteId != nil)
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 7)
+              .background(
+                option.isActive
+                  ? theme.semantic.accentSoft.color : theme.surfaces.canvasRecessed.color,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+              )
+            }
+          }
+        }
+        if let notice = routeTestNotice {
+          Text(notice.text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(
+              notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+        }
+        Button("模型路由设置 →") { context.onOpenSettingsModels() }
+          .buttonStyle(.forgeSecondary)
+      }
+    }
+  }
+}
+
+/// Inline `/theme` body for theme & primary button color presets with explicit settle action.
+struct BotInlineAppearanceBody: View {
+  let onMarkResolved: (String) -> Void
+  @ObservedObject private var appearanceStore = ForgeAppearanceStore.shared
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        ForEach(ForgeButtonColorPreset.allCases.filter { $0 != .custom }) { preset in
+          let swatch = preset.swatchSpec(
+            isDark: theme.isDark, customHex: appearanceStore.customButtonColorHex
+          ).color
+          let selected = appearanceStore.buttonColorPreset == preset
+          Button {
+            appearanceStore.buttonColorPreset = preset
+          } label: {
+            Circle()
+              .fill(swatch)
+              .frame(width: 22, height: 22)
+              .overlay(
+                Circle().strokeBorder(
+                  selected ? theme.ink.primary.color : theme.strokes.hairline.color,
+                  lineWidth: selected ? 2 : 0.75
+                )
+              )
+          }
+          .buttonStyle(.plain)
+          .help(preset.title)
+        }
+      }
+
+      HStack(spacing: 6) {
+        ForEach(ForgeAppearanceMode.allCases) { mode in
+          let selected = appearanceStore.mode == mode
+          Button(mode.title) {
+            appearanceStore.mode = mode
+          }
+          .buttonStyle(selected ? .forgePrimary : .forgeSecondary)
+        }
+        Spacer()
+        Button("完成") {
+          onMarkResolved(
+            "已应用 \(appearanceStore.mode.title) · \(appearanceStore.buttonColorPreset.title)配色")
+        }
+        .buttonStyle(.forgeGhost)
+      }
+    }
+  }
+}
+
+/// Keyboard-navigable slash & command suggestion bar for `BotComposerPanel`.
+struct BotComposerSuggestionsBar: View {
+  let builtInSpecs: [BotSlashCommandSpec]
+  let customCommands: [AgentCommandExtensionItem]
+  let highlightedIndex: Int
+  let onSelectBuiltIn: (BotSlashCommandSpec) -> Void
+  let onSelectCustom: (AgentCommandExtensionItem) -> Void
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      ForEach(Array(builtInSpecs.enumerated()), id: \.element.id) { idx, spec in
+        let isHighlighted = idx == highlightedIndex
+        Button {
+          onSelectBuiltIn(spec)
+        } label: {
+          HStack(spacing: 8) {
+            Text(spec.command)
+              .font(.system(size: 12, weight: .semibold, design: .monospaced))
+              .foregroundStyle(theme.semantic.accent.color)
+            Text(spec.description)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+            Spacer()
+            ForgeMetaBadge(text: "本地", tone: .accent)
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(
+            isHighlighted ? theme.surfaces.controlSecondary.color : .clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
+          .forgeHoverFill(cornerRadius: 6)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+      ForEach(Array(customCommands.enumerated()), id: \.element.id) { offset, cmd in
+        let idx = builtInSpecs.count + offset
+        let isHighlighted = idx == highlightedIndex
+        Button {
+          onSelectCustom(cmd)
+        } label: {
+          HStack(spacing: 8) {
+            Text(cmd.name)
+              .font(.system(size: 12, weight: .medium, design: .monospaced))
+              .foregroundStyle(theme.semantic.accent.color)
+            if let desc = cmd.description, !desc.isEmpty {
+              Text(desc)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.ink.secondary.color)
+                .lineLimit(1)
+            }
+            Spacer()
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(
+            isHighlighted ? theme.surfaces.controlSecondary.color : .clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
+          .forgeHoverFill(cornerRadius: 6)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+      HStack(spacing: 10) {
+        Spacer()
+        Text("↑↓ 选择 · Tab 补全 · ↵ 执行 · Esc 收起")
+          .font(.system(size: 10, design: .monospaced))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 3)
+      .padding(.bottom, 2)
+    }
+    .padding(5)
+    .forgeGlassOverlay(cornerRadius: 12, material: .popover)
+  }
+}
+
+extension View {
+  @ViewBuilder
+  func forgeSlashKeyboardNavigation(
+    enabled: Bool,
+    onMoveUp: @escaping () -> Void,
+    onMoveDown: @escaping () -> Void,
+    onTabComplete: @escaping () -> Bool,
+    onDismiss: @escaping () -> Void
+  ) -> some View {
+    if #available(macOS 14.0, *) {
+      self
+        .onKeyPress(.upArrow) {
+          guard enabled else { return .ignored }
+          onMoveUp()
+          return .handled
+        }
+        .onKeyPress(.downArrow) {
+          guard enabled else { return .ignored }
+          onMoveDown()
+          return .handled
+        }
+        .onKeyPress(.tab) {
+          guard enabled, onTabComplete() else { return .ignored }
+          return .handled
+        }
+        .onKeyPress(.escape) {
+          guard enabled else { return .ignored }
+          onDismiss()
+          return .handled
+        }
+    } else {
+      self.onExitCommand {
+        if enabled { onDismiss() }
+      }
+    }
+  }
+}

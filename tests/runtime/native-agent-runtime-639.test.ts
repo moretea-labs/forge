@@ -1001,3 +1001,95 @@ describe('Forge Native Agent Runtime (#639)', () => {
     expect(readNativeAgentRun(home, 'repo_639', failRunId)?.value.status).toBe('failed');
   });
 });
+
+test('completed native Run is idempotent and rejects a different task identity', async () => {
+  const home = tempHome();
+  const directTools = {
+    read_file: async () => ({ ok: true }),
+    edit_file: async () => ({ ok: true }),
+    run_command: async () => ({ ok: true, exitCode: 0 }),
+    run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+  };
+  const input = {
+    controllerHome: home,
+    repoId: 'repo_exact',
+    taskId: 'task_exact',
+    runId: 'run_exact',
+    candidates: [PROVIDER_A],
+    credentials: CREDENTIALS,
+    directTools,
+  };
+  const first = await runNativeAgentLoop({
+    ...input,
+    transport: async () => ({
+      kind: 'complete',
+      summary: 'done',
+      evidenceRef: 'ev_exact',
+    }),
+  });
+  expect(first.value.status).toBe('completed');
+  let calls = 0;
+  const replay = await runNativeAgentLoop({
+    ...input,
+    candidates: [],
+    credentials: [],
+    transport: async () => {
+      calls++;
+      return { kind: 'complete', summary: 'unexpected' };
+    },
+  });
+  expect(replay.revision).toBe(first.revision);
+  expect(calls).toBe(0);
+  await expect(
+    runNativeAgentLoop({
+      ...input,
+      taskId: 'other_task',
+      transport: async () => ({
+        kind: 'complete',
+        summary: 'unexpected',
+      }),
+    }),
+  ).rejects.toThrow('NATIVE_AGENT_RUN_IDENTITY_MISMATCH');
+});
+
+test('paused unknown effect is observable without a live provider or credential', async () => {
+  const home = tempHome();
+  const directTools = {
+    read_file: async () => ({ ok: true }),
+    edit_file: async () => {
+      throw new Error('unknown effect');
+    },
+    run_command: async () => ({ ok: true, exitCode: 0 }),
+    run_test: async () => ({ ok: true, passed: 1, failed: 0 }),
+  };
+  const input = {
+    controllerHome: home,
+    repoId: 'repo_unknown',
+    taskId: 'task_unknown',
+    runId: 'run_unknown',
+    candidates: [PROVIDER_A],
+    credentials: CREDENTIALS,
+    directTools,
+  };
+  const paused = await runNativeAgentLoop({
+    ...input,
+    transport: async () => ({
+      kind: 'tool_call',
+      toolCall: { name: 'edit_file', args: { path: 'a.ts', content: 'new' } },
+    }),
+  });
+  expect(paused.value.hasUnknownExternalEffects).toBe(true);
+  let calls = 0;
+  const observed = await runNativeAgentLoop({
+    ...input,
+    candidates: [],
+    credentials: [],
+    transport: async () => {
+      calls++;
+      return { kind: 'complete', summary: 'unexpected' };
+    },
+  });
+  expect(observed.value.status).toBe('paused');
+  expect(observed.revision).toBe(paused.revision);
+  expect(calls).toBe(0);
+});

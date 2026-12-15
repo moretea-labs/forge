@@ -41,7 +41,7 @@ struct WorkflowConfigSheet: View {
         ProgressView("正在加载工作流声明与配置…")
           .frame(maxWidth: .infinity, minHeight: 160)
       } else {
-        ScrollView {
+        ForgeScrollView {
           VStack(alignment: .leading, spacing: 18) {
             if let sduiRaw = detail?.configUiJSON ?? workflow.configUiJSON,
               let sduiDoc = ForgeSDUIDocument.parse(payloadJSON: sduiRaw)
@@ -72,10 +72,11 @@ struct WorkflowConfigSheet: View {
 
             let bindingsContract = detail?.bindingsContract ?? workflow.bindingsContract
             if !bindingsContract.isEmpty {
-              ForgeOpenSection("凭据与资源绑定", subtitle: "将工作流声明的抽象绑定映射到受管凭据或能力 ID。") {
+              ForgeOpenSection("凭据与资源绑定") {
                 ForgeListContainer {
                   ForEach(Array(bindingsContract.enumerated()), id: \.element.id) { idx, spec in
-                    ForgeListRow(showDivider: idx < bindingsContract.count - 1, verticalPadding: 10) {
+                    ForgeListRow(showDivider: idx < bindingsContract.count - 1, verticalPadding: 10)
+                    {
                       bindingFieldRow(spec)
                     }
                   }
@@ -167,7 +168,10 @@ struct WorkflowConfigSheet: View {
         Picker(
           "",
           selection: Binding(
-            get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? field.enumOptions.first ?? "" },
+            get: {
+              (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? field.enumOptions.first
+                ?? ""
+            },
             set: { draftValues[field.key] = .string($0) }
           )
         ) {
@@ -238,26 +242,61 @@ struct WorkflowConfigSheet: View {
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.secondary.color)
       }
-      TextField(
-        "输入绑定的凭据 / 连接 / 资源 ID…",
-        text: Binding(
-          get: { draftBindings[spec.key] ?? "" },
-          set: { draftBindings[spec.key] = $0 }
+      HStack(spacing: 8) {
+        let credChoices = availableCredentialChoices
+        if !credChoices.isEmpty {
+          let currentRef = draftBindings[spec.key] ?? ""
+          let currentLabel = credChoices.first(where: { $0.id == currentRef })?.label ?? "选择已有凭据"
+          ForgeFlatMenuTrigger(
+            systemName: "key",
+            helpText: "从已登记凭据中选择",
+            title: currentLabel
+          ) {
+            Button("清空选择") { draftBindings[spec.key] = "" }
+            Divider()
+            ForEach(credChoices, id: \.id) { choice in
+              Button("\(choice.label) (\(choice.tag))") {
+                draftBindings[spec.key] = choice.id
+              }
+            }
+          }
+        }
+        TextField(
+          "或手动输入凭据 / 资源 ID…",
+          text: Binding(
+            get: { draftBindings[spec.key] ?? "" },
+            set: { draftBindings[spec.key] = $0 }
+          )
         )
-      )
-      .textFieldStyle(.plain)
+        .textFieldStyle(.plain)
         .font(.system(size: 12))
         .padding(.horizontal, 10)
         .frame(height: 30)
         .background(
           theme.surfaces.input.color,
           in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      }
     }
+  }
+
+  private var availableCredentialChoices: [(id: String, label: String, tag: String)] {
+    var items: [(id: String, label: String, tag: String)] = []
+    for cred in model.brokeredCredentials {
+      items.append(
+        (cred.credentialRef, "\(cred.provider) · \(cred.account ?? cred.origin)", "代理凭据"))
+    }
+    for cred in model.managedApiCredentials {
+      items.append((cred.credentialRef, cred.label, "API 密钥"))
+    }
+    return items
   }
 
   private func load() async {
     loading = true
     defer { loading = false }
+    if model.brokeredCredentials.isEmpty {
+      await model.loadBrokeredCredentials()
+    }
     if let loaded = await model.readWorkflowConfig(workflowId: workflow.workflowId) {
       detail = loaded
       draftValues = loaded.config.values
@@ -316,7 +355,7 @@ struct InstallWorkflowPackageSheet: View {
           .buttonStyle(.forgeGhost)
       }
 
-      Text("粘贴符合 Forge Workflow Package 规范的 JSON 包，安装后默认处于停用状态，需显式启用。")
+      Text("粘贴工作流包 JSON，安装后可按需启用。")
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
 

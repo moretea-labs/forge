@@ -197,6 +197,7 @@ export interface LoopRuntimeContext {
   workType: ModelWorkType;
   credentials: readonly ProviderCredentialRecord[];
   directTools: DirectToolDispatcher;
+  localCodexTransport?: NativeProviderTransport;
   mutableCandidates: RoutableModelCandidate[];
   state: NativeAgentRunState;
   provider: RoutableModelCandidate;
@@ -289,7 +290,7 @@ export function saveNativeAgentRun(
 export function appendEvent(
   state: NativeAgentRunState,
   type: NativeAgentEventType,
-  provider: RoutableModelCandidate,
+  provider: Pick<RoutableModelCandidate, 'providerId' | 'modelId' | 'protocol'>,
   extra?: { toolName?: DirectToolName; detail?: string },
 ): void {
   state.events.push({

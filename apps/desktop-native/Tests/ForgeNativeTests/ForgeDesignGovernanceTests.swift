@@ -80,7 +80,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
 
   func testAllPrimaryViewsUseUnifiedForgePageShell() throws {
     let uiFiles = [
-      "UI/BotWorkspaceView.swift",
+      "UI/BotChatView.swift",
+      "UI/AgentSessionView.swift",
       "UI/ActivityWorkspaceView.swift",
       "UI/InboxWorkspaceView.swift",
       "UI/ProjectWorkspaceView.swift",
@@ -92,6 +93,59 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       let text = try String(contentsOf: sourceRoot.appendingPathComponent(rel), encoding: .utf8)
       XCTAssertTrue(text.contains("ForgePageShell("), "\(rel) must use unified ForgePageShell")
     }
+  }
+
+  func testBotAndAgentModesAreStrictlyDecoupledAndDetailless() throws {
+    let routerSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
+      encoding: .utf8
+    )
+    let botChatSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"),
+      encoding: .utf8
+    )
+    let agentSessionSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
+      encoding: .utf8
+    )
+    let spotlightSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotSpotlightPanelController.swift"),
+      encoding: .utf8
+    )
+
+    // Router cleanly delegates to dedicated views with zero isAgentDetailMode leakage.
+    XCTAssertTrue(routerSource.contains("BotChatView("))
+    XCTAssertTrue(routerSource.contains("AgentSessionView("))
+    XCTAssertFalse(routerSource.contains("isAgentDetailMode"))
+
+    // Bot mode must remain completely Detailless (no engineering clutter).
+    for forbiddenInBot in [
+      "isAgentDetailMode",
+      "BotParallelActivityBarView",
+      "BotMessageActivityLinkView",
+      "inlineActivityStrip",
+      "toolActivityCount",
+      "providerTiming",
+      "totalTokens",
+      "activityEvents",
+    ] {
+      XCTAssertFalse(
+        botChatSource.contains(forbiddenInBot),
+        "BotChatView must stay Detailless and exclude '\(forbiddenInBot)'"
+      )
+    }
+    XCTAssertTrue(botChatSource.contains("showHeaderDivider: false"))
+    XCTAssertTrue(botChatSource.contains("BotEmptyHeroView"))
+
+    // Agent mode owns all engineering details without repoId mode contamination.
+    XCTAssertFalse(agentSessionSource.contains("isAgentDetailMode"))
+    XCTAssertTrue(agentSessionSource.contains("inlineActivityStrip"))
+    XCTAssertTrue(agentSessionSource.contains("BotParallelActivityBarView"))
+    XCTAssertTrue(agentSessionSource.contains("BotMessageActivityLinkView"))
+    XCTAssertTrue(agentSessionSource.contains("BotInspectorPanel"))
+
+    // Floating Spotlight uses native NSVisualEffectView glass overlay tokens.
+    XCTAssertTrue(spotlightSource.contains("forgeGlassOverlay("))
   }
 
   func testAppNavigationMenuCoversAllDestinations() throws {
@@ -108,8 +162,12 @@ final class ForgeDesignGovernanceTests: XCTestCase {
   }
 
   func testClientWiresComponentsAndSubsystemsEndToEnd() throws {
-    let botSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
+    let botChatSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotChatView.swift"),
+      encoding: .utf8
+    )
+    let agentSessionSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
       encoding: .utf8
     )
     let capabilitiesSource = try String(
@@ -123,7 +181,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(contentRendererSource.contains("ForgeComponentHostBlockView"))
     XCTAssertTrue(contentRendererSource.contains("ForgeMermaidBlockView"))
-    XCTAssertTrue(botSource.contains("resolveActiveComponent"))
+    XCTAssertTrue(botChatSource.contains("resolveActiveComponent"))
+    XCTAssertTrue(agentSessionSource.contains("resolveActiveComponent"))
     XCTAssertTrue(capabilitiesSource.contains("forgeOpenSubsystem"))
 
     let shellSource = try String(
@@ -150,8 +209,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       [.bot, .activity, .workflows, .inbox]
     )
 
-    let botSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/BotWorkspaceView.swift"),
+    let agentSessionSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/AgentSessionView.swift"),
       encoding: .utf8
     )
     let inspectorSource = try String(
@@ -162,12 +221,9 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotComposerPanel.swift"),
       encoding: .utf8
     )
-    for tab in [
-      "case progress", "case attachments", "case changes", "case knowledge", "case capabilities",
-    ] {
-      XCTAssertTrue(inspectorSource.contains(tab), "BotInspectorPanel missing inspector tab \(tab)")
-    }
-    XCTAssertTrue(botSource.contains("inlineActivityStrip"))
+    XCTAssertEqual(
+      BotInspectorTab.allCases, [.progress, .attachments, .changes, .knowledge, .capabilities])
+    XCTAssertTrue(agentSessionSource.contains("inlineActivityStrip"))
     XCTAssertTrue(composerSource.contains("handleDroppedFileProviders"))
     XCTAssertTrue(composerSource.contains("isDropTargeted"))
     XCTAssertTrue(inspectorSource.contains("latestTurnActivityEvents"))
@@ -176,10 +232,14 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/ActivityWorkspaceView.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(activitySource.contains("ActivityDetailMode"))
+    let topologySource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ActivityExecutionTopologyView.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(activitySource.contains("ActivityExecutionTopologyView"))
     XCTAssertTrue(activitySource.contains("ForgeSearchField"))
-    XCTAssertTrue(activitySource.contains("activityTreeView"))
-    XCTAssertTrue(activitySource.contains("activityTimelineView"))
+    XCTAssertTrue(topologySource.contains("horizontalForkConnector"))
+    XCTAssertTrue(topologySource.contains("sequentialRail"))
     XCTAssertTrue(activitySource.contains("controlAutopilot"))
     XCTAssertTrue(activitySource.contains("autopilotOutcomeUnknown"))
     XCTAssertTrue(activitySource.contains("ForgeDisclosureRow"))
@@ -187,7 +247,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(composerSource.contains("AgentVoiceDictation"))
     XCTAssertTrue(composerSource.contains("agent.voice.toggle"))
     XCTAssertTrue(composerSource.contains("DetaillessRoutingPolicyStore"))
-    XCTAssertTrue(botSource.contains("forgeOpenActivityItem"))
+    XCTAssertTrue(agentSessionSource.contains("forgeOpenActivityItem"))
 
     let settingsSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),
@@ -228,9 +288,14 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/InboxWorkspaceView.swift"),
       encoding: .utf8
     )
+    let decisionActionsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/UserRequestDecisionActions.swift"),
+      encoding: .utf8
+    )
     XCTAssertTrue(inboxSource.contains("ForgeSearchField"))
     XCTAssertTrue(inboxSource.contains("includeResolved:"))
-    XCTAssertTrue(inboxSource.contains("decision: \"rejected\""))
+    XCTAssertTrue(inboxSource.contains("UserRequestDecisionActions"))
+    XCTAssertTrue(decisionActionsSource.contains("onDecision(\"rejected\")"))
 
     let librarySource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/LibraryWorkspaceViews.swift"),
@@ -238,7 +303,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(librarySource.contains("pluginSearchQuery"))
     XCTAssertFalse(inboxSource.contains("batchResolve"))
-    XCTAssertTrue(inboxSource.contains("允许一次"))
+    XCTAssertTrue(decisionActionsSource.contains("grant_permission"))
     XCTAssertTrue(inboxSource.contains("userRequestsError"))
 
     let knowledgeSource = try String(
@@ -257,7 +322,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(extSource.contains("rollback_subsystem"))
     XCTAssertTrue(extSource.contains("uninstall_extension"))
     XCTAssertTrue(extSource.contains("revoke_subsystem_capabilities"))
-    XCTAssertTrue(extSource.contains("SettingsTab.backup"))
+    XCTAssertFalse(extSource.contains("forgeOpenCredentialVault"))
+    XCTAssertTrue(extSource.contains("forgeSummonBot"))
     XCTAssertTrue(extSource.contains("exportBlueprint"))
 
     let workflowsSource = try String(
@@ -318,7 +384,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
                 "kind": "credential",
                 "title": "Notes 凭据",
                 "required": true,
-              ],
+              ]
             ],
           ],
           "config": [
@@ -340,5 +406,51 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertEqual(item.boundCount, 1)
     XCTAssertEqual(item.config?.values["dryRun"], .bool(true))
     XCTAssertEqual(item.config?.values["syncIntervalMin"], .number(30))
+  }
+
+  func testAllVerticalScrollViewsUseUnifiedForgeScrollView() throws {
+    let uiRoot = sourceRoot.appendingPathComponent("UI")
+    let enumerator = FileManager.default.enumerator(at: uiRoot, includingPropertiesForKeys: nil)
+    while let url = enumerator?.nextObject() as? URL {
+      guard url.pathExtension == "swift" else { continue }
+      let text = try String(contentsOf: url, encoding: .utf8)
+      let hasRawVerticalScrollView =
+        text.range(
+          of: #"(?<![A-Za-z])ScrollView\s*\{"#,
+          options: .regularExpression
+        ) != nil
+      XCTAssertFalse(
+        hasRawVerticalScrollView,
+        "UI/\(url.lastPathComponent) must use ForgeScrollView instead of raw ScrollView {"
+      )
+    }
+    XCTAssertNotEqual(
+      ForgeTheme.precisionPorcelain.scrollThumb, ForgeTheme.precisionGraphite.scrollThumb)
+    XCTAssertNotEqual(
+      ForgeTheme.precisionPorcelain.scrollThumbHover, ForgeTheme.precisionGraphite.scrollThumbHover)
+  }
+
+  func testComponentPreviewAdaptsWithoutSaasHeader() throws {
+    let previewSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/ForgeInstalledComponentPreview.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(previewSource.contains("ForgeScrollView {"))
+    XCTAssertFalse(previewSource.contains("idealHeight: 360"))
+    XCTAssertFalse(previewSource.contains("Forge 扩展目录"))
+    XCTAssertTrue(previewSource.contains("ForgePreviewContentHeightKey"))
+  }
+
+  func testAllUIIconsUseForgeIconInsteadOfRawSystemImage() throws {
+    let uiRoot = sourceRoot.appendingPathComponent("UI")
+    let enumerator = FileManager.default.enumerator(at: uiRoot, includingPropertiesForKeys: nil)
+    while let url = enumerator?.nextObject() as? URL {
+      guard url.pathExtension == "swift" else { continue }
+      let text = try String(contentsOf: url, encoding: .utf8)
+      XCTAssertFalse(
+        text.contains("Image(systemName:"),
+        "UI/\(url.lastPathComponent) must use ForgeIcon instead of raw Image(systemName:)"
+      )
+    }
   }
 }

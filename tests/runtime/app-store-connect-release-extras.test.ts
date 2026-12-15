@@ -29,7 +29,6 @@ function actionInput(
   controllerHome = join(repoRoot, '.controller'),
 ) {
   return {
-    origin: { surface: 'mcp' as const, actor: 'test' },
     repoId: 'repo_test',
     repoRoot,
     controllerHome,
@@ -37,6 +36,7 @@ function actionInput(
     actionId,
     args,
     requestId: `req-${actionId}`,
+    origin: { surface: 'system', actor: 'test', correlationId: `req-${actionId}` } as const,
   };
 }
 
@@ -64,9 +64,9 @@ describe('App Store Connect release, localization, and screenshot-delete extras 
       actionInput(repoRoot, 'configure', { enabled: true, provider: 'mock' }, controllerHome),
     );
     const manifest = buildAppStoreConnectPluginManifest(1, undefined, repoRoot, {
+      repoId: 'repo_test',
       repoRoot,
       controllerHome,
-      repoId: 'repo_test',
       controllerScoped: false,
     });
     expect(manifest.pluginVersion).toBe('1.15.0');
@@ -511,5 +511,130 @@ describe('App Store Connect release, localization, and screenshot-delete extras 
     expect(report.reviews.averageRating).toBe(5);
     expect(report.analytics.requestCount).toBe(0);
     expect(report.warnings[0]).toContain('Analytics reports unavailable:');
+  });
+
+  test('create_app_store_version defaults releaseType to AFTER_APPROVAL and update_app_store_version patches release settings', async () => {
+    const repoRoot = createRoot();
+    const controllerHome = join(repoRoot, '.controller');
+    await configureLive(repoRoot);
+
+    const manifest = buildAppStoreConnectPluginManifest(1, undefined, repoRoot, { repoRoot, controllerHome, repoId: 'repo-1', controllerScoped: false });
+    expect(validatePluginManifestConformance(manifest).ok).toBe(true);
+    expect(manifest.actions.find((a) => a.actionId === 'update_app_store_version')).toMatchObject({
+      readOnly: false,
+      risk: 'remote_write',
+      confirmation: 'strong_confirmation',
+      requiredConfirmationText: 'update-app-store-version',
+      scopes: ['appstoreconnect.release.write'],
+    });
+
+    const dryCreateDefault = await executeAppStoreConnectPluginAction(
+      actionInput(repoRoot, 'create_app_store_version', {
+        app_id: 'app-1',
+        version_string: '1.0.2',
+        dry_run: true,
+      }),
+    );
+    expect(dryCreateDefault).toEqual({
+      dryRun: true,
+      request: {
+        method: 'POST',
+        path: '/v1/appStoreVersions',
+        body: {
+          data: {
+            type: 'appStoreVersions',
+            attributes: {
+              platform: 'IOS',
+              versionString: '1.0.2',
+              releaseType: 'AFTER_APPROVAL',
+            },
+            relationships: { app: { data: { type: 'apps', id: 'app-1' } } },
+          },
+        },
+      },
+    });
+
+    const dryUpdate = await executeAppStoreConnectPluginAction(
+      actionInput(repoRoot, 'update_app_store_version', {
+        version_id: 'ver-1',
+        release_type: 'AFTER_APPROVAL',
+        copyright: '© 2026 小小纪念日',
+        dry_run: true,
+      }),
+    );
+    expect(dryUpdate).toEqual({
+      dryRun: true,
+      request: {
+        method: 'PATCH',
+        path: '/v1/appStoreVersions/ver-1',
+        body: {
+          data: {
+            type: 'appStoreVersions',
+            id: 'ver-1',
+            attributes: {
+              copyright: '© 2026 小小纪念日',
+              releaseType: 'AFTER_APPROVAL',
+            },
+          },
+        },
+      },
+    });
+
+    await expect(
+      executeAppStoreConnectPluginAction(
+        actionInput(repoRoot, 'create_app_store_version', {
+          app_id: 'app-1',
+          version_string: '1.0.3',
+          release_type: 'SCHEDULED',
+          dry_run: true,
+        }),
+      ),
+    ).rejects.toThrow('earliest_release_date is required');
+
+    await expect(
+      executeAppStoreConnectPluginAction(
+        actionInput(repoRoot, 'update_app_store_version', {
+          version_id: 'ver-1',
+          dry_run: true,
+        }),
+      ),
+    ).rejects.toThrow('No App Store version fields to update.');
+
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(url),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return Response.json({ data: { id: 'ver-1' } });
+    }) as typeof fetch;
+
+    try {
+      await executeAppStoreConnectPluginAction(
+        actionInput(repoRoot, 'update_app_store_version', {
+          version_id: 'ver-1',
+          release_type: 'AFTER_APPROVAL',
+        }),
+      );
+      expect(calls).toEqual([
+        {
+          url: 'https://api.appstoreconnect.apple.com/v1/appStoreVersions/ver-1',
+          method: 'PATCH',
+          body: {
+            data: {
+              type: 'appStoreVersions',
+              id: 'ver-1',
+              attributes: {
+                releaseType: 'AFTER_APPROVAL',
+              },
+            },
+          },
+        },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

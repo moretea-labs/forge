@@ -134,18 +134,20 @@ enum DetaillessActivityProjectionEngine {
   static func build(
     records: [ForgeRecord],
     autopilotStatuses: [String: AutopilotStatusDetail],
-    projectName: String?, projectNames: [String: String]? = nil
+    projectName: String?,
+    projectNames: [String: String]? = nil
   ) -> [DetaillessActivityItem] {
     let requirements = records.filter { $0.kind == .requirement }
     let items: [DetaillessActivityItem] = requirements.map { record in
       let autopilot = autopilotStatuses[record.recordId]
       let derived = deriveStatus(record: record, autopilot: autopilot)
       let stageSummary: String
-      if let last = (autopilot?.lastSummary ?? record.progressSummary)?.trimmingCharacters(
-        in: .whitespacesAndNewlines),
+      if let last = autopilot?.lastSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
         !last.isEmpty
       {
         stageSummary = last
+      } else if projectNames != nil, let summary = record.progressSummary, !summary.isEmpty {
+        stageSummary = summary
       } else {
         switch derived.status {
         case .queued: stageSummary = "已排队，等待调度执行"
@@ -157,7 +159,8 @@ enum DetaillessActivityProjectionEngine {
         case .delivered: stageSummary = "结果已交付"
         case .cancelled: stageSummary = "已取消（未交付）"
         case .unknown: stageSummary = "状态未知或缺少交付证据"
-        case .idleRequirement: stageSummary = "活跃需求（当前未在后台运行）"
+        case .idleRequirement:
+          stageSummary = projectNames == nil ? "活跃需求（当前未在后台运行）" : "已登记；实时执行尚未核对"
         }
       }
       let blocker: String? =
@@ -193,14 +196,14 @@ enum DetaillessActivityProjectionEngine {
       let lp = priorityRank[lhs.status] ?? 99
       let rp = priorityRank[rhs.status] ?? 99
       if lp != rp { return lp < rp }
-      return (lhs.updatedAt ?? "") > (rhs.updatedAt ?? "")
+      if lhs.updatedAt != rhs.updatedAt { return (lhs.updatedAt ?? "") > (rhs.updatedAt ?? "") }
+      return lhs.id < rhs.id
     }
   }
 }
 
 enum DetaillessInboxProjectionEngine {
   static func category(for request: UserRequestDetail) -> DetaillessInboxCategory {
-    let kind = request.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let action = request.actionRequired.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     switch action {
     case "recover", "retry_failure", "resolve_failure":
@@ -211,12 +214,6 @@ enum DetaillessInboxProjectionEngine {
       return .decision
     default:
       break
-    }
-    if kind.contains("fail") || kind.contains("error") || action.contains("recover") {
-      return .failure
-    }
-    if kind.contains("deliver") || kind.contains("result") || action.contains("review_delivery") {
-      return .delivery
     }
     return .decision
   }

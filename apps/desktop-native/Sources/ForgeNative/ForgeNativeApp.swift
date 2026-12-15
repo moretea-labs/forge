@@ -1,4 +1,5 @@
 import AppKit
+import ForgeBrowserHost
 import SwiftUI
 
 func shellQuotedMcpPath(_ path: String) -> String {
@@ -9,6 +10,7 @@ func shellQuotedMcpPath(_ path: String) -> String {
 private final class ForgeDesktopServices: ObservableObject {
   private var spotlightController: BotSpotlightPanelController?
   private var menuBarController: ForgeMenuBarController?
+  private var browserRpcServer: ForgeBrowserRpcServer?
 
   func attachIfNeeded(workspace: NativeWorkspace, appearanceStore: ForgeAppearanceStore) {
     if spotlightController == nil {
@@ -23,12 +25,26 @@ private final class ForgeDesktopServices: ObservableObject {
         appearanceStore: appearanceStore
       )
     }
+    if browserRpcServer == nil {
+      ForgeBrowserStore.shared.restoreSessionIfNeeded()
+      let server = ForgeBrowserRpcServer(store: ForgeBrowserStore.shared)
+      browserRpcServer = server
+      Task { _ = try? await server.start() }
+      NotificationCenter.default.addObserver(
+        forName: NSApplication.willTerminateNotification,
+        object: nil,
+        queue: .main
+      ) { _ in
+        server.stop()
+      }
+    }
   }
 }
 
 private struct ForgeRootSceneView: View {
   @ObservedObject var workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  @ObservedObject var mascotStore: ForgeMascotStore
   @ObservedObject var desktopServices: ForgeDesktopServices
   @Environment(\.colorScheme) private var systemColorScheme
 
@@ -40,6 +56,7 @@ private struct ForgeRootSceneView: View {
     ForgeShellView(model: workspace)
       .environment(\.forgeTheme, activeTheme)
       .environmentObject(appearanceStore)
+      .environmentObject(mascotStore)
       .preferredColorScheme(appearanceStore.mode.colorScheme)
       .frame(minWidth: 380, minHeight: 420)
       .tint(activeTheme.semantic.accent.color)
@@ -51,6 +68,10 @@ private struct ForgeRootSceneView: View {
       .forgeTransparentWindowContainer()
       .onAppear {
         desktopServices.attachIfNeeded(workspace: workspace, appearanceStore: appearanceStore)
+        mascotStore.applyDockIcon(for: activeTheme)
+      }
+      .onChange(of: activeTheme.isDark) { _ in
+        mascotStore.applyDockIcon(for: activeTheme)
       }
       .task { await workspace.refresh() }
   }
@@ -60,6 +81,7 @@ private struct ForgeRootSceneView: View {
 struct ForgeNativeApp: App {
   @StateObject private var workspace = NativeWorkspace()
   @StateObject private var appearanceStore = ForgeAppearanceStore.shared
+  @StateObject private var mascotStore = ForgeMascotStore.shared
   @StateObject private var desktopServices = ForgeDesktopServices()
 
   var body: some Scene {
@@ -67,12 +89,19 @@ struct ForgeNativeApp: App {
       ForgeRootSceneView(
         workspace: workspace,
         appearanceStore: appearanceStore,
+        mascotStore: mascotStore,
         desktopServices: desktopServices
       )
     }
-    .defaultSize(width: 820, height: 580)
+    .defaultSize(width: 1080, height: 700)
     .windowToolbarStyle(.unifiedCompact)
     .commands {
+      CommandGroup(replacing: .appSettings) {
+        Button("设置…") {
+          NotificationCenter.default.post(name: .forgeToggleSettings, object: nil)
+        }
+        .keyboardShortcut(",", modifiers: [.command])
+      }
       CommandGroup(replacing: .newItem) {
         Button("新对话") {
           NotificationCenter.default.post(
@@ -114,6 +143,9 @@ struct ForgeNativeApp: App {
           NotificationCenter.default.post(
             name: .forgeNavigateDestination, object: DetaillessDestination.project)
         }.keyboardShortcut("5")
+        Button("右侧浏览器栏") {
+          NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+        }.keyboardShortcut("b", modifiers: [.command, .shift])
         Button("记忆库") {
           NotificationCenter.default.post(
             name: .forgeNavigateDestination, object: DetaillessDestination.knowledge)
@@ -137,6 +169,10 @@ struct ForgeNativeApp: App {
         Button("切换检查栏") {
           NotificationCenter.default.post(name: .forgeToggleInspector, object: nil)
         }.keyboardShortcut("]")
+        Button("全屏浏览器") {
+          NotificationCenter.default.post(
+            name: .forgeNavigateDestination, object: DetaillessDestination.browser)
+        }.keyboardShortcut("b", modifiers: [.command, .option])
         Divider()
         Menu("外观") {
           Button("跟随系统") { appearanceStore.mode = .system }

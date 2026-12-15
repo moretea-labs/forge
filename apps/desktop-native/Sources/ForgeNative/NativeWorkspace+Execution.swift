@@ -222,7 +222,8 @@ extension NativeWorkspace {
     } else {
       await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
     }
-    guard !busy, selectedThreadId == id, threads.indices.contains(index), threads[index].id == id,
+    guard !busy, selectedThreadId == id,
+      threads.indices.contains(index), threads[index].id == id,
       draft.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
     else { return }
     let turnProvider = selectedProvider
@@ -272,25 +273,41 @@ extension NativeWorkspace {
     }
     let imageURLs = pendingImageURLs
     let contextPaths = pendingContextPaths
-    cancelRequestedBeforeTurn = false
-    activeConversationGeneration &+= 1
-    activeConversationId = id
-    streamedAnswer = ""
-    streamedReasoning = ""
-    draft = ""
-    pendingImageURLs = []
-    pendingContextPaths = []
+    let turnId = UUID().uuidString
+    let previousThread = threads[index]
+    guard previousThread.pendingClientTurn == nil else {
+      busy = false
+      error = "原执行尚未确认，请先核对原回执。"
+      return
+    }
+    draftSaveTask?.cancel()
+    threads[index].pendingClientTurn = PendingClientTurn(id: turnId, thread: previousThread)
+    threads[index].pendingDraft = nil
+    threads[index].pendingImagePaths = nil
+    threads[index].pendingContextPaths = nil
     threads[index].provider = turnProvider
     threads[index].messages.append(
       ChatMessage(
         role: "user", text: prompt,
         attachmentNames: imageURLs.isEmpty ? nil : imageURLs.map(\.lastPathComponent),
         attachmentPaths: imageURLs.isEmpty ? nil : imageURLs.map(\.path),
-        contextPaths: contextPaths.isEmpty ? nil : contextPaths
+        contextPaths: contextPaths.isEmpty ? nil : contextPaths,
+        requirementId: previousThread.requirementId, clientTurnId: turnId
       ))
     if threads[index].messages.count == 1 { threads[index].title = String(prompt.prefix(46)) }
     threads[index].updatedAt = Date()
-    persist()
+    // No model request is started unless the write-ahead marker and original
+    // user message are durable. Preserve draft and attachments on failure.
+    guard persist() else {
+      threads[index] = previousThread
+      busy = false
+      return
+    }
+    cancelRequestedBeforeTurn = false
+    activeConversationGeneration &+= 1
+    activeConversationId = id
+    streamedAnswer = ""
+    streamedReasoning = ""
 
     let shouldRecallContext = Self.shouldRecallContextOnTurn(
       messageCount: item.messages.count,
@@ -355,28 +372,20 @@ extension NativeWorkspace {
       }
       updateLiveActivityText(
         Self.initialAgentActivityText(provider: turnProvider, requiresKnowledgeRecall: false))
-      var apiArguments: [String: Any] = [
-        "conversationId": id,
-        "provider": turnProvider,
-        "allowEffects": Self.apiTurnAllowsEffects(
-          provider: turnProvider, thread: item, accessMode: repositoryAccessMode
-        ),
-        "messages": Self.apiTurnMessages(
-          item, prompt: prompt, contextPaths: contextPaths, advisoryKnowledge: advisoryKnowledge,
-          selectedSkills: selectedSkills, invokedCommand: invokedCommand),
-        "model": item.model ?? "",
-      ]
-      if let repo = item.repoId { apiArguments["repoId"] = repo }
-      if let checkout = item.checkoutId { apiArguments["checkoutId"] = checkout }
-      let turn = try ForgeBridge.startApiTurn(apiArguments)
-      activeApiTurn = turn
-      let response = try await turn.wait { [weak self] payload in
-        if payload["kind"] is String {
-          self?.applyApiModelProgress(payload, conversationId: id)
-        } else {
-          self?.applyApiToolProgress(payload, conversationId: id)
-        }
-      }
+      let turnResult = try await executeApiTurnWithFailover(
+        conversationId: id,
+        turnId: turnId,
+        threadItem: item,
+        prompt: prompt,
+        contextPaths: contextPaths,
+        advisoryKnowledge: advisoryKnowledge,
+        selectedSkills: selectedSkills,
+        invokedCommand: invokedCommand,
+        requestedProvider: turnProvider
+      )
+      let response = turnResult.response
+      let executedProvider = turnResult.executedProvider
+      let executedModel = turnResult.executedModel
 
       guard let current = threads.firstIndex(where: { $0.id == id }) else { return }
       let answer = response["output"] as? String ?? ""
@@ -391,23 +400,52 @@ extension NativeWorkspace {
         liveActivity?.events ?? [],
         receipts: Self.apiActivityEvents(response["toolEvents"]) ?? []
       )
+      let resolvedRequirementId =
+        (response["requirementId"] as? String) ?? threads[current].requirementId
+      if let reqId = resolvedRequirementId, !reqId.isEmpty {
+        if let userIdx = threads[current].messages.lastIndex(where: {
+          $0.role == "user" && $0.clientTurnId == turnId
+        }) {
+          threads[current].messages[userIdx].requirementId = reqId
+        }
+        if threads[current].requirementId == nil {
+          threads[current].requirementId = reqId
+        }
+      }
+      let recordedClientMode =
+        UserDefaults.standard.string(forKey: "forge.v3.clientMode") ?? ForgeClientMode.bot.rawValue
+      let recordedRoutingMode = DetaillessRoutingPolicyStore.shared.policy.selectionMode.rawValue
       threads[current].messages.append(
         ChatMessage(
           role: "assistant", text: answer, toolActivityCount: toolActivityCount,
           activityEvents: activityEvents.isEmpty ? nil : activityEvents,
           incomplete: response["incomplete"] as? Bool,
-          usage: usage, providerTiming: providerTiming, providerUsed: turnProvider,
-          modelUsed: item.model ?? localApiSettings?.profile(providerId: turnProvider)?.model
+          usage: usage, providerTiming: providerTiming, providerUsed: executedProvider,
+          modelUsed: executedModel
+            ?? localApiSettings?.profile(providerId: executedProvider)?.model,
+          requirementId: resolvedRequirementId, clientTurnId: turnId,
+          effectOutcomeUnknown: response["incomplete"] as? Bool == true ? true : nil,
+          clientModeUsed: recordedClientMode,
+          routingModeUsed: recordedRoutingMode,
+          failoverFromProvider: turnResult.failoverFromProvider,
+          failoverNote: turnResult.failoverNote
         ))
+      threads[current].pendingClientTurn = nil
       threads[current].updatedAt = Date()
-      persist()
+      guard persist() else { return }
       error = nil
       await refreshAgentChanges()
+      if resolvedRequirementId != nil {
+        await loadGlobalActivity()
+      }
+      if Self.turnMayHaveUpdatedExtensions(activityEvents: activityEvents, answer: answer) {
+        _ = await refreshExtensionCatalog()
+      }
     } catch {
       // Keep the failed user message and its tool evidence as truthful history.
       // Never auto-resend because a tool may have produced a side effect.
       let rawError = error.localizedDescription
-      let now = ISO8601DateFormatter().string(from: Date())
+      let now = ForgeISO8601.nowString()
       let activityEvents = Self.finalizeFailedToolEvents(liveActivity?.events ?? [], now: now)
       let failure = Self.agentTurnFailure(rawError, toolName: activityEvents.last?.label)
       let completedCount =
@@ -421,15 +459,19 @@ extension NativeWorkspace {
         ),
         toolActivityCount: completedCount > 0 ? completedCount : nil,
         activityEvents: activityEvents.isEmpty ? nil : activityEvents,
-        incomplete: true
+        incomplete: true,
+        requirementId: threads.first(where: { $0.id == id })?.requirementId,
+        clientTurnId: turnId,
+        effectOutcomeUnknown: failure.effectReviewRequired || !activityEvents.isEmpty ? true : nil
       )
       let requiresReview = Self.failedTurnNeedsReview(
         incompleteReply, effectReviewRequired: failure.effectReviewRequired
       )
       if let current = threads.firstIndex(where: { $0.id == id }) {
         threads[current].messages.append(incompleteReply)
+        threads[current].pendingClientTurn = nil
         threads[current].updatedAt = Date()
-        persist()
+        guard persist() else { return }
       }
       let restored = restoreFailedComposer(
         conversationId: id, prompt: prompt, imageURLs: imageURLs,
@@ -579,6 +621,23 @@ extension NativeWorkspace {
         }
       }
     }
+  }
+
+  static func turnMayHaveUpdatedExtensions(
+    activityEvents: [AgentLiveActivityEvent],
+    answer: String
+  ) -> Bool {
+    let matchedTool = activityEvents.contains { ev in
+      let lowered = ev.label.lowercased()
+      return lowered.contains("extension")
+        || lowered.contains("save_component")
+        || lowered.contains("save_subsystem")
+        || lowered.contains("save_user_plugin")
+        || lowered.contains("ext_save")
+    }
+    return matchedTool
+      || answer.contains("```forge-component")
+      || answer.contains("~~~forge-component")
   }
 
 }

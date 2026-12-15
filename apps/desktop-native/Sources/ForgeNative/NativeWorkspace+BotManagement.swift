@@ -1,0 +1,256 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+extension NativeWorkspace {
+  func createBot(
+    name: String,
+    mascotStyle: ForgeBotMascotStyle,
+    roleSummary: String? = nil,
+    systemInstructions: String? = nil,
+    defaultProvider: String? = nil,
+    defaultModel: String? = nil,
+    defaultRepoId: String? = nil,
+    boundWorkspaceIds: [String]? = nil
+  ) -> ForgeBotProfile? {
+    guard !rejectConversationMutationDuringZenRefinement() else { return nil }
+    guard !busy else {
+      self.error = "请先停止正在运行的会话，再新建 Bot。"
+      return nil
+    }
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let botName = trimmed.isEmpty ? "Bot \(bots.count + 1)" : trimmed
+    let cleanRole = roleSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanInstructions = systemInstructions?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanProvider = defaultProvider?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanModel = defaultModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanRepo = defaultRepoId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let newBot = ForgeBotProfile(
+      id: UUID().uuidString,
+      name: botName,
+      mascotStyleRaw: mascotStyle.rawValue,
+      roleSummary: cleanRole?.isEmpty == false ? cleanRole : nil,
+      systemInstructions: cleanInstructions?.isEmpty == false ? cleanInstructions : nil,
+      defaultProvider: cleanProvider?.isEmpty == false ? cleanProvider : nil,
+      defaultModel: cleanModel?.isEmpty == false ? cleanModel : nil,
+      defaultRepoId: cleanRepo?.isEmpty == false ? cleanRepo : nil,
+      boundWorkspaceIds: boundWorkspaceIds
+    )
+    syncActiveComposerDraftToSelectedThread()
+    draftsByBotId[selectedBotId] = composerState.text
+    bots.append(newBot)
+    selectedBotId = newBot.id
+    ForgeMascotStore.shared.style = mascotStyle
+    newThread(botId: newBot.id, switchToAgentPage: false)
+    if let idx = threads.firstIndex(where: { $0.id == selectedThreadId }) {
+      threads[idx].title = botName
+      dirtyThreadIds.insert(threads[idx].id)
+    }
+    persist()
+    return newBot
+  }
+
+  func updateBot(
+    _ botId: String,
+    name: String? = nil,
+    mascotStyle: ForgeBotMascotStyle? = nil,
+    roleSummary: String?? = nil,
+    systemInstructions: String?? = nil,
+    defaultProvider: String?? = nil,
+    defaultModel: String?? = nil,
+    defaultRepoId: String?? = nil,
+    boundWorkspaceIds: [String]?? = nil
+  ) {
+    guard let idx = bots.firstIndex(where: { $0.id == botId }) else { return }
+    if let name {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty { bots[idx].name = trimmed }
+    }
+    if let mascotStyle {
+      bots[idx].mascotStyleRaw = mascotStyle.rawValue
+      if botId == selectedBotId {
+        ForgeMascotStore.shared.style = mascotStyle
+      }
+    }
+    if let roleSummary {
+      let clean = roleSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+      bots[idx].roleSummary = clean?.isEmpty == false ? clean : nil
+    }
+    if let systemInstructions {
+      let clean = systemInstructions?.trimmingCharacters(in: .whitespacesAndNewlines)
+      bots[idx].systemInstructions = clean?.isEmpty == false ? clean : nil
+    }
+    if let defaultProvider {
+      let clean = defaultProvider?.trimmingCharacters(in: .whitespacesAndNewlines)
+      bots[idx].defaultProvider = clean?.isEmpty == false ? clean : nil
+    }
+    if let defaultModel {
+      let clean = defaultModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+      bots[idx].defaultModel = clean?.isEmpty == false ? clean : nil
+    }
+    if let defaultRepoId {
+      let clean = defaultRepoId?.trimmingCharacters(in: .whitespacesAndNewlines)
+      bots[idx].defaultRepoId = clean?.isEmpty == false ? clean : nil
+    }
+    if let boundWorkspaceIds {
+      bots[idx].boundWorkspaceIds = boundWorkspaceIds
+    }
+    bots[idx].updatedAt = Date()
+    persist()
+  }
+
+  @discardableResult
+  func deleteBot(_ botId: String) -> Bool {
+    guard !rejectConversationMutationDuringZenRefinement() else { return false }
+    guard !busy else {
+      self.error = "请先停止正在运行的会话，再删除 Bot。"
+      return false
+    }
+    guard botId != ForgeBotProfile.defaultId, bots.count > 1,
+      bots.contains(where: { $0.id == botId })
+    else { return false }
+
+    let fallbackBotId =
+      bots.first(where: { $0.id == ForgeBotProfile.defaultId })?.id
+      ?? bots.first(where: { $0.id != botId })?.id
+      ?? ForgeBotProfile.defaultId
+
+    // Remove blank threads owned by the deleted bot; preserve non-empty threads under fallback.
+    var removedIds: [String] = []
+    threads.removeAll { item in
+      guard (item.botId ?? ForgeBotProfile.defaultId) == botId else { return false }
+      let isBlank = item.messages.isEmpty && !item.hasUnsentContent
+      if isBlank {
+        removedIds.append(item.id)
+        return true
+      }
+      return false
+    }
+    for id in removedIds {
+      deletedThreadIds.insert(id)
+      dirtyThreadIds.remove(id)
+    }
+    for idx in threads.indices where (threads[idx].botId ?? ForgeBotProfile.defaultId) == botId {
+      threads[idx].botId = fallbackBotId
+      dirtyThreadIds.insert(threads[idx].id)
+    }
+
+    draftsByBotId.removeValue(forKey: botId)
+    pendingBotFollowUps.removeAll { $0.botId == botId }
+    bots.removeAll { $0.id == botId }
+    if selectedBotId == botId {
+      selectBot(fallbackBotId)
+    } else {
+      persist()
+    }
+    return true
+  }
+
+  func selectBot(_ botId: String) {
+    guard bots.contains(where: { $0.id == botId }) else { return }
+    guard !rejectConversationMutationDuringZenRefinement() else { return }
+    if selectedBotId == botId, let current = thread,
+      (current.botId ?? ForgeBotProfile.defaultId) == botId
+    {
+      return
+    }
+    guard !busy else {
+      self.error = "请先停止正在运行的会话，再切换 Bot。"
+      return
+    }
+    let previousBotId = selectedBotId
+    if previousBotId != botId {
+      syncActiveComposerDraftToSelectedThread()
+      draftsByBotId[previousBotId] = composerState.text
+    }
+    selectedBotId = botId
+    ForgeMascotStore.shared.style = activeBotMascotStyle
+
+    if let existing =
+      threads.first(where: {
+        ($0.botId ?? ForgeBotProfile.defaultId) == botId && !$0.messages.isEmpty
+      })
+      ?? threads.first(where: { ($0.botId ?? ForgeBotProfile.defaultId) == botId })
+    {
+      ensureThreadLoaded(existing.id)
+      activateThreadContext(existing)
+      persist()
+    } else {
+      newThread(botId: botId, switchToAgentPage: false)
+      if let idx = threads.firstIndex(where: { $0.id == selectedThreadId }) {
+        threads[idx].title = activeBot.name
+        dirtyThreadIds.insert(threads[idx].id)
+      }
+      persist()
+    }
+    error = nil
+  }
+
+  func renameBot(_ botId: String, to newName: String) {
+    let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let idx = bots.firstIndex(where: { $0.id == botId }) else { return }
+    bots[idx].name = trimmed
+    bots[idx].updatedAt = Date()
+    persist()
+  }
+
+  func updateBotMascot(_ botId: String, style: ForgeBotMascotStyle) {
+    guard let idx = bots.firstIndex(where: { $0.id == botId }) else { return }
+    bots[idx].mascotStyleRaw = style.rawValue
+    bots[idx].updatedAt = Date()
+    if botId == selectedBotId {
+      ForgeMascotStore.shared.style = style
+    }
+    persist()
+  }
+
+  func openRequestInOwningBot(_ request: UserRequestDetail, prefillDraft: String? = nil) {
+    let owner = bot(for: request)
+    selectBot(owner.id)
+    if let prefillDraft, !prefillDraft.isEmpty {
+      draft = prefillDraft
+    }
+  }
+  func bot(forThread thread: ChatThread) -> ForgeBotProfile {
+    let targetId = thread.botId ?? ForgeBotProfile.defaultId
+    return bots.first(where: { $0.id == targetId }) ?? activeBot
+  }
+
+  func bot(for request: UserRequestDetail) -> ForgeBotProfile {
+    if let reqId = request.targetRequirementId, !reqId.isEmpty,
+      let matched = threads.first(where: { $0.requirementId == reqId }),
+      let botId = matched.botId,
+      let found = bots.first(where: { $0.id == botId })
+    {
+      return found
+    }
+    if let targetRepo = request.targetRepoId, !targetRepo.isEmpty,
+      let matched = threads.first(where: { $0.repoId == targetRepo }),
+      let botId = matched.botId,
+      let found = bots.first(where: { $0.id == botId })
+    {
+      return found
+    }
+    return bots.first(where: { $0.id == ForgeBotProfile.defaultId }) ?? activeBot
+  }
+
+  func userRequests(forBot botId: String) -> [UserRequestDetail] {
+    relevantUserRequests.filter { bot(for: $0).id == botId }
+  }
+
+  func pendingDecisionCount(forBot botId: String) -> Int {
+    cachedPendingDecisionCards(forBot: botId).count
+  }
+
+  func threads(forBot botId: String) -> [ChatThread] {
+    threads.filter { ($0.botId ?? ForgeBotProfile.defaultId) == botId }
+  }
+
+  var activeBotThreads: [ChatThread] {
+    threads(forBot: selectedBotId)
+  }
+
+  func threadCount(forBot botId: String) -> Int {
+    threads(forBot: botId).filter { !$0.messages.isEmpty || $0.hasUnsentContent }.count
+  }
+}

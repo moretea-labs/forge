@@ -14,6 +14,7 @@ import {
   type ModelWorkType,
   type RoutableModelCandidate,
 } from './model-routing';
+import { createCodexNativeTransport, isLocalCodexCandidate } from '../agents/codex-native-transport';
 import type { FiniteDeliveryTarget } from './delivery-target-resolver';
 import type { AutopilotRunStatus } from './types';
 import {
@@ -204,6 +205,13 @@ export async function executeScopedAutopilotWithNativeRuntime(input: {
     }
   };
 
+  const codexTransport = effectiveCandidates.some(isLocalCodexCandidate) ? createCodexNativeTransport() : undefined;
+  const guardedCodexTransport: NativeProviderTransport | undefined = codexTransport
+    ? async (args) => {
+        requireRunnableScope(true);
+        return codexTransport(args);
+      }
+    : undefined;
   const guardedTransport: NativeProviderTransport = async (args) => {
     requireRunnableScope(true);
     return input.transport(args);
@@ -242,6 +250,7 @@ export async function executeScopedAutopilotWithNativeRuntime(input: {
       credentials: input.credentials,
       directTools: guardedTools,
       transport: guardedTransport,
+      ...(guardedCodexTransport ? { localCodexTransport: guardedCodexTransport } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       maxSteps: (beforeNative?.budgets.spentSteps ?? 0) + effectiveMaxSteps,
       maxTokens: beforeUsage.totalTokens + remainingTokens,

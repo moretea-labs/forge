@@ -85,7 +85,12 @@ export function browserProfileMode(value: unknown): BrowserProfileMode | undefin
 }
 
 export function browserMode(value: unknown): BrowserMode | undefined {
-  return value === 'attach_preferred' || value === 'managed_persistent' || value === 'isolated' ? value : undefined;
+  return value === 'client_webview_preferred' ||
+    value === 'attach_preferred' ||
+    value === 'managed_persistent' ||
+    value === 'isolated'
+    ? value
+    : undefined;
 }
 
 export function browserChannel(value: unknown): BrowserChannel | undefined {
@@ -327,7 +332,7 @@ export function parseBrowserModeInput(value: unknown): BrowserMode | undefined {
   if (parsed) return parsed;
   throw new AssistantPluginError(
     'PLUGIN_ACTION_ARGUMENT_INVALID',
-    'browser_mode must be attach_preferred, managed_persistent, or isolated.',
+    'browser_mode must be client_webview_preferred, attach_preferred, managed_persistent, or isolated.',
     { retryable: false },
   );
 }

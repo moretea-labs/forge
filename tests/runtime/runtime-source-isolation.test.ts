@@ -1056,7 +1056,7 @@ printf '{"ok":true}\\n'
     reviseRequirementSemantic({ controllerHome }, 'requirement-continuation', {
       expectedRevision: 1,
       progressSummary: 'Source delivery is partially complete.',
-      remainingWork: ['Read the current GitHub Issue before any new effect.'],
+      remainingWork: ['Resolve the current Requirement before any new effect.'],
       acceptedEvidenceRefs: ['git:continuation-fixture'],
     });
     writeProjectPlacement({
@@ -1085,29 +1085,29 @@ printf '{"ok":true}\\n'
         workspaceId: 'workspace-continuation',
         rootRequirementId: 'requirement-continuation',
         semanticRequirement: {
-          authority: 'semantic_context_only',
+          authority: 'forge_requirement',
           requirementId: 'requirement-continuation',
           revision: 2,
           state: 'open',
           progressSummary: 'Source delivery is partially complete.',
-          remainingWork: ['Read the current GitHub Issue before any new effect.'],
+          remainingWork: ['Resolve the current Requirement before any new effect.'],
           acceptedEvidenceRefs: ['git:continuation-fixture'],
           requiredDeliveryReferences: ['https://github.com/moretea-labs/forge/issues/739'],
         },
         projectContextGaps: [],
-        progressAuthority: 'github_issue_project',
-        issueEvidence: {
-          authority: 'github_issue_project',
+        progressAuthority: 'forge_requirement',
+        externalReferences: {
+          authority: 'optional_external_reference',
           loaded: false,
           requiredDeliveryReferences: ['https://github.com/moretea-labs/forge/issues/739'],
-          next: 'read_current_github_issue',
+          next: 'read_only_if_relevant_to_selected_requirement',
         },
         recoveryBlockers: [],
-        nextDecision: 'read_current_github_issue_before_effect',
+        nextDecision: 'resolve_current_requirement_before_effect',
         source: { head: git(business, 'rev-parse', 'HEAD'), branch: 'main', dirty: true },
         processHandles: [],
         processScanComplete: false,
-        issueProgress: 'read_current_github_issue',
+        taskProgress: 'resolve_current_requirement',
         replayAllowed: false,
       },
     });

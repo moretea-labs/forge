@@ -2,6 +2,13 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { listAllProjectIdentities } from '../control-plane/workspace/workspace-store';
 import { listRepositories } from '../repositories/registry';
+import {
+  canonicalExactDispatchWorkAuthority,
+  sealExactDispatchWork,
+  type AuthorizedExactDispatchWork,
+  type ExactDispatchWork,
+  type ExactDispatchWorkAuthority,
+} from './dispatch-exact-work';
 
 export const FORGE_DISPATCH_PROTOCOL_VERSION = '1.0';
 export const DEFAULT_DISPATCH_LEASE_TTL_MS = 10 * 60 * 1000;
@@ -57,6 +64,8 @@ export interface DispatchLease {
   accountId: string;
   authUserIndex: number;
   status: 'active';
+  /** Exact work holds its existing reservation until a trusted effect authority reconciles it. */
+  exactWorkPendingReceipt?: true;
   acquiredAt: number;
   renewedAt: number;
   expiresAt: number;
@@ -72,6 +81,7 @@ export interface DispatchAssignment {
   accountId: string;
   authUserIndex: number;
   prompt: string;
+  exactWork?: ExactDispatchWork;
   requireForge: boolean;
   forgeConnectorName?: string;
   conversationUrl?: string;
@@ -155,6 +165,11 @@ export interface ForgeExecutorDispatcherOptions {
   defaultSelectedProjects?: string[];
   defaultExcludedAccountIds?: string[];
   defaultMaxConcurrentPerAccount?: number;
+  /** Host-owned admission policy, never read from executor requests or shared settings. */
+  singleInFlightBindings?: ReadonlyArray<{ executorId: string; accountId: string }>;
+  /** Enrolled lanes require a trusted exact work context; no legacy broadcast fallback. */
+  exactWorkBindings?: ReadonlyArray<{ executorId: string; accountId: string }>;
+  exactWorkAuthority?: ExactDispatchWorkAuthority;
   overwriteSharedConfig?: boolean;
 }
 
@@ -189,12 +204,16 @@ function normalizeStringList(values?: string[]): string[] {
 
 export function isAccountExcluded(accountId: string, excludedPatterns: string[]): boolean {
   if (!Array.isArray(excludedPatterns) || excludedPatterns.length === 0) return false;
-  const normId = String(accountId || '').trim().toLowerCase();
+  const normId = String(accountId || '')
+    .trim()
+    .toLowerCase();
   if (!normId) return false;
   const email = normId.replace(/^google:/, '');
   const localPart = email.includes('@') ? email.split('@')[0]! : email;
   for (const rawPattern of excludedPatterns) {
-    const pattern = String(rawPattern || '').trim().toLowerCase();
+    const pattern = String(rawPattern || '')
+      .trim()
+      .toLowerCase();
     if (!pattern) continue;
     if (pattern === normId || pattern === email || pattern === localPart) return true;
     if (pattern.endsWith('*')) {
@@ -221,10 +240,7 @@ function defaultLoadForgeProjects(controllerHome?: string): DispatchProject[] {
         const name = String(val?.displayName || val?.projectId || '').trim();
         const id = normalizeProjectKey(val?.projectId || name);
         if (!id) continue;
-        const aliases = normalizeStringList([
-          ...(Array.isArray(val?.aliases) ? val.aliases : []),
-          val?.projectId,
-        ]);
+        const aliases = normalizeStringList([...(Array.isArray(val?.aliases) ? val.aliases : []), val?.projectId]);
         discovered.push({
           id,
           name: name || id,
@@ -346,10 +362,10 @@ function mergeDispatchProjects(a: DispatchProject, b: DispatchProject): Dispatch
   const bUpdated = Number(b.lastUpdatedAt) || 0;
   const latestSummary =
     bUpdated > aUpdated
-      ? b.lastSummary ?? a.lastSummary
+      ? (b.lastSummary ?? a.lastSummary)
       : aUpdated > bUpdated
-        ? a.lastSummary ?? b.lastSummary
-        : primary.lastSummary ?? secondary.lastSummary;
+        ? (a.lastSummary ?? b.lastSummary)
+        : (primary.lastSummary ?? secondary.lastSummary);
   const latestUpdatedAt = Math.max(aUpdated, bUpdated) || undefined;
   return {
     ...secondary,
@@ -428,6 +444,9 @@ export class ForgeExecutorDispatcher {
   private readonly serverVersion: string;
   private readonly leaseTtlMs: number;
   private readonly loadProjectsFn: () => DispatchProject[];
+  private readonly serialAccountsByExecutor = new Map<string, Set<string>>();
+  private readonly exactAccountsByExecutor = new Map<string, Set<string>>();
+  private readonly exactWorkAuthority?: ExactDispatchWorkAuthority;
 
   private leases: DispatchLease[] = [];
   private checkpoints: Record<string, DispatchCheckpoint> = {};
@@ -449,6 +468,27 @@ export class ForgeExecutorDispatcher {
         ? Math.round(options.leaseTtlMs!)
         : DEFAULT_DISPATCH_LEASE_TTL_MS;
     this.loadProjectsFn = options.loadProjects ?? (() => defaultLoadForgeProjects(this.controllerHome));
+    for (const binding of options.singleInFlightBindings ?? []) {
+      const executorId = binding.executorId.trim();
+      const accountId = binding.accountId.trim();
+      if (!executorId || !accountId) throw new Error('DISPATCH_SERIAL_BINDING_INVALID');
+      const accounts = this.serialAccountsByExecutor.get(executorId) ?? new Set<string>();
+      accounts.add(accountId);
+      this.serialAccountsByExecutor.set(executorId, accounts);
+    }
+    for (const binding of options.exactWorkBindings ?? []) {
+      const executorId = binding.executorId.trim();
+      const accountId = binding.accountId.trim();
+      if (!executorId || !accountId) throw new Error('DISPATCH_EXACT_BINDING_INVALID');
+      const accounts = this.exactAccountsByExecutor.get(executorId) ?? new Set<string>();
+      accounts.add(accountId);
+      this.exactAccountsByExecutor.set(executorId, accounts);
+    }
+    this.exactWorkAuthority =
+      options.exactWorkAuthority ??
+      (options.controllerHome && this.exactAccountsByExecutor.size > 0
+        ? canonicalExactDispatchWorkAuthority(options.controllerHome)
+        : undefined);
     this.loadPersistedState();
 
     let initializedConfig = false;
@@ -505,7 +545,9 @@ export class ForgeExecutorDispatcher {
         this.checkpoints = { ...parsed.checkpoints };
       }
       if (Array.isArray(parsed.completedProjectIds)) {
-        this.completedProjectIds = new Set(parsed.completedProjectIds.map((id) => normalizeProjectKey(id)).filter(Boolean));
+        this.completedProjectIds = new Set(
+          parsed.completedProjectIds.map((id) => normalizeProjectKey(id)).filter(Boolean),
+        );
       }
       if (Number.isInteger(parsed.leaseSequence) && (parsed.leaseSequence ?? 0) >= 0) {
         this.leaseSequence = parsed.leaseSequence!;
@@ -563,13 +605,18 @@ export class ForgeExecutorDispatcher {
       }
     }
     for (const rec of seenAccount.values()) out.push(rec);
-    out.sort((a, b) => a.executorId.localeCompare(b.executorId) || a.authUserIndex - b.authUserIndex || a.accountId.localeCompare(b.accountId));
+    out.sort(
+      (a, b) =>
+        a.executorId.localeCompare(b.executorId) ||
+        a.authUserIndex - b.authUserIndex ||
+        a.accountId.localeCompare(b.accountId),
+    );
     return out;
   }
 
   private pruneExpiredLeases(now: number): boolean {
     const before = this.leases.length;
-    this.leases = this.leases.filter((lease) => Number(lease.expiresAt) > now);
+    this.leases = this.leases.filter((lease) => lease.exactWorkPendingReceipt || Number(lease.expiresAt) > now);
     return this.leases.length !== before;
   }
 
@@ -654,9 +701,7 @@ export class ForgeExecutorDispatcher {
 
   private decorateProjects(projects: DispatchProject[]): DispatchProject[] {
     const aliasMap = this.buildAliasToCanonicalMap(projects);
-    const activeProjectIds = new Set(
-      this.leases.map((l) => this.resolveCanonicalProjectId(l.projectId, aliasMap)),
-    );
+    const activeProjectIds = new Set(this.leases.map((l) => this.resolveCanonicalProjectId(l.projectId, aliasMap)));
     const completedCanonicalIds = new Set(
       [...this.completedProjectIds].map((id) => this.resolveCanonicalProjectId(id, aliasMap)),
     );
@@ -701,10 +746,11 @@ export class ForgeExecutorDispatcher {
     };
   }
 
-  sync(request: DispatchSyncRequest = {}): DispatchSyncResponse {
+  sync(request: DispatchSyncRequest = {}, authorizedWork?: AuthorizedExactDispatchWork): DispatchSyncResponse {
     const now = Number.isFinite(request.now) ? Number(request.now) : Date.now();
     const executorId = String(request.executorId || 'chrome-ext-default').trim() || 'chrome-ext-default';
-    const executorType: DispatchExecutorType = String(request.executorType || 'chrome_gemini').trim() || 'chrome_gemini';
+    const executorType: DispatchExecutorType =
+      String(request.executorType || 'chrome_gemini').trim() || 'chrome_gemini';
     const workers = Array.isArray(request.workers) ? request.workers : [];
 
     let dirty = this.pruneExpiredLeases(now);
@@ -712,8 +758,7 @@ export class ForgeExecutorDispatcher {
     if (request.updateSharedConfig === true) {
       if (Array.isArray(request.enabledProjects)) {
         const resolved = this.resolveProjectPool(request.enabledProjects);
-        this.sharedSelectedProjects =
-          request.enabledProjects.length === 0 ? [] : resolved.map((p) => p.id);
+        this.sharedSelectedProjects = request.enabledProjects.length === 0 ? [] : resolved.map((p) => p.id);
         dirty = true;
       }
       if (Array.isArray(request.excludedAccountIds)) {
@@ -721,7 +766,10 @@ export class ForgeExecutorDispatcher {
         dirty = true;
       }
       if (request.maxConcurrentPerAccount !== undefined) {
-        this.maxConcurrentPerAccount = normalizeMaxConcurrentPerAccount(request.maxConcurrentPerAccount, this.maxConcurrentPerAccount);
+        this.maxConcurrentPerAccount = normalizeMaxConcurrentPerAccount(
+          request.maxConcurrentPerAccount,
+          this.maxConcurrentPerAccount,
+        );
         dirty = true;
       }
     }
@@ -766,9 +814,7 @@ export class ForgeExecutorDispatcher {
     const pool = this.resolveProjectPool(effectiveProjectSelection);
     const poolIds = new Set(pool.map((p) => p.id));
     const effectiveExcluded =
-      this.excludedAccountIds.length > 0
-        ? this.excludedAccountIds
-        : normalizeStringList(request.excludedAccountIds);
+      this.excludedAccountIds.length > 0 ? this.excludedAccountIds : normalizeStringList(request.excludedAccountIds);
 
     const visibleProjectsMap = new Map<string, DispatchProject>();
     for (const proj of catalogProjects) visibleProjectsMap.set(proj.id, proj);
@@ -797,6 +843,11 @@ export class ForgeExecutorDispatcher {
     // - Renew otherwise
     const retainedLeases: DispatchLease[] = [];
     for (const lease of this.leases) {
+      // A worker heartbeat cannot supply proof of send or mutate exact-work reservations.
+      if (lease.exactWorkPendingReceipt) {
+        retainedLeases.push(lease);
+        continue;
+      }
       if (lease.executorId !== executorId) {
         if (isAccountExcluded(lease.accountId, effectiveExcluded)) {
           dirty = true;
@@ -892,19 +943,40 @@ export class ForgeExecutorDispatcher {
         (!selectedAccounts || selectedAccounts.has(w.accountId)),
     );
 
+    const serialAccounts = this.serialAccountsByExecutor.get(executorId);
+    const exactAccounts = this.exactAccountsByExecutor.get(executorId);
     const assignments: DispatchAssignment[] = [];
     for (const project of assignableProjects) {
       if (leasedProjectIds.has(project.id)) continue;
+      if (authorizedWork && (authorizedWork.executorId !== executorId || authorizedWork.work?.projectId !== project.id))
+        continue;
       const available = eligibleWorkers
-        .filter((w) => (activeLeaseCountByAccount.get(w.accountId) ?? 0) < effectiveMaxPerAccount)
+        .filter((w) => {
+          const maxInFlight = serialAccounts?.has(w.accountId) ? 1 : effectiveMaxPerAccount;
+          return (activeLeaseCountByAccount.get(w.accountId) ?? 0) < maxInFlight;
+        })
         .sort(
           (a, b) =>
             (activeLeaseCountByAccount.get(a.accountId) ?? 0) - (activeLeaseCountByAccount.get(b.accountId) ?? 0) ||
             a.authUserIndex - b.authUserIndex ||
             a.accountId.localeCompare(b.accountId),
         );
-      const worker = available[0];
-      if (!worker) break;
+      let exactWork: ReturnType<typeof sealExactDispatchWork>;
+      let worker: DispatchWorkerSnapshot | undefined;
+      for (const candidate of available) {
+        const exact = exactAccounts?.has(candidate.accountId) === true;
+        if (!authorizedWork) {
+          if (exact) continue;
+          worker = candidate;
+          break;
+        }
+        if (!exact || authorizedWork.accountId !== candidate.accountId) continue;
+        exactWork = sealExactDispatchWork(authorizedWork.work, project, this.exactWorkAuthority);
+        if (!exactWork) continue;
+        worker = candidate;
+        break;
+      }
+      if (!worker) continue;
       this.leaseSequence += 1;
       const leaseId = `lease_${project.id}_${now}_${this.leaseSequence}`;
       const checkpoint = this.findCheckpointForProject(project);
@@ -918,6 +990,7 @@ export class ForgeExecutorDispatcher {
         accountId: worker.accountId,
         authUserIndex: worker.authUserIndex,
         status: 'active',
+        ...(exactWork ? { exactWorkPendingReceipt: true as const } : {}),
         acquiredAt: now,
         renewedAt: now,
         expiresAt: now + this.leaseTtlMs,
@@ -933,7 +1006,8 @@ export class ForgeExecutorDispatcher {
         projectName: project.name,
         accountId: worker.accountId,
         authUserIndex: worker.authUserIndex,
-        prompt: buildAssignmentPrompt(project, checkpoint),
+        prompt: exactWork?.prompt ?? buildAssignmentPrompt(project, checkpoint),
+        ...(exactWork ? { exactWork: exactWork.work } : {}),
         requireForge: true,
         forgeConnectorName: lease.forgeConnectorName,
       });
@@ -957,7 +1031,8 @@ export class ForgeExecutorDispatcher {
   }
 
   release(request: DispatchReleaseRequest = {}): {
-    ok: true;
+    ok: boolean;
+    reason?: 'trusted_exact_work_receipt_required';
     releasedCount: number;
     leases: DispatchLease[];
   } {
@@ -967,9 +1042,7 @@ export class ForgeExecutorDispatcher {
     const targetProjectId = normalizeProjectKey(request.projectId || '');
     const targetAccountId = String(request.accountId || '').trim();
     const aliasMap = this.buildAliasToCanonicalMap(this.resolveProjectPool());
-    const canonicalTargetProjectId = targetProjectId
-      ? this.resolveCanonicalProjectId(targetProjectId, aliasMap)
-      : '';
+    const canonicalTargetProjectId = targetProjectId ? this.resolveCanonicalProjectId(targetProjectId, aliasMap) : '';
 
     const released: DispatchLease[] = [];
     const remaining: DispatchLease[] = [];
@@ -984,6 +1057,14 @@ export class ForgeExecutorDispatcher {
         : targetProjectId && targetAccountId
           ? matchesProject && matchesAccount
           : matchesProject || matchesAccount;
+      if (shouldRelease && lease.exactWorkPendingReceipt) {
+        return {
+          ok: false,
+          reason: 'trusted_exact_work_receipt_required',
+          releasedCount: 0,
+          leases: this.leases.map((item) => ({ ...item })),
+        };
+      }
       if (shouldRelease) released.push(lease);
       else remaining.push(lease);
     }
@@ -1016,7 +1097,8 @@ export class ForgeExecutorDispatcher {
   }
 
   complete(request: DispatchCompleteRequest = {}): {
-    ok: true;
+    ok: boolean;
+    reason?: 'trusted_exact_work_receipt_required';
     completedProjectId: string;
     leases: DispatchLease[];
   } {
@@ -1026,9 +1108,24 @@ export class ForgeExecutorDispatcher {
     const targetProjectId = normalizeProjectKey(request.projectId || '');
     const targetAccountId = String(request.accountId || '').trim();
     const aliasMap = this.buildAliasToCanonicalMap(this.resolveProjectPool());
-    const canonicalTargetProjectId = targetProjectId
-      ? this.resolveCanonicalProjectId(targetProjectId, aliasMap)
-      : '';
+    const canonicalTargetProjectId = targetProjectId ? this.resolveCanonicalProjectId(targetProjectId, aliasMap) : '';
+
+    if (
+      this.leases.some(
+        (lease) =>
+          lease.exactWorkPendingReceipt &&
+          ((targetLeaseId && lease.leaseId === targetLeaseId) ||
+            (canonicalTargetProjectId &&
+              this.resolveCanonicalProjectId(lease.projectId, aliasMap) === canonicalTargetProjectId)),
+      )
+    ) {
+      return {
+        ok: false,
+        reason: 'trusted_exact_work_receipt_required',
+        completedProjectId: '',
+        leases: this.leases.map((item) => ({ ...item })),
+      };
+    }
 
     let resolvedProjectId = canonicalTargetProjectId;
     let resolvedProjectName = request.projectId || canonicalTargetProjectId;

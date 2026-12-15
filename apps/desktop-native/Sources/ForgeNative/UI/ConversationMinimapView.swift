@@ -1,0 +1,129 @@
+import SwiftUI
+
+struct ConversationMinimapView: View {
+  let nodes: [ConversationKeyNode]
+  let loadedRange: Range<Int>
+  let highlightedNodeId: String?
+  let onSelectNode: (ConversationKeyNode) -> Void
+
+  @State private var hoveredNodeId: String?
+  @Environment(\.forgeTheme) private var theme
+
+  private var displayNodes: [ConversationKeyNode] {
+    let cap = 44
+    guard nodes.count > cap else { return nodes }
+    var sampled: [ConversationKeyNode] = []
+    sampled.reserveCapacity(cap)
+    let step = Double(nodes.count - 1) / Double(cap - 1)
+    var lastIdx = -1
+    for i in 0..<cap {
+      let idx = min(nodes.count - 1, Int((Double(i) * step).rounded()))
+      if idx != lastIdx {
+        sampled.append(nodes[idx])
+        lastIdx = idx
+      }
+    }
+    return sampled
+  }
+
+  var body: some View {
+    if nodes.count >= 2 {
+      let visible = displayNodes
+      VStack(alignment: .leading, spacing: 3) {
+        ForEach(visible) { node in
+          tickRow(for: node)
+        }
+      }
+      .padding(.vertical, 8)
+      .padding(.leading, 8)
+      .padding(.trailing, 4)
+      .frame(maxHeight: .infinity, alignment: .center)
+      .accessibilityIdentifier("conversation.keyNodeMinimap")
+    }
+  }
+
+  @ViewBuilder
+  private func tickRow(for node: ConversationKeyNode) -> some View {
+    let isHovered = hoveredNodeId == node.id
+    let isHighlighted = highlightedNodeId == node.id
+    let inLoadedWindow = loadedRange.contains(node.messageIndex)
+
+    let width: CGFloat = {
+      if isHovered || isHighlighted { return 14 }
+      return node.kind == .userTurn ? 9 : 5.5
+    }()
+
+    let fillColor: Color = {
+      if isHighlighted || isHovered { return theme.ink.primary.color }
+      if inLoadedWindow {
+        return node.kind == .userTurn
+          ? theme.ink.secondary.color.opacity(0.85)
+          : theme.ink.tertiary.color.opacity(0.65)
+      }
+      return node.kind == .userTurn
+        ? theme.ink.tertiary.color.opacity(0.5)
+        : theme.ink.tertiary.color.opacity(0.28)
+    }()
+
+    Button {
+      onSelectNode(node)
+    } label: {
+      ZStack(alignment: .leading) {
+        Color.clear
+          .frame(width: 24, height: 9)
+        Capsule(style: .continuous)
+          .fill(fillColor)
+          .frame(width: width, height: isHovered || isHighlighted ? 3 : 2.5)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering in
+      if hovering {
+        hoveredNodeId = node.id
+      } else if hoveredNodeId == node.id {
+        hoveredNodeId = nil
+      }
+    }
+    .overlay(alignment: .leading) {
+      if isHovered {
+        nodePreviewPill(node)
+          .offset(x: 24)
+          .allowsHitTesting(false)
+      }
+    }
+  }
+
+  private func nodePreviewPill(_ node: ConversationKeyNode) -> some View {
+    HStack(spacing: 6) {
+      Circle()
+        .fill(
+          node.kind == .userTurn
+            ? theme.semantic.accent.color
+            : theme.semantic.delivered.color
+        )
+        .frame(width: 6, height: 6)
+
+      Text(node.kind == .userTurn ? "提问" : (node.toolCount > 0 ? "任务 · \(node.toolCount)步" : "回复"))
+        .font(.system(size: 10.5, weight: .semibold))
+        .foregroundStyle(theme.ink.secondary.color)
+
+      Text(node.summary)
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(theme.ink.primary.color)
+        .lineLimit(1)
+        .frame(maxWidth: 220, alignment: .leading)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(
+      theme.surfaces.cardElevated.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
+    )
+    .shadow(color: Color.black.opacity(theme.isDark ? 0.35 : 0.08), radius: 8, y: 2)
+    .fixedSize()
+  }
+}

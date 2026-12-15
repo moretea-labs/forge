@@ -33,7 +33,8 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       .appendingPathComponent("Sources/ForgeNative/UI/ForgeShellView.swift")
     let source = try String(contentsOf: shellPath, encoding: .utf8)
     XCTAssertTrue(
-      source.contains("clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue"),
+      source.contains(
+        "clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue"),
       "ForgeShellView must sync clientModeRaw when toggling sidebar via ⌘\\"
     )
     XCTAssertTrue(
@@ -61,7 +62,7 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("Sources/ForgeNative/UI/LibraryWorkspaceViews.swift")
+      .appendingPathComponent("Sources/ForgeNative/UI/UsageBreakdownSection.swift")
     let source = try String(contentsOf: libPath, encoding: .utf8)
     XCTAssertTrue(source.contains("按项目用量分布"))
     XCTAssertTrue(source.contains("回执覆盖"))
@@ -98,5 +99,239 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(actSource.contains("Forge Autopilot"))
     XCTAssertTrue(actSource.contains("未知 (Stale)"))
     XCTAssertTrue(actSource.contains("pendingProcessId"))
+  }
+
+  func testWorkflowFlowLayoutAndChildWorkflowExpansion() {
+    let graph = WorkflowGraphSpec(
+      nodes: [
+        WorkflowGraphNodeSpec(
+          nodeId: "prep",
+          kind: "capability",
+          capabilityId: "content.draft",
+          workflowId: nil,
+          scriptRef: nil,
+          approvalPrompt: nil,
+          waitSources: [],
+          joinPolicy: nil
+        ),
+        WorkflowGraphNodeSpec(
+          nodeId: "xhs_step",
+          kind: "workflow",
+          capabilityId: nil,
+          workflowId: "xhs.publish",
+          scriptRef: nil,
+          approvalPrompt: nil,
+          waitSources: [],
+          joinPolicy: nil
+        ),
+      ],
+      edges: [
+        WorkflowGraphEdgeSpec(edgeId: "e1", from: "prep", to: "xhs_step", on: "success")
+      ]
+    )
+    let layout = WorkflowFlowLayoutEngine.layout(graph)
+    XCTAssertEqual(layout.nodes.count, 2)
+    XCTAssertEqual(layout.nodes[0].column, 0)
+    XCTAssertEqual(layout.nodes[1].column, 1)
+    XCTAssertTrue(layout.nodes[1].node.isChildWorkflow)
+    XCTAssertEqual(layout.nodes[1].node.displayTitle, "xhs.publish")
+  }
+
+  func testGlobalPrimaryButtonColorCustomization() {
+    let darkMonochrome = ForgeTheme.precisionGraphite.withPrimaryButtonColor(
+      preset: .monochrome,
+      customHex: 0x2563EB
+    )
+    XCTAssertEqual(darkMonochrome.semantic.primaryButtonBackground, ForgeColorSpec(hex: 0xF2F4F8))
+
+    let cobalt = ForgeTheme.precisionPorcelain.withPrimaryButtonColor(
+      preset: .cobalt,
+      customHex: 0x2563EB
+    )
+    XCTAssertEqual(cobalt.semantic.primaryButtonBackground, ForgeColorSpec(hex: 0x2563EB))
+    XCTAssertEqual(cobalt.semantic.primaryButtonForeground, ForgeColorSpec(hex: 0xFFFFFF))
+
+    let brightCustom = ForgeTheme.precisionPorcelain.withPrimaryButtonColor(
+      preset: .custom,
+      customHex: 0xFDE047
+    )
+    XCTAssertEqual(brightCustom.semantic.primaryButtonForeground, ForgeColorSpec(hex: 0x151821))
+  }
+
+  @MainActor
+  func testBotLocalIntentRouterAndInlineStreamStore() {
+    // Explicit slash command matching
+    let slashModel = BotLocalIntentRouter.match("/model")
+    XCTAssertEqual(slashModel?.kind, .modelSwitcher)
+    XCTAssertTrue(slashModel?.isExplicitSlashCommand == true)
+    XCTAssertEqual(slashModel?.confidence, 1.0)
+
+    // Natural-language local intent matching
+    XCTAssertEqual(BotLocalIntentRouter.match("帮我切换模型")?.kind, .modelSwitcher)
+    XCTAssertEqual(BotLocalIntentRouter.match("修改按钮颜色")?.kind, .appearanceAndButtonColor)
+    XCTAssertEqual(BotLocalIntentRouter.match("打开凭据管理")?.kind, .credentialVault)
+    XCTAssertEqual(BotLocalIntentRouter.match("查看定时任务")?.kind, .scheduleOverview)
+    XCTAssertEqual(BotLocalIntentRouter.match("打开工作流画布")?.kind, .workflowCatalog)
+    XCTAssertEqual(BotLocalIntentRouter.match("帮我配置模型")?.kind, .providerSetup)
+    XCTAssertEqual(BotLocalIntentRouter.match("查看组件库")?.kind, .extensionCatalog)
+    XCTAssertEqual(BotLocalIntentRouter.match("查看用量")?.kind, .usageSummary)
+    XCTAssertEqual(BotLocalIntentRouter.match("/extensions")?.kind, .extensionCatalog)
+    XCTAssertEqual(BotLocalIntentRouter.match("/usage")?.kind, .usageSummary)
+
+    // Long multi-sentence prompt should not be intercepted locally
+    let longPrompt = String(repeating: "请帮我分析一下为什么这个模型切换之后还是报错", count: 3)
+    XCTAssertNil(BotLocalIntentRouter.match(longPrompt))
+
+    // Slash command suggestions filter
+    let suggestions = BotLocalIntentRouter.matchingSlashCommands(for: "/mo")
+    XCTAssertEqual(suggestions.map(\.command), ["/model"])
+
+    // BotStreamStore lifecycle: append -> resolve -> bypass
+    let store = BotStreamStore()
+    let match = BotLocalIntentMatch(
+      kind: .modelSwitcher, confidence: 0.92, matchedRule: "nl:切换模型", isExplicitSlashCommand: false)
+    let item = store.appendLocalCard(
+      threadId: "t-1", afterMessageId: "m-1", userPrompt: "帮我切换模型", match: match)
+    XCTAssertTrue(store.heroTransitionedThreadIds.contains("t-1"))
+    XCTAssertEqual(store.items(for: "t-1").count, 1)
+
+    store.markResolved(itemId: item.id, threadId: "t-1", summary: "已切换至 Claude")
+    XCTAssertEqual(store.items(for: "t-1").first?.resolvedSummary, "已切换至 Claude")
+
+    store.markBypassed(itemId: item.id, threadId: "t-1")
+    XCTAssertEqual(store.items(for: "t-1").first?.isBypassedToLLM, true)
+  }
+
+  @MainActor
+  func testModelStabilityRouterCooldownAndFailover() {
+    let router = ModelStabilityRouter()
+    let now = Date()
+
+    // Error classification
+    XCTAssertTrue(ModelStabilityRouter.isRecoverableError("HTTP 429 rate limit exceeded"))
+    XCTAssertTrue(ModelStabilityRouter.isRecoverableError("Request timed out (504)"))
+    XCTAssertFalse(ModelStabilityRouter.isRecoverableError("401 unauthorized: invalid api key"))
+    XCTAssertFalse(ModelStabilityRouter.isRecoverableError("Task was cancelled"))
+
+    // Exponential backoff: 15s -> 30s
+    router.recordFailure(providerId: "openai", errorMessage: "429 rate limit", now: now)
+    XCTAssertEqual(router.cooldownRemainingSeconds(for: "openai", now: now), 15)
+    router.recordFailure(providerId: "openai", errorMessage: "503 service unavailable", now: now)
+    XCTAssertEqual(router.cooldownRemainingSeconds(for: "openai", now: now), 30)
+
+    let profiles = [
+      ApiProviderProfileDetail(
+        id: "openai",
+        providerId: "openai",
+        label: "OpenAI",
+        endpoint: "https://api.openai.com/v1",
+        model: "gpt-5",
+        apiProtocol: "openai_responses",
+        credentialRef: nil,
+        hasKey: true,
+        endpointReady: true
+      ),
+      ApiProviderProfileDetail(
+        id: "anthropic",
+        providerId: "anthropic",
+        label: "Anthropic",
+        endpoint: "https://api.anthropic.com",
+        model: "claude-sonnet-4-5",
+        apiProtocol: "anthropic_messages",
+        credentialRef: nil,
+        hasKey: true,
+        endpointReady: true
+      ),
+    ]
+
+    // Auto mode proactively switches away from cooled-down primary to healthy fallback
+    let autoRoute = router.resolveExecutionRoute(
+      selectedProvider: "openai",
+      threadModel: nil,
+      profiles: profiles,
+      codexSignedIn: false,
+      policy: DetaillessRoutingPolicy(selectionMode: .auto),
+      now: now
+    )
+    XCTAssertEqual(autoRoute.primaryProvider, "anthropic")
+    XCTAssertEqual(autoRoute.primaryModel, "claude-sonnet-4-5")
+    XCTAssertNotNil(autoRoute.routeNote)
+
+    // Strict pin keeps primary and suppresses fallback
+    let strictRoute = router.resolveExecutionRoute(
+      selectedProvider: "openai",
+      threadModel: "gpt-5",
+      profiles: profiles,
+      codexSignedIn: false,
+      policy: DetaillessRoutingPolicy(selectionMode: .strictPin, preferredModelId: "gpt-5"),
+      now: now
+    )
+    XCTAssertEqual(strictRoute.primaryProvider, "openai")
+    XCTAssertNil(strictRoute.fallbackProvider)
+
+    // Success clears cooldown
+    router.recordSuccess(providerId: "openai", now: now)
+    XCTAssertNil(router.cooldownRemainingSeconds(for: "openai", now: now))
+  }
+
+  func testCodexStyleUnifiedScrollSidebarDedicatedSettingsAndCommandPalette() throws {
+    let uiRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    let shellSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeShellView.swift"), encoding: .utf8)
+    let sidebarSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeSidebarContextList.swift"), encoding: .utf8)
+    let settingsSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("SettingsWorkspaceView.swift"), encoding: .utf8)
+    let paletteSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteOverlay.swift"), encoding: .utf8
+    )
+
+    // 1. Settings hides main sidebar and provides dedicated full-takeover Settings sidebar with Back to app
+    XCTAssertTrue(shellSource.contains("if !sidebarCollapsed && !isSettingsSurface"))
+    XCTAssertTrue(shellSource.contains("onBackToApp: returnFromSettings"))
+    XCTAssertTrue(shellSource.contains("forge.shell.navBack"))
+    XCTAssertTrue(shellSource.contains("forge.shell.navForward"))
+    XCTAssertTrue(settingsSource.contains("settings.backToApp"))
+    XCTAssertTrue(settingsSource.contains("返回应用"))
+
+    // 2. Sidebar tools scroll inside the unified ForgeScrollView alongside pinned/projects/recent threads
+    XCTAssertTrue(sidebarSource.contains("ForgeScrollView {"))
+    XCTAssertTrue(sidebarSource.contains("ForgeSidebarToolsSection("))
+    XCTAssertTrue(sidebarSource.contains("ForgeSidebarProjectsSection("))
+    XCTAssertTrue(sidebarSource.contains("已置顶"))
+    XCTAssertTrue(sidebarSource.contains("togglePinThread("))
+
+    // 3. Command Palette supports bottom category filter tabs and shortcut badges
+    XCTAssertTrue(paletteSource.contains("CommandPaletteCategory"))
+    XCTAssertTrue(paletteSource.contains("⌘N"))
+    XCTAssertTrue(paletteSource.contains("⌘,"))
+  }
+
+  @MainActor
+  func testThreadPinningRoundTripsThroughIndexEntryAndWorkspaceToggle() {
+    let workspace = NativeWorkspace()
+    let initialId =
+      workspace.threads.first?.id
+      ?? {
+        workspace.newThread()
+        return workspace.threads[0].id
+      }()
+    XCTAssertNotEqual(workspace.threads.first(where: { $0.id == initialId })?.isPinned, true)
+
+    workspace.togglePinThread(initialId)
+    let pinnedThread = workspace.threads.first(where: { $0.id == initialId })
+    XCTAssertEqual(pinnedThread?.isPinned, true)
+
+    let entry = ThreadIndexEntry(from: pinnedThread!)
+    XCTAssertEqual(entry.isPinned, true)
+    XCTAssertEqual(entry.makeStubThread().isPinned, true)
+
+    workspace.togglePinThread(initialId)
+    XCTAssertNil(workspace.threads.first(where: { $0.id == initialId })?.isPinned)
   }
 }

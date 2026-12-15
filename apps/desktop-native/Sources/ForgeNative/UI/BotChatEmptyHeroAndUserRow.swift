@@ -1,0 +1,324 @@
+import AppKit
+import SwiftUI
+
+struct BotStarterSuggestion: Identifiable {
+  let id: String
+  let symbol: String
+  let title: String
+  let prompt: String
+  let autoSend: Bool
+}
+
+struct BotEmptyHeroView: View {
+  let activeContextName: String?
+  let recentThreadTitle: String?
+  let recentThreadId: String?
+  let isTyping: Bool
+  let mascotStyle: ForgeBotMascotStyle
+  let hasConfiguredProvider: Bool
+  let namespace: Namespace.ID
+  let pendingDecisionCards: [DetaillessInboxDedupeItem]
+  let onSelectStarter: (String) -> Void
+  let onSendStarter: (String) -> Void
+  let onOpenProviderSetup: () -> Void
+
+  @State private var hoveredStarterId: String?
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var timeGreeting: String {
+    let hour = Calendar.current.component(.hour, from: Date())
+    switch hour {
+    case 5..<12: return "早上好"
+    case 12..<14: return "中午好"
+    case 14..<18: return "下午好"
+    case 18..<23: return "晚上好"
+    default: return "夜深了"
+    }
+  }
+
+  private var greetingHeadline: String {
+    if !pendingDecisionCards.isEmpty {
+      return "\(timeGreeting)，有 \(pendingDecisionCards.count) 件事等你拍板"
+    }
+    if let name = activeContextName {
+      return "\(timeGreeting)，继续推进 \(name) 还是聊点别的？"
+    }
+    return "\(timeGreeting)，今天想一起推进什么？"
+  }
+
+  private var starterSuggestions: [BotStarterSuggestion] {
+    var items: [BotStarterSuggestion] = []
+
+    for card in pendingDecisionCards.prefix(2) {
+      let title = card.primaryRequest.title
+      items.append(
+        BotStarterSuggestion(
+          id: "decision-\(card.id)",
+          symbol: "checkmark.circle",
+          title: "确认：\(title)",
+          prompt: "帮我过一下待确认事项「\(title)」，说明影响并给出建议。",
+          autoSend: true
+        )
+      )
+    }
+
+    if items.count < 3, let recentTitle = recentThreadTitle, let recentId = recentThreadId {
+      items.append(
+        BotStarterSuggestion(
+          id: "recent-\(recentId)",
+          symbol: "clock.arrow.circlepath",
+          title: "继续「\(recentTitle)」",
+          prompt: "帮我回顾一下「\(recentTitle)」的最新进展和下一步。",
+          autoSend: false
+        )
+      )
+    }
+
+    if items.count < 3, let name = activeContextName {
+      items.append(
+        BotStarterSuggestion(
+          id: "project-summary",
+          symbol: "sparkles",
+          title: "梳理 \(name) 今天的重点",
+          prompt: "帮我看看 \(name) 当前最值得推进的事项有哪些？",
+          autoSend: true
+        )
+      )
+    }
+
+    let defaults: [BotStarterSuggestion] = [
+      BotStarterSuggestion(
+        id: "default-plan",
+        symbol: "lightbulb",
+        title: "整理一个想法或方案",
+        prompt: "帮我梳理一个想法：",
+        autoSend: false
+      ),
+      BotStarterSuggestion(
+        id: "default-summary",
+        symbol: "doc.text",
+        title: "总结近期进展与待办",
+        prompt: "帮我汇总一下近期进展和需要我关注的事项。",
+        autoSend: true
+      ),
+      BotStarterSuggestion(
+        id: "default-draft",
+        symbol: "wand.and.stars",
+        title: "起草一份清晰说明",
+        prompt: "帮我起草一份简洁清晰的说明：",
+        autoSend: false
+      ),
+    ]
+    for fallback in defaults where items.count < 3 {
+      items.append(fallback)
+    }
+    return Array(items.prefix(3))
+  }
+
+  var body: some View {
+    VStack(spacing: 14) {
+      ForgeBotMascotView(
+        state: isTyping ? .listening : .idle,
+        overrideStyle: mascotStyle
+      )
+      .matchedGeometryEffect(id: "bot.hero.mascot", in: namespace)
+
+      Text(greetingHeadline)
+        .font(.system(size: 19, weight: .semibold))
+        .tracking(-0.2)
+        .foregroundStyle(theme.ink.primary.color)
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
+
+      HStack(spacing: 8) {
+        ForEach(starterSuggestions) { item in
+          let hovering = hoveredStarterId == item.id
+          Button {
+            if item.autoSend {
+              onSendStarter(item.prompt)
+            } else {
+              onSelectStarter(item.prompt)
+            }
+          } label: {
+            HStack(alignment: .center, spacing: 6) {
+              ForgeIcon(systemName: item.symbol, size: ForgeRhythm.compactIconSize)
+                .foregroundStyle(
+                  item.id.hasPrefix("decision-")
+                    ? theme.semantic.decision.color
+                    : (hovering ? theme.semantic.accent.color : theme.ink.tertiary.color)
+                )
+              Text(item.title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 32)
+            .background(
+              hovering ? theme.surfaces.controlSecondary.color : .clear,
+              in: Capsule()
+            )
+            .overlay(
+              Capsule()
+                .strokeBorder(
+                  hovering
+                    ? theme.strokes.hairline.color.opacity(1.4)
+                    : theme.strokes.hairline.color,
+                  lineWidth: 0.5
+                )
+            )
+            .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .onHover { inside in
+            hoveredStarterId =
+              inside ? item.id : (hoveredStarterId == item.id ? nil : hoveredStarterId)
+          }
+          .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+        }
+      }
+      .padding(.top, 4)
+
+      if !hasConfiguredProvider {
+        Button {
+          onOpenProviderSetup()
+        } label: {
+          HStack(spacing: 8) {
+            ForgeIcon(.slidersHorizontal, size: 12.5)
+              .foregroundStyle(theme.semantic.decision.color)
+            Text("尚未配置模型 Provider，点击立即配置后即可开始对话")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+            ForgeIcon(.chevronRight, size: 11)
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 8)
+          .background(theme.semantic.decision.color.opacity(0.12), in: Capsule())
+          .overlay(
+            Capsule().strokeBorder(theme.semantic.decision.color.opacity(0.35), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+}
+
+// MARK: - Hover-Only Message Rows
+
+struct BotUserMessageRow: View {
+  let message: ChatMessage
+  var showAvatar: Bool = true
+  let onReedit: () -> Void
+
+  @State private var hovering = false
+  @State private var copied = false
+  @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 5) {
+      HStack(alignment: .top, spacing: 10) {
+        Spacer(minLength: 48)
+        VStack(alignment: .trailing, spacing: 6) {
+          let imageLabels =
+            (message.attachmentPaths ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }
+            + (message.attachmentNames ?? [])
+          if !imageLabels.isEmpty || !(message.contextPaths ?? []).isEmpty {
+            HStack(spacing: 5) {
+              ForEach(Array(imageLabels.enumerated()), id: \.offset) { _, name in
+                ForgeMetaBadge(text: name, tone: .neutral)
+              }
+              ForEach(message.contextPaths ?? [], id: \.self) { path in
+                ForgeMetaBadge(text: URL(fileURLWithPath: path).lastPathComponent, tone: .neutral)
+              }
+            }
+          }
+
+          Text(message.text)
+            .font(.system(size: 14))
+            .lineSpacing(3)
+            .foregroundStyle(theme.ink.primary.color)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(
+              theme.surfaces.userBubble.color,
+              in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                  theme.semantic.accent.color.opacity(theme.isDark ? 0.20 : 0.10),
+                  lineWidth: 0.5
+                )
+            )
+        }
+
+        if showAvatar {
+          Circle()
+            .fill(theme.surfaces.controlSecondary.color)
+            .frame(width: 30, height: 30)
+            .overlay {
+              ForgeIcon(systemName: "person.fill", size: 13.5)
+                .foregroundStyle(theme.ink.secondary.color)
+            }
+            .overlay(Circle().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
+            .padding(.top, 2)
+        } else {
+          Color.clear.frame(width: 30, height: 1)
+        }
+      }
+
+      HStack(spacing: 4) {
+        Spacer()
+        Button {
+          onReedit()
+        } label: {
+          HStack(alignment: .center, spacing: 4) {
+            ForgeIcon(.pencil, size: 12.5)
+            Text("重新编辑")
+              .font(.system(size: 11.5, weight: .medium))
+          }
+          .foregroundStyle(theme.ink.tertiary.color)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .forgeHoverFill(cornerRadius: 6)
+        }
+        .buttonStyle(.plain)
+
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(message.text, forType: .string)
+          copied = true
+          Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+          }
+        } label: {
+          HStack(alignment: .center, spacing: 4) {
+            ForgeIcon(copied ? .check : .copy, size: 12.5)
+            Text(copied ? "已复制" : "复制")
+              .font(.system(size: 11.5, weight: .medium))
+          }
+          .foregroundStyle(copied ? theme.semantic.delivered.color : theme.ink.tertiary.color)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .forgeHoverFill(cornerRadius: 6)
+        }
+        .buttonStyle(.plain)
+      }
+      .frame(height: 22)
+      .opacity(hovering || copied ? 1 : 0)
+      .allowsHitTesting(hovering || copied)
+    }
+    .contentShape(Rectangle())
+    .onHover { hovering = $0 }
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+  }
+}

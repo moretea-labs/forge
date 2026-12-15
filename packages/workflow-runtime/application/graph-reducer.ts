@@ -442,13 +442,27 @@ export function reconcileWorkflowGraphNodeEffect(
     if (observation.output !== undefined) state.output = structuredClone(observation.output);
     addNodeReceipt(state, observation.recordedAt, observation.receiptRef, 'succeeded');
   } else {
-    state.status = 'failed';
-    state.completion = 'failure';
     state.error = {
       code: 'WORKFLOW_GRAPH_EFFECT_CONFIRMED_NOT_APPLIED',
       message: `Workflow effect ${nodeId} was confirmed not applied.`,
     };
     addNodeReceipt(state, observation.recordedAt, observation.receiptRef, 'failed');
+    const definition = asset.nodes.find((node) => node.nodeId === nodeId);
+    const retryable = definition?.retry?.retryOn.includes('failed') ?? false;
+    const delay = retryable ? retryDelayMs(definition!, state.attempts) : undefined;
+    if (delay !== undefined) {
+      state.status = 'waiting';
+      state.wait = {
+        kind: 'retry_backoff',
+        wakeAt: new Date(Date.parse(observation.recordedAt) + delay).toISOString(),
+      };
+      state.completion = undefined;
+      checkpoint.status = deriveRunStatus(asset, checkpoint);
+      return validateWorkflowGraphCheckpoint(asset, checkpoint);
+    }
+    state.status = 'failed';
+    state.completion = 'failure';
+    state.wait = undefined;
   }
   checkpoint.status = deriveRunStatus(asset, checkpoint);
   return stabilizeWorkflowGraphCheckpoint(asset, checkpoint, inputs);

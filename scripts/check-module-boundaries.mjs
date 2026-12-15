@@ -163,6 +163,24 @@ for (const edge of allowedAdapterCliDebt) {
     failures.push(adapterCliDebtFile + ': stale exception ' + edge + '; remove retired debt');
 }
 
+// Core runtime, shared packages, and generic adapters/gateways must not statically
+// import concrete business extension presets (#751 / #755).
+for (const rootDir of ['src', 'adapters', 'packages']) {
+  for (const absolute of filesWithin(join(root, rootDir))) {
+    const source = posix(relative(root, absolute));
+    if (source.endsWith('.test.ts') || source.startsWith('src/runtime/extensions/presets/')) continue;
+    for (const item of importsOf(readFileSync(absolute, 'utf8'), source)) {
+      if (!item.path.startsWith('.')) continue;
+      const target = posix(relative(root, resolve(dirname(absolute), item.path)));
+      if (target.startsWith('src/runtime/extensions/presets/')) {
+        failures.push(
+          `${source}:${item.line}: Core/Gateway must not statically import extension preset ${target}; use generic extension contracts`,
+        );
+      }
+    }
+  }
+}
+
 const visited = new Set();
 const active = new Set();
 function visit(domain, stack) {

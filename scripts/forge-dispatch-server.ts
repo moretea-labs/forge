@@ -20,7 +20,7 @@ const KNOWN_PROJECT_PRESETS: Record<string, ProjectPreset> = {
     name: 'Leafspan',
     aliases: ['leaf', 'ls', 'leafspan'],
   },
-  '肾宝保v2': {
+  肾宝保v2: {
     id: 'shenbaobao-v2',
     name: '肾宝保v2',
     aliases: ['sbb', 'shenbaobao', 'yao', '肾宝保', '肾宝保v2', '药'],
@@ -35,7 +35,7 @@ const KNOWN_PROJECT_PRESETS: Record<string, ProjectPreset> = {
     name: 'Forge',
     aliases: ['fg', 'fo', 'forge'],
   },
-  '节拍器': {
+  节拍器: {
     id: 'metronome',
     name: '节拍器',
     aliases: ['jpq', 'jiepaiqi', 'metronome', 'beat', '节拍器', '节拍'],
@@ -112,9 +112,13 @@ async function main(): Promise<void> {
     10,
   );
   const maxPerAccount =
-    Number.isInteger(rawMaxPerAccount) && rawMaxPerAccount >= 1 && rawMaxPerAccount <= 5
-      ? rawMaxPerAccount
-      : 2;
+    Number.isInteger(rawMaxPerAccount) && rawMaxPerAccount >= 1 && rawMaxPerAccount <= 5 ? rawMaxPerAccount : 2;
+  // Optional exact binding is set only by the local service operator, not /sync or shared config.
+  const serialExecutorId = (process.env.FORGE_DISPATCH_SERIAL_EXECUTOR_ID || '').trim();
+  const serialAccountId = (process.env.FORGE_DISPATCH_SERIAL_ACCOUNT_ID || '').trim();
+  if (Boolean(serialExecutorId) !== Boolean(serialAccountId)) {
+    throw new Error('DISPATCH_SERIAL_BINDING_INCOMPLETE');
+  }
   const selectSeeded = hasFlag(args, '--select-seeded');
   const resetState = hasFlag(args, '--reset-state');
 
@@ -132,6 +136,9 @@ async function main(): Promise<void> {
     defaultSelectedProjects: selectSeeded ? seedProjects.map((p) => p.id) : undefined,
     defaultExcludedAccountIds: excludeAccounts.length > 0 ? excludeAccounts : undefined,
     defaultMaxConcurrentPerAccount: maxPerAccount,
+    singleInFlightBindings: serialExecutorId
+      ? [{ executorId: serialExecutorId, accountId: serialAccountId }]
+      : undefined,
     overwriteSharedConfig: selectSeeded || excludeAccounts.length > 0,
     loadProjects:
       seedProjects.length > 0

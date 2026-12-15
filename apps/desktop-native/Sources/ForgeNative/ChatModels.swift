@@ -1,0 +1,89 @@
+import Foundation
+
+struct ChatMessage: Codable, Identifiable {
+  var id = UUID().uuidString
+  let role: String
+  let text: String
+  var attachmentNames: [String]?
+  // Only explicit user-selected image paths, never model-authored filesystem paths.
+  var attachmentPaths: [String]? = nil
+  var contextPaths: [String]?
+  var toolActivityCount: Int?
+  var activityEvents: [AgentLiveActivityEvent]?
+  var incomplete: Bool? = nil
+  var usage: AgentTokenUsage? = nil
+  var providerTiming: AgentProviderTiming? = nil
+  var providerUsed: String? = nil
+  var modelUsed: String? = nil
+  var requirementId: String? = nil
+  var clientTurnId: String? = nil
+  var effectOutcomeUnknown: Bool? = nil
+  var clientModeUsed: String? = nil
+  var routingModeUsed: String? = nil
+  var failoverFromProvider: String? = nil
+  var failoverNote: String? = nil
+  var createdAt = Date()
+}
+
+struct ChatThread: Codable, Identifiable {
+  var id = UUID().uuidString
+  var title = "新会话"
+  var botId: String? = nil
+  var repoId: String?
+  var checkoutId: String?
+  var projectId: String? = nil
+  // Optional durable planning context. Project/checkout remains sufficient for ordinary Agent use.
+  var requirementId: String? = nil
+  var planId: String? = nil
+  // Set only after the exact canonical task scope has been resolved.
+  var canonicalTaskBinding: Bool? = nil
+  // Local recovery evidence, never a controller Run or permission grant.
+  var pendingClientTurn: PendingClientTurn? = nil
+  var readOnly: Bool? = nil
+  var readOnlyRepoId: String? = nil
+  var readOnlyCheckoutId: String? = nil
+  var provider: String?
+  var model: String?
+  var messages: [ChatMessage] = []
+  // The complete unfinished composer belongs to this conversation.
+  var pendingDraft: String? = nil
+  var pendingImagePaths: [String]? = nil
+  var pendingContextPaths: [String]? = nil
+  var selectedSkillIds: [String]? = nil
+  var hasUnsentContent: Bool {
+    !(pendingDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !(pendingImagePaths ?? []).isEmpty
+      || !(pendingContextPaths ?? []).isEmpty
+  }
+  var markdownTranscript: String {
+    var sections = ["# \(title)"]
+    for message in messages {
+      let speaker =
+        message.role == "user" ? "用户" : message.role == "assistant" ? "Agent" : message.role
+      var section = "## \(speaker)\n\n\(message.text)"
+      let files = (message.contextPaths ?? []) + (message.attachmentPaths ?? [])
+      let names =
+        (message.attachmentNames ?? []) + files.map { URL(fileURLWithPath: $0).lastPathComponent }
+      if !names.isEmpty {
+        section += "\n\n附件：" + names.joined(separator: "、")
+      }
+      if let events = message.activityEvents, !events.isEmpty {
+        section += "\n\n### 执行记录"
+        for event in events {
+          section += "\n- [\(event.status)] \(event.label)"
+          if let detail = event.detail, !detail.isEmpty { section += " — \(detail)" }
+        }
+      }
+      if message.incomplete == true { section += "\n\n（回复未完成）" }
+      sections.append(section)
+    }
+    return sections.joined(separator: "\n\n") + "\n"
+  }
+  var updatedAt = Date()
+  var isPinned: Bool? = nil
+  var cachedMessageCount: Int? = nil
+  var cachedLastMessagePreview: String? = nil
+  var hasMessages: Bool {
+    !messages.isEmpty || (cachedMessageCount ?? 0) > 0
+  }
+}

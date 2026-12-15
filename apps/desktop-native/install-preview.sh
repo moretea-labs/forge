@@ -16,11 +16,23 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$ROOT"
 SOURCE_REVISION="$(git rev-parse HEAD)"
 
-if [[ "$MODE" == "--build-only" ]]; then
-  if [[ -n "$(git status --porcelain)" ]]; then
-    echo "Forge preview build-only requires a clean source checkout" >&2
+verify_client_source() {
+  local revision changes
+  revision="$(git rev-parse HEAD)"
+  if [[ "$MODE" == "--build-only" ]]; then
+    changes="$(git status --porcelain --untracked-files=all)"
+  else
+    changes="$(git status --porcelain --untracked-files=all -- apps/desktop-native)"
+  fi
+  if [[ "$revision" != "$SOURCE_REVISION" || -n "$changes" ]]; then
+    echo "Forge client source differs from $SOURCE_REVISION. Commit the client changes before packaging." >&2
+    printf '%s\n' "$changes" >&2
     exit 1
   fi
+}
+
+verify_client_source
+if [[ "$MODE" == "--build-only" ]]; then
   APP="$ROOT/apps/desktop-native/.build/review/Forge-preview-$SOURCE_REVISION.app"
   if [[ -e "$APP" ]]; then
     echo "Forge preview candidate already exists: $APP" >&2
@@ -36,7 +48,7 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 
 swift test --package-path apps/desktop-native
 swift build -c release --package-path apps/desktop-native
-cargo build --release --manifest-path apps/desktop-native/bridge/Cargo.toml
+cargo build --locked --release --manifest-path apps/desktop-native/bridge/Cargo.toml
 
 mkdir -p "$TMP/Contents/MacOS" "$TMP/Contents/Resources"
 
@@ -58,8 +70,8 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.1.5</string>
+  <key>CFBundleVersion</key><string>0.1.5</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>
@@ -101,11 +113,8 @@ else
 fi
 codesign --verify --deep --strict "$TMP"
 
+verify_client_source
 if [[ "$MODE" == "--build-only" ]]; then
-  if [[ "$(git rev-parse HEAD)" != "$SOURCE_REVISION" ]] || [[ -n "$(git status --porcelain)" ]]; then
-    echo "Forge preview source changed during build; refusing to publish candidate" >&2
-    exit 1
-  fi
   mkdir -p "$(dirname "$APP")"
   if [[ -e "$APP" ]]; then
     echo "Forge preview candidate appeared during build; refusing to overwrite: $APP" >&2

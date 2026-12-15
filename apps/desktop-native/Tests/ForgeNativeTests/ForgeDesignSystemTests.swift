@@ -18,10 +18,13 @@ final class ForgeDesignSystemTests: XCTestCase {
     XCTAssertFalse(light.isDark)
     XCTAssertEqual(light.surfaces.canvasOpaque.alpha, 1.0, accuracy: 0.001)
     XCTAssertLessThan(light.surfaces.sidebarGlassTint.alpha, 0.35)
-    // Pure luminous porcelain canvas (#FFFFFF) with crisp hairline & micro-shadow separation.
-    XCTAssertLessThanOrEqual(light.surfaces.canvasOpaque.relativeLuminance, 1.0)
-    XCTAssertGreaterThanOrEqual(
+    // Luminous porcelain canvas (#F6F7F9) with pure-white lifted cards (#FFFFFF) & recessed trays (#EEF1F5).
+    XCTAssertLessThan(light.surfaces.canvasOpaque.relativeLuminance, 1.0)
+    XCTAssertGreaterThan(
       light.surfaces.card.relativeLuminance, light.surfaces.canvasOpaque.relativeLuminance)
+    XCTAssertGreaterThan(
+      light.surfaces.canvasOpaque.relativeLuminance, light.surfaces.canvasRecessed.relativeLuminance
+    )
     XCTAssertGreaterThan(
       light.surfaces.canvasOpaque.relativeLuminance, light.ink.primary.relativeLuminance + 0.5)
     XCTAssertEqual(light.radii.shell, 16)
@@ -29,9 +32,63 @@ final class ForgeDesignSystemTests: XCTestCase {
     XCTAssertEqual(light.radii.control, 8)
   }
 
+  func testTactileElevationWarmCanvasAndGlassOverlayTokensCalibratedForBothThemes() {
+    for theme in [ForgeTheme.precisionGraphite, ForgeTheme.precisionPorcelain] {
+      XCTAssertEqual(theme.surfaces.warmCanvas.alpha, 1.0, accuracy: 0.001)
+      XCTAssertGreaterThan(theme.surfaces.glassOverlay.alpha, 0.5)
+      XCTAssertLessThan(theme.surfaces.glassOverlay.alpha, 0.95)
+      XCTAssertEqual(theme.strokes.innerHighlight, theme.strokes.topHighlight)
+      XCTAssertGreaterThan(theme.elevatedShadow.ambient.radius, theme.elevatedShadow.key.radius)
+      XCTAssertGreaterThan(theme.elevatedShadow.focusGlow.alpha, 0.05)
+    }
+    XCTAssertGreaterThan(
+      ForgeTheme.precisionGraphite.elevatedShadow.ambient.color.alpha,
+      ForgeTheme.precisionPorcelain.elevatedShadow.ambient.color.alpha
+    )
+  }
+
+  func testMascotStylesPreserveClassicBotAndRenderSyncedIcons() {
+    XCTAssertTrue(ForgeBotMascotStyle.allCases.contains(.classicBot))
+    XCTAssertGreaterThanOrEqual(ForgeBotMascotStyle.allCases.count, 5)
+    for style in ForgeBotMascotStyle.allCases {
+      let dockIcon = ForgeMascotIconRenderer.renderDockIcon(style: style, isDark: true)
+      XCTAssertEqual(dockIcon.size, NSSize(width: 256, height: 256))
+      let idleMenu = ForgeMascotIconRenderer.renderMenuBarIcon(
+        style: style, running: false, frame: 0)
+      XCTAssertTrue(idleMenu.isTemplate)
+      XCTAssertEqual(idleMenu.size, NSSize(width: 18, height: 18))
+      let activeMenu = ForgeMascotIconRenderer.renderMenuBarIcon(
+        style: style, running: true, frame: 3)
+      XCTAssertTrue(activeMenu.isTemplate)
+    }
+  }
+
+  func testLucideIconSystemMapsAllDestinationsAndCalibratesProportions() {
+    // Leafspan-calibrated icon-to-text proportion: icon ~1.04x label size (never oversized 15pt vs 13pt)
+    XCTAssertLessThanOrEqual(ForgeRhythm.navIconSize / ForgeRhythm.navTextSize, 1.08)
+    XCTAssertLessThanOrEqual(ForgeRhythm.compactIconSize / ForgeRhythm.compactTextSize, 1.08)
+    XCTAssertEqual(ForgeLucideIconCache.snappedPointSize(13.4), 13.5)
+    XCTAssertEqual(ForgeLucideIconCache.snappedPointSize(13.5), 13.5)
+
+    for destination in DetaillessDestination.allCases {
+      let mapped = ForgeLucideIcon.fromSystemName(destination.systemSymbol)
+      XCTAssertNotNil(
+        mapped,
+        "Missing Lucide icon mapping for \(destination.rawValue) (\(destination.systemSymbol))")
+    }
+
+    for icon in ForgeLucideIcon.allCases {
+      let optical = ForgeLucideIcon.opticalSize(for: icon, base: ForgeRhythm.navIconSize)
+      let image = ForgeLucideIconCache.shared.templateImage(for: icon, pointSize: optical)
+      XCTAssertTrue(image.isTemplate)
+      XCTAssertEqual(image.size, NSSize(width: optical, height: optical))
+    }
+  }
+
   func testDetaillessNavigationPromotesLibraryOutOfSettings() {
     XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .activity, .workflows, .inbox])
-    XCTAssertEqual(DetaillessDestination.libraryCases, [.project, .knowledge, .plugins, .usage])
+    XCTAssertEqual(
+      DetaillessDestination.libraryCases, [.project, .browser, .knowledge, .plugins, .usage])
     XCTAssertEqual(DetaillessDestination.utilityCases, [.settings])
   }
 

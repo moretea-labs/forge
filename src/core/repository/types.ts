@@ -1,4 +1,4 @@
-export type RepositoryType = 'git' | 'bare' | 'local-git' | 'unknown';
+export type RepositoryType = 'git' | 'bare' | 'local-git' | 'directory' | 'unknown';
 export type RepositoryStateStorageStrategy = 'controller-home' | 'repository-local' | 'hybrid';
 export type RepositoryCheckoutLifecycle = 'active' | 'removed' | 'archived';
 export type LocalProjectBootstrapMode = 'init_git_only' | 'init_git_and_register' | 'replace_registration';
@@ -41,6 +41,9 @@ export interface RepositoryRecord {
   /** Stable logical source identity. Legacy records may omit it and are backfilled on registry read. */
   sourceId?: string;
   displayName: string;
+  workspaceId?: string;
+  aliases?: string[];
+  tags?: string[];
   localRoot: string;
   canonicalRoot: string;
   activeCheckoutId: string;
@@ -70,6 +73,9 @@ export interface RepositorySummary {
   repoId: string;
   sourceId: string;
   displayName: string;
+  workspaceId?: string;
+  aliases?: string[];
+  tags?: string[];
   enabled: boolean;
   localRoot: string;
   canonicalRoot: string;

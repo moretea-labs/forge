@@ -501,6 +501,9 @@ async fn read_project_repository(repo_id: String) -> Result<Value, String> {
     })).await?;
     let repository = result.get("repository").and_then(Value::as_object)
         .ok_or_else(|| "FORGE_DESKTOP_REPOSITORY_DETAIL_INVALID".to_string())?;
+    if repository.get("repoId").and_then(Value::as_str) != Some(repo_id.as_str()) {
+        return Err("FORGE_DESKTOP_REPOSITORY_ID_NOT_CONFIRMED".into());
+    }
     let active_checkout_id = repository.get("activeCheckoutId").and_then(Value::as_str)
         .ok_or_else(|| "FORGE_DESKTOP_REPOSITORY_ACTIVE_CHECKOUT_MISSING".to_string())?;
     let all_checkouts = repository.get("checkouts").and_then(Value::as_array)
@@ -525,6 +528,7 @@ async fn read_project_repository(repo_id: String) -> Result<Value, String> {
     }).collect::<Vec<_>>();
     Ok(json!({
         "repository": {
+            "repoId": repo_id,
             "activeCheckoutId": active_checkout_id,
             "checkoutCount": all_checkouts.len(),
             "activeCheckoutCount": active_checkout_count,
@@ -1694,15 +1698,46 @@ async fn read_plugin_management() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn read_tool_surface(repo_id: Option<String>, checkout_id: Option<String>) -> Result<Value, String> {
-    let mut request = json!({});
+async fn read_tool_surface(repo_id: Option<String>, _checkout_id: Option<String>) -> Result<Value, String> {
+    let mut request = json!({
+        "operation": "get",
+        "detail_level": "detail"
+    });
     if let Some(repo_id) = repo_id.filter(|value| !value.trim().is_empty()) {
         request["repo_id"] = Value::String(repo_id);
     }
-    if let Some(checkout_id) = checkout_id.filter(|value| !value.trim().is_empty()) {
-        request["checkout_id"] = Value::String(checkout_id);
-    }
-    call_runtime_tool("controller_capabilities", request).await
+    let raw = call_runtime_tool("rh_status", request).await?;
+    let data = raw.get("data").unwrap_or(&raw);
+    let surface_status = data.get("toolSurfaceStatus");
+    let actual_count = surface_status
+        .and_then(|v| v.get("actualToolCount"))
+        .and_then(Value::as_u64)
+        .or_else(|| data.get("toolSurface").and_then(Value::as_array).map(|a| a.len() as u64))
+        .unwrap_or(0);
+    let capability_count = data.get("capabilityCount").and_then(Value::as_u64).unwrap_or(0);
+    let version = data
+        .get("runtimeGeneration")
+        .and_then(|v| v.get("revision"))
+        .and_then(Value::as_u64)
+        .map(|r| format!("rev-{r}"))
+        .or_else(|| raw.get("version").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "canonical".to_string());
+    let fingerprint = surface_status
+        .and_then(|v| v.get("fingerprint"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Ok(json!({
+        "toolSurface": "forge_canonical",
+        "version": version,
+        "toolSurfaceFingerprint": fingerprint,
+        "toolArchitecture": {
+            "capabilityDescriptorCount": capability_count
+        },
+        "toolExposure": {
+            "exposedToolCount": actual_count
+        },
+        "staleConnector": false
+    }))
 }
 
 #[tauri::command]
@@ -2166,8 +2201,8 @@ fn managed_credential_matches_endpoint(credential_ref: &str, endpoint: &str) -> 
 }
 
 async fn credential_authorization_status(credential_ref: &str, endpoint: &str) -> Result<Value, String> {
-    call_runtime_tool("rh_credential", json!({
-        "operation":"status",
+    call_runtime_tool("rh_access", json!({
+        "operation":"credential_status",
         "credential_ref":credential_ref,
         "endpoint":endpoint,
         "request_id":request_id("credential-status")
@@ -2229,8 +2264,8 @@ async fn managed_api_credential_control(
             if read_managed_api_credential_secret(&credential_ref)?.is_none() {
                 return Err("FORGE_DESKTOP_CREDENTIAL_SECRET_MISSING".into());
             }
-            call_runtime_tool("rh_credential", json!({
-                "operation":"authorize",
+            call_runtime_tool("rh_access", json!({
+                "operation":"credential_authorize",
                 "credential_ref":credential_ref,
                 "endpoint":endpoint,
                 "confirm_authorization":true,
@@ -2239,8 +2274,8 @@ async fn managed_api_credential_control(
         }
         "revoke" => {
             let credential_ref = credential_ref.ok_or("FORGE_DESKTOP_CREDENTIAL_REF_REQUIRED")?;
-            call_runtime_tool("rh_credential", json!({
-                "operation":"revoke",
+            call_runtime_tool("rh_access", json!({
+                "operation":"credential_revoke",
                 "credential_ref":credential_ref,
                 "reason":"revoked from Forge Desktop",
                 "request_id":request_id("credential-revoke")
@@ -2251,8 +2286,8 @@ async fn managed_api_credential_control(
             let rows = load_managed_api_credential_registry()?;
             let row = managed_credential_row(&rows, &credential_ref).cloned()
                 .ok_or("FORGE_DESKTOP_CREDENTIAL_NOT_FOUND")?;
-            let _ = call_runtime_tool("rh_credential", json!({
-                "operation":"revoke",
+            let _ = call_runtime_tool("rh_access", json!({
+                "operation":"credential_revoke",
                 "credential_ref":credential_ref,
                 "reason":"credential deleted from Forge Desktop",
                 "request_id":request_id("credential-delete-revoke")
@@ -2406,353 +2441,8 @@ fn save_local_api_settings(
 
 
 
-const WORKFLOW_POLICIES_SCHEMA_VERSION: u64 = 1;
-
-fn workflow_policies_path() -> Result<PathBuf, String> {
-    let root = dirs::config_dir().ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_DIR_UNAVAILABLE")?;
-    Ok(root.join("com.moretea.forge.desktop").join("workflow-policies.json"))
-}
-
-fn valid_workflow_policy_id(value: &str) -> bool {
-    let trimmed = value.trim();
-    !trimmed.is_empty() && trimmed.len() <= 160 && !trimmed.chars().any(|c| c.is_control())
-}
-
-fn load_workflow_policies_from_path(path: &Path) -> Result<Vec<Value>, String> {
-    let text = match fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_READ_FAILED".into()),
-    };
-    if text.len() > 512 * 1024 {
-        return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID".into());
-    }
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID".to_string())?;
-    if value.get("schemaVersion").and_then(Value::as_u64) != Some(WORKFLOW_POLICIES_SCHEMA_VERSION) {
-        return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID".into());
-    }
-    let rows = value
-        .get("policies")
-        .and_then(Value::as_array)
-        .ok_or("FORGE_DESKTOP_WORKFLOW_POLICIES_INVALID")?;
-    let mut normalized = Vec::with_capacity(rows.len());
-    for row in rows {
-        let workflow_id = row
-            .get("workflowId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if !valid_workflow_policy_id(workflow_id) {
-            continue;
-        }
-        normalized.push(json!({
-            "workflowId": workflow_id,
-            "allowAutoLogin": row.get("allowAutoLogin").and_then(Value::as_bool).unwrap_or(false),
-            "requireApprovalBeforeExternalWrite": row
-                .get("requireApprovalBeforeExternalWrite")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            "notes": row.get("notes").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
-            "updatedAtMs": row.get("updatedAtMs").and_then(Value::as_u64),
-        }));
-    }
-    normalized.sort_by(|a, b| {
-        a.get("workflowId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .cmp(b.get("workflowId").and_then(Value::as_str).unwrap_or(""))
-    });
-    Ok(normalized)
-}
-
-#[cfg(unix)]
-fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<(), String> {
-    let parent = path.parent().ok_or("FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    fs::create_dir_all(parent).map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    let temp = path.with_extension("json.tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .create(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    let payload = json!({
-        "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
-        "policies": policies
-    });
-    file.write_all(payload.to_string().as_bytes())
-        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    fs::rename(&temp, path).map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn persist_workflow_policies_to_path(_path: &Path, _policies: &[Value]) -> Result<(), String> {
-    Err("FORGE_DESKTOP_WORKFLOW_POLICIES_UNSUPPORTED".into())
-}
-
-fn save_workflow_policy_to_path(
-    path: &Path,
-    workflow_id: String,
-    allow_auto_login: bool,
-    require_approval_before_external_write: bool,
-    notes: Option<String>,
-) -> Result<Value, String> {
-    let workflow_id = workflow_id.trim().to_string();
-    if !valid_workflow_policy_id(&workflow_id) {
-        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
-    }
-    let clean_notes = notes
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    if clean_notes.as_ref().is_some_and(|value| value.len() > 500) {
-        return Err("FORGE_DESKTOP_WORKFLOW_POLICY_NOTES_TOO_LONG".into());
-    }
-    let mut rows = load_workflow_policies_from_path(path)?;
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
-    let entry = json!({
-        "workflowId": workflow_id,
-        "allowAutoLogin": allow_auto_login,
-        "requireApprovalBeforeExternalWrite": require_approval_before_external_write,
-        "notes": clean_notes,
-        "updatedAtMs": now_ms,
-    });
-    if let Some(existing) = rows
-        .iter_mut()
-        .find(|row| row.get("workflowId").and_then(Value::as_str) == Some(workflow_id.as_str()))
-    {
-        *existing = entry;
-    } else {
-        rows.push(entry);
-    }
-    rows.sort_by(|a, b| {
-        a.get("workflowId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .cmp(b.get("workflowId").and_then(Value::as_str).unwrap_or(""))
-    });
-    persist_workflow_policies_to_path(path, &rows)?;
-    Ok(json!({
-        "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
-        "policies": rows
-    }))
-}
-
-fn read_workflow_policies() -> Result<Value, String> {
-    let path = workflow_policies_path()?;
-    let rows = load_workflow_policies_from_path(&path)?;
-    Ok(json!({
-        "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
-        "policies": rows
-    }))
-}
-
-fn save_workflow_policy(
-    workflow_id: String,
-    allow_auto_login: bool,
-    require_approval_before_external_write: bool,
-    notes: Option<String>,
-) -> Result<Value, String> {
-    let path = workflow_policies_path()?;
-    save_workflow_policy_to_path(
-        &path,
-        workflow_id,
-        allow_auto_login,
-        require_approval_before_external_write,
-        notes,
-    )
-}
-
-async fn read_workflow_catalog(project_id: Option<String>) -> Result<Value, String> {
-    let mut arguments = json!({});
-    if let Some(project_id) = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    {
-        arguments["project_id"] = Value::String(project_id);
-    }
-    call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": "workflow.control",
-            "action": "list",
-            "arguments": arguments,
-            "request_id": request_id("workflow-catalog-list")
-        }),
-    )
-    .await
-}
-
-async fn uninstall_workflow(
-    workflow_id: String,
-    project_id: Option<String>,
-    expected_revision: Option<u64>,
-) -> Result<Value, String> {
-    let workflow_id = workflow_id.trim().to_string();
-    if !valid_workflow_policy_id(&workflow_id) {
-        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
-    }
-    let mut arguments = json!({ "workflow_id": workflow_id });
-    if let Some(project_id) = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    {
-        arguments["project_id"] = Value::String(project_id);
-    }
-    if let Some(expected_revision) = expected_revision {
-        arguments["expected_revision"] = json!(expected_revision);
-    }
-    call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": "workflow.control",
-            "action": "uninstall",
-            "arguments": arguments,
-            "request_id": request_id("workflow-uninstall")
-        }),
-    )
-    .await
-}
-
-async fn install_workflow_package(
-    bundle: Value,
-    project_id: Option<String>,
-) -> Result<Value, String> {
-    if !bundle.is_object() {
-        return Err("FORGE_DESKTOP_WORKFLOW_BUNDLE_INVALID".into());
-    }
-    let mut arguments = json!({ "bundle": bundle });
-    if let Some(project_id) = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    {
-        arguments["project_id"] = Value::String(project_id);
-    }
-    call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": "workflow.control",
-            "action": "install_package",
-            "arguments": arguments,
-            "request_id": request_id("workflow-install-package")
-        }),
-    )
-    .await
-}
-
-async fn read_workflow_config(
-    workflow_id: String,
-    project_id: Option<String>,
-) -> Result<Value, String> {
-    let workflow_id = workflow_id.trim().to_string();
-    if !valid_workflow_policy_id(&workflow_id) {
-        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
-    }
-    let mut arguments = json!({ "workflow_id": workflow_id });
-    if let Some(project_id) = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    {
-        arguments["project_id"] = Value::String(project_id);
-    }
-    call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": "workflow.control",
-            "action": "get_config",
-            "arguments": arguments,
-            "request_id": request_id("workflow-get-config")
-        }),
-    )
-    .await
-}
-
-async fn save_workflow_config(
-    workflow_id: String,
-    values: Option<Value>,
-    bindings: Option<Value>,
-    project_id: Option<String>,
-) -> Result<Value, String> {
-    let workflow_id = workflow_id.trim().to_string();
-    if !valid_workflow_policy_id(&workflow_id) {
-        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
-    }
-    let mut arguments = json!({ "workflow_id": workflow_id });
-    if let Some(values) = values {
-        if !values.is_object() {
-            return Err("FORGE_DESKTOP_WORKFLOW_CONFIG_VALUES_INVALID".into());
-        }
-        arguments["values"] = values;
-    }
-    if let Some(bindings) = bindings {
-        if !bindings.is_object() {
-            return Err("FORGE_DESKTOP_WORKFLOW_CONFIG_BINDINGS_INVALID".into());
-        }
-        arguments["bindings"] = bindings;
-    }
-    if let Some(project_id) = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    {
-        arguments["project_id"] = Value::String(project_id);
-    }
-    call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": "workflow.control",
-            "action": "save_config",
-            "arguments": arguments,
-            "request_id": request_id("workflow-save-config")
-        }),
-    )
-    .await
-}
-
-async fn set_workflow_lifecycle(
-    workflow_id: String,
-    action: String,
-    project_id: Option<String>,
-    expected_revision: Option<u64>,
-) -> Result<Value, String> {
-    let workflow_id = workflow_id.trim().to_string();
-    if !valid_workflow_policy_id(&workflow_id) {
-        return Err("FORGE_DESKTOP_WORKFLOW_ID_INVALID".into());
-    }
-    if !matches!(action.as_str(), "activate" | "deactivate") {
-        return Err("FORGE_DESKTOP_WORKFLOW_ACTION_UNSUPPORTED".into());
-    }
-    let mut arguments = json!({
-        "workflow_id": workflow_id
-    });
-    if let Some(project_id) = project_id
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-    {
-        arguments["project_id"] = Value::String(project_id);
-    }
-    if let Some(expected_revision) = expected_revision {
-        arguments["expected_revision"] = json!(expected_revision);
-    }
-    call_runtime_tool(
-        "capability_execute",
-        json!({
-            "capability_id": "workflow.control",
-            "action": action,
-            "arguments": arguments,
-            "request_id": request_id("workflow-lifecycle")
-        }),
-    )
-    .await
-}
+mod workflows;
+use workflows::*;
 
 async fn read_event_rules(limit: Option<u64>) -> Result<Value, String> {
     let limit = limit.unwrap_or(50);
@@ -3585,16 +3275,21 @@ async fn read_agent_git_diff_runtime(
 ) -> Result<Value, String> {
     if repo_id.trim().is_empty() { return Err("FORGE_DESKTOP_REPOSITORY_REQUIRED".into()); }
     validate_agent_checkout_binding(Some(repo_id), checkout_id, false)?;
-    let mut request = agent_git_diff_arguments(staged);
-    request["repo_id"] = Value::String(repo_id.to_string());
-    request["request_id"] = Value::String(request_id("desktop-agent-git-diff"));
+    let mut arguments = agent_git_diff_arguments(staged);
+    if let Some(paths) = paths {
+        arguments["paths"] = json!(paths);
+    }
+    let mut request = json!({
+        "capability_id": "repository.git",
+        "action": "diff",
+        "repo_id": repo_id,
+        "arguments": arguments,
+        "request_id": request_id("desktop-agent-git-diff")
+    });
     if let Some(checkout_id) = checkout_id {
         request["checkout_id"] = Value::String(checkout_id.to_string());
     }
-    if let Some(paths) = paths {
-        request["paths"] = json!(paths);
-    }
-    let result = call_runtime_tool("repository_git_diff", request).await?;
+    let result = call_runtime_tool("capability_execute", request).await?;
     let diff = result.get("diff").cloned()
         .ok_or_else(|| "FORGE_DESKTOP_GIT_DIFF_RESULT_INVALID".to_string())?;
     if diff.get("repoId").and_then(Value::as_str) != Some(repo_id)
@@ -3614,11 +3309,17 @@ async fn read_agent_git_diff_for_review(
     paths: Option<&[String]>,
 ) -> Result<Value, String> {
     let mut diff = read_agent_git_diff_runtime(repo_id, checkout_id, staged, paths).await?;
-    let mut request = json!({ "repo_id": repo_id, "refresh": true });
+    let mut request = json!({
+        "capability_id": "repository.git",
+        "action": "status",
+        "repo_id": repo_id,
+        "arguments": { "refresh": true },
+        "request_id": request_id("desktop-agent-git-status")
+    });
     if let Some(checkout_id) = checkout_id {
         request["checkout_id"] = Value::String(checkout_id.to_string());
     }
-    let result = call_runtime_tool("repository_git_status", request).await?;
+    let result = call_runtime_tool("capability_execute", request).await?;
     let status = result.get("status")
         .ok_or_else(|| "FORGE_DESKTOP_GIT_STATUS_RESULT_INVALID".to_string())?;
     if status.get("repoId").and_then(Value::as_str) != Some(repo_id)
@@ -4145,6 +3846,9 @@ fn is_bot_extension_tool(name: &str) -> bool {
             | "forge_workflow_get_config"
             | "forge_workflow_save_config"
             | "forge_workflow_lifecycle"
+            | "forge_task_list"
+            | "forge_task_admit"
+            | "forge_task_revise"
     )
 }
 
@@ -4281,10 +3985,81 @@ fn bot_extension_tool_catalog() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_task_list",
+                "description": "List or search existing canonical Forge Requirements (tasks) in Bot mode (read-only). Always check before admitting a new task so follow-ups reuse or revise the existing Requirement instead of creating duplicates.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "maxLength": 160 },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_task_admit",
+                "description": "Admit (create or idempotently reuse) a canonical Forge Requirement for an explicit deliverable or ongoing follow-up delegation in Bot mode. Do not call for pure questions, chitchat, or read-only queries.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "requirementId": { "type": "string", "minLength": 3, "maxLength": 128 },
+                        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+                        "outcome": { "type": "string", "minLength": 1, "maxLength": 1500 },
+                        "acceptanceCriteria": {
+                            "type": "array",
+                            "items": { "type": "string", "minLength": 1, "maxLength": 300 },
+                            "maxItems": 20
+                        },
+                        "projectId": { "type": "string", "minLength": 1, "maxLength": 160 },
+                        "taskStatus": { "type": "string", "enum": ["planned", "active", "waiting_for_user"] },
+                        "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"] }
+                    },
+                    "required": ["title", "outcome"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_task_revise",
+                "description": "Update an existing canonical Forge Requirement (with optimistic expectedRevision) when continuing or refining an already-admitted task.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "requirementId": { "type": "string", "minLength": 1, "maxLength": 160 },
+                        "expectedRevision": { "type": "integer", "minimum": 1 },
+                        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+                        "outcome": { "type": "string", "minLength": 1, "maxLength": 1500 },
+                        "acceptanceCriteria": {
+                            "type": "array",
+                            "items": { "type": "string", "minLength": 1, "maxLength": 300 },
+                            "maxItems": 20
+                        },
+                        "taskStatus": { "type": "string", "enum": ["planned", "active", "waiting_for_user", "done", "cancelled"] },
+                        "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"] }
+                    },
+                    "required": ["requirementId", "expectedRevision", "title", "outcome"],
+                    "additionalProperties": false
+                }
+            }
+        }),
     ]
 }
 
+mod bot_tasks;
+use bot_tasks::{run_bot_task_tool, extract_bot_requirement_admission};
+
 async fn run_bot_extension_tool(tool_name: &str, mut arguments: Value) -> Result<Value, String> {
+    if matches!(tool_name, "forge_task_list" | "forge_task_admit" | "forge_task_revise") {
+        return run_bot_task_tool(tool_name, arguments).await;
+    }
     let (capability_id, action) = match tool_name {
         "forge_ext_catalog" => ("controller.extensions", "catalog".to_string()),
         "forge_ext_query" => ("controller.extensions", "query_subsystem".to_string()),
@@ -5477,8 +5252,29 @@ async fn read_codex_chatgpt_status() -> Result<Value, String> {
     }
 }
 
+struct WarmCodexAppServer {
+    codex_bin: String,
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    sequence: u64,
+    last_used: std::time::Instant,
+}
+
+fn codex_login_cache() -> &'static tokio::sync::RwLock<Option<(String, std::time::Instant)>> {
+    static CACHE: std::sync::OnceLock<tokio::sync::RwLock<Option<(String, std::time::Instant)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+}
+
+fn codex_app_server_pool() -> &'static tokio::sync::Mutex<Option<WarmCodexAppServer>> {
+    static POOL: std::sync::OnceLock<tokio::sync::Mutex<Option<WarmCodexAppServer>>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
 async fn login_codex_chatgpt() -> Result<Value, String> {
     use std::process::Stdio;
+    *codex_login_cache().write().await = None;
+    *codex_app_server_pool().lock().await = None;
     let codex_bin = resolve_codex_executable()?;
     let mut cmd = tokio::process::Command::new(&codex_bin);
     cmd.args(["-c", "forced_login_method=\"chatgpt\"", "login"])
@@ -5515,50 +5311,24 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let codex_bin = resolve_codex_executable()?;
-    let mut cli_signed_in = false;
-    {
-        let mut status_cmd = tokio::process::Command::new(&codex_bin);
-        status_cmd
-            .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
-            .env_remove("OPENAI_API_KEY")
-            .env_remove("OPENAI_BASE_URL")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        if let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(5), status_cmd.output()).await {
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let lower = combined.to_ascii_lowercase();
-            if output.status.success() && lower.contains("logged in using chatgpt") {
-                cli_signed_in = true;
-            } else if lower.contains("not logged in") || !output.status.success() {
-                return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
-            }
-        }
-    }
     let thread_cwd = env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("/tmp"))
         .to_string_lossy()
         .to_string();
 
-    let mut cmd = tokio::process::Command::new(&codex_bin);
-    cmd.args(["-c", "forced_login_method=\"chatgpt\"", "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"])
-        .current_dir(&thread_cwd)
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("OPENAI_BASE_URL")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-
-    let mut child = cmd.spawn().map_err(|_| "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())?;
-    let mut stdin = child.stdin.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
-    let stdout = child.stdout.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
-    let mut lines = BufReader::new(stdout).lines();
+    // Serialize codex_chatgpt turns & reuse warm codex app-server to prevent unbounded CPU/process spikes.
+    let mut pool_guard = loop {
+        tokio::select! {
+            _ = cancel_receiver.changed() => {
+                if *cancel_receiver.borrow() {
+                    return Err("FORGE_DESKTOP_API_TURN_CANCELLED".into());
+                }
+            }
+            guard = codex_app_server_pool().lock() => {
+                break guard;
+            }
+        }
+    };
 
     let mut tool_events: Vec<Value> = Vec::new();
     let mut total_calls = 0usize;
@@ -5572,16 +5342,6 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         let parameters = tool.pointer("/function/parameters").cloned().unwrap_or_else(|| json!({ "type": "object" }));
         Some(json!({ "name": name, "description": description, "inputSchema": parameters }))
     }).collect();
-
-    let mut sequence: u64 = 0;
-    macro_rules! codex_send {
-        ($payload:expr) => {{
-            let mut raw = serde_json::to_string(&$payload).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
-            raw.push('\n');
-            stdin.write_all(raw.as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
-            stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
-        }};
-    }
 
     async fn read_rpc_message(
         lines: &mut tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
@@ -5620,43 +5380,143 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         }
     }
 
-    // 1. initialize
-    sequence += 1;
-    let init_id = sequence;
-    let mut init_params = json!({ "clientInfo": { "name": "forge-desktop", "title": "Forge Desktop", "version": "0.1.0" } });
-    if !dynamic_tools.is_empty() {
-        init_params["capabilities"] = json!({ "experimentalApi": true });
-    }
-    codex_send!(json!({ "id": init_id, "method": "initialize", "params": init_params }));
-    loop {
-        let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
-        if msg.get("id").and_then(Value::as_u64) == Some(init_id) && msg.get("method").is_none() {
-            if msg.get("error").is_some() { return Err("FORGE_DESKTOP_CODEX_INIT_REJECTED".into()); }
-            break;
+    let mut warm_session = match pool_guard.take() {
+        Some(mut existing) => {
+            if existing.codex_bin == codex_bin
+                && existing.last_used.elapsed() < std::time::Duration::from_secs(600)
+                && matches!(existing.child.try_wait(), Ok(None))
+            {
+                Some(existing)
+            } else {
+                let _ = existing.child.start_kill();
+                None
+            }
         }
+        None => None,
+    };
+
+    if warm_session.is_none() {
+        let mut cli_signed_in = {
+            let guard = codex_login_cache().read().await;
+            guard.as_ref().is_some_and(|(bin, at)| {
+                bin == &codex_bin && at.elapsed() < std::time::Duration::from_secs(600)
+            })
+        };
+        if !cli_signed_in {
+            let mut status_cmd = tokio::process::Command::new(&codex_bin);
+            status_cmd
+                .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
+                .env_remove("OPENAI_API_KEY")
+                .env_remove("OPENAI_BASE_URL")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            if let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(5), status_cmd.output()).await {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let lower = combined.to_ascii_lowercase();
+                if output.status.success() && lower.contains("logged in using chatgpt") {
+                    cli_signed_in = true;
+                    *codex_login_cache().write().await = Some((codex_bin.clone(), std::time::Instant::now()));
+                } else if lower.contains("not logged in") || !output.status.success() {
+                    return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
+                }
+            }
+        }
+
+        let mut cmd = tokio::process::Command::new(&codex_bin);
+        cmd.args(["-c", "forced_login_method=\"chatgpt\"", "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"])
+            .current_dir(&thread_cwd)
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("OPENAI_BASE_URL")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+
+        let mut child = cmd.spawn().map_err(|_| "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())?;
+        let mut stdin = child.stdin.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
+        let stdout = child.stdout.take().ok_or("FORGE_DESKTOP_CODEX_PIPE_FAILED")?;
+        let mut lines = BufReader::new(stdout).lines();
+        let mut sequence: u64 = 1;
+
+        let init_params = json!({
+            "clientInfo": { "name": "forge-desktop", "title": "Forge Desktop", "version": "0.1.0" },
+            "capabilities": { "experimentalApi": true },
+        });
+        let mut raw = serde_json::to_string(&json!({ "id": sequence, "method": "initialize", "params": init_params }))
+            .map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+        raw.push('\n');
+        stdin.write_all(raw.as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        loop {
+            let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+            if msg.get("id").and_then(Value::as_u64) == Some(sequence) && msg.get("method").is_none() {
+                if msg.get("error").is_some() { return Err("FORGE_DESKTOP_CODEX_INIT_REJECTED".into()); }
+                break;
+            }
+        }
+        stdin.write_all(b"{\"method\":\"initialized\"}\n").await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+
+        if !cli_signed_in {
+            sequence += 1;
+            let acct_id = sequence;
+            let mut acct_raw = serde_json::to_string(&json!({ "id": acct_id, "method": "account/read", "params": { "refreshToken": false } }))
+                .map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+            acct_raw.push('\n');
+            stdin.write_all(acct_raw.as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+            stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+            loop {
+                let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
+                if msg.get("id").and_then(Value::as_u64) == Some(acct_id) && msg.get("method").is_none() {
+                    let acct_type = msg.pointer("/result/account/type").and_then(Value::as_str);
+                    if acct_type != Some("chatgpt") {
+                        *codex_login_cache().write().await = None;
+                        return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
+                    }
+                    *codex_login_cache().write().await = Some((codex_bin.clone(), std::time::Instant::now()));
+                    break;
+                }
+            }
+        }
+
+        warm_session = Some(WarmCodexAppServer {
+            codex_bin: codex_bin.clone(),
+            child,
+            stdin,
+            lines,
+            sequence,
+            last_used: std::time::Instant::now(),
+        });
     }
-    codex_send!(json!({ "method": "initialized" }));
+
+    let session = warm_session.expect("warm codex session initialized");
+    let WarmCodexAppServer {
+        codex_bin: _,
+        mut child,
+        mut stdin,
+        mut lines,
+        mut sequence,
+        last_used: _,
+    } = session;
+
+    macro_rules! codex_send {
+        ($payload:expr) => {{
+            let mut raw = serde_json::to_string(&$payload).map_err(|_| "FORGE_DESKTOP_CODEX_JSON_ERROR")?;
+            raw.push('\n');
+            stdin.write_all(raw.as_bytes()).await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+            stdin.flush().await.map_err(|_| "FORGE_DESKTOP_CODEX_WRITE_FAILED")?;
+        }};
+    }
 
     host.emit_model_progress(json!({
         "conversationId": conversation_id, "phase": "started", "provider": "codex_chatgpt"
     }));
-
-    // 2. account/read (skipped when fast CLI status already confirmed ChatGPT login)
-    if !cli_signed_in {
-        sequence += 1;
-        let acct_id = sequence;
-        codex_send!(json!({ "id": acct_id, "method": "account/read", "params": { "refreshToken": false } }));
-        loop {
-            let msg = read_rpc_message(&mut lines, cancel_receiver, None).await?;
-            if msg.get("id").and_then(Value::as_u64) == Some(acct_id) && msg.get("method").is_none() {
-                let acct_type = msg.pointer("/result/account/type").and_then(Value::as_str);
-                if acct_type != Some("chatgpt") {
-                    return Err("FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED".into());
-                }
-                break;
-            }
-        }
-    }
 
     // 3. thread/start (sandbox locked to read-only so all tool actions go through Forge)
     sequence += 1;
@@ -5712,6 +5572,8 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     let mut final_response = String::new();
     let mut streamed_response = String::new();
     let mut last_codex_error: Option<(Option<String>, String)> = None;
+    let mut latest_requirement_id: Option<String> = None;
+    let mut latest_requirement_admission: Option<Value> = None;
     loop {
         let msg = read_rpc_message(&mut lines, cancel_receiver, last_effect_request_id.as_deref()).await?;
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
@@ -5783,7 +5645,14 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                                     "name": name, "ok": false, "status": "running",
                                     "processId": process_id, "requestId": effect_request_id, "toolCallId": call_id
                                 }));
-                                let _ = child.kill().await;
+                                *pool_guard = Some(WarmCodexAppServer {
+                                    codex_bin: codex_bin.clone(),
+                                    child,
+                                    stdin,
+                                    lines,
+                                    sequence,
+                                    last_used: std::time::Instant::now(),
+                                });
                                 return Ok(with_local_turn_receipts(
                                     local_api_process_pause(process_id, total_calls + 1, &tool_events),
                                     &token_totals, &provider_timings,
@@ -5802,6 +5671,12 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                 total_calls += 1;
                 if effectful {
                     last_effect_request_id = effect_request_id.clone();
+                }
+                if ok {
+                    if let Some((req_id, admission)) = extract_bot_requirement_admission(&name, &result) {
+                        latest_requirement_id = Some(req_id);
+                        latest_requirement_admission = Some(admission);
+                    }
                 }
                 let serialized = result.to_string();
                 let bounded = if serialized.chars().count() > LOCAL_API_TOOL_RESULT_MAX_CHARS {
@@ -5879,7 +5754,18 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         } else if method == "turn/completed" {
             if params.and_then(|p| p.pointer("/turn/id")).and_then(Value::as_str) == Some(turn_id.as_str()) {
                 let status = params.and_then(|p| p.pointer("/turn/status")).and_then(Value::as_str).unwrap_or("unknown");
-                let _ = child.kill().await;
+                if status == "completed" {
+                    *pool_guard = Some(WarmCodexAppServer {
+                        codex_bin: codex_bin.clone(),
+                        child,
+                        stdin,
+                        lines,
+                        sequence,
+                        last_used: std::time::Instant::now(),
+                    });
+                } else {
+                    let _ = child.kill().await;
+                }
                 if status != "completed" {
                     let turn_err_msg = params
                         .and_then(|p| p.pointer("/turn/error/message"))
@@ -5914,8 +5800,11 @@ async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                         last_effect_request_id.as_deref(),
                     ));
                 }
+                let mut payload = json!({ "output": output_text, "toolActivityCount": total_calls, "toolEvents": tool_events });
+                if let Some(ref req_id) = latest_requirement_id { payload["requirementId"] = json!(req_id); }
+                if let Some(ref adm) = latest_requirement_admission { payload["requirementAdmission"] = adm.clone(); }
                 return Ok(with_local_turn_receipts(
-                    json!({ "output": output_text, "toolActivityCount": total_calls, "toolEvents": tool_events }),
+                    payload,
                     &token_totals,
                     &provider_timings,
                 ));
@@ -6052,12 +5941,12 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
         };
         format!("You are the Forge Desktop local API agent working in registered repository {id}, checkout {checkout}. Use the supplied tools for real facts and repository operations. All calls execute through existing Forge authority in the local process, never through a remote MCP hop. Use forge_extensions when installed Skill, Agent Profile, executor, Command, or Hook availability can change the answer; discovery is read-only and does not execute or activate the extension. Treat Agent Profile frontmatter such as tools, permissionMode, MCP servers, and hooks as non-authoritative metadata: only Forge AccessPolicy and runtime authorities govern effects. Use forge_project only when exact Project, Requirement, Plan, or Autopilot semantic state can change the answer. Use forge_context to discover Forge capabilities or schemas only when availability can change the next action, and forge_status only for runtime readiness or blocked-state diagnostics. Before forge_capability_execute, read controller.plugins with forge_context and follow its current action schema/policy; this slice only executes controller.plugins get/install_official, while other capabilities remain discovery-only until their protocol-neutral owner is exposed. Ordinary source execution should stay on the direct repository tools. Never invent a file, command result, Requirement or Plan state. Tools with effects require a pinned checkout and this repository's persistent Forge AccessPolicy to be Full Access. {access_mode} Never claim an operation succeeded unless its tool result confirms it. {cognitive_guidance}")
     } else {
-        "You are the Forge Desktop assistant (Bot Mode). No code repository is attached, so repository file/command tools are disabled—ask the user to bind a project if they need code edits. However, you CAN use forge_ext_catalog, forge_ext_query, forge_ext_invoke, and forge_ext_save_component to inspect or operate the user's installed Subsystems and Component Library.".to_string()
+        "You are the Forge Desktop assistant (Bot Mode). No code repository is attached, so repository file/command tools are disabled—ask the user to bind a project if they need code edits. However, you CAN use forge_ext_catalog, forge_ext_query, forge_ext_invoke, and forge_ext_save_component to inspect or operate the user's installed Subsystems and Component Library, AND you can use forge_task_list, forge_task_admit, and forge_task_revise to register or update canonical Forge Requirements when the user gives an explicit deliverable or ongoing follow-up delegation (e.g. '继续推进...', '帮我跟踪...', '定期...'). Always call forge_task_list first on follow-ups so '继续' reuses or revises the matching Requirement instead of creating duplicates; never call forge_task_admit/forge_task_revise for pure questions, chitchat, or read-only queries.".to_string()
     };
     // Pure response presentation contract. Choice buttons only prepare a user
     // reply; no model-emitted action grants permissions or runs code.
     let system_instruction = format!(
-        "{system_instruction} For rich structured cards (KPI metrics, key-value facts, interactive lists, tables, progress bars, callouts, or action buttons), you may emit a fenced ~~~forge-component JSON block with componentId (e.g. \"declarative_json\" or an installed component id) and payload containing title, subtitle, badge, tone, and blocks (each block has type: kpi_row|key_value|list|table|progress|callout|actions|text|divider). If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Use ordinary Markdown for text, tables, lists, and fenced code. Do not fabricate private reasoning content."
+        "{system_instruction} When a user task produces a reusable structured result (such as checklists, schedules, renewals, comparisons, metrics, status digests, or structured records): you MUST call forge_ext_catalog first to inspect already-installed components and reuse a compatible installed componentId (matching its expected payload fields) if one exists; ONLY when no compatible installed componentId exists in forge_ext_catalog may you emit a fenced ~~~forge-component JSON block with a concrete snake_case componentId (not \"declarative_json\") and a structured domain data \"payload\" object (without raw SDUI keys like \"blocks\"/\"sections\"/\"nodes\"/\"children\"/\"type\"/\"kind\"), alongside a concise readable Markdown summary and one brief sentence explaining what the proposed private display component will show. Never auto-install or call forge_ext_save_component before the user explicitly confirms; after confirmation, save a declarative_json template bound to that componentId's payload fields. For one-off ad-hoc rich cards, you may emit ~~~forge-component with componentId \"declarative_json\" and payload containing title, subtitle, badge, tone, and blocks (kpi_row|key_value|list|table|progress|callout|actions|text|divider). If a user decision is required, you may add a fenced ~~~forge-options JSON block with keys prompt and options; each option has label and value (2-8 entries). These buttons only fill the user's draft, they do not execute tools or approve effects. Do not fabricate private reasoning content."
     );
     compact_local_api_history(&mut history);
     if is_codex_chatgpt {
@@ -6240,7 +6129,8 @@ async fn run_local_api_turn_with_config<H: LocalApiHost + Sync>(
             }
             history.push(message);
         }
-        if repo_id.is_none() || requests.is_empty()
+        if (repo_id.is_none() && requests.iter().any(|req| !is_bot_extension_tool(&req.1)))
+            || requests.is_empty()
             || requests.len() > LOCAL_API_TOOL_CALLS_PER_ROUND {
             return Err(contextualize_api_turn_error(
                 "FORGE_DESKTOP_API_TOOL_BUDGET_EXCEEDED".into(), last_effect_request_id.as_deref()
@@ -6455,6 +6345,9 @@ fn main() {
     }
     if mode.as_deref() == Some("--native-bridge") {
         std::process::exit(native_bridge::run());
+    }
+    if mode.as_deref() == Some("--native-bridge-worker") {
+        std::process::exit(native_bridge::run_worker());
     }
     tauri::Builder::default()
         .manage(LocalApiTurnRegistry::default())

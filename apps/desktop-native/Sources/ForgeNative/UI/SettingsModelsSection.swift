@@ -3,8 +3,14 @@ import SwiftUI
 /// Model routing policy, provider profiles, connectivity tests, and managed API keys (#649 C06).
 struct SettingsModelsSection: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+  }
 
   @State private var testingProviderId: String?
   @State private var modelStatusNotice: (text: String, isError: Bool)?
@@ -29,57 +35,101 @@ struct SettingsModelsSection: View {
     let effectiveRouting = routingStore.policy.resolveEffectiveSelection(
       availableModelIds: availableModelIds)
 
-    VStack(alignment: .leading, spacing: 24) {
-      ForgeOpenSection(
-        "智能模型编排与路由",
-        subtitle: "默认由 Forge 按任务复杂度自动匹配模型，也可固定偏好或严格锁定单一模型。"
-      ) {
-        VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 26) {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("路由策略")
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+
+        HStack(spacing: 12) {
+          Text("模式")
+            .font(.system(size: 12.5))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer()
+          ForgeSegmentedControl(
+            options: DetaillessRoutingSelectionMode.allCases,
+            selection: $routingStore.policy.selectionMode,
+            title: { mode in
+              switch mode {
+              case .auto: return "自动"
+              case .preference: return "偏好"
+              case .strictPin: return "锁定"
+              }
+            }
+          )
+        }
+
+        if routingStore.policy.selectionMode == .auto {
           HStack(spacing: 12) {
-            Text("路由模式")
-              .font(.system(size: 12, weight: .medium))
+            Text("目标")
+              .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.secondary.color)
-              .frame(width: 72, alignment: .leading)
+            Spacer()
             ForgeSegmentedControl(
-              options: DetaillessRoutingSelectionMode.allCases,
-              selection: $routingStore.policy.selectionMode,
-              title: { $0.label }
+              options: DetaillessAutoOptimizeTarget.allCases,
+              selection: $routingStore.policy.optimizeFor,
+              title: { target in
+                switch target {
+                case .balanced: return "均衡"
+                case .quality: return "质量"
+                case .speed: return "速度"
+                case .cost: return "成本"
+                }
+              }
             )
           }
-
-          if routingStore.policy.selectionMode == .auto {
-            HStack(spacing: 12) {
-              Text("Auto 目标")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.ink.secondary.color)
-                .frame(width: 72, alignment: .leading)
-              ForgeSegmentedControl(
-                options: DetaillessAutoOptimizeTarget.allCases,
-                selection: $routingStore.policy.optimizeFor,
-                title: { $0.label }
-              )
+        } else {
+          HStack(spacing: 12) {
+            Text("首选模型")
+              .font(.system(size: 12.5))
+              .foregroundStyle(theme.ink.secondary.color)
+            Spacer()
+            ForgeFlatMenuTrigger(
+              systemName: "cpu",
+              helpText: "选择全局首选模型",
+              title: routingStore.policy.preferredModelId ?? "自动"
+            ) {
+              Button("自动") {
+                routingStore.policy.preferredModelId = nil
+              }
+              if !availableModelIds.isEmpty {
+                Divider()
+                ForEach(availableModelIds, id: \.self) { modelId in
+                  Button {
+                    routingStore.policy.preferredModelId = modelId
+                  } label: {
+                    if routingStore.policy.preferredModelId == modelId {
+                      Label(modelId, systemImage: "checkmark")
+                    } else {
+                      Text(modelId)
+                    }
+                  }
+                }
+              }
             }
-          } else {
+          }
+
+          if routingStore.policy.selectionMode == .preference {
             HStack(spacing: 12) {
-              Text("首选模型")
-                .font(.system(size: 12, weight: .medium))
+              Text("备选模型")
+                .font(.system(size: 12.5))
                 .foregroundStyle(theme.ink.secondary.color)
-                .frame(width: 72, alignment: .leading)
+              Spacer()
               ForgeFlatMenuTrigger(
-                systemName: "cpu",
-                helpText: "选择全局首选模型",
-                title: routingStore.policy.preferredModelId ?? "未指定（回退 Auto）"
+                systemName: "arrow.triangle.branch",
+                helpText: "降级备选模型",
+                title: routingStore.policy.fallbackModelId ?? "自动"
               ) {
-                Button("清除首选（回退 Auto）") {
-                  routingStore.policy.preferredModelId = nil
+                Button("自动") {
+                  routingStore.policy.fallbackModelId = nil
                 }
                 if !availableModelIds.isEmpty {
                   Divider()
                   ForEach(availableModelIds, id: \.self) { modelId in
                     Button {
-                      routingStore.policy.preferredModelId = modelId
+                      routingStore.policy.fallbackModelId = modelId
                     } label: {
-                      if routingStore.policy.preferredModelId == modelId {
+                      if routingStore.policy.fallbackModelId == modelId {
                         Label(modelId, systemImage: "checkmark")
                       } else {
                         Text(modelId)
@@ -89,83 +139,35 @@ struct SettingsModelsSection: View {
                 }
               }
             }
-
-            if routingStore.policy.selectionMode == .preference {
-              HStack(spacing: 12) {
-                Text("降级备选")
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .frame(width: 72, alignment: .leading)
-                ForgeFlatMenuTrigger(
-                  systemName: "arrow.triangle.branch",
-                  helpText: "当首选模型不可用时的降级模型",
-                  title: routingStore.policy.fallbackModelId ?? "自动选择可用模型"
-                ) {
-                  Button("自动选择可用模型") {
-                    routingStore.policy.fallbackModelId = nil
-                  }
-                  if !availableModelIds.isEmpty {
-                    Divider()
-                    ForEach(availableModelIds, id: \.self) { modelId in
-                      Button {
-                        routingStore.policy.fallbackModelId = modelId
-                      } label: {
-                        if routingStore.policy.fallbackModelId == modelId {
-                          Label(modelId, systemImage: "checkmark")
-                        } else {
-                          Text(modelId)
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
           }
+        }
 
-          ForgeListContainer {
-            ForgeListRow(verticalPadding: 8) {
-              HStack {
-                Text("当前生效策略")
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.secondary.color)
-                Spacer()
-                HStack(spacing: 6) {
-                  if let chosen = effectiveRouting.modelId, !chosen.isEmpty {
-                    ForgeMetaBadge(
-                      text: chosen,
-                      tone: effectiveRouting.fellBack ? .caution : .positive
-                    )
-                  } else if routingStore.policy.selectionMode == .strictPin {
-                    ForgeMetaBadge(text: "无匹配模型（fail-closed）", tone: .critical)
-                  }
-                  Text(effectiveRouting.precedence)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(theme.ink.primary.color)
-                }
-              }
-            }
-            ForgeListRow(showDivider: false, verticalPadding: 8) {
-              HStack {
-                Text("优先级顺序")
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.secondary.color)
-                Spacer()
-                Text(DetaillessRoutingPolicy.precedenceOrder.joined(separator: " > "))
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(theme.ink.tertiary.color)
-              }
-            }
+        HStack(spacing: 8) {
+          Text("当前生效")
+            .font(.system(size: 12.5))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer()
+          if let chosen = effectiveRouting.modelId, !chosen.isEmpty {
+            ForgeMetaBadge(
+              text: chosen,
+              tone: effectiveRouting.fellBack ? .caution : .positive
+            )
+          } else if routingStore.policy.selectionMode == .strictPin {
+            ForgeMetaBadge(text: "无匹配模型", tone: .critical)
           }
+          Text(effectiveRouting.precedence)
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
         }
       }
 
       if let notice = modelStatusNotice {
         HStack(spacing: 8) {
-          Image(systemName: notice.isError ? "exclamationmark.triangle" : "checkmark.circle")
-            .font(.system(size: 11.5))
-            .foregroundStyle(
-              notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+          ForgeIcon(
+            systemName: notice.isError ? "exclamationmark.triangle" : "checkmark.circle", size: 11.5
+          )
+          .foregroundStyle(
+            notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
           Text(notice.text)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
@@ -181,66 +183,71 @@ struct SettingsModelsSection: View {
         )
       }
 
-      ForgeOpenSection(
-        "已配置模型服务",
-        subtitle: "选择当前对话默认模型服务，或发起最小化连通性探测。"
-      ) {
+      Rectangle()
+        .fill(theme.strokes.hairline.color.opacity(0.6))
+        .frame(height: 0.5)
+
+      VStack(alignment: .leading, spacing: 10) {
+        Text("模型服务")
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+
         ForgeListContainer {
           let isCodexSelected = model.selectedProvider == "codex_chatgpt"
           let codexStatus = model.codexChatgptStatus
           let codexBadge: (text: String, tone: ForgeNeutralTone) = {
-            if model.codexChatgptChecking { return ("检测中…", .neutral) }
+            if model.codexChatgptChecking { return ("检测中", .neutral) }
             guard let codexStatus else { return ("未检测", .neutral) }
             if codexStatus.signedIn {
               if let plan = codexStatus.planType, !plan.isEmpty {
-                return ("已登录 · \(plan)", .positive)
+                return (plan, .positive)
               }
               return ("已登录", .positive)
             }
-            return codexStatus.installed ? ("未登录 ChatGPT", .caution) : ("未检测到 Codex", .neutral)
+            return codexStatus.installed ? ("未登录", .caution) : ("未安装", .neutral)
           }()
           let codexSubtitle: String = {
             if let email = codexStatus?.email, !email.isEmpty, codexStatus?.signedIn == true {
-              return "账号：\(email) · 工具执行全走 Forge 底层控制面"
+              return email
             }
-            return "通过本地 Codex App Server 登录态调用，工具执行全走 Forge 底层控制面"
+            return "Codex 订阅额度"
           }()
           ForgeListRow(showDivider: false, selected: isCodexSelected, verticalPadding: 10) {
             HStack(spacing: 10) {
               VStack(alignment: .leading, spacing: 2) {
-                Text("ChatGPT（Codex 订阅额度）")
-                  .font(.system(size: 12.5, weight: isCodexSelected ? .semibold : .medium))
+                Text("ChatGPT · Codex")
+                  .font(.system(size: 13, weight: isCodexSelected ? .semibold : .medium))
                   .foregroundStyle(theme.ink.primary.color)
+                  .lineLimit(1)
                 Text(codexSubtitle)
-                  .font(.system(size: 10.5))
+                  .font(.system(size: 11))
                   .foregroundStyle(theme.ink.tertiary.color)
                   .lineLimit(1)
-                  .truncationMode(.middle)
               }
-              Spacer()
+              Spacer(minLength: 8)
               ForgeMetaBadge(text: codexBadge.text, tone: codexBadge.tone, showDot: true)
-              Button(model.codexChatgptChecking ? "检查中…" : "检查") {
+              Button(model.codexChatgptChecking ? "检查中" : "检查") {
                 Task { await model.refreshCodexChatgptStatus() }
               }
               .buttonStyle(.forgeGhost)
               .disabled(model.codexChatgptChecking || model.codexChatgptLoggingIn)
 
               if codexStatus?.installed == true && codexStatus?.signedIn != true {
-                Button(model.codexChatgptLoggingIn ? "登录中…" : "登录 ChatGPT") {
+                Button(model.codexChatgptLoggingIn ? "登录中" : "登录") {
                   Task {
                     do {
                       try await model.loginCodexChatgpt()
                       if model.codexChatgptStatus?.signedIn == true {
-                        modelStatusNotice = ("ChatGPT（Codex 订阅额度）已登录就绪。", false)
+                        modelStatusNotice = ("ChatGPT · Codex 已登录就绪。", false)
                       } else {
-                        modelStatusNotice = ("未能确认 ChatGPT 登录态，请重试。", true)
+                        modelStatusNotice = ("未能确认登录态，请重试。", true)
                       }
                     } catch {
-                      modelStatusNotice = ("ChatGPT 登录失败：\(error.localizedDescription)", true)
+                      modelStatusNotice = ("登录失败：\(error.localizedDescription)", true)
                     }
                   }
                 }
-                .buttonStyle(.forgeSecondary)
+                .buttonStyle(.forgePrimary)
                 .disabled(model.codexChatgptLoggingIn || model.codexChatgptChecking)
               }
 

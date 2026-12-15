@@ -7,15 +7,31 @@ enum InboxFilterTab: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 }
 
-/// True #743 Inbox: decisions, delivered outcomes, and genuine failures only.
+/// Spatial Decision Stage for Inbox (#743):
+/// Bento triage filter tiles + Master-Detail spatial decision canvas (zero SaaS ticket tables).
 struct InboxWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @Binding var sidebarCollapsed: Bool
   let onContinueInBot: (String) -> Void
-  @State private var lastDecision: String?
+
+  init(
+    model: NativeWorkspace,
+    sidebarCollapsed: Binding<Bool>,
+    onContinueInBot: @escaping (String) -> Void
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+    self._sidebarCollapsed = sidebarCollapsed
+    self.onContinueInBot = onContinueInBot
+  }
+
   @State private var filter: InboxFilterTab = .pending
+  @State private var selectedCategory: DetaillessInboxCategory? = nil
+  @State private var selectedItemId: String? = nil
   @State private var searchQuery = ""
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var allItems: [DetaillessInboxDedupeItem] {
     let base = filter == .pending ? model.relevantUserRequests : model.userRequests
@@ -23,9 +39,13 @@ struct InboxWorkspaceView: View {
   }
 
   private var items: [DetaillessInboxDedupeItem] {
+    let categoryFiltered: [DetaillessInboxDedupeItem] = {
+      guard let selectedCategory else { return allItems }
+      return allItems.filter { $0.category == selectedCategory }
+    }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !q.isEmpty else { return allItems }
-    return allItems.filter { item in
+    guard !q.isEmpty else { return categoryFiltered }
+    return categoryFiltered.filter { item in
       let req = item.primaryRequest
       return req.title.localizedCaseInsensitiveContains(q)
         || req.summary.localizedCaseInsensitiveContains(q)
@@ -35,182 +55,367 @@ struct InboxWorkspaceView: View {
     }
   }
 
+  private var selectedItem: DetaillessInboxDedupeItem? {
+    if let selectedItemId, let match = items.first(where: { $0.id == selectedItemId }) {
+      return match
+    }
+    return items.first
+  }
+
   var body: some View {
     ForgePageShell(
-      title: "待我确认",
-      metaBadge: allItems.isEmpty ? nil : (.caution, "\(allItems.count) 项"),
+      title: "",
+      showHeaderDivider: false,
       leadingExtra: {
-        if sidebarCollapsed {
-          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
-            sidebarCollapsed = false
-          }
-        }
       },
       trailing: {
-        HStack(spacing: 8) {
-          ForgeSearchField(placeholder: "筛选待确认事项…", text: $searchQuery)
-            .frame(width: 180)
-          ForgeInlineTabBar(
-            options: InboxFilterTab.allCases,
-            selection: $filter,
-            title: { $0.rawValue }
-          )
-          ForgeFlatIconButton(
-            systemName: "arrow.clockwise",
-            helpText: "刷新待确认事项",
-            isLoading: model.userRequestsLoading
-          ) {
-            Task { await model.loadUserRequests() }
-          }
+        ForgeFlatIconButton(
+          systemName: "arrow.clockwise",
+          helpText: "刷新",
+          isLoading: model.userRequestsLoading
+        ) {
+          Task { await model.loadUserRequests() }
         }
       },
       content: {
-        ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
           VStack(alignment: .leading, spacing: 14) {
-            if let lastDecision {
-              Text(lastDecision).font(.callout).textSelection(.enabled)
+            HStack(spacing: 12) {
+              Text("收件箱")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(theme.ink.primary.color)
+              Spacer()
+              ForgeSearchField(placeholder: "搜索", text: $searchQuery)
+                .frame(width: 210)
             }
-            if let err = model.userRequestsError, !err.isEmpty {
-              HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle")
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(theme.semantic.decision.color)
-                Text(err)
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
-              .background(
-                theme.surfaces.canvasRecessed.color,
-                in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+
+            HStack(spacing: 10) {
+              ForgeInlineTabBar(
+                options: InboxFilterTab.allCases,
+                selection: $filter,
+                title: { $0.rawValue }
               )
-            }
-            if items.isEmpty {
-              let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-              if !trimmed.isEmpty {
-                ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的待确认事项。") {
-                  Button("清空筛选") {
-                    searchQuery = ""
-                  }
-                  .buttonStyle(.forgeSecondary)
-                }
-              } else {
-                ForgeInlineEmptyNotice("收件箱已清空，当前没有需要你决策或验收的事项。") {
-                  Button("回到对话") {
-                    onContinueInBot("")
-                  }
-                  .buttonStyle(.forgeSecondary)
-                }
-              }
-            } else {
-              let decisionCount = items.filter { $0.category == .decision }.count
-              let deliveryCount = items.filter { $0.category == .delivery }.count
-              let failureCount = items.filter { $0.category == .failure }.count
-              HStack(spacing: 6) {
+              if !allItems.isEmpty {
+                let decisionCount = allItems.filter { $0.category == .decision }.count
+                let deliveryCount = allItems.filter { $0.category == .delivery }.count
+                let failureCount = allItems.filter { $0.category == .failure }.count
                 if decisionCount > 0 {
-                  ForgeMetaBadge(text: "需决策 \(decisionCount)", tone: .caution, showDot: true)
+                  categoryFilterPill("需拍板 \(decisionCount)", category: .decision)
                 }
                 if deliveryCount > 0 {
-                  ForgeMetaBadge(text: "待验收 \(deliveryCount)", tone: .positive, showDot: true)
+                  categoryFilterPill("待验收 \(deliveryCount)", category: .delivery)
                 }
                 if failureCount > 0 {
-                  ForgeMetaBadge(text: "失败/阻断 \(failureCount)", tone: .critical, showDot: true)
+                  categoryFilterPill("阻断 \(failureCount)", category: .failure)
                 }
-                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                  ForgeMetaBadge(text: "匹配 \(items.count) / \(allItems.count)", tone: .neutral)
-                }
-                Spacer()
               }
-              ForgeListContainer {
-                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                  let req = item.primaryRequest
-                  let tone: ForgeNeutralTone = {
-                    switch item.category {
-                    case .delivery: return .positive
-                    case .decision: return .caution
-                    case .failure: return .critical
+              Spacer()
+            }
+          }
+          .padding(.horizontal, 36)
+          .padding(.top, 16)
+          .padding(.bottom, 14)
+
+          if let err = model.userRequestsError, !err.isEmpty {
+            HStack(spacing: 8) {
+              ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
+                .foregroundStyle(theme.semantic.decision.color)
+              Text(err)
+                .font(.system(size: 12))
+                .foregroundStyle(theme.ink.secondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+              Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(
+              theme.surfaces.canvasRecessed.color,
+              in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .padding(.horizontal, 22)
+            .padding(.bottom, 10)
+          }
+
+          if items.isEmpty {
+            emptyStateStage
+              .padding(.horizontal, 22)
+              .padding(.top, 8)
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+          } else {
+            GeometryReader { geo in
+              let isSplit = geo.size.width >= 760
+              if isSplit {
+                HStack(spacing: 0) {
+                  ForgeScrollView {
+                    LazyVStack(spacing: 10) {
+                      ForEach(items) { item in
+                        inboxQueueCard(item, selected: selectedItem?.id == item.id)
+                      }
                     }
-                  }()
-                  ForgeListRow(showDivider: idx < items.count - 1, verticalPadding: 11) {
-                    VStack(alignment: .leading, spacing: 6) {
-                      HStack(spacing: 8) {
-                        ForgeStatusDot(status: item.category.taskStatus)
-                        Text(req.title)
-                          .font(.system(size: 13, weight: .semibold))
-                          .foregroundStyle(theme.ink.primary.color)
-                        ForgeMetaBadge(text: item.category.label, tone: tone)
-                        if item.occurrenceCount > 1 {
-                          ForgeMetaBadge(text: "×\(item.occurrenceCount)", tone: .neutral)
-                        }
-                        if req.status != "pending" {
-                          ForgeMetaBadge(text: req.status, tone: .neutral)
-                        }
-                        Spacer()
-                        Button("在对话中查看") {
-                          onContinueInBot("跟进待确认事项「\(req.title)」：\(req.summary)")
-                        }
-                        .buttonStyle(.forgeGhost)
-                        .disabled(!model.draft.isEmpty)
-                      }
-                      if !req.summary.isEmpty {
-                        ForgeContentRenderView(
-                          text: req.summary,
-                          style: .from(theme, compact: true),
-                          componentResolver: { componentId in
-                            model.extensionHost.resolveActiveComponent(id: componentId)
-                          },
-                          onComponentAction: { action, payload in
-                            model.handleExtensionAction(action: action, payload: payload)
-                          },
-                          onComponentInvoke: { action, payload in
-                            try await model.invokeExtensionHostBridge(
-                              actionName: action, params: payload)
-                          }
-                        )
-                      }
-                      if req.status == "pending" {
-                        RequestDecisionActions(model: model, request: req) { outcome in
-                          lastDecision = outcome + " · " + req.title
-                        }
-                      }
-                      ForgeDisclosureRow(showDivider: false) {
-                        Text("来源与证据详情")
-                          .font(.system(size: 11, weight: .medium))
-                          .foregroundStyle(theme.ink.tertiary.color)
-                      } detail: {
-                        VStack(alignment: .leading, spacing: 3) {
-                          Text("请求 ID：\(req.requestId)")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.ink.secondary.color)
-                            .textSelection(.enabled)
-                          Text("类型：\(req.kind) · 状态：\(req.status)")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.ink.tertiary.color)
-                          if let targetRepo = req.targetRepoId, !targetRepo.isEmpty {
-                            Text("工作区：\(targetRepo)")
-                              .font(.system(size: 10.5, design: .monospaced))
-                              .foregroundStyle(theme.ink.tertiary.color)
-                          }
-                          if let updatedAt = req.updatedAt, !updatedAt.isEmpty {
-                            Text("更新时间：\(updatedAt)")
-                              .font(.system(size: 10.5, design: .monospaced))
-                              .foregroundStyle(theme.ink.tertiary.color)
-                          }
-                        }
-                      }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 6)
+                    .padding(.bottom, 18)
+                  }
+                  .frame(width: min(max(geo.size.width * 0.42, 320), 420))
+
+                  if let active = selectedItem {
+                    ForgeScrollView {
+                      decisionFocusCanvas(active)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 6)
+                        .padding(.bottom, 24)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  }
+                }
+              } else {
+                ForgeScrollView {
+                  LazyVStack(spacing: 14) {
+                    ForEach(items) { item in
+                      decisionFocusCanvas(item)
                     }
                   }
+                  .padding(.horizontal, 22)
+                  .padding(.vertical, 6)
+                  .padding(.bottom, 22)
                 }
               }
             }
           }
-          .frame(maxWidth: 920, alignment: .leading)
-          .padding(theme.metrics.canvasPadding)
         }
       }
     )
-    .onChange(of: model.repoId) { _ in lastDecision = nil }
+  }
+
+  private func categoryFilterPill(_ title: String, category: DetaillessInboxCategory) -> some View {
+    let isSelected = selectedCategory == category
+    return Button(title) {
+      withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+        selectedCategory = isSelected ? nil : category
+      }
+    }
+    .buttonStyle(isSelected ? .forgePrimary : .forgeGhost)
+  }
+
+  private var emptyStateStage: some View {
+    let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    return HStack(spacing: 12) {
+      Text(
+        !trimmed.isEmpty
+          ? "未找到「\(trimmed)」"
+          : (selectedCategory != nil ? "该分类下暂无事项" : "暂无通知事项")
+      )
+      .font(.system(size: 13))
+      .foregroundStyle(theme.ink.tertiary.color)
+      if !trimmed.isEmpty || selectedCategory != nil {
+        Button("清空筛选") {
+          searchQuery = ""
+          selectedCategory = nil
+        }
+        .buttonStyle(.forgeSecondary)
+      }
+      Spacer()
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+  }
+
+  private func inboxQueueCard(_ item: DetaillessInboxDedupeItem, selected: Bool) -> some View {
+    let req = item.primaryRequest
+    let tone = categoryTone(item.category)
+    return Button {
+      withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+        selectedItemId = item.id
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 6) {
+          Circle()
+            .fill(tone.color(in: theme))
+            .frame(width: 6, height: 6)
+          let ownerBot = model.bot(for: req)
+          Text(item.category.label)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(theme.ink.tertiary.color)
+          HStack(spacing: 4) {
+            ForgeBotMascotView(overrideStyle: ownerBot.mascotStyle, scale: 0.14)
+              .frame(width: 13, height: 13)
+            Text(ownerBot.name)
+              .font(.system(size: 10.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          if item.occurrenceCount > 1 {
+            Text("×\(item.occurrenceCount)")
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          Spacer()
+        }
+        Text(req.title)
+          .font(.system(size: 13, weight: selected ? .semibold : .medium))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+        if !req.actionRequired.isEmpty {
+          Text(req.actionRequired)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+        }
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 11)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        selected ? theme.surfaces.controlSecondary.color : .clear,
+        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+      )
+      .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func decisionFocusCanvas(_ item: DetaillessInboxDedupeItem) -> some View {
+    let req = item.primaryRequest
+    let tone = categoryTone(item.category)
+    let accentColor = tone.color(in: theme)
+
+    return ForgeSpatialTile(
+      selected: false, cornerRadius: 20, horizontalPadding: 22, verticalPadding: 20
+    ) {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .top, spacing: 10) {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+              let ownerBot = model.bot(for: req)
+              ForgeMetaBadge(text: item.category.label, tone: tone, showDot: true)
+              HStack(spacing: 4) {
+                ForgeBotMascotView(overrideStyle: ownerBot.mascotStyle, scale: 0.16)
+                  .frame(width: 15, height: 15)
+                Text(ownerBot.name)
+                  .font(.system(size: 11, weight: .medium))
+                  .foregroundStyle(theme.ink.secondary.color)
+              }
+              .padding(.horizontal, 7)
+              .padding(.vertical, 2)
+              .background(theme.surfaces.controlSecondary.color.opacity(0.65), in: Capsule())
+              if item.occurrenceCount > 1 {
+                ForgeMetaBadge(text: "合并 ×\(item.occurrenceCount)", tone: .neutral)
+              }
+              if req.status != "pending" {
+                ForgeMetaBadge(text: req.status, tone: .neutral)
+              }
+            }
+            Text(req.title)
+              .font(.system(size: 16, weight: .semibold))
+              .foregroundStyle(theme.ink.primary.color)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer()
+        }
+
+        if !req.summary.isEmpty {
+          ForgeContentRenderView(
+            text: req.summary,
+            style: .from(theme, compact: false),
+            componentResolver: { componentId in
+              model.extensionHost.resolveActiveComponent(id: componentId)
+            },
+            onComponentAction: { action, payload in
+              model.handleExtensionAction(action: action, payload: payload)
+            },
+            onComponentInvoke: { action, payload in
+              try await model.invokeExtensionHostBridge(actionName: action, params: payload)
+            }
+          )
+        }
+
+        if !req.actionRequired.isEmpty {
+          HStack(alignment: .center, spacing: 8) {
+            ForgeIcon(.arrowRight, size: 13)
+              .foregroundStyle(accentColor)
+            Text(req.actionRequired)
+              .font(.system(size: 12.5, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(
+            accentColor.opacity(theme.isDark ? 0.14 : 0.085),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+          )
+        }
+
+        HStack(spacing: 8) {
+          UserRequestDecisionActions(
+            request: req, isBusy: model.userRequestsLoading
+          ) { decision in
+            Task { await model.resolveUserRequest(req, decision: decision, source: .inbox) }
+          }
+          Spacer(minLength: 6)
+          let ownerBot = model.bot(for: req)
+          Button {
+            model.selectBot(ownerBot.id)
+            onContinueInBot("跟进通知事项「\(req.title)」：\(req.summary)")
+          } label: {
+            HStack(spacing: 5) {
+              ForgeBotMascotView(overrideStyle: ownerBot.mascotStyle, scale: 0.15)
+                .frame(width: 14, height: 14)
+              Text("让 \(ownerBot.name) 处理")
+            }
+          }
+          .buttonStyle(.forgeGhost)
+        }
+        .padding(.top, 2)
+
+        ForgeDisclosureRow(showDivider: false) {
+          Text("来源与证据详情")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.tertiary.color)
+        } detail: {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("请求 ID：\(req.requestId)")
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.secondary.color)
+              .textSelection(.enabled)
+            Text("类型：\(req.kind) · 状态：\(req.status)")
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+            if let targetRepo = req.targetRepoId, !targetRepo.isEmpty {
+              Text("工作区：\(targetRepo)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+            if let scopeId = req.targetScopeId, !scopeId.isEmpty {
+              Text("目标范围：\(req.targetScopeKind ?? "unknown") · \(scopeId)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.ink.secondary.color)
+                .textSelection(.enabled)
+            }
+            if let requirementId = req.targetRequirementId, !requirementId.isEmpty {
+              Text("关联需求：\(requirementId)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.ink.secondary.color)
+                .textSelection(.enabled)
+            }
+            if let updatedAt = req.updatedAt, !updatedAt.isEmpty {
+              Text("更新时间：\(updatedAt)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func categoryTone(_ category: DetaillessInboxCategory) -> ForgeNeutralTone {
+    switch category {
+    case .delivery: return .positive
+    case .decision: return .caution
+    case .failure: return .critical
+    }
   }
 }

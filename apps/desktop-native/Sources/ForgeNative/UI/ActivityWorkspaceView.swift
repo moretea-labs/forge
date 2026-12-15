@@ -9,43 +9,64 @@ enum ActivityFilterTab: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 }
 
-enum ActivityDetailMode: String, CaseIterable, Identifiable {
-  case timeline = "时间轴"
-  case tree = "执行树"
-  var id: String { rawValue }
-}
-
-/// Global Activity Mission Control:
-/// Left open-canvas activity list + 0.5pt hairline + full-height right detail pane
-/// supporting both longitudinal Timeline and on-demand Execution Tree views.
+/// Spatial Activity Stage: breathable floating activity cards, hierarchical Requirement lineage strip,
+/// with runtime observations and requirement details.
 struct ActivityWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
+  @ObservedObject private var zenStore: ZenAndRecordsStore
   @Binding var sidebarCollapsed: Bool
   @Binding var filter: ActivityFilterTab
   @Binding var selectedItemId: String?
   let onContinueInBot: (String) -> Void
-  @State private var detailMode: ActivityDetailMode = .timeline
+  let onContinueTask: (String) async -> Bool
+
+  init(
+    model: NativeWorkspace,
+    sidebarCollapsed: Binding<Bool>,
+    filter: Binding<ActivityFilterTab>,
+    selectedItemId: Binding<String?>,
+    onContinueInBot: @escaping (String) -> Void,
+    onContinueTask: @escaping (String) async -> Bool
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
+    self._zenStore = ObservedObject(wrappedValue: model.zenStore)
+    self._sidebarCollapsed = sidebarCollapsed
+    self._filter = filter
+    self._selectedItemId = selectedItemId
+    self.onContinueInBot = onContinueInBot
+    self.onContinueTask = onContinueTask
+  }
+
+  @State private var openingTask = false
+  @State private var taskOpenError: String?
   @State private var searchQuery = ""
-  @State private var controllingRequirementId: String?
+  @State private var runtimeObservation: GlobalTaskRuntimeObservation?
+  @State private var runtimeRefreshRevision = 0
+  @State private var runtimeObservationError: String?
+  @State private var runtimeObservationLoading = false
+  @State private var canonicalDetail: RequirementRecordDetail?
+  @State private var canonicalDetailError: String?
+  @State private var narrowDetailPresented = false
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @State private var detail: RequirementRecordDetail?
-  @State private var detailError: String?
-  @State private var detailGeneration = 0
+  private var allItems: [DetaillessActivityItem] {
+    model.globalActivityItems
+  }
 
-  private func matchingItems(_ allItems: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
+  private var filteredItems: [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
       switch filter {
       case .all:
         return allItems
       case .running:
         return allItems.filter { $0.actuallyRunning }
-      case .decision:
-        return allItems.filter {
-          $0.status == .waitingDecision || $0.status == .blocked || $0.status == .failed
-        }
       case .delivered:
         return allItems.filter { $0.status == .delivered }
+      case .decision:
+        return allItems.filter { $0.status == .waitingDecision }
       }
     }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,521 +79,603 @@ struct ActivityWorkspaceView: View {
     }
   }
 
+  private var selectedItem: DetaillessActivityItem? {
+    if let selectedItemId, let match = filteredItems.first(where: { $0.id == selectedItemId }) {
+      return match
+    }
+    return filteredItems.first
+  }
+
+  private var runningCount: Int { allItems.filter(\.actuallyRunning).count }
+
   var body: some View {
-    let allItems = model.globalActivityItems
-    let filteredItems = matchingItems(allItems)
-    let selectedItem = filteredItems.first { $0.id == selectedItemId } ?? filteredItems.first
-    let runningCount = allItems.filter(\.actuallyRunning).count
     ForgePageShell(
-      title: "活动",
-      statusPill: runningCount > 0 ? (.running, "\(runningCount) 项推进中") : nil,
+      title: "",
+      showHeaderDivider: false,
       leadingExtra: {
-        if sidebarCollapsed {
-          ForgeFlatIconButton(systemName: "sidebar.left", helpText: "展开侧栏 (⌘\\)") {
-            sidebarCollapsed = false
-          }
-        }
       },
       trailing: {
-        HStack(spacing: 8) {
-          ForgeInlineTabBar(
-            options: ActivityFilterTab.allCases,
-            selection: $filter,
-            title: { $0.rawValue }
-          )
-          Button("自动化") {
-            NotificationCenter.default.post(
-              name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
-          }
-          .buttonStyle(.forgeGhost)
-          ForgeFlatIconButton(
-            systemName: "arrow.clockwise",
-            helpText: "刷新活动",
-            isLoading: model.globalActivityLoading
-          ) {
-            Task {
-              await reloadActivity()
-              if let id = detail?.requirementId {
-                await readDetail(id)
-              }
-            }
-          }
+        ForgeFlatIconButton(
+          systemName: "arrow.clockwise",
+          helpText: "刷新",
+          isLoading: model.globalActivityLoading
+        ) {
+          Task { await model.loadGlobalActivity() }
         }
       },
       content: {
-        HStack(spacing: 0) {
-          VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-              ForgeSearchField(placeholder: "筛选活动标题、编号或阻塞原因…", text: $searchQuery)
-              if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForgeMetaBadge(text: "\(filteredItems.count) / \(allItems.count)", tone: .neutral)
+        VStack(alignment: .leading, spacing: 0) {
+          VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+              Text("活动")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(theme.ink.primary.color)
+              if runningCount > 0 {
+                ForgeStatusPill(status: .running, detail: "\(runningCount)")
               }
+              Spacer()
+              ForgeSearchField(placeholder: "搜索活动", text: $searchQuery)
+                .frame(width: 210)
             }
-            .padding(.horizontal, theme.metrics.canvasPadding)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
 
-            if let problem = model.globalActivityError {
-              Text("活动未能更新。" + problem).font(.caption).textSelection(.enabled)
+            HStack {
+              ForgeInlineTabBar(
+                options: ActivityFilterTab.allCases,
+                selection: $filter,
+                title: { $0.rawValue }
+              )
+              Spacer()
             }
-            if model.globalActivityLoading && allItems.isEmpty {
-              ProgressView("正在读取全部任务…")
-            } else if filteredItems.isEmpty && model.globalActivityError == nil {
-              ScrollView {
-                let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                  ForgeInlineEmptyNotice("未找到与「\(trimmed)」匹配的活动记录。") {
-                    Button("清空搜索") {
-                      searchQuery = ""
-                    }
-                    .buttonStyle(.forgeSecondary)
-                  }
-                  .padding(.horizontal, theme.metrics.canvasPadding)
-                  .padding(.vertical, 8)
-                } else {
-                  ForgeInlineEmptyNotice("当前筛选下没有活动记录。") {
-                    Button("在对话中交代新任务") {
-                      onContinueInBot("")
-                    }
-                    .buttonStyle(.forgeSecondary)
-                  }
-                  .padding(.horizontal, theme.metrics.canvasPadding)
-                  .padding(.vertical, 8)
+          }
+          .padding(.horizontal, 36)
+          .padding(.top, 16)
+          .padding(.bottom, 12)
+
+          GeometryReader { geo in
+            let isNarrow = geo.size.width < 720
+            if isNarrow, narrowDetailPresented, let detail = selectedItem {
+              activityDetailStage(detail, showBackToList: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+              HStack(spacing: 0) {
+                activitySpatialFeed(isNarrow: isNarrow)
+                  .frame(maxWidth: isNarrow ? .infinity : 370, maxHeight: .infinity)
+
+                if !isNarrow, let detail = selectedItem {
+                  Rectangle()
+                    .fill(theme.strokes.hairline.color.opacity(0.6))
+                    .frame(width: 0.5)
+                  activityDetailStage(detail, showBackToList: false)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
               }
-            } else {
-              ScrollView {
-                ForgeListContainer {
-                  ForEach(Array(filteredItems.enumerated()), id: \.element.id) { idx, item in
-                    let isSelected = selectedItem?.id == item.id
-                    Button {
-                      selectedItemId = item.id
-                    } label: {
-                      ForgeListRow(
-                        showDivider: idx < filteredItems.count - 1,
-                        selected: isSelected,
-                        verticalPadding: 10
-                      ) {
-                        HStack(spacing: 10) {
-                          ForgeStatusDot(status: item.status)
-                          VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                              .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                              .foregroundStyle(theme.ink.primary.color)
-                              .lineLimit(1)
-                            Text(item.blocker ?? item.stageSummary)
-                              .font(.system(size: 11.5))
-                              .foregroundStyle(
-                                item.blocker != nil
-                                  ? theme.semantic.decision.color : theme.ink.secondary.color
-                              )
-                              .lineLimit(1)
-                          }
-                          Spacer(minLength: 8)
-                          ForgeStatusPill(status: item.status)
-                        }
+            }
+          }
+          .task { await model.loadGlobalActivity() }
+        }
+      }
+    )
+  }
+
+  // MARK: - Left Open Activity Feed
+
+  private func activitySpatialFeed(isNarrow: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if let message = model.globalActivityError {
+        Text("读取未完成：\(message)")
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.semantic.decision.color)
+          .padding(.horizontal, 24)
+          .padding(.bottom, 8)
+      }
+
+      if filteredItems.isEmpty {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 10) {
+          Text(trimmed.isEmpty ? "暂无活动" : "未找到「\(trimmed)」")
+            .font(.system(size: 13))
+            .foregroundStyle(theme.ink.tertiary.color)
+          if !trimmed.isEmpty {
+            Button("清空") { searchQuery = "" }
+              .buttonStyle(.forgeSecondary)
+          }
+          Spacer()
+        }
+        .padding(.horizontal, 36)
+        .padding(.top, 12)
+        Spacer()
+      } else {
+        ForgeScrollView {
+          LazyVStack(spacing: 4) {
+            ForEach(filteredItems) { item in
+              let isSelected = selectedItem?.id == item.id
+              let childCount = model.globalActivityRecords.filter {
+                $0.parentRequirementId == item.requirementId
+              }.count
+
+              Button {
+                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                  selectedItemId = item.id
+                  if isNarrow { narrowDetailPresented = true }
+                }
+              } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                  HStack(alignment: .center, spacing: 8) {
+                    ForgeStatusDot(status: item.status, size: 7)
+                    Text(item.title)
+                      .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if childCount > 0 {
+                      Text("\(childCount) 子项")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                    }
+                  }
+
+                  Text(item.blocker ?? item.stageSummary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(
+                      item.blocker != nil
+                        ? theme.semantic.decision.color : theme.ink.secondary.color
+                    )
+                    .lineLimit(1)
+                    .padding(.leading, 15)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                  isSelected ? theme.surfaces.controlSecondary.color : .clear,
+                  in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .padding(.horizontal, 24)
+          .padding(.vertical, 6)
+        }
+      }
+    }
+  }
+
+  // MARK: - Right Spatial Detail Stage
+
+  private func activityDetailStage(
+    _ item: DetaillessActivityItem,
+    showBackToList: Bool
+  ) -> some View {
+    let record = model.globalActivityRecords.first(where: { $0.recordId == item.requirementId })
+    let parentRecord = record?.parentRequirementId.flatMap { pid in
+      model.globalActivityRecords.first(where: { $0.recordId == pid })
+    }
+    let childRecords = model.globalActivityRecords.filter {
+      $0.parentRequirementId == item.requirementId
+    }
+
+    return VStack(spacing: 0) {
+      ForgeScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if showBackToList {
+            Button {
+              narrowDetailPresented = false
+            } label: {
+              Label("返回活动流", systemImage: "chevron.left")
+            }
+            .buttonStyle(.forgeGhost)
+          }
+
+          // 1. Hero Outcome Spatial Card
+          ForgeSpatialTile(
+            selected: false, cornerRadius: 18, horizontalPadding: 20, verticalPadding: 18
+          ) {
+            VStack(alignment: .leading, spacing: 12) {
+              HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                  HStack(spacing: 6) {
+                    ForgeMetaBadge(text: item.projectName ?? "独立任务", tone: .neutral)
+                    if let detail = canonicalDetail, detail.requirementId == item.requirementId {
+                      ForgeMetaBadge(text: "r\(detail.revision)", tone: .neutral)
+                    }
+                  }
+                  Text(item.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                ForgeStatusPill(status: item.status)
+              }
+
+              if let detail = canonicalDetail, detail.requirementId == item.requirementId {
+                if !detail.outcomeStatement.isEmpty {
+                  Text(detail.outcomeStatement)
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .foregroundStyle(theme.ink.secondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if !detail.progressSummary.isEmpty {
+                  Text(detail.progressSummary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                      theme.surfaces.canvasRecessed.color,
+                      in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                }
+              } else if let canonicalDetailError {
+                Text(canonicalDetailError)
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.secondary.color)
+              } else {
+                Text(item.stageSummary)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+              }
+
+              if let blocker = item.blocker {
+                HStack(spacing: 8) {
+                  ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
+                    .foregroundStyle(theme.semantic.decision.color)
+                  Text(blocker)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                  theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),
+                  in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
+              }
+            }
+          }
+
+          let taskPendingRequests = model.relevantUserRequests.filter {
+            $0.status == "pending" && $0.targetRequirementId == item.requirementId
+          }
+          if !taskPendingRequests.isEmpty {
+            ForEach(taskPendingRequests) { req in
+              ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                  HStack(spacing: 8) {
+                    ForgeStatusDot(status: .waitingDecision, size: 7)
+                    Text(req.title)
+                      .font(.system(size: 13.5, weight: .semibold))
+                      .foregroundStyle(theme.ink.primary.color)
+                    Spacer()
+                    ForgeMetaBadge(text: model.bot(for: req).name, tone: .neutral)
+                  }
+                  if !req.summary.isEmpty {
+                    Text(req.summary)
+                      .font(.system(size: 12.5))
+                      .foregroundStyle(theme.ink.secondary.color)
+                      .fixedSize(horizontal: false, vertical: true)
+                  }
+                  HStack(spacing: 8) {
+                    UserRequestDecisionActions(
+                      request: req, isBusy: model.userRequestsLoading
+                    ) { decision in
+                      Task {
+                        await model.resolveUserRequest(req, decision: decision, source: .activity)
                       }
                     }
-                    .buttonStyle(.plain)
+                    Spacer()
                   }
                 }
-                .padding(.horizontal, theme.metrics.canvasPadding)
-                .padding(.vertical, 8)
               }
             }
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-          if let detail = selectedItem {
-            Rectangle()
-              .fill(theme.strokes.hairline.color)
-              .frame(width: 0.5)
-            activityDetailPane(detail)
-              .task(id: detail.requirementId) {
-                await readDetail(detail.requirementId)
-              }
-              .frame(width: 390)
-              .frame(maxHeight: .infinity)
-          }
-        }
-      }
-    )
-    .task { await reloadActivity() }
-  }
-
-  private func readDetail(_ id: String) async {
-    detailGeneration += 1
-    let generation = detailGeneration
-    detail = nil
-    detailError = nil
-    do {
-      let result = try await model.readGlobalRequirementDetail(id)
-      guard !Task.isCancelled, detailGeneration == generation else { return }
-      detail = result
-    } catch {
-      if !Task.isCancelled && detailGeneration == generation {
-        detailError = error.localizedDescription
-      }
-    }
-  }
-
-  private func activityDetailPane(_ item: DetaillessActivityItem) -> some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Text(item.title)
-          .font(.system(size: 12.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-          .lineLimit(1)
-        Spacer()
-        ForgeInlineTabBar(
-          options: ActivityDetailMode.allCases,
-          selection: $detailMode,
-          title: { $0.rawValue }
-        )
-      }
-      .padding(.horizontal, 14)
-      .frame(height: 40)
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          HStack(spacing: 8) {
-            ForgeStatusPill(status: item.status)
-            Text(item.taskRef)
-              .font(.system(size: 11, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
-
-          if let detail, detail.requirementId == item.requirementId {
-            if !detail.outcomeStatement.isEmpty {
-              Text("目标").font(.headline)
-              Text(detail.outcomeStatement).textSelection(.enabled)
-            }
-            if !detail.progressSummary.isEmpty {
-              Text("当前进展").font(.headline)
-              Text(detail.progressSummary).textSelection(.enabled)
-            }
-            if !detail.blockingDependencyIds.isEmpty {
-              Text("等待任务 " + detail.blockingDependencyIds.joined(separator: "、"))
-            }
-            if !detail.remainingWork.isEmpty {
-              DisclosureGroup("尚待完成") {
-                Text(detail.remainingWork.joined(separator: "\n")).textSelection(.enabled)
-              }
-            }
-            if !detail.acceptedEvidenceRefs.isEmpty {
-              Text("已验收成果").font(.headline)
-              Text(detail.acceptedEvidenceRefs.joined(separator: "\n")).textSelection(.enabled)
-            }
-          } else if let detailError {
-            Text(detailError).textSelection(.enabled)
-            Button("重新读取详情") { Task { await readDetail(item.requirementId) } }
-          } else {
-            ProgressView("正在核对任务…")
-          }
-
-          if detailMode == .tree {
-            activityTreeView(item)
-          } else {
-            activityTimelineView(item)
-          }
-
-          Rectangle()
-            .fill(theme.strokes.hairline.color)
-            .frame(height: 0.5)
-
-          VStack(alignment: .leading, spacing: 8) {
-            if let projectName = item.projectName { detailLine("工作区", projectName) }
-            ForgeContentRenderView(
-              text: item.stageSummary,
-              style: .from(theme, compact: true),
-              componentResolver: { componentId in
-                model.extensionHost.resolveActiveComponent(id: componentId)
-              },
-              onComponentAction: { action, payload in
-                model.handleExtensionAction(action: action, payload: payload)
-              },
-              onComponentInvoke: { action, payload in
-                try await model.invokeExtensionHostBridge(actionName: action, params: payload)
+          // 2. Execution Topology Swimlane / Rail
+          let topologySnapshot = ActivityTopologySnapshot.build(primary: item, allItems: allItems)
+          ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 16) {
+            ActivityExecutionTopologyView(
+              snapshot: topologySnapshot,
+              selectedBranchId: item.id,
+              availableWidth: 520,
+              onSelectBranch: { branchId in
+                selectedItemId = branchId
               }
             )
-            if let blocker = item.blocker { detailLine("阻塞", blocker) }
           }
 
-          if model.autopilotOutcomeUnknown(for: item.requirementId) {
-            HStack(spacing: 8) {
-              Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.semantic.decision.color)
-              Text("上次控制操作结果未确认，请先核对状态，切勿盲目重试。")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.ink.secondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-              Spacer()
-              Button("核对状态") {
-                Task { _ = await model.loadAutopilotStatus(item.requirementId) }
+          // 2b. Requirement Lineage Tree Strip (Parent -> Current -> Children)
+          if parentRecord != nil || !childRecords.isEmpty {
+            ForgeSpatialTile(
+              recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
+            ) {
+              VStack(alignment: .leading, spacing: 10) {
+                Text("需求层级关系")
+                  .font(.system(size: 11.5, weight: .semibold))
+                  .foregroundStyle(theme.ink.tertiary.color)
+
+                if let parent = parentRecord {
+                  HStack(spacing: 8) {
+                    ForgeIcon(systemName: "arrow.turn.left.up", size: 10.5)
+                      .foregroundStyle(theme.ink.tertiary.color)
+                    Text("父需求")
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                    Button(parent.title) {
+                      if let match = allItems.first(where: { $0.requirementId == parent.recordId })
+                      {
+                        selectedItemId = match.id
+                      }
+                    }
+                    .buttonStyle(.forgeSecondary)
+                  }
+                }
+
+                if !childRecords.isEmpty {
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text("子需求（\(childRecords.count)）")
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                    LazyVGrid(
+                      columns: [GridItem(.adaptive(minimum: 180, maximum: 320), spacing: 8)],
+                      spacing: 8
+                    ) {
+                      ForEach(childRecords) { child in
+                        Button {
+                          if let match = allItems.first(where: {
+                            $0.requirementId == child.recordId
+                          }) {
+                            selectedItemId = match.id
+                          }
+                        } label: {
+                          HStack(spacing: 6) {
+                            ForgeIcon(systemName: "arrow.turn.down.right", size: 9.5)
+                              .foregroundStyle(theme.semantic.accent.color)
+                            Text(child.title)
+                              .font(.system(size: 11.5, weight: .medium))
+                              .foregroundStyle(theme.ink.primary.color)
+                              .lineLimit(1)
+                            Spacer(minLength: 2)
+                          }
+                          .padding(.horizontal, 10)
+                          .padding(.vertical, 7)
+                          .background(
+                            theme.surfaces.card.color,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                          )
+                        }
+                        .buttonStyle(.plain)
+                      }
+                    }
+                  }
+                }
               }
-              .buttonStyle(.forgeSecondary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-              theme.surfaces.canvasOpaque.color,
-              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-            )
           }
 
-          ForgeDisclosureRow(showDivider: false) {
-            HStack(spacing: 6) {
-              Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 10.5))
-                .foregroundStyle(theme.ink.tertiary.color)
-              Text("执行与证据详情（按需展开）")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(theme.ink.secondary.color)
-              Spacer()
-              if item.evidenceCount > 0 {
-                ForgeMetaBadge(text: "\(item.evidenceCount) 条证据", tone: .neutral)
+          // 3. Live Runtime Observation Block
+          ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+              HStack {
+                HStack(spacing: 7) {
+                  ForgeIconBadge(systemName: "waveform.path.ecg", tone: .accent, size: 24)
+                  Text("实时执行观测")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                }
+                Spacer()
+                Button(runtimeObservationLoading ? "核对中…" : "核对状态") {
+                  runtimeRefreshRevision += 1
+                }
+                .buttonStyle(.forgeSecondary)
+                .disabled(runtimeObservationLoading)
               }
-            }
-          } detail: {
-            let autopilot = model.planningAutopilotStatuses[item.requirementId]
-            VStack(alignment: .leading, spacing: 5) {
-              detailLine("来源", autopilot != nil ? "Forge Autopilot" : "项目需求状态")
-              if let planId = item.currentPlanId { detailLine("计划", planId) }
-              if let opId = autopilot?.pendingProcessId ?? autopilot?.pendingCommandRequestId
-                ?? item.runId
+
+              if runtimeObservationLoading {
+                HStack(spacing: 8) {
+                  ProgressView().controlSize(.small)
+                  Text("正在核对原任务的 Runtime 状态…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.ink.secondary.color)
+                }
+              } else if let observation = runtimeObservation,
+                observation.requirementId == item.requirementId
               {
-                detailLine("操作", opId)
+                Text(observation.summary)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.primary.color)
+                Text("核对时间：\(observation.observedAt.formatted(date: .omitted, time: .standard))")
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.tertiary.color)
+              } else if let runtimeObservationError {
+                Text("执行状态未确认：\(runtimeObservationError)")
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.secondary.color)
+              } else {
+                Text("尚未核对实时执行状态")
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.tertiary.color)
               }
-              if let usedModel = item.model, !usedModel.isEmpty { detailLine("模型", usedModel) }
-              if let reqRev = autopilot?.requirementRevision {
-                let approvedText = autopilot?.approvedRevision.map { " / 已批 r\($0)" } ?? ""
-                detailLine("版本", "r\(reqRev)\(approvedText)")
-              }
-              if let stopReason = autopilot?.stopReason, !stopReason.isEmpty {
-                detailLine("原因", stopReason)
-              }
-              detailLine("轮次", "\(item.turns) 轮")
-              if let autopilot, autopilot.toolCalls > 0 || autopilot.totalTokens > 0 {
-                let toolCap = autopilot.maxToolCalls.map { "/\($0)" } ?? ""
-                let tokenCap = autopilot.maxTotalTokens.map { "/\($0)" } ?? ""
-                detailLine(
-                  "调用",
-                  "\(autopilot.toolCalls)\(toolCap) 次 · \(autopilot.totalTokens)\(tokenCap) tok")
-              }
-              detailLine("证据", "\(item.evidenceCount) 条")
-              detailLine(
-                "观测",
-                (autopilot?.updatedAt ?? item.updatedAt).flatMap { $0.isEmpty ? nil : $0 }
+
+              ForgeDisclosureRow(showDivider: false) {
+                HStack(spacing: 6) {
+                  Text("执行与证据详情")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.ink.secondary.color)
+                  Spacer()
+                  if item.evidenceCount > 0 {
+                    ForgeMetaBadge(text: "\(item.evidenceCount) 条证据", tone: .neutral)
+                  }
+                }
+              } detail: {
+                let observation =
+                  runtimeObservation?.requirementId == item.requirementId
+                  ? runtimeObservation : nil
+                let autopilot =
+                  observation?.status ?? model.planningAutopilotStatuses[item.requirementId]
+                let updatedText =
+                  (autopilot?.updatedAt ?? item.updatedAt).flatMap { $0.isEmpty ? nil : $0 }
                   ?? "未知 (Stale)"
-              )
+                VStack(alignment: .leading, spacing: 5) {
+                  detailLine(
+                    "来源",
+                    autopilot != nil
+                      ? "Forge Autopilot" : (observation != nil ? "Forge 原生任务与 Runtime 回读" : "任务快照")
+                  )
+                  detailLine("更新", updatedText)
+                  if let repo = observation?.repoId { detailLine("仓库", repo) }
+                  if let checkout = observation?.checkoutId { detailLine("Checkout", checkout) }
+                  if let runId = autopilot?.runId { detailLine("Run", runId) }
+                  if let planId = autopilot?.currentPlanId { detailLine("计划", planId) }
+                  if let opId = autopilot?.pendingProcessId ?? autopilot?.pendingCommandRequestId
+                    ?? item.runId
+                  {
+                    detailLine("待核对", opId)
+                  }
+                  if let modelName = autopilot?.model { detailLine("模型", modelName) }
+                  if let status = autopilot?.runStatus { detailLine("记录", status) }
+                  if let reason = autopilot?.stopReason, !reason.isEmpty {
+                    detailLine("原因", reason)
+                  }
+                  if let summary = autopilot?.lastSummary, !summary.isEmpty {
+                    Text(summary).font(.system(size: 11.5))
+                  }
+                  if let autopilot, !autopilot.evidenceRefs.isEmpty {
+                    detailLine("证据", "\(autopilot.evidenceRefs.count) 条")
+                    ForEach(autopilot.evidenceRefs, id: \.self) { ref in
+                      Text(ref)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.ink.tertiary.color)
+                        .textSelection(.enabled)
+                    }
+                  }
+                }
+              }
             }
           }
+
+          // 4. Remaining Work & Acceptance Criteria
+          if let detail = canonicalDetail, detail.requirementId == item.requirementId,
+            !detail.remainingWork.isEmpty || !detail.acceptanceCriteria.isEmpty
+          {
+            ForgeSpatialTile(
+              recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
+            ) {
+              VStack(alignment: .leading, spacing: 10) {
+                if !detail.remainingWork.isEmpty {
+                  ForgeDisclosureRow(showDivider: !detail.acceptanceCriteria.isEmpty) {
+                    Text("剩余工作（\(detail.remainingWork.count)）")
+                      .font(.system(size: 12, weight: .semibold))
+                      .foregroundStyle(theme.ink.primary.color)
+                  } detail: {
+                    VStack(alignment: .leading, spacing: 6) {
+                      ForEach(Array(detail.remainingWork.enumerated()), id: \.offset) { _, work in
+                        Text("• \(work)")
+                          .font(.system(size: 11.5))
+                          .foregroundStyle(theme.ink.secondary.color)
+                      }
+                    }
+                  }
+                }
+                if !detail.acceptanceCriteria.isEmpty {
+                  ForgeDisclosureRow(showDivider: false) {
+                    Text("验收标准与证据（\(detail.acceptanceCriteria.count)）")
+                      .font(.system(size: 12, weight: .semibold))
+                      .foregroundStyle(theme.ink.primary.color)
+                  } detail: {
+                    VStack(alignment: .leading, spacing: 6) {
+                      ForEach(Array(detail.acceptanceCriteria.enumerated()), id: \.offset) {
+                        _, criterion in
+                        Text("• \(criterion)")
+                          .font(.system(size: 11.5))
+                          .foregroundStyle(theme.ink.secondary.color)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          Text("回读不授予执行权限；需求交付以原生验收记录为准。")
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 4)
         }
-        .padding(14)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
       }
 
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-
-      HStack(spacing: 6) {
-        let isBusy =
-          model.planningAutopilotStatuses[item.requirementId] == nil
-          || model.globalActivityError != nil || controllingRequirementId == item.requirementId
-          || model.autopilotLoading
-        let outcomeUnknown = model.autopilotOutcomeUnknown(for: item.requirementId)
-        if item.actuallyRunning && !outcomeUnknown {
-          Button("暂停") {
-            runAutopilotControl(item, operation: "pause")
-          }
-          .buttonStyle(.forgeSecondary)
-          .disabled(isBusy)
-        } else if item.status == .paused && !outcomeUnknown {
-          Button("恢复") {
-            runAutopilotControl(item, operation: "resume")
-          }
-          .buttonStyle(.forgeSecondary)
-          .disabled(isBusy)
-        }
-        if (item.actuallyRunning || item.status == .waitingDecision) && !outcomeUnknown {
-          Button("撤销") {
-            runAutopilotControl(item, operation: "revoke")
-          }
-          .buttonStyle(.forgeDestructive)
-          .disabled(isBusy)
+      // Floating bottom action bar
+      HStack(spacing: 10) {
+        if let taskOpenError {
+          Text(taskOpenError)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+            .lineLimit(1)
         }
         Spacer()
-        if item.status == .waitingDecision {
-          Button("待我确认") {
-            NotificationCenter.default.post(
-              name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
+        if !model.autopilotOutcomeUnknown(for: item.requirementId),
+          let ap = model.planningAutopilotStatuses[item.requirementId],
+          ap.runStatus == "paused" || ap.runStatus == "running"
+        {
+          let op = ap.runStatus == "running" ? "pause" : "resume"
+          Button(ap.runStatus == "running" ? "暂停 Autopilot" : "恢复 Autopilot") {
+            Task {
+              _ = await model.controlAutopilot(requirementId: item.requirementId, operation: op)
+            }
           }
-          .buttonStyle(.forgeGhost)
+          .buttonStyle(.forgeSecondary)
         }
-        if item.requirementActive {
-          Button("继续对话 →") {
-            onContinueInBot(item.requirementId)
+        Button(openingTask ? "核对任务…" : "继续任务 →") {
+          openingTask = true
+          taskOpenError = nil
+          Task {
+            let opened = await onContinueTask(item.requirementId)
+            if !opened { taskOpenError = model.error ?? "任务上下文未确认。" }
+            openingTask = false
           }
-          .buttonStyle(.forgePrimary)
-          .disabled(model.busy)
+        }
+        .buttonStyle(.forgePrimary(size: .md))
+        .disabled(openingTask || model.busy || !item.requirementActive)
+      }
+      .padding(.horizontal, 22)
+      .padding(.vertical, 12)
+      .background(theme.surfaces.canvasOpaque.color.opacity(0.92))
+    }
+    .background(theme.surfaces.canvasRecessed.color.opacity(0.45))
+    .task(id: "\(item.requirementId):\(runtimeRefreshRevision)") {
+      canonicalDetail = nil
+      canonicalDetailError = nil
+      runtimeObservation = nil
+      runtimeObservationError = nil
+      runtimeObservationLoading = true
+      defer {
+        if !Task.isCancelled { runtimeObservationLoading = false }
+      }
+      do {
+        let observation = try await model.readGlobalTaskRuntimeObservation(item.requirementId)
+        guard !Task.isCancelled else { return }
+        runtimeObservation = observation
+        canonicalDetail = observation.detail
+      } catch {
+        guard !Task.isCancelled else { return }
+        runtimeObservationError = error.localizedDescription
+        do {
+          let detail = try await model.readGlobalRequirementDetail(item.requirementId)
+          guard !Task.isCancelled else { return }
+          canonicalDetail = detail
+        } catch {
+          guard !Task.isCancelled else { return }
+          canonicalDetailError = error.localizedDescription
         }
       }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 10)
     }
-    .background(theme.surfaces.canvasRecessed.color)
-  }
-
-  private func runAutopilotControl(_ item: DetaillessActivityItem, operation: String) {
-    controllingRequirementId = item.requirementId
-    Task {
-      defer { controllingRequirementId = nil }
-      guard let detail = model.planningAutopilotStatuses[item.requirementId],
-        model.globalActivityError == nil,
-        !model.autopilotOutcomeUnknown(for: item.requirementId)
-      else { return }
-      _ = await model.controlAutopilot(
-        requirementId: item.requirementId,
-        operation: operation,
-        expectedRequirementRevision: detail.requirementRevision
-      )
-      await model.loadGlobalActivity()
-    }
-  }
-
-  private func activityTimelineView(_ item: DetaillessActivityItem) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      timelineStepRow(
-        title: "1. 任务受理与上下文解析",
-        subtitle: item.projectName.map { "绑定工作区：\($0)" } ?? "个人助手上下文就绪",
-        done: true
-      )
-      timelineStepRow(
-        title: "2. 阶段推进",
-        subtitle: item.stageSummary,
-        done: item.status == .delivered,
-        active: item.actuallyRunning
-      )
-      if let blocker = item.blocker, !blocker.isEmpty {
-        timelineStepRow(
-          title: "3. 等待决策 / 阻塞点",
-          subtitle: blocker,
-          done: false,
-          warning: true
-        )
-      } else {
-        timelineStepRow(
-          title: item.status == .delivered ? "3. 已交付结果" : "3. 交付与归档",
-          subtitle: item.status == .delivered ? "已完成输出并同步状态" : "待当前阶段完成后进入",
-          done: item.status == .delivered
-        )
-      }
-    }
-  }
-
-  private func timelineStepRow(
-    title: String,
-    subtitle: String,
-    done: Bool,
-    active: Bool = false,
-    warning: Bool = false
-  ) -> some View {
-    HStack(alignment: .top, spacing: 10) {
-      Circle()
-        .fill(
-          warning
-            ? theme.semantic.decision.color
-            : (done
-              ? theme.semantic.delivered.color
-              : (active ? theme.semantic.accent.color : theme.ink.tertiary.color))
-        )
-        .frame(width: 7, height: 7)
-        .padding(.top, 5)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(theme.ink.primary.color)
-        Text(subtitle)
-          .font(.system(size: 11.5))
-          .foregroundStyle(warning ? theme.semantic.decision.color : theme.ink.secondary.color)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
-
-  private func activityTreeView(_ item: DetaillessActivityItem) -> some View {
-    VStack(spacing: 10) {
-      treeNodeBox(
-        title: item.title,
-        meta: item.taskRef,
-        tone: .accent
-      )
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(width: 1, height: 12)
-      HStack(spacing: 8) {
-        treeNodeBox(
-          title: "上下文与计划",
-          meta: item.currentPlanId ?? "自动规划",
-          tone: .positive
-        )
-        treeNodeBox(
-          title: "当前阶段",
-          meta: item.actuallyRunning ? "运行中" : item.status.label,
-          tone: item.blocker != nil ? .caution : .neutral
-        )
-      }
-      if let blocker = item.blocker, !blocker.isEmpty {
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(width: 1, height: 12)
-        treeNodeBox(
-          title: "人工确认 / 阻塞门禁",
-          meta: blocker,
-          tone: .caution
-        )
-      }
-    }
-    .padding(12)
-    .frame(maxWidth: .infinity)
-    .background(
-      theme.surfaces.canvasOpaque.color,
-      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-    )
-  }
-
-  private func treeNodeBox(title: String, meta: String, tone: ForgeNeutralTone) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(title)
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineLimit(1)
-      Text(meta)
-        .font(.system(size: 10.5, design: .monospaced))
-        .foregroundStyle(
-          tone == .caution ? theme.semantic.decision.color : theme.ink.tertiary.color
-        )
-        .lineLimit(2)
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      theme.surfaces.canvasRecessed.color,
-      in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-    )
-  }
-
-  private func reloadActivity() async {
-    model.page = .requirement
-    async let statuses: Void = model.refreshPlanningAutopilotStatuses()
-    await model.loadGlobalActivity()
-    await statuses
   }
 
   private func detailLine(_ label: String, _ value: String) -> some View {
@@ -580,7 +683,7 @@ struct ActivityWorkspaceView: View {
       Text(label)
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(theme.ink.tertiary.color)
-        .frame(width: 44, alignment: .leading)
+        .frame(width: 48, alignment: .leading)
       Text(value)
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)

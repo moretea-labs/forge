@@ -1,0 +1,275 @@
+import Foundation
+
+public enum ForgeBrowserControlState: String, Codable, Equatable, Sendable {
+  case idle
+  case agentRunning = "agent_running"
+  case awaitingHandoff = "awaiting_handoff"
+}
+
+public struct ForgeBrowserTabSnapshot: Identifiable, Codable, Equatable, Sendable {
+  public let id: String
+  public let profile: String
+  public var url: String
+  public var title: String
+  public var isLoading: Bool
+  public var canGoBack: Bool
+  public var canGoForward: Bool
+  public var background: Bool
+  public var controlState: ForgeBrowserControlState
+  public var handoffReason: String?
+  public var lastActionSummary: String?
+  public var createdAt: String
+  public var updatedAt: String
+
+  public init(
+    id: String,
+    profile: String = "default",
+    url: String,
+    title: String = "",
+    isLoading: Bool = false,
+    canGoBack: Bool = false,
+    canGoForward: Bool = false,
+    background: Bool = false,
+    controlState: ForgeBrowserControlState = .idle,
+    handoffReason: String? = nil,
+    lastActionSummary: String? = nil,
+    createdAt: String,
+    updatedAt: String
+  ) {
+    self.id = id
+    self.profile = profile
+    self.url = url
+    self.title = title
+    self.isLoading = isLoading
+    self.canGoBack = canGoBack
+    self.canGoForward = canGoForward
+    self.background = background
+    self.controlState = controlState
+    self.handoffReason = handoffReason
+    self.lastActionSummary = lastActionSummary
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+}
+
+public struct ForgeBrowserDiagnosticEntry: Codable, Equatable, Sendable {
+  public let kind: String
+  public let message: String
+  public let url: String?
+  public let status: Int?
+  public let timestamp: String
+
+  public init(
+    kind: String,
+    message: String,
+    url: String? = nil,
+    status: Int? = nil,
+    timestamp: String
+  ) {
+    self.kind = kind
+    self.message = message
+    self.url = url
+    self.status = status
+    self.timestamp = timestamp
+  }
+}
+
+public struct ForgeBrowserHostManifest: Codable, Equatable, Sendable {
+  public let protocolVersion: Int
+  public let pid: Int32
+  public let endpoint: String
+  public let healthEndpoint: String
+  public let token: String
+  public let startedAt: String
+  public let capabilities: [String]
+
+  public init(
+    protocolVersion: Int = 1,
+    pid: Int32,
+    endpoint: String,
+    healthEndpoint: String,
+    token: String,
+    startedAt: String,
+    capabilities: [String]
+  ) {
+    self.protocolVersion = protocolVersion
+    self.pid = pid
+    self.endpoint = endpoint
+    self.healthEndpoint = healthEndpoint
+    self.token = token
+    self.startedAt = startedAt
+    self.capabilities = capabilities
+  }
+}
+
+public enum ForgeBrowserURLPolicy {
+  private static let allowedSchemes: Set<String> = ["http", "https"]
+
+  public static func normalizeAndValidate(_ raw: String) -> URL? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if trimmed == "about:blank" {
+      return URL(string: "about:blank")
+    }
+    if trimmed.contains("://") {
+      guard let url = URL(string: trimmed),
+        let scheme = url.scheme?.lowercased(),
+        allowedSchemes.contains(scheme),
+        let host = url.host,
+        !host.isEmpty
+      else {
+        return nil
+      }
+      return url
+    }
+    if trimmed.contains(":") {
+      // Reject non-http(s) schemes such as file:, javascript:, data:, tel:, etc.
+      let prefix =
+        trimmed.split(separator: ":", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
+      if !prefix.isEmpty && !prefix.contains(".") && prefix != "localhost" {
+        return nil
+      }
+    }
+    let candidate =
+      trimmed.hasPrefix("localhost") || trimmed.hasPrefix("127.0.0.1")
+      ? "http://\(trimmed)"
+      : "https://\(trimmed)"
+    guard let url = URL(string: candidate),
+      let scheme = url.scheme?.lowercased(),
+      allowedSchemes.contains(scheme),
+      let host = url.host,
+      !host.isEmpty
+    else {
+      return nil
+    }
+    return url
+  }
+
+  /// Resolves user address-bar input into a direct HTTP(S) URL when it looks like a
+  /// domain/URL, or falls back to a web search URL for natural-language queries while
+  /// continuing to block unsafe schemes (`file:`, `javascript:`, `data:`, etc.).
+  public static func resolveOmniboxInput(_ raw: String) -> URL? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+
+    let lower = trimmed.lowercased()
+    if !trimmed.contains(" ") {
+      if lower.contains("://") {
+        return normalizeAndValidate(trimmed)
+      }
+      if lower.contains(":") {
+        let prefix = lower.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+        if !prefix.isEmpty && !prefix.contains(".") && prefix != "localhost" {
+          return nil
+        }
+        return normalizeAndValidate(trimmed)
+      }
+      if lower == "localhost" || lower.hasPrefix("localhost/") || lower.contains(".") {
+        if let direct = normalizeAndValidate(trimmed) {
+          return direct
+        }
+      }
+    }
+
+    var components = URLComponents(string: "https://www.google.com/search")
+    components?.queryItems = [URLQueryItem(name: "q", value: trimmed)]
+    return components?.url
+  }
+}
+
+public struct ForgeBrowserActionLogEntry: Identifiable, Codable, Equatable, Sendable {
+  public let id: String
+  public let action: String
+  public let target: String
+  public let ok: Bool
+  public let timestamp: String
+
+  public init(
+    id: String = UUID().uuidString, action: String, target: String, ok: Bool = true,
+    timestamp: String
+  ) {
+    self.id = id
+    self.action = action
+    self.target = target
+    self.ok = ok
+    self.timestamp = timestamp
+  }
+}
+
+public struct ForgeBrowserCookieRecord: Codable, Equatable, Sendable {
+  public let name: String
+  public let value: String
+  public let domain: String
+  public let path: String
+  public let isSecure: Bool
+  public let isHTTPOnly: Bool
+  public let expiresAt: String?
+
+  public init(
+    name: String,
+    value: String,
+    domain: String,
+    path: String = "/",
+    isSecure: Bool = false,
+    isHTTPOnly: Bool = false,
+    expiresAt: String? = nil
+  ) {
+    self.name = name
+    self.value = value
+    self.domain = domain
+    self.path = path
+    self.isSecure = isSecure
+    self.isHTTPOnly = isHTTPOnly
+    self.expiresAt = expiresAt
+  }
+}
+
+public struct ForgeBrowserDialogRecord: Identifiable, Codable, Equatable, Sendable {
+  public let id: String
+  public let kind: String
+  public let message: String
+  public let defaultText: String?
+  public let accepted: Bool
+  public let responseText: String?
+  public let timestamp: String
+
+  public init(
+    id: String = UUID().uuidString,
+    kind: String,
+    message: String,
+    defaultText: String? = nil,
+    accepted: Bool,
+    responseText: String? = nil,
+    timestamp: String = ISO8601DateFormatter().string(from: Date())
+  ) {
+    self.id = id
+    self.kind = kind
+    self.message = message
+    self.defaultText = defaultText
+    self.accepted = accepted
+    self.responseText = responseText
+    self.timestamp = timestamp
+  }
+}
+
+public struct ForgeBrowserClosedTabRecord: Identifiable, Codable, Equatable, Sendable {
+  public let id: String
+  public let url: String
+  public let title: String
+  public let profile: String
+  public let closedAt: String
+
+  public init(
+    id: String = UUID().uuidString,
+    url: String,
+    title: String,
+    profile: String,
+    closedAt: String = ISO8601DateFormatter().string(from: Date())
+  ) {
+    self.id = id
+    self.url = url
+    self.title = title
+    self.profile = profile
+    self.closedAt = closedAt
+  }
+}

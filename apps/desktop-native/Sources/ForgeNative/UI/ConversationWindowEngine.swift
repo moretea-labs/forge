@@ -1,0 +1,353 @@
+import Foundation
+import SwiftUI
+
+enum ConversationKeyNodeKind: String, Equatable, Sendable {
+  case userTurn
+  case taskMilestone
+}
+
+struct ConversationKeyNode: Identifiable, Equatable, Sendable {
+  let id: String
+  let messageIndex: Int
+  let kind: ConversationKeyNodeKind
+  let summary: String
+  let toolCount: Int
+  let createdAt: Date
+}
+
+enum ConversationKeyNodeIndexer {
+  static func buildIndex(from messages: [ChatMessage]) -> [ConversationKeyNode] {
+    var result: [ConversationKeyNode] = []
+    result.reserveCapacity(max(4, messages.count / 3))
+
+    for (idx, msg) in messages.enumerated() {
+      let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      if msg.role == "user" {
+        guard !trimmed.isEmpty || !(msg.attachmentNames ?? []).isEmpty else { continue }
+        let label = trimmed.isEmpty ? "附件消息" : singleLineSummary(trimmed, limit: 42)
+        result.append(
+          ConversationKeyNode(
+            id: msg.id,
+            messageIndex: idx,
+            kind: .userTurn,
+            summary: label,
+            toolCount: 0,
+            createdAt: msg.createdAt
+          )
+        )
+      } else {
+        let tools = max(msg.toolActivityCount ?? 0, msg.activityEvents?.count ?? 0)
+        let isMilestone =
+          tools > 0
+          || msg.requirementId != nil
+          || trimmed.count >= 240
+        guard isMilestone, !trimmed.isEmpty || tools > 0 else { continue }
+        let fallback = tools > 0 ? "完成 \(tools) 项工具执行" : "关键回复"
+        let label = trimmed.isEmpty ? fallback : singleLineSummary(trimmed, limit: 42)
+        result.append(
+          ConversationKeyNode(
+            id: msg.id,
+            messageIndex: idx,
+            kind: .taskMilestone,
+            summary: label,
+            toolCount: tools,
+            createdAt: msg.createdAt
+          )
+        )
+      }
+    }
+    return result
+  }
+
+  private static func singleLineSummary(_ text: String, limit: Int) -> String {
+    let collapsed =
+      text
+      .replacingOccurrences(of: "\n", with: " ")
+      .replacingOccurrences(of: "\t", with: " ")
+      .split(separator: " ", omittingEmptySubsequences: true)
+      .joined(separator: " ")
+    if collapsed.count <= limit { return collapsed }
+    let endIndex = collapsed.index(collapsed.startIndex, offsetBy: limit)
+    return String(collapsed[..<endIndex]) + "…"
+  }
+}
+
+@MainActor
+final class ConversationSegmentCache {
+  static let shared = ConversationSegmentCache()
+
+  struct IndexEntry {
+    let nodes: [ConversationKeyNode]
+    let messageCount: Int
+    let lastMessageId: String?
+    var cachedAt: Date
+    var lastAccessedAt: Date
+  }
+
+  struct WindowEntry {
+    let lowerBound: Int
+    let upperBound: Int
+    let anchorMessageId: String?
+    var cachedAt: Date
+    var lastAccessedAt: Date
+  }
+
+  private let indexTTL: TimeInterval
+  private let windowTTL: TimeInterval
+  private let maxThreads: Int
+
+  private var indexEntries: [String: IndexEntry] = [:]
+  private var windowEntries: [String: WindowEntry] = [:]
+
+  init(
+    indexTTL: TimeInterval = 600,
+    windowTTL: TimeInterval = 300,
+    maxThreads: Int = 24
+  ) {
+    self.indexTTL = indexTTL
+    self.windowTTL = windowTTL
+    self.maxThreads = max(1, maxThreads)
+  }
+
+  func cachedIndex(
+    for threadId: String,
+    messages: [ChatMessage],
+    now: Date = Date()
+  ) -> [ConversationKeyNode] {
+    purgeExpired(now: now)
+    let lastId = messages.last?.id
+    if var existing = indexEntries[threadId],
+      existing.messageCount == messages.count,
+      existing.lastMessageId == lastId,
+      now.timeIntervalSince(existing.cachedAt) <= indexTTL
+    {
+      existing.lastAccessedAt = now
+      indexEntries[threadId] = existing
+      return existing.nodes
+    }
+
+    let built = ConversationKeyNodeIndexer.buildIndex(from: messages)
+    indexEntries[threadId] = IndexEntry(
+      nodes: built,
+      messageCount: messages.count,
+      lastMessageId: lastId,
+      cachedAt: now,
+      lastAccessedAt: now
+    )
+    trimLRUIfNeeded()
+    return built
+  }
+
+  func saveWindowState(
+    threadId: String,
+    range: Range<Int>,
+    anchorMessageId: String?,
+    now: Date = Date()
+  ) {
+    windowEntries[threadId] = WindowEntry(
+      lowerBound: range.lowerBound,
+      upperBound: range.upperBound,
+      anchorMessageId: anchorMessageId,
+      cachedAt: now,
+      lastAccessedAt: now
+    )
+    trimLRUIfNeeded()
+  }
+
+  func restoreWindowState(
+    for threadId: String,
+    totalCount: Int,
+    now: Date = Date()
+  ) -> (range: Range<Int>, anchorMessageId: String?)? {
+    purgeExpired(now: now)
+    guard totalCount > 0, var entry = windowEntries[threadId] else { return nil }
+    guard now.timeIntervalSince(entry.cachedAt) <= windowTTL else {
+      windowEntries.removeValue(forKey: threadId)
+      return nil
+    }
+    entry.lastAccessedAt = now
+    windowEntries[threadId] = entry
+    let lower = max(0, min(entry.lowerBound, totalCount - 1))
+    let upper = max(lower + 1, min(entry.upperBound, totalCount))
+    return (lower..<upper, entry.anchorMessageId)
+  }
+
+  func invalidate(threadId: String) {
+    indexEntries.removeValue(forKey: threadId)
+    windowEntries.removeValue(forKey: threadId)
+  }
+
+  func purgeExpired(now: Date = Date()) {
+    indexEntries = indexEntries.filter { now.timeIntervalSince($0.value.cachedAt) <= indexTTL }
+    windowEntries = windowEntries.filter { now.timeIntervalSince($0.value.cachedAt) <= windowTTL }
+  }
+
+  private func trimLRUIfNeeded() {
+    if indexEntries.count > maxThreads {
+      let overflow = indexEntries.count - maxThreads
+      let sortedKeys = indexEntries.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }
+        .prefix(overflow)
+        .map(\.key)
+      for key in sortedKeys { indexEntries.removeValue(forKey: key) }
+    }
+    if windowEntries.count > maxThreads {
+      let overflow = windowEntries.count - maxThreads
+      let sortedKeys = windowEntries.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }
+        .prefix(overflow)
+        .map(\.key)
+      for key in sortedKeys { windowEntries.removeValue(forKey: key) }
+    }
+  }
+}
+
+@MainActor
+final class ConversationWindowModel: ObservableObject {
+  @Published private(set) var loadedRange: Range<Int> = 0..<0
+  @Published private(set) var keyNodes: [ConversationKeyNode] = []
+  @Published var highlightedNodeId: String?
+  @Published private(set) var isAnchoredToTail: Bool = true
+
+  private var currentThreadId: String = ""
+  private var preloadTask: Task<Void, Never>?
+  private let tailWindowSize = 24
+  private let primaryRadius = 4
+  private let preloadRadius = 12
+  private let scrollSegmentStep = 18
+
+  deinit {
+    preloadTask?.cancel()
+  }
+
+  func sync(threadId: String, messages: [ChatMessage], isStreaming: Bool) {
+    let count = messages.count
+    let threadChanged = currentThreadId != threadId
+    if threadChanged {
+      preloadTask?.cancel()
+      currentThreadId = threadId
+      highlightedNodeId = nil
+      if let restored = ConversationSegmentCache.shared.restoreWindowState(
+        for: threadId, totalCount: count
+      ), !isStreaming {
+        loadedRange = restored.range
+        highlightedNodeId = restored.anchorMessageId
+        isAnchoredToTail = restored.range.upperBound >= count
+      } else {
+        loadedRange = Self.tailRange(totalCount: count, size: tailWindowSize)
+        isAnchoredToTail = true
+      }
+    } else if count == 0 {
+      loadedRange = 0..<0
+      isAnchoredToTail = true
+    } else if isAnchoredToTail || isStreaming {
+      let lower = max(0, min(loadedRange.lowerBound, max(0, count - tailWindowSize)))
+      loadedRange = lower..<count
+      isAnchoredToTail = true
+    } else {
+      let lower = max(0, min(loadedRange.lowerBound, count - 1))
+      let upper = max(lower + 1, min(loadedRange.upperBound, count))
+      loadedRange = lower..<upper
+    }
+
+    keyNodes = ConversationSegmentCache.shared.cachedIndex(for: threadId, messages: messages)
+  }
+
+  func jumpToNode(
+    _ node: ConversationKeyNode,
+    totalCount: Int,
+    scrollProxy: ScrollViewProxy
+  ) {
+    guard totalCount > 0 else { return }
+    preloadTask?.cancel()
+
+    let idx = max(0, min(node.messageIndex, totalCount - 1))
+    let primaryLower = max(0, idx - primaryRadius)
+    let primaryUpper = min(totalCount, idx + primaryRadius + 1)
+    loadedRange = primaryLower..<primaryUpper
+    highlightedNodeId = node.id
+    isAnchoredToTail = primaryUpper >= totalCount
+
+    ConversationSegmentCache.shared.saveWindowState(
+      threadId: currentThreadId,
+      range: loadedRange,
+      anchorMessageId: node.id
+    )
+
+    DispatchQueue.main.async {
+      withAnimation(.easeOut(duration: 0.16)) {
+        scrollProxy.scrollTo(AnyHashable(node.id), anchor: .center)
+      }
+    }
+
+    // After primary target renders, immediately preload adjacent context around the node
+    let targetThread = currentThreadId
+    preloadTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 75_000_000)
+      guard !Task.isCancelled, let self, self.currentThreadId == targetThread else { return }
+      let expandedLower = max(0, idx - self.preloadRadius)
+      let expandedUpper = min(totalCount, idx + self.preloadRadius + 1)
+      let mergedLower = min(self.loadedRange.lowerBound, expandedLower)
+      let mergedUpper = max(self.loadedRange.upperBound, expandedUpper)
+      if mergedLower != self.loadedRange.lowerBound || mergedUpper != self.loadedRange.upperBound {
+        self.loadedRange = mergedLower..<mergedUpper
+        self.isAnchoredToTail = mergedUpper >= totalCount
+        ConversationSegmentCache.shared.saveWindowState(
+          threadId: targetThread,
+          range: self.loadedRange,
+          anchorMessageId: node.id
+        )
+      }
+    }
+  }
+
+  func loadOlderSegment(totalCount: Int) {
+    guard totalCount > 0, loadedRange.lowerBound > 0 else { return }
+    let nextLower = max(0, loadedRange.lowerBound - scrollSegmentStep)
+    loadedRange = nextLower..<min(totalCount, loadedRange.upperBound)
+    ConversationSegmentCache.shared.saveWindowState(
+      threadId: currentThreadId,
+      range: loadedRange,
+      anchorMessageId: highlightedNodeId
+    )
+  }
+
+  func loadNewerSegment(totalCount: Int) {
+    guard totalCount > 0, loadedRange.upperBound < totalCount else { return }
+    let nextUpper = min(totalCount, loadedRange.upperBound + scrollSegmentStep)
+    loadedRange = max(0, loadedRange.lowerBound)..<nextUpper
+    isAnchoredToTail = nextUpper >= totalCount
+    ConversationSegmentCache.shared.saveWindowState(
+      threadId: currentThreadId,
+      range: loadedRange,
+      anchorMessageId: highlightedNodeId
+    )
+  }
+
+  func jumpToLatest(totalCount: Int, scrollProxy: ScrollViewProxy, lastMessageId: String?) {
+    preloadTask?.cancel()
+    loadedRange = Self.tailRange(totalCount: totalCount, size: tailWindowSize)
+    highlightedNodeId = nil
+    isAnchoredToTail = true
+    ConversationSegmentCache.shared.saveWindowState(
+      threadId: currentThreadId,
+      range: loadedRange,
+      anchorMessageId: nil
+    )
+    if let lastMessageId {
+      DispatchQueue.main.async {
+        scrollProxy.scrollTo(AnyHashable(lastMessageId), anchor: .bottom)
+      }
+    }
+  }
+
+  func visibleSlice(from messages: [ChatMessage]) -> ArraySlice<ChatMessage> {
+    guard !messages.isEmpty, loadedRange.lowerBound < messages.count else { return [] }
+    let upper = min(loadedRange.upperBound, messages.count)
+    guard loadedRange.lowerBound < upper else { return [] }
+    return messages[loadedRange.lowerBound..<upper]
+  }
+
+  private static func tailRange(totalCount: Int, size: Int) -> Range<Int> {
+    guard totalCount > 0 else { return 0..<0 }
+    return max(0, totalCount - size)..<totalCount
+  }
+}

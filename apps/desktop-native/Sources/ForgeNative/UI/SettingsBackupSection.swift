@@ -73,10 +73,11 @@ struct SettingsBackupSection: View {
     VStack(alignment: .leading, spacing: 24) {
       if let banner = backupBanner {
         HStack(spacing: 8) {
-          Image(systemName: banner.isError ? "exclamationmark.triangle" : "checkmark.circle")
-            .font(.system(size: 11.5))
-            .foregroundStyle(
-              banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+          ForgeIcon(
+            systemName: banner.isError ? "exclamationmark.triangle" : "checkmark.circle", size: 11.5
+          )
+          .foregroundStyle(
+            banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
           Text(banner.text)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)

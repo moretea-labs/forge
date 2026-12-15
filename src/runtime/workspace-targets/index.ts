@@ -22,3 +22,14 @@ export {
   type WorkspaceTargetGrantScope,
   type WorkspaceTargetOperation,
 } from './target-grant';
+
+export {
+  applyWorkspaceOnboardingDecision,
+  classifyWorkspaceOperation,
+  isSensitiveSystemPath,
+  resolveOrProposeWorkspaceAccess,
+  type WorkspaceGovernanceDecision,
+  type WorkspaceGovernanceTier,
+  type WorkspaceOnboardingChoice,
+  type WorkspaceOperationKind,
+} from './workspace-governance';

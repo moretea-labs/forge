@@ -26,18 +26,114 @@ function resource(type: string, id: string) {
   return { data: { type, id } };
 }
 
+export const ASC_RELEASE_TYPES = ['MANUAL', 'AFTER_APPROVAL', 'SCHEDULED'] as const;
+export type AscReleaseType = (typeof ASC_RELEASE_TYPES)[number];
+
+export function parseReleaseType(value: unknown): AscReleaseType | undefined {
+  const normalized = stringValue(value);
+  if (normalized === undefined) return undefined;
+  if ((ASC_RELEASE_TYPES as readonly string[]).includes(normalized)) {
+    return normalized as AscReleaseType;
+  }
+  throw new AssistantPluginError(
+    'PLUGIN_ACTION_ARGUMENT_INVALID',
+    `release_type must be one of ${ASC_RELEASE_TYPES.join(', ')}.`,
+    { retryable: false },
+  );
+}
+
+export function buildCreateAppStoreVersionBody(appIdValue: string, args: Record<string, unknown>) {
+  const releaseType = parseReleaseType(args.release_type) ?? 'AFTER_APPROVAL';
+  const earliestReleaseDate = stringValue(args.earliest_release_date);
+  if (releaseType === 'SCHEDULED' && earliestReleaseDate === undefined) {
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      'earliest_release_date is required when release_type is SCHEDULED.',
+      { retryable: false },
+    );
+  }
+  const attributes: Record<string, unknown> = {
+    platform: stringValue(args.platform) ?? 'IOS',
+    versionString: requiredArg(args, 'version_string'),
+    releaseType,
+  };
+  const copyright = stringValue(args.copyright);
+  if (copyright !== undefined) attributes.copyright = copyright;
+  if (earliestReleaseDate !== undefined) attributes.earliestReleaseDate = earliestReleaseDate;
+  return {
+    data: {
+      type: 'appStoreVersions',
+      attributes,
+      relationships: { app: { data: { type: 'apps', id: appIdValue } } },
+    },
+  };
+}
+
 export const ASC_EXTRA_WRITE_SPECS: AscWriteSpec[] = [
-  { id: 'release_app_store_version', title: 'Manually release an approved App Store version', scope: 'appstoreconnect.release.write', fields: ['version_id'], required: ['version_id'], confirmation: 'strong_confirmation' },
-  { id: 'delete_review_submission_item', title: 'Remove an item from a review submission', scope: 'appstoreconnect.release.write', fields: ['item_id'], required: ['item_id'], confirmation: 'strong_confirmation' },
-  { id: 'cancel_review_submission', title: 'Cancel an in-progress App Review submission', scope: 'appstoreconnect.release.write', fields: ['review_submission_id'], required: ['review_submission_id'], confirmation: 'strong_confirmation' },
-  { id: 'create_app_store_version_localization', title: 'Create a new locale localization for an App Store version', scope: 'appstoreconnect.metadata.write', fields: ['version_id', 'locale', 'description', 'keywords', 'marketing_url', 'promotional_text', 'support_url', 'whats_new'], required: ['version_id', 'locale'], confirmation: 'authorization' },
-  { id: 'create_app_info_localization', title: 'Create a new locale localization for App Info', scope: 'appstoreconnect.metadata.write', fields: ['app_info_id', 'locale', 'name', 'subtitle', 'privacy_policy_url', 'privacy_policy_text'], required: ['app_info_id', 'locale'], confirmation: 'authorization' },
+  {
+    id: 'update_app_store_version',
+    title: 'Update App Store version release settings',
+    scope: 'appstoreconnect.release.write',
+    fields: ['version_id', 'version_string', 'copyright', 'release_type', 'earliest_release_date'],
+    required: ['version_id'],
+    confirmation: 'strong_confirmation',
+  },
+  {
+    id: 'release_app_store_version',
+    title: 'Manually release an approved App Store version',
+    scope: 'appstoreconnect.release.write',
+    fields: ['version_id'],
+    required: ['version_id'],
+    confirmation: 'strong_confirmation',
+  },
+  {
+    id: 'delete_review_submission_item',
+    title: 'Remove an item from a review submission',
+    scope: 'appstoreconnect.release.write',
+    fields: ['item_id'],
+    required: ['item_id'],
+    confirmation: 'strong_confirmation',
+  },
+  {
+    id: 'cancel_review_submission',
+    title: 'Cancel an in-progress App Review submission',
+    scope: 'appstoreconnect.release.write',
+    fields: ['review_submission_id'],
+    required: ['review_submission_id'],
+    confirmation: 'strong_confirmation',
+  },
+  {
+    id: 'create_app_store_version_localization',
+    title: 'Create a new locale localization for an App Store version',
+    scope: 'appstoreconnect.metadata.write',
+    fields: [
+      'version_id',
+      'locale',
+      'description',
+      'keywords',
+      'marketing_url',
+      'promotional_text',
+      'support_url',
+      'whats_new',
+    ],
+    required: ['version_id', 'locale'],
+    confirmation: 'authorization',
+  },
+  {
+    id: 'create_app_info_localization',
+    title: 'Create a new locale localization for App Info',
+    scope: 'appstoreconnect.metadata.write',
+    fields: ['app_info_id', 'locale', 'name', 'subtitle', 'privacy_policy_url', 'privacy_policy_text'],
+    required: ['app_info_id', 'locale'],
+    confirmation: 'authorization',
+  },
 ];
 
 export const DELETE_APP_SCREENSHOT_DESCRIPTOR: AssistantPluginActionDescriptor = {
   actionId: 'delete_app_screenshot',
   title: 'Delete localized App screenshot',
-  description: 'Verify exact App/version/locale/device and set membership, then delete one screenshot from the editable version. Requires strong confirmation.',
+  description:
+    'Verify exact App/version/locale/device and set membership, then delete one screenshot from the editable version. Requires strong confirmation.',
   readOnly: false,
   risk: 'remote_write',
   confirmation: 'strong_confirmation',
@@ -66,7 +162,8 @@ export const DELETE_APP_SCREENSHOT_DESCRIPTOR: AssistantPluginActionDescriptor =
 export const SUMMARIZE_ASC_ANALYTICS_DESCRIPTOR: AssistantPluginActionDescriptor = {
   actionId: 'summarize_asc_analytics',
   title: 'Summarize App Store Connect analytics, reviews, versions, and optional sales data',
-  description: 'Compose App Store versions, Analytics report discovery/instances (with optional group_by aggregation), customer review rating distribution, and optional Sales TSV rollups strictly over atomic App Store Connect read actions.',
+  description:
+    'Compose App Store versions, Analytics report discovery/instances (with optional group_by aggregation), customer review rating distribution, and optional Sales TSV rollups strictly over atomic App Store Connect read actions.',
   readOnly: true,
   risk: 'readonly',
   confirmation: 'none',
@@ -109,6 +206,41 @@ export function buildAscExtraWriteRequest(
   actionId: string,
   args: Record<string, unknown>,
 ): { path: string; method: 'POST' | 'PATCH' | 'DELETE'; body?: unknown } | undefined {
+  if (actionId === 'update_app_store_version') {
+    const id = requiredArg(args, 'version_id');
+    const attributes: Record<string, unknown> = {};
+    const versionString = stringValue(args.version_string);
+    if (versionString !== undefined) attributes.versionString = versionString;
+    const copyright = stringValue(args.copyright);
+    if (copyright !== undefined) attributes.copyright = copyright;
+    const releaseType = parseReleaseType(args.release_type);
+    if (releaseType !== undefined) attributes.releaseType = releaseType;
+    const earliestReleaseDate = stringValue(args.earliest_release_date);
+    if (earliestReleaseDate !== undefined) attributes.earliestReleaseDate = earliestReleaseDate;
+    if (releaseType === 'SCHEDULED' && earliestReleaseDate === undefined) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'earliest_release_date is required when release_type is SCHEDULED.',
+        { retryable: false },
+      );
+    }
+    if (!Object.keys(attributes).length) {
+      throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'No App Store version fields to update.', {
+        retryable: false,
+      });
+    }
+    return {
+      method: 'PATCH',
+      path: '/v1/appStoreVersions/' + encodeURIComponent(id),
+      body: {
+        data: {
+          type: 'appStoreVersions',
+          id,
+          attributes,
+        },
+      },
+    };
+  }
   if (actionId === 'release_app_store_version') {
     return {
       method: 'POST',
@@ -196,11 +328,15 @@ export function localizationPatch(args: Record<string, unknown>): Record<string,
     if (value !== undefined) attributes[attributeName] = value;
   }
   if (Object.keys(attributes).length === 0) {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one metadata field to update.', { retryable: false });
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one metadata field to update.', {
+      retryable: false,
+    });
   }
   const id = stringValue(args.localization_id);
   if (!id) {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'localization_id is required.', { retryable: false });
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'localization_id is required.', {
+      retryable: false,
+    });
   }
   return { data: { type: 'appInfoLocalizations', id, attributes } };
 }
@@ -220,11 +356,17 @@ export function versionLocalizationPatch(args: Record<string, unknown>): Record<
     if (value !== undefined) attributes[attributeName] = value;
   }
   if (Object.keys(attributes).length === 0) {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one version metadata field to update.', { retryable: false });
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      'Provide at least one version metadata field to update.',
+      { retryable: false },
+    );
   }
   const id = stringValue(args.localization_id);
   if (!id) {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'localization_id is required.', { retryable: false });
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'localization_id is required.', {
+      retryable: false,
+    });
   }
   return { data: { type: 'appStoreVersionLocalizations', id, attributes } };
 }
@@ -254,11 +396,16 @@ export function xcodeCloudWorkflowPatch(args: Record<string, unknown>): Record<s
   ]);
   for (const [inputName, attributeName] of objectFields) {
     const value = args[inputName];
-    if (value === null || (value && typeof value === 'object' && !Array.isArray(value))) attributes[attributeName] = value;
+    if (value === null || (value && typeof value === 'object' && !Array.isArray(value)))
+      attributes[attributeName] = value;
   }
   if (Array.isArray(args.actions)) attributes.actions = args.actions;
   if (Object.keys(attributes).length === 0) {
-    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'Provide at least one Xcode Cloud workflow field to update.', { retryable: false });
+    throw new AssistantPluginError(
+      'PLUGIN_ACTION_ARGUMENT_INVALID',
+      'Provide at least one Xcode Cloud workflow field to update.',
+      { retryable: false },
+    );
   }
   return { data: { type: 'ciWorkflows', id, attributes } };
 }

@@ -1,0 +1,48 @@
+import XCTest
+
+@testable import ForgeNative
+
+final class BrowserSlashCommandTests: XCTestCase {
+  func testBareBrowserAndWebCommandsOpenRightPane() {
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser"), .open(url: nil, newTab: false))
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/web"), .open(url: nil, newTab: false))
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("打开浏览器"), .open(url: nil, newTab: false))
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("关闭浏览器"), .close)
+  }
+
+  func testSubcommandsAndUrlArguments() {
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser github.com"),
+      .open(url: "github.com", newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/web https://example.com"),
+      .open(url: "https://example.com", newTab: false))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser new"), .open(url: nil, newTab: true))
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser new docs.swift.org"),
+      .open(url: "docs.swift.org", newTab: true))
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser close"), .close)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser full"), .expandFull)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser dock"), .dockRight)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser back"), .back)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser forward"), .forward)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser reload"), .reload)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser handoff"), .handoffToggle)
+    XCTAssertEqual(
+      ForgeBrowserSlashCommandParser.parse("/browser profile work"), .switchProfile("work"))
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser read"), .readPageToBot)
+    XCTAssertEqual(ForgeBrowserSlashCommandParser.parse("/browser 总结"), .readPageToBot)
+  }
+
+  func testDoesNotInterceptLongNaturalLanguageAgentTasks() {
+    XCTAssertNil(ForgeBrowserSlashCommandParser.parse("打开浏览器帮我查一下今天的天气"))
+    XCTAssertNil(ForgeBrowserSlashCommandParser.parse("帮我用浏览器登录 GitHub 并检查 PR"))
+    XCTAssertNil(ForgeBrowserSlashCommandParser.parse("/model"))
+  }
+
+  func testSlashAutocompleteIncludesBrowserCommand() {
+    let matches = BotLocalIntentRouter.matchingSlashCommands(for: "/b")
+    XCTAssertTrue(matches.contains(where: { $0.command == "/browser" }))
+  }
+}
