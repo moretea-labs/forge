@@ -1234,8 +1234,7 @@ export function removeRepository(repoId: string, controllerHome?: string): Repos
   const registry = loadRepositoryRegistry(controllerHome);
   const index = registry.repositories.findIndex((record) => record.repoId === repoId);
   if (index < 0) throw new Error(`repository not found: ${repoId}`);
-  if (currentProcessOwnsRepository(registry.repositories[index]))
-    throw new RepositorySelfProtectedError(repoId);
+  if (currentProcessOwnsRepository(registry.repositories[index])) throw new RepositorySelfProtectedError(repoId);
   const timestamp = now();
   registry.repositories[index] = {
     ...registry.repositories[index],

@@ -2,6 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { verifiedLearningCheck } from '../control-plane/persistence/learning-check';
+import { captureRankContext } from './rank-samples';
+import { learnAfterFeedback } from './rank-increment';
 import {
   memoryAddressKey,
   parseMemoryAddressKey,
@@ -128,7 +131,7 @@ function gitCommitExistsInRepo(canonicalRoot: string, sha: string): boolean {
 
 function directLearningAuthority(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId'> & { canonicalRoot?: string };
+  repository: Pick<RepositoryRecord, 'repoId'> & { activeCheckoutId?: string; canonicalRoot?: string };
   scopes: readonly ScopeRef[];
   principalId?: string;
   sourceId: string;
@@ -155,12 +158,29 @@ function directLearningAuthority(input: {
       if (!scopeAllowed(scope)) return false;
       const trimmedRef = ref.trim();
       if (!trimmedRef) return false;
+      if (/^(?:forge:)?process:/.test(trimmedRef)) {
+        return (
+          scope.kind === 'project' &&
+          Boolean(
+            verifiedLearningCheck(
+              input.controllerHome,
+              input.repository.repoId,
+              input.repository.activeCheckoutId ?? '',
+              input.principalId?.trim() ?? '',
+              trimmedRef,
+              new Date().toISOString(),
+            ),
+          )
+        );
+      }
 
       const receipt = findPluginActionReceipt(input.controllerHome, trimmedRef);
       if (receipt) {
         if (receipt.repoId === input.repository.repoId) return true;
         const principal = input.principalId?.trim();
-        return receipt.scopeKey === FORGE_INSTANCE_SCOPE_KEY && Boolean(principal) && receipt.origin?.actor === principal;
+        return (
+          receipt.scopeKey === FORGE_INSTANCE_SCOPE_KEY && Boolean(principal) && receipt.origin?.actor === principal
+        );
       }
 
       if (trimmedRef.startsWith('requirement:')) {
@@ -252,6 +272,41 @@ export function recordDirectControllerLearningFeedback(input: {
   const allowedScopes = new Set(scopes.map((scope) => `${scope.kind}:${scope.id}`));
   const now = input.now ?? new Date().toISOString();
   const read = cognitionReadPort(input.controllerHome);
+  const requirement = input.requirementId?.trim()
+    ? readRequirement({ controllerHome: input.controllerHome }, input.requirementId.trim())?.value
+    : undefined;
+  // A requirement is a coarse context, never proof of item-level usefulness.
+  const context = requirement
+    ? {
+        identity: JSON.stringify([
+          input.repository.repoId,
+          requirement.requirementId,
+          requirement.semanticRevision,
+          interactionId,
+        ]),
+        query: [requirement.title, requirement.outcomeStatement].join('\n'),
+        evidenceRefs: requirement.acceptedEvidenceRefs ?? [],
+      }
+    : undefined;
+  const project = scopes.find((s) => s.kind === 'project');
+  let snapshots: ReturnType<typeof captureRankContext> | undefined;
+  if (context && requirement && project) {
+    try {
+      snapshots = captureRankContext(
+        input.controllerHome,
+        input.repository.repoId,
+        project,
+        requirement,
+        context.query,
+        read,
+        input.feedback.map((f) => f.memoryAddress),
+        now,
+        { checkoutId: input.repository.activeCheckoutId ?? '', principal: principalId },
+      );
+    } catch {
+      /* optional learning cannot invalidate normal feedback */
+    }
+  }
   const observations = input.feedback.map((draft, index) => {
     const address = parseMemoryAddressKey(draft.memoryAddress);
     if (!address || !allowedScopes.has(`${address.scope.kind}:${address.scope.id}`)) {
@@ -272,6 +327,9 @@ export function recordDirectControllerLearningFeedback(input: {
       .update(
         JSON.stringify({
           actor: principalId,
+          context: context?.identity,
+          revision: snapshots?.get(draft.memoryAddress)?.revision,
+          evidence: snapshots?.get(draft.memoryAddress)?.evidence,
           interaction: interactionId,
           address: memoryAddressKey(address),
           decision: draft.decision,
@@ -281,16 +339,21 @@ export function recordDirectControllerLearningFeedback(input: {
       )
       .digest('hex')
       .slice(0, 32)}`;
-    return recordCognitiveUsageObservation(input.controllerHome, {
-      observationId,
-      address,
-      actorId: principalId,
-      decision: draft.decision,
-      reason,
-      ...(draft.rejectionKind ? { rejectionKind: draft.rejectionKind } : {}),
-      observedAt: now,
-    });
+    return recordCognitiveUsageObservation(
+      input.controllerHome,
+      {
+        observationId,
+        address,
+        actorId: principalId,
+        decision: draft.decision,
+        reason,
+        ...(draft.rejectionKind ? { rejectionKind: draft.rejectionKind } : {}),
+        observedAt: now,
+      },
+      context && { ...context, snapshot: snapshots?.get(draft.memoryAddress) },
+    );
   });
+  if (project && snapshots?.size) learnAfterFeedback(input.controllerHome, project, principalId);
   return { observationIds: observations.map((item) => item.observationId), scopes };
 }
 

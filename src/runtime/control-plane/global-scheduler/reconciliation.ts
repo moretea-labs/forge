@@ -1,10 +1,7 @@
 import { failureCodeFromUnknown } from '../../../../packages/protocols/failure';
 import { reconcileActiveExecutionJobIndex, transitionExecutionJob } from '../../execution/jobs/store';
 import type { ExecutionJob } from '../../execution/jobs/types';
-import {
-  executionTimeoutDecision,
-  type ExecutionTimeoutDecision,
-} from '../../execution/jobs/timeouts';
+import { executionTimeoutDecision, type ExecutionTimeoutDecision } from '../../execution/jobs/timeouts';
 import {
   childReferenceFromJob,
   childReferenceFromReceipt,
@@ -40,7 +37,10 @@ function ambiguousStartedOperation(controllerHome: string, job: ExecutionJob): b
   if (!receipt || !operationReceiptMatchesJobOwnership(receipt, job)) return false;
   // Delegated or completed receipts are never ambiguous.
   if (receipt.state === 'delegated' || receipt.state === 'completed') return false;
-  if (hasDurableChildReference(childReferenceFromReceipt(receipt)) || hasDurableChildReference(childReferenceFromJob(job))) {
+  if (
+    hasDurableChildReference(childReferenceFromReceipt(receipt)) ||
+    hasDurableChildReference(childReferenceFromJob(job))
+  ) {
     return false;
   }
   // Agent-delegation parents are requestId-idempotent. A started receipt without a
@@ -57,14 +57,16 @@ function recordIsolatedReconciliationFailure(job: ExecutionJob, error: unknown):
   // not corrupt state owned by one historical Job. Preserve the Scheduler's
   // fatal path so Runtime Root can stop the complete Runtime.
   if (isRuntimeWriteFenceError(error)) throw error;
-  process.stderr.write(`${JSON.stringify({
-    event: 'forge_scheduler_execution_job_reconciliation_isolated',
-    repoId: job.repoId,
-    jobId: job.jobId,
-    code: failureCodeFromUnknown(error, 'EXECUTION_JOB_RECONCILIATION_FAILED').code,
-    message: message.slice(0, 1_000),
-    observedAt: new Date().toISOString(),
-  })}\n`);
+  process.stderr.write(
+    `${JSON.stringify({
+      event: 'forge_scheduler_execution_job_reconciliation_isolated',
+      repoId: job.repoId,
+      jobId: job.jobId,
+      code: failureCodeFromUnknown(error, 'EXECUTION_JOB_RECONCILIATION_FAILED').code,
+      message: message.slice(0, 1_000),
+      observedAt: new Date().toISOString(),
+    })}\n`,
+  );
 }
 
 function heartbeatAgeMs(heartbeatAt: string | undefined): number {
@@ -98,19 +100,16 @@ function workerLossContext(job: ExecutionJob): {
 
 type WorkerLossReason = 'missing_worker' | 'stale_heartbeat' | 'process_missing' | 'lease_lost';
 
-function workerLostMessage(
-  reason: WorkerLossReason,
-  heartbeatAge: number,
-  terminal: boolean,
-): string {
+function workerLostMessage(reason: WorkerLossReason, heartbeatAge: number, terminal: boolean): string {
   const staleHeartbeat = Number.isFinite(heartbeatAge)
     ? `Worker heartbeat became stale after ${Math.max(0, Math.trunc(heartbeatAge))}ms.`
     : 'Worker heartbeat was missing.';
-  const processMissing = reason === 'missing_worker'
-    ? 'Worker PID was missing.'
-    : reason === 'lease_lost'
-      ? 'Worker no longer owned the expected fenced lease set.'
-      : 'Worker process was no longer alive.';
+  const processMissing =
+    reason === 'missing_worker'
+      ? 'Worker PID was missing.'
+      : reason === 'lease_lost'
+        ? 'Worker no longer owned the expected fenced lease set.'
+        : 'Worker process was no longer alive.';
   if (reason === 'stale_heartbeat') {
     return terminal
       ? `${staleHeartbeat} The job reached its final retry and was marked failed.`
@@ -150,7 +149,12 @@ async function reconcileExecutionJobsAsyncWith(
             },
             leaseRefs: [],
           });
-          settleScheduledExecution(controllerHome, terminalJob, 'failed', `Scheduled operation exceeded its ${timeout.phase} timeout.`);
+          settleScheduledExecution(
+            controllerHome,
+            terminalJob,
+            'failed',
+            `Scheduled operation exceeded its ${timeout.phase} timeout.`,
+          );
           terminal += 1;
         }
         continue;
@@ -206,12 +210,19 @@ function finalizeRunningJob(
     childReferenceFromJob(job),
   );
   if (isAgentDelegationJob(job) && hasDurableChildReference(liveChild) && liveChild) {
-    const recovered = transitionExecutionJob(controllerHome, job.repoId, job.jobId, 'succeeded', {
-      result: buildDelegatedExecutionResult({ childReference: liveChild }),
-      error: undefined,
-      workerPid: undefined,
-      leaseRefs: [],
-    }, { recoveredDelegatedChild: true });
+    const recovered = transitionExecutionJob(
+      controllerHome,
+      job.repoId,
+      job.jobId,
+      'succeeded',
+      {
+        result: buildDelegatedExecutionResult({ childReference: liveChild }),
+        error: undefined,
+        workerPid: undefined,
+        leaseRefs: [],
+      },
+      { recoveredDelegatedChild: true },
+    );
     settleScheduledExecution(
       controllerHome,
       recovered,
@@ -234,7 +245,12 @@ function finalizeRunningJob(
         retryable: false,
       },
     });
-    settleScheduledExecution(controllerHome, terminalJob, 'failed', 'Scheduled non-replayable operation ended with an ambiguous outcome and requires human review.');
+    settleScheduledExecution(
+      controllerHome,
+      terminalJob,
+      'failed',
+      'Scheduled non-replayable operation ended with an ambiguous outcome and requires human review.',
+    );
     return { requeued: 0, terminal: 1, recovered: 0 };
   }
 
@@ -248,7 +264,12 @@ function finalizeRunningJob(
         retryable: false,
       },
     });
-    settleScheduledExecution(controllerHome, terminalJob, 'failed', 'Scheduled worker did not exit after termination was requested.');
+    settleScheduledExecution(
+      controllerHome,
+      terminalJob,
+      'failed',
+      'Scheduled worker did not exit after termination was requested.',
+    );
     return { requeued: 0, terminal: 1, recovered: 0 };
   }
 
@@ -282,14 +303,21 @@ function finalizeRunningJob(
           code: 'WORKER_LOST',
           message: workerLostMessage(workerLostReason, heartbeatAge, true),
           retryable: false,
-          details: { workerLostReason, heartbeatAgeMs: heartbeatAge, attempt: job.attempt, maxAttempts: job.maxAttempts },
+          details: {
+            workerLostReason,
+            heartbeatAgeMs: heartbeatAge,
+            attempt: job.attempt,
+            maxAttempts: job.maxAttempts,
+          },
         },
   });
   settleScheduledExecution(
     controllerHome,
     terminalJob,
     'failed',
-    timeout ? `Scheduled operation exceeded its ${timeout.phase} timeout.` : 'Scheduled worker was lost after retries were exhausted.',
+    timeout
+      ? `Scheduled operation exceeded its ${timeout.phase} timeout.`
+      : 'Scheduled worker was lost after retries were exhausted.',
   );
   return { requeued: 0, terminal: 1, recovered: 0 };
 }

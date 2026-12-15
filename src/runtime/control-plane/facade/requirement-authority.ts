@@ -49,7 +49,8 @@ function bounded(values: readonly string[] | undefined, limit: number, maxLength
  */
 export function normalizeRequirementAdmissionInput(input: CreateRequirementInput): CreateRequirementInput {
   const requirementId = String(input.requirementId ?? '').trim();
-  if (!requirementId || requirementId.includes('/') || requirementId.includes('\\')) throw new Error('REQUIREMENT_ID_INVALID');
+  if (!requirementId || requirementId.includes('/') || requirementId.includes('\\'))
+    throw new Error('REQUIREMENT_ID_INVALID');
   const normalized: CreateRequirementInput = {
     requirementId: requirementId.slice(0, 160),
     ...(String(input.repoId ?? '').trim() ? { repoId: String(input.repoId).trim().slice(0, 256) } : {}),
@@ -57,10 +58,16 @@ export function normalizeRequirementAdmissionInput(input: CreateRequirementInput
     ...(input.priority ? { priority: input.priority } : {}),
     ...(String(input.assignee ?? '').trim() ? { assignee: String(input.assignee).trim().slice(0, 160) } : {}),
     ...(input.status ? { status: input.status } : {}),
-    ...(String(input.parentRequirementId ?? '').trim() ? { parentRequirementId: String(input.parentRequirementId).trim().slice(0, 160) } : {}),
+    ...(String(input.parentRequirementId ?? '').trim()
+      ? { parentRequirementId: String(input.parentRequirementId).trim().slice(0, 160) }
+      : {}),
     ...(input.isProjectRoot ? { isProjectRoot: true } : {}),
-    title: String(input.title ?? '').trim().slice(0, 500),
-    outcomeStatement: String(input.outcomeStatement ?? '').trim().slice(0, 2_000),
+    title: String(input.title ?? '')
+      .trim()
+      .slice(0, 500),
+    outcomeStatement: String(input.outcomeStatement ?? '')
+      .trim()
+      .slice(0, 2_000),
     acceptanceCriteria: bounded(input.acceptanceCriteria, 50),
     requiredDeliveryReferences: bounded(input.requiredDeliveryReferences, 50),
     legacyAliases: bounded(input.legacyAliases, 20, 160),
@@ -74,20 +81,24 @@ export function normalizeRequirementAdmissionInput(input: CreateRequirementInput
 function sameBootstrapIdentity(existing: Requirement, requested: CreateRequirementInput): boolean {
   // Status, priority and assignee are mutable metadata: a repeated create reuses
   // the existing Requirement and never overwrites these fields.
-  return existing.requirementId === requested.requirementId
-    && existing.projectId === requested.projectId
-    && existing.title === requested.title
-    && existing.outcomeStatement === requested.outcomeStatement
-    && JSON.stringify(existing.acceptanceCriteria) === JSON.stringify(requested.acceptanceCriteria ?? [])
-    && JSON.stringify(existing.requiredDeliveryReferences) === JSON.stringify(requested.requiredDeliveryReferences ?? [])
-    && JSON.stringify(existing.legacyAliases) === JSON.stringify(requested.legacyAliases ?? [])
-    && JSON.stringify(existing.dependsOnRequirementIds ?? []) === JSON.stringify(requested.dependsOnRequirementIds ?? [])
-    && existing.parentRequirementId === requested.parentRequirementId
-    && (requested.isProjectRoot
+  return (
+    existing.requirementId === requested.requirementId &&
+    existing.projectId === requested.projectId &&
+    existing.title === requested.title &&
+    existing.outcomeStatement === requested.outcomeStatement &&
+    JSON.stringify(existing.acceptanceCriteria) === JSON.stringify(requested.acceptanceCriteria ?? []) &&
+    JSON.stringify(existing.requiredDeliveryReferences) ===
+      JSON.stringify(requested.requiredDeliveryReferences ?? []) &&
+    JSON.stringify(existing.legacyAliases) === JSON.stringify(requested.legacyAliases ?? []) &&
+    JSON.stringify(existing.dependsOnRequirementIds ?? []) ===
+      JSON.stringify(requested.dependsOnRequirementIds ?? []) &&
+    existing.parentRequirementId === requested.parentRequirementId &&
+    (requested.isProjectRoot
       ? existing.rootRequirementId === existing.requirementId
       : requested.parentRequirementId
         ? Boolean(existing.rootRequirementId)
-        : !existing.rootRequirementId);
+        : !existing.rootRequirementId)
+  );
 }
 
 function existingDecision(
@@ -144,10 +155,13 @@ export function listRequirementsForRepository(
       .filter((requirementId): requirementId is string => Boolean(requirementId)),
   );
   return all
-    .filter(({ value }) => value.repoId === repoId
-      // A legacy Plan edge may reveal an unplaced Requirement, but cannot
-      // override explicit ownership by another repository or a standalone Project.
-      || (!value.repoId && !value.projectId && relatedRequirementIds.has(value.requirementId)))
+    .filter(
+      ({ value }) =>
+        value.repoId === repoId ||
+        // A legacy Plan edge may reveal an unplaced Requirement, but cannot
+        // override explicit ownership by another repository or a standalone Project.
+        (!value.repoId && !value.projectId && relatedRequirementIds.has(value.requirementId)),
+    )
     .slice(0, limit);
 }
 
@@ -157,19 +171,17 @@ export function listRequirementsForRepository(
  * Legacy Plan-linked Requirements remain visible, but explicit placement on a
  * different Project or repository is never misattributed.
  */
-export function listRequirementsForProject(
-  options: RequirementStoreOptions,
-  projectIdInput: string,
-  limit = 1000,
-) {
+export function listRequirementsForProject(options: RequirementStoreOptions, projectIdInput: string, limit = 1000) {
   const projectId = String(projectIdInput ?? '').trim();
   if (!projectId) throw new Error('REQUIREMENT_PROJECT_REQUIRED');
   const all = listRequirements(options, 1000);
   if (all.length >= 1000) throw new Error('REQUIREMENT_PROJECT_TASK_LOOKUP_LIMIT');
 
-  const byId = new Map(all
-    .filter((record) => record.value.projectId === projectId)
-    .map((record) => [record.value.requirementId, record] as const));
+  const byId = new Map(
+    all
+      .filter((record) => record.value.projectId === projectId)
+      .map((record) => [record.value.requirementId, record] as const),
+  );
 
   const instance = readForgeInstanceIdentity(options.controllerHome);
   if (instance) {
@@ -185,14 +197,15 @@ export function listRequirementsForProject(
   }
 
   return [...byId.values()]
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)
-      || left.value.requirementId.localeCompare(right.value.requirementId))
+    .sort(
+      (left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt) ||
+        left.value.requirementId.localeCompare(right.value.requirementId),
+    )
     .slice(0, Math.max(1, Math.min(Math.trunc(limit), 1000)));
 }
 
-export type RequirementCandidatePromotionDecision =
-  | RequirementAdmissionDecision
-  | 'candidate_already_promoted';
+export type RequirementCandidatePromotionDecision = RequirementAdmissionDecision | 'candidate_already_promoted';
 
 export interface RequirementCandidatePromotionResult {
   decision: RequirementCandidatePromotionDecision;
@@ -204,16 +217,18 @@ export interface RequirementCandidatePromotionResult {
 }
 
 function activeRequirementCandidate(memory: MemoryUnit, at: string): boolean {
-  return !memory.retractedAt
-    && memory.validFrom <= at
-    && (!memory.expiresAt || memory.expiresAt > at)
-    && memory.facets.includes('candidate-finding')
-    && memory.facets.includes('requirement-candidate')
-    && memory.facets.includes('advisory')
-    && memory.concepts.includes('forge.requirement-candidate')
-    && memory.provenance.sourceKind === 'system'
-    && Boolean(memory.provenance.sourceId?.startsWith('cognitive-requirement-candidate:promoted:'))
-    && memory.provenance.evidenceRefs.length > 0;
+  return (
+    !memory.retractedAt &&
+    memory.validFrom <= at &&
+    (!memory.expiresAt || memory.expiresAt > at) &&
+    memory.facets.includes('candidate-finding') &&
+    memory.facets.includes('requirement-candidate') &&
+    memory.facets.includes('advisory') &&
+    memory.concepts.includes('forge.requirement-candidate') &&
+    memory.provenance.sourceKind === 'system' &&
+    Boolean(memory.provenance.sourceId?.startsWith('cognitive-requirement-candidate:promoted:')) &&
+    memory.provenance.evidenceRefs.length > 0
+  );
 }
 
 function validatedRequirementCandidate(
@@ -232,26 +247,34 @@ function validatedRequirementCandidate(
   }
   const sourceId = candidate.provenance.sourceId!.slice('cognitive-requirement-candidate:'.length);
   const source = store.read(scope, sourceId);
-  if (!source
-    || !source.id.startsWith('promoted:')
-    || source.retractedAt
-    || !source.facets.includes('cross-project')
-    || !source.facets.includes('engineering-principle')
-    || candidate.provenance.evidenceRefs.some(ref => !source.provenance.evidenceRefs.includes(ref))) {
+  if (
+    !source ||
+    !source.id.startsWith('promoted:') ||
+    source.retractedAt ||
+    !source.facets.includes('cross-project') ||
+    !source.facets.includes('engineering-principle') ||
+    candidate.provenance.evidenceRefs.some((ref) => !source.provenance.evidenceRefs.includes(ref))
+  ) {
     throw new Error(`REQUIREMENT_CANDIDATE_SOURCE_INVALID: ${memoryId}`);
   }
   return candidate;
 }
 
-export function requirementCandidateAuditRef(workspaceId: string, candidate: Pick<MemoryUnit, 'id' | 'revision'>): string {
+export function requirementCandidateAuditRef(
+  workspaceId: string,
+  candidate: Pick<MemoryUnit, 'id' | 'revision'>,
+): string {
   const scope = { schemaVersion: 1 as const, kind: 'workspace' as const, id: String(workspaceId).trim() };
   return `cognitive-requirement-candidate:${memoryAddressKey({ scope, id: candidate.id })}:r${candidate.revision}`;
 }
 
-function requirementByCandidateAuditRef(options: RequirementStoreOptions, candidateAuditRef: string): Requirement | undefined {
+function requirementByCandidateAuditRef(
+  options: RequirementStoreOptions,
+  candidateAuditRef: string,
+): Requirement | undefined {
   return listRequirements(options, 1000)
-    .map(record => record.value)
-    .find(requirement => requirement.auditRefs.includes(candidateAuditRef));
+    .map((record) => record.value)
+    .find((requirement) => requirement.auditRefs.includes(candidateAuditRef));
 }
 
 export function promoteRequirementCandidate(
@@ -280,10 +303,10 @@ export function promoteRequirementCandidate(
       ...input,
       auditRefs: [candidateAuditRef],
     });
-    const requirement = admission.decision === 'reuse_existing'
-      && !admission.requirement.auditRefs.includes(candidateAuditRef)
-      ? bindRequirementCandidateAuditRef(options, admission.requirement.requirementId, candidateAuditRef)
-      : admission.requirement;
+    const requirement =
+      admission.decision === 'reuse_existing' && !admission.requirement.auditRefs.includes(candidateAuditRef)
+        ? bindRequirementCandidateAuditRef(options, admission.requirement.requirementId, candidateAuditRef)
+        : admission.requirement;
     return {
       ...admission,
       requirement,

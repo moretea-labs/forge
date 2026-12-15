@@ -609,6 +609,10 @@
       "module": "controller",
       "resource": "controller-home-isolated"
     },
+    "tests/runtime/cognitive-ranker.test.ts": {
+      "module": "controller",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/component-suggestion.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"

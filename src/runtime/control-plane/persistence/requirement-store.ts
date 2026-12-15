@@ -35,14 +35,8 @@ import {
   resolveProjectIdForRequirementWithinTransaction,
   resolveRequirementParentHierarchyWithinTransaction,
 } from './requirement-hierarchy';
-export class RequirementAlreadyExistsError extends Error {
-  readonly code = 'REQUIREMENT_ALREADY_EXISTS' as const;
-  constructor(requirementId: string) {
-    super(`REQUIREMENT_ALREADY_EXISTS: ${requirementId}`);
-    this.name = 'RequirementAlreadyExistsError';
-  }
-}
-
+import { RequirementAlreadyExistsError } from './requirement-errors';
+export { RequirementAlreadyExistsError };
 export {
   listActiveRootRequirements,
   resolveRequirementAncestry,
@@ -56,50 +50,8 @@ export {
   type RequirementState,
 } from '../../../../packages/kernel/goal/api/index';
 
-export interface Requirement {
-  schemaVersion: 1;
-  requirementId: string;
-  /** Optional node-local repository placement; absent for ForgeInstance-scoped legacy/global Requirements. */
-  repoId?: string;
-  /** Direct Project membership only for tasks without repository placement. */
-  projectId?: string;
-  /** Explicit parent in the Project Requirement tree; independent from task dependencies. */
-  parentRequirementId?: string;
-  /** Denormalized pointer to the Project's one canonical root Requirement. */
-  rootRequirementId?: string;
-  priority?: RequirementPriority;
-  /** Display/identity label only; this metadata never grants access. */
-  assignee?: string;
-  legacyAliases: string[];
-  title: string;
-  outcomeStatement: string;
-  acceptanceCriteria: string[];
-  requiredDeliveryReferences: string[];
-  /** Model-authored progress and accepted delivery evidence; never projected from Work. */
-  progressSummary?: string;
-  remainingWork?: string[];
-  acceptedEvidenceRefs?: string[];
-  /** Canonical task dependencies; each id points to another Requirement. */
-  dependsOnRequirementIds?: string[];
-  /** @deprecated Migration compatibility pointer only. Current Plan.requirementId is the relationship authority. */
-  activePlanId?: string;
-  state: RequirementState;
-  needsAttention: boolean;
-  attentionSummary?: string;
-  /** Semantic authored-context revision. Legacy rows normalize to semantic revision 1 until first thin semantic write. */
-  semanticRevision?: number;
-  /** Timestamp of the authored semantic content; mechanical Requirement updates must not change it. */
-  semanticUpdatedAt?: string;
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-  auditRefs: string[];
-}
-
-export interface RequirementStoreOptions {
-  controllerHome: string;
-  now?: () => string;
-}
+import type { Requirement, RequirementStoreOptions } from './requirement-types';
+export type { Requirement, RequirementStoreOptions };
 
 export interface CreateRequirementInput {
   requirementId: string;
@@ -216,8 +168,6 @@ function assertRepositoryProjectAcceptsTask(database: SqliteDatabase, repoId: st
     if (project.status === 'archived') throw new Error(`REQUIREMENT_PROJECT_ARCHIVED:${projectId}`);
   }
 }
-
-
 
 /** Startup-only format conversion in the existing Requirement owner. The old
  * acceptance remains immutable provenance, never a second completion authority.
@@ -639,7 +589,10 @@ export function reviseRequirementSemantic(
     let nextRootRequirementId = current.value.rootRequirementId;
     let projectRootToBind: string | undefined;
     if (input.isProjectRoot) {
-      if (!input.allowReparent && (nextParentRequirementId || (nextRootRequirementId && nextRootRequirementId !== requirementId))) {
+      if (
+        !input.allowReparent &&
+        (nextParentRequirementId || (nextRootRequirementId && nextRootRequirementId !== requirementId))
+      ) {
         throw new Error(`REQUIREMENT_HIERARCHY_ROOT_IMMUTABLE:${requirementId}`);
       }
       const projectId = resolveProjectIdForRequirementWithinTransaction(database, {
@@ -688,7 +641,9 @@ export function reviseRequirementSemantic(
       Object.entries(input).every(
         ([key, value]) =>
           value === undefined ||
-          ['expectedRevision', 'repoId', 'parentRequirementId', 'isProjectRoot', 'isRoot', 'allowReparent'].includes(key),
+          ['expectedRevision', 'repoId', 'parentRequirementId', 'isProjectRoot', 'isRoot', 'allowReparent'].includes(
+            key,
+          ),
       );
     if (hierarchyOnlyAttachment) {
       if (!hierarchyChanged) return current.value;
@@ -704,17 +659,23 @@ export function reviseRequirementSemantic(
       };
       const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at).value;
       if (nextRootRequirementId) {
-        collectDescendantRootUpdatesWithinTransaction(database, requirementId, nextRootRequirementId, at, (child, nextRoot, updatedAt) => {
-          writeControlPlaneRecordWithinTransaction(database, {
-            namespace: NAMESPACE,
-            scope: SCOPE,
-            key: child.value.requirementId,
-            schemaVersion: SCHEMA_VERSION,
-            value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
-            action: 'requirement_hierarchy_root_propagated',
-            expectedRevision: child.revision,
-          });
-        });
+        collectDescendantRootUpdatesWithinTransaction(
+          database,
+          requirementId,
+          nextRootRequirementId,
+          at,
+          (child, nextRoot, updatedAt) => {
+            writeControlPlaneRecordWithinTransaction(database, {
+              namespace: NAMESPACE,
+              scope: SCOPE,
+              key: child.value.requirementId,
+              schemaVersion: SCHEMA_VERSION,
+              value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
+              action: 'requirement_hierarchy_root_propagated',
+              expectedRevision: child.revision,
+            });
+          },
+        );
       }
       return written;
     }
@@ -831,17 +792,23 @@ export function reviseRequirementSemantic(
     };
     const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at);
     if (hierarchyChanged && nextRootRequirementId) {
-      collectDescendantRootUpdatesWithinTransaction(database, requirementId, nextRootRequirementId, at, (child, nextRoot, updatedAt) => {
-        writeControlPlaneRecordWithinTransaction(database, {
-          namespace: NAMESPACE,
-          scope: SCOPE,
-          key: child.value.requirementId,
-          schemaVersion: SCHEMA_VERSION,
-          value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
-          action: 'requirement_hierarchy_root_propagated',
-          expectedRevision: child.revision,
-        });
-      });
+      collectDescendantRootUpdatesWithinTransaction(
+        database,
+        requirementId,
+        nextRootRequirementId,
+        at,
+        (child, nextRoot, updatedAt) => {
+          writeControlPlaneRecordWithinTransaction(database, {
+            namespace: NAMESPACE,
+            scope: SCOPE,
+            key: child.value.requirementId,
+            schemaVersion: SCHEMA_VERSION,
+            value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
+            action: 'requirement_hierarchy_root_propagated',
+            expectedRevision: child.revision,
+          });
+        },
+      );
     }
     if (projectRootToBind) bindProjectRootRequirementWithinTransaction(database, projectRootToBind, requirementId, at);
     return written.value;

@@ -104,8 +104,6 @@ function stringList(value: unknown): string[] | undefined {
   return value.map(String).filter(Boolean);
 }
 
-
-
 function policyFor(repoRoot: string) {
   return getToolPolicy('controller', { repoRoot });
 }

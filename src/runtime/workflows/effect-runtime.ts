@@ -81,7 +81,12 @@ export function workflowPluginOutcome(
   result?: Record<string, unknown>,
 ): WorkflowEffectResult {
   const outcome = result?.outcome ?? result?.status;
-  if (receipt.effectOutcome === 'outcome_unknown' || outcome === 'outcome_unknown') {
+  // An unrecognized receipt must never authorize a downstream effect.
+  if (
+    (receipt.status !== 'succeeded' && receipt.status !== 'failed') ||
+    receipt.effectOutcome === 'outcome_unknown' ||
+    outcome === 'outcome_unknown'
+  ) {
     return { outcome: 'outcome_unknown', receiptRef: receipt.receiptId, output: result };
   }
   if (

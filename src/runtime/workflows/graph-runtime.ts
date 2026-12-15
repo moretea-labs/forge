@@ -26,31 +26,15 @@ import {
   writeWorkflowGraphRunCheckpoint,
   type WorkflowRunExecutionSnapshot,
 } from '../control-plane/persistence/workflow-run-store';
-import {
-  executeWorkflowCapabilityEffect,
-  executeWorkflowScriptEffect,
-  type WorkflowEffectRuntimeDependencies,
-} from './effect-runtime';
-import {
-  assertWorkflowExecutionScope,
-  executeRegisteredWorkflow,
-  type ExecuteRegisteredWorkflowInput,
-} from './runtime';
-import { prepareWorkflowInvocationIntent } from './catalog';
-import { validateWorkflowInvocationIntent } from '../../../packages/workflow-runtime/domain/workflow-invocation';
+import { executeWorkflowCapabilityEffect, executeWorkflowScriptEffect } from './effect-runtime';
+import { assertWorkflowExecutionScope, type ExecuteRegisteredWorkflowInput } from './runtime';
 
-export interface WorkflowGraphRuntimeChildResult {
-  workflowId: string;
-  status: string;
-  [key: string]: unknown;
-}
-
-export interface WorkflowGraphRuntimeDependencies extends WorkflowEffectRuntimeDependencies {
-  executeChild?: (
-    input: ExecuteRegisteredWorkflowInput & { origin?: { kind: 'workflow'; id: string } },
-  ) => Promise<WorkflowGraphRuntimeChildResult>;
-  now?: () => Date;
-}
+import {
+  executeRegisteredWorkflowFeature,
+  type WorkflowGraphRuntimeDependencies,
+  type WorkflowGraphRuntimeChildResult,
+} from './feature-dispatch';
+export type { WorkflowGraphRuntimeDependencies, WorkflowGraphRuntimeChildResult } from './feature-dispatch';
 
 function childRunId(
   parentRunId: string,
@@ -127,35 +111,10 @@ function withDefaultChildRuntime(dependencies: WorkflowGraphRuntimeDependencies)
   return {
     ...dependencies,
     executeChild: async (child) => {
-      const intent = validateWorkflowInvocationIntent({
-        schemaVersion: 1,
-        workflowId: child.workflowId,
-        registryScope: child.registryScope,
-        origin: child.origin ?? { kind: 'system', id: 'workflow-graph-runtime' },
-        inputs: child.inputs ?? {},
-        binding: { scopeId: child.scopeId, runId: child.runId },
-      });
-      const plan = prepareWorkflowInvocationIntent(child.controllerHome, intent);
-      if (plan.readiness !== 'ready') {
-        throw new Error(`WORKFLOW_INVOCATION_BLOCKED:${plan.blockers.join('|')}`);
-      }
-      const runtimeInput: ExecuteRegisteredWorkflowInput = {
-        controllerHome: child.controllerHome,
-        repository: child.repository,
-        executionIdentity: child.executionIdentity,
-        scopeId: intent.binding.scopeId,
-        runId: intent.binding.runId,
-        registryScope: intent.registryScope,
-        workflowId: intent.workflowId,
-        inputs: intent.inputs,
-        ...(child.requirementId ? { requirementId: child.requirementId } : {}),
-        ...(child.timeoutMs === undefined ? {} : { timeoutMs: child.timeoutMs }),
-        ...(child.approvalContext ? { approvalContext: child.approvalContext } : {}),
-      };
-      if (plan.workflow.engine === 'graph_v2') {
-        return (await executeRegisteredWorkflowGraph(runtimeInput, graphDependencies)) as never;
-      }
-      return (await executeRegisteredWorkflow(runtimeInput)) as never;
+      return (await executeRegisteredWorkflowFeature(child, {
+        graphDependencies,
+        executeGraph: executeRegisteredWorkflowGraph,
+      })) as never;
     },
   };
 }

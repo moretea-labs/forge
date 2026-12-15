@@ -1,3 +1,11 @@
+import {
+  ControlPlaneSqliteError,
+  isNativeSqliteBusyError,
+  sqliteBusyError,
+  openRawDatabase,
+  scalar,
+  withSqliteStatement,
+} from './sqlite-errors';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
@@ -258,84 +266,6 @@ function now(): string {
   return new Date().toISOString();
 }
 
-const SQLITE_BUSY_ERRCODES = new Set([5, 6, 261, 517, 773]);
-const SQLITE_BUSY_CODES = new Set([
-  'SQLITE_BUSY',
-  'SQLITE_LOCKED',
-  'SQLITE_BUSY_RECOVERY',
-  'SQLITE_BUSY_SNAPSHOT',
-  'SQLITE_BUSY_TIMEOUT',
-]);
-
-class ControlPlaneSqliteError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = 'ControlPlaneSqliteError';
-    this.code = code;
-  }
-}
-
-function isNativeSqliteBusyError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { code?: unknown; errcode?: unknown; errno?: unknown };
-  if (typeof candidate.code === 'string' && SQLITE_BUSY_CODES.has(candidate.code)) return true;
-  if (typeof candidate.errcode === 'number' && SQLITE_BUSY_ERRCODES.has(candidate.errcode)) return true;
-  if (typeof candidate.errno === 'number' && SQLITE_BUSY_ERRCODES.has(candidate.errno)) return true;
-  return false;
-}
-
-function sqliteBusyError(path: string, error: unknown): ControlPlaneSqliteError | undefined {
-  if (error instanceof ControlPlaneSqliteError && error.code === 'CONTROL_PLANE_SQLITE_BUSY') return error;
-  if (!isNativeSqliteBusyError(error)) return undefined;
-  const message = error instanceof Error ? error.message : String(error);
-  return new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_BUSY', `CONTROL_PLANE_SQLITE_BUSY: ${path}: ${message}`);
-}
-
-function sqliteConstructor(): new (path: string) => SqliteDatabase {
-  const runtimeModule = process.versions.bun ? 'bun:sqlite' : 'node:sqlite';
-  const sqlite = require(runtimeModule) as SqliteModule;
-  const Constructor = sqlite.Database ?? sqlite.DatabaseSync;
-  if (!Constructor)
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_UNAVAILABLE', `CONTROL_PLANE_SQLITE_UNAVAILABLE: ${runtimeModule} did not provide a database constructor`);
-  return Constructor;
-}
-
-function openRawDatabase(path: string): SqliteDatabase {
-  const Constructor = sqliteConstructor();
-  try {
-    return new Constructor(path);
-  } catch (error) {
-    const busy = sqliteBusyError(path, error);
-    if (busy) throw busy;
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_CORRUPT', `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
-function scalar(row: unknown): unknown {
-  if (!row || typeof row !== 'object') return undefined;
-  return Object.values(row as Record<string, unknown>)[0];
-}
-
-/**
- * Keep native statement lifetime inside the SQLite adapter. Bun retains a
- * Windows file handle for each unfinalized statement even after db.close(),
- * while Node's StatementSync has no explicit finalizer. The optional call
- * gives both runtimes identical Controller Home release semantics.
- */
-function withSqliteStatement<T>(
-  database: SqliteDatabase,
-  sql: string,
-  operation: (statement: SqliteStatement) => T,
-): T {
-  const statement = database.prepare(sql);
-  try {
-    return operation(statement);
-  } finally {
-    statement.finalize?.();
-  }
-}
-
 function assertDatabaseIntegrity(database: SqliteDatabase, path: string): void {
   try {
     const result = withSqliteStatement(database, 'PRAGMA quick_check', (statement) => scalar(statement.get()));
@@ -343,7 +273,10 @@ function assertDatabaseIntegrity(database: SqliteDatabase, path: string): void {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof ControlPlaneSqliteError && error.code === 'CONTROL_PLANE_SQLITE_CORRUPT') throw error;
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_CORRUPT', `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${message}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_SQLITE_CORRUPT',
+      `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${message}`,
+    );
   }
 }
 
@@ -430,11 +363,18 @@ function currentSchemaVersion(database: SqliteDatabase): number | undefined {
 function assertSupportedSchema(database: SqliteDatabase, path: string, requireSchema = false): number | undefined {
   const version = currentSchemaVersion(database);
   if (version === undefined) {
-    if (requireSchema) throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_INVALID', `CONTROL_PLANE_BACKUP_INVALID: ${path}: control_plane_schema is missing`);
+    if (requireSchema)
+      throw new ControlPlaneSqliteError(
+        'CONTROL_PLANE_BACKUP_INVALID',
+        `CONTROL_PLANE_BACKUP_INVALID: ${path}: control_plane_schema is missing`,
+      );
     return undefined;
   }
   if (version !== CONTROL_PLANE_SCHEMA_VERSION) {
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_SCHEMA_VERSION_UNSUPPORTED', `CONTROL_PLANE_SCHEMA_VERSION_UNSUPPORTED: ${path} required=${version} supported=${CONTROL_PLANE_SCHEMA_VERSION}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_SCHEMA_VERSION_UNSUPPORTED',
+      `CONTROL_PLANE_SCHEMA_VERSION_UNSUPPORTED: ${path} required=${version} supported=${CONTROL_PLANE_SCHEMA_VERSION}`,
+    );
   }
   return version;
 }
@@ -526,7 +466,10 @@ function openDatabase(controllerHome: string): SqliteDatabase {
         if (busy) throw busy;
         const message = error instanceof Error ? error.message : String(error);
         if (error instanceof ControlPlaneSqliteError) throw error;
-        throw new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_CORRUPT', `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${message}`);
+        throw new ControlPlaneSqliteError(
+          'CONTROL_PLANE_SQLITE_CORRUPT',
+          `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${message}`,
+        );
       }
     }
     database.exec('PRAGMA journal_mode = WAL;');
@@ -567,7 +510,10 @@ function openDatabaseForRead(controllerHome: string): SqliteDatabase {
     if (busy) throw busy;
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof ControlPlaneSqliteError) throw error;
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_CORRUPT', `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${message}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_SQLITE_CORRUPT',
+      `CONTROL_PLANE_SQLITE_CORRUPT: ${path}: ${message}`,
+    );
   }
 
   // Preserve first-use/partially initialized compatibility: only a database
@@ -581,7 +527,11 @@ export function openControlPlaneDatabaseChangeObserver(controllerHome: string): 
   const database = openDatabaseForRead(controllerHome);
   let closed = false;
   const dataVersion = () => {
-    if (closed) throw new ControlPlaneSqliteError('CONTROL_PLANE_DATABASE_CHANGE_OBSERVER_CLOSED', 'CONTROL_PLANE_DATABASE_CHANGE_OBSERVER_CLOSED');
+    if (closed)
+      throw new ControlPlaneSqliteError(
+        'CONTROL_PLANE_DATABASE_CHANGE_OBSERVER_CLOSED',
+        'CONTROL_PLANE_DATABASE_CHANGE_OBSERVER_CLOSED',
+      );
     return integerPragma(database, 'PRAGMA data_version', 'data_version');
   };
   // Prime the connection before returning it so the first caller observation
@@ -659,7 +609,10 @@ function rowToRecord<T>(row: StoredRecordRow): ControlPlaneRecord<T> {
   try {
     value = JSON.parse(row.payload) as T;
   } catch {
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_RECORD_CORRUPT', `CONTROL_PLANE_RECORD_CORRUPT: ${row.namespace}/${row.scope}/${row.record_key}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_RECORD_CORRUPT',
+      `CONTROL_PLANE_RECORD_CORRUPT: ${row.namespace}/${row.scope}/${row.record_key}`,
+    );
   }
   return {
     namespace: row.namespace,
@@ -937,7 +890,10 @@ export function purgeExpiredRebuildableControlPlaneRecord(
   input: { namespace: string; scope: string; key: string; expectedRevision: number },
 ): boolean {
   if (!PHYSICALLY_PURGEABLE_REBUILDABLE_NAMESPACES.has(input.namespace)) {
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_PHYSICAL_PURGE_NAMESPACE_DENIED', `CONTROL_PLANE_PHYSICAL_PURGE_NAMESPACE_DENIED: ${input.namespace}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_PHYSICAL_PURGE_NAMESPACE_DENIED',
+      `CONTROL_PLANE_PHYSICAL_PURGE_NAMESPACE_DENIED: ${input.namespace}`,
+    );
   }
   return withControlPlaneTransaction(controllerHome, (database) => {
     const existing = selectRecord(database, input.namespace, input.scope, input.key);
@@ -1101,8 +1057,16 @@ export function scanControlPlaneRecordsWithMaintenanceCursor<T>(
 ): ControlPlaneRecord<T>[] {
   const namespace = input.namespace.trim();
   const cursorName = input.cursorName.trim();
-  if (!namespace) throw new ControlPlaneSqliteError('CONTROL_PLANE_MAINTENANCE_NAMESPACE_REQUIRED', 'CONTROL_PLANE_MAINTENANCE_NAMESPACE_REQUIRED');
-  if (!cursorName || cursorName.length > 128) throw new ControlPlaneSqliteError('CONTROL_PLANE_MAINTENANCE_CURSOR_INVALID', 'CONTROL_PLANE_MAINTENANCE_CURSOR_INVALID');
+  if (!namespace)
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_MAINTENANCE_NAMESPACE_REQUIRED',
+      'CONTROL_PLANE_MAINTENANCE_NAMESPACE_REQUIRED',
+    );
+  if (!cursorName || cursorName.length > 128)
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_MAINTENANCE_CURSOR_INVALID',
+      'CONTROL_PLANE_MAINTENANCE_CURSOR_INVALID',
+    );
   const limit = Math.max(1, Math.min(Math.trunc(input.limit ?? 1_000), 5_000));
   return withControlPlaneTransaction(controllerHome, (database) => {
     ensureAuditRecordCursorTable(database);
@@ -1229,10 +1193,17 @@ export interface PayloadTextExclusion {
 function payloadTextExclusionPredicate(input: PayloadTextExclusion): string {
   const field = input.field.trim();
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_JSON_FIELD_INVALID', `CONTROL_PLANE_JSON_FIELD_INVALID: ${input.field}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_JSON_FIELD_INVALID',
+      `CONTROL_PLANE_JSON_FIELD_INVALID: ${input.field}`,
+    );
   }
   const values = [...new Set(input.excludedValues.map((value) => value.trim()).filter(Boolean))].sort();
-  if (values.length > 32) throw new ControlPlaneSqliteError('CONTROL_PLANE_JSON_EXCLUSION_LIMIT_EXCEEDED', 'CONTROL_PLANE_JSON_EXCLUSION_LIMIT_EXCEEDED');
+  if (values.length > 32)
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_JSON_EXCLUSION_LIMIT_EXCEEDED',
+      'CONTROL_PLANE_JSON_EXCLUSION_LIMIT_EXCEEDED',
+    );
   // These literals are escaped here, never supplied as SQL by a domain caller.
   // SQLite must see identical literals in the query and partial-index predicate.
   const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -1352,7 +1323,10 @@ function inspectOpenDatabase(database: SqliteDatabase, path: string): ControlPla
   assertDatabaseIntegrity(database, path);
   const schemaVersion = assertSupportedSchema(database, path, true)!;
   if (!tableExists(database, 'control_plane_records') || !tableExists(database, 'control_plane_audit')) {
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_INVALID', `CONTROL_PLANE_BACKUP_INVALID: ${path}: required tables are missing`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_BACKUP_INVALID',
+      `CONTROL_PLANE_BACKUP_INVALID: ${path}: required tables are missing`,
+    );
   }
   const recordCount = Number(
     withSqliteStatement(database, 'SELECT COUNT(*) AS count FROM control_plane_records', (statement) =>
@@ -1406,7 +1380,10 @@ function inspectOpenDatabase(database: SqliteDatabase, path: string): ControlPla
     ) ?? 0,
   );
   if (orphanRecordCount > 0) {
-    throw new ControlPlaneSqliteError('CONTROL_PLANE_AUDIT_CONTINUITY_INVALID', `CONTROL_PLANE_AUDIT_CONTINUITY_INVALID: ${path}: discontinuous_records=${orphanRecordCount}`);
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_AUDIT_CONTINUITY_INVALID',
+      `CONTROL_PLANE_AUDIT_CONTINUITY_INVALID: ${path}: discontinuous_records=${orphanRecordCount}`,
+    );
   }
   return { path, integrity: 'ok', schemaVersion, recordCount, auditEventCount, orphanRecordCount };
 }
@@ -1422,7 +1399,8 @@ export function inspectControlPlaneDatabase(controllerHome: string): ControlPlan
 }
 
 export function inspectControlPlaneDatabaseFile(path: string): ControlPlaneDatabaseInspection {
-  if (!existsSync(path)) throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_MISSING', `CONTROL_PLANE_BACKUP_MISSING: ${path}`);
+  if (!existsSync(path))
+    throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_MISSING', `CONTROL_PLANE_BACKUP_MISSING: ${path}`);
   const database = openRawDatabase(path);
   try {
     return inspectOpenDatabase(database, path);
@@ -1441,7 +1419,11 @@ interface ControlPlaneDatabasePageSnapshot {
 
 function integerPragma(database: SqliteDatabase, sql: string, label: string): number {
   const value = Number(withSqliteStatement(database, sql, (statement) => scalar(statement.get())));
-  if (!Number.isFinite(value) || value < 0) throw new ControlPlaneSqliteError('CONTROL_PLANE_SQLITE_PRAGMA_INVALID', `CONTROL_PLANE_SQLITE_PRAGMA_INVALID: ${label}`);
+  if (!Number.isFinite(value) || value < 0)
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_SQLITE_PRAGMA_INVALID',
+      `CONTROL_PLANE_SQLITE_PRAGMA_INVALID: ${label}`,
+    );
   return Math.floor(value);
 }
 
@@ -1473,7 +1455,11 @@ function pruneOrphanedAuditRows(database: SqliteDatabase, options: PruneOrphaned
     (namespace) => typeof namespace === 'string' && namespace.trim(),
   );
   if (namespaces.length === 0) return 0;
-  if (!Number.isFinite(options.olderThanMs)) throw new ControlPlaneSqliteError('CONTROL_PLANE_ORPHAN_AUDIT_AGE_INVALID', 'CONTROL_PLANE_ORPHAN_AUDIT_AGE_INVALID');
+  if (!Number.isFinite(options.olderThanMs))
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_ORPHAN_AUDIT_AGE_INVALID',
+      'CONTROL_PLANE_ORPHAN_AUDIT_AGE_INVALID',
+    );
   const scanWindow = Math.max(1, Math.min(Math.trunc(options.scanWindow ?? 50_000), 500_000));
   const maxRows = Math.max(1, Math.min(Math.trunc(options.maxRows ?? 20_000), scanWindow));
   const cutoff = new Date((options.nowMs ?? Date.now()) - options.olderThanMs).toISOString();
@@ -1645,7 +1631,11 @@ function pruneRebuildableRecordAuditRows(
     (namespace) => typeof namespace === 'string' && namespace.trim(),
   );
   if (namespaces.length === 0) return 0;
-  if (!Number.isFinite(options.olderThanMs)) throw new ControlPlaneSqliteError('CONTROL_PLANE_CURRENT_AUDIT_AGE_INVALID', 'CONTROL_PLANE_CURRENT_AUDIT_AGE_INVALID');
+  if (!Number.isFinite(options.olderThanMs))
+    throw new ControlPlaneSqliteError(
+      'CONTROL_PLANE_CURRENT_AUDIT_AGE_INVALID',
+      'CONTROL_PLANE_CURRENT_AUDIT_AGE_INVALID',
+    );
   const keepTail = Math.max(1, Math.min(Math.trunc(options.keepTail ?? 50), 1_000));
   const maxRows = Math.max(1, Math.min(Math.trunc(options.maxRows ?? 250_000), 500_000));
   const maxRecords = Math.max(1, Math.min(Math.trunc(options.maxRecords ?? 100), 1_000));
@@ -1984,7 +1974,8 @@ export function backupControlPlaneDatabase(
   destinationPath: string,
 ): ControlPlaneDatabaseInspection {
   const destination = join(destinationPath);
-  if (existsSync(destination)) throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_EXISTS', `CONTROL_PLANE_BACKUP_EXISTS: ${destination}`);
+  if (existsSync(destination))
+    throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_EXISTS', `CONTROL_PLANE_BACKUP_EXISTS: ${destination}`);
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
   const database = openDatabase(controllerHome);
   try {
@@ -2004,7 +1995,8 @@ export function restoreControlPlaneDatabase(
   controllerHome: string,
   backupPath: string,
 ): ControlPlaneDatabaseInspection {
-  if (!existsSync(backupPath)) throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_MISSING', `CONTROL_PLANE_BACKUP_MISSING: ${backupPath}`);
+  if (!existsSync(backupPath))
+    throw new ControlPlaneSqliteError('CONTROL_PLANE_BACKUP_MISSING', `CONTROL_PLANE_BACKUP_MISSING: ${backupPath}`);
   const target = controlPlaneDatabasePath(controllerHome);
   // A reusable Runtime reader refers to the current inode, not the pathname.
   // Close it before replacing the live authority; reuse remains enabled and the

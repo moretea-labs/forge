@@ -139,6 +139,7 @@ export function settleCognitionEnvelope(
     const recorded = recordDirectControllerLearningFeedback({
       controllerHome: ctx.controllerHome,
       repository,
+      requirementId: typeof args.requirement_id === 'string' ? args.requirement_id : undefined,
       feedback: parseFeedback(envelope.learning_feedback),
       principalId: ctx.principalId,
       sessionId: ctx.sessionId,

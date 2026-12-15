@@ -1,23 +1,8 @@
 import type { ScopeRef } from '../../../../packages/kernel/identity/api/index';
-import {
-  validateMemoryUnit,
-  type MemoryAddress,
-  type MemoryEdge,
-  type MemoryUnit,
-} from '../../../../packages/kernel/cognition/api/index';
+import { validateMemoryUnit, type MemoryEdge, type MemoryUnit } from '../../../../packages/kernel/cognition/api/index';
 import { withControlPlaneReadDatabase, withControlPlaneTransaction, type SqliteDatabase } from './sqlite-store';
-export type CognitiveUsageDecision = 'used' | 'rejected';
-export type CognitiveUsageRejectionKind = 'irrelevant' | 'stale' | 'contradicted';
-
-export interface CognitiveUsageObservation {
-  observationId: string;
-  address: MemoryAddress;
-  actorId: string;
-  decision: CognitiveUsageDecision;
-  reason: string;
-  rejectionKind?: CognitiveUsageRejectionKind;
-  observedAt: string;
-}
+import type { CognitiveUsageDecision, CognitiveUsageObservation, CognitiveUsageRejectionKind } from './cognitive-usage';
+export type { CognitiveUsageDecision, CognitiveUsageObservation, CognitiveUsageRejectionKind };
 
 interface Statement {
   get(...parameters: unknown[]): unknown;
@@ -83,6 +68,7 @@ export function exportCognitionBackupSnapshotWithDeps(
           )
           .map((row) => ({
             observationId: row.observation_id as string,
+            ...(row.association_json ? { association: JSON.parse(String(row.association_json)) } : {}),
             address: {
               scope: {
                 schemaVersion: 1 as const,
@@ -188,8 +174,8 @@ export function restoreCognitionBackupSnapshotWithDeps(
         `
         INSERT OR IGNORE INTO cognition_memory_usage (
           scope_kind, scope_id, memory_id, observation_id, actor_id, decision,
-          rejection_kind, reason, observed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          rejection_kind, reason, observed_at, association_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         (prepared) =>
           prepared.run(
             kind,
@@ -201,6 +187,7 @@ export function restoreCognitionBackupSnapshotWithDeps(
             obs.rejectionKind ?? null,
             obs.reason,
             obs.observedAt,
+            obs.association ? JSON.stringify(obs.association) : null,
           ),
       );
       restoredUsageObservations += 1;
