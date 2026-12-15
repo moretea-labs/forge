@@ -5,13 +5,41 @@
  * never selects a runtime slot or follows a separate traffic authority.
  */
 
-import {
-  loadMcpServiceLocalConfig,
-  loadMcpServiceRuntimeState,
-  type McpRuntimeState,
-} from '../../../adapters/mcp/auth';
+import { join } from 'path';
+import { resolveControllerHome } from '../../effects/controller-home';
+import { readJsonFile } from './json-files';
 import { inferLocalControllerProcess } from '../diagnostics/performance';
 import type { LocalBridgeMode } from '../health/evaluator';
+
+interface LocalBridgeMcpLocalConfig {
+  localController?: {
+    enabled?: boolean;
+    mode?: 'standalone' | 'embedded' | 'remote' | 'disabled' | 'unknown';
+    host?: string;
+    port?: number;
+  };
+}
+
+interface McpRuntimeState {
+  generation?: string;
+  localController?: {
+    endpoint: string;
+    running: boolean;
+    mode?: 'standalone' | 'embedded' | 'remote' | 'disabled' | 'unknown';
+    pid?: number;
+    startedAt?: string;
+    generation?: string;
+    error?: string;
+  };
+}
+
+function loadMcpServiceLocalConfig(controllerHome: string): LocalBridgeMcpLocalConfig | null {
+  return readJsonFile<LocalBridgeMcpLocalConfig>(join(resolveControllerHome(controllerHome), 'mcp', 'mcp.local.json'));
+}
+
+function loadMcpServiceRuntimeState(controllerHome: string): McpRuntimeState | null {
+  return readJsonFile<McpRuntimeState>(join(resolveControllerHome(controllerHome), 'mcp', 'mcp.runtime.json'));
+}
 
 export type LocalBridgeSurfaceMode = LocalBridgeMode;
 
@@ -67,9 +95,10 @@ export function resolveLocalBridgeSurface(input: {
   const configuredMode = config?.localController?.mode;
   const configuredHost = config?.localController?.host ?? '127.0.0.1';
   const configuredPort = config?.localController?.port;
-  const configuredEndpoint = typeof configuredPort === 'number' && Number.isFinite(configuredPort)
-    ? normalizeEndpoint(configuredHost, configuredPort)
-    : undefined;
+  const configuredEndpoint =
+    typeof configuredPort === 'number' && Number.isFinite(configuredPort)
+      ? normalizeEndpoint(configuredHost, configuredPort)
+      : undefined;
 
   const runtimeLc = runtime?.localController;
   if (runtimeLc) {
@@ -77,13 +106,14 @@ export function resolveLocalBridgeSurface(input: {
     const enabled = mode !== 'disabled' && configuredEnabled !== false;
     // Runtime observation and configured endpoint share the Controller Home owner.
     const endpoint = runtimeLc.endpoint?.trim() || configuredEndpoint;
-    const ownerKind = mode === 'embedded'
-      ? 'mcp-keepalive'
-      : mode === 'remote'
-        ? 'external'
-        : mode === 'standalone'
-          ? 'controller-service'
-          : 'unknown';
+    const ownerKind =
+      mode === 'embedded'
+        ? 'mcp-keepalive'
+        : mode === 'remote'
+          ? 'external'
+          : mode === 'standalone'
+            ? 'controller-service'
+            : 'unknown';
     return {
       mode: enabled ? mode : 'disabled',
       enabled,

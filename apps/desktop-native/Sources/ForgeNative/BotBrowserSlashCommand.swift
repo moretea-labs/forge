@@ -97,55 +97,35 @@ extension NativeWorkspace {
     switch cmd {
     case .open(let url, let newTab):
       draft = ""
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open, url: url, newTab: newTab)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(
+        ForgeBrowserPaneRequest(action: .open, url: url, newTab: newTab))
       return true
     case .close:
       draft = ""
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .close)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .close))
       return true
     case .expandFull:
       draft = ""
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .expandFull)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .expandFull))
       return true
     case .dockRight:
       draft = ""
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .back:
       draft = ""
       if let id = store.activeTab?.id { _ = try? store.goBack(tabId: id) }
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .forward:
       draft = ""
       if let id = store.activeTab?.id { _ = try? store.goForward(tabId: id) }
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .reload:
       draft = ""
       if let id = store.activeTab?.id { _ = try? store.reload(tabId: id) }
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .handoffToggle:
       draft = ""
@@ -156,25 +136,17 @@ extension NativeWorkspace {
           _ = try? store.setControlState(tabId: tab.id, state: .idle)
         }
       }
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
       return true
     case .switchProfile(let profile):
       draft = ""
-      NotificationCenter.default.post(
-        name: .forgeOpenBrowserPane,
-        object: ForgeBrowserPaneRequest(action: .open, profile: profile)
-      )
+      ForgeWindowRouter.shared.openBrowserPane(
+        ForgeBrowserPaneRequest(action: .open, profile: profile))
       return true
     case .readPageToBot:
       guard let tabId = store.activeTab?.id else {
         draft = ""
-        NotificationCenter.default.post(
-          name: .forgeOpenBrowserPane,
-          object: ForgeBrowserPaneRequest(action: .open)
-        )
+        ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
         return true
       }
       draft = ""

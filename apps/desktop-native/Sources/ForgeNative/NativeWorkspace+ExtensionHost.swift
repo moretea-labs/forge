@@ -77,15 +77,14 @@ extension NativeWorkspace {
         prefix = ""
       }
       draft = "\(prefix)\(prompt)"
-      NotificationCenter.default.post(
-        name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+      ForgeWindowRouter.shared.navigate(to: DetaillessDestination.bot)
 
     case "__forge_open_subsystem", "open_subsystem":
       let targetId =
         ((dict?["id"] as? String) ?? (dict?["subsystemId"] as? String) ?? (payload as? String) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
       guard !targetId.isEmpty else { return }
-      NotificationCenter.default.post(name: .forgeOpenSubsystem, object: targetId)
+      ForgeWindowRouter.shared.openSubsystem(targetId)
 
     case "__forge_emit_decision", "emit_decision":
       let title = ((dict?["title"] as? String) ?? "子系统待确认事项")
@@ -210,15 +209,10 @@ extension NativeWorkspace {
     throw ForgeExtensionDispatchError.invalidPayload("缺少目标子系统 ID")
   }
 
-  func cancel() async {
+  func cancel(threadId: String? = nil) async {
     if zenRefinementActive { zenRefinementCancelRequested = true }
-    guard busy, activeConversationId != nil else { return }
-    if knowledgeRecallPending {
-      cancelRequestedBeforeTurn = true
-      activeKnowledgeRecall?.cancel()
-      return
-    }
-    activeApiTurn?.cancel()
+    guard let targetId = threadId ?? selectedThreadId else { return }
+    executionRegistry.cancelSession(threadId: targetId)
   }
 
 }

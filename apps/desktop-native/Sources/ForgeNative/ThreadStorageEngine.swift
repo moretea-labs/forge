@@ -122,24 +122,69 @@ struct ThreadStorageIndex: Codable, Sendable {
   }
 }
 
-private struct ThreadPayloadRecord: Codable, Sendable {
+struct ThreadPayloadRecord: Codable, Sendable {
   let threadId: String
   let messages: [ChatMessage]
+}
+
+/// Immutable value snapshot handed off from `@MainActor` to `ThreadPersistenceActor`.
+/// All writes to `conversations.json` and `.threads/*.json` are serialized through
+/// `ThreadPersistenceActor` with monotonic sequence protection to eliminate write races.
+struct ThreadPersistenceSnapshot: Sendable {
+  let storeURL: URL
+  let sequence: UInt64
+  let index: ThreadStorageIndex
+  let dirtyPayloads: [ThreadPayloadRecord]
+  let deletedThreadIds: Set<String>
 }
 
 actor ThreadPersistenceActor {
   static let shared = ThreadPersistenceActor()
 
-  func writeIndex(_ index: ThreadStorageIndex, to storeURL: URL) {
-    do {
-      try FileManager.default.createDirectory(
-        at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true
-      )
-      let data = try JSONEncoder().encode(index)
-      try data.write(to: storeURL, options: .atomic)
-    } catch {
-      // Best-effort background draft persistence; full persist() surfaces errors.
+  private var latestAppliedSequenceByStore: [URL: UInt64] = [:]
+
+  /// Applies an immutable snapshot off the main actor.
+  /// Out-of-order stale snapshots (with a lower sequence than already persisted for `storeURL`)
+  /// are discarded so debounced draft writes can never overwrite newer message commits.
+  func persistSnapshot(_ snapshot: ThreadPersistenceSnapshot) throws {
+    let storeKey = snapshot.storeURL.standardizedFileURL
+    if let latest = latestAppliedSequenceByStore[storeKey], snapshot.sequence < latest {
+      return
     }
+
+    let fm = FileManager.default
+    try fm.createDirectory(
+      at: snapshot.storeURL.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    let threadsDir = ThreadStorageEngine.threadsDirectory(for: snapshot.storeURL)
+    try fm.createDirectory(at: threadsDir, withIntermediateDirectories: true)
+
+    let encoder = JSONEncoder()
+    for id in snapshot.deletedThreadIds {
+      let fileURL = ThreadStorageEngine.threadFileURL(id: id, storeURL: snapshot.storeURL)
+      if fm.fileExists(atPath: fileURL.path) {
+        try? fm.removeItem(at: fileURL)
+      }
+    }
+
+    for record in snapshot.dirtyPayloads {
+      let payload = try encoder.encode(record)
+      try payload.write(
+        to: ThreadStorageEngine.threadFileURL(id: record.threadId, storeURL: snapshot.storeURL),
+        options: .atomic
+      )
+    }
+
+    let indexData = try encoder.encode(snapshot.index)
+    try indexData.write(to: snapshot.storeURL, options: .atomic)
+    ThreadSQLiteIndexStore.applySnapshot(snapshot)
+    latestAppliedSequenceByStore[storeKey] = snapshot.sequence
+  }
+
+  /// Resets sequence tracking for a given store URL (used by tests reusing temp paths).
+  func resetSequence(for storeURL: URL) {
+    latestAppliedSequenceByStore.removeValue(forKey: storeURL.standardizedFileURL)
   }
 }
 
@@ -248,7 +293,7 @@ enum ThreadStorageEngine {
     return threads.first?.id
   }
 
-  static func persist(
+  static func makeSnapshot(
     threads: [ChatThread],
     dirtyThreadIds: Set<String>,
     deletedThreadIds: Set<String>,
@@ -258,28 +303,13 @@ enum ThreadStorageEngine {
     checkoutId: String?,
     bots: [ForgeBotProfile]? = nil,
     selectedBotId: String? = nil,
+    sequence: UInt64,
     to storeURL: URL
-  ) throws {
-    let fm = FileManager.default
-    try fm.createDirectory(
-      at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let threadsDir = threadsDirectory(for: storeURL)
-    try fm.createDirectory(at: threadsDir, withIntermediateDirectories: true)
-
-    let encoder = JSONEncoder()
-    for id in deletedThreadIds {
-      let fileURL = threadFileURL(id: id, storeURL: storeURL)
-      if fm.fileExists(atPath: fileURL.path) {
-        try? fm.removeItem(at: fileURL)
-      }
-    }
-
-    for thread in threads where dirtyThreadIds.contains(thread.id) {
-      let record = ThreadPayloadRecord(threadId: thread.id, messages: thread.messages)
-      let payload = try encoder.encode(record)
-      try payload.write(to: threadFileURL(id: thread.id, storeURL: storeURL), options: .atomic)
-    }
-
+  ) -> ThreadPersistenceSnapshot {
+    let dirtyPayloads =
+      threads
+      .filter { dirtyThreadIds.contains($0.id) }
+      .map { ThreadPayloadRecord(threadId: $0.id, messages: $0.messages) }
     let entries = threads.map { ThreadIndexEntry(from: $0) }
     let index = ThreadStorageIndex(
       entries: entries,
@@ -290,7 +320,12 @@ enum ThreadStorageEngine {
       bots: bots,
       selectedBotId: selectedBotId
     )
-    let indexData = try encoder.encode(index)
-    try indexData.write(to: storeURL, options: .atomic)
+    return ThreadPersistenceSnapshot(
+      storeURL: storeURL,
+      sequence: sequence,
+      index: index,
+      dirtyPayloads: dirtyPayloads,
+      deletedThreadIds: deletedThreadIds
+    )
   }
 }

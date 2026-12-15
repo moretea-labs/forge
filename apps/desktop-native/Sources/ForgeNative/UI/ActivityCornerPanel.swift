@@ -105,7 +105,6 @@ struct ActivityHoverTaskPopover: View {
 /// clicking a task in the hover list, or clicking activity inside a Bot message.
 struct ActivityCornerPanelView: View {
   @ObservedObject var model: NativeWorkspace
-  @ObservedObject private var streamState: AgentStreamState
   @Binding var selectedItemId: String?
   let onClose: () -> Void
   var onReturnToMessage: (() -> Void)? = nil
@@ -119,7 +118,6 @@ struct ActivityCornerPanelView: View {
     onContinueInBot: @escaping (String) -> Void
   ) {
     self._model = ObservedObject(wrappedValue: model)
-    self._streamState = ObservedObject(wrappedValue: model.streamState)
     self._selectedItemId = selectedItemId
     self.onClose = onClose
     self.onReturnToMessage = onReturnToMessage
@@ -182,10 +180,15 @@ struct ActivityCornerPanelView: View {
         }
         Button("全部视图") {
           onClose()
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.activity)
+          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.activity)
         }
         .buttonStyle(.forgeGhost)
+        ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切换到检查栏 (⌘⌥I)") {
+          ForgeWindowRouter.shared.send(.toggleInspector)
+        }
+        ForgeFlatIconButton(systemName: "globe", helpText: "切换到浏览器栏 (⌘⇧B)") {
+          ForgeWindowRouter.shared.send(.toggleBrowserSplit)
+        }
         ForgeFlatIconButton(systemName: "xmark", helpText: "关闭活动面板") {
           onClose()
         }

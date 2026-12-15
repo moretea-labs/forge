@@ -13,11 +13,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import * as os from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
-import { Command } from 'commander';
 import { runDoctor, type CheckStatus, type DoctorReport } from './doctor';
 import { withProcessEnv } from './setup-execution';
 import { runStatus, type StatusReport } from './status';
-import { runMcpSetupChatgpt } from '../../../adapters/mcp/setup';
+import { registerSetupSessionOpener } from '../../../adapters/mcp/setup-session-port';
 import { resolveControllerHome } from '../../effects/controller-home';
 import { createSetupBootstrapControlApi } from './bootstrap-control';
 import type { BootstrapSnapshot } from '../../runtime/control-plane/bootstrap';
@@ -36,13 +35,7 @@ import {
 export type InitHookTarget = SetupHostTarget;
 export type InitHookStatus = 'ok' | 'attention' | 'blocked';
 export type InitHookCheckStatus = CheckStatus | 'needs_agent';
-export type InitHookCheckSource =
-  | 'status'
-  | 'doctor'
-  | 'security'
-  | 'tooling'
-  | 'global-rules'
-  | 'legacy';
+export type InitHookCheckSource = 'status' | 'doctor' | 'security' | 'tooling' | 'global-rules' | 'legacy';
 
 export interface InitHookCheck {
   id: string;
@@ -123,7 +116,7 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..', '..');
 const UPDATE_CHECK_ENV = 'FORGE_CHECK_UPDATES';
 const GLOBAL_RULES_BEGIN = '<!-- BEGIN: forge global-working-rules -->';
-const VALID_TARGETS: readonly InitHookTarget[] = ['none', 'codex', 'claude', 'both'];
+export const VALID_TARGETS: readonly InitHookTarget[] = ['none', 'codex', 'claude', 'both'];
 
 function selectedTargets(target: InitHookTarget): Array<'codex' | 'claude'> {
   if (target === 'none') return [];
@@ -152,12 +145,10 @@ function hasGlobalWorkingRules(content: string): boolean {
   return (
     content.includes(GLOBAL_RULES_BEGIN) ||
     /^# Global Working Rules\s*$/m.test(content) ||
-    (
-      content.includes('## Progressive Due Diligence') &&
+    (content.includes('## Progressive Due Diligence') &&
       content.includes('### P1: Architecture Map') &&
       content.includes('### P2: Concrete Trace') &&
-      content.includes('### P3: Design Decision')
-    )
+      content.includes('### P3: Design Decision'))
   );
 }
 
@@ -278,10 +269,7 @@ function doctorChecks(
         command: 'forge security scan --json',
         verification: 'forge security scan --json',
       });
-    } else if (
-      entry.id === 'repo-hook-scripts' &&
-      (entry.status === 'warn' || entry.status === 'fail')
-    ) {
+    } else if (entry.id === 'repo-hook-scripts' && (entry.status === 'warn' || entry.status === 'fail')) {
       const command = parseActionCommand(entry.detail);
       if (command) {
         if (entry.status === 'warn') checkStatus = 'needs_agent';
@@ -440,12 +428,22 @@ function commandForToolGap(toolName: string, tool: ToolingTool, target: InitHook
     return 'forge install --target codex --no-cli --no-hooks';
   }
   return normalizeToolCommand(
-    tool.sync_command ?? tool.ensure_command ?? tool.mcp_install_command ?? tool.install_command ?? tool.upgrade_command,
+    tool.sync_command ??
+      tool.ensure_command ??
+      tool.mcp_install_command ??
+      tool.install_command ??
+      tool.upgrade_command,
     target,
   );
 }
 
-function collectToolingReport(sourceRoot: string, cwd: string, target: InitHookTarget, checkUpdates: boolean, env?: NodeJS.ProcessEnv): {
+function collectToolingReport(
+  sourceRoot: string,
+  cwd: string,
+  target: InitHookTarget,
+  checkUpdates: boolean,
+  env?: NodeJS.ProcessEnv,
+): {
   report?: ToolingReport;
   error?: string;
   command: string[];
@@ -482,13 +480,15 @@ function toolingChecks(
   probeError?: string,
 ): InitHookCheck[] {
   if (!report) {
-    return [{
-      id: 'tooling.report',
-      title: 'External tooling readiness',
-      status: 'warn',
-      source: 'tooling',
-      detail: probeError ?? 'tooling report unavailable',
-    }];
+    return [
+      {
+        id: 'tooling.report',
+        title: 'External tooling readiness',
+        status: 'warn',
+        source: 'tooling',
+        detail: probeError ?? 'tooling report unavailable',
+      },
+    ];
   }
 
   const checks: InitHookCheck[] = [];
@@ -496,21 +496,18 @@ function toolingChecks(
     const required = tool.required !== false;
     const readinessStatus = required ? toolCheckStatus(toolName, tool.status, target) : 'ok';
     const hasUpdateAction = required && checkUpdates && updateNeedsAgent(tool.update_status);
-    const status: InitHookCheckStatus = hasUpdateAction && readinessStatus === 'ok'
-      ? 'needs_agent'
-      : readinessStatus;
-    const update = tool.update_status && tool.update_status !== 'not-checked'
-      ? `; update=${tool.update_status}`
-      : '';
+    const status: InitHookCheckStatus = hasUpdateAction && readinessStatus === 'ok' ? 'needs_agent' : readinessStatus;
+    const update = tool.update_status && tool.update_status !== 'not-checked' ? `; update=${tool.update_status}` : '';
     const requirement = required ? '' : 'optional; ';
     checks.push({
       id: `tooling.${toolName}`,
       title: `External tooling: ${tool.name ?? toolName}`,
       status,
       source: 'tooling',
-      detail: status === 'na'
-        ? `skipped for target=${target}`
-        : `${tool.status ?? 'unknown'}${update}; ${requirement}${tool.reason ?? 'no detail'}`,
+      detail:
+        status === 'na'
+          ? `skipped for target=${target}`
+          : `${tool.status ?? 'unknown'}${update}; ${requirement}${tool.reason ?? 'no detail'}`,
     });
 
     if (required && readinessStatus === 'needs_agent') {
@@ -542,7 +539,12 @@ function toolingChecks(
   return checks;
 }
 
-function legacyChecks(cwd: string, target: InitHookTarget, checkUpdates: boolean, actions: InitHookAction[]): InitHookCheck[] {
+function legacyChecks(
+  cwd: string,
+  target: InitHookTarget,
+  checkUpdates: boolean,
+  actions: InitHookAction[],
+): InitHookCheck[] {
   const files = [
     { id: 'legacy.project-claude-settings', filePath: join(cwd, '.claude', 'settings.json') },
     { id: 'legacy.project-codex-hooks', filePath: join(cwd, '.codex', 'hooks.json') },
@@ -598,11 +600,12 @@ export function runInitHook(opts: InitHookOptions = {}): InitHookReport {
   const statusReport = opts.statusReport ?? withProcessEnv(opts.env, () => runStatus(cwd));
   const doctorEnv = { ...(opts.env ?? {}), [UPDATE_CHECK_ENV]: checkUpdates ? '1' : undefined };
   const doctorReport = opts.doctorReport ?? withProcessEnv(doctorEnv, () => runDoctor(cwd));
-  const toolingProbe = target === 'none'
-    ? { report: undefined, error: undefined }
-    : opts.toolingReport
-      ? { report: opts.toolingReport, error: undefined }
-      : collectToolingReport(sourceRoot, cwd, target, checkUpdates, opts.env);
+  const toolingProbe =
+    target === 'none'
+      ? { report: undefined, error: undefined }
+      : opts.toolingReport
+        ? { report: opts.toolingReport, error: undefined }
+        : collectToolingReport(sourceRoot, cwd, target, checkUpdates, opts.env);
 
   const checks: InitHookCheck[] = [
     ...(target === 'none' ? [] : statusChecks(statusReport, target, checkUpdates, actions)),
@@ -708,7 +711,9 @@ function writeSetupSessionAt(path: string, session: SetupSession): SetupSession 
   return session;
 }
 
-export function readSetupSession(options: Pick<SetupSessionOptions, 'setupRoot' | 'env'> = {}): SetupSession | undefined {
+export function readSetupSession(
+  options: Pick<SetupSessionOptions, 'setupRoot' | 'env'> = {},
+): SetupSession | undefined {
   return readSetupSessionAt(setupSessionPath(options));
 }
 
@@ -720,12 +725,16 @@ function setupStatus(report: InitHookReport, nextAction?: InitHookAction): Setup
 
 function bootstrapNextAction(snapshot: BootstrapSnapshot): InitHookAction | undefined {
   const stateById = new Map(snapshot.steps.map((entry) => [entry.id, entry.state]));
-  const dependenciesReady = (entry: BootstrapSnapshot['steps'][number]): boolean => entry.dependsOn.every((dependency) => {
-    const state = stateById.get(dependency);
-    return state === 'ready' || state === 'skipped';
-  });
-  const step = snapshot.steps.find((entry) => entry.state === 'blocked' && entry.actionIds.length > 0 && dependenciesReady(entry))
-    ?? snapshot.steps.find((entry) => entry.state === 'pending' && entry.actionIds.length > 0 && dependenciesReady(entry));
+  const dependenciesReady = (entry: BootstrapSnapshot['steps'][number]): boolean =>
+    entry.dependsOn.every((dependency) => {
+      const state = stateById.get(dependency);
+      return state === 'ready' || state === 'skipped';
+    });
+  const step =
+    snapshot.steps.find(
+      (entry) => entry.state === 'blocked' && entry.actionIds.length > 0 && dependenciesReady(entry),
+    ) ??
+    snapshot.steps.find((entry) => entry.state === 'pending' && entry.actionIds.length > 0 && dependenciesReady(entry));
   const actionId = step?.actionIds[0];
   if (!actionId) return undefined;
   const action = snapshot.actions.find((entry) => entry.id === actionId);
@@ -735,9 +744,11 @@ function bootstrapNextAction(snapshot: BootstrapSnapshot): InitHookAction | unde
     status: 'needs_agent',
     reason: action.owner === 'user' ? `User action required: ${action.summary}` : action.summary,
     requires_agent: true,
-    risk: action.risk ?? (action.owner === 'user'
-      ? 'This action crosses a user/account boundary and cannot be completed silently by Forge.'
-      : 'This action is scoped to the local Forge bootstrap lifecycle.'),
+    risk:
+      action.risk ??
+      (action.owner === 'user'
+        ? 'This action crosses a user/account boundary and cannot be completed silently by Forge.'
+        : 'This action is scoped to the local Forge bootstrap lifecycle.'),
     ...(action.command ? { command: action.command } : {}),
     verification: action.verification ?? 'forge setup next',
   };
@@ -752,7 +763,13 @@ export function openSetupSession(options: SetupSessionOptions = {}): SetupSessio
   const report = options.report ?? runInitHook({ ...options, target });
   const controllerHome = resolveControllerHome(options.controllerHome);
   const bootstrap = createSetupBootstrapControlApi({
-    setupRoot: options.setupRoot, env: options.env, now: options.now, controllerHome, accountHome: options.accountHome, profile, platform,
+    setupRoot: options.setupRoot,
+    env: options.env,
+    now: options.now,
+    controllerHome,
+    accountHome: options.accountHome,
+    profile,
+    platform,
   }).refreshSync();
   const nextAction = bootstrapNextAction(bootstrap) ?? report.agent_actions[0];
   const now = (options.now ?? (() => new Date()))().toISOString();
@@ -797,7 +814,11 @@ export function formatSetupSession(session: SetupSession, asJson = false): strin
   if (session.nextAction) {
     lines.push('', `Next: ${session.nextAction.reason}`);
     if (session.nextAction.command) lines.push(`command: ${session.nextAction.command}`);
-    lines.push(`risk: ${session.nextAction.risk}`, `verify: ${session.nextAction.verification}`, 'After completing it, run: forge setup next');
+    lines.push(
+      `risk: ${session.nextAction.risk}`,
+      `verify: ${session.nextAction.verification}`,
+      'After completing it, run: forge setup next',
+    );
   } else if (session.status === 'ready') {
     lines.push('', 'All checks are ready. Close the setup session with: forge setup close');
   } else if (session.status === 'closed') {
@@ -806,7 +827,7 @@ export function formatSetupSession(session: SetupSession, asJson = false): strin
   return lines.join('\n');
 }
 
-function setupTarget(value: string | undefined, surface: string): InitHookTarget | undefined {
+export function setupTarget(value: string | undefined, surface: string): InitHookTarget | undefined {
   if (value === undefined) return undefined;
   if (!VALID_TARGETS.includes(value as InitHookTarget)) {
     throw new Error(`${surface}: invalid --target "${value}" (expected: ${VALID_TARGETS.join(', ')})`);
@@ -814,193 +835,4 @@ function setupTarget(value: string | undefined, surface: string): InitHookTarget
   return value as InitHookTarget;
 }
 
-interface SetupCycleRawOptions {
-  target?: string;
-  controller?: string;
-  addController?: string[];
-  capability?: string[];
-  tunnel?: string;
-  endpoint?: string;
-  tunnelId?: string;
-  checkUpdates?: boolean;
-  json?: boolean;
-}
-
-function collectOption(value: string, previous: string[] = []): string[] {
-  return [...previous, value];
-}
-
-function syncRemoteControllerTransport(profile: SetupProfile | undefined): void {
-  if (!profile || !profile.controllers.some((controller) => controller === 'chatgpt' || controller === 'mcp')) return;
-  runMcpSetupChatgpt({
-    userLevel: true,
-    ...(profile.tunnel.endpoint ? { endpoint: profile.tunnel.endpoint } : {}),
-    clearEndpoint: !profile.tunnel.endpoint,
-    connectorAuthMode: setupConnectorAuthMode(profile),
-  });
-}
-
-function setupCycle(rawOpts: SetupCycleRawOptions, surface: string): void {
-  try {
-    let profile = readSetupProfile();
-    if (rawOpts.controller || rawOpts.addController?.length || rawOpts.capability?.length || rawOpts.tunnel || rawOpts.endpoint || rawOpts.tunnelId) {
-      profile = configureSetupProfile({
-        controller: rawOpts.controller,
-        addControllers: rawOpts.addController,
-        capabilities: rawOpts.capability,
-        tunnel: rawOpts.tunnel,
-        endpoint: rawOpts.endpoint,
-        tunnelId: rawOpts.tunnelId,
-      });
-    }
-    syncRemoteControllerTransport(profile);
-    const session = openSetupSession({
-      profile,
-      target: setupTarget(rawOpts.target, surface) ?? setupHostTarget(profile),
-      checkUpdates: rawOpts.checkUpdates === true,
-    });
-    console.log(formatSetupSession(session, rawOpts.json === true));
-    process.exitCode = session.status === 'blocked' ? 1 : 0;
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 2;
-  }
-}
-
-function addSetupSelectionOptions(command: Command): Command {
-  return command
-    .option('--controller <controller>', 'Primary external controller: chatgpt|codex|claude|mcp')
-    .option('--add-controller <controller>', 'Also configure another external controller entry (repeatable)', collectOption, [])
-    .option('--capability <capability-id>', 'Require a provider-neutral semantic capability (repeatable)', collectOption, [])
-    .option('--tunnel <provider>', 'Remote connection: auto|openai|cloudflare|tailscale|existing|none')
-    .option('--tunnel-id <id>', 'OpenAI Secure MCP Tunnel id (non-secret tunnel_...)')
-    .option('--endpoint <url>', 'Existing/stable public HTTPS URL ending in /mcp')
-    .option('--target <target>', `Deprecated host-tooling override: ${VALID_TARGETS.join('|')}`)
-    .option('--check-updates', 'Include network-backed version update advisories')
-    .option('--json', 'Output JSON instead of human-readable text');
-}
-
-export function buildSetupCommand(): Command {
-  const command = new Command('setup');
-  command
-    .description('Configure Forge around one external controller brain and optional additional controller entries')
-    .option('--check-updates', 'Include network-backed version update advisories')
-    .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: SetupCycleRawOptions) => setupCycle(rawOpts, 'forge setup'));
-
-  for (const name of ['open', 'next'] as const) {
-    addSetupSelectionOptions(command
-      .command(name)
-      .description(name === 'open' ? 'Start or resume the guided Forge setup session' : 'Re-check configuration and advance to the next action'))
-      .action((rawOpts: SetupCycleRawOptions) => setupCycle(rawOpts, `forge setup ${name}`));
-  }
-
-  command
-    .command('configure')
-    .description('Choose the primary external controller, optional additional controllers, and public access provider')
-    .requiredOption('--controller <controller>', 'Primary external controller: chatgpt|codex|claude|mcp')
-    .option('--add-controller <controller>', 'Also configure another external controller entry (repeatable)', collectOption, [])
-    .option('--capability <capability-id>', 'Require a provider-neutral semantic capability (repeatable)', collectOption, [])
-    .option('--tunnel <provider>', 'Remote connection: auto|openai|cloudflare|tailscale|existing|none')
-    .option('--tunnel-id <id>', 'OpenAI Secure MCP Tunnel id (non-secret tunnel_...)')
-    .option('--endpoint <url>', 'Existing/stable public HTTPS URL ending in /mcp')
-    .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: { controller: string; addController?: string[]; capability?: string[]; tunnel?: string; tunnelId?: string; endpoint?: string; json?: boolean }) => {
-      try {
-        const profile = configureSetupProfile({
-          controller: rawOpts.controller,
-          addControllers: rawOpts.addController,
-          capabilities: rawOpts.capability,
-          tunnel: rawOpts.tunnel,
-          endpoint: rawOpts.endpoint,
-          tunnelId: rawOpts.tunnelId,
-        });
-        syncRemoteControllerTransport(profile);
-        console.log(rawOpts.json ? JSON.stringify(profile, null, 2) : `${formatSetupProfile(profile)}\n\nNext: forge setup next`);
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 2;
-      }
-    });
-
-  command
-    .command('bridge-browser')
-    .description('Provision or repair the dedicated WSL Windows Chromium profile used by the ChatGPT bridge')
-    .option('--json', 'Output JSON instead of human-readable text')
-    .action(async (rawOpts: { json?: boolean }) => {
-      try {
-        const profile = readSetupProfile();
-        const api = createSetupBootstrapControlApi({ profile });
-        const snapshot = await api.act('chatgpt.bridge.bootstrap');
-        if (rawOpts.json) console.log(JSON.stringify(snapshot, null, 2));
-        else console.log(snapshot.status === 'ready'
-          ? 'Forge WSL ChatGPT bridge browser is ready.'
-          : `${snapshot.blockers.find((entry) => entry.stepId === 'chatgpt-wsl-bridge')?.summary ?? 'Dedicated bridge browser was provisioned. Complete any visible ChatGPT login step, then run forge setup next.'}\nNext: forge setup next`);
-        process.exitCode = snapshot.status === 'ready' ? 0 : 1;
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 2;
-      }
-    });
-
-  command
-    .command('status')
-    .description('Read the persisted setup session and external-controller profile')
-    .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: { json?: boolean }) => {
-      const session = readSetupSession();
-      const profile = readSetupProfile();
-      if (!session) {
-        if (rawOpts.json) console.log(JSON.stringify({ status: 'not_started', profile }, null, 2));
-        else console.log(profile ? `forge setup: not started\n${formatSetupProfile(profile)}\nRun: forge setup open` : 'forge setup: not started\nRun: forge setup');
-        return;
-      }
-      console.log(formatSetupSession(session, rawOpts.json === true));
-    });
-
-  command
-    .command('close')
-    .description('Close setup after the selected external controller path is ready')
-    .option('--check-updates', 'Include network-backed version update advisories')
-    .option('--force', 'Close even when checks still need attention')
-    .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: { checkUpdates?: boolean; force?: boolean; json?: boolean }) => {
-      try {
-        const profile = readSetupProfile();
-        const session = closeSetupSession({
-          profile,
-          target: setupHostTarget(profile),
-          checkUpdates: rawOpts.checkUpdates === true,
-          force: rawOpts.force === true,
-        });
-        console.log(formatSetupSession(session, rawOpts.json === true));
-        process.exitCode = session.status === 'closed' ? 0 : 1;
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 2;
-      }
-    });
-
-  command
-    .command('check')
-    .description('Run the read-only readiness checklist for the configured external controller set')
-    .option('--target <target>', `Host-tooling override: ${VALID_TARGETS.join('|')}`)
-    .option('--check-updates', 'Include network-backed version update advisories')
-    .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: { target?: string; checkUpdates?: boolean; json?: boolean }) => {
-      try {
-        const profile = readSetupProfile();
-        const report = runInitHook({
-          target: setupTarget(rawOpts.target, 'forge setup check') ?? setupHostTarget(profile),
-          checkUpdates: rawOpts.checkUpdates === true,
-        });
-        console.log(formatInitHook(report, rawOpts.json === true));
-        process.exitCode = report.status === 'blocked' ? 1 : 0;
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 2;
-      }
-    });
-
-  return command;
-}
+registerSetupSessionOpener(openSetupSession);

@@ -40,7 +40,14 @@ import {
   processScopeKey,
   processScopeRoot,
 } from './process-scope';
-import { PROCESS_LOG_TAIL_BYTES, type ProcessHandle, type ProcessLogSlice, type WaitProcessOptions } from './types';
+import type { LightweightEntry, LightweightExecutionResult, LightweightExitObservation } from './lightweight-types';
+import {
+  PROCESS_LOG_TAIL_BYTES,
+  ProcessRequestConflictError,
+  type ProcessHandle,
+  type ProcessLogSlice,
+  type WaitProcessOptions,
+} from './types';
 
 const EMPTY_EFFECTS = {
   executionJobCount: 0,
@@ -54,57 +61,6 @@ const MAX_RETAINED_HANDLES = 256;
 const TERMINAL_RECEIPT_RETENTION_MS = 6 * 60 * 60_000;
 const MAX_TERMINAL_RECEIPTS = 256;
 const RUNNING_RECEIPT_PERSIST_INTERVAL_MS = 250;
-
-interface LightweightExecutionResult {
-  execution?: RepositoryCommandExecution;
-  ok?: boolean;
-  exitCode?: number;
-  timedOut?: boolean;
-  cancelled?: boolean;
-  stdout?: string;
-  stderr?: string;
-  /** Child execution completed, but repository mutation evidence could not be proven. */
-  evidenceError?: { code: string; message: string };
-}
-
-interface LightweightExitObservation {
-  ok: boolean;
-  exitCode: number;
-  timedOut: boolean;
-  cancelled: boolean;
-}
-
-interface LightweightEntry {
-  processId: string;
-  controllerHome: string;
-  /** Canonical Process scope partition key (`repo_*` repository id, or the ForgeInstance scope key). */
-  scopeKey: string;
-  /** Repository placement when this handle targets a repository; absent for ForgeInstance targets. */
-  repoId?: string;
-  /** Owning principal recorded from the invoking MCP/Runtime context. */
-  principalId?: string;
-  commandId: string;
-  requestFingerprint: string;
-  startedAt: string;
-  startedAtMs: number;
-  interactiveWaitMs: number;
-  timeoutMs: number;
-  maxOutputBytes: number;
-  pid?: number;
-  spawnedAtMs?: number;
-  identity?: ExpectedProcessIdentity;
-  runningReceiptUpdatedAtMs?: number;
-  exitObservation?: LightweightExitObservation;
-  stdout: string;
-  stderr: string;
-  stdoutTail: string;
-  stderrTail: string;
-  abort: AbortController;
-  promise: Promise<LightweightExecutionResult>;
-  result?: LightweightExecutionResult;
-  finishedAtMs?: number;
-  cancelRequested?: boolean;
-}
 
 const entries = new Map<string, LightweightEntry>();
 
@@ -416,13 +372,13 @@ function findPersistedHandleForCommand(
         const persistedCommandId = receipt.commandId ?? receipt.handle?.commandId;
         if (persistedCommandId !== commandId) continue;
         if (!receipt.requestFingerprint || receipt.requestFingerprint !== requestFingerprint) {
-          throw new Error(
+          throw new ProcessRequestConflictError(
             `PROCESS_REQUEST_CONFLICT: command id ${commandId} cannot be safely replayed after Runtime restart`,
           );
         }
         return getLightweightProcessHandle(controllerHome, scopeKey, receipt.processId);
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('PROCESS_REQUEST_CONFLICT:')) throw error;
+        if (error instanceof ProcessRequestConflictError) throw error;
         // A corrupt or concurrently pruned receipt is not an execution result.
       }
     }
@@ -738,7 +694,7 @@ export async function startLightweightRepositoryCommand(
     );
     if (existing) {
       if (existing.requestFingerprint !== requestFingerprint) {
-        throw new Error(
+        throw new ProcessRequestConflictError(
           `PROCESS_REQUEST_CONFLICT: command id ${stableCommandId} already identifies a different lightweight command`,
         );
       }
@@ -996,7 +952,7 @@ export async function startLightweightInternalProcess(
     );
     if (existing) {
       if (existing.requestFingerprint !== requestFingerprint) {
-        throw new Error(
+        throw new ProcessRequestConflictError(
           `PROCESS_REQUEST_CONFLICT: command id ${stableCommandId} already identifies a different lightweight process`,
         );
       }
@@ -1194,7 +1150,7 @@ export async function startLightweightControllerCheck(
     );
     if (existing) {
       if (existing.requestFingerprint !== requestFingerprint) {
-        throw new Error(
+        throw new ProcessRequestConflictError(
           `PROCESS_REQUEST_CONFLICT: command id ${stableCommandId} already identifies a different lightweight check`,
         );
       }
@@ -1393,7 +1349,9 @@ export function getLightweightProcessHandleByCommandId(
     (entry) => entry.controllerHome === controllerHome && entry.scopeKey === scopeKey && entry.commandId === normalized,
   );
   if (active.length > 1) {
-    throw new Error(`PROCESS_REQUEST_CONFLICT: command id ${normalized} identifies multiple lightweight processes`);
+    throw new ProcessRequestConflictError(
+      `PROCESS_REQUEST_CONFLICT: command id ${normalized} identifies multiple lightweight processes`,
+    );
   }
   if (active.length === 1) return entryHandle(active[0]!);
 
@@ -1429,7 +1387,7 @@ export function getLightweightProcessHandleByCommandId(
       }
       const priorFingerprint = candidates.get(receipt.processId);
       if (priorFingerprint !== undefined && priorFingerprint !== receipt.requestFingerprint) {
-        throw new Error(
+        throw new ProcessRequestConflictError(
           `PROCESS_REQUEST_CONFLICT: lightweight process ${receipt.processId} has inconsistent request fingerprints`,
         );
       }
@@ -1437,7 +1395,7 @@ export function getLightweightProcessHandleByCommandId(
     }
   }
   if (candidates.size > 1) {
-    throw new Error(
+    throw new ProcessRequestConflictError(
       `PROCESS_REQUEST_CONFLICT: command id ${normalized} identifies multiple persisted lightweight processes`,
     );
   }

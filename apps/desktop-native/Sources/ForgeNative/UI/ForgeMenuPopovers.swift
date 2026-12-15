@@ -5,6 +5,8 @@ import SwiftUI
 struct ForgeCompactBotMenuPopover: View {
   let bots: [ForgeBotProfile]
   let selectedBotId: String
+  var runningBotIds: Set<String> = []
+  var pendingDecisionCountByBot: [String: Int] = [:]
   let onSelectBot: (String) -> Void
   var onCreateBot: (() -> Void)? = nil
   var onEditActiveBot: (() -> Void)? = nil
@@ -30,6 +32,17 @@ struct ForgeCompactBotMenuPopover: View {
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)
             Spacer(minLength: 8)
+            let pendingCount = pendingDecisionCountByBot[bot.id] ?? 0
+            if pendingCount > 0 {
+              Text("\(pendingCount)")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.semantic.decision.color)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(theme.semantic.decision.color.opacity(0.14), in: Capsule())
+            } else if runningBotIds.contains(bot.id) {
+              ForgeStatusDot(status: .running, size: 6)
+            }
             if isCurrent {
               ForgeIcon(.check, size: 11.5)
                 .foregroundStyle(theme.semantic.accent.color)

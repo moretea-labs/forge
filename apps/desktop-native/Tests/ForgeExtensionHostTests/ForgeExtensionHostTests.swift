@@ -122,6 +122,8 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertTrue(html.contains("openSubsystem:"))
     XCTAssertTrue(html.contains("onEvent:"))
     XCTAssertTrue(html.contains("__forgeDispatchEvent"))
+    XCTAssertTrue(html.contains("FORGE_EXTENSION_INVOKE_TIMEOUT"))
+    XCTAssertTrue(html.contains("clearTimeout(entry.timer)"))
   }
 
   func testContentBlockParsesMarkdownChecklistWithMinimalMetadata() {

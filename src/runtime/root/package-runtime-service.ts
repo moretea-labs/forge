@@ -32,7 +32,7 @@ import {
   revertInitialRuntimeReleasePublication,
   rollbackRuntimeRelease,
 } from './release-store';
-import { loadMcpServiceLocalConfig } from '../../../adapters/mcp/auth';
+import { loadMcpServiceLocalConfig } from '../control-plane/mcp-auth-store';
 import { ensurePackageConnectorService, type PackageConnectorServiceResult } from './package-connector-service';
 import { normalizeRuntimeDeploymentTopology, type RuntimeDeploymentTopology } from './deployment-topology';
 

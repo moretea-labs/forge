@@ -1,6 +1,6 @@
 [package]
 name = "forge-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Forge V3 desktop client"
 authors = ["Moretea Labs contributors"]
 edition = "2021"

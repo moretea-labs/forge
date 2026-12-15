@@ -262,8 +262,7 @@ struct CredentialVaultSheet: View {
         Spacer()
         Button("前往设置页") {
           dismiss()
-          NotificationCenter.default.post(
-            name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
+          ForgeWindowRouter.shared.openSettings(SettingsTab.credentials)
         }
         .buttonStyle(.forgeGhost)
         Button("关闭") { dismiss() }

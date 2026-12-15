@@ -242,8 +242,7 @@ struct BotInspectorCapabilitiesTab: View {
         ForgeListContainer {
           ForEach(Array(components.prefix(8).enumerated()), id: \.element.id) { idx, entry in
             Button {
-              NotificationCenter.default.post(
-                name: .forgeOpenExtensionsTab, object: ExtensionsHubTab.components)
+              ForgeWindowRouter.shared.openExtensions(ExtensionsHubTab.components)
             } label: {
               ForgeListRow(showDivider: idx < min(components.count, 8) - 1, verticalPadding: 6) {
                 HStack(spacing: 8) {
@@ -280,10 +279,9 @@ struct BotInspectorCapabilitiesTab: View {
           ForEach(Array(subsystems.prefix(8).enumerated()), id: \.element.id) { idx, entry in
             Button {
               if entry.enabled {
-                NotificationCenter.default.post(name: .forgeOpenSubsystem, object: entry.id)
+                ForgeWindowRouter.shared.openSubsystem(entry.id)
               } else {
-                NotificationCenter.default.post(
-                  name: .forgeOpenExtensionsTab, object: ExtensionsHubTab.subsystems)
+                ForgeWindowRouter.shared.openExtensions(ExtensionsHubTab.subsystems)
               }
             } label: {
               ForgeListRow(showDivider: idx < min(subsystems.count, 8) - 1, verticalPadding: 6) {
@@ -349,8 +347,7 @@ struct BotInspectorCapabilitiesTab: View {
 
       HStack {
         Button("管理插件与授权 →") {
-          NotificationCenter.default.post(
-            name: .forgeOpenExtensionsTab, object: ExtensionsHubTab.plugins)
+          ForgeWindowRouter.shared.openExtensions(ExtensionsHubTab.plugins)
         }
         .buttonStyle(.forgeGhost)
         Spacer()

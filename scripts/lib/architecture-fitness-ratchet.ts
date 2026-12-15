@@ -184,6 +184,25 @@ function compareCycleMaps(
 
     const candidateMembers = candidateKey.split('|');
     const candidateMemberSet = new Set(candidateMembers);
+    const shrunkBase = baseMembersList.find((base) => candidateMembers.every((member) => base.members.has(member)));
+    if (shrunkBase) {
+      const addedEdges = [...candidateEdges].filter((edge) => !shrunkBase.edges.has(edge)).sort();
+      if (addedEdges.length > 0 && blockWorsened) {
+        findings.push({
+          ruleId: 'arch.dependency.worsened-cycle',
+          severity: 'blocking',
+          path: candidateMembers[0] ?? candidateKey,
+          symbolOrEdge: addedEdges.join(', '),
+          before: shrunkBase.edges.size,
+          after: candidateEdges.size,
+          threshold: shrunkBase.edges.size,
+          evidence: `Existing ${kind} cycle [${candidateMembers.join(', ')}] gained ${addedEdges.length} directed edge(s): ${addedEdges.join(', ')}.`,
+          remediation: 'Break the newly added cyclic edge by inverting the dependency or extracting shared types.',
+        });
+      }
+      continue;
+    }
+
     const expandedBase = baseMembersList.find((base) =>
       [...base.members].every((member) => candidateMemberSet.has(member)),
     );

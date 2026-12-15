@@ -116,12 +116,23 @@ function commandEnvironment(descriptor: ProcessCommandDescriptor): NodeJS.Proces
   const authority = readRuntimeReleaseAuthority(descriptor.controllerHome);
   if (!authority) throw new Error('PROCESS_RUNNER_TRUSTED_RUNTIME_CHILD_INVALID: Runtime release authority is missing');
   const cleanup = descriptor.trustedRuntimeChild === 'runtime_cleanup';
-  const expected = resolve(dirname(authority.active.manifestPath), cleanup ? 'forge-cli' : 'forge-plugin-action-sidecar');
-  if (cleanup && (command.args?.[0] !== 'runtime' || command.args?.[1] !== 'maintenance-apply'
-    || command.args?.[2] !== '--controller-home' || resolve(command.args?.[3] ?? '') !== resolve(descriptor.controllerHome)
-    || command.args?.[4] !== '--repo-id' || command.args?.[5] !== descriptor.repoId
-    || command.args?.[6] !== '--tool' || command.args?.[7] !== 'runtime_cleanup_apply'
-    || command.args?.[8] !== '--args-base64' || command.args?.length !== 10)) {
+  const expected = resolve(
+    dirname(authority.active.manifestPath),
+    cleanup ? 'forge-cli' : 'forge-plugin-action-sidecar',
+  );
+  if (
+    cleanup &&
+    (command.args?.[0] !== 'runtime' ||
+      command.args?.[1] !== 'maintenance-apply' ||
+      command.args?.[2] !== '--controller-home' ||
+      resolve(command.args?.[3] ?? '') !== resolve(descriptor.controllerHome) ||
+      command.args?.[4] !== '--repo-id' ||
+      command.args?.[5] !== descriptor.repoId ||
+      command.args?.[6] !== '--tool' ||
+      command.args?.[7] !== 'runtime_cleanup_apply' ||
+      command.args?.[8] !== '--args-base64' ||
+      command.args?.length !== 10)
+  ) {
     throw new Error('PROCESS_RUNNER_TRUSTED_RUNTIME_CHILD_INVALID: expected fixed runtime cleanup invocation');
   }
   if (resolve(command.executable) !== expected) {
@@ -136,9 +147,10 @@ function spawnCommand(descriptor: ProcessCommandDescriptor): ChildProcess {
   const env = commandEnvironment(descriptor);
   if (command.kind === 'shell') {
     const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/bash';
-    const shellArgs = process.platform === 'win32'
-      ? ['/d', '/s', '/c', command.shellCommand ?? '']
-      : ['-lc', command.shellCommand ?? ''];
+    const shellArgs =
+      process.platform === 'win32'
+        ? ['/d', '/s', '/c', command.shellCommand ?? '']
+        : ['-lc', command.shellCommand ?? ''];
     return spawn(shell, shellArgs, {
       cwd: command.cwd,
       env,
@@ -168,7 +180,11 @@ class BoundedLogWriter {
     this.maxBytes = maxBytes;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '', { mode: 0o600 });
-    try { chmodSync(path, 0o600); } catch { /* Windows or restricted filesystem. */ }
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      /* Windows or restricted filesystem. */
+    }
     try {
       this.fd = openSync(path, 'a');
     } catch {
@@ -263,7 +279,10 @@ export function startedClaimPath(exitReceiptPath: string): string {
   return `${exitReceiptPath}.started.json`;
 }
 
-export function claimRunnerStarted(exitReceiptPath: string, processId: string): {
+export function claimRunnerStarted(
+  exitReceiptPath: string,
+  processId: string,
+): {
   claimed: boolean;
   path: string;
   reason?: string;
@@ -275,24 +294,39 @@ export function claimRunnerStarted(exitReceiptPath: string, processId: string): 
   try {
     const fd = openSync(path, 'wx');
     try {
-      writeFileSync(fd, `${JSON.stringify({
-        schemaVersion: 1,
-        processId,
-        runnerPid: process.pid,
-        claimedAt: new Date().toISOString(),
-      }, null, 2)}\n`);
+      writeFileSync(
+        fd,
+        `${JSON.stringify(
+          {
+            schemaVersion: 1,
+            processId,
+            runnerPid: process.pid,
+            claimedAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        )}\n`,
+      );
     } finally {
       closeSync(fd);
     }
     return { claimed: true, path };
   } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error
-      ? String((error as { code?: string }).code)
-      : '';
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: string }).code) : '';
     if (code === 'EEXIST' || existsSync(path)) {
       return { claimed: false, path, reason: 'started_claim_held' };
     }
     throw error;
+  }
+}
+
+type ProcessRunnerEntryErrorCode = 'PROCESS_RUNNER_ALREADY_STARTED' | 'PROCESS_RUNNER_RECEIPT_CORRUPT';
+class ProcessRunnerEntryError extends Error {
+  readonly code: ProcessRunnerEntryErrorCode;
+  constructor(code: ProcessRunnerEntryErrorCode, message: string) {
+    super(message);
+    this.name = 'ProcessRunnerEntryError';
+    this.code = code;
   }
 }
 
@@ -305,7 +339,10 @@ export async function runProcessRunnerFromDescriptor(
     try {
       return JSON.parse(readFileSync(descriptor.exitReceiptPath, 'utf8')) as ProcessRunnerExitReceipt;
     } catch {
-      throw new Error(`PROCESS_RUNNER_RECEIPT_CORRUPT: ${descriptor.exitReceiptPath}`);
+      throw new ProcessRunnerEntryError(
+        'PROCESS_RUNNER_RECEIPT_CORRUPT',
+        `PROCESS_RUNNER_RECEIPT_CORRUPT: ${descriptor.exitReceiptPath}`,
+      );
     }
   }
 
@@ -318,10 +355,14 @@ export async function runProcessRunnerFromDescriptor(
       try {
         return JSON.parse(readFileSync(descriptor.exitReceiptPath, 'utf8')) as ProcessRunnerExitReceipt;
       } catch {
-        throw new Error(`PROCESS_RUNNER_RECEIPT_CORRUPT: ${descriptor.exitReceiptPath}`);
+        throw new ProcessRunnerEntryError(
+          'PROCESS_RUNNER_RECEIPT_CORRUPT',
+          `PROCESS_RUNNER_RECEIPT_CORRUPT: ${descriptor.exitReceiptPath}`,
+        );
       }
     }
-    throw new Error(
+    throw new ProcessRunnerEntryError(
+      'PROCESS_RUNNER_ALREADY_STARTED',
       `PROCESS_RUNNER_ALREADY_STARTED: ${descriptor.processId} claim held at ${claim.path}`,
     );
   }
@@ -332,7 +373,7 @@ export async function runProcessRunnerFromDescriptor(
   let pendingSignal: NodeJS.Signals | undefined;
   let timedOut = false;
   let cancelled = false;
-  let settled = false;
+  const settled = false;
 
   const onSignal = (signal: NodeJS.Signals) => {
     cancelled = true;
@@ -379,17 +420,17 @@ export async function runProcessRunnerFromDescriptor(
     return receipt;
   }
 
-  const timeoutHandle = setTimeout(() => {
-    timedOut = true;
-    void killTree(spawnedChild);
-  }, Math.max(1, descriptor.timeoutMs));
+  const timeoutHandle = setTimeout(
+    () => {
+      timedOut = true;
+      void killTree(spawnedChild);
+    },
+    Math.max(1, descriptor.timeoutMs),
+  );
   timeoutHandle.unref?.();
 
   let outputStreamBroken = false;
-  const maxLiveStreamBytes = Math.min(
-    Math.max(descriptor.maxStdoutBytes, descriptor.maxStderrBytes),
-    256 * 1024,
-  );
+  const maxLiveStreamBytes = Math.min(Math.max(descriptor.maxStdoutBytes, descriptor.maxStderrBytes), 256 * 1024);
   let liveStdoutBytes = 0;
   let liveStderrBytes = 0;
   const forward = (target: NodeJS.WriteStream, value: string, stream: 'stdout' | 'stderr'): void => {
@@ -409,8 +450,12 @@ export async function runProcessRunnerFromDescriptor(
       outputStreamBroken = true;
     }
   };
-  process.stdout.on('error', () => { outputStreamBroken = true; });
-  process.stderr.on('error', () => { outputStreamBroken = true; });
+  process.stdout.on('error', () => {
+    outputStreamBroken = true;
+  });
+  process.stderr.on('error', () => {
+    outputStreamBroken = true;
+  });
   spawnedChild.stdout?.on('data', (chunk: Buffer) => forward(process.stdout, stdout.write(chunk), 'stdout'));
   spawnedChild.stderr?.on('data', (chunk: Buffer) => forward(process.stderr, stderr.write(chunk), 'stderr'));
 
@@ -503,7 +548,11 @@ async function main(): Promise<void> {
   // Async functions execute synchronously through the started claim, signal
   // handler registration, and child spawn before their first await.
   const running = runProcessRunnerFromDescriptor(descriptor);
-  try { rmSync(descriptorPath, { force: true }); } catch { /* best-effort secure cleanup */ }
+  try {
+    rmSync(descriptorPath, { force: true });
+  } catch {
+    /* best-effort secure cleanup */
+  }
   try {
     const receipt = await running;
     process.exit(receipt.exitCode === 0 && !receipt.timedOut && !receipt.cancelled ? 0 : 1);
@@ -511,11 +560,11 @@ async function main(): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     // Duplicate start is not a re-exec failure of the command — exit with a
     // distinct code so the controller can treat it as completed_unknown.
-    if (message.startsWith('PROCESS_RUNNER_ALREADY_STARTED:')) {
+    if (error instanceof ProcessRunnerEntryError && error.code === 'PROCESS_RUNNER_ALREADY_STARTED') {
       console.error('[process-runner]', message);
       process.exit(75);
     }
-    if (message.startsWith('PROCESS_RUNNER_RECEIPT_CORRUPT:')) {
+    if (error instanceof ProcessRunnerEntryError && error.code === 'PROCESS_RUNNER_RECEIPT_CORRUPT') {
       console.error('[process-runner]', message);
       process.exit(74);
     }
@@ -523,11 +572,9 @@ async function main(): Promise<void> {
   }
 }
 
-const isDirectRun = typeof process.argv[1] === 'string'
-  && (
-    process.argv[1].includes('process-runner-entry')
-    || process.argv[1].includes('process-runner.js')
-  );
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  (process.argv[1].includes('process-runner-entry') || process.argv[1].includes('process-runner.js'));
 
 if (isDirectRun) {
   void main().catch((error) => {

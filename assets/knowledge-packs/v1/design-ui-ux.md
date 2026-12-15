@@ -1,6 +1,6 @@
 # Forge Design/UI-UX · First-party knowledge v1
 
-**Scope:** Generic UI/product-design method, not a product-specific layout or a new design state machine. This is a bundled Forge knowledge source. It must never supersede the current user's decisions, the product Issue, project `AGENTS.md`/`DESIGN.md`, frozen screens, Design Tokens, platform contracts or actual runtime evidence. No external Forge Design plugin, Artboard, Vite prototype or registered design project is required.
+**Scope:** Generic UI/product-design method, not a product-specific layout or a new design state machine. This is a bundled Forge knowledge source. It must never supersede the current user's decisions, the product Requirement, project `AGENTS.md`/`DESIGN.md`, frozen screens, Design Tokens, platform contracts or actual runtime evidence. No external Forge Design plugin, Artboard, Vite prototype or registered design project is required.
 
 ## Choose the smallest responsible mode
 
@@ -26,14 +26,26 @@
 - Cross-screen consistency has **four layers:** shared semantics → behavior → component/token contract → composition only for compatible Screen Families. Reuse a component without forcing different pages into identical layouts.
 - Align tokens semantically; avoid naked/ad-hoc color, radius, shadow and spacing values when the product already defines a design system. Generic rules must not overwrite a project's accepted brand or deliberate visual differences.
 
+## Product quality attention (advisory, not a scorecard)
+
+Choose the relevant questions in proportion to the user's goal, risk, and change; these are prompts for judgment, not a mandatory checklist or workflow.
+
+- Product and functional completeness: can users finish the real end-to-end job? Consider relevant normal, empty, error, recovery, and boundary scenarios; do not mistake a local implementation for the complete product outcome.
+- Information architecture and interaction: are information ownership, entry points, navigation, state transitions, and the minimum necessary actions coherent? Remove redundant paths or controls rather than explaining poor design with extra text. Check neighboring experiences for meaningful consistency.
+- Visual and perceived performance: inspect the actual rendered experience when relevant, then adjust hierarchy, spacing, readability, response, animation and continuity. Choose appropriate previews or direct observation; automated UI tests are not a substitute for visual judgment.
+- Data and architecture: trace affected writes, reads, derived state and side effects; preserve a single authority for each business fact, reuse shared behavior where semantics agree, and avoid unnecessary coupling or duplication.
+- Compatibility and intent: preserve required existing records, plans, behavior and platform contracts; verify the outcome against the current user intent and project facts. Surface material gaps and conflicts rather than silently expanding scope.
+
+Use concrete measurements only where meaningful and objectively verifiable (for example latency, memory, or data integrity). Do not invent a product-quality percentage, weight, per-dimension status, compulsory report, extra gate or lifecycle. Use qualitative judgment grounded in appropriate evidence; distinguish observed results from assumptions and unverified cases. Record material remaining issues and relevant evidence in the existing Requirement. A simple fix needs only proportionate review; a major redesign needs an end-to-end view. The model chooses how to reason and validate; the knowledge is advisory.
+
 ## Evidence-driven review and closure
 
 - Before implementation: compare the current product/approved baseline with the actual requested outcome; assess affected flow, exceptions and preserved behavior. Review product meaning, IA/interaction and visual intent in proportion to risk.
 - After implementation: inspect a **real rendered screen**, not only SwiftUI/DOM layout code, a screenshot path, successful build or bounding-box test. View pixels and interact with meaningful states; check icon clearance, centering, clipping, line wrap, spatial rhythm, action discoverability, animation/reduced motion and return/recovery.
 - For meaningful redesign review, include representative compact/large screens, long language/large type and at least normal, empty and failure states when relevant. Use existing simulator/browser/device tools; do not require the Forge Design plugin to inspect real product output.
-- Treat `Captured` → `Model Visible` → `Visual Reviewed` as separate evidence states. Human acceptance is different from model review. `PASS`, `FAIL`, `BLOCKED`, `NOT RUN` must reflect actual evidence at the exact source revision, device/profile and state.
+- Distinguish capture, actual model inspection, and visual judgment; human acceptance is different from model review. When reporting concrete check outcomes, tie them to actual evidence and the relevant source revision, device/profile and state; no universal status table is required.
 - A known frozen-design authorization failure blocks the forbidden structural change. Missing review does **not** generally block an ordinary code edit, but it prevents declaring a UI delivery visually accepted or ready for release when that evidence is required.
-- Repeat only checks invalidated by the current change. Report uncovered cases and keep the existing product Issue open; do not create parallel progress owners or an extra UI design workflow lifecycle.
+- Repeat only checks invalidated by the current change. Report uncovered cases and keep the existing product Requirement open; do not create parallel progress owners or an extra UI design workflow lifecycle.
 
 ## Source and maintenance
 

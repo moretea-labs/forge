@@ -63,7 +63,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testAgentSearchFindsFileAttachmentsAndToolReceiptsAfterRestart() throws {
+  func testAgentSearchFindsFileAttachmentsAndToolReceiptsAfterRestart() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -81,7 +81,7 @@ final class NativeWorkspaceTests: XCTestCase {
         ]
       )
     ]
-    model.persist()
+    await model.persistDurable()
     let restored = NativeWorkspace(store: store)
     for term in ["sketch.png", "feature.swift", "APPLY_PATCH", "updated settings"] {
       restored.search = term
@@ -170,7 +170,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testLocalThreadsPersistWithoutCreatingForgeWork() throws {
+  func testLocalThreadsPersistWithoutCreatingForgeWork() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -178,7 +178,7 @@ final class NativeWorkspaceTests: XCTestCase {
     let original = model.threads.first!.id
     model.newThread()
     model.threads[0].model = "gpt-6.1-sol"
-    model.persist()
+    await model.persistDurable()
     XCTAssertEqual(model.threads.count, 2)
     let restored = NativeWorkspace(store: store)
     XCTAssertEqual(restored.threads.count, 2)
@@ -192,7 +192,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testPlanningContextIsOptionalAndPersistsOnlyWhenExplicitlyAttached() throws {
+  func testPlanningContextIsOptionalAndPersistsOnlyWhenExplicitlyAttached() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -207,7 +207,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.thread?.checkoutId, "checkout_a")
     XCTAssertEqual(model.thread?.requirementId, "REQ-a")
     XCTAssertEqual(model.thread?.planId, "PLAN-a")
-    model.persist()
+    await model.persistDurable()
 
     let restored = NativeWorkspace(store: store)
     XCTAssertEqual(restored.thread?.requirementId, "REQ-a")
@@ -215,7 +215,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testPlanningInspectorBindingUpdatesOnlyCurrentConversationContext() throws {
+  func testPlanningInspectorBindingUpdatesOnlyCurrentConversationContext() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -226,6 +226,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.thread?.id, originalId)
     XCTAssertEqual(model.thread?.requirementId, "REQ-inspector")
     XCTAssertEqual(model.thread?.planId, "PLAN-inspector")
+    await model.flushPersistence()
 
     let restored = NativeWorkspace(store: store)
     XCTAssertEqual(restored.thread?.id, originalId)
@@ -235,6 +236,7 @@ final class NativeWorkspaceTests: XCTestCase {
     restored.clearCurrentThreadPlanningContext()
     XCTAssertNil(restored.thread?.requirementId)
     XCTAssertNil(restored.thread?.planId)
+    await restored.flushPersistence()
 
     let cleared = NativeWorkspace(store: store)
     XCTAssertNil(cleared.thread?.requirementId)
@@ -591,7 +593,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testProviderProfileIsThreadOwnedAndCanSwitchAfterHistory() throws {
+  func testProviderProfileIsThreadOwnedAndCanSwitchAfterHistory() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -613,7 +615,7 @@ final class NativeWorkspaceTests: XCTestCase {
     model.selectThreadProvider("api:legacy-api")
     XCTAssertEqual(model.thread?.provider, "api:legacy-api")
 
-    model.persist()
+    await model.persistDurable()
     let restored = NativeWorkspace(store: store)
     XCTAssertEqual(restored.thread?.provider, "api:legacy-api")
     XCTAssertEqual(restored.selectedProvider, "api:legacy-api")
@@ -623,7 +625,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testZenReadOnlyThreadPersistsAndCapsApiEffects() throws {
+  func testZenReadOnlyThreadPersistsAndCapsApiEffects() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -672,7 +674,7 @@ final class NativeWorkspaceTests: XCTestCase {
         provider: "api", thread: ordinaryThread, accessMode: "full_access"
       ))
 
-    model.persist()
+    await model.persistDurable()
     let restored = NativeWorkspace(store: store)
     let restoredThread = try XCTUnwrap(restored.thread)
     XCTAssertEqual(restoredThread.readOnly, true)
@@ -1039,7 +1041,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.error, model.agentSendBlockReason)
     XCTAssertEqual(model.draft, "implement feature")
     XCTAssertTrue(model.threads[0].messages.isEmpty)
-    model.busy = true
+    model.executionRegistry.beginSession(threadId: model.selectedThreadId!, botId: model.selectedBotId)
     XCTAssertEqual(model.agentSendBlockReason, "Agent 正在执行当前任务。")
   }
 
@@ -1061,11 +1063,12 @@ final class NativeWorkspaceTests: XCTestCase {
     original.checkoutRoot = checkout
     original.draft = "Review the attached plan and screenshot"
     original.pendingImageURLs = [image]
-    original.persist()
+    await original.persistDurable()
     original.addPendingContextFiles([source])
     XCTAssertEqual(original.pendingContextPaths, ["Sources/Plan.swift"])
     XCTAssertEqual(original.pendingImageURLs, [image])
     original.newThread()
+    await original.flushPersistence()
 
     let restored = NativeWorkspace(store: store)
     restored.selectThread(first)
@@ -2360,7 +2363,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testZenProjectSelectionSurvivesRestartWithoutRebindingAgentThread() throws {
+  func testZenProjectSelectionSurvivesRestartWithoutRebindingAgentThread() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let url = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -2374,7 +2377,7 @@ final class NativeWorkspaceTests: XCTestCase {
     model.selectedProjectId = "PROJECT-b"
     model.repoId = "repo-b"
     model.checkoutId = "checkout-b"
-    model.persist()
+    await model.persistDurable()
 
     let restored = NativeWorkspace(store: url)
     XCTAssertEqual(restored.selectedProjectId, "PROJECT-b")
@@ -2915,7 +2918,7 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testThreadRenamePersistsWithoutChangingConversationBinding() {
+  func testThreadRenamePersistsWithoutChangingConversationBinding() async {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -2929,6 +2932,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.threads[0].title, "Agent lifecycle polish")
     XCTAssertEqual(model.threads[0].repoId, "repo_a")
     XCTAssertEqual(model.threads[0].checkoutId, "checkout_a")
+    await model.flushPersistence()
     let restored = NativeWorkspace(store: store)
     XCTAssertEqual(restored.threads.first?.title, "Agent lifecycle polish")
   }
@@ -2943,12 +2947,19 @@ final class NativeWorkspaceTests: XCTestCase {
     let second = model.selectedThreadId!
     model.selectThread(first)
     model.repoId = "repo_a"
-    model.busy = true
+    model.executionRegistry.beginSession(threadId: first, botId: model.selectedBotId)
 
+    // HL-02: switching threads or creating a new thread no longer blocks while `first` runs.
     model.selectThread(second)
-    XCTAssertEqual(model.selectedThreadId, first)
+    XCTAssertEqual(model.selectedThreadId, second)
+    XCTAssertTrue(model.executionRegistry.isRunning(threadId: first))
     model.newThread()
-    XCTAssertEqual(model.threads.count, 2)
+    XCTAssertEqual(model.threads.count, 3)
+
+    // Selecting a project on an actively busy thread still requires stopping that thread.
+    model.selectThread(first)
+    model.repoId = "repo_a"
+    XCTAssertTrue(model.busy)
     model.selectProject("repo_b")
     XCTAssertEqual(model.repoId, "repo_a")
     XCTAssertTrue(model.error?.contains("停止正在运行") == true)
@@ -4482,7 +4493,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertTrue(model.pendingImageURLs.isEmpty)
     XCTAssertTrue(model.error?.contains("重新附加图片") == true)
 
-    model.busy = true
+    model.executionRegistry.beginSession(threadId: model.selectedThreadId!, botId: model.selectedBotId)
     model.draft = "keep current"
     model.reeditMessage(ChatMessage(role: "user", text: "must not overwrite"))
     XCTAssertEqual(model.draft, "keep current")
@@ -4632,14 +4643,14 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   @MainActor
-  func testRestoredThreadOwnsInitialProjectContext() {
+  func testRestoredThreadOwnsInitialProjectContext() async {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = folder.appendingPathComponent("conversations.json")
     defer { try? FileManager.default.removeItem(at: folder) }
     let source = NativeWorkspace(store: store)
     source.threads[0].repoId = "repo_saved"
     source.threads[0].checkoutId = "checkout_saved"
-    source.persist()
+    await source.persistDurable()
 
     let restored = NativeWorkspace(store: store)
 

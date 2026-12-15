@@ -28,10 +28,7 @@ import {
   writeForgeRuntimeServiceConfig,
   type ForgeRuntimeServiceConfig,
 } from '../root/service';
-import {
-  installPackageRuntimeService,
-  packageRuntimeSystemdUserUnitInput,
-} from '../root/package-runtime-service';
+import { installPackageRuntimeService, packageRuntimeSystemdUserUnitInput } from '../root/package-runtime-service';
 import { runtimeReleaseAuthorityPath } from '../root/release-store';
 import {
   ensurePackageConnectorService,
@@ -44,7 +41,7 @@ import {
   loadMcpServiceLocalConfig,
   writeMcpServiceLocalConfig,
   type McpLocalConfig,
-} from '../../../adapters/mcp/auth';
+} from '../control-plane/mcp-auth-store';
 import {
   installSystemdUserUnit,
   systemdUserAvailable,
@@ -58,12 +55,7 @@ import {
   recoverySystemdUserUnitInput,
   verifyRecoveryReleaseActivation,
 } from './installer';
-import {
-  createRecoveryConfig,
-  loadRecoveryConfig,
-  verifyStableRuntime,
-  type RecoveryConfig,
-} from './core';
+import { createRecoveryConfig, loadRecoveryConfig, verifyStableRuntime, type RecoveryConfig } from './core';
 import { readCurrentRecoveryRelease } from './release';
 
 export interface RecoveryControllerHomeMigrationPreflight {
@@ -204,10 +196,7 @@ export function recoveryControllerHomeMigrationPreflight(
     throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_MISSING: ${sourceHome}`);
   }
   const pidFor = dependencies.systemdPid ?? systemdUserServicePid;
-  const labels = [
-    ...serviceLabels(sourceHome),
-    ...legacyRecoveryServiceLabels(),
-  ];
+  const labels = [...serviceLabels(sourceHome), ...legacyRecoveryServiceLabels()];
   const liveOwners = labels
     .map((label) => ({ label, pid: pidFor(label) }))
     .filter((entry): entry is { label: string; pid: number } => typeof entry.pid === 'number' && entry.pid > 0);
@@ -223,18 +212,21 @@ export function recoveryControllerHomeMigrationPreflight(
       destinationRecordCount = inspection.recordCount;
       destinationAuditEventCount = inspection.auditEventCount;
     }
-    destinationUnexpectedFiles = controllerHomeFiles(destinationHome).filter((path) => !(
-      path === 'control-plane.sqlite'
-      || path === 'control-plane.sqlite-wal'
-      || path === 'control-plane.sqlite-shm'
-      || path.startsWith('source-baseline/')
-    ));
+    destinationUnexpectedFiles = controllerHomeFiles(destinationHome).filter(
+      (path) =>
+        !(
+          path === 'control-plane.sqlite' ||
+          path === 'control-plane.sqlite-wal' ||
+          path === 'control-plane.sqlite-shm' ||
+          path.startsWith('source-baseline/')
+        ),
+    );
   }
-  const destinationAuthorityFree = !destinationExists || (
-    (destinationRecordCount ?? 0) === 0
-    && (destinationAuditEventCount ?? 0) === 0
-    && destinationUnexpectedFiles.length === 0
-  );
+  const destinationAuthorityFree =
+    !destinationExists ||
+    ((destinationRecordCount ?? 0) === 0 &&
+      (destinationAuditEventCount ?? 0) === 0 &&
+      destinationUnexpectedFiles.length === 0);
   return {
     sourceHome,
     destinationHome,
@@ -247,16 +239,20 @@ export function recoveryControllerHomeMigrationPreflight(
   };
 }
 
-export function assertRecoveryControllerHomeMigrationDestinationReady(preflight: RecoveryControllerHomeMigrationPreflight): void {
+export function assertRecoveryControllerHomeMigrationDestinationReady(
+  preflight: RecoveryControllerHomeMigrationPreflight,
+): void {
   if (!preflight.destinationAuthorityFree) {
     throw new Error(
-      `RECOVERY_CONTROLLER_HOME_MIGRATION_DESTINATION_HAS_AUTHORITY: records=${preflight.destinationRecordCount ?? 0} `
-      + `audit=${preflight.destinationAuditEventCount ?? 0} unexpected=${preflight.destinationUnexpectedFiles.join(',') || 'none'}`,
+      `RECOVERY_CONTROLLER_HOME_MIGRATION_DESTINATION_HAS_AUTHORITY: records=${preflight.destinationRecordCount ?? 0} ` +
+        `audit=${preflight.destinationAuditEventCount ?? 0} unexpected=${preflight.destinationUnexpectedFiles.join(',') || 'none'}`,
     );
   }
 }
 
-export function assertRecoveryControllerHomeMigrationStopped(preflight: RecoveryControllerHomeMigrationPreflight): void {
+export function assertRecoveryControllerHomeMigrationStopped(
+  preflight: RecoveryControllerHomeMigrationPreflight,
+): void {
   if (preflight.liveOwners.length > 0) {
     throw new Error(
       `RECOVERY_CONTROLLER_HOME_MIGRATION_OWNERS_LIVE: ${preflight.liveOwners.map((entry) => `${entry.label}:${entry.pid}`).join(',')}`,
@@ -269,7 +265,10 @@ function evidenceRoot(destinationHome: string): string {
   return join(dirname(resolve(destinationHome)), 'controller-home-migrations');
 }
 
-function operationPaths(destinationHome: string, operationId: string): {
+export function operationPaths(
+  destinationHome: string,
+  operationId: string,
+): {
   requestPath: string;
   receiptPath: string;
   logPath: string;
@@ -294,11 +293,12 @@ function workerUnitForOperation(_operationId: string): string {
 
 function safeOperationId(value: string): string {
   const normalized = value.trim();
-  if (!/^[A-Za-z0-9._-]{8,120}$/.test(normalized)) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_OPERATION_ID_INVALID');
+  if (!/^[A-Za-z0-9._-]{8,120}$/.test(normalized))
+    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_OPERATION_ID_INVALID');
   return normalized;
 }
 
-function containedPath(path: string, root: string): boolean {
+export function containedPath(path: string, root: string): boolean {
   const rel = relative(resolve(root), resolve(path));
   return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
 }
@@ -320,8 +320,12 @@ function remapHomeValue<T>(value: T, sourceHome: string, destinationHome: string
   }
   if (Array.isArray(value)) return value.map((entry) => remapHomeValue(entry, sourceHome, destinationHome)) as T;
   if (value && typeof value === 'object') {
-    const mapped = Object.fromEntries(Object.entries(value as Record<string, unknown>)
-      .map(([key, entry]) => [key, remapHomeValue(entry, sourceHome, destinationHome)]));
+    const mapped = Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+        key,
+        remapHomeValue(entry, sourceHome, destinationHome),
+      ]),
+    );
     return mapped as T;
   }
   return value;
@@ -332,46 +336,61 @@ function activePackageExecutable(controllerHome: string): string {
   if (!entrypoint) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_RELEASE_MISSING');
   const firstLine = readFileSync(entrypoint, 'utf8').split(/\r?\n/, 1)[0] ?? '';
   const match = firstLine.match(/^#!(.+)$/);
-  if (!match?.[1]?.trim()) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_UNAVAILABLE');
+  if (!match?.[1]?.trim())
+    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_UNAVAILABLE');
   const executable = resolve(match[1].trim());
-  if (!existsSync(executable)) throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_MISSING: ${executable}`);
-  if (containedPath(executable, controllerHome)) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_INSIDE_HOME');
+  if (!existsSync(executable))
+    throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_MISSING: ${executable}`);
+  if (containedPath(executable, controllerHome))
+    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_INSIDE_HOME');
   if (/^forge-recovery(?:-(?:gateway|watchdog))?$/i.test(basename(executable))) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_RUNTIME_LAUNCHER_EXECUTABLE_INVALID');
   }
   return executable;
 }
 
-function readRequest(requestPath: string): LinuxControllerHomeMigrationRequest {
+export function readRequest(requestPath: string): LinuxControllerHomeMigrationRequest {
   const parsed = JSON.parse(readFileSync(resolve(requestPath), 'utf8')) as LinuxControllerHomeMigrationRequest;
   if (parsed.schemaVersion !== 1) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_REQUEST_VERSION_UNSUPPORTED');
   safeOperationId(parsed.operationId);
   assertControllerHomePathsDisjoint(parsed.sourceHome, parsed.destinationHome);
-  if (!/^[A-Za-z0-9._-]{1,120}$/.test(parsed.archiveSuffix)) throw new Error('CONTROLLER_HOME_RELOCATION_ARCHIVE_SUFFIX_INVALID');
+  if (!/^[A-Za-z0-9._-]{1,120}$/.test(parsed.archiveSuffix))
+    throw new Error('CONTROLLER_HOME_RELOCATION_ARCHIVE_SUFFIX_INVALID');
   if (!Number.isInteger(parsed.timeoutMs) || parsed.timeoutMs < 30_000 || parsed.timeoutMs > 900_000) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_TIMEOUT_INVALID');
   }
   const expectedPaths = operationPaths(parsed.destinationHome, parsed.operationId);
-  if (resolve(parsed.requestPath) !== resolve(requestPath) || resolve(parsed.requestPath) !== resolve(expectedPaths.requestPath)) {
+  if (
+    resolve(parsed.requestPath) !== resolve(requestPath) ||
+    resolve(parsed.requestPath) !== resolve(expectedPaths.requestPath)
+  ) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_REQUEST_PATH_MISMATCH');
   }
   if (
-    resolve(parsed.receiptPath) !== resolve(expectedPaths.receiptPath)
-    || resolve(parsed.logPath) !== resolve(expectedPaths.logPath)
-    || typeof parsed.workerLauncherPath !== 'string'
-    || resolve(parsed.workerLauncherPath) !== resolve(expectedPaths.workerLauncherPath)
+    resolve(parsed.receiptPath) !== resolve(expectedPaths.receiptPath) ||
+    resolve(parsed.logPath) !== resolve(expectedPaths.logPath) ||
+    typeof parsed.workerLauncherPath !== 'string' ||
+    resolve(parsed.workerLauncherPath) !== resolve(expectedPaths.workerLauncherPath)
   ) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_EVIDENCE_PATH_MISMATCH');
   }
-  if (!existsSync(parsed.workerLauncherPath)) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LAUNCHER_MISSING');
-  if (containedPath(parsed.workerLauncherPath, parsed.sourceHome) || containedPath(parsed.workerLauncherPath, parsed.destinationHome)) {
+  if (!existsSync(parsed.workerLauncherPath))
+    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LAUNCHER_MISSING');
+  if (
+    containedPath(parsed.workerLauncherPath, parsed.sourceHome) ||
+    containedPath(parsed.workerLauncherPath, parsed.destinationHome)
+  ) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LAUNCHER_INSIDE_HOME');
   }
-  if (parsed.workerUnit !== workerUnitForOperation(parsed.operationId)) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_UNIT_MISMATCH');
+  if (parsed.workerUnit !== workerUnitForOperation(parsed.operationId))
+    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_UNIT_MISMATCH');
   if (!isAbsolute(parsed.packageExecutable) || !existsSync(parsed.packageExecutable)) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_PACKAGE_EXECUTABLE_INVALID');
   }
-  if (containedPath(parsed.packageExecutable, parsed.sourceHome) || containedPath(parsed.packageExecutable, parsed.destinationHome)) {
+  if (
+    containedPath(parsed.packageExecutable, parsed.sourceHome) ||
+    containedPath(parsed.packageExecutable, parsed.destinationHome)
+  ) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_PACKAGE_EXECUTABLE_INSIDE_HOME');
   }
   if (/^forge-recovery(?:-(?:gateway|watchdog))?$/i.test(basename(parsed.packageExecutable))) {
@@ -380,7 +399,9 @@ function readRequest(requestPath: string): LinuxControllerHomeMigrationRequest {
   return parsed;
 }
 
-export function readLinuxControllerHomeMigrationReceipt(receiptPath: string): LinuxControllerHomeMigrationReceipt | undefined {
+export function readLinuxControllerHomeMigrationReceipt(
+  receiptPath: string,
+): LinuxControllerHomeMigrationReceipt | undefined {
   if (!existsSync(receiptPath)) return undefined;
   return JSON.parse(readFileSync(receiptPath, 'utf8')) as LinuxControllerHomeMigrationReceipt;
 }
@@ -388,7 +409,20 @@ export function readLinuxControllerHomeMigrationReceipt(receiptPath: string): Li
 function writeReceipt(
   request: LinuxControllerHomeMigrationRequest,
   prior: LinuxControllerHomeMigrationReceipt | undefined,
-  patch: Partial<Omit<LinuxControllerHomeMigrationReceipt, 'schemaVersion' | 'operationId' | 'sourceHome' | 'destinationHome' | 'requestPath' | 'receiptPath' | 'logPath' | 'workerUnit' | 'createdAt'>>,
+  patch: Partial<
+    Omit<
+      LinuxControllerHomeMigrationReceipt,
+      | 'schemaVersion'
+      | 'operationId'
+      | 'sourceHome'
+      | 'destinationHome'
+      | 'requestPath'
+      | 'receiptPath'
+      | 'logPath'
+      | 'workerUnit'
+      | 'createdAt'
+    >
+  >,
 ): LinuxControllerHomeMigrationReceipt {
   const receipt: LinuxControllerHomeMigrationReceipt = {
     schemaVersion: 1,
@@ -414,35 +448,40 @@ function linuxControllerHomeMigrationWorkerLauncherSource(): string {
   // This tiny CommonJS bootstrap is stored beside the durable request, outside both Controller Homes.
   // On every systemd restart it resolves the package CLI from whichever Home currently owns the
   // relocated authority, so a RuntimeMaxSec kill can still enter fail-closed rollback.
-  return `'use strict';\n`
-    + `const { spawn } = require('node:child_process');\n`
-    + `const { existsSync, readFileSync } = require('node:fs');\n`
-    + `const { basename, isAbsolute, join, relative, resolve, sep } = require('node:path');\n`
-    + `const requestPath = process.argv[2] ? resolve(process.argv[2]) : '';\n`
-    + `if (!requestPath || !existsSync(requestPath)) { console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_REQUEST_MISSING'); process.exit(78); }\n`
-    + `let request; try { request = JSON.parse(readFileSync(requestPath, 'utf8')); } catch (error) { console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_REQUEST_INVALID: '+error.message); process.exit(78); }\n`
-    + `const sourceHome=resolve(request.sourceHome), destinationHome=resolve(request.destinationHome);\n`
-    + `const activeHome=existsSync(sourceHome)?sourceHome:(existsSync(destinationHome)?destinationHome:undefined);\n`
-    + `if(!activeHome){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_HOME_MISSING');process.exit(78);}\n`
-    + `const remap=(value)=>{const absolute=resolve(value);const rel=relative(sourceHome,absolute);const inside=rel===''||(!rel.startsWith('..'+sep)&&rel!=='..'&&!isAbsolute(rel));return inside?resolve(activeHome,rel):absolute;};\n`
-    + `const repositoryRoot=request.runtimeConfig&&typeof request.runtimeConfig.repositoryRoot==='string'?request.runtimeConfig.repositoryRoot:'';\n`
-    + `if(!repositoryRoot){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_PACKAGE_ROOT_MISSING');process.exit(78);}\n`
-    + `const packageRoot=remap(repositoryRoot), entry=join(packageRoot,'src','cli','index.ts'), loader=join(packageRoot,'src','runtime','shared','node-ts-loader.mjs');\n`
-    + `if(!existsSync(entry)){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_ENTRYPOINT_MISSING: '+entry);process.exit(78);}\n`
-    + `const executable=resolve(request.packageExecutable||'');\n`
-    + `if(!executable||!existsSync(executable)){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_EXECUTABLE_MISSING');process.exit(78);}\n`
-    + `const isBun=Boolean(process.versions&&process.versions.bun)||/(?:^|[\\/-])bun(?:$|[\\/]|\.exe$)/i.test(basename(executable));\n`
-    + `if(!isBun&&!existsSync(loader)){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LOADER_MISSING: '+loader);process.exit(78);}\n`
-    + `const command=['recovery','migrate-controller-home-worker','--request',requestPath];\n`
-    + `const args=isBun?[entry,...command]:['--loader',loader,entry,...command];\n`
-    + `const child=spawn(executable,args,{stdio:'inherit',env:{...process.env,FORGE_CONNECTOR_EXECUTABLE:executable}});\n`
-    + `for(const signal of ['SIGINT','SIGTERM','SIGHUP']){try{process.on(signal,()=>child.kill(signal));}catch{}}\n`
-    + `child.on('error',(error)=>{console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LAUNCH_FAILED: '+error.message);process.exit(78);});\n`
-    + `child.on('exit',(code)=>process.exit(code??1));\n`;
+  return (
+    `'use strict';\n` +
+    `const { spawn } = require('node:child_process');\n` +
+    `const { existsSync, readFileSync } = require('node:fs');\n` +
+    `const { basename, isAbsolute, join, relative, resolve, sep } = require('node:path');\n` +
+    `const requestPath = process.argv[2] ? resolve(process.argv[2]) : '';\n` +
+    `if (!requestPath || !existsSync(requestPath)) { console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_REQUEST_MISSING'); process.exit(78); }\n` +
+    `let request; try { request = JSON.parse(readFileSync(requestPath, 'utf8')); } catch (error) { console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_REQUEST_INVALID: '+error.message); process.exit(78); }\n` +
+    `const sourceHome=resolve(request.sourceHome), destinationHome=resolve(request.destinationHome);\n` +
+    `const activeHome=existsSync(sourceHome)?sourceHome:(existsSync(destinationHome)?destinationHome:undefined);\n` +
+    `if(!activeHome){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_HOME_MISSING');process.exit(78);}\n` +
+    `const remap=(value)=>{const absolute=resolve(value);const rel=relative(sourceHome,absolute);const inside=rel===''||(!rel.startsWith('..'+sep)&&rel!=='..'&&!isAbsolute(rel));return inside?resolve(activeHome,rel):absolute;};\n` +
+    `const repositoryRoot=request.runtimeConfig&&typeof request.runtimeConfig.repositoryRoot==='string'?request.runtimeConfig.repositoryRoot:'';\n` +
+    `if(!repositoryRoot){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_PACKAGE_ROOT_MISSING');process.exit(78);}\n` +
+    `const packageRoot=remap(repositoryRoot), entry=join(packageRoot,'src','cli','index.ts'), loader=join(packageRoot,'src','runtime','shared','node-ts-loader.mjs');\n` +
+    `if(!existsSync(entry)){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_ENTRYPOINT_MISSING: '+entry);process.exit(78);}\n` +
+    `const executable=resolve(request.packageExecutable||'');\n` +
+    `if(!executable||!existsSync(executable)){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_EXECUTABLE_MISSING');process.exit(78);}\n` +
+    `const isBun=Boolean(process.versions&&process.versions.bun)||/(?:^|[\\/-])bun(?:$|[\\/]|\.exe$)/i.test(basename(executable));\n` +
+    `if(!isBun&&!existsSync(loader)){console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LOADER_MISSING: '+loader);process.exit(78);}\n` +
+    `const command=['recovery','migrate-controller-home-worker','--request',requestPath];\n` +
+    `const args=isBun?[entry,...command]:['--loader',loader,entry,...command];\n` +
+    `const child=spawn(executable,args,{stdio:'inherit',env:{...process.env,FORGE_CONNECTOR_EXECUTABLE:executable}});\n` +
+    `for(const signal of ['SIGINT','SIGTERM','SIGHUP']){try{process.on(signal,()=>child.kill(signal));}catch{}}\n` +
+    `child.on('error',(error)=>{console.error('RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_LAUNCH_FAILED: '+error.message);process.exit(78);});\n` +
+    `child.on('exit',(code)=>process.exit(code??1));\n`
+  );
 }
 
 function writeLinuxControllerHomeMigrationWorkerLauncher(request: LinuxControllerHomeMigrationRequest): void {
-  writeFileSync(request.workerLauncherPath, linuxControllerHomeMigrationWorkerLauncherSource(), { encoding: 'utf8', mode: 0o700 });
+  writeFileSync(request.workerLauncherPath, linuxControllerHomeMigrationWorkerLauncherSource(), {
+    encoding: 'utf8',
+    mode: 0o700,
+  });
 }
 
 function cliWorkerInvocation(request: LinuxControllerHomeMigrationRequest): { executable: string; args: string[] } {
@@ -475,16 +514,21 @@ function defaultSpawnWorker(request: LinuxControllerHomeMigrationRequest): void 
   const args = linuxControllerHomeMigrationSystemdRunArgs(request);
   const result = spawnSync('systemd-run', args, { encoding: 'utf8', timeout: 15_000 });
   if (result.status !== 0) {
-    throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_HANDOFF_FAILED: ${(result.stderr || result.stdout || '').trim()}`);
+    throw new Error(
+      `RECOVERY_CONTROLLER_HOME_MIGRATION_WORKER_HANDOFF_FAILED: ${(result.stderr || result.stdout || '').trim()}`,
+    );
   }
 }
 
-export function scheduleLinuxControllerHomeMigration(input: {
-  sourceHome: string;
-  destinationHome: string;
-  archiveSuffix?: string;
-  timeoutMs?: number;
-}, dependencies: LinuxControllerHomeMigrationDependencies = {}): {
+export function scheduleLinuxControllerHomeMigration(
+  input: {
+    sourceHome: string;
+    destinationHome: string;
+    archiveSuffix?: string;
+    timeoutMs?: number;
+  },
+  dependencies: LinuxControllerHomeMigrationDependencies = {},
+): {
   request: LinuxControllerHomeMigrationRequest;
   preflight: RecoveryControllerHomeMigrationPreflight;
   receipt: LinuxControllerHomeMigrationReceipt;
@@ -517,7 +561,8 @@ export function scheduleLinuxControllerHomeMigration(input: {
   const operationId = safeOperationId(`controller-home-${(dependencies.uuid ?? randomUUID)()}`);
   const paths = operationPaths(destinationHome, operationId);
   const archiveSuffix = input.archiveSuffix?.trim() || operationId;
-  if (!/^[A-Za-z0-9._-]{1,120}$/.test(archiveSuffix)) throw new Error('CONTROLLER_HOME_RELOCATION_ARCHIVE_SUFFIX_INVALID');
+  if (!/^[A-Za-z0-9._-]{1,120}$/.test(archiveSuffix))
+    throw new Error('CONTROLLER_HOME_RELOCATION_ARCHIVE_SUFFIX_INVALID');
   const request: LinuxControllerHomeMigrationRequest = {
     schemaVersion: 1,
     operationId,
@@ -568,7 +613,8 @@ function prepareDestinationRuntimeAuthority(request: LinuxControllerHomeMigratio
   if (!existsSync(authorityPath)) return; // Legacy Runtime authority: destination install will initialize the canonical authority.
   mkdirSync(evidence.root, { recursive: true, mode: 0o700 });
   const parsed = JSON.parse(readFileSync(authorityPath, 'utf8')) as { active?: { manifestPath?: unknown } };
-  const manifestPath = typeof parsed.active?.manifestPath === 'string' ? resolve(parsed.active.manifestPath) : undefined;
+  const manifestPath =
+    typeof parsed.active?.manifestPath === 'string' ? resolve(parsed.active.manifestPath) : undefined;
   if (!manifestPath || !containedPath(manifestPath, request.sourceHome)) {
     throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_RUNTIME_AUTHORITY_UNEXPECTED');
   }
@@ -615,7 +661,11 @@ function legacyRecoveryServiceLabels(): string[] {
   return [RECOVERY_GATEWAY_LABEL, RECOVERY_WATCHDOG_LABEL];
 }
 
-async function defaultStopServices(controllerHome: string, request: LinuxControllerHomeMigrationRequest, env = process.env): Promise<void> {
+async function defaultStopServices(
+  controllerHome: string,
+  request: LinuxControllerHomeMigrationRequest,
+  env = process.env,
+): Promise<void> {
   for (const label of [...serviceLabels(controllerHome), ...legacyRecoveryServiceLabels()]) {
     systemctl(env, ['stop', label], true);
     systemctl(env, ['disable', label], true);
@@ -626,15 +676,23 @@ async function defaultStopServices(controllerHome: string, request: LinuxControl
     .map((label) => ({ label, pid: systemdUserServicePid(label, env) }))
     .filter((entry) => entry.pid !== undefined);
   if (live.length > 0) {
-    throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_STOP_UNVERIFIED: ${live.map((entry) => `${entry.label}:${entry.pid}`).join(',')}`);
+    throw new Error(
+      `RECOVERY_CONTROLLER_HOME_MIGRATION_STOP_UNVERIFIED: ${live.map((entry) => `${entry.label}:${entry.pid}`).join(',')}`,
+    );
   }
   void request;
 }
 
-async function defaultInstallServices(controllerHome: string, request: LinuxControllerHomeMigrationRequest, env = process.env): Promise<void> {
+async function defaultInstallServices(
+  controllerHome: string,
+  request: LinuxControllerHomeMigrationRequest,
+  env = process.env,
+): Promise<void> {
   const runtimeConfig = remapHomeValue(request.runtimeConfig, request.sourceHome, controllerHome);
   const recoveryConfig = remapHomeValue(request.recoveryConfig, request.sourceHome, controllerHome);
-  const mcpConfig = request.mcpConfig ? remapHomeValue(request.mcpConfig, request.sourceHome, controllerHome) : undefined;
+  const mcpConfig = request.mcpConfig
+    ? remapHomeValue(request.mcpConfig, request.sourceHome, controllerHome)
+    : undefined;
   if (mcpConfig) writeMcpServiceLocalConfig(controllerHome, mcpConfig);
   createRecoveryConfig(controllerHome, recoveryConfig);
 
@@ -698,12 +756,15 @@ async function defaultInstallServices(controllerHome: string, request: LinuxCont
     env: recoveryEnv,
     errorPrefix: 'RECOVERY_CONTROLLER_HOME_MIGRATION_RECOVERY_REBIND_FAILED',
   });
-  const activation = await verifyRecoveryReleaseActivation({
-    controllerHome,
-    config: loadRecoveryConfig(controllerHome),
-    expectedRelease: currentRecovery,
-    timeoutMs: 60_000,
-  }, { platform: 'linux', systemdEnv: recoveryEnv });
+  const activation = await verifyRecoveryReleaseActivation(
+    {
+      controllerHome,
+      config: loadRecoveryConfig(controllerHome),
+      expectedRelease: currentRecovery,
+      timeoutMs: 60_000,
+    },
+    { platform: 'linux', systemdEnv: recoveryEnv },
+  );
   if (!activation.ok) {
     throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_RECOVERY_REBIND_UNVERIFIED: ${activation.failures.join('; ')}`);
   }
@@ -746,7 +807,9 @@ async function defaultVerifyServices(
   }
   const verified = await verifyStableRuntime(loadRecoveryConfig(controllerHome));
   if (!verified.ok) {
-    throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_DESTINATION_UNHEALTHY: ${JSON.stringify(verified).slice(0, 2_000)}`);
+    throw new Error(
+      `RECOVERY_CONTROLLER_HOME_MIGRATION_DESTINATION_UNHEALTHY: ${JSON.stringify(verified).slice(0, 2_000)}`,
+    );
   }
   void request;
   return observation;
@@ -782,7 +845,8 @@ async function recoverInterruptedTransaction(
   const env = dependencies.env ?? process.env;
   const stopServices = dependencies.stopServices ?? ((home, req) => defaultStopServices(home, req, env));
   const installServices = dependencies.installServices ?? ((home, req) => defaultInstallServices(home, req, env));
-  const verifyServices = dependencies.verifyServices ?? ((home, other, req) => defaultVerifyServices(home, other, req, env));
+  const verifyServices =
+    dependencies.verifyServices ?? ((home, other, req) => defaultVerifyServices(home, other, req, env));
   const rollback = dependencies.rollbackRelocation ?? rollbackStoppedControllerHomeAuthorityRelocation;
   let current = writeReceipt(request, receipt, {
     status: 'running',
@@ -838,7 +902,8 @@ export async function runLinuxControllerHomeMigrationRequest(
   const deadline = now() + request.timeoutMs;
   const stopServices = dependencies.stopServices ?? ((home, req) => defaultStopServices(home, req, env));
   const installServices = dependencies.installServices ?? ((home, req) => defaultInstallServices(home, req, env));
-  const verifyServices = dependencies.verifyServices ?? ((home, other, req) => defaultVerifyServices(home, other, req, env));
+  const verifyServices =
+    dependencies.verifyServices ?? ((home, other, req) => defaultVerifyServices(home, other, req, env));
   const relocate = dependencies.relocate ?? relocateStoppedControllerHomeAuthority;
   const rollback = dependencies.rollbackRelocation ?? rollbackStoppedControllerHomeAuthorityRelocation;
 
@@ -874,7 +939,11 @@ export async function runLinuxControllerHomeMigrationRequest(
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    receipt = writeReceipt(request, receipt, { phase: 'rolling_back', error: detail, ...(relocation ? { relocation } : {}) });
+    receipt = writeReceipt(request, receipt, {
+      phase: 'rolling_back',
+      error: detail,
+      ...(relocation ? { relocation } : {}),
+    });
     try {
       if (!existsSync(request.sourceHome) && existsSync(request.destinationHome)) {
         await stopServices(request.destinationHome, request);
@@ -923,186 +992,8 @@ export function assertRecoveryControllerHomeDestinationAuthorityFree(
   assertRecoveryControllerHomeMigrationDestinationReady(preflight);
 }
 
-export function assertRecoveryControllerHomeMigrationReady(
-  preflight: RecoveryControllerHomeMigrationPreflight,
-): void {
+export function assertRecoveryControllerHomeMigrationReady(preflight: RecoveryControllerHomeMigrationPreflight): void {
   assertRecoveryControllerHomeMigrationStopped(preflight);
 }
 
-export interface RecoveryControllerHomeMigrationScheduleInput {
-  requestId: string;
-  canonicalSourceRoot: string;
-  expectedSourceRevision: string;
-}
-
-export interface RecoveryControllerHomeMigrationScheduleResult {
-  status: 'scheduled' | 'already_migrated';
-  requestId: string;
-  sourceHome: string;
-  destinationHome: string;
-  unitName?: string;
-  canonicalSourceRoot: string;
-  expectedSourceRevision: string;
-}
-
-export interface RecoveryControllerHomeMigrationWorkerResult {
-  ok: boolean;
-  requestId: string;
-  sourceHome: string;
-  destinationHome: string;
-  canonicalSourceRoot: string;
-  expectedSourceRevision: string;
-  relocation?: StoppedControllerHomeAuthorityRelocation;
-  verification?: Awaited<ReturnType<typeof verifyStableRuntime>>;
-  rollback?: { attempted: boolean; succeeded: boolean; errors: string[] };
-  transaction?: LinuxControllerHomeMigrationReceipt;
-}
-
-function boundedCompatibilityRequestId(value: string): string {
-  const requestId = value.trim();
-  if (!/^[A-Za-z0-9._:-]{8,120}$/.test(requestId)) throw new Error('RECOVERY_REQUEST_ID_REQUIRED');
-  return requestId;
-}
-
-function compatibilityGitOutput(root: string, args: string[]): string {
-  const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 30_000, maxBuffer: 512 * 1024 });
-  if (result.status !== 0) throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_GIT_FAILED: ${(result.stderr || result.stdout || '').trim()}`);
-  return result.stdout.trim();
-}
-
-export function validateRecoveryControllerHomeMigrationSource(
-  canonicalSourceRootInput: string,
-  expectedSourceRevisionInput: string,
-): { canonicalSourceRoot: string; sourceRevision: string } {
-  const canonicalSourceRoot = resolve(canonicalSourceRootInput);
-  const expectedSourceRevision = expectedSourceRevisionInput.trim();
-  if (!expectedSourceRevision) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_REVISION_REQUIRED');
-  const managedRoot = resolve(homedir(), '.forge', 'managed-worktrees');
-  if (containedPath(canonicalSourceRoot, managedRoot) && canonicalSourceRoot !== managedRoot) {
-    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_MANAGED_WORKTREE_SOURCE_FORBIDDEN');
-  }
-  const topLevel = resolve(compatibilityGitOutput(canonicalSourceRoot, ['rev-parse', '--show-toplevel']));
-  if (topLevel !== canonicalSourceRoot) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_CANONICAL_SOURCE_REQUIRED');
-  const sourceRevision = compatibilityGitOutput(canonicalSourceRoot, ['rev-parse', 'HEAD']);
-  if (sourceRevision !== expectedSourceRevision) {
-    throw new Error(`RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_REVISION_MISMATCH: expected=${expectedSourceRevision} actual=${sourceRevision}`);
-  }
-  if (compatibilityGitOutput(canonicalSourceRoot, ['status', '--porcelain=v1'])) {
-    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_DIRTY');
-  }
-  const packagePath = join(canonicalSourceRoot, 'package.json');
-  if (!existsSync(packagePath)) throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_FORGE_SOURCE_REQUIRED');
-  const packageJson = JSON.parse(readFileSync(packagePath, 'utf8')) as { name?: unknown };
-  if (packageJson.name !== '@moretea-labs/forge') throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_FORGE_SOURCE_REQUIRED');
-  return { canonicalSourceRoot, sourceRevision };
-}
-
-function compatibilityMigrationToken(requestId: string): string {
-  return createHash('sha256').update(requestId).digest('hex').slice(0, 16);
-}
-
-function compatibilityOperationId(requestId: string): string {
-  return `controller-home-${compatibilityMigrationToken(requestId)}`;
-}
-
-function compatibilityTransactionPaths(destinationHome: string, requestId: string) {
-  return operationPaths(destinationHome, compatibilityOperationId(requestId));
-}
-
-function assertCompatibilityTransactionSource(
-  request: LinuxControllerHomeMigrationRequest,
-  source: { canonicalSourceRoot: string; sourceRevision: string },
-): void {
-  const repositoryRoot = request.runtimeConfig.repositoryRoot?.trim();
-  if (!repositoryRoot || resolve(repositoryRoot) !== source.canonicalSourceRoot) {
-    throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_SOURCE_AUTHORITY_MISMATCH');
-  }
-}
-
-export function scheduleRecoveryControllerHomeMigration(
-  config: RecoveryConfig,
-  input: RecoveryControllerHomeMigrationScheduleInput,
-  dependencies: { platform?: NodeJS.Platform; recoveryExecutable?: string } = {},
-): RecoveryControllerHomeMigrationScheduleResult {
-  const platform = dependencies.platform ?? process.platform;
-  if (platform !== 'linux') throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_LINUX_ONLY');
-  const requestId = boundedCompatibilityRequestId(input.requestId);
-  const sourceHome = resolve(config.controllerHome);
-  const destinationHome = defaultUserControllerHomeForMigration();
-  const source = validateRecoveryControllerHomeMigrationSource(input.canonicalSourceRoot, input.expectedSourceRevision);
-  if (sourceHome === destinationHome) {
-    return { status: 'already_migrated', requestId, sourceHome, destinationHome, canonicalSourceRoot: source.canonicalSourceRoot, expectedSourceRevision: source.sourceRevision };
-  }
-  const existingPath = compatibilityTransactionPaths(destinationHome, requestId).requestPath;
-  if (existsSync(existingPath)) {
-    const existing = readRequest(existingPath);
-    assertCompatibilityTransactionSource(existing, source);
-    return {
-      status: 'scheduled', requestId, sourceHome, destinationHome,
-      unitName: existing.workerUnit,
-      canonicalSourceRoot: source.canonicalSourceRoot,
-      expectedSourceRevision: source.sourceRevision,
-    };
-  }
-  const token = compatibilityMigrationToken(requestId);
-  const scheduled = scheduleLinuxControllerHomeMigration(
-    { sourceHome, destinationHome, archiveSuffix: `recovery-${token}` },
-    { platform, uuid: () => token },
-  );
-  assertCompatibilityTransactionSource(scheduled.request, source);
-  return {
-    status: 'scheduled', requestId, sourceHome, destinationHome,
-    unitName: scheduled.request.workerUnit,
-    canonicalSourceRoot: source.canonicalSourceRoot,
-    expectedSourceRevision: source.sourceRevision,
-  };
-}
-
-export async function runRecoveryControllerHomeMigrationWorker(
-  config: RecoveryConfig,
-  input: RecoveryControllerHomeMigrationScheduleInput,
-  dependencies: { platform?: NodeJS.Platform; startupDelayMs?: number } = {},
-): Promise<RecoveryControllerHomeMigrationWorkerResult> {
-  const platform = dependencies.platform ?? process.platform;
-  if (platform !== 'linux') throw new Error('RECOVERY_CONTROLLER_HOME_MIGRATION_LINUX_ONLY');
-  const requestId = boundedCompatibilityRequestId(input.requestId);
-  const sourceHome = resolve(config.controllerHome);
-  const destinationHome = defaultUserControllerHomeForMigration();
-  const source = validateRecoveryControllerHomeMigrationSource(input.canonicalSourceRoot, input.expectedSourceRevision);
-  if (sourceHome === destinationHome) {
-    const verification = await verifyStableRuntime(config);
-    return { ok: verification.ok, requestId, sourceHome, destinationHome, canonicalSourceRoot: source.canonicalSourceRoot, expectedSourceRevision: source.sourceRevision, verification };
-  }
-  const paths = compatibilityTransactionPaths(destinationHome, requestId);
-  if (!existsSync(paths.requestPath)) {
-    const token = compatibilityMigrationToken(requestId);
-    const prepared = scheduleLinuxControllerHomeMigration(
-      { sourceHome, destinationHome, archiveSuffix: `recovery-${token}` },
-      { platform, uuid: () => token, spawnWorker: () => undefined },
-    );
-    assertCompatibilityTransactionSource(prepared.request, source);
-  } else {
-    assertCompatibilityTransactionSource(readRequest(paths.requestPath), source);
-  }
-  await new Promise((resolveDelay) => setTimeout(resolveDelay, dependencies.startupDelayMs ?? 1_500));
-  const transaction = await runLinuxControllerHomeMigrationRequest(paths.requestPath, { platform });
-  const ok = transaction.status === 'committed';
-  const verificationHome = ok ? destinationHome : transaction.status === 'rolled_back' ? sourceHome : undefined;
-  const verification = verificationHome ? await verifyStableRuntime(loadRecoveryConfig(verificationHome)) : undefined;
-  return {
-    ok,
-    requestId,
-    sourceHome,
-    destinationHome,
-    canonicalSourceRoot: source.canonicalSourceRoot,
-    expectedSourceRevision: source.sourceRevision,
-    ...(transaction.relocation ? { relocation: transaction.relocation } : {}),
-    ...(verification ? { verification } : {}),
-    rollback: {
-      attempted: transaction.status === 'rolled_back' || Boolean(transaction.rollbackError),
-      succeeded: transaction.status === 'rolled_back',
-      errors: transaction.rollbackError ? [transaction.rollbackError] : [],
-    },
-    transaction,
-  };
-}
+export type { StoppedControllerHomeAuthorityRelocation };

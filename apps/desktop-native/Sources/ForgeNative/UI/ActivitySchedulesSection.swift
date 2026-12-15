@@ -24,8 +24,7 @@ struct ActivitySchedulesGridView: View {
           }
           Spacer()
           Button("前往工作流") {
-            NotificationCenter.default.post(
-              name: .forgeOpenAutomationTab, object: AutomationTab.workflows)
+            ForgeWindowRouter.shared.openAutomation(AutomationTab.workflows)
           }
           .buttonStyle(.forgeSecondary)
         }
@@ -119,8 +118,7 @@ struct AutomationSchedulesSection: View {
     } else {
       Text("选择工作区后即可查看该仓库的定时任务。")
       Button("选择工作区") {
-        NotificationCenter.default.post(
-          name: .forgeNavigateDestination, object: DetaillessDestination.project)
+        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.project)
       }
     }
   }

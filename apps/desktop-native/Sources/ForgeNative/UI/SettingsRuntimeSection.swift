@@ -379,18 +379,12 @@ private struct SettingsBuiltInBrowserSection: View {
 
       HStack(spacing: 8) {
         Button("打开右侧浏览器栏 (⌘⇧B)") {
-          NotificationCenter.default.post(
-            name: .forgeOpenBrowserPane,
-            object: ForgeBrowserPaneRequest(action: .open)
-          )
+          ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
         }
         .buttonStyle(.forgeSecondary)
 
         Button("全屏打开 (⌘⌥B)") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination,
-            object: DetaillessDestination.browser
-          )
+          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.browser)
         }
         .buttonStyle(.forgeSecondary)
 

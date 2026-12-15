@@ -13,7 +13,8 @@ import { runInit, runInteractiveInit, type InitBrainMode } from './commands/init
 import { runHook } from './commands/hook';
 import { CLI_VERSION, formatStatus, runStatus } from './commands/status';
 import { formatDoctor, runDoctor } from './commands/doctor';
-import { buildSetupCommand, formatInitHook, runInitHook } from './commands/init-hook';
+import { formatInitHook, runInitHook } from './commands/init-hook';
+import { buildSetupCommand } from './commands/setup-command';
 import { formatMigratePlan, runMigrate } from './commands/migrate';
 import { buildPluginCommand } from './commands/plugin';
 import { buildComputerCommand } from './commands/computer';
@@ -77,9 +78,7 @@ interface GlobalRuntimeCommandOptions {
 
 function runGlobalRuntimeBootstrap(commandName: 'init' | 'install', rawOpts: GlobalRuntimeCommandOptions): never {
   if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
-    console.error(
-      `forge ${commandName}: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`,
-    );
+    console.error(`forge ${commandName}: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`);
     process.exit(2);
   }
   const result = runGlobalRuntimeSetup({
@@ -104,7 +103,6 @@ export function buildProgram(): Command {
     .addHelpText('after', '\nGlobal shortcuts:\n  -V, --version  output the version number')
     .exitOverride();
 
-
   program
     .command('update')
     .description('Update the global Forge CLI and user-level managed runtime')
@@ -121,64 +119,64 @@ export function buildProgram(): Command {
     .option('--dry-run', 'Deprecated: use forge adopt --dry-run for repo-level planning')
     .option('--interactive', 'Deprecated: use forge adopt --interactive for repo-level planning')
     .option('--json', 'Output JSON instead of human-readable text')
-    .action((rawOpts: {
-      repo?: string;
-      dryRun?: boolean;
-      target: string;
-      version?: string;
-      channel?: string;
-      check?: boolean;
-      checkUpdates?: boolean;
-      runtimeRefresh?: boolean;
-      cli?: boolean;
-      hooks?: string | false;
-      brainRoot?: string;
-      interactive?: boolean;
-      json?: boolean;
-    }) => {
-      if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
-        console.error(
-          `forge update: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`,
-        );
-        process.exit(2);
-      }
-      if (rawOpts.channel !== undefined && !['latest', 'next'].includes(rawOpts.channel)) {
-        console.error('forge update: invalid --channel (expected: latest, next)');
-        process.exit(2);
-      }
-      if (rawOpts.repo || rawOpts.dryRun || rawOpts.interactive) {
-        console.error(
-          'forge update no longer refreshes repositories. For repo-level refresh, run: forge adopt --repo <path>',
-        );
-        process.exit(2);
-      }
-      if (rawOpts.check === true || rawOpts.runtimeRefresh === false) {
-        const report = runInitHook({
+    .action(
+      (rawOpts: {
+        repo?: string;
+        dryRun?: boolean;
+        target: string;
+        version?: string;
+        channel?: string;
+        check?: boolean;
+        checkUpdates?: boolean;
+        runtimeRefresh?: boolean;
+        cli?: boolean;
+        hooks?: string | false;
+        brainRoot?: string;
+        interactive?: boolean;
+        json?: boolean;
+      }) => {
+        if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
+          console.error(`forge update: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`);
+          process.exit(2);
+        }
+        if (rawOpts.channel !== undefined && !['latest', 'next'].includes(rawOpts.channel)) {
+          console.error('forge update: invalid --channel (expected: latest, next)');
+          process.exit(2);
+        }
+        if (rawOpts.repo || rawOpts.dryRun || rawOpts.interactive) {
+          console.error(
+            'forge update no longer refreshes repositories. For repo-level refresh, run: forge adopt --repo <path>',
+          );
+          process.exit(2);
+        }
+        if (rawOpts.check === true || rawOpts.runtimeRefresh === false) {
+          const report = runInitHook({
+            target: rawOpts.target as InstallTargetSpec,
+            checkUpdates: rawOpts.checkUpdates === true,
+          });
+          console.log(formatInitHook(report, rawOpts.json === true));
+          process.exit(report.status === 'blocked' ? 1 : 0);
+        }
+        const installSpec = rawOpts.version
+          ? `@moretea-labs/forge@${rawOpts.version}`
+          : rawOpts.channel
+            ? `@moretea-labs/forge@${rawOpts.channel}`
+            : '@moretea-labs/forge@latest';
+        const result = runGlobalRuntimeSetup({
           target: rawOpts.target as InstallTargetSpec,
-          checkUpdates: rawOpts.checkUpdates === true,
+          installCli: rawOpts.cli !== false,
+          installSpec,
+          hostAdapters: rawOpts.hooks !== false,
+          brainRoot: rawOpts.brainRoot,
         });
-        console.log(formatInitHook(report, rawOpts.json === true));
-        process.exit(report.status === 'blocked' ? 1 : 0);
-      }
-      const installSpec = rawOpts.version
-        ? `@moretea-labs/forge@${rawOpts.version}`
-        : rawOpts.channel
-          ? `@moretea-labs/forge@${rawOpts.channel}`
-          : '@moretea-labs/forge@latest';
-      const result = runGlobalRuntimeSetup({
-        target: rawOpts.target as InstallTargetSpec,
-        installCli: rawOpts.cli !== false,
-        installSpec,
-        hostAdapters: rawOpts.hooks !== false,
-        brainRoot: rawOpts.brainRoot,
-      });
-      if (rawOpts.json === true) {
-        console.log(JSON.stringify(result, null, 2));
-      } else {
-        for (const line of result.lines) console.log(line);
-      }
-      process.exit(result.exitCode);
-    });
+        if (rawOpts.json === true) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          for (const line of result.lines) console.log(line);
+        }
+        process.exit(result.exitCode);
+      },
+    );
 
   program
     .command('adopt')
@@ -188,163 +186,179 @@ export function buildProgram(): Command {
     .option('--archive <path>', 'Runtime reclaim archive to restore when action is rollback')
     .option('--transaction <path>', 'Adoption transaction manifest to restore when action is rollback')
     .option('--dry-run', 'Plan Forge changes without applying them')
-    .option('--target <target>', `Host target for readiness checks and optional global bootstrap: ${VALID_TARGETS.join('|')}`, 'both')
+    .option(
+      '--target <target>',
+      `Host target for readiness checks and optional global bootstrap: ${VALID_TARGETS.join('|')}`,
+      'both',
+    )
     .option('--no-host-adapters', 'Compatibility no-op; adopt never writes global Codex/Claude hook adapters')
     .option('--no-verify', 'Skip repo workflow verification after apply')
-    .option('--reclaim-runtime', 'Reclaim generated repo-local hook/helper runtime copies after replacement paths verify')
+    .option(
+      '--reclaim-runtime',
+      'Reclaim generated repo-local hook/helper runtime copies after replacement paths verify',
+    )
     .option('--compact', 'Compact repo surface; includes --reclaim-runtime plus package script rewrite')
     .option('--mode <mode>', 'Adoption mode: minimal|standard|self-host', 'standard')
     .option('--brain-root <path>', 'Deprecated: user-level brain config belongs to Forge update/setup')
     .option('--brain-mode <mode>', 'Deprecated: adopt does not perform user-level brain sync', 'skip')
     .option('--interactive', 'Run the numbered interactive install planner')
-    .option('--experimental-ts-apply', 'Apply the current TypeScript safe-subset adoption plan instead of the shell migrator')
+    .option(
+      '--experimental-ts-apply',
+      'Apply the current TypeScript safe-subset adoption plan instead of the shell migrator',
+    )
     .option('--json', 'Output JSON instead of human-readable text')
-    .action(async (action: string | undefined, rawOpts: {
-      repo?: string;
-      archive?: string;
-      transaction?: string;
-      dryRun?: boolean;
-      target: string;
-      hostAdapters?: boolean;
-      verify?: boolean;
-      reclaimRuntime?: boolean;
-      compact?: boolean;
-      mode?: string;
-      brainRoot?: string;
-      brainMode?: string;
-      interactive?: boolean;
-      experimentalTsApply?: boolean;
-      json?: boolean;
-    }) => {
-      if (action) {
-        if (action !== 'rollback') {
-          console.error(`forge adopt: unknown action "${action}"`);
-          process.exit(2);
-        }
-        if (rawOpts.transaction) {
-          const rollback = rollbackAdoptionTransaction({ repoRoot: rawOpts.repo ?? process.cwd(), transaction: rawOpts.transaction });
+    .action(
+      async (
+        action: string | undefined,
+        rawOpts: {
+          repo?: string;
+          archive?: string;
+          transaction?: string;
+          dryRun?: boolean;
+          target: string;
+          hostAdapters?: boolean;
+          verify?: boolean;
+          reclaimRuntime?: boolean;
+          compact?: boolean;
+          mode?: string;
+          brainRoot?: string;
+          brainMode?: string;
+          interactive?: boolean;
+          experimentalTsApply?: boolean;
+          json?: boolean;
+        },
+      ) => {
+        if (action) {
+          if (action !== 'rollback') {
+            console.error(`forge adopt: unknown action "${action}"`);
+            process.exit(2);
+          }
+          if (rawOpts.transaction) {
+            const rollback = rollbackAdoptionTransaction({
+              repoRoot: rawOpts.repo ?? process.cwd(),
+              transaction: rawOpts.transaction,
+            });
+            if (rawOpts.json === true) {
+              console.log(JSON.stringify(rollback, null, 2));
+            } else {
+              console.log(
+                `[adopt] ${rollback.ok ? 'ok' : 'failed'}: rollback transaction ${rollback.transactionManifestPath}`,
+              );
+              for (const result of rollback.results) {
+                const target = result.path ? ` ${result.path}` : '';
+                const detail = result.error ? ` - ${result.error}` : '';
+                console.log(`[adopt] ${result.status}: ${result.action}${target}${detail}`);
+              }
+            }
+            process.exit(rollback.ok ? 0 : 1);
+          }
+          if (!rawOpts.archive) {
+            console.error('forge adopt rollback: --archive or --transaction is required');
+            process.exit(2);
+          }
+          const rollback = runRuntimeRollback({ repo: rawOpts.repo, archive: rawOpts.archive });
           if (rawOpts.json === true) {
             console.log(JSON.stringify(rollback, null, 2));
           } else {
-            console.log(`[adopt] ${rollback.ok ? 'ok' : 'failed'}: rollback transaction ${rollback.transactionManifestPath}`);
-            for (const result of rollback.results) {
-              const target = result.path ? ` ${result.path}` : '';
-              const detail = result.error ? ` - ${result.error}` : '';
-              console.log(`[adopt] ${result.status}: ${result.action}${target}${detail}`);
-            }
+            console.log(`[adopt] ${rollback.status}: rollback runtime archive ${rollback.archive}`);
+            for (const restored of rollback.restored) console.log(`[adopt] restored: ${restored}`);
+            for (const missing of rollback.missing) console.log(`[adopt] missing: ${missing}`);
           }
-          process.exit(rollback.ok ? 0 : 1);
+          process.exit(rollback.status === 'ok' ? 0 : 1);
         }
-        if (!rawOpts.archive) {
-          console.error('forge adopt rollback: --archive or --transaction is required');
+        if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
+          console.error(`forge adopt: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`);
           process.exit(2);
         }
-        const rollback = runRuntimeRollback({ repo: rawOpts.repo, archive: rawOpts.archive });
-        if (rawOpts.json === true) {
-          console.log(JSON.stringify(rollback, null, 2));
-        } else {
-          console.log(`[adopt] ${rollback.status}: rollback runtime archive ${rollback.archive}`);
-          for (const restored of rollback.restored) console.log(`[adopt] restored: ${restored}`);
-          for (const missing of rollback.missing) console.log(`[adopt] missing: ${missing}`);
+        if (!['skip', 'manifest-only', 'install-gbrain-cli'].includes(rawOpts.brainMode ?? 'skip')) {
+          console.error('forge adopt: invalid --brain-mode (expected: skip, manifest-only, install-gbrain-cli)');
+          process.exit(2);
         }
-        process.exit(rollback.status === 'ok' ? 0 : 1);
-      }
-      if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
-        console.error(
-          `forge adopt: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`,
-        );
-        process.exit(2);
-      }
-      if (!['skip', 'manifest-only', 'install-gbrain-cli'].includes(rawOpts.brainMode ?? 'skip')) {
-        console.error('forge adopt: invalid --brain-mode (expected: skip, manifest-only, install-gbrain-cli)');
-        process.exit(2);
-      }
-      if (!['minimal', 'standard', 'self-host'].includes(rawOpts.mode ?? 'standard')) {
-        console.error('forge adopt: invalid --mode (expected: minimal, standard, self-host)');
-        process.exit(2);
-      }
-      if (rawOpts.brainRoot || rawOpts.brainMode !== 'skip') {
-        console.error('forge adopt: brain configuration writes user-level state; run forge update instead');
-        process.exit(2);
-      }
-      const mode = (rawOpts.mode ?? 'standard') as AdoptionMode;
-      const routesToTsDryRunPlan =
-        rawOpts.dryRun === true &&
-        (rawOpts.json === true ||
-          (rawOpts.interactive !== true && rawOpts.reclaimRuntime !== true && rawOpts.compact !== true));
-      if (
-        mode !== 'standard' &&
-        routesToTsDryRunPlan !== true &&
-        rawOpts.experimentalTsApply !== true
-      ) {
-        console.error(
-          `forge adopt: --mode ${mode} is only supported with ordinary --dry-run or --experimental-ts-apply; default apply still uses the shell migrator`,
-        );
-        process.exit(2);
-      }
-      if (routesToTsDryRunPlan) {
-        const plan = runAdoptionPlan({
-          repo: rawOpts.repo,
-          mode,
-          json: rawOpts.json === true,
-          explicitRepo: rawOpts.repo !== undefined,
-        });
-        process.stdout.write(plan.output);
-        process.exit(plan.exitCode);
-      }
-      if (rawOpts.experimentalTsApply === true) {
-        if (rawOpts.interactive === true || rawOpts.reclaimRuntime === true || rawOpts.compact === true) {
+        if (!['minimal', 'standard', 'self-host'].includes(rawOpts.mode ?? 'standard')) {
+          console.error('forge adopt: invalid --mode (expected: minimal, standard, self-host)');
+          process.exit(2);
+        }
+        if (rawOpts.brainRoot || rawOpts.brainMode !== 'skip') {
+          console.error('forge adopt: brain configuration writes user-level state; run forge update instead');
+          process.exit(2);
+        }
+        const mode = (rawOpts.mode ?? 'standard') as AdoptionMode;
+        const routesToTsDryRunPlan =
+          rawOpts.dryRun === true &&
+          (rawOpts.json === true ||
+            (rawOpts.interactive !== true && rawOpts.reclaimRuntime !== true && rawOpts.compact !== true));
+        if (mode !== 'standard' && routesToTsDryRunPlan !== true && rawOpts.experimentalTsApply !== true) {
           console.error(
-            'forge adopt: --experimental-ts-apply cannot be combined with --interactive, --reclaim-runtime, or --compact',
+            `forge adopt: --mode ${mode} is only supported with ordinary --dry-run or --experimental-ts-apply; default apply still uses the shell migrator`,
           );
           process.exit(2);
         }
-        const apply = runExperimentalTsApply({
-          repo: rawOpts.repo,
-          mode,
-          json: rawOpts.json === true,
-          explicitRepo: rawOpts.repo !== undefined,
-        });
-        process.stdout.write(apply.output);
-        process.exit(apply.exitCode);
-      }
-      const common = {
-        repo: rawOpts.repo,
-        apply: rawOpts.dryRun !== true,
-        target: rawOpts.target as InstallTargetSpec,
-        hostAdapters: false,
-        verify: rawOpts.verify !== false,
-        brainRoot: rawOpts.brainRoot,
-        brainMode: rawOpts.brainMode as InitBrainMode,
-      };
-      const result = rawOpts.interactive === true
-        ? await runInteractiveInit({
-            ...common,
-            output: rawOpts.json === true ? process.stderr : process.stdout,
-          })
-        : runInit(common);
-      const shouldReclaim = rawOpts.reclaimRuntime === true || rawOpts.compact === true;
-      const reclaim = shouldReclaim && (result.exitCode === 0 || rawOpts.dryRun === true)
-        ? runRuntimeReclaim({
-            repo: result.repoRoot,
-            apply: rawOpts.dryRun !== true,
-            compact: rawOpts.compact === true,
-            verify: rawOpts.verify !== false,
-            mode: rawOpts.mode as 'minimal' | 'standard' | 'self-host',
-          })
-        : null;
-      if (rawOpts.json === true) {
-        console.log(JSON.stringify(reclaim ? { adopt: result, runtime_reclaim: reclaim } : result, null, 2));
-      } else {
-        for (const line of result.lines) console.log(line);
-        if (reclaim) {
-          console.log(`[adopt] ${reclaim.status}: reclaim runtime - files=${reclaim.runtime_reclaim.files.length}`);
-          if (reclaim.runtime_reclaim.archive) console.log(`[adopt] archive: ${reclaim.runtime_reclaim.archive}`);
-          for (const blocked of reclaim.runtime_reclaim.blocked) console.log(`[adopt] blocked: ${blocked}`);
+        if (routesToTsDryRunPlan) {
+          const plan = runAdoptionPlan({
+            repo: rawOpts.repo,
+            mode,
+            json: rawOpts.json === true,
+            explicitRepo: rawOpts.repo !== undefined,
+          });
+          process.stdout.write(plan.output);
+          process.exit(plan.exitCode);
         }
-      }
-      process.exit(result.exitCode || (reclaim?.status === 'blocked' ? 1 : 0));
-    });
+        if (rawOpts.experimentalTsApply === true) {
+          if (rawOpts.interactive === true || rawOpts.reclaimRuntime === true || rawOpts.compact === true) {
+            console.error(
+              'forge adopt: --experimental-ts-apply cannot be combined with --interactive, --reclaim-runtime, or --compact',
+            );
+            process.exit(2);
+          }
+          const apply = runExperimentalTsApply({
+            repo: rawOpts.repo,
+            mode,
+            json: rawOpts.json === true,
+            explicitRepo: rawOpts.repo !== undefined,
+          });
+          process.stdout.write(apply.output);
+          process.exit(apply.exitCode);
+        }
+        const common = {
+          repo: rawOpts.repo,
+          apply: rawOpts.dryRun !== true,
+          target: rawOpts.target as InstallTargetSpec,
+          hostAdapters: false,
+          verify: rawOpts.verify !== false,
+          brainRoot: rawOpts.brainRoot,
+          brainMode: rawOpts.brainMode as InitBrainMode,
+        };
+        const result =
+          rawOpts.interactive === true
+            ? await runInteractiveInit({
+                ...common,
+                output: rawOpts.json === true ? process.stderr : process.stdout,
+              })
+            : runInit(common);
+        const shouldReclaim = rawOpts.reclaimRuntime === true || rawOpts.compact === true;
+        const reclaim =
+          shouldReclaim && (result.exitCode === 0 || rawOpts.dryRun === true)
+            ? runRuntimeReclaim({
+                repo: result.repoRoot,
+                apply: rawOpts.dryRun !== true,
+                compact: rawOpts.compact === true,
+                verify: rawOpts.verify !== false,
+                mode: rawOpts.mode as 'minimal' | 'standard' | 'self-host',
+              })
+            : null;
+        if (rawOpts.json === true) {
+          console.log(JSON.stringify(reclaim ? { adopt: result, runtime_reclaim: reclaim } : result, null, 2));
+        } else {
+          for (const line of result.lines) console.log(line);
+          if (reclaim) {
+            console.log(`[adopt] ${reclaim.status}: reclaim runtime - files=${reclaim.runtime_reclaim.files.length}`);
+            if (reclaim.runtime_reclaim.archive) console.log(`[adopt] archive: ${reclaim.runtime_reclaim.archive}`);
+            for (const blocked of reclaim.runtime_reclaim.blocked) console.log(`[adopt] blocked: ${blocked}`);
+          }
+        }
+        process.exit(result.exitCode || (reclaim?.status === 'blocked' ? 1 : 0));
+      },
+    );
 
   program
     .command('install')
@@ -357,9 +371,7 @@ export function buildProgram(): Command {
     .option('--json', 'Output JSON instead of human-readable text')
     .action((rawOpts: GlobalRuntimeCommandOptions & { location?: string }) => {
       if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
-        console.error(
-          `forge install: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`,
-        );
+        console.error(`forge install: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`);
         process.exit(2);
       }
       if (rawOpts.location === undefined) {
@@ -386,9 +398,7 @@ export function buildProgram(): Command {
     .option('--location <location>', `Install location: ${VALID_LOCATIONS.join('|')}`, 'global')
     .action((rawOpts: { target: string; location: string }) => {
       if (!VALID_TARGETS.includes(rawOpts.target as InstallTargetSpec)) {
-        console.error(
-          `forge uninstall: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`,
-        );
+        console.error(`forge uninstall: invalid --target "${rawOpts.target}" (expected: ${VALID_TARGETS.join(', ')})`);
         process.exit(2);
       }
       if (!VALID_LOCATIONS.includes(rawOpts.location as Location)) {
@@ -462,7 +472,9 @@ export function buildProgram(): Command {
     .action((rawOpts: { json?: boolean; strict?: boolean }) => {
       const report = runSecurityScan();
       console.log(formatSecurityScan(report, rawOpts.json === true));
-      const strictFailure = report.findings.some((finding) => finding.severity === 'high' || finding.severity === 'fail');
+      const strictFailure = report.findings.some(
+        (finding) => finding.severity === 'high' || finding.severity === 'fail',
+      );
       process.exit(rawOpts.strict === true && strictFailure ? 1 : 0);
     });
 
@@ -496,8 +508,8 @@ export async function runCli(argv: string[] = process.argv): Promise<void> {
   await buildProgram().parseAsync(argv);
 }
 
-const isDirectExecution = import.meta.main === true
-  || Boolean(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href);
+const isDirectExecution =
+  import.meta.main === true || Boolean(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href);
 
 if (isDirectExecution) {
   try {

@@ -374,3 +374,11 @@ export const DEFAULT_INTERACTIVE_WAIT_MS = 8_000;
 export const DEFAULT_PROCESS_TIMEOUT_MS = 15 * 60_000;
 export const DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024;
 export const PROCESS_LOG_TAIL_BYTES = 32 * 1024;
+
+export class ProcessRequestConflictError extends Error {
+  readonly code = 'PROCESS_REQUEST_CONFLICT' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProcessRequestConflictError';
+  }
+}

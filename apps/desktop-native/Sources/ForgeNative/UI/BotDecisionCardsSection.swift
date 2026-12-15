@@ -132,7 +132,7 @@ struct BotDecisionCardsSection: View {
         Spacer()
         if !isBotMode {
           Button("查看活动") {
-            NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
+            ForgeWindowRouter.shared.openActivityPanel()
           }
           .buttonStyle(.forgeGhost)
         }

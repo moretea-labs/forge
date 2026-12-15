@@ -58,7 +58,10 @@ struct BotChatView: View {
       metaBadge: nil,
       showHeaderDivider: false,
       headerHeight: 40,
-      reserveActivityCornerSpace: false,
+      reserveActivityCornerSpace: model.busy
+        || model.globalActivityItems.contains {
+          $0.actuallyRunning || $0.status == .waitingDecision
+        },
       backgroundColor: theme.surfaces.warmCanvas.color,
       leadingExtra: {
       },
@@ -186,7 +189,8 @@ struct BotChatView: View {
                     onLoadNewer: { windowModel.loadNewerSegment(totalCount: messages.count) },
                     onJumpLatest: {
                       windowModel.jumpToLatest(
-                        totalCount: messages.count, scrollProxy: proxy, lastMessageId: messages.last?.id)
+                        totalCount: messages.count, scrollProxy: proxy,
+                        lastMessageId: messages.last?.id)
                     }
                   )
 
@@ -210,7 +214,7 @@ struct BotChatView: View {
                           try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
                         },
                         mascotStyle: model.activeBotMascotStyle,
-                        streamState: model.streamState,
+                        streamState: model.streamState(for: model.selectedThreadId),
                         extensionHost: extensionHost,
                         hasPendingDecision: !pendingDecisionCards.isEmpty,
                         namespace: botStageNamespace
@@ -291,9 +295,10 @@ struct BotChatView: View {
                   proxy.scrollTo(AnyHashable(lastId), anchor: .bottom)
                 }
               }
-              .onReceive(NotificationCenter.default.publisher(for: .forgeReturnToMessage)) { note in
-                guard let targetId = note.object as? String, !targetId.isEmpty else { return }
-                windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)
+              .onReceive(ForgeWindowRouter.shared.routes) { route in
+                if case .returnToMessage(let targetId) = route, !targetId.isEmpty {
+                  windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)
+                }
               }
               .onChange(of: pendingDecisionCards.count) { count in
                 guard count > 0 else { return }
@@ -535,12 +540,11 @@ struct BotChatView: View {
       },
       onManageBots: {
         showBotSwitcher = false
-        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+        ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
       },
       onOpenInbox: {
         showBotSwitcher = false
-        NotificationCenter.default.post(
-          name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
+        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.inbox)
       },
       onSwitchToAgent: {
         showBotSwitcher = false

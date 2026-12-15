@@ -77,10 +77,8 @@ struct ForgeCommandPaletteOverlay: View {
                 let raw = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !raw.isEmpty {
                   isPresented = false
-                  NotificationCenter.default.post(
-                    name: .forgeSummonBot,
-                    object: ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板")
-                  )
+                  ForgeWindowRouter.shared.summonBot(
+                    ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板"))
                 }
               }
             }
@@ -118,10 +116,8 @@ struct ForgeCommandPaletteOverlay: View {
                 if !raw.isEmpty {
                   Button("交给 Bot 处理 ↩") {
                     isPresented = false
-                    NotificationCenter.default.post(
-                      name: .forgeSummonBot,
-                      object: ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板")
-                    )
+                    ForgeWindowRouter.shared.summonBot(
+                      ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板"))
                   }
                   .buttonStyle(.forgePrimary)
                 }
@@ -253,33 +249,71 @@ struct ForgeCommandPaletteOverlay: View {
     }
 
     if category == .all || category == .chats {
+      let multiBot = model.bots.count > 1
+      let botNameById = Dictionary(uniqueKeysWithValues: model.bots.map { ($0.id, $0.name) })
       let matchingThreads = model.threads.filter { thread in
         let visible = thread.hasMessages || thread.isPinned == true
         if !visible { return false }
         if q.isEmpty { return true }
-        return thread.title.lowercased().contains(q)
+        let botName = botNameById[thread.botId ?? ForgeBotProfile.defaultId] ?? ""
+        return thread.title.lowercased().contains(q) || botName.lowercased().contains(q)
       }
       let threadLimit = category == .chats ? 12 : (q.isEmpty ? 5 : 6)
+      var seenThreadIds = Set<String>()
       for thread in matchingThreads.prefix(threadLimit) {
+        seenThreadIds.insert(thread.id)
         let projectTag = thread.repoId.flatMap { rId in
           model.projects.first(where: { $0.repoId == rId })?.displayName
         }
+        let botTag = multiBot ? botNameById[thread.botId ?? ForgeBotProfile.defaultId] : nil
+        let combinedTag = [botTag, projectTag].compactMap { $0 }.filter { !$0.isEmpty }.joined(
+          separator: " · ")
         items.append(
           CommandPaletteEntry(
             id: "thread.\(thread.id)",
             section: q.isEmpty ? "最近对话" : "匹配对话",
             symbol: "bubble.left",
             title: thread.title.isEmpty ? "新对话" : thread.title,
-            trailingTag: projectTag,
+            trailingTag: combinedTag.isEmpty ? nil : combinedTag,
             shortcut: nil,
-            statusDot: thread.isPinned == true
-              || (model.busy && thread.id == model.selectedThreadId),
+            statusDot: thread.isPinned == true || model.isThreadRunning(thread.id),
             run: {
               onSelectDestination(.bot)
               model.selectThread(thread.id)
             }
           )
         )
+      }
+
+      if !q.isEmpty {
+        let ftsHits = model.searchConversationHistory(q, limit: 8)
+        for hit in ftsHits where !seenThreadIds.contains(hit.threadId) {
+          seenThreadIds.insert(hit.threadId)
+          let snippet = hit.snippet
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          items.append(
+            CommandPaletteEntry(
+              id: "fts.\(hit.id)",
+              section: "历史消息命中",
+              symbol: "text.magnifyingglass",
+              title: hit.title.isEmpty ? "历史对话" : hit.title,
+              trailingTag: snippet.isEmpty ? nil : String(snippet.prefix(48)),
+              shortcut: nil,
+              statusDot: model.isThreadRunning(hit.threadId),
+              run: {
+                onSelectDestination(.bot)
+                model.selectThread(hit.threadId)
+                if let msgId = hit.messageId, !msgId.isEmpty {
+                  Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(50))
+                    ForgeWindowRouter.shared.send(.returnToMessage(msgId))
+                  }
+                }
+              }
+            )
+          )
+        }
       }
     }
 
@@ -342,7 +376,7 @@ struct ForgeCommandPaletteOverlay: View {
               statusDot: false,
               run: {
                 if dest == .browser {
-                  NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+                  ForgeWindowRouter.shared.send(.toggleBrowserSplit)
                 } else {
                   onSelectDestination(dest)
                 }
@@ -375,7 +409,6 @@ struct ForgeCommandPaletteOverlay: View {
 
     return items
   }
-
 
   private func paletteSectionLabel(_ text: String) -> some View {
     Text(text)

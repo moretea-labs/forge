@@ -12,7 +12,7 @@ extension NativeWorkspace {
       return
     }
     if let recent =
-      threads
+      activeBotThreads
       .filter({ $0.repoId == id })
       .sorted(by: { $0.updatedAt > $1.updatedAt })
       .first

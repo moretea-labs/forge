@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readSync, realpathSync } from 'fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { basename, join, resolve } from 'path';
 import { pathToFileURL } from 'url';
-import { readMcpServiceOAuthPassphrase } from '../../../adapters/mcp/auth';
+import { readMcpServiceOAuthPassphrase } from '../control-plane/mcp-auth-store';
 import { FORGE_VERSION } from '../../version';
 import type { Tool } from '@modelcontextprotocol/server';
 import { RecoveryMcpServer } from './mcp-server';
@@ -79,10 +79,7 @@ import {
 } from '../release/release-coordinator';
 import { runBoundedChild } from '../shared/bounded-child-supervisor';
 import { readRecoveryOperationLock, recoveryOperationLockOwnerAlive } from './operation-lock';
-import {
-  applyRuntimeOutboundProxyLaunchPolicy,
-  runtimeAuthorityFreeEnvironment,
-} from '../shared/process-environment';
+import { applyRuntimeOutboundProxyLaunchPolicy, runtimeAuthorityFreeEnvironment } from '../shared/process-environment';
 
 function verifyLegacyRuntimeProcessOwnership(
   config: RecoveryConfig,
@@ -310,10 +307,11 @@ function output(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
+import {} from './controller-home-migration';
 import {
   runRecoveryControllerHomeMigrationWorker,
   scheduleRecoveryControllerHomeMigration,
-} from './controller-home-migration';
+} from './controller-home-migration-worker';
 
 export const RECOVERY_CLI_COMMANDS = [
   'status',

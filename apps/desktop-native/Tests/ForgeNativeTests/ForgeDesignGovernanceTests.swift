@@ -155,7 +155,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     for destination in DetaillessDestination.allCases {
       XCTAssertTrue(
-        appSource.contains("DetaillessDestination.\(destination.rawValue)"),
+        (appSource.contains("DetaillessDestination.\(destination.rawValue)")
+          || appSource.contains("ForgeWindowRouter.shared.navigate(to: .\(destination.rawValue))")),
         "ForgeNativeApp.swift missing menu command for \(destination.rawValue)"
       )
     }
@@ -185,9 +186,13 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/BotAssistantMessageRow.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(botChatSource.contains("resolveActiveComponent") || botAssistantRowSource.contains("resolveActiveComponent"))
+    XCTAssertTrue(
+      botChatSource.contains("resolveActiveComponent")
+        || botAssistantRowSource.contains("resolveActiveComponent"))
     XCTAssertTrue(agentSessionSource.contains("resolveActiveComponent"))
-    XCTAssertTrue(capabilitiesSource.contains("forgeOpenSubsystem"))
+    XCTAssertTrue(
+      capabilitiesSource.contains("openSubsystem(")
+        || capabilitiesSource.contains("forgeOpenSubsystem"))
 
     let shellSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/ForgeShellView.swift"),
@@ -255,7 +260,9 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/AgentInlineActivityStrip.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(agentSessionSource.contains("forgeOpenActivityItem") || agentStripSource.contains("forgeOpenActivityItem"))
+    XCTAssertTrue(
+      agentSessionSource.contains("openActivityItem(")
+        || agentStripSource.contains("openActivityItem("))
 
     let settingsSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),
@@ -290,7 +297,9 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/ProjectWorkspaceView.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(projectSource.contains("forgeOpenActivityItem"))
+    XCTAssertTrue(
+      projectSource.contains("openActivityItem(") || projectSource.contains("forgeOpenActivityItem")
+    )
 
     let inboxSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/InboxWorkspaceView.swift"),
@@ -331,7 +340,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(extSource.contains("uninstall_extension"))
     XCTAssertTrue(extSource.contains("revoke_subsystem_capabilities"))
     XCTAssertFalse(extSource.contains("forgeOpenCredentialVault"))
-    XCTAssertTrue(extSource.contains("forgeSummonBot"))
+    XCTAssertTrue(extSource.contains("summonBot(") || extSource.contains("forgeSummonBot"))
     XCTAssertTrue(extSource.contains("exportBlueprint"))
 
     let workflowsSource = try String(

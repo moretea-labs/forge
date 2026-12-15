@@ -4,7 +4,7 @@ import XCTest
 
 final class ThreadStorageEngineTests: XCTestCase {
   @MainActor
-  func testIndexedStorageLazilyLoadsSelectedThreadOnly() throws {
+  func testIndexedStorageLazilyLoadsSelectedThreadOnly() async throws {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("forge-thread-storage-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -29,7 +29,8 @@ final class ThreadStorageEngineTests: XCTestCase {
         ChatMessage(role: "user", text: "Hello second")
       ]
     }
-    XCTAssertTrue(model.persist())
+    let persisted = await model.persistDurable()
+    XCTAssertTrue(persisted)
 
     // Reopen: only selectedThreadId (secondId) should have messages loaded eagerly.
     let restored = NativeWorkspace(store: storeURL)
@@ -47,14 +48,15 @@ final class ThreadStorageEngineTests: XCTestCase {
     XCTAssertEqual(lazyFirst.messages.count, 2)
     XCTAssertEqual(lazyFirst.messages.first?.text, "Hello first")
 
-    // Deleting a thread cleans up its per-thread payload file.
+    // Deleting a thread cleans up its per-thread payload file once flushed.
     restored.deleteThread(secondId)
+    await restored.flushPersistence()
     let deletedFile = ThreadStorageEngine.threadFileURL(id: secondId, storeURL: storeURL)
     XCTAssertFalse(FileManager.default.fileExists(atPath: deletedFile.path))
   }
 
   @MainActor
-  func testLegacyV1MonolithicStoreMigratesToIndexedStorage() throws {
+  func testLegacyV1MonolithicStoreMigratesToIndexedStorage() async throws {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("forge-thread-migrate-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -75,6 +77,7 @@ final class ThreadStorageEngineTests: XCTestCase {
     try JSONEncoder().encode(legacySnapshot).write(to: storeURL, options: .atomic)
 
     let restored = NativeWorkspace(store: storeURL)
+    await restored.flushPersistence()
     XCTAssertEqual(restored.threads.count, 2)
     let indexData = try Data(contentsOf: storeURL)
     let v2Index = try JSONDecoder().decode(ThreadStorageIndex.self, from: indexData)
@@ -85,5 +88,42 @@ final class ThreadStorageEngineTests: XCTestCase {
         atPath: ThreadStorageEngine.threadFileURL(id: t2.id, storeURL: storeURL).path
       )
     )
+  }
+
+  @MainActor
+  func testSerializedPersistenceActorDiscardsStaleOutOfOrderDraftSnapshots() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-thread-race-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let storeURL = dir.appendingPathComponent("conversations.json")
+    let model = NativeWorkspace(store: storeURL)
+    let threadId = try XCTUnwrap(model.selectedThreadId)
+
+    // Snapshot 1: stale draft before message commit
+    model.draft = "旧草稿内容"
+    let staleDraftSnapshot = model.makePersistenceSnapshot(includeDirtyMessages: false)
+
+    // Snapshot 2: newer message commit with cleared draft
+    if let idx = model.threads.firstIndex(where: { $0.id == threadId }) {
+      model.threads[idx].title = "已发送会话"
+      model.threads[idx].messages.append(ChatMessage(role: "user", text: "最新发送的消息"))
+      model.dirtyThreadIds.insert(threadId)
+    }
+    model.draft = ""
+    let newerCommitSnapshot = model.makePersistenceSnapshot(includeDirtyMessages: true)
+    XCTAssertGreaterThan(newerCommitSnapshot.sequence, staleDraftSnapshot.sequence)
+
+    // Apply newer commit first, then replay stale draft out of order
+    try await ThreadPersistenceActor.shared.persistSnapshot(newerCommitSnapshot)
+    try await ThreadPersistenceActor.shared.persistSnapshot(staleDraftSnapshot)
+
+    // Disk must preserve the newer commit and never regress to the stale draft
+    let reopened = NativeWorkspace(store: storeURL)
+    let restoredThread = try XCTUnwrap(reopened.threads.first(where: { $0.id == threadId }))
+    XCTAssertEqual(restoredThread.title, "已发送会话")
+    XCTAssertEqual(restoredThread.messages.last?.text, "最新发送的消息")
+    XCTAssertNil(restoredThread.pendingDraft)
   }
 }

@@ -293,33 +293,35 @@ extension NativeWorkspace {
   }
 
   func applyApiModelProgress(_ payload: [String: Any], conversationId: String) {
-    guard activeConversationId == conversationId,
+    guard let session = executionRegistry.session(for: conversationId),
       let kind = payload["kind"] as? String
     else { return }
+    let state = session.streamState
     let now = ForgeISO8601.nowString()
-    var title = liveActivity?.lastActivity ?? "正在请求模型"
-    var phase = liveActivity?.phase ?? "thinking"
-    var events = liveActivity?.events ?? []
+    var title = state.liveActivity?.lastActivity ?? "正在请求模型"
+    var phase = state.liveActivity?.phase ?? "thinking"
+    var events = state.liveActivity?.events ?? []
     switch kind {
     case "round_start":
       // Earlier model text is process narration, not the next round's
       // final answer. Retain a bounded UI event before resetting preview.
-      if let narration = Self.modelNarrativeEvent(streamedAnswer, now: now) {
+      if let narration = Self.modelNarrativeEvent(state.streamedAnswer, now: now) {
         events.append(narration)
       }
-      streamedAnswer = ""
-      streamedReasoning = ""
+      state.clearTransientText()
       phase = "waiting"
       title = "等待模型响应"
     case "text_delta":
       if let delta = payload["delta"] as? String {
-        streamedAnswer = Self.appendBoundedPreview(streamedAnswer, delta: delta, limit: 32_000)
+        state.streamedAnswer = Self.appendBoundedPreview(
+          state.streamedAnswer, delta: delta, limit: 32_000)
         phase = "responding"
         title = "正在生成回复"
       }
     case "reasoning_delta":
       if let delta = payload["delta"] as? String {
-        streamedReasoning = Self.appendBoundedPreview(streamedReasoning, delta: delta, limit: 4_000)
+        state.streamedReasoning = Self.appendBoundedPreview(
+          state.streamedReasoning, delta: delta, limit: 4_000)
         phase = "thinking"
         title = "正在接收 Provider 推理内容"
       }
@@ -331,11 +333,11 @@ extension NativeWorkspace {
     default: return
     }
     events = Self.boundedActivityEvents(events)
-    liveActivity = AgentLiveActivity(
+    state.liveActivity = AgentLiveActivity(
       conversationId: conversationId, status: "running", phase: phase,
-      toolActivityCount: liveActivity?.toolActivityCount ?? 0,
+      toolActivityCount: state.liveActivity?.toolActivityCount ?? 0,
       lastActivity: title,
-      startedAt: liveActivity?.startedAt ?? now, updatedAt: now,
+      startedAt: state.liveActivity?.startedAt ?? now, updatedAt: now,
       events: events
     )
   }
@@ -463,23 +465,24 @@ extension NativeWorkspace {
   }
 
   func applyApiToolProgress(_ payload: [String: Any], conversationId: String) {
-    guard activeConversationId == conversationId,
+    guard let session = executionRegistry.session(for: conversationId),
       let name = payload["name"] as? String
     else { return }
+    let state = session.streamState
     let now = ForgeISO8601.nowString()
-    let previousEvents = liveActivity?.events ?? []
+    let previousEvents = state.liveActivity?.events ?? []
     let toolActivityCount = Self.toolActivityCountAfterProgress(
-      previousCount: liveActivity?.toolActivityCount ?? 0,
+      previousCount: state.liveActivity?.toolActivityCount ?? 0,
       existingEvents: previousEvents,
       payload: payload
     )
     let events = Self.apiToolProgressEvents(previousEvents, payload: payload, now: now)
-    liveActivity = AgentLiveActivity(
+    state.liveActivity = AgentLiveActivity(
       conversationId: conversationId,
       status: "running", phase: "tool",
       toolActivityCount: toolActivityCount,
       lastActivity: AgentLiveActivityEvent.displayTitle(for: name),
-      startedAt: liveActivity?.startedAt ?? now,
+      startedAt: state.liveActivity?.startedAt ?? now,
       updatedAt: now,
       events: events
     )

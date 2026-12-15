@@ -13,7 +13,7 @@ import {
 } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, join, resolve } from 'path';
-import { loadMcpServiceLocalConfig } from '../../../adapters/mcp/auth';
+import { loadMcpServiceLocalConfig } from '../control-plane/mcp-auth-store';
 import { runtimeAuthorityFreeEnvironment } from '../shared/process-environment';
 import type { PackageRuntimeRelease } from './package-runtime-release';
 import {

@@ -74,7 +74,7 @@ struct BrowserWorkspaceView: View {
           }
           .keyboardShortcut("t", modifiers: .command)
           ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切回右侧浏览器栏 (⌘⇧B)") {
-            NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+            ForgeWindowRouter.shared.send(.toggleBrowserSplit)
           }
           Button("") { _ = try? store.reopenLastClosedTab() }
             .buttonStyle(.plain)

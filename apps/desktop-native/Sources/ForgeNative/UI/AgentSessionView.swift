@@ -7,7 +7,6 @@ import SwiftUI
 /// inline & parallel activity strips, and on-demand trailing Inspector (`⌘]`).
 struct AgentSessionView: View {
   @ObservedObject var model: NativeWorkspace
-  @ObservedObject private var streamState: AgentStreamState
   @ObservedObject private var navigationStore: NavigationAndSearchStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var sidebarCollapsed: Bool
@@ -26,7 +25,6 @@ struct AgentSessionView: View {
     onChooseImages: @escaping () -> Void
   ) {
     self._model = ObservedObject(wrappedValue: model)
-    self._streamState = ObservedObject(wrappedValue: model.streamState)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
     self._sidebarCollapsed = sidebarCollapsed
@@ -95,7 +93,7 @@ struct AgentSessionView: View {
             if let tid = anchor.threadId { model.selectThread(tid) }
             withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) { clientMode = .bot }
             if let mid = anchor.messageId {
-              NotificationCenter.default.post(name: .forgeReturnToMessage, object: mid)
+              ForgeWindowRouter.shared.send(.returnToMessage(mid))
             }
           }
         }
@@ -219,7 +217,8 @@ struct AgentSessionView: View {
                 onLoadNewer: { windowModel.loadNewerSegment(totalCount: messages.count) },
                 onJumpLatest: {
                   windowModel.jumpToLatest(
-                    totalCount: messages.count, scrollProxy: proxy, lastMessageId: messages.last?.id)
+                    totalCount: messages.count, scrollProxy: proxy, lastMessageId: messages.last?.id
+                  )
                 }
               )
               if windowModel.isAnchoredToTail {
@@ -282,9 +281,10 @@ struct AgentSessionView: View {
               proxy.scrollTo(AnyHashable(lastId), anchor: .bottom)
             }
           }
-          .onReceive(NotificationCenter.default.publisher(for: .forgeReturnToMessage)) { note in
-            guard let targetId = note.object as? String, !targetId.isEmpty else { return }
-            windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)
+          .onReceive(ForgeWindowRouter.shared.routes) { route in
+            if case .returnToMessage(let targetId) = route, !targetId.isEmpty {
+              windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)
+            }
           }
           .onChange(of: pendingDecisionCards.count) { count in
             guard count > 0 else { return }
@@ -477,13 +477,12 @@ struct AgentSessionView: View {
           }
         } else if let count = message.toolActivityCount, count > 0 {
           Button {
-            NotificationCenter.default.post(
-              name: .forgeOpenActivityPanel,
-              object: ForgeActivityOpenRequest(
-                itemId: messageActivityId,
-                sourceMessageId: message.id
-              )
-            )
+            ForgeWindowRouter.shared.send(
+              .openActivityPanel(
+                ForgeActivityOpenRequest(
+                  itemId: messageActivityId,
+                  sourceMessageId: message.id
+                )))
           } label: {
             Text("已执行 \(count) 项工具调用 · 查看活动")
               .font(.system(size: 11))
@@ -497,13 +496,12 @@ struct AgentSessionView: View {
               .foregroundStyle(theme.ink.tertiary.color)
             if let messageActivityId {
               Button("查看进展") {
-                NotificationCenter.default.post(
-                  name: .forgeOpenActivityPanel,
-                  object: ForgeActivityOpenRequest(
-                    itemId: messageActivityId,
-                    sourceMessageId: message.id
-                  )
-                )
+                ForgeWindowRouter.shared.send(
+                  .openActivityPanel(
+                    ForgeActivityOpenRequest(
+                      itemId: messageActivityId,
+                      sourceMessageId: message.id
+                    )))
               }
               .buttonStyle(.plain)
               .font(.system(size: 11, weight: .medium))
@@ -550,23 +548,45 @@ struct AgentSessionView: View {
   }
 
   private var streamingRow: some View {
+    AgentSessionStreamingRow(
+      model: model,
+      extensionHost: extensionHost,
+      streamState: model.streamState(for: model.selectedThreadId)
+    )
+  }
+
+  // MARK: - Inline Activity Strip
+
+  private var inlineActivityStrip: some View {
+    AgentInlineActivityStrip(
+      model: model,
+      activeAutopilotItems: activeAutopilotItems,
+      expanded: $inlineActivityExpanded
+    )
+  }
+}
+
+private struct AgentSessionStreamingRow: View {
+  @ObservedObject var model: NativeWorkspace
+  @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
+  @ObservedObject var streamState: AgentStreamState
+  @Environment(\.forgeTheme) private var theme
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
-        Text(model.liveActivity?.lastActivity ?? model.liveActivity?.phase ?? "处理中…")
+        Text(streamState.liveActivity?.lastActivity ?? streamState.liveActivity?.phase ?? "处理中…")
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
           .lineLimit(1)
         Button("查看活动") {
-          NotificationCenter.default.post(
-            name: .forgeOpenActivityPanel,
-            object: model.thread?.requirementId
-          )
+          ForgeWindowRouter.shared.openActivityPanel(itemId: model.thread?.requirementId)
         }
         .buttonStyle(.forgeGhost)
       }
 
-      if let events = model.liveActivity?.events, !events.isEmpty {
+      if let events = streamState.liveActivity?.events, !events.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
           ForEach(events.suffix(4)) { ev in
             HStack(spacing: 6) {
@@ -588,8 +608,8 @@ struct AgentSessionView: View {
         .padding(.leading, 2)
       }
 
-      if !model.streamedReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        Text(model.streamedReasoning)
+      if !streamState.streamedReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        Text(streamState.streamedReasoning)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
           .fixedSize(horizontal: false, vertical: true)
@@ -601,9 +621,9 @@ struct AgentSessionView: View {
           )
       }
 
-      if !model.streamedAnswer.isEmpty {
+      if !streamState.streamedAnswer.isEmpty {
         ForgeContentRenderView(
-          text: model.streamedAnswer,
+          text: streamState.streamedAnswer,
           style: .from(theme),
           componentResolver: { componentId in
             extensionHost.resolveActiveComponent(id: componentId)
@@ -625,15 +645,5 @@ struct AgentSessionView: View {
         )
       }
     }
-  }
-
-  // MARK: - Inline Activity Strip
-
-  private var inlineActivityStrip: some View {
-    AgentInlineActivityStrip(
-      model: model,
-      activeAutopilotItems: activeAutopilotItems,
-      expanded: $inlineActivityExpanded
-    )
   }
 }

@@ -1,249 +1,5 @@
 import Foundation
 
-enum ForgeBridgeError: LocalizedError {
-  case missingHelper, invalidResponse
-  case remote(String)
-  var errorDescription: String? {
-    switch self {
-    case .missingHelper: return "Native Forge helper is missing from the app bundle."
-    case .invalidResponse: return "Native Forge bridge returned an invalid result."
-    case .remote(let message): return message
-    }
-  }
-}
-
-final class ForgeApiTurn: @unchecked Sendable {
-  private let child: Process
-  private let input: FileHandle
-  private let output: FileHandle
-  private let writeLock = NSLock()
-  private var cancelSent = false
-
-  init(child: Process, input: FileHandle, output: FileHandle) {
-    self.child = child
-    self.input = input
-    self.output = output
-  }
-
-  func cancel() {
-    writeLock.lock()
-    defer { writeLock.unlock() }
-    guard !cancelSent, child.isRunning else { return }
-    cancelSent = true
-    guard let data = "{\"action\":\"cancel\"}\n".data(using: .utf8) else { return }
-    input.write(data)
-  }
-
-  static func decodeEvent(_ data: Data) -> [String: Any]? {
-    guard !data.isEmpty,
-      let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      value["type"] as? String != nil
-    else { return nil }
-    return value
-  }
-
-  func wait(onProgress: @escaping ([String: Any]) async -> Void) async throws -> [String: Any] {
-    try await Task.detached(priority: .userInitiated) { [child, input, output] in
-      var buffer = Data()
-      var result: [String: Any]?
-      var remoteError: String?
-
-      func consume(_ line: Data) async {
-        guard let event = Self.decodeEvent(line), let type = event["type"] as? String else {
-          return
-        }
-        if type == "progress", let payload = event["data"] as? [String: Any] {
-          await onProgress(payload)
-        } else if type == "result", let ok = event["ok"] as? Bool {
-          if ok {
-            result = event["data"] as? [String: Any]
-          } else {
-            remoteError = event["error"] as? String ?? "FORGE_NATIVE_API_ERROR"
-          }
-        }
-      }
-
-      while true {
-        let chunk = try output.read(upToCount: 4096) ?? Data()
-        if chunk.isEmpty { break }
-        buffer.append(chunk)
-        let newline = Data([0x0A])
-        while let range = buffer.range(of: newline) {
-          let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-          buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-          await consume(line)
-        }
-      }
-      if !buffer.isEmpty { await consume(buffer) }
-      try? input.close()
-      child.waitUntilExit()
-      guard child.terminationStatus == 0 else { throw ForgeBridgeError.invalidResponse }
-      if let remoteError { throw ForgeBridgeError.remote(remoteError) }
-      guard let result else { throw ForgeBridgeError.invalidResponse }
-      return result
-    }.value
-  }
-}
-
-final class ForgeBridgeChildProcess: @unchecked Sendable {
-  let process: Process
-  private let lock = NSLock()
-  private var cancellationRequested = false
-
-  init(process: Process = Process()) {
-    self.process = process
-  }
-
-  var wasCancelled: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return cancellationRequested
-  }
-
-  func run() throws {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !cancellationRequested else { throw CancellationError() }
-    try process.run()
-  }
-
-  func cancel() {
-    lock.lock()
-    defer { lock.unlock() }
-    cancellationRequested = true
-    if process.isRunning { process.terminate() }
-  }
-}
-
-private actor ForgeBridgeReadCoalescer {
-  static let shared = ForgeBridgeReadCoalescer()
-  private var inFlight: [String: Task<Data, Error>] = [:]
-
-  static func isCoalesceable(_ name: String) -> Bool {
-    name.hasPrefix("read_") || name == "project_list" || name == "project_get"
-      || name == "ext_catalog"
-  }
-
-  func run(
-    key: String,
-    operation: @Sendable @escaping () async throws -> Data
-  ) async throws -> Data {
-    if let existing = inFlight[key] {
-      return try await existing.value
-    }
-    let task = Task { try await operation() }
-    inFlight[key] = task
-    defer { inFlight[key] = nil }
-    return try await task.value
-  }
-}
-
-private actor ForgeBridgePersistentWorker {
-  static let shared = ForgeBridgePersistentWorker()
-
-  private var process: Process?
-  private var stdinHandle: FileHandle?
-  private var readerTask: Task<Void, Never>?
-  private var pending: [String: CheckedContinuation<Data, Error>] = [:]
-  private var nextId: UInt64 = 1
-
-  func send(executable: URL, operation: String, argumentsJSON: Data) async throws -> Data {
-    try ensureRunning(executable: executable)
-    let reqId = "w-\(nextId)"
-    nextId &+= 1
-
-    let escapedOp =
-      (try? JSONSerialization.data(withJSONObject: [operation]))
-      .flatMap { String(data: $0, encoding: .utf8) }
-      .map { String($0.dropFirst().dropLast()) } ?? "\"\(operation)\""
-    var line = Data("{\"id\":\"\(reqId)\",\"operation\":\(escapedOp),\"arguments\":".utf8)
-    line.append(argumentsJSON)
-    line.append(Data("}\n".utf8))
-    guard line.count <= 1_048_575 else {
-      throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_REQUEST_TOO_LARGE")
-    }
-
-    return try await withCheckedThrowingContinuation { continuation in
-      pending[reqId] = continuation
-      do {
-        guard let stdinHandle else {
-          pending.removeValue(forKey: reqId)
-          continuation.resume(throwing: ForgeBridgeError.invalidResponse)
-          return
-        }
-        try stdinHandle.write(contentsOf: line)
-      } catch {
-        pending.removeValue(forKey: reqId)
-        handleWorkerTermination()
-        continuation.resume(throwing: ForgeBridgeError.invalidResponse)
-      }
-    }
-  }
-
-  private func ensureRunning(executable: URL) throws {
-    if let process, process.isRunning, stdinHandle != nil { return }
-    handleWorkerTermination()
-
-    let child = Process()
-    child.executableURL = executable
-    child.arguments = ["--native-bridge-worker"]
-    let input = Pipe()
-    let output = Pipe()
-    child.standardInput = input
-    child.standardOutput = output
-    child.standardError = FileHandle.nullDevice
-    try child.run()
-
-    self.process = child
-    self.stdinHandle = input.fileHandleForWriting
-    let stdoutHandle = output.fileHandleForReading
-
-    self.readerTask = Task.detached(priority: .userInitiated) {
-      var buffer = Data()
-      let newline = Data([0x0A])
-      while true {
-        let chunk = (try? stdoutHandle.read(upToCount: 8192)) ?? Data()
-        if chunk.isEmpty { break }
-        buffer.append(chunk)
-        while let range = buffer.range(of: newline) {
-          let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-          buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-          await ForgeBridgePersistentWorker.shared.deliverLine(line)
-        }
-      }
-      if !buffer.isEmpty {
-        await ForgeBridgePersistentWorker.shared.deliverLine(buffer)
-      }
-      await ForgeBridgePersistentWorker.shared.handleWorkerTermination()
-    }
-  }
-
-  private func deliverLine(_ line: Data) {
-    guard !line.isEmpty,
-      let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-      let reqId = obj["id"] as? String,
-      let continuation = pending.removeValue(forKey: reqId)
-    else { return }
-    continuation.resume(returning: line)
-  }
-
-  private func handleWorkerTermination() {
-    readerTask?.cancel()
-    readerTask = nil
-    try? stdinHandle?.close()
-    stdinHandle = nil
-    if let process, process.isRunning {
-      process.terminate()
-    }
-    process = nil
-    let stranded = pending
-    pending.removeAll()
-    for (_, continuation) in stranded {
-      continuation.resume(throwing: ForgeBridgeError.invalidResponse)
-    }
-  }
-}
-
 /// IPC adapter, not a backend: routes typed requests over a single persistent
 /// NDJSON worker process using a strict operation allowlist. No shell or token copy.
 enum ForgeBridge {
@@ -294,9 +50,12 @@ enum ForgeBridge {
     child.arguments = ["--native-api-turn"]
     let input = Pipe()
     let output = Pipe()
+    let stderrPipe = Pipe()
+    let stderrCapture = ForgeBridgeStderrBuffer()
+    stderrCapture.attach(to: stderrPipe)
     child.standardInput = input
     child.standardOutput = output
-    child.standardError = FileHandle.nullDevice
+    child.standardError = stderrPipe
     try child.run()
     var line = data
     line.append(0x0A)
@@ -304,7 +63,8 @@ enum ForgeBridge {
     return ForgeApiTurn(
       child: child,
       input: input.fileHandleForWriting,
-      output: output.fileHandleForReading
+      output: output.fileHandleForReading,
+      stderrBuffer: stderrCapture
     )
   }
 
@@ -415,5 +175,4 @@ enum ForgeBridge {
       child.cancel()
     }
   }
-
 }

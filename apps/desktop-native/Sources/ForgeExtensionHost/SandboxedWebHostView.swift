@@ -86,6 +86,7 @@ public enum ForgeSandboxedWebPolicy {
             var entry = pending[requestId];
             if (!entry) return;
             delete pending[requestId];
+            if (entry.timer) clearTimeout(entry.timer);
             if (ok) entry.resolve(dataOrError);
             else entry.reject(new Error(typeof dataOrError === 'string' ? dataOrError : JSON.stringify(dataOrError)));
           };
@@ -110,7 +111,12 @@ public enum ForgeSandboxedWebPolicy {
                 return;
               }
               var requestId = 'req_' + (nextId++);
-              pending[requestId] = { resolve: resolve, reject: reject };
+              var timer = setTimeout(function() {
+                if (!pending[requestId]) return;
+                delete pending[requestId];
+                reject(new Error('FORGE_EXTENSION_INVOKE_TIMEOUT'));
+              }, 30000);
+              pending[requestId] = { resolve: resolve, reject: reject, timer: timer };
               handler.postMessage({ requestId: requestId, action: String(action || ''), payload: payload === undefined ? [] : payload });
             });
           }
@@ -304,6 +310,7 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+      lastLoadedHTML = nil
       onRenderError?("WebContent process terminated")
     }
 

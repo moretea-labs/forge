@@ -112,7 +112,9 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     let allSources = try swiftFiles(under: forgeNativeRoot) + swiftFiles(under: extensionHostRoot)
     for file in allSources {
       let rel = relativePath(file)
-      if rel == "ForgeNative/ForgeBridge.swift" { continue }
+      if rel == "ForgeNative/ForgeBridge.swift" || rel == "ForgeNative/ForgeBridgeTransport.swift" {
+        continue
+      }
       let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
       XCTAssertFalse(
         code.contains("Process()"),
@@ -121,21 +123,62 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     }
   }
 
-  /// Rule 4: Main-thread synchronous JSONEncoder disk writes ratchet.
-  /// Baseline allowlist on 2026-12-13: `ForgeNative/ThreadStorageEngine.swift` (indexed dirty-only persistence).
+  /// Rule 4: Zero main-thread synchronous JSONEncoder disk writes.
+  /// All `conversations.json` and `.threads/*.json` writes are serialized inside `actor ThreadPersistenceActor`.
   func testNoNewMainThreadSyncDiskPersistence() throws {
-    let allowlist: Set<String> = [
-      "ForgeNative/ThreadStorageEngine.swift"
-    ]
     for file in try swiftFiles(under: forgeNativeRoot) {
       let rel = relativePath(file)
-      if allowlist.contains(rel) { continue }
       let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
+      if rel == "ForgeNative/ThreadStorageEngine.swift" {
+        // Verify JSONEncoder disk writes exist ONLY inside `actor ThreadPersistenceActor`, never in `enum ThreadStorageEngine`.
+        let parts = code.components(separatedBy: "enum ThreadStorageEngine")
+        XCTAssertEqual(parts.count, 2)
+        XCTAssertTrue(parts[0].contains("actor ThreadPersistenceActor"))
+        XCTAssertFalse(
+          parts[1].contains(".write(to:"),
+          "ThreadStorageEngine must not perform synchronous disk writes outside ThreadPersistenceActor."
+        )
+        continue
+      }
       XCTAssertFalse(
         code.contains("JSONEncoder().encode(") && code.contains(".write(to:"),
         "Move synchronous JSONEncoder().encode(...).write(to:) off @MainActor into a background actor in \(rel)."
       )
     }
+  }
+
+  /// Rule 4b (HL-03): BotLocalIntentRouter must only match explicit `/` slash commands;
+  /// natural-language substring heuristics and length caps are forbidden.
+  func testNoNaturalLanguageKeywordInterceptionInBotIntentRouter() throws {
+    let file = forgeNativeRoot.appendingPathComponent("BotLocalIntentSystem.swift")
+    let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
+    let routerSection = code.components(separatedBy: "struct BotInlineSystemItem").first ?? code
+    XCTAssertFalse(
+      routerSection.contains("trimmed.count <="),
+      "HL-03: Do not use length thresholds to intercept natural language in BotLocalIntentRouter."
+    )
+    XCTAssertFalse(
+      routerSection.contains("\"nl:"),
+      "HL-03: Do not reintroduce natural-language substring rules in BotLocalIntentRouter; route natural language to the model."
+    )
+  }
+
+  /// Rule 4c (HL-02): Shrink-only ratchet on global `busy` guards to prevent new single-slot bottlenecks
+  /// while migrating toward `ExecutionSessionRegistry`.
+  func testGlobalBusyGuardSpreadRatchet() throws {
+    var count = 0
+    for file in try swiftFiles(under: forgeNativeRoot) {
+      let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
+      for line in code.components(separatedBy: .newlines) {
+        if line.contains("guard !busy") || line.contains("if busy") {
+          count += 1
+        }
+      }
+    }
+    XCTAssertLessThanOrEqual(
+      count, 21,
+      "HL-02: Do not add new global `busy` guards (found \(count), ratchet 21). Scope execution state by threadId/botId."
+    )
   }
 
   /// Rule 5: File-size & god-object budget.
@@ -180,7 +223,7 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     }
   }
 
-  /// Rule 6: Conversation storage must remain indexed & lazily loaded.
+  /// Rule 6: Conversation storage must remain indexed, lazily loaded, and serialized via ThreadPersistenceActor.
   func testThreadStorageUsesIndexedLazyArchitecture() throws {
     let storageEngine = try String(
       contentsOf: forgeNativeRoot.appendingPathComponent("ThreadStorageEngine.swift"),
@@ -188,14 +231,21 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(storageEngine.contains("struct ThreadIndexEntry"))
     XCTAssertTrue(storageEngine.contains("struct ThreadStorageIndex"))
-    XCTAssertTrue(storageEngine.contains("ThreadPersistenceActor"))
+    XCTAssertTrue(storageEngine.contains("struct ThreadPersistenceSnapshot"))
+    XCTAssertTrue(storageEngine.contains("actor ThreadPersistenceActor"))
 
     let threadMgmt = try String(
       contentsOf: forgeNativeRoot.appendingPathComponent("NativeWorkspace+ThreadManagement.swift"),
       encoding: .utf8
     )
+    let persistence = try String(
+      contentsOf: forgeNativeRoot.appendingPathComponent("NativeWorkspace+Persistence.swift"),
+      encoding: .utf8
+    )
     XCTAssertTrue(threadMgmt.contains("ensureThreadLoaded("))
-    XCTAssertTrue(threadMgmt.contains("ThreadStorageEngine.persist("))
+    XCTAssertTrue(persistence.contains("ThreadPersistenceActor.shared.persistSnapshot("))
+    XCTAssertFalse(threadMgmt.contains("ThreadStorageEngine.persist("))
+    XCTAssertFalse(persistence.contains("ThreadStorageEngine.persist("))
   }
 
   /// Rule 7: Markdown parsing inside ForgeContentRenderView must stay cached.
@@ -258,11 +308,11 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(spotlight.contains("$composerState.text"))
 
-    let bridge = try String(
-      contentsOf: forgeNativeRoot.appendingPathComponent("ForgeBridge.swift"),
+    let bridgeTransport = try String(
+      contentsOf: forgeNativeRoot.appendingPathComponent("ForgeBridgeTransport.swift"),
       encoding: .utf8
     )
-    XCTAssertTrue(bridge.contains("actor ForgeBridgeReadCoalescer"))
+    XCTAssertTrue(bridgeTransport.contains("actor ForgeBridgeReadCoalescer"))
 
     let domainStores = try String(
       contentsOf: forgeNativeRoot.appendingPathComponent("WorkspaceDomainStores.swift"),
@@ -281,5 +331,21 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     XCTAssertTrue(domainStores.contains("final class ProjectCatalogStore"))
     XCTAssertTrue(domainStores.contains("final class UserRequestsStatusStore"))
     XCTAssertTrue(domainStores.contains("final class NavigationAndSearchStore"))
+  }
+
+  /// Rule 10 (P1-2): All window/shell routes must go through typed `ForgeWindowRouter` instead of `NotificationCenter`.
+  func testWindowRoutingUsesTypedRouterWithoutNotificationCenter() throws {
+    for file in try swiftFiles(under: forgeNativeRoot) {
+      let rel = relativePath(file)
+      let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
+      XCTAssertFalse(
+        code.contains("Notification.Name(\"forge."),
+        "P1-2: Do not add stringly-typed Notification.Name(\"forge.*\") in \(rel). Add a case to ForgeWindowRoute."
+      )
+      XCTAssertFalse(
+        code.contains("NotificationCenter.default.post(name: .forge"),
+        "P1-2: Use ForgeWindowRouter.shared instead of NotificationCenter.default.post in \(rel)."
+      )
+    }
   }
 }

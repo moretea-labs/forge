@@ -176,6 +176,17 @@ extension NativeWorkspace {
     get { streamState.streamedReasoning }
     set { streamState.streamedReasoning = newValue }
   }
+  var agentProfileConsultingId: String? {
+    get {
+      selectedThreadId.flatMap { executionRegistry.session(for: $0)?.consultingProfileId }
+    }
+    set {
+      if let id = selectedThreadId, let session = executionRegistry.session(for: id) {
+        session.consultingProfileId = newValue
+      }
+      extensionsStore.agentProfileConsultingId = newValue
+    }
+  }
 
   var checkoutRoot: URL? {
     get { gitContextStore.checkoutRoot }
@@ -254,11 +265,6 @@ extension NativeWorkspace {
   var autopilotLoading: Bool {
     get { automationStore.autopilotLoading }
     set { automationStore.autopilotLoading = newValue }
-  }
-
-  var agentProfileConsultingId: String? {
-    get { extensionsStore.agentProfileConsultingId }
-    set { extensionsStore.agentProfileConsultingId = newValue }
   }
 
   var zenMode: Bool {

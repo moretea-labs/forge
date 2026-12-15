@@ -359,7 +359,7 @@ describe('Architecture Health diagnostics', () => {
     expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edgeCount).toBe(
       report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.runtimeToCli.edges.length,
     );
-    expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.adapterToCli.edgeCount).toBe(6);
+    expect(report.checkerInventory.mutationAuthority?.dependencyDebtLedgers.adapterToCli.edgeCount).toBe(0);
     expect(report.checkerInventory.moduleBoundaries?.debtLedgers).toContain(
       'scripts/testing/adapter-cli-edge-debt.json',
     );

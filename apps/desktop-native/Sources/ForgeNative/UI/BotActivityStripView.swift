@@ -15,10 +15,7 @@ struct BotParallelActivityBarView: View {
       branches: branches
     )
     Button {
-      NotificationCenter.default.post(
-        name: .forgeOpenActivityPanel,
-        object: first?.id
-      )
+      ForgeWindowRouter.shared.openActivityPanel(itemId: first?.id)
     } label: {
       HStack(spacing: 8) {
         Circle()
@@ -68,10 +65,8 @@ struct BotMessageActivityLinkView: View {
   var body: some View {
     let snapshot = ActivityTopologySnapshot.build(primary: item, allItems: allItems)
     Button {
-      NotificationCenter.default.post(
-        name: .forgeOpenActivityPanel,
-        object: ForgeActivityOpenRequest(itemId: item.id, sourceMessageId: messageId)
-      )
+      ForgeWindowRouter.shared.send(
+        .openActivityPanel(ForgeActivityOpenRequest(itemId: item.id, sourceMessageId: messageId)))
     } label: {
       HStack(spacing: 8) {
         Circle()

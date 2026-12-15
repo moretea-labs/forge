@@ -206,11 +206,11 @@ struct KnowledgeProvenanceDetail: Codable {
 
 struct KnowledgeMemoryDetail: Codable, Identifiable {
   let id: String
-  let revision: Int
+  let revision: Int?
   let canonicalText: String
   let concepts: [String]
   let facets: [String]
-  let confidence: Double
+  let confidence: Double?
   let scope: KnowledgeScopeDetail
   let provenance: KnowledgeProvenanceDetail?
 }
@@ -234,6 +234,10 @@ struct KnowledgeRecallItemDetail: Codable {
   let memoryId: String
   let layer: String?
   let text: String
+  let revision: Int?
+  let scope: KnowledgeScopeDetail?
+  let concepts: [String]?
+  let facets: [String]?
   let provenance: KnowledgeProvenanceDetail?
   let recentUsage: KnowledgeRecallUsageDetail?
 
@@ -242,11 +246,19 @@ struct KnowledgeRecallItemDetail: Codable {
     layer: String? = nil,
     text: String,
     provenance: KnowledgeProvenanceDetail?,
-    recentUsage: KnowledgeRecallUsageDetail?
+    recentUsage: KnowledgeRecallUsageDetail?,
+    revision: Int? = nil,
+    scope: KnowledgeScopeDetail? = nil,
+    concepts: [String]? = nil,
+    facets: [String]? = nil
   ) {
     self.memoryId = memoryId
     self.layer = layer
     self.text = text
+    self.revision = revision
+    self.scope = scope
+    self.concepts = concepts
+    self.facets = facets
     self.provenance = provenance
     self.recentUsage = recentUsage
   }
@@ -275,6 +287,12 @@ struct KnowledgeRepositoryGuidanceDetail: Codable {
   let truncated: Bool
 }
 
+struct ContextualKnowledgeDetail: Codable {
+  let advisoryOnly: Bool
+  let items: [KnowledgeRecallItemDetail]
+  let gaps: [String]
+}
+
 struct KnowledgeRecallDetail: Codable {
   let advisoryOnly: Bool
   let scopePolicy: String?
@@ -282,6 +300,7 @@ struct KnowledgeRecallDetail: Codable {
   let items: [KnowledgeRecallItemDetail]
   let gaps: [String]
   let repositoryGuidance: [KnowledgeRepositoryGuidanceDetail]?
+  let contextualKnowledge: ContextualKnowledgeDetail?
 
   init(
     advisoryOnly: Bool,
@@ -289,7 +308,8 @@ struct KnowledgeRecallDetail: Codable {
     gaps: [String],
     repositoryGuidance: [KnowledgeRepositoryGuidanceDetail]? = nil,
     scopePolicy: String? = nil,
-    entityResolution: KnowledgeEntityResolutionDetail? = nil
+    entityResolution: KnowledgeEntityResolutionDetail? = nil,
+    contextualKnowledge: ContextualKnowledgeDetail? = nil
   ) {
     self.advisoryOnly = advisoryOnly
     self.scopePolicy = scopePolicy
@@ -297,6 +317,7 @@ struct KnowledgeRecallDetail: Codable {
     self.items = items
     self.gaps = gaps
     self.repositoryGuidance = repositoryGuidance
+    self.contextualKnowledge = contextualKnowledge
   }
 }
 
@@ -506,34 +527,4 @@ struct AutopilotOutcomeContext: Hashable {
   let repoId: String
   let checkoutId: String
   let requirementId: String
-}
-
-func resolveLocalContextFileURL(rootPath: String?, relativePath: String) -> URL? {
-  guard let rootPath, !rootPath.isEmpty,
-    !relativePath.isEmpty, !relativePath.hasPrefix("/")
-  else { return nil }
-  let root = URL(fileURLWithPath: rootPath, isDirectory: true)
-    .resolvingSymlinksInPath().standardizedFileURL
-  var rootIsDirectory: ObjCBool = false
-  guard FileManager.default.fileExists(atPath: root.path, isDirectory: &rootIsDirectory),
-    rootIsDirectory.boolValue
-  else { return nil }
-  let candidate = root.appendingPathComponent(relativePath)
-    .resolvingSymlinksInPath().standardizedFileURL
-  let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-  guard candidate.path.hasPrefix(rootPrefix) else { return nil }
-  var isDirectory: ObjCBool = false
-  guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
-    !isDirectory.boolValue
-  else { return nil }
-  return candidate
-}
-
-struct CodexChatgptStatus: Equatable {
-  let installed: Bool
-  let signedIn: Bool
-  let accountType: String?
-  let email: String?
-  let planType: String?
-  let executable: String?
 }

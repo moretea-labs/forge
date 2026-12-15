@@ -269,7 +269,7 @@ struct BotInlineExtensionBody: View {
               Spacer(minLength: 4)
               if ext.kind == .subsystem && ext.enabled {
                 Button("打开") {
-                  NotificationCenter.default.post(name: .forgeOpenSubsystem, object: ext.id)
+                  ForgeWindowRouter.shared.openSubsystem(ext.id)
                 }
                 .buttonStyle(.forgePrimary)
               }

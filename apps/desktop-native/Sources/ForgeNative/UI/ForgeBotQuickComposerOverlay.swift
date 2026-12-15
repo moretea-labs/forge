@@ -15,8 +15,10 @@ struct ForgeBotQuickComposerOverlay: View {
   let bots: [ForgeBotProfile]
   let initialBotId: String
   let isBusy: Bool
+  var rightRailReservedWidth: CGFloat = 0
   let request: ForgeBotSummonRequest
   let onSend: (_ botId: String, _ prompt: String) -> Void
+  var onOpenConversation: (() -> Void)? = nil
   let onDismiss: () -> Void
 
   @State private var selectedBotId: String = ""
@@ -49,7 +51,7 @@ struct ForgeBotQuickComposerOverlay: View {
     switch sendPhase {
     case .composing:
       if isBusy {
-        return "我正在处理当前任务，你可以先把想法发给我，稍后继续。"
+        return "当前任务进行中，发送后会自动追加排队。"
       }
       if let ctx = request.contextTitle, !ctx.isEmpty {
         return "我在看「\(ctx)」，想怎么调整或优化？"
@@ -66,7 +68,6 @@ struct ForgeBotQuickComposerOverlay: View {
   private var canSend: Bool {
     sendPhase == .composing
       && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && !isBusy
   }
 
   var body: some View {
@@ -236,7 +237,7 @@ struct ForgeBotQuickComposerOverlay: View {
             Button(action: triggerSend) {
               HStack(spacing: 5) {
                 ForgeIcon(systemName: "arrow.up", size: 11)
-                Text("发送")
+                Text(isBusy ? "排队发送" : "发送")
               }
             }
             .buttonStyle(.forgePrimary)
@@ -263,12 +264,22 @@ struct ForgeBotQuickComposerOverlay: View {
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(3)
             .frame(maxWidth: 320, alignment: .leading)
-          HStack(spacing: 4) {
-            ForgeIcon(systemName: "checkmark.circle.fill", size: 10.5)
-              .foregroundStyle(theme.semantic.delivered.color)
-            Text("已发送给 \(selectedBot.name)")
-              .font(.system(size: 10.5, weight: .medium))
-              .foregroundStyle(theme.ink.tertiary.color)
+          HStack(spacing: 8) {
+            HStack(spacing: 4) {
+              ForgeIcon(systemName: "checkmark.circle.fill", size: 10.5)
+                .foregroundStyle(theme.semantic.delivered.color)
+              Text(isBusy ? "已加入 \(selectedBot.name) 队列" : "已发送给 \(selectedBot.name)")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+            if let onOpenConversation {
+              Button("查看对话 →") {
+                onOpenConversation()
+              }
+              .buttonStyle(.plain)
+              .font(.system(size: 10.5, weight: .semibold))
+              .foregroundStyle(theme.semantic.accent.color)
+            }
           }
         }
         .padding(.horizontal, 14)
@@ -302,13 +313,13 @@ struct ForgeBotQuickComposerOverlay: View {
 
   private func triggerSend() {
     let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !isBusy, sendPhase == .composing else { return }
+    guard !trimmed.isEmpty, sendPhase == .composing else { return }
     sentText = trimmed
     inputFocused = false
     onSend(selectedBot.id, trimmed)
     sendPhase = .botAcknowledged
     Task { @MainActor in
-      try? await Task.sleep(nanoseconds: 850_000_000)
+      try? await Task.sleep(nanoseconds: 1_350_000_000)
       guard sendPhase == .botAcknowledged else { return }
       sendPhase = .flyingToActivity
       try? await Task.sleep(nanoseconds: 440_000_000)
@@ -317,16 +328,17 @@ struct ForgeBotQuickComposerOverlay: View {
   }
 
   private func currentCenter(in size: CGSize) -> CGPoint {
+    let usableWidth = max(size.width - rightRailReservedWidth, clusterWidth + 32)
     let anchor =
       baseAnchorPoint
       ?? CGPoint(
-        x: max(size.width - clusterWidth / 2 - 24, clusterWidth / 2 + 16),
+        x: max(usableWidth - clusterWidth / 2 - 24, clusterWidth / 2 + 16),
         y: max(size.height - clusterHeight / 2 - 24, clusterHeight / 2 + 48)
       )
     let rawX = anchor.x + manualOffset.width + dragDelta.width
     let rawY = anchor.y + manualOffset.height + dragDelta.height
-    let minX = min(clusterWidth / 2 + 16, size.width / 2)
-    let maxX = max(size.width - clusterWidth / 2 - 16, size.width / 2)
+    let minX = min(clusterWidth / 2 + 16, usableWidth / 2)
+    let maxX = max(usableWidth - clusterWidth / 2 - 16, usableWidth / 2)
     let minY = min(clusterHeight / 2 + 48, size.height / 2)
     let maxY = max(size.height - clusterHeight / 2 - 16, size.height / 2)
     return CGPoint(
@@ -337,10 +349,11 @@ struct ForgeBotQuickComposerOverlay: View {
 
   /// Places the floating cluster in a quadrant that does not cover the user's trigger pointer.
   private func computeSafeAnchor(in size: CGSize) -> CGPoint {
+    let usableWidth = max(size.width - rightRailReservedWidth, clusterWidth + 32)
     let margin: CGFloat = 24
     let topMargin: CGFloat = 68
-    let rightX = max(size.width - clusterWidth / 2 - margin, clusterWidth / 2 + 16)
-    let leftX = min(clusterWidth / 2 + margin, size.width / 2)
+    let rightX = max(usableWidth - clusterWidth / 2 - margin, clusterWidth / 2 + 16)
+    let leftX = min(clusterWidth / 2 + margin, usableWidth / 2)
     let bottomY = max(size.height - clusterHeight / 2 - margin, clusterHeight / 2 + topMargin)
     let topY = min(clusterHeight / 2 + topMargin, size.height / 2)
 

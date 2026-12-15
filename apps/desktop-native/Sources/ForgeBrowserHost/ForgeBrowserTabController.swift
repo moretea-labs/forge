@@ -156,12 +156,12 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
     resumeLoadWaiters(with: .success(()))
   }
 
-  func syncMetadata() {
+  func syncMetadata(isLoadingOverride: Bool? = nil) {
     snapshot.url = webView.url?.absoluteString ?? snapshot.url
     if let t = webView.title, !t.isEmpty {
       snapshot.title = t
     }
-    snapshot.isLoading = webView.isLoading
+    snapshot.isLoading = isLoadingOverride ?? webView.isLoading
     snapshot.canGoBack = webView.canGoBack
     snapshot.canGoForward = webView.canGoForward
     snapshot.updatedAt = ISO8601DateFormatter().string(from: Date())
@@ -218,6 +218,24 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
     snapshot.isLoading = false
     syncMetadata()
     resumeLoadWaiters(with: .failure(error))
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    snapshot.isLoading = false
+    let entry = ForgeBrowserDiagnosticEntry(
+      kind: "webcontent_terminated",
+      message: "WebContent process terminated unexpectedly",
+      url: snapshot.url,
+      status: nil,
+      timestamp: ISO8601DateFormatter().string(from: Date())
+    )
+    diagnostics.append(entry)
+    if diagnostics.count > 100 {
+      diagnostics.removeFirst(diagnostics.count - 100)
+    }
+    syncMetadata(isLoadingOverride: false)
+    resumeLoadWaiters(
+      with: .failure(ForgeBrowserError.scriptFailed("WebContent process terminated")))
   }
 
   func webView(

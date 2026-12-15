@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class BotIsolationTests: XCTestCase {
-  func testCreateAndSwitchBotsIsolatesThreadsAndMascotStyle() throws {
+  func testCreateAndSwitchBotsIsolatesThreadsAndMascotStyle() async throws {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("forge-bot-isolation-\(UUID().uuidString)", isDirectory: true)
     let storeURL = dir.appendingPathComponent("conversations.json")
@@ -32,6 +32,8 @@ final class BotIsolationTests: XCTestCase {
     XCTAssertEqual(workspace.selectedBotId, workBotId)
     XCTAssertEqual(workspace.activeBotMascotStyle, .prismStar)
     XCTAssertEqual(workspace.selectedThreadId, workThreadId)
+
+    await workspace.flushPersistence()
 
     // Reload from disk and verify bots + selection persist
     let reloaded = NativeWorkspace(store: storeURL)

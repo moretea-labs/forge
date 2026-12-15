@@ -1,4 +1,4 @@
-import { redactMcpText } from '../../../adapters/mcp/redaction';
+import { redactSensitiveText } from '../shared/sensitive-output';
 import type { ExecutionJob } from '../execution/jobs/types';
 import { readRawAgentMeta } from '../agent-jobs/read-model';
 import { getLocalBridgeJobSnapshot } from '../local-bridge/read-model';
@@ -30,7 +30,7 @@ function scrubPathText(text: string, replacements: string[] = []): string {
 
 function sanitizeMessage(message: string, replacements: string[] = []): string {
   return compactErrorMessage(
-    redactMcpText(scrubPathText(message, replacements)).text,
+    redactSensitiveText(scrubPathText(message, replacements)).text,
     RESPONSE_BUDGET.errorMessageChars,
   );
 }
@@ -75,7 +75,7 @@ function jsonPreview(
     return undefined;
   }
   if (serialized === undefined) return undefined;
-  const redacted = redactMcpText(scrubPathText(serialized, replacements)).text;
+  const redacted = redactSensitiveText(scrubPathText(serialized, replacements)).text;
   const byteLength = Buffer.byteLength(serialized);
   if (redacted.length <= maxChars) return { preview: redacted, truncated: false, byteLength };
   return { preview: `${redacted.slice(0, maxChars)}...`, truncated: true, byteLength };

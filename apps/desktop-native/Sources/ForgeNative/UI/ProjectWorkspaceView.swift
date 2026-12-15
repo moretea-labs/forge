@@ -47,7 +47,8 @@ struct ProjectWorkspaceView: View {
 
   @State private var searchQuery = ""
   @State private var treeFilter: RequirementTreeFilter = .all
-  @SceneStorage("forge.v4.projectViewMode") private var viewModeRaw: String = RequirementViewMode.board.rawValue
+  @SceneStorage("forge.v4.projectViewMode") private var viewModeRaw: String = RequirementViewMode
+    .board.rawValue
   private var viewMode: RequirementViewMode {
     get { RequirementViewMode(rawValue: viewModeRaw) ?? .board }
     nonmutating set { viewModeRaw = newValue.rawValue }
@@ -205,7 +206,7 @@ struct ProjectWorkspaceView: View {
                   items: requirementDisplayItems,
                   onInspect: { inspectingRequirement = $0 },
                   onOpenActivity: { id in
-                    NotificationCenter.default.post(name: .forgeOpenActivityItem, object: id)
+                    ForgeWindowRouter.shared.openActivityItem(id)
                   },
                   onContinueInBot: { item in
                     onContinueInBot(
@@ -220,7 +221,7 @@ struct ProjectWorkspaceView: View {
                   statusResolver: statusFromRecord,
                   onInspect: { inspectingRequirement = $0 },
                   onOpenActivity: { id in
-                    NotificationCenter.default.post(name: .forgeOpenActivityItem, object: id)
+                    ForgeWindowRouter.shared.openActivityItem(id)
                   },
                   onContinueInBot: { item in
                     onContinueInBot(
@@ -249,7 +250,7 @@ struct ProjectWorkspaceView: View {
       RequirementDetailSheet(
         item: item,
         onOpenActivity: { id in
-          NotificationCenter.default.post(name: .forgeOpenActivityItem, object: id)
+          ForgeWindowRouter.shared.openActivityItem(id)
         },
         onContinueInBot: { target in
           onContinueInBot(
@@ -364,8 +365,7 @@ struct ProjectWorkspaceView: View {
             ForgeStatusPill(status: status)
 
             ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
-              NotificationCenter.default.post(
-                name: .forgeOpenActivityItem, object: node.activity?.id ?? node.record.recordId)
+              ForgeWindowRouter.shared.openActivityItem(node.activity?.id ?? node.record.recordId)
             }
             ForgeFlatIconButton(systemName: "arrow.up.right", helpText: "在对话中推进") {
               onContinueInBot(

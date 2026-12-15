@@ -1,5 +1,11 @@
 import { bindRepositoryEntities } from '../../repositories/entity-migration';
-import { getRepository, listRepositories, repositorySummary, resolveRepositorySelection, selectRepositoryCheckout } from '../../repositories/registry';
+import {
+  getRepository,
+  listRepositories,
+  repositorySummary,
+  resolveRepositorySelection,
+  selectRepositoryCheckout,
+} from '../../repositories/registry';
 import { callRepositoryTool } from '../../control-plane/facade/repository-tool-dispatch';
 import { callMcpTool, type CallToolResult, type McpToolContext } from '../../../../adapters/mcp/tool-mapping/tools';
 import { runtimePolicy, type MultiRepositoryMcpToolContext } from '../../../../adapters/mcp/multi-repository';
@@ -22,18 +28,18 @@ import { markOperationDelegated } from '../jobs/receipt-store';
 import { assertAutomatedOperationAllowed } from '../../control-plane/governance/external-effects';
 import { triggerWorkspaceAgent } from '../workspace-agent';
 import { executeAssistantPluginAction } from '../../plugins/store';
-import { CONTROLLER_SCOPE_REPO_ID, controllerSystemRoot, repositoryControllerRoot } from '../../../effects/controller-home';
+import {
+  CONTROLLER_SCOPE_REPO_ID,
+  controllerSystemRoot,
+  repositoryControllerRoot,
+} from '../../../effects/controller-home';
 import { writeExecutionArtifact } from '../../evidence/artifact-store';
 import { existsSync } from 'fs';
 import { isAbsolute, relative, resolve, sep } from 'path';
 import { isAssistantPluginError } from '../../plugins/errors';
 import { describeFailure } from '../../../../packages/protocols/failure';
 
-
-function childReferenceFromLocalJob(
-  localJob: LocalBridgeJob,
-  requestId?: string,
-): ExecutionChildReference | undefined {
+function childReferenceFromLocalJob(localJob: LocalBridgeJob, requestId?: string): ExecutionChildReference | undefined {
   const fromResult = childReferenceFromUnknown(localJob.result);
   return mergeChildReferences(fromResult, {
     localJobId: localJob.jobId,
@@ -49,11 +55,16 @@ function childReferenceFromLocalJob(
  * Accept a Local Job that hands off to an Agent Run. Parent Execution Jobs only
  * need a durable child reference; they must not hold leases across the full Run.
  */
-function acceptLegacyAgentLocalJob(localBridge: LocalBridgeExecutionPort, repoRoot: string, jobId: string): LocalBridgeJob {
+function acceptLegacyAgentLocalJob(
+  localBridge: LocalBridgeExecutionPort,
+  repoRoot: string,
+  jobId: string,
+): LocalBridgeJob {
   let current = localBridge.getJob(repoRoot, jobId);
-  const projectedExecutionPending = current.result
-    && typeof current.result.executionJobId === 'string'
-    && (current.status === 'dispatched' || (current.status === 'running' && current.ownerPid === undefined));
+  const projectedExecutionPending =
+    current.result &&
+    typeof current.result.executionJobId === 'string' &&
+    (current.status === 'dispatched' || (current.status === 'running' && current.ownerPid === undefined));
   if (current.status === 'approved' || projectedExecutionPending) {
     current = localBridge.dispatchJob(repoRoot, jobId);
   }
@@ -61,18 +72,32 @@ function acceptLegacyAgentLocalJob(localBridge: LocalBridgeExecutionPort, repoRo
   return localBridge.getJob(repoRoot, jobId);
 }
 
-async function settleLegacyLocalJob(localBridge: LocalBridgeExecutionPort, repoRoot: string, jobId: string, timeoutMs = 15 * 60_000) {
+class LegacyJobTimeoutError extends Error {
+  readonly code = 'LEGACY_JOB_TIMEOUT' as const;
+  constructor(jobId: string) {
+    super(`LEGACY_JOB_TIMEOUT: ${jobId}`);
+    this.name = 'LegacyJobTimeoutError';
+  }
+}
+
+async function settleLegacyLocalJob(
+  localBridge: LocalBridgeExecutionPort,
+  repoRoot: string,
+  jobId: string,
+  timeoutMs = 15 * 60_000,
+) {
   const started = Date.now();
   const boundedTimeoutMs = Math.max(1_000, Math.trunc(timeoutMs));
   let current = localBridge.getJob(repoRoot, jobId);
-  const projectedExecutionPending = current.result
-    && typeof current.result.executionJobId === 'string'
-    && (current.status === 'dispatched' || (current.status === 'running' && current.ownerPid === undefined));
+  const projectedExecutionPending =
+    current.result &&
+    typeof current.result.executionJobId === 'string' &&
+    (current.status === 'dispatched' || (current.status === 'running' && current.ownerPid === undefined));
   if (current.status === 'approved' || projectedExecutionPending) {
     current = localBridge.dispatchJob(repoRoot, jobId);
   }
   while (['approved', 'dispatched', 'running'].includes(current.status)) {
-    if (Date.now() - started >= boundedTimeoutMs) throw new Error(`LEGACY_JOB_TIMEOUT: ${jobId}`);
+    if (Date.now() - started >= boundedTimeoutMs) throw new LegacyJobTimeoutError(jobId);
     await new Promise((resolve) => setTimeout(resolve, 250));
     current = localBridge.getJob(repoRoot, jobId);
   }
@@ -213,20 +238,28 @@ function legacyJobIdFromResult(record: Record<string, unknown>): string | undefi
 function approvalFromLocalJob(localJob: { status?: string; result?: Record<string, unknown> }) {
   if (localJob.status !== 'pending_approval') return undefined;
   const execution = localJob.result && typeof localJob.result === 'object' ? localJob.result : {};
-  const decision = execution.authorizationDecision && typeof execution.authorizationDecision === 'object'
-    ? execution.authorizationDecision as Record<string, unknown>
-    : undefined;
-  const approvalRequestId = typeof execution.approvalRequestId === 'string'
-    ? execution.approvalRequestId
-    : typeof decision?.approvalRequestId === 'string' ? decision.approvalRequestId : undefined;
+  const decision =
+    execution.authorizationDecision && typeof execution.authorizationDecision === 'object'
+      ? (execution.authorizationDecision as Record<string, unknown>)
+      : undefined;
+  const approvalRequestId =
+    typeof execution.approvalRequestId === 'string'
+      ? execution.approvalRequestId
+      : typeof decision?.approvalRequestId === 'string'
+        ? decision.approvalRequestId
+        : undefined;
   if (!approvalRequestId) return undefined;
   return {
     approvalRequestId,
-    humanSummary: typeof decision?.humanSummary === 'string' ? decision.humanSummary : 'This operation requires confirmation before it can continue.',
+    humanSummary:
+      typeof decision?.humanSummary === 'string'
+        ? decision.humanSummary
+        : 'This operation requires confirmation before it can continue.',
     consequences: Array.isArray(decision?.consequences) ? decision.consequences.map(String) : [],
-    continuation: typeof decision?.continuation === 'string'
-      ? decision.continuation
-      : `Resolve approvalRequestId=${approvalRequestId} to resume the same durable Job.`,
+    continuation:
+      typeof decision?.continuation === 'string'
+        ? decision.continuation
+        : `Resolve approvalRequestId=${approvalRequestId} to resume the same durable Job.`,
     authorization: decision ?? { decision: 'user_confirmation_required', approvalRequestId },
   };
 }
@@ -247,7 +280,11 @@ export interface WorkerExecutionResult {
 }
 
 function toolResultRecord(result: CallToolResult): Record<string, unknown> {
-  if (result.structuredContent && typeof result.structuredContent === 'object' && !Array.isArray(result.structuredContent)) {
+  if (
+    result.structuredContent &&
+    typeof result.structuredContent === 'object' &&
+    !Array.isArray(result.structuredContent)
+  ) {
     return result.structuredContent as Record<string, unknown>;
   }
   return { content: result.content };
@@ -297,17 +334,19 @@ export async function executeExecutionJob(
       assertAutomatedOperationAllowed(job.payload.operation, job.payload.arguments ?? {});
     }
     if (
-      job.repoId === CONTROLLER_SCOPE_REPO_ID
-      && job.payload.target === 'runtime'
-      && job.payload.operation === 'plugin_action_execute'
+      job.repoId === CONTROLLER_SCOPE_REPO_ID &&
+      job.payload.target === 'runtime' &&
+      job.payload.operation === 'plugin_action_execute'
     ) {
       const args = job.payload.arguments ?? {};
       const pluginId = String(args.pluginId ?? '').trim();
       const actionId = String(args.actionId ?? '').trim();
-      const actionArguments = args.actionArguments && typeof args.actionArguments === 'object' && !Array.isArray(args.actionArguments)
-        ? args.actionArguments as Record<string, unknown>
-        : {};
-      if (pluginId !== 'local_system') throw new Error('CONTROLLER_PLUGIN_INVALID: only local_system is controller-scoped');
+      const actionArguments =
+        args.actionArguments && typeof args.actionArguments === 'object' && !Array.isArray(args.actionArguments)
+          ? (args.actionArguments as Record<string, unknown>)
+          : {};
+      if (pluginId !== 'local_system')
+        throw new Error('CONTROLLER_PLUGIN_INVALID: only local_system is controller-scoped');
       if (!actionId) throw new Error('PLUGIN_ACTION_ID_REQUIRED');
       const repoRoot = controllerSystemRoot(controllerHome);
       const pluginResult = await executeAssistantPluginAction({
@@ -324,7 +363,9 @@ export async function executeExecutionJob(
       return { ok: true, result: materializePluginArtifacts(controllerHome, job, pluginResult), repoRoot };
     }
     if (job.repoId === CONTROLLER_SCOPE_REPO_ID && job.payload.target !== 'repository-tool') {
-      throw new Error('CONTROLLER_JOB_INVALID: controller-scoped Jobs must use a typed controller plugin or an existing controller repository-tool operation');
+      throw new Error(
+        'CONTROLLER_JOB_INVALID: controller-scoped Jobs must use a typed controller plugin or an existing controller repository-tool operation',
+      );
     }
     if (job.payload.target === 'repository-tool') {
       // Mark worker-owned calls so repository tools never create a nested
@@ -376,7 +417,11 @@ export async function executeExecutionJob(
           if (awaitingApproval) {
             return {
               ok: false,
-              result: { ...record, approvalRequestId: awaitingApproval.approvalRequestId, authorization: awaitingApproval.authorization },
+              result: {
+                ...record,
+                approvalRequestId: awaitingApproval.approvalRequestId,
+                authorization: awaitingApproval.authorization,
+              },
               outcome: localJob.outcome,
               awaitingApproval,
               repoRoot,
@@ -399,7 +444,7 @@ export async function executeExecutionJob(
           return { ok: true, result: record, outcome: localJob.outcome, repoRoot };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          if (message.startsWith('LEGACY_JOB_TIMEOUT:')) {
+          if (error instanceof LegacyJobTimeoutError) {
             return {
               ok: false,
               result: record,
@@ -424,22 +469,33 @@ export async function executeExecutionJob(
       const output = await triggerWorkspaceAgent({
         agentId: String(args.agentId ?? args.agent_id ?? ''),
         input: String(args.input ?? ''),
-        conversationKey: typeof args.conversationKey === 'string'
-          ? args.conversationKey
-          : typeof args.conversation_key === 'string' ? args.conversation_key : undefined,
-        idempotencyKey: typeof args.idempotencyKey === 'string'
-          ? args.idempotencyKey
-          : typeof args.idempotency_key === 'string' ? args.idempotency_key : undefined,
-        timeoutMs: typeof args.timeoutMs === 'number'
-          ? args.timeoutMs
-          : typeof args.timeout_ms === 'number' ? args.timeout_ms : job.payload.timeoutMs,
+        conversationKey:
+          typeof args.conversationKey === 'string'
+            ? args.conversationKey
+            : typeof args.conversation_key === 'string'
+              ? args.conversation_key
+              : undefined,
+        idempotencyKey:
+          typeof args.idempotencyKey === 'string'
+            ? args.idempotencyKey
+            : typeof args.idempotency_key === 'string'
+              ? args.idempotency_key
+              : undefined,
+        timeoutMs:
+          typeof args.timeoutMs === 'number'
+            ? args.timeoutMs
+            : typeof args.timeout_ms === 'number'
+              ? args.timeout_ms
+              : job.payload.timeoutMs,
       });
       return { ok: true, result: { workspaceAgent: output }, repoRoot };
     }
 
     const runtimeStorage = ensureRepositoryRuntimeStorage(repository, controllerHome);
     if (!runtimeStorage.readyForExecution) {
-      throw new Error(`RUNTIME_STORAGE_NOT_READY: ${runtimeStorage.warnings.join('; ') || repository.activeCheckoutId}`);
+      throw new Error(
+        `RUNTIME_STORAGE_NOT_READY: ${runtimeStorage.warnings.join('; ') || repository.activeCheckoutId}`,
+      );
     }
     bindRepositoryEntities(repository);
 
@@ -451,28 +507,44 @@ export async function executeExecutionJob(
         const localJob = acceptLegacyAgentLocalJob(localBridge, repoRoot, localJobId);
         return delegatedWorkerResult(controllerHome, job, localJob, repoRoot);
       }
-      const localJob = await settleLegacyLocalJob(
-        localBridge,
-        repoRoot,
-        localJobId,
-        settlementTimeoutMsForJob(job),
-      );
+      const localJob = await settleLegacyLocalJob(localBridge, repoRoot, localJobId, settlementTimeoutMsForJob(job));
       const awaitingApproval = approvalFromLocalJob(localJob);
       if (awaitingApproval) {
-        return { ok: false, result: { localJob, approvalRequestId: awaitingApproval.approvalRequestId, authorization: awaitingApproval.authorization }, outcome: localJob.outcome, awaitingApproval, repoRoot };
+        return {
+          ok: false,
+          result: {
+            localJob,
+            approvalRequestId: awaitingApproval.approvalRequestId,
+            authorization: awaitingApproval.authorization,
+          },
+          outcome: localJob.outcome,
+          awaitingApproval,
+          repoRoot,
+        };
       }
       return localJob.status === 'succeeded'
         ? { ok: true, result: { localJob }, outcome: localJob.outcome, repoRoot }
-        : { ok: false, outcome: localJob.outcome, error: { code: 'LEGACY_JOB_FAILED', message: localJob.error ?? `Local Job ended as ${localJob.status}`, retryable: false, details: { localJob } }, repoRoot };
+        : {
+            ok: false,
+            outcome: localJob.outcome,
+            error: {
+              code: 'LEGACY_JOB_FAILED',
+              message: localJob.error ?? `Local Job ended as ${localJob.status}`,
+              retryable: false,
+              details: { localJob },
+            },
+            repoRoot,
+          };
     }
 
     if (job.payload.target === 'runtime' && job.payload.operation === 'plugin_action_execute') {
       const args = job.payload.arguments ?? {};
       const pluginId = String(args.pluginId ?? '').trim();
       const actionId = String(args.actionId ?? '').trim();
-      const actionArguments = args.actionArguments && typeof args.actionArguments === 'object' && !Array.isArray(args.actionArguments)
-        ? args.actionArguments as Record<string, unknown>
-        : {};
+      const actionArguments =
+        args.actionArguments && typeof args.actionArguments === 'object' && !Array.isArray(args.actionArguments)
+          ? (args.actionArguments as Record<string, unknown>)
+          : {};
       if (!pluginId) throw new Error('PLUGIN_ID_REQUIRED');
       if (!actionId) throw new Error('PLUGIN_ACTION_ID_REQUIRED');
       const pluginResult = await executeAssistantPluginAction({
@@ -499,7 +571,8 @@ export async function executeExecutionJob(
       enableDevRunner: job.payload.enableDevRunner === true,
       devRunnerAgents: allowedAgents.join(','),
       devRunnerTimeoutMs: typeof job.payload.runnerTimeoutMs === 'number' ? job.payload.runnerTimeoutMs : undefined,
-      devRunnerMaxTimeoutMs: typeof job.payload.runnerMaxTimeoutMs === 'number' ? job.payload.runnerMaxTimeoutMs : undefined,
+      devRunnerMaxTimeoutMs:
+        typeof job.payload.runnerMaxTimeoutMs === 'number' ? job.payload.runnerMaxTimeoutMs : undefined,
     });
     const context: McpToolContext = {
       repoRoot,
@@ -507,9 +580,8 @@ export async function executeExecutionJob(
       enableChatgptBrowser: job.payload.enableChatgptBrowser === true,
       sessionId: typeof job.payload.sessionId === 'string' ? job.payload.sessionId : undefined,
       principalId: typeof job.payload.principalId === 'string' ? job.payload.principalId : undefined,
-      controllerInstanceId: typeof job.payload.controllerInstanceId === 'string'
-        ? job.payload.controllerInstanceId
-        : undefined,
+      controllerInstanceId:
+        typeof job.payload.controllerInstanceId === 'string' ? job.payload.controllerInstanceId : undefined,
     };
     const runtimeContext: MultiRepositoryMcpToolContext = {
       ...context,
@@ -519,10 +591,11 @@ export async function executeExecutionJob(
       toolset: 'full',
     };
     const toolArguments = { ...(job.payload.arguments ?? {}) };
-    const runtimeResult = policy.profile === 'controller'
-      ? await callRuntimeTool(runtimeContext, job.payload.operation, toolArguments)
-      : undefined;
-    const result = runtimeResult ?? await callMcpTool(context, job.payload.operation, toolArguments);
+    const runtimeResult =
+      policy.profile === 'controller'
+        ? await callRuntimeTool(runtimeContext, job.payload.operation, toolArguments)
+        : undefined;
+    const result = runtimeResult ?? (await callMcpTool(context, job.payload.operation, toolArguments));
     let record: Record<string, unknown> = {
       ...toolResultRecord(result),
       repoId: repository.repoId,
@@ -548,10 +621,30 @@ export async function executeExecutionJob(
         outcome = localJob.outcome;
         const awaitingApproval = approvalFromLocalJob(localJob);
         if (awaitingApproval) {
-          return { ok: false, result: { ...record, localJob, approvalRequestId: awaitingApproval.approvalRequestId, authorization: awaitingApproval.authorization }, outcome, awaitingApproval, repoRoot };
+          return {
+            ok: false,
+            result: {
+              ...record,
+              localJob,
+              approvalRequestId: awaitingApproval.approvalRequestId,
+              authorization: awaitingApproval.authorization,
+            },
+            outcome,
+            awaitingApproval,
+            repoRoot,
+          };
         }
         if (localJob.status !== 'succeeded') {
-          return { ok: false, error: { code: 'LEGACY_JOB_FAILED', message: localJob.error ?? `Local Job ended as ${localJob.status}`, retryable: false, details: { localJob } }, repoRoot };
+          return {
+            ok: false,
+            error: {
+              code: 'LEGACY_JOB_FAILED',
+              message: localJob.error ?? `Local Job ended as ${localJob.status}`,
+              retryable: false,
+              details: { localJob },
+            },
+            repoRoot,
+          };
         }
       } catch {
         // Not every job-shaped response belongs to the Local Bridge compatibility projection.
@@ -561,8 +654,11 @@ export async function executeExecutionJob(
     // quick_agent_session / dispatch_task may return the Local Job inline without
     // a top-level jobId when structuredContent uses { accepted, job }.
     if (isAgentDelegationOperation(job.payload.operation) && !legacyJobId) {
-      const nestedJobId = legacyJobIdFromResult(record)
-        ?? (record.job && typeof record.job === 'object' ? stringField((record.job as Record<string, unknown>).jobId) : undefined);
+      const nestedJobId =
+        legacyJobIdFromResult(record) ??
+        (record.job && typeof record.job === 'object'
+          ? stringField((record.job as Record<string, unknown>).jobId)
+          : undefined);
       if (nestedJobId) {
         const localJob = acceptLegacyAgentLocalJob(localBridge, repoRoot, nestedJobId);
         return delegatedWorkerResult(controllerHome, job, localJob, repoRoot, record);
@@ -573,7 +669,11 @@ export async function executeExecutionJob(
           controllerHome,
           job,
           process.pid,
-          { ...inlineChild, requestId: inlineChild.requestId ?? job.requestId, delegatedAt: inlineChild.delegatedAt ?? new Date().toISOString() },
+          {
+            ...inlineChild,
+            requestId: inlineChild.requestId ?? job.requestId,
+            delegatedAt: inlineChild.delegatedAt ?? new Date().toISOString(),
+          },
           buildDelegatedExecutionResult({ childReference: inlineChild, extra: record }),
         );
         return {
@@ -594,7 +694,11 @@ export async function executeExecutionJob(
     }
 
     if (result.isError) {
-      return { ok: false, error: { code: 'MCP_TOOL_FAILED', message: JSON.stringify(record), retryable: false }, repoRoot };
+      return {
+        ok: false,
+        error: { code: 'MCP_TOOL_FAILED', message: JSON.stringify(record), retryable: false },
+        repoRoot,
+      };
     }
     return { ok: true, result: record, outcome, repoRoot };
   } catch (error) {

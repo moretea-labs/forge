@@ -5,7 +5,7 @@
     {
       "id": "design-ui-ux",
       "path": "assets/knowledge-packs/v1/design-ui-ux.md",
-      "sha256": "00f31f277911d5f54d4916f902314a93f243c556160529b3ec7a7a3bb418efa3",
+      "sha256": "9faff25594276412eff8b82aaedac88a2b4a44f4757b01ed0d2aa2b402a91862",
       "scope": "general_ui_ux_guidance",
       "authority": "advisory",
       "pluginRequired": false,
@@ -13,7 +13,8 @@
         "moretea-labs/forge-design:docs/PRODUCT_DESIGN_WORKFLOW.md",
         "moretea-labs/forge-design:docs/studio-visual-quality-workflow.md",
         "moretea-labs/forge:adapters/mcp/instructions.ts",
-        "Avela user optical-alignment correction 2026-11-21"
+        "Avela user optical-alignment correction 2026-11-21",
+        "Forge user product quality guidance decision 2026-12-15"
       ]
     },
     {

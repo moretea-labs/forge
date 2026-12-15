@@ -241,7 +241,7 @@ struct SettingsBotSection: View {
           .font(.system(size: 11.5, design: .monospaced))
           .foregroundStyle(theme.ink.tertiary.color)
         Button("打开") {
-          NotificationCenter.default.post(name: .forgeOpenBotSpotlight, object: nil)
+          ForgeWindowRouter.shared.send(.openBotSpotlight)
         }
         .buttonStyle(.forgeSecondary)
       }

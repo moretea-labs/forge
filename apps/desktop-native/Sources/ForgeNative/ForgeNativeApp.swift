@@ -34,8 +34,19 @@ private final class ForgeDesktopServices: ObservableObject {
         forName: NSApplication.willTerminateNotification,
         object: nil,
         queue: .main
-      ) { _ in
-        server.stop()
+      ) { [weak workspace] _ in
+        MainActor.assumeIsolated {
+          server.stop()
+          if let workspace {
+            let snapshot = workspace.makePersistenceSnapshot(includeDirtyMessages: true)
+            let semaphore = DispatchSemaphore(value: 0)
+            Task.detached(priority: .userInitiated) {
+              try? await ThreadPersistenceActor.shared.persistSnapshot(snapshot)
+              semaphore.signal()
+            }
+            _ = semaphore.wait(timeout: .now() + 1.5)
+          }
+        }
       }
     }
   }
@@ -98,80 +109,67 @@ struct ForgeNativeApp: App {
     .commands {
       CommandGroup(replacing: .appSettings) {
         Button("设置…") {
-          NotificationCenter.default.post(name: .forgeToggleSettings, object: nil)
+          ForgeWindowRouter.shared.send(.toggleSettings)
         }
         .keyboardShortcut(",", modifiers: [.command])
       }
       CommandGroup(replacing: .newItem) {
         Button("新对话") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination,
-            object: DetaillessDestination.bot
-          )
+          ForgeWindowRouter.shared.navigate(to: .bot)
           workspace.newThread()
         }
         .keyboardShortcut("n")
       }
       CommandMenu("导航") {
         Button("命令面板") {
-          NotificationCenter.default.post(name: .forgeToggleCommandPalette, object: nil)
+          ForgeWindowRouter.shared.send(.toggleCommandPalette)
         }
         .keyboardShortcut("k")
         Button("Bot Spotlight") {
-          NotificationCenter.default.post(name: .forgeOpenBotSpotlight, object: nil)
+          ForgeWindowRouter.shared.send(.openBotSpotlight)
         }
         .keyboardShortcut(.space, modifiers: [.option])
         Divider()
         Button("对话") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+          ForgeWindowRouter.shared.navigate(to: .bot)
         }.keyboardShortcut("1")
         Button("活动") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.activity)
+          ForgeWindowRouter.shared.navigate(to: .activity)
         }.keyboardShortcut("2")
         Button("自动化") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
+          ForgeWindowRouter.shared.navigate(to: .workflows)
         }.keyboardShortcut("3")
         Button("待我确认") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.inbox)
+          ForgeWindowRouter.shared.navigate(to: .inbox)
         }.keyboardShortcut("4")
         Divider()
         Button("工作区") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.project)
+          ForgeWindowRouter.shared.navigate(to: .project)
         }.keyboardShortcut("5")
         Button("右侧浏览器栏") {
-          NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+          ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }.keyboardShortcut("b", modifiers: [.command, .shift])
         Button("记忆库") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.knowledge)
+          ForgeWindowRouter.shared.navigate(to: .knowledge)
         }.keyboardShortcut("6")
         Button("扩展与能力") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.plugins)
+          ForgeWindowRouter.shared.navigate(to: .plugins)
         }.keyboardShortcut("7")
         Button("消耗统计") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.usage)
+          ForgeWindowRouter.shared.navigate(to: .usage)
         }.keyboardShortcut("8")
         Button("设置") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.settings)
+          ForgeWindowRouter.shared.navigate(to: .settings)
         }.keyboardShortcut("9")
         Divider()
         Button("切换侧栏") {
-          NotificationCenter.default.post(name: .forgeToggleSidebar, object: nil)
+          ForgeWindowRouter.shared.send(.toggleSidebar)
         }.keyboardShortcut("\\")
         Button("切换检查栏") {
-          NotificationCenter.default.post(name: .forgeToggleInspector, object: nil)
+          ForgeWindowRouter.shared.send(.toggleInspector)
         }.keyboardShortcut("]")
         Button("全屏浏览器") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.browser)
+          ForgeWindowRouter.shared.navigate(to: .browser)
         }.keyboardShortcut("b", modifiers: [.command, .option])
         Divider()
         Menu("外观") {

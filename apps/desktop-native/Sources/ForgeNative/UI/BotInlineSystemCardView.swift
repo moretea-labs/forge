@@ -330,10 +330,10 @@ extension BotChatView {
         }
       },
       onOpenSettingsModels: {
-        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
+        ForgeWindowRouter.shared.openSettings(SettingsTab.models)
       },
       onOpenCredentialVault: {
-        NotificationCenter.default.post(name: .forgeOpenCredentialVault, object: nil)
+        ForgeWindowRouter.shared.send(.openCredentialVault)
       },
       onToggleCredentialAuth: { ref, authorized in
         _ = await model.setManagedApiCredentialAuthorization(ref, authorized: authorized)
@@ -345,15 +345,13 @@ extension BotChatView {
         await model.refreshSchedulesForBot()
       },
       onOpenSchedules: {
-        NotificationCenter.default.post(
-          name: .forgeOpenAutomationTab, object: AutomationTab.schedules)
+        ForgeWindowRouter.shared.openAutomation(AutomationTab.schedules)
       },
       onOpenWorkflow: { workflowId in
         if let workflowId, !workflowId.isEmpty {
-          NotificationCenter.default.post(name: .forgeOpenWorkflowCanvas, object: workflowId)
+          ForgeWindowRouter.shared.openWorkflowCanvas(workflowId: workflowId)
         } else {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
+          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.workflows)
         }
       },
       onRunWorkflowInBot: { wf in
@@ -375,12 +373,10 @@ extension BotChatView {
         }
       },
       onOpenExtensions: {
-        NotificationCenter.default.post(
-          name: .forgeNavigateDestination, object: DetaillessDestination.plugins)
+        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.plugins)
       },
       onOpenUsage: {
-        NotificationCenter.default.post(
-          name: .forgeNavigateDestination, object: DetaillessDestination.usage)
+        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.usage)
       },
       onBypassToLLM: {
         Task { await model.bypassLocalIntentAndSend(item) }

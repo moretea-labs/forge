@@ -56,8 +56,9 @@ struct BotLocalIntentMatch: Equatable, Sendable {
 }
 
 /// Zero-latency local intent router for Bot mode.
-/// Intercepts explicit `/instructions` and high-confidence natural language system requests
-/// before hitting remote LLM APIs, while preserving an explicit bypass path for misrecognitions.
+/// HL-03: Only explicit `/instructions` (and explicit UI button actions) route deterministically
+/// to local inline cards. Natural-language prompts are always passed to the model so analytical
+/// or compound instructions are never swallowed by substring or length heuristics.
 enum BotLocalIntentRouter {
   static let builtInCommands: [BotSlashCommandSpec] = [
     BotSlashCommandSpec(
@@ -149,125 +150,18 @@ enum BotLocalIntentRouter {
     guard !trimmed.isEmpty else { return nil }
     let lower = trimmed.lowercased()
 
-    // 1. Explicit slash commands
-    if lower.hasPrefix("/") {
-      let token = String(lower.split(whereSeparator: { $0.isWhitespace }).first ?? "")
-      if let spec = builtInCommands.first(where: { $0.command == token }) {
-        return BotLocalIntentMatch(
-          kind: spec.kind,
-          confidence: 1.0,
-          matchedRule: "slash:\(spec.command)",
-          isExplicitSlashCommand: true
-        )
-      }
+    // Explicit slash commands only; natural language is always handled by the model (HL-03).
+    guard lower.hasPrefix("/") else { return nil }
+    let token = String(lower.split(whereSeparator: { $0.isWhitespace }).first ?? "")
+    guard let spec = builtInCommands.first(where: { $0.command == token }) else {
       return nil
     }
-
-    // 2. Natural-language local intent patterns (keep concise & high-precision)
-    // Skip very long multi-sentence prompts to avoid intercepting complex coding/writing requests.
-    guard trimmed.count <= 48 else { return nil }
-
-    let modelPatterns = [
-      "切换模型", "换个模型", "换模型", "改模型", "选择模型", "用哪个模型",
-      "switch model", "change model", "select model",
-    ]
-    if let hit = modelPatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .modelSwitcher,
-        confidence: 0.92,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let providerPatterns = [
-      "配置provider", "配置 provider", "设置provider", "连接模型", "配置api", "配置 api",
-      "配置模型", "设置模型", "添加模型", "添加provider", "新增模型",
-      "setup provider", "configure provider", "configure model", "setup model",
-    ]
-    if let hit = providerPatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .providerSetup,
-        confidence: 0.90,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let themePatterns = [
-      "按钮颜色", "换个颜色", "主题颜色", "改按钮", "切换主题", "外观设置",
-      "button color", "change theme",
-    ]
-    if let hit = themePatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .appearanceAndButtonColor,
-        confidence: 0.88,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let vaultPatterns = [
-      "打开凭据", "凭据管理", "管理凭据", "查看密钥", "管理密钥", "credential vault",
-    ]
-    if let hit = vaultPatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .credentialVault,
-        confidence: 0.90,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let schedulePatterns = [
-      "查看定时任务", "看定时任务", "打开定时任务", "查看schedule", "看下schedule", "定时任务列表",
-    ]
-    if let hit = schedulePatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .scheduleOverview,
-        confidence: 0.88,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let workflowPatterns = [
-      "查看工作流", "打开工作流", "看工作流", "工作流画布", "工作流流程图",
-    ]
-    if let hit = workflowPatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .workflowCatalog,
-        confidence: 0.86,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let extensionPatterns = [
-      "查看组件", "组件库", "查看扩展", "扩展库", "查看子系统", "已安装组件",
-    ]
-    if let hit = extensionPatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .extensionCatalog,
-        confidence: 0.86,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    let usagePatterns = [
-      "查看用量", "用量统计", "token用量", "消费统计", "花了多少",
-    ]
-    if let hit = usagePatterns.first(where: { lower.contains($0) }) {
-      return BotLocalIntentMatch(
-        kind: .usageSummary,
-        confidence: 0.85,
-        matchedRule: "nl:\(hit)",
-        isExplicitSlashCommand: false
-      )
-    }
-
-    return nil
+    return BotLocalIntentMatch(
+      kind: spec.kind,
+      confidence: 1.0,
+      matchedRule: "slash:\(spec.command)",
+      isExplicitSlashCommand: true
+    )
   }
 }
 
@@ -307,7 +201,7 @@ extension NativeWorkspace {
     retryPrompt: String? = nil
   ) {
     guard let id = ensureActiveThreadForBotInlineCard() else {
-      NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
+      ForgeWindowRouter.shared.openSettings(SettingsTab.models)
       return
     }
     _ = BotStreamStore.shared.appendLocalCard(
@@ -327,11 +221,12 @@ extension NativeWorkspace {
   func sendOrAppendInBot() async {
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty || !pendingImageURLs.isEmpty else { return }
+    let threadBusy = isSelectedThreadBusy
     if pendingImageURLs.isEmpty, pendingContextPaths.isEmpty {
       if handleBrowserSlashCommand(trimmed) { return }
-      if !busy, handleSubsSlashCommand(trimmed) { return }
+      if !threadBusy, handleSubsSlashCommand(trimmed) { return }
     }
-    if !busy {
+    if !threadBusy {
       if pendingImageURLs.isEmpty,
         pendingContextPaths.isEmpty,
         let localMatch = BotLocalIntentRouter.match(trimmed),
@@ -356,7 +251,7 @@ extension NativeWorkspace {
       await send()
       return
     }
-    guard !trimmed.isEmpty, let activeThreadId = activeConversationId ?? selectedThreadId else {
+    guard !trimmed.isEmpty, let activeThreadId = selectedThreadId else {
       return
     }
     let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? selectedBotId
@@ -366,7 +261,7 @@ extension NativeWorkspace {
   }
 
   func bypassLocalIntentAndSend(_ item: BotInlineSystemItem) async {
-    guard !busy else { return }
+    guard !isSelectedThreadBusy else { return }
     BotLocalIntentHabitStore.shared.recordBypass(
       prompt: item.userPrompt,
       matchedRule: item.matchedRule,
@@ -378,7 +273,7 @@ extension NativeWorkspace {
   }
 
   func drainNextBotFollowUpIfReady() async {
-    guard !busy,
+    guard !isSelectedThreadBusy,
       let threadId = selectedThreadId,
       let matchIndex = pendingBotFollowUps.firstIndex(where: {
         $0.botId == selectedBotId && $0.threadId == threadId

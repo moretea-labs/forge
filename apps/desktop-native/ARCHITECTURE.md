@@ -16,15 +16,17 @@
 
 ## 调用与渲染路径
 
-- ForgeShellView 协调导航与历史。BotChatView 提供结果、待确认事项和简短进度，AgentSessionView 展开轨迹与检查器。两者共用会话和任务。
-- NativeWorkspace 协调刷新。WorkspaceDomainStores 分开项目、活动、授权请求、自动化和设置等状态。AgentStreamState 承载高频更新，BotStreamingRowView 只接收流状态、形象与操作回调。菜单与侧栏共用待决策投影。
-- Bot 和 Agent 用 LazyVStack 和消息 ID 展示正文。ForgeExtensionHost 缓存内容解析，负责展示组件、图表、表格和表单。ForgeBrowserHost 负责 WebKit 标签、配置、书签、下载和本地 RPC。
-- ForgeBridge 通过白名单限制操作，ForgeBridgeReadCoalescer 合并相同的允许读请求。ForgeBridgePersistentWorker 通过 NDJSON 请求 ID 匹配 Rust 响应。模型流式回合单独管理取消与结束状态。
-- Rust 的 native_bridge/global_activity.rs 负责全局查询和执行观察，bot_tasks.rs 负责登记与修订，workflows.rs 负责工作流能力。客户端不创建另一套任务台账。
+- `ForgeWindowRouter.shared`（`ForgeWindowRoute` 强类型枚举）统一承载 Shell 导航、侧栏/检查器/浏览器分栏切换、命令面板、Bot Spotlight 与消息跳转，替代零散的 `NotificationCenter` 广播。
+- `ForgeShellView` 协调导航与历史。`BotChatView` 提供结果、待确认事项和简短进度，`AgentSessionView` 展开轨迹与检查器。两者共用会话和任务，并发执行态由 `ExecutionSessionRegistry` 按 `threadId` / `botId` 隔离。
+- `NativeWorkspace` 协调刷新。`WorkspaceDomainStores` 分开项目、活动、授权请求、自动化和设置等状态。`AgentStreamState` 承载高频更新，`BotStreamingRowView` 只接收流状态、形象与操作回调。菜单与侧栏共用待决策投影。
+- `ThreadStorageEngine` + `ThreadPersistenceActor` 负责会话索引与按需正文的后台序列化写入，并由 `ThreadSQLiteIndexStore`（SQLite WAL + FTS5 `unicode61`）同步维护全文检索索引，供命令面板跨未加载历史对话检索。
+- Bot 和 Agent 用 `LazyVStack` 和消息 ID 展示正文。`ForgeExtensionHost` 缓存内容解析，负责展示组件、图表、表格和表单；`SandboxedWebHostView` 为 JS `invokeHost` 提供 30s 超时回收并在 `WebContent` 进程异常终止时复位重载状态。`ForgeBrowserHost` 负责 WebKit 标签、配置、书签、下载和本地 RPC，并在 `WebContent` 终止时记录诊断事件与唤醒挂起等待。
+- `ForgeBridge` 与 `ForgeBridgeTransport` 共同构成唯一子进程边界：`ForgeBridgeReadCoalescer` 合并相同只读请求，`ForgeBridgePersistentWorker` 通过 NDJSON 请求 ID 匹配 Rust 响应（95s 超时保护 + 16 KiB 有界 stderr 环形缓冲）。Rust 端通过共享 `reqwest::Client` 与 600s TTL 的 `mcp_session_pool` 复用 MCP 会话并在失效时自动重握手。
+- Rust 的 `native_bridge/global_activity.rs` 负责全局查询和执行观察，`bot_tasks.rs` 负责登记与修订，`workflows.rs` 负责工作流能力。客户端不创建另一套任务台账。
 
 ## 变更验证
 
-用 swift test --package-path apps/desktop-native 验证状态、消息归属、导航及布局约束。ForgeArchitectureGovernanceTests 检查观察范围、主线程写盘、进程入口和文件规模。新 ForgeNative、ForgeExtensionHost 文件默认最多 500 行，既有文件遵守各自上限。Rust 使用 cargo test --release --locked --manifest-path apps/desktop-native/bridge/Cargo.toml。
+用 swift test --package-path apps/desktop-native 验证状态、消息归属、导航及布局约束。ForgeArchitectureGovernanceTests 检查观察范围、零主线程同步 JSON 写盘（全部经 ThreadPersistenceActor 串行执行）、禁自然语言关键词拦截（HL-03，仅保留显式 slash/按钮本地确定性路由）、全局 busy 扩散上限（HL-02）、进程入口和文件规模。新 ForgeNative、ForgeExtensionHost 文件默认最多 500 行，既有文件遵守各自上限。Rust 使用 cargo test --release --locked --manifest-path apps/desktop-native/bridge/Cargo.toml。
 
 安装脚本在构建前和签名后核对提交与源码。安装后核对 ForgeSourceRevision、签名、唯一进程以及同包桥接的真实读回。保留同一窗口尺寸、语言、主题和数据条件下的对比截图，覆盖 Bot、Agent、活动、收件箱、自动化和侧栏。
 

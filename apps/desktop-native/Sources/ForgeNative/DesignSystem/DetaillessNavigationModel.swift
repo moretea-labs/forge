@@ -166,28 +166,6 @@ struct ForgeBrowserPaneRequest: Equatable, Sendable {
   }
 }
 
-extension Notification.Name {
-  static let forgeNavigateDestination = Notification.Name("forge.navigate.destination")
-  static let forgeToggleCommandPalette = Notification.Name("forge.toggle.command.palette")
-  static let forgeToggleSidebar = Notification.Name("forge.toggle.sidebar")
-  static let forgeToggleInspector = Notification.Name("forge.toggle.inspector")
-  static let forgeToggleBrowserSplit = Notification.Name("forge.toggle.browser.split")
-  static let forgeOpenBrowserPane = Notification.Name("forge.open.browser.pane")
-  static let forgeOpenSettingsTab = Notification.Name("forge.open.settings.tab")
-  static let forgeToggleSettings = Notification.Name("forge.toggle.settings")
-  static let forgeOpenActivityMode = Notification.Name("forge.open.activity.mode")
-  static let forgeOpenActivityItem = Notification.Name("forge.open.activity.item")
-  static let forgeOpenActivityPanel = Notification.Name("forge.open.activity.panel")
-  static let forgeReturnToMessage = Notification.Name("forge.return.to.message")
-  static let forgeOpenSubsystem = Notification.Name("forge.open.subsystem")
-  static let forgeOpenExtensionsTab = Notification.Name("forge.open.extensions.tab")
-  static let forgeOpenBotSpotlight = Notification.Name("forge.open.bot.spotlight")
-  static let forgeOpenCredentialVault = Notification.Name("forge.open.credential.vault")
-  static let forgeOpenAutomationTab = Notification.Name("forge.open.automation.tab")
-  static let forgeOpenWorkflowCanvas = Notification.Name("forge.open.workflow.canvas")
-  static let forgeSummonBot = Notification.Name("forge.summon.bot")
-}
-
 enum BotInspectorTab: String, CaseIterable, Identifiable {
   case progress = "进度"
   case attachments = "附件"

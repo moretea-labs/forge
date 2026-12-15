@@ -6,7 +6,6 @@ import SwiftUI
 /// surfaces turn progress (timeline & execution tree), attachments, workspace diff, memory, and capabilities.
 struct BotInspectorPanel: View {
   @ObservedObject var model: NativeWorkspace
-  @ObservedObject private var streamState: AgentStreamState
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
   @ObservedObject private var gitContextStore: GitContextStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
@@ -28,7 +27,6 @@ struct BotInspectorPanel: View {
     onChooseContextFiles: @escaping () -> Void
   ) {
     self._model = ObservedObject(wrappedValue: model)
-    self._streamState = ObservedObject(wrappedValue: model.streamState)
     self._knowledgeStore = ObservedObject(wrappedValue: model.knowledgeStore)
     self._gitContextStore = ObservedObject(wrappedValue: model.gitContextStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
@@ -65,6 +63,12 @@ struct BotInspectorPanel: View {
           .buttonStyle(.plain)
         }
         Spacer()
+        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "切换到活动面板") {
+          ForgeWindowRouter.shared.openActivityPanel()
+        }
+        ForgeFlatIconButton(systemName: "globe", helpText: "切换到浏览器栏 (⌘⇧B)") {
+          ForgeWindowRouter.shared.send(.toggleBrowserSplit)
+        }
         ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "刷新检查栏") {
           loadInspectorData(for: inspectorTab)
         }
@@ -129,8 +133,7 @@ struct BotInspectorPanel: View {
         }
         Spacer()
         Button("全局活动") {
-          NotificationCenter.default.post(
-            name: .forgeNavigateDestination, object: DetaillessDestination.activity)
+          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.activity)
         }
         .buttonStyle(.forgeGhost)
       }

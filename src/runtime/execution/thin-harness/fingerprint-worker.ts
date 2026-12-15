@@ -23,12 +23,24 @@ export interface FingerprintJobInput {
   maxPaths?: number;
 }
 
+export type FingerprintWorkerErrorCode = 'SNAPSHOT_BUDGET' | 'SNAPSHOT_WORKER_TIMEOUT' | 'CANCELLED';
+
+class FingerprintWorkerError extends Error {
+  readonly code: FingerprintWorkerErrorCode;
+  constructor(code: FingerprintWorkerErrorCode, message: string) {
+    super(message);
+    this.name = 'FingerprintWorkerError';
+    this.code = code;
+  }
+}
+
 export interface FingerprintJobResult {
   pathFingerprints: Record<string, string>;
   bytesRead: number;
   pathCount: number;
   timedOut?: boolean;
   error?: string;
+  errorCode?: FingerprintWorkerErrorCode;
 }
 
 function fingerprintOne(
@@ -47,10 +59,16 @@ function fingerprintOne(
       hash.update(`\nsymlink:${readlinkSync(absolute)}`);
     } else if (stat.isFile()) {
       if (stat.size > maxFileBytes) {
-        throw new Error(`SNAPSHOT_BUDGET: ${relativePath} exceeds per-file fingerprint bytes ${maxFileBytes}`);
+        throw new FingerprintWorkerError(
+          'SNAPSHOT_BUDGET',
+          `SNAPSHOT_BUDGET: ${relativePath} exceeds per-file fingerprint bytes ${maxFileBytes}`,
+        );
       } else {
         if (budget.total + stat.size > budget.maxTotal) {
-          throw new Error(`SNAPSHOT_BUDGET: total fingerprint bytes would exceed ${budget.maxTotal}`);
+          throw new FingerprintWorkerError(
+            'SNAPSHOT_BUDGET',
+            `SNAPSHOT_BUDGET: total fingerprint bytes would exceed ${budget.maxTotal}`,
+          );
         }
         const body = readFileSync(absolute);
         budget.total += body.length;
@@ -60,7 +78,7 @@ function fingerprintOne(
       hash.update(`\nmode:${stat.mode}:size:${stat.size}`);
     }
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('SNAPSHOT_BUDGET')) throw error;
+    if (error instanceof FingerprintWorkerError && error.code === 'SNAPSHOT_BUDGET') throw error;
     hash.update(`\nunreadable:${error instanceof Error ? error.message : String(error)}`);
   }
   return hash.digest('hex');
@@ -71,7 +89,10 @@ export function computePathFingerprintsSync(input: FingerprintJobInput): Fingerp
   const maxFileBytes = input.maxFileBytes ?? MAX_FINGERPRINT_FILE_BYTES;
   const maxTotal = input.maxTotalBytes ?? MAX_FINGERPRINT_TOTAL_BYTES;
   if (input.paths.length > maxPaths) {
-    throw new Error(`SNAPSHOT_BUDGET: ${input.paths.length} selected paths exceeds the fingerprint budget ${maxPaths}`);
+    throw new FingerprintWorkerError(
+      'SNAPSHOT_BUDGET',
+      `SNAPSHOT_BUDGET: ${input.paths.length} selected paths exceeds the fingerprint budget ${maxPaths}`,
+    );
   }
   const budget = { total: 0, maxTotal };
   const pathFingerprints: Record<string, string> = {};
@@ -98,7 +119,12 @@ async function runInWorker(input: FingerprintJobInput, timeoutMs: number): Promi
       if (settled) return;
       settled = true;
       void worker.terminate().finally(() => {
-        reject(new Error(`SNAPSHOT_WORKER_TIMEOUT: fingerprint worker exceeded ${timeoutMs}ms`));
+        reject(
+          new FingerprintWorkerError(
+            'SNAPSHOT_WORKER_TIMEOUT',
+            `SNAPSHOT_WORKER_TIMEOUT: fingerprint worker exceeded ${timeoutMs}ms`,
+          ),
+        );
       });
     }, timeoutMs);
     timer.unref?.();
@@ -107,7 +133,10 @@ async function runInWorker(input: FingerprintJobInput, timeoutMs: number): Promi
       settled = true;
       clearTimeout(timer);
       void worker.terminate();
-      if (message.error) reject(new Error(message.error));
+      if (message.error)
+        reject(
+          message.errorCode ? new FingerprintWorkerError(message.errorCode, message.error) : new Error(message.error),
+        );
       else resolvePromise(message);
     });
     worker.on('error', (error) => {
@@ -136,7 +165,7 @@ export async function computePathFingerprintsAsync(
   options: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<FingerprintJobResult> {
   if (options.signal?.aborted) {
-    throw new Error('CANCELLED: fingerprint aborted');
+    throw new FingerprintWorkerError('CANCELLED', 'CANCELLED: fingerprint aborted');
   }
   const timeoutMs = options.timeoutMs ?? MAX_FINGERPRINT_WORKER_MS;
   // Empty / tiny jobs stay on main thread to avoid spawn overhead.
@@ -149,14 +178,9 @@ export async function computePathFingerprintsAsync(
   try {
     return await runInWorker(input, timeoutMs);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     // Timeouts / budget errors must not silently degrade to unbounded sync.
-    if (
-      message.startsWith('SNAPSHOT_WORKER_TIMEOUT') ||
-      message.startsWith('SNAPSHOT_BUDGET') ||
-      message.startsWith('CANCELLED')
-    ) {
-      throw error instanceof Error ? error : new Error(message);
+    if (error instanceof FingerprintWorkerError) {
+      throw error;
     }
     // Worker spawn unavailable (some test runners): bounded sync fallback.
     return computePathFingerprintsSync(input);
@@ -175,6 +199,7 @@ if (!isMainThread && parentPort) {
       bytesRead: 0,
       pathCount: 0,
       error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof FingerprintWorkerError ? { errorCode: error.code } : {}),
     } satisfies FingerprintJobResult);
   }
 }

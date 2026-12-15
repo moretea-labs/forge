@@ -28,7 +28,7 @@ extension NativeWorkspace {
     )
 
     if let note = route.routeNote {
-      updateLiveActivityText(note)
+      executionRegistry.updateLiveActivityText(note, threadId: id)
     }
 
     func runSingleAttempt(provider: String, model: String?) async throws -> [String: Any] {
@@ -49,7 +49,7 @@ extension NativeWorkspace {
       if let checkout = item.checkoutId { apiArguments["checkoutId"] = checkout }
 
       let turn = try ForgeBridge.startApiTurn(apiArguments)
-      activeApiTurn = turn
+      executionRegistry.session(for: id)?.apiTurn = turn
       return try await turn.wait { [weak self] payload in
         if payload["kind"] is String {
           self?.applyApiModelProgress(payload, conversationId: id)
@@ -75,18 +75,19 @@ extension NativeWorkspace {
         errorMessage: rawError
       )
 
-      let hasToolSideEffects = !(liveActivity?.events?.isEmpty ?? true)
-      if !cancelRequestedBeforeTurn,
+      let session = executionRegistry.session(for: id)
+      let hasToolSideEffects = !(session?.streamState.liveActivity?.events?.isEmpty ?? true)
+      if session?.cancelRequestedBeforeTurn != true,
         !Task.isCancelled,
         !hasToolSideEffects,
         ModelStabilityRouter.isRecoverableError(rawError),
         let fallbackProvider = route.fallbackProvider
       {
-        updateLiveActivityText(
-          "主模型请求受限，正在自动切换至 \(route.fallbackModel ?? fallbackProvider) 重试…"
+        executionRegistry.updateLiveActivityText(
+          "主模型请求受限，正在自动切换至 \(route.fallbackModel ?? fallbackProvider) 重试…",
+          threadId: id
         )
-        streamedAnswer = ""
-        streamedReasoning = ""
+        session?.streamState.clearTransientText()
         do {
           let fallbackResponse = try await runSingleAttempt(
             provider: fallbackProvider,

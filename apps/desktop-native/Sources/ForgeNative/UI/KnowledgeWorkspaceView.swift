@@ -107,9 +107,11 @@ struct KnowledgeWorkspaceView: View {
                           .multilineTextAlignment(.leading)
 
                         HStack(spacing: 6) {
-                          Text(item.memory.scope.kind)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.ink.tertiary.color)
+                          Text(
+                            item.memory.scope.kind == "unknown" ? "归属未知" : item.memory.scope.kind
+                          )
+                          .font(.system(size: 10.5, design: .monospaced))
+                          .foregroundStyle(theme.ink.tertiary.color)
                           if let firstConcept = item.memory.concepts.first {
                             Text("· \(firstConcept)")
                               .font(.system(size: 10.5))
@@ -117,9 +119,6 @@ struct KnowledgeWorkspaceView: View {
                               .lineLimit(1)
                           }
                           Spacer()
-                          Text("\(Int((item.memory.confidence * 100).rounded()))%")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.ink.tertiary.color)
                         }
                       }
                       .padding(.horizontal, 14)
@@ -147,10 +146,10 @@ struct KnowledgeWorkspaceView: View {
                 ForgeScrollView {
                   VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 8) {
-                      ForgeMetaBadge(text: detail.memory.scope.kind, tone: .neutral)
-                      Text("\(Int((detail.memory.confidence * 100).rounded()))%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(theme.ink.tertiary.color)
+                      ForgeMetaBadge(
+                        text: detail.memory.scope.kind == "unknown"
+                          ? "归属未知" : detail.memory.scope.kind,
+                        tone: .neutral)
                       if let recorded = detail.memory.provenance?.recordedAt, !recorded.isEmpty {
                         Text(String(recorded.prefix(10)))
                           .font(.system(size: 11, design: .monospaced))
@@ -201,7 +200,7 @@ struct KnowledgeWorkspaceView: View {
                       }
                       .buttonStyle(.forgeSecondary)
 
-                      Button(markingStaleId == detail.memory.id ? "标记中…" : "标记过期") {
+                      Button(markingStaleId == detail.memory.id ? "标记中…" : "反馈已过时") {
                         markingStaleId = detail.memory.id
                         Task {
                           _ = await model.markKnowledgeStale(detail)
@@ -209,7 +208,9 @@ struct KnowledgeWorkspaceView: View {
                         }
                       }
                       .buttonStyle(.forgeGhost)
-                      .disabled(markingStaleId == detail.memory.id)
+                      .disabled(
+                        markingStaleId == detail.memory.id || model.repoId == nil
+                          || model.checkoutId == nil || detail.memory.scope.id.isEmpty)
 
                       Spacer()
                     }

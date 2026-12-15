@@ -36,7 +36,7 @@ extension NativeWorkspace {
       for candidateId in threadAccessOrder {
         guard loadedThreadIds.count > maxLoadedThreadsInMemory else { break }
         guard candidateId != selectedThreadId,
-          candidateId != activeConversationId,
+          !executionRegistry.isRunning(threadId: candidateId),
           !dirtyThreadIds.contains(candidateId),
           let idx = threads.firstIndex(where: { $0.id == candidateId }),
           threads[idx].pendingClientTurn == nil
@@ -65,50 +65,8 @@ extension NativeWorkspace {
     }
   }
 
-  @discardableResult
-  func persist() -> Bool {
-    syncActiveComposerDraftToSelectedThread()
-    do {
-      let threadRepositoryContext = selectedProjectId == nil && repoId == nil ? thread : nil
-      let essential = threads.filter {
-        $0.pendingClientTurn != nil || $0.id == selectedThreadId || $0.isPinned == true
-      }
-      let essentialIDs = Set(essential.map(\.id))
-      let retained = Array(
-        (essential + threads.filter { !essentialIDs.contains($0.id) }).prefix(100))
-
-      var idsToWrite = dirtyThreadIds
-      for item in retained {
-        if item.id == selectedThreadId && loadedThreadIds.contains(item.id) {
-          idsToWrite.insert(item.id)
-        } else if item.messages.count != (item.cachedMessageCount ?? 0) {
-          idsToWrite.insert(item.id)
-        }
-      }
-
-      try ThreadStorageEngine.persist(
-        threads: retained,
-        dirtyThreadIds: idsToWrite,
-        deletedThreadIds: deletedThreadIds,
-        selectedThreadId: selectedThreadId,
-        selectedProjectId: selectedProjectId,
-        repoId: repoId ?? threadRepositoryContext?.repoId,
-        checkoutId: checkoutId ?? threadRepositoryContext?.checkoutId,
-        bots: bots,
-        selectedBotId: selectedBotId,
-        to: store
-      )
-      for idx in threads.indices where idsToWrite.contains(threads[idx].id) {
-        threads[idx].cachedMessageCount = threads[idx].messages.count
-      }
-      dirtyThreadIds.removeAll()
-      deletedThreadIds.removeAll()
-      return true
-    } catch {
-      self.error = "无法保存会话：\(error.localizedDescription)"
-      return false
-    }
-  }
+  // Persistence methods live in `NativeWorkspace+Persistence.swift` and serialize
+  // all disk I/O off `@MainActor` via `ThreadPersistenceActor`.
   func newThread(
     provider providerOverride: String? = nil,
     requirementId: String? = nil,
@@ -119,10 +77,6 @@ extension NativeWorkspace {
     switchToAgentPage: Bool = true
   ) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
-    guard !busy else {
-      self.error = "请先停止正在运行的会话。"
-      return
-    }
     let resolvedBotId = botId ?? selectedBotId
     let targetBot = bots.first(where: { $0.id == resolvedBotId }) ?? activeBot
     let botProvider = targetBot.defaultProvider?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -299,8 +253,10 @@ extension NativeWorkspace {
   func duplicateThread(_ id: String) -> String? {
     guard !rejectConversationMutationDuringZenRefinement() else { return nil }
     ensureThreadLoaded(id)
-    guard !busy, let source = threads.first(where: { $0.id == id }) else {
-      if busy { error = "请先停止正在运行的会话。" }
+    guard !executionRegistry.isRunning(threadId: id),
+      let source = threads.first(where: { $0.id == id })
+    else {
+      if executionRegistry.isRunning(threadId: id) { error = "请先停止正在运行的会话。" }
       return nil
     }
     guard source.pendingClientTurn == nil else {
@@ -351,14 +307,6 @@ extension NativeWorkspace {
       return
     }
     if zenRefinementActive { return }
-    let isActiveConversation = Self.canNavigateToActiveConversation(
-      requestedThreadId: id, selectedThreadId: selectedThreadId,
-      activeConversationId: activeConversationId
-    )
-    if busy && !isActiveConversation {
-      self.error = "请先停止正在运行的会话。"
-      return
-    }
     ensureThreadLoaded(id)
     guard let item = threads.first(where: { $0.id == id }) else { return }
     let threadBotId = item.botId ?? ForgeBotProfile.defaultId
@@ -369,7 +317,11 @@ extension NativeWorkspace {
       ForgeMascotStore.shared.style = activeBotMascotStyle
     }
     if page != .agent { pushNavigationOrigin() }
-    activateThreadContext(item, refreshProjectContext: !busy, scrollToMessageId: messageId)
+    activateThreadContext(
+      item,
+      refreshProjectContext: !executionRegistry.isRunning(threadId: id),
+      scrollToMessageId: messageId
+    )
     zenMode = false
     page = .agent
     error = nil
@@ -470,7 +422,7 @@ extension NativeWorkspace {
       _ = rejectConversationMutationDuringZenRefinement()
       return
     }
-    guard activeConversationId != id else {
+    guard !executionRegistry.isRunning(threadId: id) else {
       self.error = "请先停止正在运行的会话。"
       return
     }

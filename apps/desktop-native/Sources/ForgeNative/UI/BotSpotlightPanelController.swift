@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Combine
 import ForgeExtensionHost
 import SwiftUI
 
@@ -17,7 +18,7 @@ final class BotSpotlightPanelController: NSObject {
   private var hotKeyHandlerRef: EventHandlerRef?
   private var localKeyMonitor: Any?
   private var resignObserver: NSObjectProtocol?
-  private var spotlightObserver: NSObjectProtocol?
+  private var spotlightCancellable: AnyCancellable?
 
   private static weak var sharedActiveController: BotSpotlightPanelController?
 
@@ -27,15 +28,12 @@ final class BotSpotlightPanelController: NSObject {
     super.init()
     Self.sharedActiveController = self
     registerGlobalHotKey()
-    spotlightObserver = NotificationCenter.default.addObserver(
-      forName: .forgeOpenBotSpotlight,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor in
-        self?.toggle()
+    spotlightCancellable = ForgeWindowRouter.shared.routes
+      .sink { [weak self] route in
+        if case .openBotSpotlight = route {
+          self?.toggle()
+        }
       }
-    }
   }
 
   deinit {
@@ -43,7 +41,7 @@ final class BotSpotlightPanelController: NSObject {
     if let hotKeyHandlerRef { RemoveEventHandler(hotKeyHandlerRef) }
     if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
     if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
-    if let spotlightObserver { NotificationCenter.default.removeObserver(spotlightObserver) }
+    spotlightCancellable?.cancel()
   }
 
   private func registerGlobalHotKey() {
@@ -111,8 +109,7 @@ final class BotSpotlightPanelController: NSObject {
 
   func expandToMainWindow() {
     hide()
-    NotificationCenter.default.post(
-      name: .forgeNavigateDestination, object: DetaillessDestination.bot)
+    ForgeWindowRouter.shared.navigate(to: DetaillessDestination.bot)
     NSApp.activate(ignoringOtherApps: true)
     if let mainWindow = NSApp.windows.first(where: {
       !($0 is BotSpotlightPanel) && $0.canBecomeMain
@@ -224,7 +221,6 @@ private struct BotSpotlightHostView: View {
 
 struct BotSpotlightView: View {
   @ObservedObject var workspace: NativeWorkspace
-  @ObservedObject private var streamState: AgentStreamState
   @ObservedObject private var composerState: ForgeComposerState
   @ObservedObject private var mascotStore = ForgeMascotStore.shared
   @Environment(\.forgeTheme) private var theme
@@ -241,7 +237,6 @@ struct BotSpotlightView: View {
     onExpandToMain: @escaping () -> Void
   ) {
     self._workspace = ObservedObject(wrappedValue: workspace)
-    self._streamState = ObservedObject(wrappedValue: workspace.streamState)
     self._composerState = ObservedObject(wrappedValue: workspace.composerState)
     self.onClose = onClose
     self.onExpandToMain = onExpandToMain
@@ -358,28 +353,10 @@ struct BotSpotlightView: View {
               }
 
               if workspace.isActiveThreadBusy {
-                VStack(alignment: .leading, spacing: 8) {
-                  HStack(spacing: 7) {
-                    Circle()
-                      .fill(theme.semantic.accent.color.opacity(0.85))
-                      .frame(width: 6, height: 6)
-                    Text(humanizedStatus)
-                      .font(.system(size: 12, weight: .medium))
-                      .foregroundStyle(theme.ink.secondary.color)
-                      .lineLimit(1)
-                  }
-                  if !workspace.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .isEmpty
-                  {
-                    ForgeContentRenderView(
-                      text: workspace.streamedAnswer,
-                      style: .from(theme),
-                      componentResolver: { id in
-                        workspace.extensionHost.resolveActiveComponent(id: id)
-                      }
-                    )
-                  }
-                }
+                BotSpotlightStreamingRow(
+                  workspace: workspace,
+                  streamState: workspace.streamState(for: workspace.selectedThreadId)
+                )
                 .id("spotlight-streaming")
               }
             }
@@ -438,7 +415,7 @@ struct BotSpotlightView: View {
             manageTitle: "管理 Bot…",
             onManageBots: {
               onExpandToMain()
-              NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+              ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
             },
             onDismiss: { botSwitcherPresented = false }
           )
@@ -477,6 +454,42 @@ struct BotSpotlightView: View {
     guard canSend else { return }
     Task {
       await workspace.sendOrAppendInBot()
+    }
+  }
+}
+
+private struct BotSpotlightStreamingRow: View {
+  @ObservedObject var workspace: NativeWorkspace
+  @ObservedObject var streamState: AgentStreamState
+  @Environment(\.forgeTheme) private var theme
+
+  private var humanizedStatus: String {
+    if !streamState.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return "正在回复…"
+    }
+    switch streamState.liveActivity?.phase {
+    case "tool": return "正在核对…"
+    case "thinking", "model": return "正在整理…"
+    default: return "正在思考…"
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 7) {
+        Circle().fill(theme.semantic.accent.color.opacity(0.85)).frame(width: 6, height: 6)
+        Text(humanizedStatus)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+          .lineLimit(1)
+      }
+      if !streamState.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        ForgeContentRenderView(
+          text: streamState.streamedAnswer,
+          style: .from(theme),
+          componentResolver: { workspace.extensionHost.resolveActiveComponent(id: $0) }
+        )
+      }
     }
   }
 }

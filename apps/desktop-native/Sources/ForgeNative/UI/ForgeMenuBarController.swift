@@ -100,14 +100,14 @@ final class ForgeMenuBarController: NSObject {
             mainWindow.makeKeyAndOrderFront(nil)
           }
           if let itemId = activityItemId, !itemId.isEmpty {
-            NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: itemId)
+            ForgeWindowRouter.shared.openActivityPanel(itemId: itemId)
           } else {
-            NotificationCenter.default.post(name: .forgeNavigateDestination, object: destination)
+            ForgeWindowRouter.shared.navigate(to: destination)
           }
         },
         onOpenSpotlight: { [weak self] in
           self?.closePopover()
-          NotificationCenter.default.post(name: .forgeOpenBotSpotlight, object: nil)
+          ForgeWindowRouter.shared.send(.openBotSpotlight)
         }
       )
     )
@@ -115,7 +115,7 @@ final class ForgeMenuBarController: NSObject {
 
   private func bindWorkspace() {
     Publishers.CombineLatest4(
-      workspace.$busy,
+      workspace.executionRegistry.$runningThreadIds,
       workspace.$planningAutopilotStatuses,
       workspace.$userRequests,
       workspace.$records
@@ -138,7 +138,7 @@ final class ForgeMenuBarController: NSObject {
     let activeItems = workspace.cachedScopedActivityItems
     let hasActiveTask = activeItems.contains(where: { $0.actuallyRunning })
     let pending = workspace.cachedPendingDecisionCards.count
-    return (workspace.busy || hasActiveTask, pending)
+    return (workspace.hasAnyRunningExecution || hasActiveTask, pending)
   }
 
   private func refreshStatusAppearance() {
@@ -252,7 +252,6 @@ final class ForgeMenuBarController: NSObject {
 
 private struct ForgeMenuBarPopoverHostView: View {
   @ObservedObject var workspace: NativeWorkspace
-  @ObservedObject private var streamState: AgentStreamState
   @ObservedObject var appearanceStore: ForgeAppearanceStore
   @Environment(\.colorScheme) private var systemColorScheme
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
@@ -265,7 +264,6 @@ private struct ForgeMenuBarPopoverHostView: View {
     onOpenSpotlight: @escaping () -> Void
   ) {
     self._workspace = ObservedObject(wrappedValue: workspace)
-    self._streamState = ObservedObject(wrappedValue: workspace.streamState)
     self._appearanceStore = ObservedObject(wrappedValue: appearanceStore)
     self.onOpenMainWindow = onOpenMainWindow
     self.onOpenSpotlight = onOpenSpotlight
@@ -310,7 +308,7 @@ private struct ForgeMenuBarPopoverView: View {
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
-        if workspace.busy || activeTasks.contains(where: { $0.actuallyRunning }) {
+        if workspace.hasAnyRunningExecution || activeTasks.contains(where: { $0.actuallyRunning }) {
           ForgeMetaBadge(text: "执行中", tone: .caution, showDot: true)
         } else if !pendingDecisions.isEmpty {
           ForgeMetaBadge(text: "待确认 \(pendingDecisions.count)", tone: .caution, showDot: true)
@@ -345,23 +343,31 @@ private struct ForgeMenuBarPopoverView: View {
 
       ForgeScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          if workspace.busy {
+          if workspace.hasAnyRunningExecution {
+            let runningThreadId =
+              workspace.selectedThreadId.flatMap { workspace.isThreadRunning($0) ? $0 : nil }
+              ?? workspace.runningThreadIds.first
+            let runningStream = workspace.streamState(for: runningThreadId)
             Button {
               onOpenMainWindow(.bot, nil)
             } label: {
               HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 VStack(alignment: .leading, spacing: 2) {
-                  Text("Bot 当前对话")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.ink.primary.color)
+                  Text(
+                    workspace.runningThreadIds.count > 1
+                      ? "Bot 对话执行中 (\(workspace.runningThreadIds.count))"
+                      : "Bot 当前对话"
+                  )
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(theme.ink.primary.color)
                   Text(
                     BotLiveFeedbackProjection.liveStatusLine(
-                      busy: workspace.busy,
-                      liveActivity: workspace.liveActivity,
+                      busy: true,
+                      liveActivity: runningStream.liveActivity,
                       admissionReceipt: nil,
                       hasPendingDecision: !pendingDecisions.isEmpty,
-                      hasStreamedAnswer: !workspace.streamedAnswer.trimmingCharacters(
+                      hasStreamedAnswer: !runningStream.streamedAnswer.trimmingCharacters(
                         in: .whitespacesAndNewlines
                       ).isEmpty
                     ) ?? "正在处理中…"

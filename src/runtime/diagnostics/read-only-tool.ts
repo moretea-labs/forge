@@ -1,5 +1,5 @@
 import type { RepositoryRecord } from '../../core/repository/types';
-import { loadMcpRuntimeState } from '../../../adapters/mcp/auth';
+import { loadMcpRuntimeState } from '../control-plane/mcp-auth-store';
 import { listControllerChecks } from '../execution/process-runtime/check-runner';
 import { listLocalBridgeJobSnapshots } from '../local-bridge/read-model';
 import { inspectRepositoryRuntimeStorage } from '../repositories/runtime-storage';

@@ -152,10 +152,8 @@ import {
   verifyRecoveryConnector,
 } from '../../src/cli/commands/recovery';
 import { FORGE_VERSION } from '../../src/version';
-import {
-  defaultUserControllerHomeForMigration,
-  scheduleRecoveryControllerHomeMigration,
-} from '../../src/runtime/standalone-recovery/controller-home-migration';
+import { defaultUserControllerHomeForMigration } from '../../src/runtime/standalone-recovery/controller-home-migration';
+import { scheduleRecoveryControllerHomeMigration } from '../../src/runtime/standalone-recovery/controller-home-migration-worker';
 import { ensureMcpControllerHomeOAuthPassphrase, writeMcpServiceLocalConfig } from '../../adapters/mcp/auth';
 import {
   acquireRecoveryReleaseLock,

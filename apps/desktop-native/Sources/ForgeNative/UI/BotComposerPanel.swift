@@ -519,7 +519,7 @@ struct BotComposerPanel: View {
 
       routingMenuItem(title: "全局路由策略…", isSelected: false, muted: true) {
         showRoutingPopover = false
-        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.models)
+        ForgeWindowRouter.shared.openSettings(SettingsTab.models)
       }
 
       Rectangle()

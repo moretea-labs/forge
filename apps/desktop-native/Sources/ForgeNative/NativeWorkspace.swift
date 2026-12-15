@@ -39,6 +39,8 @@ final class NativeWorkspace: ObservableObject {
     }
   }
   var draftSaveTask: Task<Void, Never>?
+  static var persistenceSequenceClock: UInt64 = 0
+  var lastPersistenceTask: Task<Void, Never>?
   var loadedThreadIds: Set<String> = []
   var threadAccessOrder: [String] = []
   var dirtyThreadIds: Set<String> = []
@@ -56,40 +58,19 @@ final class NativeWorkspace: ObservableObject {
     draftSaveTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(400))
       guard !Task.isCancelled, let self else { return }
-      let activeDraft = self.composerState.text.isEmpty ? nil : self.composerState.text
-      let entries = self.threads.prefix(100).map { item -> ThreadIndexEntry in
-        var copy = item
-        if copy.id == self.selectedThreadId { copy.pendingDraft = activeDraft }
-        return ThreadIndexEntry(from: copy)
-      }
-      let index = ThreadStorageIndex(
-        entries: entries,
-        selectedThreadId: self.selectedThreadId,
-        selectedProjectId: self.selectedProjectId,
-        repoId: self.repoId,
-        checkoutId: self.checkoutId,
-        bots: self.bots,
-        selectedBotId: self.selectedBotId
-      )
-      let storeURL = self.store
-      Task.detached(priority: .utility) {
-        await ThreadPersistenceActor.shared.writeIndex(index, to: storeURL)
-      }
+      let snapshot = self.makePersistenceSnapshot(includeDirtyMessages: false)
+      self.enqueuePersistenceSnapshot(snapshot, surfaceErrors: false)
     }
   }
   @Published var userRequests: [UserRequestDetail] = [] { didSet { projectionRevision &+= 1 } }
   let userRequestsStatusStore = UserRequestsStatusStore()
   var userRequestsRequestGeneration = 0
   var userRequestsLoadingRepoId: String?
-  @Published var busy = false
-  @Published var activeConversationId: String?
+  let executionRegistry = ExecutionSessionRegistry()
+  private var executionRegistrySyncCancellable: AnyCancellable?
   var activeConversationGeneration = 0
-  var activeApiTurn: ForgeApiTurn?
   var conversationScrollRevision = 0
-  var knowledgeRecallPending = false
   var sessionRecalledThreadIds: Set<String> = []
-  var activeKnowledgeRecall: Task<KnowledgeRecallDetail, Error>?
-  var cancelRequestedBeforeTurn = false
   var repositoryAccessRequestGeneration = 0
   var pendingImageURLs: [URL] {
     get { (thread?.pendingImagePaths ?? []).map { URL(fileURLWithPath: $0) } }
@@ -130,7 +111,27 @@ final class NativeWorkspace: ObservableObject {
   }
   var agentChangesRequestGeneration = 0
   var projectContextGeneration = 0
-  let streamState = AgentStreamState()
+  var streamState: AgentStreamState { executionRegistry.streamState(for: selectedThreadId) }
+  func streamState(for threadId: String?) -> AgentStreamState {
+    executionRegistry.streamState(for: threadId)
+  }
+  var busy: Bool { isSelectedThreadBusy }
+  var isSelectedThreadBusy: Bool { executionRegistry.isRunning(threadId: selectedThreadId) }
+  var hasAnyRunningExecution: Bool { executionRegistry.hasAnyRunning }
+  var runningThreadIds: Set<String> { executionRegistry.runningThreadIds }
+  var runningBotIds: Set<String> { executionRegistry.runningBotIds }
+  var activeConversationId: String? {
+    if let selectedThreadId, executionRegistry.isRunning(threadId: selectedThreadId) {
+      return selectedThreadId
+    }
+    return executionRegistry.runningThreadIds.first
+  }
+  func isThreadRunning(_ threadId: String?) -> Bool {
+    executionRegistry.isRunning(threadId: threadId)
+  }
+  func isBotRunning(_ botId: String) -> Bool {
+    executionRegistry.isBotRunning(botId)
+  }
   struct BotFollowUpItem: Identifiable, Equatable {
     let id = UUID()
     let botId: String
@@ -147,9 +148,7 @@ final class NativeWorkspace: ObservableObject {
     return pendingBotFollowUps.filter { $0.botId == selectedBotId && $0.threadId == threadId }
   }
 
-  var isActiveThreadBusy: Bool {
-    busy && (activeConversationId == nil || activeConversationId == selectedThreadId)
-  }
+  var isActiveThreadBusy: Bool { isSelectedThreadBusy }
 
   var connection: String {
     Self.connectionLabel(connectionStatus, loading: connectionLoading)
@@ -195,6 +194,9 @@ final class NativeWorkspace: ObservableObject {
       store
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("ForgeNative/conversations.json")
+    executionRegistrySyncCancellable = executionRegistry.objectWillChange.sink { [weak self] _ in
+      self?.objectWillChange.send()
+    }
     if let loaded = ThreadStorageEngine.loadInitial(from: self.store) {
       let savedThreads = Array(loaded.threads.prefix(100))
       let interrupted = savedThreads.contains { $0.pendingClientTurn != nil }

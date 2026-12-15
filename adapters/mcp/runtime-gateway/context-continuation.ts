@@ -21,32 +21,9 @@ import {
   type BoundedContextItem,
 } from '../../../src/runtime/context/intent-context-resolver';
 
-// Bounded in-memory session dedup cache (keyed by repoId + checkoutId) so
-// repeated continuation/recall calls do not spam already-delivered knowledge.
-const SESSION_PRESENTED_KNOWLEDGE = new Map<string, { ids: Set<string>; updatedAt: number }>();
-const SESSION_DEDUP_TTL_MS = 30 * 60 * 1_000;
-
-function presentedSetFor(sessionKey: string): Set<string> {
-  const now = Date.now();
-  const existing = SESSION_PRESENTED_KNOWLEDGE.get(sessionKey);
-  if (existing && now - existing.updatedAt < SESSION_DEDUP_TTL_MS) {
-    existing.updatedAt = now;
-    return existing.ids;
-  }
-  const fresh = new Set<string>();
-  SESSION_PRESENTED_KNOWLEDGE.set(sessionKey, { ids: fresh, updatedAt: now });
-  if (SESSION_PRESENTED_KNOWLEDGE.size > 64) {
-    for (const [key, entry] of SESSION_PRESENTED_KNOWLEDGE) {
-      if (now - entry.updatedAt >= SESSION_DEDUP_TTL_MS) SESSION_PRESENTED_KNOWLEDGE.delete(key);
-    }
-  }
-  return fresh;
-}
-
-export function resetContextualSessionDedup(sessionKey?: string): void {
-  if (sessionKey) SESSION_PRESENTED_KNOWLEDGE.delete(sessionKey);
-  else SESSION_PRESENTED_KNOWLEDGE.clear();
-}
+// Context reads are advisory and repeatable. A repository or transport
+// session is not proof that a knowledge unit was delivered to a model.
+// Deduplication is local to the returned working set.
 
 export interface RhContextContinuationProjectResult {
   projectId?: string;
@@ -139,7 +116,7 @@ export function rhContextContinuationProject(
 /**
  * Multi-signal contextual knowledge activation for startup, continuation, and
  * explicit rh_context reads. Merges Cognitive memory/knowledge with versioned
- * first-party knowledge packs under strict item/byte budgets and session dedup.
+ * first-party knowledge packs under strict item/byte budgets and per-result dedup.
  */
 export async function activateContextualKnowledgeForRepository(
   ctx: MultiRepositoryMcpToolContext,
@@ -151,7 +128,6 @@ export async function activateContextualKnowledgeForRepository(
     continuationProject?: RhContextContinuationProjectResult;
     maxItems?: number;
     maxBytes?: number;
-    enableSessionDedup?: boolean;
   } = {},
 ): Promise<{
   advisoryOnly: true;
@@ -167,8 +143,6 @@ export async function activateContextualKnowledgeForRepository(
   gaps: string[];
 }> {
   const project = options.continuationProject ?? rhContextContinuationProject(ctx, repository);
-  const sessionKey = `${ctx.controllerHome}:${repository.repoId}:${repository.activeCheckoutId}`;
-  const presented = options.enableSessionDedup ? presentedSetFor(sessionKey) : undefined;
   const signals = buildWorkingContextSignals({
     controllerHome: ctx.controllerHome,
     repoId: repository.repoId,
@@ -178,7 +152,6 @@ export async function activateContextualKnowledgeForRepository(
     repoRoot: repository.canonicalRoot,
     workingFiles: options.workingFiles,
     userQuery: options.userQuery,
-    alreadyPresentedIds: presented,
   });
 
   const recallQuery = buildMultiSignalRecallQuery(signals);
@@ -208,18 +181,21 @@ export async function activateContextualKnowledgeForRepository(
   let dedupedCount = 0;
   const merged: BoundedContextItem[] = [];
   let bytes = 0;
+  const included = new Set<string>();
+  const identity = (item: BoundedContextItem) => JSON.stringify([item.scope.kind, item.scope.id, item.memoryId]);
 
   for (const item of cognitive?.items ?? []) {
-    const key = `${item.memoryId}@r${item.revision}`;
-    if (presented?.has(key)) {
+    const key = identity(item);
+    if (included.has(key)) {
       dedupedCount += 1;
       continue;
     }
     const itemBytes = Buffer.byteLength(item.text, 'utf8') + 128;
-    if (merged.length >= maxItems || (merged.length > 0 && bytes + itemBytes > maxBytes)) break;
+    if (merged.length >= maxItems) break;
+    if (bytes + itemBytes > maxBytes) continue;
     merged.push(item);
     bytes += itemBytes;
-    presented?.add(key);
+    included.add(key);
   }
 
   const remainingItems = Math.max(0, maxItems - merged.length);
@@ -235,10 +211,15 @@ export async function activateContextualKnowledgeForRepository(
   for (const item of firstParty.items) {
     if (merged.length >= maxItems) break;
     const itemBytes = Buffer.byteLength(item.text, 'utf8') + 128;
-    if (merged.length > 0 && bytes + itemBytes > maxBytes) break;
+    const key = identity(item);
+    if (included.has(key)) {
+      dedupedCount += 1;
+      continue;
+    }
+    if (bytes + itemBytes > maxBytes) continue;
     merged.push(item);
     bytes += itemBytes;
-    presented?.add(item.memoryId);
+    included.add(key);
   }
 
   return {

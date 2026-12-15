@@ -153,7 +153,7 @@ struct ForgeShellView: View {
                 sidebarCollapsed = true
               }
               selectDestination(.bot)
-              NotificationCenter.default.post(name: .forgeReturnToMessage, object: messageId)
+              ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             }
           },
           onContinueInBot: { itemId in
@@ -222,108 +222,88 @@ struct ForgeShellView: View {
 
   private var navigationSurface: some View {
     shellLayout
-      .onReceive(NotificationCenter.default.publisher(for: .forgeNavigateDestination)) { note in
-        guard let next = note.object as? DetaillessDestination else { return }
-        selectDestination(next)
+      .onReceive(ForgeWindowRouter.shared.routes) { route in
+        handleWindowRoute(route)
       }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSettings)) { _ in
-        if isSettingsSurface {
-          returnFromSettings()
-        } else {
-          selectDestination(.settings)
-        }
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenCredentialVault)) { _ in
-        settingsTab = .credentials
-        selectDestination(.settings)
-      }
+  }
 
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSettingsTab)) { note in
-        if let target = note.object as? SettingsTab {
-          settingsTab = target
-        }
+  private func handleWindowRoute(_ route: ForgeWindowRoute) {
+    switch route {
+    case .navigateDestination(let next):
+      selectDestination(next)
+    case .toggleSettings:
+      if isSettingsSurface {
+        returnFromSettings()
+      } else {
         selectDestination(.settings)
       }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityMode)) { note in
-        if let target = note.object as? ActivityFilterTab {
-          activityFilter = target
+    case .openCredentialVault:
+      settingsTab = .credentials
+      selectDestination(.settings)
+    case .openSettingsTab(let target):
+      settingsTab = target
+      selectDestination(.settings)
+    case .openActivityMode(let target):
+      activityFilter = target
+      selectDestination(.activity)
+    case .openActivityItem(let itemId):
+      if !itemId.isEmpty {
+        activityFilter = .all
+        selectedActivityItemId = itemId
+      }
+      selectDestination(.activity)
+    case .openExtensionsTab(let target):
+      extensionsTab = target
+      selectDestination(.plugins)
+    case .openSubsystem(let id):
+      openSubsystem(id)
+    case .openAutomationTab(let tab):
+      automationTab = tab
+      selectDestination(.workflows)
+    case .openWorkflowCanvas(let wfId):
+      automationTab = .workflows
+      if let wfId, !wfId.isEmpty {
+        navigationStore.pendingCanvasWorkflowId = wfId
+      }
+      selectDestination(.workflows)
+    case .toggleSidebar:
+      toggleSidebarMode()
+    case .toggleInspector:
+      if destination != .bot || activeSubsystemId != nil { selectDestination(.bot) }
+      withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+        if clientMode == .bot {
+          captureBotReturnAnchor()
+          clientModeRaw = ForgeClientMode.agent.rawValue
+          sidebarCollapsed = false
+          inspectorVisible = true
+        } else {
+          inspectorVisible.toggle()
         }
-        selectDestination(.activity)
       }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityItem)) { note in
-        if let itemId = note.object as? String, !itemId.isEmpty {
-          activityFilter = .all
-          selectedActivityItemId = itemId
-        }
-        selectDestination(.activity)
+    case .toggleCommandPalette:
+      withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+        commandPaletteShown.toggle()
+        if commandPaletteShown { commandQuery = "" }
       }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenExtensionsTab)) { note in
-        if let target = note.object as? ExtensionsHubTab {
-          extensionsTab = target
-        }
-        selectDestination(.plugins)
+    case .openActivityPanel(let req):
+      activityReturnClientMode = clientMode
+      if clientMode == .bot {
+        captureBotReturnAnchor(messageId: req.sourceMessageId, sourceLabel: req.itemId)
+        clientModeRaw = ForgeClientMode.agent.rawValue
+        sidebarCollapsed = false
       }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenSubsystem)) { note in
-        guard let id = note.object as? String else { return }
-        openSubsystem(id)
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenAutomationTab)) { note in
-        guard let tab = note.object as? AutomationTab else { return }
-        automationTab = tab
-        selectDestination(.workflows)
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenWorkflowCanvas)) { note in
-        automationTab = .workflows
-        if let wfId = note.object as? String, !wfId.isEmpty {
-          navigationStore.pendingCanvasWorkflowId = wfId
-        }
-        selectDestination(.workflows)
-      }
+      if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
+      activityReturnMessageId = req.sourceMessageId
+      activityPanelOpen = true
+    case .summonBot(let req):
+      summonBotRequest = req
+    case .toggleBrowserSplit, .openBrowserPane, .returnToMessage, .openBotSpotlight:
+      break
+    }
   }
 
   var body: some View {
     navigationSurface
-      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleSidebar)) { _ in
-        toggleSidebarMode()
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleInspector)) { _ in
-        if destination != .bot || activeSubsystemId != nil { selectDestination(.bot) }
-        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-          if clientMode == .bot {
-            captureBotReturnAnchor()
-            clientModeRaw = ForgeClientMode.agent.rawValue
-            sidebarCollapsed = false
-            inspectorVisible = true
-          } else {
-            inspectorVisible.toggle()
-          }
-        }
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeToggleCommandPalette)) { _ in
-        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-          commandPaletteShown.toggle()
-          if commandPaletteShown { commandQuery = "" }
-        }
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .forgeOpenActivityPanel)) { note in
-        activityReturnClientMode = clientMode
-        let req = note.object as? ForgeActivityOpenRequest
-        if clientMode == .bot {
-          captureBotReturnAnchor(messageId: req?.sourceMessageId, sourceLabel: req?.itemId)
-          clientModeRaw = ForgeClientMode.agent.rawValue
-          sidebarCollapsed = false
-        }
-        if let req {
-          if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
-          activityReturnMessageId = req.sourceMessageId
-        } else {
-          if let itemId = note.object as? String, !itemId.isEmpty {
-            activityPanelSelectedId = itemId
-          }
-          activityReturnMessageId = nil
-        }
-        activityPanelOpen = true
-      }
       .overlay(alignment: .topTrailing) {
         if !activityPanelOpen && showsGlobalActivityCorner {
           ForgeShellActivityCornerView(
@@ -348,6 +328,11 @@ struct ForgeShellView: View {
           bots: model.bots,
           initialBotId: model.selectedBotId,
           isBusy: model.busy,
+          rightRailReservedWidth: (browserSplitOpen && destination != .browser
+            && !isSettingsSurface)
+            ? 460
+            : ((activityPanelOpen && showsGlobalActivityCorner)
+              ? 368 : (inspectorVisible && destination == .bot ? 340 : 0)),
           request: req,
           onSend: { botId, trimmed in
             if botId != model.selectedBotId {
@@ -357,7 +342,11 @@ struct ForgeShellView: View {
               model.newThread(botId: botId, switchToAgentPage: false)
             }
             model.draft = trimmed
-            Task { await model.send() }
+            Task { await model.sendOrAppendInBot() }
+          },
+          onOpenConversation: {
+            summonBotRequest = nil
+            selectDestination(.bot)
           },
           onDismiss: { summonBotRequest = nil }
         )
@@ -376,15 +365,7 @@ struct ForgeShellView: View {
         )
       }
     }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeSummonBot)) { note in
-      if let req = note.object as? ForgeBotSummonRequest {
-        summonBotRequest = req
-      } else if let prompt = note.object as? String {
-        summonBotRequest = ForgeBotSummonRequest(prompt: prompt)
-      } else {
-        summonBotRequest = ForgeBotSummonRequest()
-      }
-    }
+
   }
 
   private func pushHistoryIfNeeded() {
@@ -520,6 +501,9 @@ struct ForgeShellView: View {
         returnLabel: destination == .plugins ? "返回扩展中心" : "关闭子系统",
         onClose: {
           activeSubsystemId = nil
+          if backHistory.last?.subsystemId == nil && backHistory.last?.destination == destination {
+            _ = backHistory.popLast()
+          }
         }
       )
     } else {
@@ -543,6 +527,7 @@ struct ForgeShellView: View {
           onContinueTask: { requirementId in
             guard await model.prepareGlobalTaskConversation(requirementId) else { return false }
             clientModeRaw = ForgeClientMode.bot.rawValue
+            sidebarCollapsed = true
             selectDestination(.bot)
             return true
           }
@@ -616,9 +601,14 @@ struct ForgeShellView: View {
       return
     }
     withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-      if clientMode == .bot && sidebarCollapsed { captureBotReturnAnchor() }
+      let isConversationSurface = (destination == .bot && activeSubsystemId == nil)
+      if isConversationSurface && clientMode == .bot && sidebarCollapsed {
+        captureBotReturnAnchor()
+      }
       sidebarCollapsed.toggle()
-      clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue
+      if isConversationSurface {
+        clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue
+      }
       if sidebarCollapsed {
         navigationStore.botReturnAnchor = nil
         inspectorVisible = false

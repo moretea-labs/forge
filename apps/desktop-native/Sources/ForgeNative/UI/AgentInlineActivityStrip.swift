@@ -38,7 +38,7 @@ struct AgentInlineActivityStrip: View {
 
         if let firstTask = activeAutopilotItems.first {
           Button("前往活动") {
-            NotificationCenter.default.post(name: .forgeOpenActivityItem, object: firstTask.id)
+            ForgeWindowRouter.shared.openActivityItem(firstTask.id)
           }
           .buttonStyle(.forgeGhost)
         }
@@ -53,8 +53,7 @@ struct AgentInlineActivityStrip: View {
         }
 
         Button("查看活动") {
-          NotificationCenter.default.post(
-            name: .forgeOpenActivityPanel, object: activeAutopilotItems.first?.id)
+          ForgeWindowRouter.shared.openActivityPanel(itemId: activeAutopilotItems.first?.id)
         }
         .buttonStyle(.forgeGhost)
       }

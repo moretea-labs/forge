@@ -405,4 +405,16 @@ final class ForgeBrowserHostTests: XCTestCase {
     }
     XCTAssertEqual(restoredCount, 1)
   }
+
+  @MainActor
+  func testTabSessionRecordsDiagnosticAndClearsLoadingOnWebContentTermination() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab = try store.openTab(urlString: "about:blank", background: false)
+    let session = try XCTUnwrap(store.sessions[tab.id])
+    session.snapshot.isLoading = true
+    session.webViewWebContentProcessDidTerminate(session.webView)
+
+    XCTAssertFalse(session.snapshot.isLoading)
+    XCTAssertEqual(session.diagnostics.last?.kind, "webcontent_terminated")
+  }
 }

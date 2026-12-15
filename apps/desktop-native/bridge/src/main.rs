@@ -2,6 +2,7 @@
 
 mod native_bridge;
 mod managed_keychain;
+mod mcp_client;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -9,7 +10,9 @@ use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 use std::{collections::HashMap, env, fs, path::{Path, PathBuf}, process::Command, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
-const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
+use mcp_client::{call_mcp_tool, request_id};
+#[cfg(test)]
+use mcp_client::parse_mcp_payload;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,140 +118,6 @@ fn recovery_connection() -> Result<RecoveryConnection, String> {
 
 fn path_within(path: &Path, root: &Path) -> bool {
     path == root || path.strip_prefix(root).is_ok()
-}
-
-fn request_id(prefix: &str) -> String {
-    let millis = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-    format!("forge-desktop-{prefix}-{}-{millis}", std::process::id())
-}
-
-fn parse_mcp_payload(body: &str, content_type: &str, error_prefix: &str) -> Result<Value, String> {
-    let source = if content_type.contains("text/event-stream") {
-        body.lines()
-            .filter_map(|line| line.strip_prefix("data:").map(str::trim))
-            .find(|data| !data.is_empty() && *data != "[DONE]")
-            .ok_or_else(|| format!("{error_prefix}_RESPONSE_INVALID"))?
-    } else {
-        body.trim()
-    };
-    serde_json::from_str(source).map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))
-}
-
-async fn read_mcp_payload(response: reqwest::Response, error_prefix: &str) -> Result<Value, String> {
-    let content_type = response.headers()
-        .get("content-type").and_then(|value| value.to_str().ok())
-        .unwrap_or("").to_string();
-    let payload = response.bytes().await
-        .map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))?;
-    if payload.len() > 8 * 1024 * 1024 {
-        return Err(format!("{error_prefix}_RESPONSE_TOO_LARGE"));
-    }
-    let body = std::str::from_utf8(&payload)
-        .map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))?;
-    parse_mcp_payload(body, &content_type, error_prefix)
-}
-
-async fn call_mcp_tool(
-    endpoint: &str,
-    token: &str,
-    name: &str,
-    arguments: Value,
-    error_prefix: &str,
-) -> Result<Value, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::none())
-        .build().map_err(|_| format!("{error_prefix}_CLIENT_FAILED"))?;
-    let post = |body: Value, version: &str, session: Option<&str>| {
-        let mut request = client.post(endpoint)
-            .bearer_auth(token)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", version)
-            .json(&body);
-        if let Some(session) = session {
-            request = request.header("Mcp-Session-Id", session);
-        }
-        request
-    };
-    let initialized = post(json!({
-        "jsonrpc": "2.0",
-        "id": request_id("mcp-init"),
-        "method": "initialize",
-        "params": {
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": { "name": "forge-desktop", "version": env!("CARGO_PKG_VERSION") }
-        }
-    }), MCP_PROTOCOL_VERSION, None).send().await
-        .map_err(|_| format!("{error_prefix}_UNREACHABLE"))?;
-    let session_id = initialized.headers()
-        .get("mcp-session-id").and_then(|value| value.to_str().ok())
-        .filter(|value| !value.trim().is_empty()).map(str::to_owned);
-    let initialized_status = initialized.status();
-    let operation = async {
-        if !initialized_status.is_success() {
-            return Err(format!("{error_prefix}_HTTP_{}", initialized_status.as_u16()));
-        }
-        let reply = read_mcp_payload(initialized, error_prefix).await?;
-        if let Some(error) = reply.get("error") {
-            return Err(format!("{error_prefix}_INITIALIZE_RPC_ERROR:{}", error.get("code").and_then(Value::as_i64).unwrap_or_default()));
-        }
-        let negotiated_version = reply.pointer("/result/protocolVersion")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("{error_prefix}_PROTOCOL_VERSION_MISSING"))?;
-        if !matches!(negotiated_version, "2025-11-25" | "2025-06-18") {
-            return Err(format!("{error_prefix}_PROTOCOL_VERSION_UNSUPPORTED"));
-        }
-        let notified = post(json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized"
-        }), negotiated_version, session_id.as_deref()).send().await
-            .map_err(|_| format!("{error_prefix}_UNREACHABLE"))?;
-        if !notified.status().is_success() {
-            return Err(format!("{error_prefix}_INITIALIZED_HTTP_{}", notified.status().as_u16()));
-        }
-        let response = post(json!({
-            "jsonrpc": "2.0",
-            "id": request_id("mcp-tool"),
-            "method": "tools/call",
-            "params": { "name": name, "arguments": arguments }
-        }), negotiated_version, session_id.as_deref()).timeout(std::time::Duration::from_secs(90)).send().await
-            .map_err(|_| format!("{error_prefix}_UNREACHABLE"))?;
-        if !response.status().is_success() {
-            return Err(format!("{error_prefix}_HTTP_{}", response.status().as_u16()));
-        }
-        let rpc = read_mcp_payload(response, error_prefix).await?;
-        if let Some(error) = rpc.get("error") {
-            let code = error.get("code").and_then(Value::as_i64).unwrap_or_default();
-            return Err(format!("{error_prefix}_RPC_ERROR:{code}"));
-        }
-        let result = rpc.get("result").ok_or_else(|| format!("{error_prefix}_RESULT_MISSING"))?;
-        if result.get("isError").and_then(Value::as_bool) == Some(true) {
-            if let Some(code) = result.pointer("/structuredContent/error/code").and_then(Value::as_str) {
-                return Err(code.to_string());
-            }
-            return Err(format!("{error_prefix}_TOOL_FAILED"));
-        }
-        if let Some(structured) = result.get("structuredContent") {
-            return Ok(structured.clone());
-        }
-        let text = result.get("content").and_then(Value::as_array)
-            .and_then(|items| items.iter().find(|item| item.get("type").and_then(Value::as_str) == Some("text")))
-            .and_then(|item| item.get("text")).and_then(Value::as_str)
-            .ok_or_else(|| format!("{error_prefix}_STRUCTURED_CONTENT_MISSING"))?;
-        serde_json::from_str(text).map_err(|_| format!("{error_prefix}_TOOL_RESULT_INVALID"))
-    }.await;
-
-    // Runtime owns MCP sessions. Always end the transient transport session,
-    // including after an RPC/projection error; none is retained by the client.
-    if let Some(session_id) = session_id {
-        let _ = client.delete(endpoint).bearer_auth(token)
-            .header("Mcp-Session-Id", session_id)
-            .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
-            .send().await;
-    }
-    operation
 }
 
 async fn call_runtime_tool(name: &str, arguments: Value) -> Result<Value, String> {

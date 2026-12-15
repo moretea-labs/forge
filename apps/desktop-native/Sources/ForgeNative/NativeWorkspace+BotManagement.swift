@@ -14,10 +14,6 @@ extension NativeWorkspace {
     boundWorkspaceIds: [String]? = nil
   ) -> ForgeBotProfile? {
     guard !rejectConversationMutationDuringZenRefinement() else { return nil }
-    guard !busy else {
-      self.error = "请先停止正在运行的会话，再新建 Bot。"
-      return nil
-    }
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let botName = trimmed.isEmpty ? "Bot \(bots.count + 1)" : trimmed
     let cleanRole = roleSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -102,8 +98,8 @@ extension NativeWorkspace {
   @discardableResult
   func deleteBot(_ botId: String) -> Bool {
     guard !rejectConversationMutationDuringZenRefinement() else { return false }
-    guard !busy else {
-      self.error = "请先停止正在运行的会话，再删除 Bot。"
+    guard !executionRegistry.isBotRunning(botId) else {
+      self.error = "请先停止该 Bot 中正在运行的会话，再删除 Bot。"
       return false
     }
     guard botId != ForgeBotProfile.defaultId, bots.count > 1,
@@ -152,10 +148,6 @@ extension NativeWorkspace {
     if selectedBotId == botId, let current = thread,
       (current.botId ?? ForgeBotProfile.defaultId) == botId
     {
-      return
-    }
-    guard !busy else {
-      self.error = "请先停止正在运行的会话，再切换 Bot。"
       return
     }
     let previousBotId = selectedBotId

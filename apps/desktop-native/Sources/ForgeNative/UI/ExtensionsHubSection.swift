@@ -349,7 +349,7 @@ struct ForgeExtensionsGalleryView: View {
         if filterKind == .component {
           previewComponent = entry
         } else if filterKind == .subsystem && entry.enabled {
-          NotificationCenter.default.post(name: .forgeOpenSubsystem, object: entry.id)
+          ForgeWindowRouter.shared.openSubsystem(entry.id)
         }
       }
 
@@ -406,7 +406,7 @@ struct ForgeExtensionsGalleryView: View {
 
           if filterKind == .subsystem && entry.enabled {
             Button("打开") {
-              NotificationCenter.default.post(name: .forgeOpenSubsystem, object: entry.id)
+              ForgeWindowRouter.shared.openSubsystem(entry.id)
             }
             .buttonStyle(.forgeSecondary)
           }
@@ -465,10 +465,8 @@ struct ForgeExtensionsGalleryView: View {
   // MARK: - Actions
 
   private func openInBotDraft(_ prompt: String, contextTitle: String? = nil) {
-    NotificationCenter.default.post(
-      name: .forgeSummonBot,
-      object: ForgeBotSummonRequest(prompt: prompt, contextTitle: contextTitle)
-    )
+    ForgeWindowRouter.shared.summonBot(
+      ForgeBotSummonRequest(prompt: prompt, contextTitle: contextTitle))
   }
 
   private func loadCatalog() async {

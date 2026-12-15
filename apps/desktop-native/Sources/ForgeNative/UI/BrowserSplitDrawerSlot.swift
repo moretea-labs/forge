@@ -15,7 +15,7 @@ struct BrowserPaneHeaderToggleButton: View {
 
   var body: some View {
     Button {
-      NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+      ForgeWindowRouter.shared.send(.toggleBrowserSplit)
     } label: {
       ZStack(alignment: .topTrailing) {
         ForgeIcon(systemName: "globe", size: 13)
@@ -67,12 +67,15 @@ struct BrowserSplitDrawerSlot: View {
         .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
       }
     }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeToggleBrowserSplit)) { _ in
-      handlePaneRequest(ForgeBrowserPaneRequest(action: .toggle))
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .forgeOpenBrowserPane)) { note in
-      let req = (note.object as? ForgeBrowserPaneRequest) ?? ForgeBrowserPaneRequest(action: .open)
-      handlePaneRequest(req)
+    .onReceive(ForgeWindowRouter.shared.routes) { route in
+      switch route {
+      case .toggleBrowserSplit:
+        handlePaneRequest(ForgeBrowserPaneRequest(action: .toggle))
+      case .openBrowserPane(let req):
+        handlePaneRequest(req)
+      default:
+        break
+      }
     }
     .onChange(of: browserStore.pendingHandoffCount) { nextCount in
       guard nextCount > 0, destination != .browser, !isSettingsSurface else { return }

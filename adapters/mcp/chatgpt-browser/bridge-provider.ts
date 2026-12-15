@@ -1,0 +1,472 @@
+import { hasBrowserCdpEndpoint, installBridgeExtensionViaCdp, resolveBrowserCdpEndpoint } from './bridge-cdp';
+import {
+  bootstrapWslWindowsBridgeBrowser,
+  bridgePort,
+  chatgptBridgeUrl,
+  findInstalledWslWindowsBridgeBrowser,
+  isWslWindowsRuntime,
+  observeWslWindowsBridgeBrowser,
+  openWslWindowsBridgeTarget,
+  resolvedWslHost,
+  WSL_WINDOWS_CONTROLLED_EXTENSION_ROOT,
+  type WslWindowsBridgeBrowserBinding,
+  type WslWindowsBridgeBrowserCandidate,
+  type WslWindowsBridgeBrowserReadiness,
+} from './wsl-windows-bridge';
+
+export {
+  bootstrapWslWindowsBridgeBrowser,
+  chatgptBridgeUrl,
+  findInstalledWslWindowsBridgeBrowser,
+  isWslWindowsRuntime,
+  observeWslWindowsBridgeBrowser,
+  openWslWindowsBridgeTarget,
+  type WslWindowsBridgeBrowserBinding,
+  type WslWindowsBridgeBrowserCandidate,
+  type WslWindowsBridgeBrowserReadiness,
+};
+
+import { randomUUID } from 'crypto';
+import { spawn } from 'child_process';
+import { existsSync, readFileSync, readdirSync } from 'fs';
+import {
+  writeChatgptBridgeExtension,
+  CHATGPT_BRIDGE_DEFAULT_PORT,
+  CHATGPT_BRIDGE_EXTENSION_RELATIVE_PATH,
+} from './bridge-extension';
+import { DEFAULT_CHATGPT_URL, ensureBridgeToken, readBrowserBinding } from './binding';
+import { openNativeBrowserPage } from './native-provider';
+import { join, resolve } from 'path';
+import {
+  discoverWslWindowsHostEnvironment,
+  hostPathToWindowsPath,
+  windowsPathToHostPath,
+  type WindowsHostEnvironment,
+} from '../../../src/runtime/platform/windows-host-discovery';
+import { serveFetchHttp, type FetchHttpServer } from '../../../src/runtime/platform/fetch-http-server';
+import type { BrowserConsultInput, BrowserSessionStatus, PromptBundle } from './types';
+
+export interface BridgeProviderResult {
+  status: BrowserSessionStatus;
+  output: string;
+  conversationUrl?: string;
+  error?: {
+    code: string;
+    message: string;
+    recovery?: string;
+  };
+}
+
+interface ExtensionHeartbeat {
+  url?: string;
+  title?: string;
+  composerVisible?: boolean;
+  ts?: string;
+  receivedAt: number;
+}
+
+interface ExtensionTask {
+  id: string;
+  kind: 'consult';
+  prompt: string;
+  timeoutMs: number;
+  targetUrl?: string;
+  dispatchOnly?: boolean;
+}
+
+interface ExtensionDispatchReceipt {
+  taskId: string;
+  conversationUrl?: string;
+  outboundFingerprint: string;
+  confirmedAt?: string;
+}
+
+interface ExtensionResult {
+  taskId: string;
+  status: BrowserSessionStatus;
+  output: string;
+  conversationUrl?: string;
+  error?: BridgeProviderResult['error'];
+}
+
+function corsHeaders(): HeadersInit {
+  return {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    'access-control-allow-headers': 'content-type,accept,x-forge-bridge-token',
+    'access-control-allow-private-network': 'true',
+    'cache-control': 'no-store',
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body, null, 2), {
+    status,
+    headers: {
+      ...corsHeaders(),
+      'content-type': 'application/json; charset=utf-8',
+    },
+  });
+}
+
+async function readJson(request: Request): Promise<any> {
+  try {
+    return await request.json();
+  } catch (_error) {
+    return {};
+  }
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+function validStatus(value: unknown): BrowserSessionStatus {
+  if (value === 'completed' || value === 'incomplete_capture' || value === 'failed') return value;
+  return 'failed';
+}
+
+// Status chrome that ChatGPT renders mid-stream and that the DOM-scrape fallback
+// can mistake for a final answer. Used by the server-side backstop only.
+const STATUS_ONLY_OUTPUTS = new Set(['pro thinking', 'thinking', 'reasoning', 'searching', 'analyzing', 'retry']);
+
+function isStatusOnlyOutput(output: string): boolean {
+  return STATUS_ONLY_OUTPUTS.has(output.trim().toLowerCase());
+}
+
+function normalizeTargetPage(value: string): { path: string; conversationId?: string } | undefined {
+  try {
+    const url = new URL(value);
+    if (!['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com'].includes(url.hostname)) return undefined;
+    const parts = url.pathname.split('/').filter(Boolean);
+    const c = parts.lastIndexOf('c');
+    const conversationId = c >= 0 ? parts[c + 1] : undefined;
+    const path = `/${parts.join('/')}`.replace(/\/$/, '') || '/';
+    return { path, conversationId };
+  } catch {
+    return undefined;
+  }
+}
+
+export function chatgptBridgeTargetMatchesPage(targetUrl: string | undefined, pageUrl: string | undefined): boolean {
+  if (!targetUrl) return true;
+  if (!pageUrl) return false;
+  const target = normalizeTargetPage(targetUrl);
+  const page = normalizeTargetPage(pageUrl);
+  if (!target || !page) return false;
+  if (target.conversationId) return page.conversationId === target.conversationId;
+  return page.path === target.path;
+}
+
+export async function runBridgeProvider(
+  input: BrowserConsultInput,
+  bundle: PromptBundle,
+): Promise<BridgeProviderResult> {
+  if (input.model || input.thinking) {
+    return {
+      status: 'failed',
+      output:
+        'ChatGPT bridge provider uses the current web UI model and thinking settings; --model and --thinking are not supported yet.',
+      error: {
+        code: 'BRIDGE_MODEL_SELECTION_UNSUPPORTED',
+        message: 'bridge provider cannot select model or thinking level',
+        recovery:
+          'Omit --model/--thinking for bridge runs, or use the Oracle provider when model selection is required.',
+      },
+    };
+  }
+
+  const timeoutMs = input.timeoutMs ?? 180_000;
+  const deadline = Date.now() + timeoutMs;
+  const host = '127.0.0.1';
+  const port = bridgePort();
+  const bridgeUrl = chatgptBridgeUrl();
+  // Stable controller/repository binding token; bridge-only bindings are created lazily.
+  const token = ensureBridgeToken(input.repoRoot);
+  const windowsHost = isWslWindowsRuntime() ? resolvedWslHost() : undefined;
+  const extensionRoot = windowsHost?.localAppData
+    ? join(windowsHost.localAppData, WSL_WINDOWS_CONTROLLED_EXTENSION_ROOT)
+    : input.repoRoot;
+  const extension = writeChatgptBridgeExtension(extensionRoot, bridgeUrl, token);
+  const task: ExtensionTask = {
+    id: randomUUID(),
+    kind: 'consult',
+    prompt: bundle.rendered,
+    timeoutMs,
+    targetUrl: input.chatgptUrl,
+    dispatchOnly: input.dispatchOnly === true,
+  };
+  const state: {
+    heartbeat?: ExtensionHeartbeat;
+    claimed: boolean;
+    started: boolean;
+    dispatched?: ExtensionDispatchReceipt;
+    result?: ExtensionResult;
+  } = {
+    claimed: false,
+    started: false,
+  };
+
+  let server: FetchHttpServer | undefined;
+  try {
+    server = await serveFetchHttp({
+      hostname: host,
+      port,
+      async fetch(request) {
+        if (request.method === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: corsHeaders() });
+        }
+        // Capability-token gate: only the extension we generated knows the token,
+        // so any other local process/page is rejected before it can read the
+        // queued prompt or submit a forged result.
+        if (request.headers.get('x-forge-bridge-token') !== token) {
+          return jsonResponse(
+            { error: { code: 'CHATGPT_BRIDGE_UNAUTHORIZED', message: 'missing or invalid bridge token' } },
+            401,
+          );
+        }
+        const url = new URL(request.url);
+        if (request.method === 'POST' && url.pathname === '/api/extension/heartbeat') {
+          const body = await readJson(request);
+          state.heartbeat = {
+            url: typeof body.url === 'string' ? body.url : undefined,
+            title: typeof body.title === 'string' ? body.title : undefined,
+            composerVisible: body.composerVisible === true,
+            ts: typeof body.ts === 'string' ? body.ts : undefined,
+            receivedAt: Date.now(),
+          };
+          if (
+            body.lastDispatch &&
+            typeof body.lastDispatch === 'object' &&
+            body.lastDispatch.taskId === task.id &&
+            typeof body.lastDispatch.outboundFingerprint === 'string' &&
+            body.lastDispatch.outboundFingerprint.trim()
+          ) {
+            state.dispatched = {
+              taskId: task.id,
+              conversationUrl:
+                typeof body.lastDispatch.conversationUrl === 'string' ? body.lastDispatch.conversationUrl : undefined,
+              outboundFingerprint: body.lastDispatch.outboundFingerprint.trim(),
+              confirmedAt:
+                typeof body.lastDispatch.confirmedAt === 'string' ? body.lastDispatch.confirmedAt : undefined,
+            };
+          }
+          return jsonResponse({ ok: true });
+        }
+        if (request.method === 'GET' && url.pathname === '/api/extension/task') {
+          if (state.result || state.claimed) return jsonResponse({ kind: 'idle' });
+          const pageUrl = url.searchParams.get('pageUrl') ?? undefined;
+          if (!chatgptBridgeTargetMatchesPage(task.targetUrl, pageUrl)) return jsonResponse({ kind: 'idle' });
+          state.claimed = true;
+          return jsonResponse(task);
+        }
+        if (request.method === 'POST' && url.pathname === '/api/extension/task-started') {
+          const body = await readJson(request);
+          if (
+            body.taskId !== task.id ||
+            !state.claimed ||
+            state.started ||
+            state.result ||
+            Date.now() >= deadline ||
+            !chatgptBridgeTargetMatchesPage(task.targetUrl, typeof body.url === 'string' ? body.url : undefined)
+          ) {
+            return jsonResponse(
+              {
+                error: {
+                  code: 'CHATGPT_BRIDGE_TASK_NOT_CURRENT',
+                  message: 'task is not eligible to start on this target',
+                },
+              },
+              409,
+            );
+          }
+          state.started = true;
+          return jsonResponse({ ok: true });
+        }
+        if (request.method === 'POST' && url.pathname === '/api/extension/dispatched') {
+          const body = await readJson(request);
+          if (
+            body.taskId === task.id &&
+            typeof body.outboundFingerprint === 'string' &&
+            body.outboundFingerprint.trim()
+          ) {
+            state.dispatched = {
+              taskId: task.id,
+              conversationUrl: typeof body.conversationUrl === 'string' ? body.conversationUrl : undefined,
+              outboundFingerprint: body.outboundFingerprint.trim(),
+              confirmedAt: typeof body.confirmedAt === 'string' ? body.confirmedAt : undefined,
+            };
+          }
+          return jsonResponse({ ok: true });
+        }
+        if (request.method === 'POST' && url.pathname === '/api/extension/result') {
+          const body = await readJson(request);
+          if (body.taskId === task.id) {
+            const status = validStatus(body.status);
+            const output = typeof body.output === 'string' ? body.output : '';
+            // Server-side backstop: a `completed` with an empty or status-only
+            // body can never be a real answer (the "Pro thinking"/"" capture bug).
+            // Coerce it to a failure so it can never persist as success.
+            if (status === 'completed' && (output.trim().length === 0 || isStatusOnlyOutput(output))) {
+              state.result = {
+                taskId: task.id,
+                status: 'failed',
+                output: output.trim().length === 0 ? 'ChatGPT bridge captured no final assistant message.' : output,
+                conversationUrl: typeof body.conversationUrl === 'string' ? body.conversationUrl : undefined,
+                error: {
+                  code: 'CHATGPT_BRIDGE_NO_FINAL_MESSAGE',
+                  message: 'bridge reported completion without a final assistant message',
+                  recovery:
+                    'Keep the ChatGPT tab active until the response finishes, then retry; the DOM-scrape fallback cannot confirm completion.',
+                },
+              };
+            } else {
+              state.result = {
+                taskId: task.id,
+                status,
+                output,
+                conversationUrl: typeof body.conversationUrl === 'string' ? body.conversationUrl : undefined,
+                error:
+                  body.error && typeof body.error === 'object'
+                    ? {
+                        code: typeof body.error.code === 'string' ? body.error.code : 'CHATGPT_BRIDGE_TASK_FAILED',
+                        message:
+                          typeof body.error.message === 'string' ? body.error.message : 'ChatGPT bridge task failed',
+                        recovery: typeof body.error.recovery === 'string' ? body.error.recovery : undefined,
+                      }
+                    : undefined,
+              };
+            }
+          }
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({ error: { code: 'NOT_FOUND', message: 'not found' } }, 404);
+      },
+    });
+  } catch (error) {
+    return {
+      status: 'failed',
+      output: error instanceof Error ? error.message : String(error),
+      error: {
+        code: 'CHATGPT_BRIDGE_PORT_UNAVAILABLE',
+        message: `ChatGPT bridge could not listen on ${bridgeUrl}`,
+        recovery: `Stop any other forge ChatGPT bridge using ${bridgeUrl}, then retry.`,
+      },
+    };
+  }
+
+  try {
+    if (isWslWindowsRuntime()) {
+      const browserBinding = findInstalledWslWindowsBridgeBrowser(bridgeUrl, token, {
+        controlledProfileDir: input.profileDir,
+        extensionDir: extension.extensionDir,
+      });
+      if (!browserBinding?.userDataDir) {
+        throw new Error(
+          'No Forge-controlled Windows Chrome bridge profile is provisioned. Run the bridge bootstrap before starting a WSL Bridge consult.',
+        );
+      }
+      if (input.profileDir && resolve(input.profileDir) !== resolve(browserBinding.userDataDir)) {
+        throw new Error(
+          'WSL Bridge consults must use the configured Forge ChromeAutomation profile; refusing to open a different user profile.',
+        );
+      }
+      if (input.profileDirectory && input.profileDirectory !== browserBinding.profileDirectory) {
+        throw new Error('WSL Bridge consults must use the configured Forge-controlled Chrome profile directory.');
+      }
+      const windowsUserDataDir = windowsHost
+        ? hostPathToWindowsPath(browserBinding.userDataDir, windowsHost.driveMounts)
+        : undefined;
+      const windowsExtensionDir = windowsHost
+        ? hostPathToWindowsPath(extension.extensionDir, windowsHost.driveMounts)
+        : undefined;
+      if (!windowsUserDataDir || !windowsExtensionDir)
+        throw new Error('CHATGPT_BRIDGE_WINDOWS_PATH_TRANSLATION_FAILED');
+      await installBridgeExtensionViaCdp(
+        resolveBrowserCdpEndpoint(input.repoRoot),
+        windowsExtensionDir,
+        windowsUserDataDir + '\\' + browserBinding.profileDirectory,
+      );
+      await openWslWindowsBridgeTarget(input.chatgptUrl ?? DEFAULT_CHATGPT_URL, {
+        browserBinding,
+        hostEnvironment: windowsHost,
+      });
+    } else if (input.profileDir) {
+      openNativeBrowserPage(
+        input.browserChannel ?? 'chrome',
+        input.profileDir,
+        input.chatgptUrl ?? DEFAULT_CHATGPT_URL,
+        input.profileDirectory,
+      );
+    } else {
+      await openWslWindowsBridgeTarget(input.chatgptUrl ?? DEFAULT_CHATGPT_URL);
+    }
+
+    while (Date.now() < deadline) {
+      if (input.dispatchOnly === true && state.dispatched) {
+        return {
+          status: 'completed',
+          output: 'ChatGPT bridge semantic outbound dispatch confirmed.',
+          conversationUrl: state.dispatched.conversationUrl ?? state.heartbeat?.url,
+        };
+      }
+      if (state.result) {
+        return {
+          status: state.result.status,
+          output: state.result.output,
+          conversationUrl: state.result.conversationUrl,
+          error: state.result.error,
+        };
+      }
+      await sleep(500);
+    }
+
+    // A started task can have clicked Send even when its confirmation or result
+    // callback was lost. Never turn transport silence into replay permission.
+    if (state.started) {
+      return {
+        status: 'failed',
+        output: 'ChatGPT bridge task started but produced no conclusive result before timeout.',
+        conversationUrl: state.heartbeat?.url,
+        error: {
+          code: 'CHATGPT_BRIDGE_MUTATION_OUTCOME_UNKNOWN',
+          message: 'ChatGPT bridge began the task but submission and capture outcome remain unconfirmed',
+          recovery: 'Do not replay blindly; inspect the exact ChatGPT conversation and reconcile the outbound message.',
+        },
+      };
+    }
+
+    const heartbeatFresh = state.heartbeat && Date.now() - state.heartbeat.receivedAt < 15_000;
+    if (!heartbeatFresh) {
+      return {
+        status: 'failed',
+        output: [
+          'ChatGPT bridge extension is not connected.',
+          `Extension directory: ${extension.extensionDir}`,
+          `Bridge URL: ${bridgeUrl}`,
+        ].join('\n'),
+        error: {
+          code: 'CHATGPT_BRIDGE_EXTENSION_NOT_CONNECTED',
+          message: 'ChatGPT bridge extension did not connect before timeout',
+          recovery: `Load the unpacked extension from ${extension.extensionDir} in the selected Chrome profile, open ChatGPT, grant chatgpt.com loopback-network access in browser Site settings if requested, verify the composer is visible, then retry.`,
+        },
+      };
+    }
+
+    return {
+      status: 'failed',
+      output: [
+        'ChatGPT bridge extension connected, but no result was returned before timeout.',
+        `Last extension URL: ${state.heartbeat?.url ?? 'unknown'}`,
+        `Composer visible: ${state.heartbeat?.composerVisible === true ? 'yes' : 'no'}`,
+      ].join('\n'),
+      error: {
+        code: 'CHATGPT_BRIDGE_TASK_NOT_CLAIMED',
+        message: 'ChatGPT bridge extension did not claim the task before timeout',
+        recovery: 'Keep the ChatGPT tab active with the composer visible, then retry with a longer --timeout-ms.',
+      },
+    };
+  } finally {
+    server?.stop(true);
+  }
+}

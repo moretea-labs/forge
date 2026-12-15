@@ -1,4 +1,4 @@
-import { openSetupSession, readSetupSession, type SetupSession } from '../../../src/cli/commands/init-hook';
+import { openSetupSessionViaPort, readSetupSessionSnapshot, type SetupSessionSnapshot } from '../setup-session-port';
 import { runMcpSetupChatgpt } from '../setup';
 import {
   configureSetupProfile,
@@ -10,7 +10,7 @@ import {
   type SetupControllerKind,
   type SetupPlatformSnapshot,
   type SetupTunnelProvider,
-} from '../../../src/cli/commands/setup-profile';
+} from '../setup-profile';
 
 export interface ControllerConnectionSnapshot {
   schemaVersion: 1;
@@ -39,7 +39,7 @@ export interface ControllerConnectionSnapshot {
     label: string;
   };
   setup?: {
-    status: SetupSession['status'];
+    status: SetupSessionSnapshot['status'];
     nextAction?: {
       id: string;
       summary: string;
@@ -49,21 +49,23 @@ export interface ControllerConnectionSnapshot {
   };
 }
 
-function setupProjection(session: SetupSession | undefined): ControllerConnectionSnapshot['setup'] | undefined {
+function setupProjection(session: SetupSessionSnapshot | undefined): ControllerConnectionSnapshot['setup'] | undefined {
   if (!session) return undefined;
   const bootstrapAction = session.nextAction
     ? session.bootstrap?.actions.find((entry) => entry.id === session.nextAction?.id)
     : undefined;
   return {
     status: session.status,
-    ...(session.nextAction ? {
-      nextAction: {
-        id: session.nextAction.id,
-        summary: session.nextAction.reason,
-        risk: session.nextAction.risk,
-        requiresUser: bootstrapAction?.owner === 'user',
-      },
-    } : {}),
+    ...(session.nextAction
+      ? {
+          nextAction: {
+            id: session.nextAction.id,
+            summary: session.nextAction.reason,
+            risk: session.nextAction.risk,
+            requiresUser: bootstrapAction?.owner === 'user',
+          },
+        }
+      : {}),
   };
 }
 
@@ -78,7 +80,7 @@ export function readControllerConnectionSnapshot(
   options: ControllerConnectionOptions = {},
 ): ControllerConnectionSnapshot {
   const profile = readSetupProfile({ setupRoot: options.setupRoot });
-  const setup = setupProjection(readSetupSession({ setupRoot: options.setupRoot, env: options.env }));
+  const setup = setupProjection(readSetupSessionSnapshot({ setupRoot: options.setupRoot, env: options.env }));
   if (!profile) {
     return {
       schemaVersion: 1,
@@ -87,7 +89,8 @@ export function readControllerConnectionSnapshot(
       controller: {
         ready: false,
         title: 'Configure a Forge controller',
-        detail: 'No Forge setup profile is configured yet. Choose the controller and transport through Forge setup before connecting this client.',
+        detail:
+          'No Forge setup profile is configured yet. Choose the controller and transport through Forge setup before connecting this client.',
       },
       tunnel: {
         ready: false,
@@ -101,13 +104,13 @@ export function readControllerConnectionSnapshot(
   }
 
   const controllerGuidance = resolveControllerGuidance(profile, { controllerHome });
-  const tunnelGuidance = resolveTunnelGuidance(
-    profile,
-    options.platform ?? detectSetupPlatform({ env: options.env }),
-    { controllerHome, env: options.env },
-  );
-  const repairAvailable = controllerGuidance?.ready === false
-    && (controllerGuidance.controller === 'chatgpt' || controllerGuidance.controller === 'mcp');
+  const tunnelGuidance = resolveTunnelGuidance(profile, options.platform ?? detectSetupPlatform({ env: options.env }), {
+    controllerHome,
+    env: options.env,
+  });
+  const repairAvailable =
+    controllerGuidance?.ready === false &&
+    (controllerGuidance.controller === 'chatgpt' || controllerGuidance.controller === 'mcp');
   const controllerReady = controllerGuidance === undefined;
 
   return {
@@ -149,8 +152,7 @@ export function configureInitialControllerConnection(
     throw new Error('CONTROLLER_CONNECTION_ALREADY_CONFIGURED');
   }
   const controller = input.controller.trim();
-  const tunnel = input.tunnel?.trim()
-    || (controller === 'chatgpt' || controller === 'mcp' ? 'auto' : 'none');
+  const tunnel = input.tunnel?.trim() || (controller === 'chatgpt' || controller === 'mcp' ? 'auto' : 'none');
   if (!['chatgpt', 'codex', 'claude', 'mcp'].includes(controller)) {
     throw new Error('CONTROLLER_CONNECTION_CONTROLLER_INVALID');
   }
@@ -171,7 +173,7 @@ export function configureInitialControllerConnection(
       connectorAuthMode: setupConnectorAuthMode(profile),
     });
   }
-  openSetupSession({
+  openSetupSessionViaPort({
     setupRoot: options.setupRoot,
     env: options.env,
     controllerHome,
@@ -195,9 +197,7 @@ export function repairControllerConnection(
     controllerHome,
     userLevel: true,
     connectorAuthMode: setupConnectorAuthMode(profile),
-    ...(profile.tunnel.endpoint
-      ? { endpoint: profile.tunnel.endpoint }
-      : { clearEndpoint: true }),
+    ...(profile.tunnel.endpoint ? { endpoint: profile.tunnel.endpoint } : { clearEndpoint: true }),
   });
   return {
     changed: repaired.changed.length > 0,

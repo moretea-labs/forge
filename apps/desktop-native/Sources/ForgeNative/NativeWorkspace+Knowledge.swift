@@ -50,26 +50,54 @@ extension NativeWorkspace {
   }
 
   nonisolated static func advisoryKnowledgeText(_ recall: KnowledgeRecallDetail) -> String? {
-    var lines = Array(recall.items.prefix(4)).map { item in
+    guard recall.advisoryOnly else { return nil }
+    // The controller owns association and ranking. Prefer its contextual working
+    // set, then retain legacy recall as a compatibility fallback. Never turn a
+    // partial text slice into a complete knowledge assertion.
+    let contextual = recall.contextualKnowledge.flatMap { $0.advisoryOnly ? $0 : nil }
+    let candidates = (contextual?.items ?? []) + recall.items
+    var seen = Set<String>()
+    var lines: [String] = []
+    var remainingBytes = 12 * 1024
+    var omitted = false
+    for item in candidates {
+      let address = [item.scope?.kind ?? "", item.scope?.id ?? "", item.memoryId]
+        .joined(separator: ":")
+      guard seen.insert(address).inserted else { continue }
       let date = item.provenance?.recordedAt ?? "unknown"
       let layerPrefix = item.layer.map { "[\($0)] " } ?? ""
+      let revision = item.revision.map { " r\($0)" } ?? ""
       let rejected =
         (item.recentUsage?.rejectedCount ?? 0) > 0
         ? "; earlier rejection recorded" : ""
-      return "- \(layerPrefix)\(item.memoryId) [\(date)\(rejected)]: \(String(item.text.prefix(700)))"
+      let line = "- \(layerPrefix)\(address)\(revision) [\(date)\(rejected)]: \(item.text)"
+      let size = line.utf8.count + 1
+      guard lines.count < 8, size <= remainingBytes else {
+        omitted = true
+        continue
+      }
+      lines.append(line)
+      remainingBytes -= size
+    }
+    if omitted {
+      lines.append("[Forge knowledge working set is bounded; additional items were not included.]")
     }
     if let resolved = recall.entityResolution?.resolved {
       let label = resolved.displayName ?? resolved.projectId
       lines.append("[Resolved advisory entity: \(label) (project: \(resolved.projectId))]")
     } else if recall.entityResolution?.ambiguous == true {
-      lines.append("[Forge entity resolution ambiguous: clarify target project/repository with the user before binding repository effects]")
+      lines.append(
+        "[Forge entity resolution ambiguous: clarify target project/repository with the user before binding repository effects]"
+      )
     }
     for guide in (recall.repositoryGuidance ?? []).prefix(5) {
       let partial = guide.truncated ? " (partial: read full source before editing)" : ""
       lines.append("[Current repository guidance: \(guide.path)\(partial)]\n\(guide.content)")
     }
-    if !recall.gaps.isEmpty {
-      lines.append("[Forge context gaps: \(recall.gaps.prefix(3).joined(separator:", "))]")
+    var seenGaps = Set<String>()
+    let gaps = (recall.gaps + (contextual?.gaps ?? [])).filter { seenGaps.insert($0).inserted }
+    if !gaps.isEmpty {
+      lines.append("[Forge context gaps: \(gaps.prefix(3).joined(separator:", "))]")
     }
     return lines.isEmpty ? nil : lines.joined(separator: "\n")
   }
@@ -133,12 +161,12 @@ extension NativeWorkspace {
           KnowledgeItemDetail(
             memory: KnowledgeMemoryDetail(
               id: item.memoryId,
-              revision: 1,
+              revision: item.revision,
               canonicalText: item.text,
-              concepts: [],
-              facets: [],
-              confidence: 1.0,
-              scope: KnowledgeScopeDetail(kind: item.layer ?? "global", id: "global"),
+              concepts: item.concepts ?? [],
+              facets: item.facets ?? [],
+              confidence: nil,
+              scope: item.scope ?? KnowledgeScopeDetail(kind: "unknown", id: ""),
               provenance: item.provenance
             ),
             recentUsage: item.recentUsage
@@ -179,6 +207,10 @@ extension NativeWorkspace {
       return false
     }
     let memory = item.memory
+    guard memory.scope.kind != "unknown", !memory.scope.id.isEmpty else {
+      self.error = "无法确认记忆归属，未提交反馈。"
+      return false
+    }
     do {
       let response = try await ForgeBridge.request(
         "record_knowledge_feedback",

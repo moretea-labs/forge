@@ -21,14 +21,12 @@ struct UserRequestDecisionActions: View {
         switch request.actionRequired {
         case "login":
           Button("前往连接设置") {
-            NotificationCenter.default.post(
-              name: .forgeOpenSettingsTab, object: SettingsTab.credentials)
+            ForgeWindowRouter.shared.openSettings(SettingsTab.credentials)
           }
           .buttonStyle(.forgeSecondary)
         case "grant_permission":
           Button("前往权限设置") {
-            NotificationCenter.default.post(
-              name: .forgeOpenSettingsTab, object: SettingsTab.security)
+            ForgeWindowRouter.shared.openSettings(SettingsTab.security)
           }
           .buttonStyle(.forgeSecondary)
         case "confirm_destructive":

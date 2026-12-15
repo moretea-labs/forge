@@ -19,12 +19,12 @@ extension NativeWorkspace {
           || $0.title.localizedCaseInsensitiveContains(rawArg)
       }) {
         draft = ""
-        NotificationCenter.default.post(name: .forgeOpenSubsystem, object: target.id)
+        ForgeWindowRouter.shared.openSubsystem(target.id)
         return true
       }
     } else if enabledSubs.count == 1, let only = enabledSubs.first {
       draft = ""
-      NotificationCenter.default.post(name: .forgeOpenSubsystem, object: only.id)
+      ForgeWindowRouter.shared.openSubsystem(only.id)
       return true
     }
     return false

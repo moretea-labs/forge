@@ -160,25 +160,30 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
 
   @MainActor
   func testBotLocalIntentRouterAndInlineStreamStore() {
-    // Explicit slash command matching
+    // Explicit slash command matching stays deterministic
     let slashModel = BotLocalIntentRouter.match("/model")
     XCTAssertEqual(slashModel?.kind, .modelSwitcher)
     XCTAssertTrue(slashModel?.isExplicitSlashCommand == true)
     XCTAssertEqual(slashModel?.confidence, 1.0)
-
-    // Natural-language local intent matching
-    XCTAssertEqual(BotLocalIntentRouter.match("帮我切换模型")?.kind, .modelSwitcher)
-    XCTAssertEqual(BotLocalIntentRouter.match("修改按钮颜色")?.kind, .appearanceAndButtonColor)
-    XCTAssertEqual(BotLocalIntentRouter.match("打开凭据管理")?.kind, .credentialVault)
-    XCTAssertEqual(BotLocalIntentRouter.match("查看定时任务")?.kind, .scheduleOverview)
-    XCTAssertEqual(BotLocalIntentRouter.match("打开工作流画布")?.kind, .workflowCatalog)
-    XCTAssertEqual(BotLocalIntentRouter.match("帮我配置模型")?.kind, .providerSetup)
-    XCTAssertEqual(BotLocalIntentRouter.match("查看组件库")?.kind, .extensionCatalog)
-    XCTAssertEqual(BotLocalIntentRouter.match("查看用量")?.kind, .usageSummary)
+    XCTAssertEqual(BotLocalIntentRouter.match("/theme")?.kind, .appearanceAndButtonColor)
+    XCTAssertEqual(BotLocalIntentRouter.match("/vault")?.kind, .credentialVault)
+    XCTAssertEqual(BotLocalIntentRouter.match("/schedule")?.kind, .scheduleOverview)
+    XCTAssertEqual(BotLocalIntentRouter.match("/workflow")?.kind, .workflowCatalog)
+    XCTAssertEqual(BotLocalIntentRouter.match("/provider")?.kind, .providerSetup)
     XCTAssertEqual(BotLocalIntentRouter.match("/extensions")?.kind, .extensionCatalog)
     XCTAssertEqual(BotLocalIntentRouter.match("/usage")?.kind, .usageSummary)
 
-    // Long multi-sentence prompt should not be intercepted locally
+    // HL-03: Natural-language prompts (short or long) are never intercepted locally
+    XCTAssertNil(BotLocalIntentRouter.match("帮我切换模型"))
+    XCTAssertNil(BotLocalIntentRouter.match("修改按钮颜色"))
+    XCTAssertNil(BotLocalIntentRouter.match("打开凭据管理"))
+    XCTAssertNil(BotLocalIntentRouter.match("查看定时任务"))
+    XCTAssertNil(BotLocalIntentRouter.match("打开工作流画布"))
+    XCTAssertNil(BotLocalIntentRouter.match("帮我配置模型"))
+    XCTAssertNil(BotLocalIntentRouter.match("查看组件库"))
+    XCTAssertNil(BotLocalIntentRouter.match("查看用量"))
+    XCTAssertNil(BotLocalIntentRouter.match("分析一下为什么切换模型后延迟变高"))
+
     let longPrompt = String(repeating: "请帮我分析一下为什么这个模型切换之后还是报错", count: 3)
     XCTAssertNil(BotLocalIntentRouter.match(longPrompt))
 
@@ -287,19 +292,27 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       contentsOf: uiRoot.appendingPathComponent("ForgeSidebarContextList.swift"), encoding: .utf8)
     let settingsSource = try String(
       contentsOf: uiRoot.appendingPathComponent("SettingsWorkspaceView.swift"), encoding: .utf8)
-    let paletteSource = try String(
-      contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteOverlay.swift"), encoding: .utf8
-    ) + "\n" + (try String(
-      contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteQuickActions.swift"), encoding: .utf8
-    ))
+    let paletteSource =
+      try String(
+        contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteOverlay.swift"),
+        encoding: .utf8
+      ) + "\n"
+      + (try String(
+        contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteQuickActions.swift"),
+        encoding: .utf8
+      ))
 
     // 1. Settings hides main sidebar and provides dedicated full-takeover Settings sidebar with Back to app
     XCTAssertTrue(shellSource.contains("if !sidebarCollapsed && !isSettingsSurface"))
     XCTAssertTrue(shellSource.contains("onBackToApp: returnFromSettings"))
     let microViewsSource = try String(
       contentsOf: uiRoot.appendingPathComponent("ForgeShellMicroViews.swift"), encoding: .utf8)
-    XCTAssertTrue(shellSource.contains("forge.shell.navBack") || microViewsSource.contains("forge.shell.navBack"))
-    XCTAssertTrue(shellSource.contains("forge.shell.navForward") || microViewsSource.contains("forge.shell.navForward"))
+    XCTAssertTrue(
+      shellSource.contains("forge.shell.navBack")
+        || microViewsSource.contains("forge.shell.navBack"))
+    XCTAssertTrue(
+      shellSource.contains("forge.shell.navForward")
+        || microViewsSource.contains("forge.shell.navForward"))
     XCTAssertTrue(settingsSource.contains("settings.backToApp"))
     XCTAssertTrue(settingsSource.contains("返回应用"))
 

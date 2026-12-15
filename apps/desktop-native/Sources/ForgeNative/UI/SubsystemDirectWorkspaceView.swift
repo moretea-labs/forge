@@ -78,13 +78,11 @@ struct SubsystemDirectWorkspaceView: View {
                 id: subsystemId, actionName: action, params: payload)
             },
             onAskAgentModify: { target in
-              NotificationCenter.default.post(
-                name: .forgeSummonBot,
-                object: ForgeBotSummonRequest(
+              ForgeWindowRouter.shared.summonBot(
+                ForgeBotSummonRequest(
                   prompt: "请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移）：",
                   contextTitle: manifest?.title ?? target
-                )
-              )
+                ))
             },
             onExportBackup: { _ in
               Task {

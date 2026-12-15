@@ -37,7 +37,7 @@ struct ForgeSidebarContextList: View {
 
   private var historyThreads: [ChatThread] {
     model.activeBotThreads.filter {
-      $0.hasMessages || ($0.id == model.activeConversationId && model.busy) || $0.isPinned == true
+      $0.hasMessages || model.isThreadRunning($0.id) || $0.isPinned == true
     }
   }
 
@@ -71,7 +71,7 @@ struct ForgeSidebarContextList: View {
           ForgeSidebarProjectsSection(
             projects: model.projects,
             activeRepoId: model.repoId,
-            runningRepoId: model.busy ? model.thread?.repoId : nil,
+            runningRepoId: model.threads.first(where: { model.isThreadRunning($0.id) })?.repoId,
             destination: destination,
             projectsExpanded: $projectsExpanded,
             onOpenProject: { repoId in
@@ -134,14 +134,31 @@ struct ForgeSidebarContextList: View {
 
   // MARK: - Active Bot Switcher
 
+  private var runningBotIds: Set<String> {
+    model.runningBotIds
+  }
+
+  private var pendingDecisionCountByBot: [String: Int] {
+    var counts: [String: Int] = [:]
+    for bot in model.bots {
+      let c = model.cachedPendingDecisionCards(forBot: bot.id).count
+      if c > 0 { counts[bot.id] = c }
+    }
+    return counts
+  }
+
   private var botContextHeader: some View {
-    HStack(spacing: 4) {
+    let otherBotPending = pendingDecisionCountByBot.contains {
+      $0.key != model.selectedBotId && $0.value > 0
+    }
+    let otherBotRunning = runningBotIds.contains { $0 != model.selectedBotId }
+    return HStack(spacing: 4) {
       Button {
         botSwitcherPresented.toggle()
       } label: {
         HStack(spacing: 5) {
           ForgeBotMascotView(
-            isTyping: model.busy,
+            isTyping: model.isBotRunning(model.selectedBotId),
             overrideStyle: model.activeBotMascotStyle,
             scale: 0.16
           )
@@ -150,6 +167,13 @@ struct ForgeSidebarContextList: View {
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
+          if otherBotPending {
+            Circle()
+              .fill(theme.semantic.decision.color)
+              .frame(width: 5.5, height: 5.5)
+          } else if otherBotRunning {
+            ForgeStatusDot(status: .running, size: 5.5)
+          }
           ForgeIcon(.chevronDown, size: 9)
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -165,12 +189,14 @@ struct ForgeSidebarContextList: View {
         ForgeCompactBotMenuPopover(
           bots: model.bots,
           selectedBotId: model.selectedBotId,
+          runningBotIds: runningBotIds,
+          pendingDecisionCountByBot: pendingDecisionCountByBot,
           onSelectBot: { model.selectBot($0) },
           onCreateBot: { creatingBotSheet = true },
           onEditActiveBot: { editingBotSheet = model.activeBot },
           manageTitle: "管理全部 Bot…",
           onManageBots: {
-            NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+            ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
           },
           onDismiss: { botSwitcherPresented = false }
         )
@@ -190,7 +216,7 @@ struct ForgeSidebarContextList: View {
       .help("新建 Bot")
 
       Button {
-        NotificationCenter.default.post(name: .forgeOpenSettingsTab, object: SettingsTab.bot)
+        ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
       } label: {
         ForgeIcon(.slidersHorizontal, size: 11.5)
           .foregroundStyle(theme.ink.tertiary.color)
@@ -289,7 +315,7 @@ struct ForgeSidebarContextList: View {
   private func threadRow(_ item: ChatThread) -> some View {
     let isSelected =
       activeSubsystemId == nil && destination == .bot && item.id == model.selectedThreadId
-    let isThreadBusy = model.busy && item.id == model.selectedThreadId
+    let isThreadBusy = model.isThreadRunning(item.id)
     let hasUnsent = !isSelected && item.hasUnsentContent
     if renamingThreadId == item.id {
       TextField("输入对话标题…", text: $renameDraft)

@@ -1,4 +1,7 @@
-import { installOfficialPlugin, officialPluginCatalogItems } from '../../../src/cli/commands/plugin';
+import {
+  installOfficialPlugin,
+  officialPluginCatalogItems,
+} from '../../../src/runtime/plugins/official-plugin-catalog';
 import { listExternalPluginRegistrations } from '../../../src/runtime/plugins/external-registration';
 import { listCanonicalPluginCapabilityAuthorizations } from '../../../src/runtime/plugins/capability-authorization-grants';
 
@@ -25,8 +28,9 @@ export function readControllerPluginManagement(controllerHome: string): Controll
     listExternalPluginRegistrations(controllerHome).map((registration) => [registration.pluginId, registration]),
   );
   const now = Date.now();
-  const activeGrants = listCanonicalPluginCapabilityAuthorizations(controllerHome)
-    .filter((grant) => !grant.revokedAt && Date.parse(grant.expiresAt) > now);
+  const activeGrants = listCanonicalPluginCapabilityAuthorizations(controllerHome).filter(
+    (grant) => !grant.revokedAt && Date.parse(grant.expiresAt) > now,
+  );
 
   return {
     schemaVersion: 1,
@@ -44,10 +48,12 @@ export function readControllerPluginManagement(controllerHome: string): Controll
         description: entry.description,
         compatible: entry.compatible,
         ...(entry.reason ? { compatibilityReason: entry.reason } : {}),
-        ...(registration ? {
-          installedVersion: registration.pluginVersion,
-          enabled: registration.enabled,
-        } : {}),
+        ...(registration
+          ? {
+              installedVersion: registration.pluginVersion,
+              enabled: registration.enabled,
+            }
+          : {}),
         authorizationCount: grants.length,
         ...(expiresAt ? { authorizationExpiresAt: expiresAt } : {}),
       };
@@ -55,7 +61,10 @@ export function readControllerPluginManagement(controllerHome: string): Controll
   };
 }
 
-export function installControllerOfficialPlugin(controllerHome: string, pluginId: string): {
+export function installControllerOfficialPlugin(
+  controllerHome: string,
+  pluginId: string,
+): {
   installation: Record<string, unknown>;
   management: ControllerPluginManagementSnapshot;
 } {

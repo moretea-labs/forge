@@ -46,20 +46,17 @@ final class ProductDesignUpgradeTests: XCTestCase {
       ruleSuppressionThreshold: 2
     )
 
-    // Before bypass, NL intent matches cleanly.
-    let initial = BotLocalIntentRouter.match("帮我切换模型", habitStore: habits)
-    XCTAssertEqual(initial?.kind, .modelSwitcher)
-    XCTAssertEqual(initial?.matchedRule, "nl:切换模型")
-
-    // First bypass suppresses that exact phrase immediately, while another phrase still matches.
-    habits.recordBypass(prompt: "帮我切换模型", matchedRule: "nl:切换模型", isExplicitSlashCommand: false)
+    // HL-03: Natural-language prompts are always passed through to the model.
     XCTAssertNil(BotLocalIntentRouter.match("帮我切换模型", habitStore: habits))
-    XCTAssertEqual(
-      BotLocalIntentRouter.match("想了解切换模型原理", habitStore: habits)?.kind, .modelSwitcher)
+    XCTAssertNil(BotLocalIntentRouter.match("想了解切换模型原理", habitStore: habits))
 
-    // Second bypass on the same NL rule demotes the entire NL rule.
+    // Habit store still tracks bypass suppression cleanly for legacy or explicit rule checks.
+    habits.recordBypass(prompt: "帮我切换模型", matchedRule: "nl:切换模型", isExplicitSlashCommand: false)
+    XCTAssertTrue(habits.isSuppressed(prompt: "帮我切换模型", matchedRule: "nl:切换模型"))
+    XCTAssertFalse(habits.isSuppressed(prompt: "想了解切换模型原理", matchedRule: "nl:切换模型"))
+
     habits.recordBypass(prompt: "想了解切换模型原理", matchedRule: "nl:切换模型", isExplicitSlashCommand: false)
-    XCTAssertNil(BotLocalIntentRouter.match("怎么在代码里切换模型", habitStore: habits))
+    XCTAssertTrue(habits.isSuppressed(prompt: "怎么在代码里切换模型", matchedRule: "nl:切换模型"))
 
     // Explicit slash command ALWAYS stays active.
     let slash = BotLocalIntentRouter.match("/model", habitStore: habits)

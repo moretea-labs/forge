@@ -788,15 +788,7 @@ const SEMANTIC_STRING_AUTHORITY_DEBT = new Set([
   `src/runtime/control-plane/persistence/sqlite-store.ts::/database is locked|SQLITE_BUSY/i.test(message)`,
   `src/runtime/control-plane/persistence/sqlite-store.ts::message.startsWith('CONTROL_PLANE_')`,
   `src/runtime/control-plane/persistence/sqlite-store.ts::message.startsWith('CONTROL_PLANE_SQLITE_CORRUPT:')`,
-  `src/runtime/execution/process-runtime/lightweight-managed.ts::error.message.startsWith('PROCESS_REQUEST_CONFLICT:')`,
-  `src/runtime/execution/process-runtime/process-runner-entry.ts::message.startsWith('PROCESS_RUNNER_ALREADY_STARTED:')`,
-  `src/runtime/execution/process-runtime/process-runner-entry.ts::message.startsWith('PROCESS_RUNNER_RECEIPT_CORRUPT:')`,
   `src/runtime/execution/thin-harness/fast-executor.ts::message.includes(':')`,
-  `src/runtime/execution/thin-harness/fingerprint-worker.ts::error.message.startsWith('SNAPSHOT_BUDGET')`,
-  `src/runtime/execution/thin-harness/fingerprint-worker.ts::message.startsWith('CANCELLED')`,
-  `src/runtime/execution/thin-harness/fingerprint-worker.ts::message.startsWith('SNAPSHOT_BUDGET')`,
-  `src/runtime/execution/thin-harness/fingerprint-worker.ts::message.startsWith('SNAPSHOT_WORKER_TIMEOUT')`,
-  `src/runtime/execution/workers/executor.ts::message.startsWith('LEGACY_JOB_TIMEOUT:')`,
 ]);
 requireExactShrinkingInventory(
   'human-readable semantic authority debt',
@@ -2429,13 +2421,7 @@ const b7KernelLegacyEdges = edgeSet(b7ProductionGraph, (edge) => {
   const { from, to } = edgeParts(edge);
   return from.startsWith('packages/kernel/') && to.startsWith('src/');
 });
-const B7_ALLOWED_KERNEL_LEGACY_EDGES = new Set([
-  'packages/kernel/scheduler/infrastructure/schedule-store.ts -> src/effects/controller-home.ts',
-  'packages/kernel/scheduler/infrastructure/schedule-store.ts -> src/effects/controller-locks.ts',
-  'packages/kernel/scheduler/infrastructure/schedule-store.ts -> src/runtime/control-plane/facade/handoff-inbox-store.ts',
-  'packages/kernel/scheduler/infrastructure/schedule-store.ts -> src/runtime/shared/json-files.ts',
-  'packages/kernel/scheduler/infrastructure/schedule-store.ts -> src/runtime/evidence/event-ledger.ts',
-]);
+const B7_ALLOWED_KERNEL_LEGACY_EDGES = new Set([]);
 requireExactShrinkingDebt('Kernel -> legacy src dependency debt', b7KernelLegacyEdges, B7_ALLOWED_KERNEL_LEGACY_EDGES);
 requireMissing('src/cli/repositories/locks.ts');
 const b7ProductionEdges = new Set(dependencyEdges(b7ProductionGraph));
@@ -2799,6 +2785,11 @@ forbidBetween(
 );
 forbid(
   'adapters/mcp/auth.ts',
+  /server:\s*\{[\s\S]{0,512}?instanceId\??:\s*string/,
+  'MCP server process identity must not share semantic Forge instanceId naming',
+);
+forbid(
+  'src/runtime/control-plane/mcp-auth-store.ts',
   /server:\s*\{[\s\S]{0,512}?instanceId\??:\s*string/,
   'MCP server process identity must not share semantic Forge instanceId naming',
 );

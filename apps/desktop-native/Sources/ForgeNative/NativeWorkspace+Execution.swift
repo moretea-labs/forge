@@ -92,7 +92,7 @@ extension NativeWorkspace {
 
   func consultAgentProfile(_ profile: AgentProfileExtensionItem) async {
     let task = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !task.isEmpty, !busy, !zenRefinementActive,
+    guard !task.isEmpty, !isSelectedThreadBusy, !zenRefinementActive,
       let id = selectedThreadId,
       let thread = threads.first(where: { $0.id == id })
     else {
@@ -110,13 +110,16 @@ extension NativeWorkspace {
       return
     }
 
-    busy = true
-    agentProfileConsultingId = profile.id
-    activeConversationId = id
-    cancelRequestedBeforeTurn = false
-    streamedAnswer = ""
-    streamedReasoning = ""
-    liveActivity = AgentLiveActivity(
+    let targetBotId = thread.botId ?? selectedBotId
+    guard
+      let session = executionRegistry.beginSession(
+        threadId: id,
+        botId: targetBotId,
+        consultingProfileId: profile.id
+      )
+    else { return }
+    extensionsStore.agentProfileConsultingId = profile.id
+    session.streamState.liveActivity = AgentLiveActivity(
       conversationId: id,
       status: "running",
       phase: "thinking",
@@ -127,14 +130,10 @@ extension NativeWorkspace {
       events: []
     )
     defer {
-      activeApiTurn = nil
-      streamedAnswer = ""
-      streamedReasoning = ""
-      liveActivity = nil
-      activeConversationId = nil
-      cancelRequestedBeforeTurn = false
-      agentProfileConsultingId = nil
-      busy = false
+      executionRegistry.endSession(threadId: id)
+      if selectedThreadId == id {
+        extensionsStore.agentProfileConsultingId = nil
+      }
     }
 
     do {
@@ -159,7 +158,7 @@ extension NativeWorkspace {
         frozenContext: frozenContext
       )
       let turn = try ForgeBridge.startApiTurn(arguments)
-      activeApiTurn = turn
+      session.apiTurn = turn
       let response = try await turn.wait { [weak self] payload in
         if payload["kind"] is String {
           self?.applyApiModelProgress(payload, conversationId: id)
@@ -185,7 +184,8 @@ extension NativeWorkspace {
     expectedThreadId: String? = nil, zenRefinementContinuation: Bool = false
   ) async {
     let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !prompt.isEmpty, !busy, let id = selectedThreadId,
+    guard !prompt.isEmpty, let id = selectedThreadId,
+      !executionRegistry.isRunning(threadId: id),
       expectedThreadId == nil || expectedThreadId == id,
       let index = threads.firstIndex(where: { $0.id == id })
     else { return }
@@ -204,7 +204,8 @@ extension NativeWorkspace {
       let generation = projectContextGeneration
       do {
         let target = try await resolveGlobalTaskConversation(taskId)
-        guard !Task.isCancelled, !busy, selectedThreadId == id,
+        guard !Task.isCancelled, !executionRegistry.isRunning(threadId: id),
+          selectedThreadId == id,
           projectContextGeneration == generation,
           threads.indices.contains(index), threads[index].id == id,
           target.binding.matches(threads[index]),
@@ -222,7 +223,7 @@ extension NativeWorkspace {
     } else {
       await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
     }
-    guard !busy, selectedThreadId == id,
+    guard !executionRegistry.isRunning(threadId: id), selectedThreadId == id,
       threads.indices.contains(index), threads[index].id == id,
       draft.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
     else { return }
@@ -247,12 +248,17 @@ extension NativeWorkspace {
       }
     }
     let item = threads[index]
-    busy = true
+    let targetBotId = item.botId ?? selectedBotId
+    guard let session = executionRegistry.beginSession(threadId: id, botId: targetBotId) else {
+      return
+    }
+    defer {
+      executionRegistry.endSession(threadId: id)
+    }
     let selectedSkills: [AgentSelectedSkillContext]
     do {
       selectedSkills = try await loadSelectedSkillContexts(for: item)
     } catch {
-      busy = false
       self.error = "已选择的 Skill 无法确认或已失效，请刷新 Skills 后重新选择。"
       return
     }
@@ -260,7 +266,6 @@ extension NativeWorkspace {
     do {
       invokedCommand = try await loadInvokedAgentCommand(for: item, prompt: prompt)
     } catch {
-      busy = false
       self.error = "这个 Command 无法确认或模板已失效，请刷新 Commands 后重试。"
       return
     }
@@ -268,7 +273,6 @@ extension NativeWorkspace {
       threads.indices.contains(index), threads[index].id == id,
       threads[index].selectedSkillIds == item.selectedSkillIds
     else {
-      busy = false
       return
     }
     let imageURLs = pendingImageURLs
@@ -276,7 +280,6 @@ extension NativeWorkspace {
     let turnId = UUID().uuidString
     let previousThread = threads[index]
     guard previousThread.pendingClientTurn == nil else {
-      busy = false
       error = "原执行尚未确认，请先核对原回执。"
       return
     }
@@ -298,23 +301,18 @@ extension NativeWorkspace {
     threads[index].updatedAt = Date()
     // No model request is started unless the write-ahead marker and original
     // user message are durable. Preserve draft and attachments on failure.
-    guard persist() else {
+    guard await persistDurable() else {
       threads[index] = previousThread
-      busy = false
       return
     }
-    cancelRequestedBeforeTurn = false
     activeConversationGeneration &+= 1
-    activeConversationId = id
-    streamedAnswer = ""
-    streamedReasoning = ""
 
     let shouldRecallContext = Self.shouldRecallContextOnTurn(
       messageCount: item.messages.count,
       alreadyRecalledInSession: sessionRecalledThreadIds.contains(id)
     )
     let requiresKnowledgeRecall = shouldRecallContext
-    liveActivity = AgentLiveActivity(
+    session.streamState.liveActivity = AgentLiveActivity(
       conversationId: id, status: "running", phase: "starting",
       toolActivityCount: 0,
       lastActivity: Self.initialAgentActivityText(
@@ -322,26 +320,14 @@ extension NativeWorkspace {
       ),
       startedAt: nil, updatedAt: nil, events: []
     )
-    defer {
-      activeKnowledgeRecall?.cancel()
-      activeKnowledgeRecall = nil
-      activeApiTurn = nil
-      streamedAnswer = ""
-      streamedReasoning = ""
-      liveActivity = nil
-      activeConversationId = nil
-      knowledgeRecallPending = false
-      cancelRequestedBeforeTurn = false
-      busy = false
-    }
 
     do {
       // First-turn and session-resume boundary: recall relevant Project/Workspace
       // Cognition once per thread per session without repeating on every micro-step.
       var advisoryKnowledge: String?
       if shouldRecallContext {
-        knowledgeRecallPending = true
-        updateLiveActivityText("正在读取项目上下文")
+        session.knowledgeRecallPending = true
+        executionRegistry.updateLiveActivityText("正在读取项目上下文", threadId: id)
         let recallQuery = [item.requirementId, prompt]
           .compactMap { $0 }.joined(separator: " ")
         let recallTask = Task {
@@ -349,7 +335,7 @@ extension NativeWorkspace {
             repoId: item.repoId, checkoutId: item.checkoutId, query: recallQuery
           )
         }
-        activeKnowledgeRecall = recallTask
+        session.knowledgeRecallTask = recallTask
         do {
           let recall = try await withTaskCancellationHandler {
             try await recallTask.value
@@ -364,14 +350,16 @@ extension NativeWorkspace {
               "[Forge knowledge unavailable] No project memory was verified for this turn. Read current repository rules and sources; do not assume remembered constraints."
           }
         }
-        activeKnowledgeRecall = nil
-        knowledgeRecallPending = false
+        session.knowledgeRecallTask = nil
+        session.knowledgeRecallPending = false
       }
-      if cancelRequestedBeforeTurn || Task.isCancelled {
+      if session.cancelRequestedBeforeTurn || Task.isCancelled {
         throw ForgeBridgeError.remote("FORGE_DESKTOP_API_TURN_CANCELLED")
       }
-      updateLiveActivityText(
-        Self.initialAgentActivityText(provider: turnProvider, requiresKnowledgeRecall: false))
+      executionRegistry.updateLiveActivityText(
+        Self.initialAgentActivityText(provider: turnProvider, requiresKnowledgeRecall: false),
+        threadId: id
+      )
       let turnResult = try await executeApiTurnWithFailover(
         conversationId: id,
         turnId: turnId,
@@ -391,13 +379,13 @@ extension NativeWorkspace {
       let answer = response["output"] as? String ?? ""
       let toolActivityCount =
         response["toolActivityCount"] as? Int
-        ?? liveActivity?.toolActivityCount
+        ?? session.streamState.liveActivity?.toolActivityCount
       let usage = (response["usage"] as? [String: Any])
         .flatMap(AgentTokenUsage.fromProviderReceipt)
       let providerTiming = (response["providerTiming"] as? [String: Any])
         .flatMap(AgentProviderTiming.fromProviderReceipt)
       let activityEvents = Self.mergeActivityReceipts(
-        liveActivity?.events ?? [],
+        session.streamState.liveActivity?.events ?? [],
         receipts: Self.apiActivityEvents(response["toolEvents"]) ?? []
       )
       let resolvedRequirementId =
@@ -432,7 +420,7 @@ extension NativeWorkspace {
         ))
       threads[current].pendingClientTurn = nil
       threads[current].updatedAt = Date()
-      guard persist() else { return }
+      guard await persistDurable() else { return }
       error = nil
       await refreshAgentChanges()
       if resolvedRequirementId != nil {
@@ -446,15 +434,17 @@ extension NativeWorkspace {
       // Never auto-resend because a tool may have produced a side effect.
       let rawError = error.localizedDescription
       let now = ForgeISO8601.nowString()
-      let activityEvents = Self.finalizeFailedToolEvents(liveActivity?.events ?? [], now: now)
+      let activityEvents = Self.finalizeFailedToolEvents(
+        session.streamState.liveActivity?.events ?? [], now: now
+      )
       let failure = Self.agentTurnFailure(rawError, toolName: activityEvents.last?.label)
       let completedCount =
-        liveActivity?.toolActivityCount
+        session.streamState.liveActivity?.toolActivityCount
         ?? activityEvents.filter { $0.phase == "tool" }.count
       let incompleteReply = ChatMessage(
         role: "assistant",
         text: Self.incompleteTurnReplyText(
-          partialAnswer: streamedAnswer,
+          partialAnswer: session.streamState.streamedAnswer,
           failureMessage: failure.message
         ),
         toolActivityCount: completedCount > 0 ? completedCount : nil,
@@ -471,7 +461,7 @@ extension NativeWorkspace {
         threads[current].messages.append(incompleteReply)
         threads[current].pendingClientTurn = nil
         threads[current].updatedAt = Date()
-        guard persist() else { return }
+        guard await persistDurable() else { return }
       }
       let restored = restoreFailedComposer(
         conversationId: id, prompt: prompt, imageURLs: imageURLs,

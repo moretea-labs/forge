@@ -58,10 +58,7 @@ import {
   activateCognitiveMemory,
   auditCognitiveMemory,
 } from '../../../src/runtime/control-plane/persistence/cognition-store';
-import {
-  activateContextualKnowledgeForRepository,
-  rhContextContinuationProject,
-} from './context-continuation';
+import { activateContextualKnowledgeForRepository, rhContextContinuationProject } from './context-continuation';
 import { cognitiveUsageFeedbackForContext } from '../../../src/runtime/context/cognitive-attention';
 import {
   classifyMemoryLayer,
@@ -129,8 +126,6 @@ function rhContextKnowledgeScopes(
     gaps: [],
   };
 }
-
-
 
 function rhContextKnowledgeAudit(
   ctx: MultiRepositoryMcpToolContext,
@@ -814,7 +809,6 @@ export async function callContextAdapter(
             queryVariants,
             maxItems: 5,
             maxBytes: 8 * 1024,
-            enableSessionDedup: true,
           })
         : undefined;
     const learningRecall = explicitRecallResolution
@@ -1014,7 +1008,6 @@ export async function callContextAdapter(
         continuationProject,
         maxItems: 4,
         maxBytes: 6 * 1024,
-        enableSessionDedup: true,
       })
     : undefined;
   const continuationCandidates = includeCapabilityInventory

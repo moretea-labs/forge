@@ -89,11 +89,10 @@ struct BotAssistantMessageRow: View {
         let failoverNote = BotLiveFeedbackProjection.failoverBadgeLine(for: message)
         if let messageActivityId {
           BotCompactTaskCapsule(summary: completedSummary, activityId: messageActivityId) {
-            NotificationCenter.default.post(
-              name: .forgeOpenActivityPanel,
-              object: ForgeActivityOpenRequest(
-                itemId: messageActivityId, sourceMessageId: message.id)
-            )
+            ForgeWindowRouter.shared.send(
+              .openActivityPanel(
+                ForgeActivityOpenRequest(
+                  itemId: messageActivityId, sourceMessageId: message.id)))
           }
         } else if let completedSummary {
           Text(completedSummary)

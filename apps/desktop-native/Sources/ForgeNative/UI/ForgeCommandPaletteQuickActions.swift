@@ -16,16 +16,14 @@ extension ForgeCommandPaletteOverlay {
       (
         "浏览器 右侧 分屏 网页 browser web /browser", "globe", "打开 / 收起右侧浏览器栏", "⌘⇧B",
         {
-          NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+          ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }
       ),
       (
         "新建 浏览器 标签页 browser new tab", "plus.rectangle.on.rectangle", "右侧浏览器 · 新建标签页", nil,
         {
-          NotificationCenter.default.post(
-            name: .forgeOpenBrowserPane,
-            object: ForgeBrowserPaneRequest(action: .open, newTab: true)
-          )
+          ForgeWindowRouter.shared.openBrowserPane(
+            ForgeBrowserPaneRequest(action: .open, newTab: true))
         }
       ),
       (
@@ -51,8 +49,7 @@ extension ForgeCommandPaletteOverlay {
       (
         "定时任务 调度 schedule automation", "clock.arrow.circlepath", "前往 定时任务调度", nil,
         {
-          NotificationCenter.default.post(
-            name: .forgeOpenAutomationTab, object: AutomationTab.schedules)
+          ForgeWindowRouter.shared.openAutomation(AutomationTab.schedules)
         }
       ),
       (
@@ -93,7 +90,7 @@ extension ForgeCommandPaletteOverlay {
       (
         "连接 凭据库 密钥 管理 vault connections credentials", "key", "打开凭据管理面板", nil,
         {
-          NotificationCenter.default.post(name: .forgeOpenCredentialVault, object: nil)
+          ForgeWindowRouter.shared.send(.openCredentialVault)
         }
       ),
       (

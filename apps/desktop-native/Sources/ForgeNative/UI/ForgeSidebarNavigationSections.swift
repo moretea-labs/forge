@@ -15,13 +15,12 @@ struct ForgeSidebarToolsSection: View {
   let onOpenSubsystemsCatalog: () -> Void
 
   @AppStorage("forge.v4.subsystemsExpanded") private var subsystemsExpanded = false
-  @AppStorage("forge.v4.showProjectsInSidebar") private var showProjectsInSidebar = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let showLibrary = libraryExpanded
-    ForEach(DetaillessDestination.primaryCases.filter { $0 != .project || showProjectsInSidebar }) {
+    ForEach(DetaillessDestination.primaryCases) {
       item in
       DetaillessSidebarRow(
         destination: item,
@@ -123,14 +122,13 @@ struct ForgeSidebarToolsSection: View {
     .buttonStyle(.plain)
 
     if showLibrary {
-      ForEach(DetaillessDestination.libraryCases.filter { $0 != .project || showProjectsInSidebar })
-      { item in
+      ForEach(DetaillessDestination.libraryCases) { item in
         DetaillessSidebarRow(
           destination: item,
           selected: activeSubsystemId == nil && destination == item
         ) {
           if item == .browser {
-            NotificationCenter.default.post(name: .forgeToggleBrowserSplit, object: nil)
+            ForgeWindowRouter.shared.send(.toggleBrowserSplit)
           } else {
             onSelectDestination(item)
           }

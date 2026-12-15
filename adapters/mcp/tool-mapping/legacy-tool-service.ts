@@ -16,15 +16,15 @@ import {
   formatDurationMs,
 } from '../../../src/runtime/shared/runtime-config';
 import { PREFERRED_FACADE_TOOL_NAMES } from '../toolset-names';
-import { buildLocalConnectorStatusForRepo } from '../../../src/cli/local-bridge/connector-freshness';
+import { buildLocalConnectorStatusForRepo } from '../connector-freshness';
 import {
   listSessions,
   openSession,
   readSession,
   runBrowserConsult,
   runBrowserFollowup,
-} from '../../../src/cli/chatgpt-browser/engine';
-import type { BrowserProviderName, ThinkingLevel } from '../../../src/cli/chatgpt-browser/types';
+} from '../chatgpt-browser/engine';
+import type { BrowserProviderName, ThinkingLevel } from '../chatgpt-browser/types';
 import type { NativeBrowserChannel } from '../../../src/runtime/platform/browser-product-discovery';
 import { hashMcpInput, tryWriteMcpAuditEntry } from '../audit';
 import { resolveRepoPreferredControllerHome } from '../../../src/effects/controller-home';
