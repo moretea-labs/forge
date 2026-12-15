@@ -88,7 +88,7 @@ function githubCapabilities(): AssistantPluginCapability[] {
     {
       capabilityId: 'issue-sync',
       title: 'Issue Sync',
-      description: 'Mirror controller issues and task metadata into GitHub issues.',
+      description: 'Optional external GitHub issue mirror only (Forge-native Requirements are the default authority; do not register routine requirements in GitHub Issues unless explicitly requested).',
       scopes: ['github:issues:write', 'controller:issues:write'],
       actions: ['configure', 'publish_issue', 'refresh_issue', 'close_issue'],
     },
@@ -142,7 +142,7 @@ function githubActions(_projectConfigured: boolean): AssistantPluginActionDescri
     {
       actionId: 'publish_issue',
       title: 'Publish controller issue',
-      description: 'Create or update the linked GitHub issue for one controller issue.',
+      description: 'Optional external mirror only: create or update the linked GitHub issue when explicitly requested (do not use for routine Forge requirement tracking).',
       readOnly: false,
       risk: 'remote_write',
       confirmation: 'authorization',
@@ -241,7 +241,7 @@ function githubActions(_projectConfigured: boolean): AssistantPluginActionDescri
       actionId: 'update_project_issue_body',
       title: 'Update GitHub Project Issue body with CAS',
       description:
-        'Replace the current Issue body in place only when expected_body_sha256 or expected_updated_at still matches, and verify readback.',
+        'Optional external mirror only: replace a linked GitHub Issue body in place with CAS when explicitly requested (Forge-native Requirements remain the default authority).',
       readOnly: false,
       risk: 'remote_write',
       confirmation: 'authorization',

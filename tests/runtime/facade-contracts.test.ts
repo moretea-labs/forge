@@ -252,7 +252,9 @@ describe('handoff and facade contracts', () => {
     expect(guidance).toContain('capability_execute(repository.direct_edit)');
     expect(guidance).toContain('run_check');
     expect(guidance).toContain('do not mandatorily preflight rh_status, plan_list, or context lists');
-    expect(guidance).toContain('Requirement/Plan are optional semantic snapshots');
+    expect(guidance).toContain('Forge-native Requirements');
+    expect(guidance).toContain('never use GitHub Issues/Projects as a requirement ledger');
+    expect(guidance).toContain('Track durable requirements in Forge Requirements');
     expect(guidance).not.toContain('Use rh_project');
     expect(guidance).not.toContain('rh_project(plan_list)');
     expect(guidance).not.toContain('The Writer cannot self-approve final issue closure.');

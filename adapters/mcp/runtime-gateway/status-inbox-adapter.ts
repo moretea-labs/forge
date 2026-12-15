@@ -533,7 +533,7 @@ export async function callStatusInboxAdapter(
     const repositoryDeliveryBlockers = liveGit.dirty ? ['REPOSITORY_DELIVERY_TARGET_DIRTY'] : [];
     const repositoryDeliveryNextSafeAction = liveGit.dirty
       ? 'Review the existing dirty paths and converge them through checkout/Git authorities before integrating another candidate; never auto-stash or reset.'
-      : 'Use ordinary repository Git integration with current checkout, CAS and resource-lease safety; record progress/closure on the GitHub Issue.';
+      : 'Use ordinary repository Git integration with current checkout, CAS and resource-lease safety; record meaningful progress/closure on the owning Forge Requirement.';
     const activeProcessRecords = processRuntimeResourceDiagnostics()
       .activeProcessIds.map((processId) => getProcessRecord(ctx.controllerHome, repository.repoId, processId))
       .filter((process): process is NonNullable<typeof process> => Boolean(process && isManagedProcessActive(process)));

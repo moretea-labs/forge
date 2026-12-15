@@ -12,12 +12,12 @@ export function mcpServerInstructions(profile: ToolProfileName, runtimePlatform:
   const common = [
     runtimeIdentity,
     'Plugins & Forge Computer: typed plugins are available via rh_context(operation="list") and plugin_action_execute—including Forge Computer (plugin_id="computer") for macOS desktop apps, Chrome/Vivaldi tabs, screenshots, and UI automation, plus ios, github, app_store_connect, gmail, google_calendar, google_tasks, and plugin_management. Proactively invoke matching plugins instead of asking the user to act manually or using shell workarounds. A discovery-only "unprobed" plugin readiness state means health is verified on demand, not that it is broken.',
-    'Authority & safety: follow each repository\'s AGENTS.md, DESIGN.md, branch policy, and issue tracker instead of global repo rules. Never expose secrets, credentials, MCP auth state, or policy-denied files.',
+    'Authority & safety: Forge-native Requirements (controller.project_semantics) are the default requirement authority; never use GitHub Issues/Projects as a requirement ledger unless explicitly requested. Follow repo AGENTS.md/DESIGN.md/branch policy; never expose secrets or denied files.',
   ];
   if (profile === 'controller') {
     return [
       ...common,
-      'Core tools: read_repository_file for files, execute_command for search/shell, capability_execute(repository.direct_edit) for CAS-safe edits, run_check for checks, and rh_context for schemas/recall. Use the shortest valid path; do not mandatorily preflight rh_status, plan_list, or context lists. Requirement/Plan are optional semantic snapshots and never gate edits or replace the repo tracker. Long commands return Process handles: continue independent work, attach via process_wait only at a real dependency boundary (transport-bounded, never periodic polling), never re-execute merely because observation is incomplete, and never claim completion without terminal evidence.',
+      'Core tools: read_repository_file for files, execute_command for search/shell, capability_execute(repository.direct_edit) for CAS-safe edits, run_check for checks, and rh_context for schemas/recall. Use the shortest valid path; do not mandatorily preflight rh_status, plan_list, or context lists. Track durable requirements in Forge Requirements (never per-edit gates); Plan is optional. Long commands return Process handles: continue independent work, attach via process_wait only at a real dependency boundary (transport-bounded, never periodic polling), never re-execute merely because observation is incomplete, and never claim completion without terminal evidence.',
     ].join(' ');
   }
   if (profile === 'executor') {
@@ -28,7 +28,7 @@ export function mcpServerInstructions(profile: ToolProfileName, runtimePlatform:
   }
   return [
     ...common,
-    'Act as planner/reviewer using the repository tracker and source files as authority; do not edit application source through the planner profile.',
+    'Act as planner/reviewer using Forge-native Requirements and source files as authority; do not edit application source through the planner profile.',
   ].join(' ');
 }
 
