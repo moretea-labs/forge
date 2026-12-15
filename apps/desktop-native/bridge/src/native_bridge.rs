@@ -602,6 +602,61 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "read_agent_extensions" => {
+            let host = SilentNativeApiHost;
+            read_agent_extensions_with_host(
+                &host,
+                required_bounded(args, "repoId", 256)?,
+                optional_project_text(args, "checkoutId", 256)?,
+            )
+            .await
+        }
+        "read_agent_profile" => {
+            let host = SilentNativeApiHost;
+            read_agent_profile_with_host(
+                &host,
+                required_bounded(args, "repoId", 256)?,
+                optional_project_text(args, "checkoutId", 256)?,
+                required_bounded(args, "profileId", 128)?,
+            )
+            .await
+        }
+        "read_invoked_agent_command" => {
+            let host = SilentNativeApiHost;
+            read_invoked_agent_command_with_host(
+                &host,
+                required_bounded(args, "repoId", 256)?,
+                optional_project_text(args, "checkoutId", 256)?,
+                required_bounded(args, "commandName", 160)?,
+                args.get("invocationArguments")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+            .await
+        }
+        "read_selected_agent_skills" => {
+            let host = SilentNativeApiHost;
+            let skill_ids = args
+                .get("skillIds")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "FORGE_NATIVE_BRIDGE_skillIds_REQUIRED".to_string())?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "FORGE_NATIVE_BRIDGE_skillIds_INVALID".to_string())
+                })
+                .collect::<Result<Vec<String>, String>>()?;
+            read_selected_agent_skills_with_host(
+                &host,
+                required_bounded(args, "repoId", 256)?,
+                optional_project_text(args, "checkoutId", 256)?,
+                skill_ids,
+            )
+            .await
+        }
         "install_official_plugin" => install_official_plugin(required(args, "pluginId")?).await,
         "read_plugin_authorizations" => {
             read_plugin_authorizations(required_bounded(args, "pluginId", 64)?).await
@@ -964,6 +1019,17 @@ fn write_api_turn_event(value: Value) {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{value}");
     let _ = stdout.flush();
+}
+
+struct SilentNativeApiHost;
+impl LocalApiHost for SilentNativeApiHost {
+    fn packaged_tool_script(&self) -> Result<PathBuf, String> {
+        let executable =
+            std::env::current_exe().map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE")?;
+        native_tool_script_for_executable(&executable)
+    }
+    fn emit_tool_progress(&self, _payload: Value) {}
+    fn emit_model_progress(&self, _payload: Value) {}
 }
 
 struct NativeApiHost {

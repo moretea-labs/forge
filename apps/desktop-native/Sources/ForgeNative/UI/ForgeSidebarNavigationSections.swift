@@ -14,7 +14,7 @@ struct ForgeSidebarToolsSection: View {
   let onSelectSubsystem: (String) -> Void
   let onOpenSubsystemsCatalog: () -> Void
 
-  @AppStorage("forge.v4.subsystemsExpanded") private var subsystemsExpanded = false
+  @AppStorage("forge.v4.subsystemsExpanded") private var subsystemsExpanded = true
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

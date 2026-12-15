@@ -5,7 +5,8 @@ pub(super) fn project_plugin_authorizations(
     plugin_id: &str,
 ) -> Result<Value, String> {
     let rows = payload
-        .pointer("/result/authorizations")
+        .pointer("/result/result/authorizations")
+        .or_else(|| payload.pointer("/result/authorizations"))
         .or_else(|| payload.pointer("/result/data/authorizations"))
         .or_else(|| payload.pointer("/data/authorizations"))
         .or_else(|| payload.get("authorizations"))

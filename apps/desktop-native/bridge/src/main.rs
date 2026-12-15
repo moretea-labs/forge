@@ -373,7 +373,7 @@ async fn read_github_project_items(repo_id: String) -> Result<Value, String> {
         "arguments":{"limit":100},
         "request_id":request_id("zen-project-items")
     })).await?;
-    let data = receipt.get("result").ok_or("FORGE_DESKTOP_PROJECT_ITEMS_RESULT_MISSING")?;
+    let data = receipt.pointer("/result/result").or_else(|| receipt.get("result")).ok_or("FORGE_DESKTOP_PROJECT_ITEMS_RESULT_MISSING")?;
     if data.get("configured").and_then(Value::as_bool).is_none()
         || !data.get("items").is_some_and(Value::is_array) {
         return Err("FORGE_DESKTOP_PROJECT_ITEMS_SHAPE_INVALID".to_string());
@@ -1494,9 +1494,8 @@ async fn read_project_knowledge(
         .ok_or_else(|| "FORGE_DESKTOP_KNOWLEDGE_UNAVAILABLE".to_string())
 }
 
-#[tauri::command]
-async fn read_agent_profile(
-    app: tauri::AppHandle,
+async fn read_agent_profile_with_host<H: LocalApiHost + Sync>(
+    host: &H,
     repo_id: String,
     checkout_id: Option<String>,
     profile_id: String,
@@ -1509,13 +1508,9 @@ async fn read_agent_profile(
     if repo_id.trim().is_empty() || repo_id.len() > 256 || !valid_profile_id {
         return Err("FORGE_DESKTOP_AGENT_PROFILE_ARGUMENT_INVALID".into());
     }
-    let host = TauriLocalApiHost {
-        app,
-        sequence: std::sync::atomic::AtomicU64::new(0),
-    };
     let mut session = None;
     let response = run_local_forge_tool_scoped(
-        &host, &mut session, repo_id, checkout_id,
+        host, &mut session, repo_id, checkout_id,
         "desktop-agent-profile-context".into(),
         "forge_extensions".into(),
         json!({ "selected_agent_profile_id": profile_id }),
@@ -1526,8 +1521,21 @@ async fn read_agent_profile(
 }
 
 #[tauri::command]
-async fn read_invoked_agent_command(
+async fn read_agent_profile(
     app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    profile_id: String,
+) -> Result<Value, String> {
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    read_agent_profile_with_host(&host, repo_id, checkout_id, profile_id).await
+}
+
+async fn read_invoked_agent_command_with_host<H: LocalApiHost + Sync>(
+    host: &H,
     repo_id: String,
     checkout_id: Option<String>,
     command_name: String,
@@ -1548,13 +1556,9 @@ async fn read_invoked_agent_command(
     {
         return Err("FORGE_DESKTOP_AGENT_COMMAND_ARGUMENT_INVALID".into());
     }
-    let host = TauriLocalApiHost {
-        app,
-        sequence: std::sync::atomic::AtomicU64::new(0),
-    };
     let mut session = None;
     let response = run_local_forge_tool_scoped(
-        &host, &mut session, repo_id, checkout_id,
+        host, &mut session, repo_id, checkout_id,
         "desktop-invoked-agent-command".into(),
         "forge_extensions".into(),
         json!({
@@ -1570,8 +1574,22 @@ async fn read_invoked_agent_command(
 }
 
 #[tauri::command]
-async fn read_selected_agent_skills(
+async fn read_invoked_agent_command(
     app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    command_name: String,
+    invocation_arguments: String,
+) -> Result<Value, String> {
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    read_invoked_agent_command_with_host(&host, repo_id, checkout_id, command_name, invocation_arguments).await
+}
+
+async fn read_selected_agent_skills_with_host<H: LocalApiHost + Sync>(
+    host: &H,
     repo_id: String,
     checkout_id: Option<String>,
     skill_ids: Vec<String>,
@@ -1587,13 +1605,9 @@ async fn read_selected_agent_skills(
     {
         return Err("FORGE_DESKTOP_SELECTED_SKILLS_ARGUMENT_INVALID".into());
     }
-    let host = TauriLocalApiHost {
-        app,
-        sequence: std::sync::atomic::AtomicU64::new(0),
-    };
     let mut session = None;
     let response = run_local_forge_tool_scoped(
-        &host, &mut session, repo_id, checkout_id,
+        host, &mut session, repo_id, checkout_id,
         "desktop-selected-skill-context".into(),
         "forge_extensions".into(),
         json!({ "selected_skill_ids": skill_ids }), false, true,
@@ -1603,21 +1617,30 @@ async fn read_selected_agent_skills(
 }
 
 #[tauri::command]
-async fn read_agent_extensions(
+async fn read_selected_agent_skills(
     app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+    skill_ids: Vec<String>,
+) -> Result<Value, String> {
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    read_selected_agent_skills_with_host(&host, repo_id, checkout_id, skill_ids).await
+}
+
+async fn read_agent_extensions_with_host<H: LocalApiHost + Sync>(
+    host: &H,
     repo_id: String,
     checkout_id: Option<String>,
 ) -> Result<Value, String> {
     if repo_id.trim().is_empty() || repo_id.len() > 256 {
         return Err("FORGE_DESKTOP_AGENT_EXTENSIONS_ARGUMENT_INVALID".into());
     }
-    let host = TauriLocalApiHost {
-        app,
-        sequence: std::sync::atomic::AtomicU64::new(0),
-    };
     let mut session = None;
     let response = run_local_forge_tool(
-        &host,
+        host,
         &mut session,
         repo_id,
         checkout_id,
@@ -1628,6 +1651,19 @@ async fn read_agent_extensions(
     ).await?;
     response.get("result").cloned()
         .ok_or_else(|| "FORGE_DESKTOP_AGENT_EXTENSIONS_RESULT_INVALID".to_string())
+}
+
+#[tauri::command]
+async fn read_agent_extensions(
+    app: tauri::AppHandle,
+    repo_id: String,
+    checkout_id: Option<String>,
+) -> Result<Value, String> {
+    let host = TauriLocalApiHost {
+        app,
+        sequence: std::sync::atomic::AtomicU64::new(0),
+    };
+    read_agent_extensions_with_host(&host, repo_id, checkout_id).await
 }
 
 #[tauri::command]
@@ -1642,14 +1678,20 @@ async fn read_plugin_management() -> Result<Value, String> {
 
 #[tauri::command]
 async fn read_tool_surface(repo_id: Option<String>, _checkout_id: Option<String>) -> Result<Value, String> {
-    let mut request = json!({
+    let base_request = json!({
         "operation": "get",
         "detail_level": "detail"
     });
-    if let Some(repo_id) = repo_id.filter(|value| !value.trim().is_empty()) {
-        request["repo_id"] = Value::String(repo_id);
-    }
-    let raw = call_runtime_tool("rh_status", request).await?;
+    let raw = if let Some(repo_id) = repo_id.filter(|value| !value.trim().is_empty()) {
+        let mut scoped_request = base_request.clone();
+        scoped_request["repo_id"] = Value::String(repo_id);
+        match call_runtime_tool("rh_status", scoped_request).await {
+            Ok(value) => value,
+            Err(_) => call_runtime_tool("rh_status", base_request).await?,
+        }
+    } else {
+        call_runtime_tool("rh_status", base_request).await?
+    };
     let data = raw.get("data").unwrap_or(&raw);
     let surface_status = data.get("toolSurfaceStatus");
     let actual_count = surface_status
