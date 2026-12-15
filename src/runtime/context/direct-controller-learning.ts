@@ -1,4 +1,6 @@
 import { createHash } from 'crypto';
+import { captureRankContext } from './rank-samples';
+import { learnAfterFeedback } from './rank-increment';
 import {
   memoryAddressKey,
   parseMemoryAddressKey,
@@ -188,6 +190,24 @@ export function recordDirectControllerLearningFeedback(input: {
         evidenceRefs: requirement.acceptedEvidenceRefs ?? [],
       }
     : undefined;
+  const project = scopes.find((s) => s.kind === 'project');
+  let snapshots: ReturnType<typeof captureRankContext> | undefined;
+  if (context && requirement && project) {
+    try {
+      snapshots = captureRankContext(
+        input.controllerHome,
+        input.repository.repoId,
+        project,
+        requirement,
+        context.query,
+        read,
+        input.feedback.map((f) => f.memoryAddress),
+        now,
+      );
+    } catch {
+      /* optional learning cannot invalidate normal feedback */
+    }
+  }
   const observations = input.feedback.map((draft, index) => {
     const address = parseMemoryAddressKey(draft.memoryAddress);
     if (!address || !allowedScopes.has(`${address.scope.kind}:${address.scope.id}`)) {
@@ -209,6 +229,8 @@ export function recordDirectControllerLearningFeedback(input: {
         JSON.stringify({
           actor: principalId,
           context: context?.identity,
+          revision: snapshots?.get(draft.memoryAddress)?.revision,
+          evidence: snapshots?.get(draft.memoryAddress)?.evidence,
           interaction: interactionId,
           address: memoryAddressKey(address),
           decision: draft.decision,
@@ -229,9 +251,10 @@ export function recordDirectControllerLearningFeedback(input: {
         ...(draft.rejectionKind ? { rejectionKind: draft.rejectionKind } : {}),
         observedAt: now,
       },
-      context,
+      context && { ...context, snapshot: snapshots?.get(draft.memoryAddress) },
     );
   });
+  if (project && snapshots?.size) learnAfterFeedback(input.controllerHome, project, principalId);
   return { observationIds: observations.map((item) => item.observationId), scopes };
 }
 

@@ -352,31 +352,23 @@ function writeCognitiveMemoryEdgeWithinTransaction(database: SqliteDatabase, edg
   return edge;
 }
 
-/** Trusted persistence port. Callers still require a CognitiveWriteAuthorityPort. */
-export type CognitiveUsageDecision = 'used' | 'rejected';
-export type CognitiveUsageRejectionKind = 'irrelevant' | 'stale' | 'contradicted';
-
-export interface CognitiveUsageObservation {
-  observationId: string;
-  association?: {
-    schema: string;
-    revision: number;
-    context: string;
-    features: number[];
-    evidence: string[];
-  };
-  address: MemoryAddress;
-  actorId: string;
-  decision: CognitiveUsageDecision;
-  reason: string;
-  rejectionKind?: CognitiveUsageRejectionKind;
-  observedAt: string;
-}
+import type {
+  CognitiveUsageObservation,
+  CognitiveUsageDecision,
+  CognitiveUsageRejectionKind,
+  RankSnapshot,
+} from './cognitive-usage';
+export type {
+  CognitiveUsageObservation,
+  CognitiveUsageDecision,
+  CognitiveUsageRejectionKind,
+  RankSnapshot,
+} from './cognitive-usage';
 
 export function recordCognitiveUsageObservation(
   controllerHome: string,
   input: CognitiveUsageObservation,
-  context?: { query: string; identity: string; evidenceRefs: string[] },
+  context?: { query: string; identity: string; evidenceRefs: string[]; snapshot?: RankSnapshot },
 ): CognitiveUsageObservation {
   const observationId = input.observationId.trim();
   const actorId = input.actorId.trim();
@@ -401,6 +393,7 @@ export function recordCognitiveUsageObservation(
     const association = context?.query.trim()
       ? {
           schema: RANK_SCHEMA,
+          ...(context.snapshot?.revision === memory.revision ? { snapshot: context.snapshot } : {}),
           revision: memory.revision,
           context: hash(JSON.stringify([actorId, context.identity, context.query])),
           features: associationFeatures(context.query.slice(0, 8192), memory),

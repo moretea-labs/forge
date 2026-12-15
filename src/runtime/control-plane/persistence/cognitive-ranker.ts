@@ -8,6 +8,7 @@ import {
 import type { ScopeRef } from '../../../../packages/kernel/identity/api/index';
 import {
   readControlPlaneRecordWithinTransaction,
+  withControlPlaneReadDatabase,
   withControlPlaneTransaction,
   writeControlPlaneRecordWithinTransaction,
   type SqliteDatabase,
@@ -50,6 +51,18 @@ function preload(head: Head) {
 
 function read(db: SqliteDatabase, scope: ScopeRef) {
   return readControlPlaneRecordWithinTransaction<Slot>(db, namespace, scopeKey(scope), 'active');
+}
+
+export function trainingBase(home: string, scope: ScopeRef) {
+  return withControlPlaneReadDatabase(home, (db) => {
+    const record = read(db, scope);
+    const head = record?.value.current;
+    return {
+      revision: record?.revision ?? null,
+      weights: head ? preload(head) : [0, 0, 0, 0, 0, 0],
+      digest: head?.trainingDigest,
+    };
+  });
 }
 
 // Resolve once per activation, never per candidate. No device, worker or network dependency.

@@ -96,3 +96,104 @@ test('scoped activation snapshots survive promotion, stale publishers and rollba
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+import { incrementRanker } from '../../src/runtime/context/rank-increment';
+import { readComparisons } from '../../src/runtime/control-plane/persistence/cognitive-usage';
+import { captureRankContext } from '../../src/runtime/context/rank-samples';
+import { cognitionReadPort } from '../../src/runtime/control-plane/persistence/cognition-store';
+import { memoryAddressKey } from '../../packages/kernel/cognition/api/index';
+import { pluginActionReceiptPath } from '../../src/runtime/plugins/action-receipt-store';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { runBoundedProcess } from '../../src/runtime/shared/bounded-process';
+import type { Requirement } from '../../src/runtime/control-plane/persistence/requirement-store';
+
+test('accepted project effect and explicit paired feedback are both necessary; duplicate and other actor are excluded', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'rank-pair-'));
+  try {
+    ensureControllerHome(home);
+    const scope = { schemaVersion: 1, kind: 'project', id: 'p' } as const;
+    const now = new Date().toISOString(),
+      repo = 'repo_a';
+    const path = pluginActionReceiptPath(home, repo, 'proof');
+    mkdirSync(dirname(path), { recursive: true });
+    const store = cognitionMemoryStore(home);
+    const memories = ['one', 'two'].map((id) =>
+      recordCognitiveMemory(
+        store,
+        { assertMemoryWrite() {}, assertEdgeWrite() {}, evidenceAvailable: () => true },
+        {
+          id,
+          scope,
+          facets: ['knowledge'],
+          canonicalText: 'publication ' + id,
+          concepts: ['publication', id],
+          provenance: {
+            sourceKind: 'external',
+            sourceId: id,
+            recordedAt: now,
+            evidenceRefs: [id === 'one' ? 'proof' : 'other'],
+          },
+          confidence: 0.8,
+          utility: 0.7,
+          tier: 'warm',
+          validFrom: now,
+          counterEvidenceRefs: [],
+        },
+      ),
+    );
+    const addresses = memories.map(memoryAddressKey);
+    const snapshot = (repoId = repo) =>
+      captureRankContext(
+        home,
+        repo,
+        scope,
+        { repoId, acceptedEvidenceRefs: ['proof'] } as Requirement,
+        'publication',
+        cognitionReadPort(home),
+        addresses,
+        now,
+      );
+    const receipt = { scopeKey: repo, repoId: repo, receiptId: 'proof', status: 'succeeded', createdAt: now };
+    writeFileSync(path, JSON.stringify({ ...receipt, observationOnly: true }));
+    expect(snapshot().get(addresses[0]!)?.evidence).toBeUndefined();
+    writeFileSync(path, JSON.stringify(receipt));
+    expect(snapshot('different').size).toBe(0);
+    const snapshots = snapshot();
+    expect(snapshots.get(addresses[0]!)?.evidence).toHaveLength(64);
+    for (const identity of ['first', 'again']) {
+      for (const [i, m] of memories.entries()) {
+        recordCognitiveUsageObservation(
+          home,
+          {
+            address: { scope, id: m.id },
+            actorId: 'a',
+            observedAt: now,
+            reason: 'feedback',
+            observationId: identity + i,
+            decision: i ? 'rejected' : 'used',
+            ...(i ? { rejectionKind: 'irrelevant' as const } : {}),
+          },
+          { identity, query: 'publication', evidenceRefs: ['proof'], snapshot: snapshots.get(addresses[i]!) },
+        );
+        if (i === 0 && identity === 'first') expect(readComparisons(home, scope, 'a', now)).toHaveLength(0);
+      }
+    }
+    expect(readComparisons(home, scope, 'a', now)).toHaveLength(1);
+    expect(readComparisons(home, scope, 'b', now)).toHaveLength(0);
+    expect(
+      await incrementRanker(home, scope, 'a', async () => {
+        throw Error('unexpected training');
+      }),
+    ).toBe('sparse');
+    const result = await runBoundedProcess(process.execPath, ['-e', 'console.log(await Bun.stdin.text())'], {
+      cwd: home,
+      input: '[0.1,0.2]',
+      maxOutputBytes: 1024,
+      timeoutMs: 3000,
+    });
+    expect(result.stdout.trim()).toBe('[0.1,0.2]');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
