@@ -45,6 +45,7 @@ struct RequirementsWorkspaceView: View {
     RequirementViewMode.tree.rawValue
   @State private var inspectingRequirement: RequirementDisplayItem?
   @State private var createSheetShown = false
+  @State private var loadingProjectScope = false
   @Environment(\.forgeTheme) private var theme
 
   private var viewMode: RequirementViewMode {
@@ -219,14 +220,30 @@ struct RequirementsWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .center)
       }
     }
+    .task {
+      if model.globalActivityItems.isEmpty && !model.globalActivityLoading {
+        await model.loadGlobalActivity()
+      }
+    }
     .sheet(item: $inspectingRequirement) { item in
       RequirementDetailSheet(
         item: item,
         onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
         onContinueInBot: { target in
-          onContinueInBot(
-            "继续推进需求：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))"
-          )
+          onContinueInBot("继续推进需求：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))")
+        },
+        loadDetail: { try await model.readGlobalRequirementDetail(item.record.recordId) },
+        onRevise: { rev, title, outcome, criteria, priority, remaining in
+          await ensureProjectContext(for: item)
+          let ok = await model.reviseRequirement(id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority, remainingWork: remaining)
+          if ok { refreshCurrentScope(); return nil }
+          return model.error ?? "修改需求失败，请刷新后重试。"
+        },
+        onTransition: { rev, title, outcome, criteria, state, refs, remaining in
+          await ensureProjectContext(for: item)
+          let ok = await model.transitionRequirement(id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome, acceptanceCriteria: criteria, state: state, acceptedEvidenceRefs: refs, remainingWork: remaining)
+          if ok { refreshCurrentScope(); return nil }
+          return model.error ?? "更新需求状态失败，请刷新后重试。"
         }
       )
     }
@@ -275,10 +292,12 @@ struct RequirementsWorkspaceView: View {
             let isSelected = scope == .project(repoId: project.repoId)
             Button {
               scope = .project(repoId: project.repoId)
+              loadingProjectScope = true
               model.openProject(project.repoId)
               Task {
                 await model.loadPage()
                 await model.refreshPlanningAutopilotStatuses()
+                loadingProjectScope = false
               }
             } label: {
               Text(isSelected ? "✓ \(project.displayName)" : project.displayName)
@@ -336,7 +355,13 @@ struct RequirementsWorkspaceView: View {
 
   private var emptyOrErrorState: some View {
     HStack(spacing: 10) {
-      if let loadError = model.error, !loadError.isEmpty {
+      if loadingProjectScope || model.globalActivityLoading {
+        ProgressView().controlSize(.small)
+        Text("正在加载需求…")
+          .font(.system(size: 13))
+          .foregroundStyle(theme.ink.tertiary.color)
+        Spacer()
+      } else if let loadError = model.error, !loadError.isEmpty {
         Text("需求加载失败：\(loadError)")
           .font(.system(size: 12.5))
           .foregroundStyle(theme.semantic.decision.color)
@@ -420,6 +445,21 @@ struct RequirementsWorkspaceView: View {
 
   private func prepareCreateSheet() {
     createSheetShown = true
+  }
+
+  private func ensureProjectContext(for item: RequirementDisplayItem) async {
+    let targetRepoId: String? = {
+      if let rid = item.record.repositoryId, !rid.isEmpty { return rid }
+      if case .project(let rid) = scope { return rid }
+      if let name = item.activity?.projectName {
+        return model.projects.first(where: { $0.displayName == name })?.repoId
+      }
+      return nil
+    }()
+    if let targetRepoId, model.repoId != targetRepoId {
+      model.openProject(targetRepoId)
+      await model.loadPage()
+    }
   }
 
   private func refreshCurrentScope() {

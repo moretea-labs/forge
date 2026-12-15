@@ -372,7 +372,7 @@ struct ForgeCommandPaletteOverlay: View {
               symbol: dest.systemSymbol,
               title: "前往 \(dest.title)",
               trailingTag: nil,
-              shortcut: dest == .settings ? "⌘," : nil,
+              shortcut: dest == .settings ? "⌘," : (dest == .requirements ? "⇧⌘R" : nil),
               statusDot: false,
               run: {
                 if dest == .browser {

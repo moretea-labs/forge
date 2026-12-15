@@ -64,35 +64,27 @@ struct BrowserWorkspaceView: View {
           ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切回右侧浏览器栏 (⌘⇧B)") {
             ForgeWindowRouter.shared.send(.toggleBrowserSplit)
           }
-          Button("") { _ = try? store.reopenLastClosedTab() }
-            .buttonStyle(.plain)
-            .keyboardShortcut("t", modifiers: [.command, .shift])
-            .frame(width: 0, height: 0)
-            .opacity(0)
-          Button("") { addressFocused = true }
-            .buttonStyle(.plain)
-            .keyboardShortcut("l", modifiers: .command)
-            .frame(width: 0, height: 0)
-            .opacity(0)
-          Button("") {
-            if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, delta: 0.15) }
+        }
+        .background {
+          Group {
+            Button("") { _ = try? store.reopenLastClosedTab() }
+              .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("") { addressFocused = true }
+              .keyboardShortcut("l", modifiers: .command)
+            Button("") {
+              if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, delta: 0.15) }
+            }
+            .keyboardShortcut("=", modifiers: .command)
+            Button("") {
+              if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, delta: -0.15) }
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            Button("") {
+              if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, reset: true) }
+            }
+            .keyboardShortcut("0", modifiers: .command)
           }
           .buttonStyle(.plain)
-          .keyboardShortcut("=", modifiers: .command)
-          .frame(width: 0, height: 0)
-          .opacity(0)
-          Button("") {
-            if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, delta: -0.15) }
-          }
-          .buttonStyle(.plain)
-          .keyboardShortcut("-", modifiers: .command)
-          .frame(width: 0, height: 0)
-          .opacity(0)
-          Button("") {
-            if let id = store.activeTab?.id { _ = try? store.adjustZoom(tabId: id, reset: true) }
-          }
-          .buttonStyle(.plain)
-          .keyboardShortcut("0", modifiers: .command)
           .frame(width: 0, height: 0)
           .opacity(0)
         }

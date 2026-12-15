@@ -14,14 +14,14 @@ final class BotIsolationTests: XCTestCase {
     XCTAssertEqual(workspace.bots.count, 1)
     XCTAssertEqual(workspace.activeBot.id, ForgeBotProfile.defaultId)
 
-    workspace.createBot(name: "工作", mascotStyle: .prismStar)
+    _ = workspace.createBot(name: "工作", mascotStyle: .prismStar)
     XCTAssertEqual(workspace.bots.count, 2)
     XCTAssertEqual(workspace.activeBot.name, "工作")
     XCTAssertEqual(workspace.activeBotMascotStyle, .prismStar)
     let workBotId = workspace.selectedBotId
     let workThreadId = workspace.selectedThreadId
 
-    workspace.createBot(name: "生活", mascotStyle: .jellyBuddy)
+    _ = workspace.createBot(name: "生活", mascotStyle: .jellyBuddy)
     XCTAssertEqual(workspace.bots.count, 3)
     XCTAssertEqual(workspace.activeBot.name, "生活")
     XCTAssertEqual(workspace.activeBotMascotStyle, .jellyBuddy)

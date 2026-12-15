@@ -108,7 +108,8 @@ struct BrowserSplitDrawerView: View {
         .onChanged { value in
           let base = dragStartWidth ?? drawerWidth
           if dragStartWidth == nil { dragStartWidth = base }
-          drawerWidth = min(max(base - Double(value.translation.width), 380), 900)
+          let upper = max(320.0, min(760.0, Double(maxAvailableWidth ?? 760)))
+          drawerWidth = min(max(base - Double(value.translation.width), 340), upper)
         }
         .onEnded { _ in dragStartWidth = nil }
     )
