@@ -179,6 +179,63 @@ export function assertRepositoryCommandNoPluginExecutionBypass(input: unknown): 
   return command;
 }
 
+const SIMCTL_CREATE_OR_CLONE_PATTERN =
+  /(?:^|[;&|()\s])(?:[\w./-]*\/)?(?:xcrun\s+)?simctl(?:\s+--set\s+\S+|\s+-\S+)*\s+(create|clone)(?:\s|$)/i;
+const SIMCTL_RUNTIME_DOWNLOAD_PATTERN =
+  /(?:^|[;&|()\s])(?:[\w./-]*\/)?(?:xcrun\s+)?simctl(?:\s+--set\s+\S+|\s+-\S+)*\s+runtime\s+(add|download)(?:\s|$)/i;
+const XCODEBUILD_PLATFORM_DOWNLOAD_PATTERN =
+  /(?:^|[;&|()\s])(?:[\w./-]*\/)?xcodebuild\b[^;&|]*\s-(downloadPlatform|downloadAllPlatforms)\b/i;
+
+/**
+ * Prevent repository or host scripts from silently creating/cloning new iOS
+ * simulators or downloading multi-GB simulator runtimes without explicit consent.
+ */
+export function assertNoUnmanagedSimulatorMutation(
+  input: unknown,
+  env: Record<string, string | undefined> = process.env,
+): CanonicalRepositoryCommand {
+  const command = normalizeRepositoryCommand(input);
+  const text =
+    command.kind === 'shell'
+      ? (command.shellCommand ?? '')
+      : [command.executable ?? '', ...(command.args ?? [])].join(' ');
+  let wrapped: string | undefined;
+  if (command.kind === 'argv') {
+    const executableName = (command.executable ?? '').split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
+    if (SHELL_INTERPRETERS.has(executableName)) {
+      const args = command.args ?? [];
+      const commandFlagIndex = args.findIndex((arg) => /^(?:-[^-]*c[^-]*|--command)$/i.test(arg));
+      if (commandFlagIndex >= 0 && typeof args[commandFlagIndex + 1] === 'string') {
+        wrapped = args[commandFlagIndex + 1];
+      }
+    }
+  }
+  const effectiveText = wrapped ?? text;
+
+  const createMatch = SIMCTL_CREATE_OR_CLONE_PATTERN.exec(effectiveText);
+  if (createMatch && env.FORGE_ALLOW_SIMULATOR_CREATE !== '1') {
+    throw new Error(
+      `SIMULATOR_CREATION_BLOCKED: '${createMatch[1]}' via simctl is blocked to prevent disk bloat; reuse an existing registered simulator or set FORGE_ALLOW_SIMULATOR_CREATE=1 when explicitly authorized`,
+    );
+  }
+
+  const runtimeDownloadMatch = SIMCTL_RUNTIME_DOWNLOAD_PATTERN.exec(effectiveText);
+  if (runtimeDownloadMatch && env.FORGE_ALLOW_SIMULATOR_DOWNLOAD !== '1') {
+    throw new Error(
+      `SIMULATOR_DOWNLOAD_BLOCKED: 'simctl runtime ${runtimeDownloadMatch[1]}' is blocked to protect disk space; set FORGE_ALLOW_SIMULATOR_DOWNLOAD=1 when explicitly authorized`,
+    );
+  }
+
+  const xcodeDownloadMatch = XCODEBUILD_PLATFORM_DOWNLOAD_PATTERN.exec(effectiveText);
+  if (xcodeDownloadMatch && env.FORGE_ALLOW_SIMULATOR_DOWNLOAD !== '1') {
+    throw new Error(
+      `SIMULATOR_DOWNLOAD_BLOCKED: 'xcodebuild -${xcodeDownloadMatch[1]}' is blocked to protect disk space; set FORGE_ALLOW_SIMULATOR_DOWNLOAD=1 when explicitly authorized`,
+    );
+  }
+
+  return command;
+}
+
 /**
  * Runtime releases live at release-specific executable paths. Never let those
  * binaries become macOS TCC principals: GUI automation and screen capture must

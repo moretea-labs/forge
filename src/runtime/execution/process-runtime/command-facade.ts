@@ -21,6 +21,7 @@ import {
 import { normalizeRepositoryCommand } from '../../../core/repository-command/normalization';
 import { assertHostWorkCapacity } from '../../resources/leases/host-build-admission';
 import {
+  assertNoUnmanagedSimulatorMutation,
   assertRepositoryCommandBoundedSourceSearch,
   assertRepositoryCommandNoPluginExecutionBypass,
   assertRepositoryCommandStableHostIdentity,
@@ -278,6 +279,7 @@ export async function executeRepositoryCommandViaProcessRuntime(
   assertRepositoryCommandStableHostIdentity(input.command);
   assertRepositoryCommandNoPluginExecutionBypass(input.command);
   assertRepositoryCommandBoundedSourceSearch(input.command);
+  assertNoUnmanagedSimulatorMutation(input.command);
   const decision = classifyRepositoryCommandRoute(input.command, {
     forceDurable: input.forceDurable,
     defaultBranch: input.repository.defaultBranch,

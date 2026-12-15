@@ -16,6 +16,7 @@ import { isAbsolute } from 'path';
 import { readForgeInstanceIdentity } from '../../../../packages/kernel/identity/api/index';
 import { startLightweightHostCommand, type StartLightweightHostCommandInput } from './lightweight-managed';
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_PROCESS_TIMEOUT_MS, type ProcessHandle } from './types';
+import { assertNoUnmanagedSimulatorMutation } from '../../repositories/command-scope';
 import { claimsForRepositoryCommand, claimsRequireHostCapacity } from './resource-claims';
 import { assertHostWorkCapacity } from '../../resources/leases/host-build-admission';
 import {
@@ -113,6 +114,9 @@ export async function executeHostCommand(request: HostCommandRequest): Promise<H
   const target = requireHostProcessIdentity(request.controllerHome, request.principalId);
   const cwd = resolveHostCommandCwd(request.cwd);
   const command = request.shellCommand ?? request.command;
+  if (command) {
+    assertNoUnmanagedSimulatorMutation(command, { ...process.env, ...request.env });
+  }
   const requiresCapacity = Boolean(
     command &&
       claimsRequireHostCapacity(

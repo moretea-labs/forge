@@ -2,6 +2,7 @@ import type { RepositoryRecord } from '../../../core/repository/types';
 import { cleanupRuntimeComputerInteractionTargets } from '../../root/computer-target-composition';
 import {
   cleanupControllerHomeBrowserArtifacts,
+  cleanupDeveloperAndForgeResources,
   cleanupGeneratedRepositoryCheckoutCaches,
   cleanupIdleXCTestDevices,
   cleanupReleasableIosTestEvidence,
@@ -254,6 +255,22 @@ export async function runSchedulerPeriodicCleanup(input: {
     if (xctestCleanup.error) console.error('[forge cleanup] XCTest device cleanup failed:', xctestCleanup.error);
   } catch (error) {
     console.error('[forge cleanup] XCTest device cleanup failed:', error);
+  }
+  try {
+    const devCleanup = cleanupDeveloperAndForgeResources({
+      controllerHome: input.controllerHome,
+      registeredProjectRoots: input.repositories.map((item) => item.localRoot).filter(Boolean),
+      activeWorktreePaths: input.repositories.flatMap((item) =>
+        'localRoot' in item && item.localRoot ? [item.localRoot] : [],
+      ),
+      nowMs: input.nowMs,
+      maxRemovals: 16,
+    });
+    if (devCleanup.errors.length > 0) {
+      console.error(`[forge cleanup] developer resource retention reported ${devCleanup.errors.length} error(s)`);
+    }
+  } catch (error) {
+    console.error('[forge cleanup] developer resource retention failed:', error);
   }
   if (plan.deepRetentionRepositoryIndex === undefined) return;
   const repo = input.repositories[plan.deepRetentionRepositoryIndex]!;

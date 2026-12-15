@@ -15,6 +15,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   cleanupControllerHomeBrowserArtifacts,
+  cleanupDeveloperAndForgeResources,
   cleanupGeneratedRepositoryCaches,
   cleanupGeneratedRepositoryCheckoutCaches,
   cleanupReleasableIosTestEvidence,
@@ -23,6 +24,7 @@ import {
   recordIosTestEvidenceOwner,
   recordProcessXcodeTestEvidenceOwner,
 } from '../../src/runtime/control-plane/generated-cache-retention';
+import { assertNoUnmanagedSimulatorMutation } from '../../src/runtime/repositories/command-scope';
 import {
   getOwnedResource,
   markOwnedResourceRetained,
@@ -1537,5 +1539,64 @@ describe('generated repository cache retention', () => {
     expect(report.classes.screenshots.blockers).toContain('capacity_remains_above_limit');
     expect(report.skippedByReason.ownership_unproven ?? 0).toBeGreaterThanOrEqual(1);
     expect(report.skippedByReason.active_grace ?? 0).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('developer-only Mole-inspired cleanup and simulator creation guard', () => {
+  test('cleans stale Forge worktrees, Xcode caches, dev caches, and project build artifacts while ignoring consumer apps', () => {
+    const root = repository();
+    const homeDir = join(root, 'home');
+    const controllerHome = join(homeDir, '.forge', 'controller');
+    const staleWorktree = join(controllerHome, 'managed-worktrees', 'old-wt');
+    const activeWorktree = join(controllerHome, 'managed-worktrees', 'active-wt');
+    const staleDerived = join(homeDir, 'Library', 'Developer', 'Xcode', 'DerivedData', 'OldApp-abc');
+    const staleNpm = join(homeDir, '.npm', '_cacache', 'old-entry');
+    const wechatDir = join(homeDir, 'Library', 'Containers', 'com.tencent.xinWeChat', 'Data');
+    const projectRoot = join(root, 'registered-project');
+    const staleDist = join(projectRoot, 'dist');
+
+    for (const dir of [staleWorktree, activeWorktree, staleDerived, staleNpm, wechatDir, staleDist]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'file.bin'), '12345678');
+      age(dir);
+    }
+
+    const report = cleanupDeveloperAndForgeResources({
+      controllerHome,
+      homeDir,
+      registeredProjectRoots: [projectRoot],
+      activeWorktreePaths: [activeWorktree],
+      nowMs: Date.now(),
+      processCommands: [],
+    });
+
+    expect(existsSync(staleWorktree)).toBe(false);
+    expect(existsSync(activeWorktree)).toBe(true);
+    expect(existsSync(staleDerived)).toBe(false);
+    expect(existsSync(staleNpm)).toBe(false);
+    expect(existsSync(staleDist)).toBe(false);
+    expect(existsSync(wechatDir)).toBe(true);
+    expect(report.byCategory.forge_worktrees.removed).toBe(1);
+    expect(report.byCategory.xcode_derived_data.removed).toBe(1);
+    expect(report.byCategory.package_and_compiler_caches.removed).toBe(1);
+    expect(report.byCategory.project_build_artifacts.removed).toBe(1);
+  });
+
+  test('blocks unmanaged simctl create/clone and platform downloads unless explicitly authorized', () => {
+    expect(() => assertNoUnmanagedSimulatorMutation(['xcrun', 'simctl', 'create', 'Test', 'iPhone 17'], {})).toThrow(
+      /SIMULATOR_CREATION_BLOCKED/,
+    );
+    expect(() => assertNoUnmanagedSimulatorMutation('xcrun simctl clone UUID TestClone', {})).toThrow(
+      /SIMULATOR_CREATION_BLOCKED/,
+    );
+    expect(() => assertNoUnmanagedSimulatorMutation('xcodebuild -downloadPlatform iOS', {})).toThrow(
+      /SIMULATOR_DOWNLOAD_BLOCKED/,
+    );
+    expect(() => assertNoUnmanagedSimulatorMutation(['xcrun', 'simctl', 'list', 'devices'], {})).not.toThrow();
+    expect(() =>
+      assertNoUnmanagedSimulatorMutation(['xcrun', 'simctl', 'create', 'Test', 'iPhone 17'], {
+        FORGE_ALLOW_SIMULATOR_CREATE: '1',
+      }),
+    ).not.toThrow();
   });
 });
