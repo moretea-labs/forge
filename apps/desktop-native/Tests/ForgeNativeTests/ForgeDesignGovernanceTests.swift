@@ -181,7 +181,11 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     )
     XCTAssertTrue(contentRendererSource.contains("ForgeComponentHostBlockView"))
     XCTAssertTrue(contentRendererSource.contains("ForgeMermaidBlockView"))
-    XCTAssertTrue(botChatSource.contains("resolveActiveComponent"))
+    let botAssistantRowSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/BotAssistantMessageRow.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(botChatSource.contains("resolveActiveComponent") || botAssistantRowSource.contains("resolveActiveComponent"))
     XCTAssertTrue(agentSessionSource.contains("resolveActiveComponent"))
     XCTAssertTrue(capabilitiesSource.contains("forgeOpenSubsystem"))
 
@@ -247,7 +251,11 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(composerSource.contains("AgentVoiceDictation"))
     XCTAssertTrue(composerSource.contains("agent.voice.toggle"))
     XCTAssertTrue(composerSource.contains("DetaillessRoutingPolicyStore"))
-    XCTAssertTrue(agentSessionSource.contains("forgeOpenActivityItem"))
+    let agentStripSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/AgentInlineActivityStrip.swift"),
+      encoding: .utf8
+    )
+    XCTAssertTrue(agentSessionSource.contains("forgeOpenActivityItem") || agentStripSource.contains("forgeOpenActivityItem"))
 
     let settingsSource = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"),
