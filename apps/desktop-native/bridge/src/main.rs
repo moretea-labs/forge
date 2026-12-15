@@ -133,6 +133,38 @@ async fn call_runtime_tool(name: &str, arguments: Value) -> Result<Value, String
     call_mcp_tool(&endpoint, token, name, arguments, "FORGE_DESKTOP_RUNTIME").await
 }
 
+async fn call_project_semantics_tool(mut payload: Value) -> Result<Value, String> {
+    let Some(map) = payload.as_object_mut() else {
+        return Err("FORGE_DESKTOP_PROJECT_SEMANTICS_PAYLOAD_INVALID".to_string());
+    };
+    let action = map
+        .remove("operation")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "FORGE_DESKTOP_PROJECT_SEMANTICS_ACTION_REQUIRED".to_string())?;
+    let repo_id = map.remove("repo_id").filter(|value| !value.is_null());
+    let checkout_id = map.remove("checkout_id").filter(|value| !value.is_null());
+    let req_id = map
+        .remove("request_id")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| request_id("project-semantics"));
+    map.retain(|_, value| !value.is_null());
+    let mut envelope = json!({
+        "capability_id": "controller.project_semantics",
+        "action": action,
+        "arguments": Value::Object(map.clone()),
+        "request_id": req_id
+    });
+    if let Some(repo_id) = repo_id {
+        envelope["repo_id"] = repo_id;
+    }
+    if let Some(checkout_id) = checkout_id {
+        envelope["checkout_id"] = checkout_id;
+    }
+    call_runtime_tool("capability_execute", envelope).await
+}
+
 async fn call_recovery_tool(name: &str, arguments: Value) -> Result<Value, String> {
     let connection = recovery_connection()?;
     call_mcp_tool(&connection.endpoint, &connection.token, name, arguments, "FORGE_DESKTOP_RECOVERY").await
@@ -544,7 +576,7 @@ async fn semantic_project_operation(operation: &str, args: &Value) -> Result<Val
         "project_revise" => "project-revise",
         _ => "project-attach-requirement",
     }));
-    let result = call_runtime_tool("rh_project", request).await?;
+    let result = call_project_semantics_tool(request).await?;
     let data = semantic_facade_data(result);
     let project_id = optional_project_text(args, "projectId", 512)?;
     match operation {
@@ -600,7 +632,7 @@ async fn read_project_requirement_list(
     arguments["operation"] = json!("requirement_list");
     arguments["limit"] = json!(100);
     arguments["request_id"] = json!(request_id("project-requirement-list"));
-    let result = call_runtime_tool("rh_project", arguments).await?;
+    let result = call_project_semantics_tool(arguments).await?;
     Ok(semantic_facade_data(result))
 }
 
@@ -615,7 +647,7 @@ async fn read_project_plan_list(
     arguments["operation"] = json!("plan_list");
     arguments["limit"] = json!(100);
     arguments["request_id"] = json!(request_id("project-plan-list"));
-    let result = call_runtime_tool("rh_project", arguments).await?;
+    let result = call_project_semantics_tool(arguments).await?;
     Ok(semantic_facade_data(result))
 }
 
@@ -624,16 +656,13 @@ async fn read_project_schedules(repo_id: String) -> Result<Value, String> {
     if repo_id.trim().is_empty() {
         return Err("FORGE_DESKTOP_REPOSITORY_REQUIRED".to_string());
     }
-    let result = call_runtime_tool(
-        "rh_project",
-        json!({
+    let result = call_project_semantics_tool(json!({
             "repo_id": repo_id,
             "operation": "schedule_list",
             "include_occurrences": false,
             "limit": 100,
             "request_id": request_id("project-schedule-list")
-        }),
-    )
+    }))
     .await?;
     Ok(semantic_facade_data(result))
 }
@@ -656,15 +685,12 @@ async fn control_project_schedule(
         "trigger" => "schedule_trigger",
         _ => return Err("FORGE_DESKTOP_SCHEDULE_ACTION_UNSUPPORTED".to_string()),
     };
-    let result = call_runtime_tool(
-        "rh_project",
-        json!({
+    let result = call_project_semantics_tool(json!({
             "repo_id": repo_id,
             "operation": operation,
             "schedule_id": schedule_id,
             "request_id": request_id("project-schedule-control")
-        }),
-    )
+    }))
     .await?;
     Ok(semantic_facade_data(result))
 }
@@ -674,14 +700,24 @@ async fn read_project_plugins(repo_id: String) -> Result<Value, String> {
     if repo_id.trim().is_empty() {
         return Err("FORGE_DESKTOP_REPOSITORY_REQUIRED".to_string());
     }
-    let result = call_runtime_tool(
-        "list_plugins",
+    let receipt = call_runtime_tool(
+        "plugin_action_execute",
         json!({
+            "plugin_id": "plugin_management",
+            "action_id": "list_plugins",
             "repo_id": repo_id,
+            "arguments": {
+                "kind": "all",
+                "probe": false
+            },
             "request_id": request_id("project-plugin-list")
         }),
     )
     .await?;
+    let result = receipt
+        .pointer("/result/result")
+        .or_else(|| receipt.get("result"))
+        .unwrap_or(&receipt);
     let plugins = result
         .get("plugins")
         .and_then(Value::as_array)
@@ -692,6 +728,19 @@ async fn read_project_plugins(repo_id: String) -> Result<Value, String> {
                 .map(|plugin| {
                     let lifecycle = plugin.get("lifecycle").and_then(Value::as_object);
                     let health = plugin.get("health").and_then(Value::as_object);
+                    let health_state = plugin
+                        .get("healthState")
+                        .and_then(Value::as_str)
+                        .or_else(|| health.and_then(|value| value.get("state")).and_then(Value::as_str));
+                    let lifecycle_state = plugin
+                        .get("lifecycleState")
+                        .and_then(Value::as_str)
+                        .or_else(|| lifecycle.and_then(|value| value.get("state")).and_then(Value::as_str));
+                    let ready = health
+                        .and_then(|value| value.get("ready"))
+                        .and_then(Value::as_bool)
+                        .or_else(|| health_state.map(|state| state == "ready"))
+                        .unwrap_or(false);
                     let capability_titles = plugin
                         .get("capabilities")
                         .and_then(Value::as_array)
@@ -713,29 +762,54 @@ async fn read_project_plugins(repo_id: String) -> Result<Value, String> {
                                 })
                                 .collect::<Vec<_>>()
                         })
+                        .or_else(|| {
+                            plugin
+                                .get("capabilityIds")
+                                .and_then(Value::as_array)
+                                .map(|values| {
+                                    values
+                                        .iter()
+                                        .take(8)
+                                        .filter_map(|value| value.as_str().map(str::to_owned))
+                                        .collect::<Vec<_>>()
+                                })
+                        })
                         .unwrap_or_default();
+                    let action_count = plugin
+                        .get("actionCount")
+                        .and_then(Value::as_u64)
+                        .map(|value| value as usize)
+                        .or_else(|| {
+                            plugin
+                                .get("actions")
+                                .and_then(Value::as_array)
+                                .map(|values| values.len())
+                        })
+                        .unwrap_or(0);
                     json!({
                         "pluginId": plugin.get("pluginId").and_then(Value::as_str),
                         "displayName": plugin.get("displayName").and_then(Value::as_str),
                         "pluginVersion": plugin.get("pluginVersion").and_then(Value::as_str),
-                        "provider": plugin.get("provider").and_then(Value::as_str),
+                        "provider": plugin
+                            .get("provider")
+                            .and_then(Value::as_str)
+                            .or_else(|| plugin.get("kind").and_then(Value::as_str)),
                         "enabled": plugin.get("enabled").and_then(Value::as_bool).unwrap_or(false),
-                        "lifecycle": lifecycle.and_then(|value| value.get("state")).and_then(Value::as_str),
-                        "health": health.and_then(|value| value.get("state")).and_then(Value::as_str),
-                        "ready": health.and_then(|value| value.get("ready")).and_then(Value::as_bool).unwrap_or(false),
+                        "lifecycle": lifecycle_state,
+                        "health": health_state,
+                        "ready": ready,
                         "capabilities": capability_titles,
-                        "actionCount": plugin
-                            .get("actions")
-                            .and_then(Value::as_array)
-                            .map(|values| values.len())
-                            .unwrap_or(0)
+                        "actionCount": action_count
                     })
                 })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
     Ok(json!({
-        "repositoryId": result.get("repositoryId").and_then(Value::as_str),
+        "repositoryId": result
+            .get("repositoryId")
+            .and_then(Value::as_str)
+            .unwrap_or(repo_id.as_str()),
         "plugins": plugins
     }))
 }
@@ -975,7 +1049,7 @@ async fn read_requirement_detail(
     if requirement_id.trim().is_empty() {
         return Err("FORGE_DESKTOP_REQUIREMENT_DETAIL_ARGUMENT_REQUIRED".to_string());
     }
-    let result = call_runtime_tool("rh_project", json!({
+    let result = call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "project_id": project_id,
         "operation": "requirement_get",
@@ -998,7 +1072,7 @@ async fn read_plan_detail(
     if plan_id.trim().is_empty() {
         return Err("FORGE_DESKTOP_PLAN_DETAIL_ARGUMENT_REQUIRED".to_string());
     }
-    let result = call_runtime_tool("rh_project", json!({
+    let result = call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "project_id": project_id,
         "operation": "plan_get",
@@ -1049,7 +1123,7 @@ async fn create_requirement(
     {
         return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_HIERARCHY_INVALID".to_string());
     }
-    let result = call_runtime_tool("rh_project", json!({
+    let result = call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "project_id": project_id,
         "operation": "requirement_create",
@@ -1116,7 +1190,7 @@ async fn revise_requirement(
         || accepted_evidence_refs.as_ref().is_some_and(|refs| refs.len() > 100 || refs.iter().any(|reference| reference.len() > 512)) {
         return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_ARGUMENT_INVALID".to_string());
     }
-    let result = call_runtime_tool("rh_project", json!({
+    let result = call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "project_id": project_id,
         "operation": "requirement_revise",
@@ -1223,7 +1297,7 @@ async fn create_plan(
     if let Some(revision) = expected_requirement_revision {
         arguments["expected_requirement_revision"] = json!(revision);
     }
-    let result = call_runtime_tool("rh_project", arguments).await?;
+    let result = call_project_semantics_tool(arguments).await?;
     Ok(semantic_facade_data(result))
 }
 
@@ -1245,7 +1319,7 @@ async fn revise_plan(
     if plan_id.trim().is_empty() || expected_revision == 0 || objective.trim().is_empty() {
         return Err("FORGE_DESKTOP_PLAN_REVISE_ARGUMENT_INVALID".to_string());
     }
-    let result = call_runtime_tool("rh_project", json!({
+    let result = call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "project_id": project_id,
         "operation": "plan_revise",
@@ -1277,11 +1351,11 @@ async fn read_project_autopilot_statuses(
             return Err("FORGE_DESKTOP_AUTOPILOT_STATUS_ARGUMENT_INVALID".to_string());
         }
         if statuses.contains_key(&requirement_id) { continue; }
-        let status = match call_runtime_tool("rh_autopilot", json!({
+        let status = match call_project_semantics_tool(json!({
             "repo_id": repo_id.clone(),
             "checkout_id": checkout_id.clone(),
             "requirement_id": requirement_id.clone(),
-            "operation": "status",
+            "operation": "autopilot_status",
             "request_id": request_id("project-autopilot-status")
         })).await {
             Ok(value) => semantic_facade_data(value),
@@ -1319,11 +1393,11 @@ async fn autopilot_control(
     if operation == "authorize" && !expected_requirement_revision.is_some_and(|revision| revision > 0) {
         return Err("FORGE_DESKTOP_AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED".to_string());
     }
-    let result = call_runtime_tool("rh_autopilot", json!({
+    let result = call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "checkout_id": checkout_id,
         "requirement_id": requirement_id,
-        "operation": operation,
+        "operation": format!("autopilot_{operation}"),
         "confirm_authorization": confirm_authorization,
         "expected_requirement_revision": expected_requirement_revision,
         "model": model,

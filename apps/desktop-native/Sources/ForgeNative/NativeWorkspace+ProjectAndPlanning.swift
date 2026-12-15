@@ -128,15 +128,16 @@ extension NativeWorkspace {
       self.error = error.localizedDescription
     }
   }
-  nonisolated static func planningScopeArguments(projectId: String, repoId: String?) -> [String:
+  nonisolated static func planningScopeArguments(projectId: String?, repoId: String?) -> [String:
     Any]
   {
-    var arguments: [String: Any] = ["projectId": projectId]
-    if let repoId { arguments["repoId"] = repoId }
+    var arguments: [String: Any] = [:]
+    if let projectId, !projectId.isEmpty { arguments["projectId"] = projectId }
+    if let repoId, !repoId.isEmpty { arguments["repoId"] = repoId }
     return arguments
   }
 
-  func readPlanningRecords(projectId: String, repoId: String?) async throws -> [ForgeRecord] {
+  func readPlanningRecords(projectId: String?, repoId: String?) async throws -> [ForgeRecord] {
     let scope = Self.planningScopeArguments(projectId: projectId, repoId: repoId)
     let requirementResult = try await ForgeBridge.request("read_project_requirement_list", scope)
     let requirementData = requirementResult["data"] as? [String: Any] ?? requirementResult
@@ -167,14 +168,14 @@ extension NativeWorkspace {
   }
 
   nonisolated static func projectPlanningScopeMatches(
-    requestedProjectId: String, currentProjectId: String?,
+    requestedProjectId: String?, currentProjectId: String?,
     requestedRepoId: String?, currentRepoId: String?
   ) -> Bool {
     currentProjectId == requestedProjectId && currentRepoId == requestedRepoId
   }
 
   func projectPlanningPageRequestIsCurrent(
-    _ generation: Int, projectId targetProjectId: String, repoId targetRepoId: String?,
+    _ generation: Int, projectId targetProjectId: String?, repoId targetRepoId: String?,
     page targetPage: NativePage, contextGeneration: Int
   ) -> Bool {
     generation == planningPageRequestGeneration
@@ -204,7 +205,9 @@ extension NativeWorkspace {
       return
     }
     guard [.requirement, .plan].contains(page) else { return }
-    guard let projectId = selectedProjectId else {
+    let targetProjectId = selectedProjectId
+    let targetRepoId = projectRepositoryId ?? repoId
+    guard targetProjectId != nil || targetRepoId != nil else {
       records = []
       selectedRecord = nil
       recordDetail = nil
@@ -212,14 +215,13 @@ extension NativeWorkspace {
       return
     }
     let targetPage = page
-    let targetRepoId = projectRepositoryId
     let contextGeneration = projectContextGeneration
     let requestGeneration = beginPlanningPageRefresh()
     do {
-      let planning = try await readPlanningRecords(projectId: projectId, repoId: targetRepoId)
+      let planning = try await readPlanningRecords(projectId: targetProjectId, repoId: targetRepoId)
       guard
         projectPlanningPageRequestIsCurrent(
-          requestGeneration, projectId: projectId, repoId: targetRepoId,
+          requestGeneration, projectId: targetProjectId, repoId: targetRepoId,
           page: targetPage, contextGeneration: contextGeneration
         )
       else { return }
@@ -233,7 +235,7 @@ extension NativeWorkspace {
     } catch {
       guard
         projectPlanningPageRequestIsCurrent(
-          requestGeneration, projectId: projectId, repoId: targetRepoId,
+          requestGeneration, projectId: targetProjectId, repoId: targetRepoId,
           page: targetPage, contextGeneration: contextGeneration
         )
       else { return }
@@ -304,7 +306,12 @@ extension NativeWorkspace {
           kind: .requirement, depth: 0, requirementId: requirementId, parentPlanId: nil,
           taskStatus: row["status"] as? String,
           priority: row["priority"] as? String,
-          assignee: row["assignee"] as? String
+          assignee: row["assignee"] as? String,
+          projectId: row["projectId"] as? String,
+          repositoryId: row["repoId"] as? String ?? row["repositoryId"] as? String,
+          parentRequirementId: row["parentRequirementId"] as? String,
+          progressSummary: row["progressSummary"] as? String ?? row["outcomeStatement"] as? String,
+          observedUpdatedAt: row["updatedAt"] as? String
         ))
       appendPlanTree(plans.filter { $0.requirementId == requirementId }, baseDepth: 1)
     }

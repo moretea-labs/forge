@@ -15,7 +15,7 @@ pub(super) async fn read(operation: &str, args: &Value) -> Result<Value, String>
                     "action": "requirement_list",
                     "arguments": {
                         "limit": limit, "offset": offset,
-                        "sort_by": "created_at", "sort_order": "asc"
+                        "sort_by": "updated_at", "sort_order": "desc"
                     },
                     "request_id": request_id("global-requirements")
                 }),

@@ -187,10 +187,22 @@ struct ProjectWorkspaceView: View {
 
             if filteredRoots.isEmpty {
               HStack(spacing: 10) {
-                Text(requirementTreeRoots.isEmpty ? "暂无需求" : "当前筛选下无需求")
-                  .font(.system(size: 13))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                Spacer()
+                if let loadError = model.error, !loadError.isEmpty, requirementTreeRoots.isEmpty {
+                  Text("需求加载失败：\(loadError)")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.semantic.decision.color)
+                    .lineLimit(2)
+                  Spacer()
+                  Button("重试") {
+                    Task { await model.loadPage() }
+                  }
+                  .buttonStyle(.forgeSecondary)
+                } else {
+                  Text(requirementTreeRoots.isEmpty ? "暂无需求" : "当前筛选下无需求")
+                    .font(.system(size: 13))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                  Spacer()
+                }
               }
               .padding(.vertical, 8)
             } else {
@@ -237,7 +249,7 @@ struct ProjectWorkspaceView: View {
             projects: model.projects,
             searchQuery: searchQuery,
             onOpenProject: { repoId in model.openProject(repoId) },
-            onRemoveProject: { repoId in model.projects.removeAll { $0.repoId == repoId } }
+            onRemoveProject: { repoId in model.removeProjectFromList(repoId) }
           )
         }
         .frame(maxWidth: 960, alignment: .leading)

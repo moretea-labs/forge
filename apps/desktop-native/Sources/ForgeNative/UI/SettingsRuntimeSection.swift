@@ -263,7 +263,10 @@ struct SettingsRuntimeSection: View {
         cleanupNotice = "当前工作区运行环境很干净，没有可清理的冗余项。"
       }
     } catch {
-      cleanupError = "扫描失败：\(error.localizedDescription)"
+      let message = error.localizedDescription
+      cleanupError = message.contains("TOOL_NOT_FOUND")
+        ? "当前运行时版本未开放本地清理扫描接口。"
+        : "扫描失败：\(message)"
     }
   }
 
@@ -300,7 +303,10 @@ struct SettingsRuntimeSection: View {
       cleanupTotalCount = 0
       cleanupBytes = 0
     } catch {
-      cleanupError = "执行清理失败：\(error.localizedDescription)"
+      let message = error.localizedDescription
+      cleanupError = message.contains("TOOL_NOT_FOUND")
+        ? "当前运行时版本未开放本地清理执行接口。"
+        : "执行清理失败：\(message)"
     }
   }
 }

@@ -506,20 +506,17 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             if !resolve_repository_effect_access(Some(&repo_id), Some(&checkout_id)).await? {
                 return Err("FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS".to_string());
             }
-            let response = call_runtime_tool(
-                "rh_project",
-                json!({
-                    "repo_id": repo_id, "checkout_id": checkout_id,
-                    "operation": "learning_record", "request_id": request,
-                    "learning_signals": [{
-                        "scope_kind": scope, "kind": "knowledge", "valence": "neutral",
-                        "summary": summary, "concepts": [concept],
-                        "admission_source": "explicit_human",
-                        "portability": if scope == "workspace" { "portable" } else { "local" },
-                        "salience": 0.9, "confidence": 1.0, "utility": 0.9
-                    }]
-                }),
-            )
+            let response = call_project_semantics_tool(json!({
+                "repo_id": repo_id, "checkout_id": checkout_id,
+                "operation": "learning_record", "request_id": request,
+                "learning_signals": [{
+                    "scope_kind": scope, "kind": "knowledge", "valence": "neutral",
+                    "summary": summary, "concepts": [concept],
+                    "admission_source": "explicit_human",
+                    "portability": if scope == "workspace" { "portable" } else { "local" },
+                    "salience": 0.9, "confidence": 1.0, "utility": 0.9
+                }]
+            }))
             .await?;
             let ids = response
                 .pointer("/data/storedMemoryIds")
@@ -544,21 +541,18 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             if !resolve_repository_effect_access(Some(&repo_id), Some(&checkout_id)).await? {
                 return Err("FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS".to_string());
             }
-            let response = call_runtime_tool(
-                "rh_project",
-                json!({
-                    "repo_id": repo_id,
-                    "checkout_id": checkout_id,
-                    "operation": "learning_feedback",
-                    "request_id": request,
-                    "learning_feedback": [{
-                        "memory_address": memory_address,
-                        "decision": "rejected",
-                        "reason": "User marked this memory stale in Forge Client.",
-                        "rejection_kind": "stale"
-                    }]
-                }),
-            )
+            let response = call_project_semantics_tool(json!({
+                "repo_id": repo_id,
+                "checkout_id": checkout_id,
+                "operation": "learning_feedback",
+                "request_id": request,
+                "learning_feedback": [{
+                    "memory_address": memory_address,
+                    "decision": "rejected",
+                    "reason": "User marked this memory stale in Forge Client.",
+                    "rejection_kind": "stale"
+                }]
+            }))
             .await?;
             let observation_ids = response
                 .pointer("/data/observationIds")
