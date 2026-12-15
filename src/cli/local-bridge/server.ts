@@ -1,3 +1,4 @@
+import { RepositorySelfProtectedError } from '../../runtime/repositories/registry';
 import { createHash, randomBytes } from 'crypto';
 import { createServer, type Server } from 'http';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -1870,7 +1871,7 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
       });
     } catch (error) {
       const message = errorMessage(error);
-      if (message.startsWith('REPOSITORY_SELF_PROTECTED')) {
+      if (error instanceof RepositorySelfProtectedError) {
         response.status(400).json({
           error: message,
           errorMessage: '不能删除当前进程所在仓库的注册（自我保护）',

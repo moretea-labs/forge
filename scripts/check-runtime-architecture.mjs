@@ -779,17 +779,7 @@ if (semanticAuthorityGuardrailFixture) {
   process.exit(0);
 }
 
-const SEMANTIC_STRING_AUTHORITY_DEBT = new Set([
-  `adapters/mcp/runtime-gateway/execution-tools.ts::message.includes(':')`,
-  `src/cli/local-bridge/server.ts::message.startsWith('REPOSITORY_SELF_PROTECTED')`,
-  `src/runtime/control-plane/facade/requirement-authority.ts::error.message.startsWith('REQUIREMENT_ALREADY_EXISTS:')`,
-  `src/runtime/control-plane/global-scheduler/reconciliation.ts::message.includes(':')`,
-  `src/runtime/control-plane/persistence/sqlite-store.ts::(error instanceof Error ? error.message : String(error)).startsWith('CONTROL_PLANE_SQLITE_BUSY:')`,
-  `src/runtime/control-plane/persistence/sqlite-store.ts::/database is locked|SQLITE_BUSY/i.test(message)`,
-  `src/runtime/control-plane/persistence/sqlite-store.ts::message.startsWith('CONTROL_PLANE_')`,
-  `src/runtime/control-plane/persistence/sqlite-store.ts::message.startsWith('CONTROL_PLANE_SQLITE_CORRUPT:')`,
-  `src/runtime/execution/thin-harness/fast-executor.ts::message.includes(':')`,
-]);
+const SEMANTIC_STRING_AUTHORITY_DEBT = new Set([]);
 requireExactShrinkingInventory(
   'human-readable semantic authority debt',
   semanticAuthorityProductionStringMatchRecords(),

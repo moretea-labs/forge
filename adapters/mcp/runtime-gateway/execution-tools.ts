@@ -1,3 +1,4 @@
+import { failureCodeFromUnknown } from '../../../packages/protocols/failure';
 import type { McpToolDefinition, CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import {
@@ -95,7 +96,7 @@ function result(value: Record<string, unknown>, isError = false): CallToolResult
 
 function failure(error: unknown): CallToolResult {
   const message = error instanceof Error ? error.message : String(error);
-  const code = message.includes(':') ? message.slice(0, message.indexOf(':')) : 'EXECUTION_TOOL_FAILED';
+  const { code } = failureCodeFromUnknown(error, 'EXECUTION_TOOL_FAILED');
   return result({ error: { code, message } }, true);
 }
 

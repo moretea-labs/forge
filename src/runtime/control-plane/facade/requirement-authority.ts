@@ -1,3 +1,4 @@
+import { RequirementAlreadyExistsError } from '../persistence/requirement-store';
 import {
   bindRequirementCandidateAuditRef,
   bindRequirementRepositoryPlacement,
@@ -120,7 +121,7 @@ export function admitRequirement(
   try {
     return { decision: 'created', requirement: createRequirement(options, requested), created: true };
   } catch (error) {
-    if (!(error instanceof Error) || !error.message.startsWith('REQUIREMENT_ALREADY_EXISTS:')) throw error;
+    if (!(error instanceof RequirementAlreadyExistsError)) throw error;
     const raced = readRequirement(options, requested.requirementId)?.value;
     if (!raced) throw error;
     return existingDecision(options, raced, requested);

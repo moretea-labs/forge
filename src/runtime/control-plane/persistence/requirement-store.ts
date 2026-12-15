@@ -35,6 +35,14 @@ import {
   resolveProjectIdForRequirementWithinTransaction,
   resolveRequirementParentHierarchyWithinTransaction,
 } from './requirement-hierarchy';
+export class RequirementAlreadyExistsError extends Error {
+  readonly code = 'REQUIREMENT_ALREADY_EXISTS' as const;
+  constructor(requirementId: string) {
+    super(`REQUIREMENT_ALREADY_EXISTS: ${requirementId}`);
+    this.name = 'RequirementAlreadyExistsError';
+  }
+}
+
 export {
   listActiveRootRequirements,
   resolveRequirementAncestry,
@@ -887,7 +895,7 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
   if (!requirement.title || !requirement.outcomeStatement) throw new Error('REQUIREMENT_CONTENT_REQUIRED');
   let createdRequirement = requirement;
   withControlPlaneTransaction(options.controllerHome, (database) => {
-    if (readWithin(database, requirementId)) throw new Error(`REQUIREMENT_ALREADY_EXISTS: ${requirementId}`);
+    if (readWithin(database, requirementId)) throw new RequirementAlreadyExistsError(requirementId);
     if (projectId) resolveActiveProjectIdentityWithinTransaction(database, projectId);
     if (repoId) assertRepositoryProjectAcceptsTask(database, repoId);
     const resolvedProjectId = resolveProjectIdForRequirementWithinTransaction(database, requirement);

@@ -61,6 +61,14 @@ interface UpdateRepositoryInput {
   github?: RepositoryRecord['github'];
 }
 
+export class RepositorySelfProtectedError extends Error {
+  readonly code = 'REPOSITORY_SELF_PROTECTED' as const;
+  constructor(repoId: string) {
+    super(`REPOSITORY_SELF_PROTECTED: ${repoId}`);
+    this.name = 'RepositorySelfProtectedError';
+  }
+}
+
 export interface AddRepositoryCheckoutInput {
   repoId: string;
   path: string;
@@ -1218,7 +1226,7 @@ export function updateRepository(
 
 export function disableRepository(repoId: string, controllerHome?: string): RepositoryRecord {
   const record = getRepository(repoId, controllerHome, { includeRemoved: true });
-  if (currentProcessOwnsRepository(record)) throw new Error(`REPOSITORY_SELF_PROTECTED: ${repoId}`);
+  if (currentProcessOwnsRepository(record)) throw new RepositorySelfProtectedError(repoId);
   return updateRepository(repoId, { enabled: false }, controllerHome);
 }
 
@@ -1227,7 +1235,7 @@ export function removeRepository(repoId: string, controllerHome?: string): Repos
   const index = registry.repositories.findIndex((record) => record.repoId === repoId);
   if (index < 0) throw new Error(`repository not found: ${repoId}`);
   if (currentProcessOwnsRepository(registry.repositories[index]))
-    throw new Error(`REPOSITORY_SELF_PROTECTED: ${repoId}`);
+    throw new RepositorySelfProtectedError(repoId);
   const timestamp = now();
   registry.repositories[index] = {
     ...registry.repositories[index],

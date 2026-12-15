@@ -1,3 +1,4 @@
+import { failureCodeFromUnknown } from '../../../../packages/protocols/failure';
 import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { applySessionlessMutationBatch, isSessionlessTextEditBatch } from '../../repositories/safe-patch';
@@ -960,7 +961,7 @@ export async function executeFast(ctx: FastExecutorContext, request: FastExecute
       ok = false;
       outcome = signal?.aborted ? 'cancelled' : 'failed';
       const message = error instanceof Error ? error.message : String(error);
-      const code = message.includes(':') ? message.slice(0, message.indexOf(':')) : 'FAST_EXECUTION_FAILED';
+      const { code } = failureCodeFromUnknown(error, 'FAST_EXECUTION_FAILED');
       resultPayload = {
         error: { code, message },
         ...((error as { preview?: unknown })?.preview ? { preview: (error as { preview: unknown }).preview } : {}),

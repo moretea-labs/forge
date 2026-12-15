@@ -1,3 +1,4 @@
+import { failureCodeFromUnknown } from '../../../../packages/protocols/failure';
 import { reconcileActiveExecutionJobIndex, transitionExecutionJob } from '../../execution/jobs/store';
 import type { ExecutionJob } from '../../execution/jobs/types';
 import {
@@ -60,7 +61,7 @@ function recordIsolatedReconciliationFailure(job: ExecutionJob, error: unknown):
     event: 'forge_scheduler_execution_job_reconciliation_isolated',
     repoId: job.repoId,
     jobId: job.jobId,
-    code: message.includes(':') ? message.slice(0, message.indexOf(':')) : 'EXECUTION_JOB_RECONCILIATION_FAILED',
+    code: failureCodeFromUnknown(error, 'EXECUTION_JOB_RECONCILIATION_FAILED').code,
     message: message.slice(0, 1_000),
     observedAt: new Date().toISOString(),
   })}\n`);
