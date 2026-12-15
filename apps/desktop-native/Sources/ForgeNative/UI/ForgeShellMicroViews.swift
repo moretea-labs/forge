@@ -462,3 +462,22 @@ struct ShellSidebarHeaderBar: View {
     .padding(.top, 2)
   }
 }
+
+struct ShellSidebarSettingsFooter: View {
+  let isSettingsSurface: Bool
+  @Binding var error: String?
+  let onSelectSettings: () -> Void
+
+  var body: some View {
+    HStack(spacing: 6) {
+      DetaillessSidebarRow(
+        destination: .settings,
+        selected: isSettingsSurface,
+        action: onSelectSettings
+      )
+      WorkspaceNoticeButton(error: $error)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 8)
+  }
+}

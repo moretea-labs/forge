@@ -657,17 +657,11 @@ struct ForgeShellView: View {
       .accessibilityIdentifier("forge.shell.sidebar")
 
       // Pinned slim Settings footer + optional error dot
-      HStack(spacing: 6) {
-        DetaillessSidebarRow(
-          destination: .settings,
-          selected: isSettingsSurface
-        ) {
-          selectDestination(.settings)
-        }
-        WorkspaceNoticeButton(error: $model.error)
-      }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 8)
+      ShellSidebarSettingsFooter(
+        isSettingsSurface: isSettingsSurface,
+        error: $model.error,
+        onSelectSettings: { selectDestination(.settings) }
+      )
     }
   }
 
