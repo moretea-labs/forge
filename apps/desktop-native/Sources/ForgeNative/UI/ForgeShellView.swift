@@ -107,28 +107,29 @@ struct ForgeShellView: View {
   }
 
   private var shellLayout: some View {
-    HStack(spacing: 0) {
-      if !sidebarCollapsed && !isSettingsSurface {
-        sidebarColumn
-          .frame(width: min(max(sidebarWidth, 212), 360))
-          .forgeSidebarGlass(theme: theme)
-          .overlay(alignment: .trailing) {
-            SidebarResizeHandle(sidebarWidth: $sidebarWidth)
-          }
-          .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
-      }
-
-      destinationSurface
-        .environment(\.forgeSidebarCollapsed, isSettingsSurface ? false : sidebarCollapsed)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      BrowserSplitDrawerSlot(
-        isOpen: $browserSplitOpen, destination: destination, isSettingsSurface: isSettingsSurface,
-        reduceMotion: reduceMotion, onSelectDestination: selectDestination,
-        onContinueInBot: {
-          summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器")
+    GeometryReader { proxy in
+      let activeSidebarWidth: CGFloat = (!sidebarCollapsed && !isSettingsSurface)
+        ? CGFloat(min(max(sidebarWidth, 212), 360)) : 0
+      let maxBrowserWidth = max(320, proxy.size.width - activeSidebarWidth - 420)
+      HStack(spacing: 0) {
+        if !sidebarCollapsed && !isSettingsSurface {
+          sidebarColumn
+            .frame(width: activeSidebarWidth)
+            .layoutPriority(2)
+            .forgeSidebarGlass(theme: theme)
+            .overlay(alignment: .trailing) { SidebarResizeHandle(sidebarWidth: $sidebarWidth) }
+            .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
         }
-      )
+        destinationSurface
+          .environment(\.forgeSidebarCollapsed, isSettingsSurface ? false : sidebarCollapsed)
+          .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+          .layoutPriority(1)
+        BrowserSplitDrawerSlot(
+          isOpen: $browserSplitOpen, destination: destination, isSettingsSurface: isSettingsSurface,
+          reduceMotion: reduceMotion, maxAvailableWidth: maxBrowserWidth,
+          onSelectDestination: selectDestination,
+          onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器") }
+        )
 
       if activityPanelOpen && showsGlobalActivityCorner {
         Rectangle()
@@ -169,6 +170,7 @@ struct ForgeShellView: View {
         .frame(width: 368)
         .frame(maxHeight: .infinity)
         .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+      }
       }
     }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: sidebarCollapsed)
@@ -460,6 +462,9 @@ struct ForgeShellView: View {
     switch next {
     case .bot:
       if model.page != .agent { model.page = .agent }
+    case .requirements:
+      if model.page != .requirement { model.page = .requirement }
+      Task { await model.loadGlobalActivity(); if model.repoId != nil { await model.loadPage() } }
     case .activity:
       activityPanelOpen = false
       Task { await model.loadGlobalActivity() }
@@ -509,12 +514,9 @@ struct ForgeShellView: View {
     } else {
       switch destination {
       case .bot:
-        BotWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          inspectorVisible: $inspectorVisible,
-          clientMode: clientModeBinding
-        )
+        BotWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, inspectorVisible: $inspectorVisible, clientMode: clientModeBinding)
+      case .requirements:
+        RequirementsWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "需求") })
       case .activity:
         ActivityWorkspaceView(
           model: model,

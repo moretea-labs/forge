@@ -9,10 +9,11 @@ struct BrowserSplitDrawerView: View {
   @ObservedObject var store: ForgeBrowserStore
   let onExpandFull: () -> Void
   let onClose: () -> Void
+  var maxAvailableWidth: CGFloat? = nil
   var onContinueInBot: ((String) -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @SceneStorage("forge.v3.browserSplitWidth") private var drawerWidth: Double = 520
+  @SceneStorage("forge.v3.browserSplitWidth") private var drawerWidth: Double = 440
   @State private var dragStartWidth: Double?
   @State private var findBarShown = false
   @State private var sendingToBot = false
@@ -20,7 +21,9 @@ struct BrowserSplitDrawerView: View {
   @FocusState private var addressFocused: Bool
 
   private var clampedWidth: CGFloat {
-    CGFloat(min(max(drawerWidth, 380), 900))
+    let upperBound = min(760.0, Double(maxAvailableWidth ?? 760))
+    let safeUpper = max(320.0, upperBound)
+    return CGFloat(min(max(drawerWidth, 340), safeUpper))
   }
 
   var body: some View {
@@ -111,7 +114,7 @@ struct BrowserSplitDrawerView: View {
     )
     .onTapGesture(count: 2) {
       withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-        drawerWidth = 520
+        drawerWidth = 440
       }
     }
     .help("拖动调整浏览器栏宽度，双击恢复默认")

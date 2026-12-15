@@ -215,7 +215,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
   func testAssistantFirstNavigationAndInspectorContract() throws {
     XCTAssertEqual(
       DetaillessDestination.primaryCases,
-      [.bot, .activity, .workflows, .inbox]
+      [.bot, .requirements, .activity, .workflows, .inbox]
     )
 
     let agentSessionSource = try String(

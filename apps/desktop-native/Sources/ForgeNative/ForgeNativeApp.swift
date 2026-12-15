@@ -133,6 +133,9 @@ struct ForgeNativeApp: App {
         Button("对话") {
           ForgeWindowRouter.shared.navigate(to: .bot)
         }.keyboardShortcut("1")
+        Button("需求") {
+          ForgeWindowRouter.shared.navigate(to: .requirements)
+        }.keyboardShortcut("r", modifiers: [.command, .shift])
         Button("活动") {
           ForgeWindowRouter.shared.navigate(to: .activity)
         }.keyboardShortcut("2")

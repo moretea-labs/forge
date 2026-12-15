@@ -21,11 +21,12 @@ struct BrowserWorkspaceView: View {
       leadingExtra: {
         HStack(spacing: 6) {
           navigationControls
+          addressBar
+            .layoutPriority(-1)
         }
       },
       trailing: {
-        HStack(spacing: 6) {
-          addressBar
+        HStack(spacing: 4) {
           if onContinueInBot != nil, store.activeTab != nil {
             Button {
               sendActivePageToBot()
@@ -34,35 +35,22 @@ struct BrowserWorkspaceView: View {
                 ForgeIcon(systemName: "sparkles", size: 11.5)
                 Text(sendingToBot ? "提取中…" : "发给 Bot")
                   .font(.system(size: 11.5, weight: .medium))
+                  .lineLimit(1)
               }
               .foregroundStyle(theme.ink.primary.color)
-              .padding(.horizontal, 9)
-              .frame(height: 28)
+              .padding(.horizontal, 8)
+              .frame(height: 26)
               .background(theme.surfaces.controlSecondary.color, in: Capsule())
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .disabled(sendingToBot)
-          }
-          if store.rpcPort != nil {
-            HStack(spacing: 4) {
-              Circle()
-                .fill(theme.semantic.running.color)
-                .frame(width: 6, height: 6)
-              Text("已接入 Forge")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(theme.ink.secondary.color)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
           }
           if store.activeTab != nil {
             ForgeFlatIconButton(systemName: "magnifyingglass", helpText: "页内查找 (⌘F)") {
               findBarShown.toggle()
             }
             .keyboardShortcut("f", modifiers: .command)
-            BrowserStorageInspectorButton(store: store)
-            BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
             BrowserPageToolsMenu(store: store, notice: $errorNotice)
           }
           BrowserBookmarksToolbarButton(store: store, bookmarkStore: store.bookmarkStore)
@@ -226,14 +214,21 @@ struct BrowserWorkspaceView: View {
 
   private var addressBar: some View {
     HStack(spacing: 6) {
-      ForgeIcon(systemName: "globe", size: 12)
-        .foregroundStyle(theme.ink.tertiary.color)
+      if store.rpcPort != nil {
+        Circle()
+          .fill(theme.semantic.running.color)
+          .frame(width: 6, height: 6)
+          .help("已接入 Forge 控制器")
+      } else {
+        ForgeIcon(systemName: "globe", size: 12)
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
       TextField("输入网址或搜索内容（⌘L）", text: $store.addressInput)
         .focused($addressFocused)
         .textFieldStyle(.plain)
         .font(.system(size: 12.5))
         .foregroundStyle(theme.ink.primary.color)
-        .frame(minWidth: 260, idealWidth: 420, maxWidth: 540)
+        .frame(minWidth: 110, idealWidth: 260, maxWidth: 420)
         .onSubmit {
           navigateFromAddressBar()
         }

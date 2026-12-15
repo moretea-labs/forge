@@ -45,6 +45,7 @@ struct BrowserSplitDrawerSlot: View {
   let destination: DetaillessDestination
   let isSettingsSurface: Bool
   let reduceMotion: Bool
+  var maxAvailableWidth: CGFloat? = nil
   let onSelectDestination: (DetaillessDestination) -> Void
   let onContinueInBot: (String) -> Void
 
@@ -62,6 +63,7 @@ struct BrowserSplitDrawerSlot: View {
               isOpen = false
             }
           },
+          maxAvailableWidth: maxAvailableWidth,
           onContinueInBot: onContinueInBot
         )
         .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))

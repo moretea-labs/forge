@@ -15,6 +15,7 @@ enum ForgeClientMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Sendable {
   case bot
+  case requirements
   case activity
   case project
   case browser
@@ -27,7 +28,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
 
   var id: String { rawValue }
 
-  static let primaryCases: [DetaillessDestination] = [.bot, .activity, .workflows, .inbox]
+  static let primaryCases: [DetaillessDestination] = [.bot, .requirements, .activity, .workflows, .inbox]
   static let libraryCases: [DetaillessDestination] = [
     .project, .browser, .knowledge, .plugins, .usage,
   ]
@@ -36,6 +37,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
   var title: String {
     switch self {
     case .bot: return "对话"
+    case .requirements: return "需求"
     case .activity: return "活动"
     case .project: return "工作区"
     case .browser: return "浏览器"
@@ -53,6 +55,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
   var systemSymbol: String {
     switch self {
     case .bot: return "sparkles"
+    case .requirements: return "square.stack.3d.up"
     case .activity: return "waveform.path.ecg"
     case .project: return "folder"
     case .browser: return "globe"
