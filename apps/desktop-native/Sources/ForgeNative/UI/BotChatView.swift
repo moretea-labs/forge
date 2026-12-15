@@ -119,10 +119,14 @@ struct BotChatView: View {
             ScrollViewReader { proxy in
               ForgeScrollView(
                 onReachTopBoundary: {
-                  windowModel.loadOlderSegment(totalCount: messages.count)
+                  windowModel.loadOlderSegment(
+                    totalCount: messages.count, messages: messages, scrollProxy: proxy)
                 },
                 onReachBottomBoundary: {
                   windowModel.loadNewerSegment(totalCount: messages.count)
+                },
+                onScrollProgress: { progress in
+                  windowModel.updateReadingProgress(progress, totalCount: messages.count)
                 }
               ) {
                 LazyVStack(alignment: .leading, spacing: 28) {
@@ -130,7 +134,8 @@ struct BotChatView: View {
                   let hiddenBefore = windowModel.loadedRange.lowerBound
                   let hiddenAfter = max(0, messages.count - windowModel.loadedRange.upperBound)
                   ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
-                    windowModel.loadOlderSegment(totalCount: messages.count)
+                    windowModel.loadOlderSegment(
+                      totalCount: messages.count, messages: messages, scrollProxy: proxy)
                   }
                   ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { idx, message in
                     let prevRole = idx > 0 ? visibleMessages[idx - 1].role : nil
@@ -253,6 +258,7 @@ struct BotChatView: View {
                   nodes: windowModel.keyNodes,
                   loadedRange: windowModel.loadedRange,
                   highlightedNodeId: windowModel.highlightedNodeId,
+                  readingNodeId: windowModel.readingNodeId,
                   onSelectNode: { node in
                     windowModel.jumpToNode(node, totalCount: messages.count, scrollProxy: proxy)
                   }

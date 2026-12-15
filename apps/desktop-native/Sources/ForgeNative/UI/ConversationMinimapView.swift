@@ -4,6 +4,7 @@ struct ConversationMinimapView: View {
   let nodes: [ConversationKeyNode]
   let loadedRange: Range<Int>
   let highlightedNodeId: String?
+  var readingNodeId: String? = nil
   let onSelectNode: (ConversationKeyNode) -> Void
 
   @State private var hoveredNodeId: String?
@@ -12,18 +13,18 @@ struct ConversationMinimapView: View {
   private var displayNodes: [ConversationKeyNode] {
     let cap = 44
     guard nodes.count > cap else { return nodes }
-    var sampled: [ConversationKeyNode] = []
-    sampled.reserveCapacity(cap)
+    var indices = Set<Int>()
     let step = Double(nodes.count - 1) / Double(cap - 1)
-    var lastIdx = -1
     for i in 0..<cap {
-      let idx = min(nodes.count - 1, Int((Double(i) * step).rounded()))
-      if idx != lastIdx {
-        sampled.append(nodes[idx])
-        lastIdx = idx
-      }
+      indices.insert(min(nodes.count - 1, Int((Double(i) * step).rounded())))
     }
-    return sampled
+    if let highlightedNodeId, let idx = nodes.firstIndex(where: { $0.id == highlightedNodeId }) {
+      indices.insert(idx)
+    }
+    if let readingNodeId, let idx = nodes.firstIndex(where: { $0.id == readingNodeId }) {
+      indices.insert(idx)
+    }
+    return indices.sorted().map { nodes[$0] }
   }
 
   var body: some View {
@@ -46,15 +47,18 @@ struct ConversationMinimapView: View {
   private func tickRow(for node: ConversationKeyNode) -> some View {
     let isHovered = hoveredNodeId == node.id
     let isHighlighted = highlightedNodeId == node.id
+    let isReading = readingNodeId == node.id
     let inLoadedWindow = loadedRange.contains(node.messageIndex)
 
     let width: CGFloat = {
       if isHovered || isHighlighted { return 14 }
+      if isReading { return 11.5 }
       return node.kind == .userTurn ? 9 : 5.5
     }()
 
     let fillColor: Color = {
       if isHighlighted || isHovered { return theme.ink.primary.color }
+      if isReading { return theme.semantic.accent.color.opacity(0.9) }
       if inLoadedWindow {
         return node.kind == .userTurn
           ? theme.ink.secondary.color.opacity(0.85)

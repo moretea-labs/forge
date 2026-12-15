@@ -188,10 +188,14 @@ struct AgentSessionView: View {
         ScrollViewReader { proxy in
           ForgeScrollView(
             onReachTopBoundary: {
-              windowModel.loadOlderSegment(totalCount: messages.count)
+              windowModel.loadOlderSegment(
+                totalCount: messages.count, messages: messages, scrollProxy: proxy)
             },
             onReachBottomBoundary: {
               windowModel.loadNewerSegment(totalCount: messages.count)
+            },
+            onScrollProgress: { progress in
+              windowModel.updateReadingProgress(progress, totalCount: messages.count)
             }
           ) {
             LazyVStack(alignment: .leading, spacing: 24) {
@@ -202,7 +206,8 @@ struct AgentSessionView: View {
               let hiddenBefore = windowModel.loadedRange.lowerBound
               let hiddenAfter = max(0, messages.count - windowModel.loadedRange.upperBound)
               ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
-                windowModel.loadOlderSegment(totalCount: messages.count)
+                windowModel.loadOlderSegment(
+                  totalCount: messages.count, messages: messages, scrollProxy: proxy)
               }
               let activityItems = allActivityItems
               ForEach(visibleMessages, id: \.id) { message in
@@ -244,6 +249,7 @@ struct AgentSessionView: View {
               nodes: windowModel.keyNodes,
               loadedRange: windowModel.loadedRange,
               highlightedNodeId: windowModel.highlightedNodeId,
+              readingNodeId: windowModel.readingNodeId,
               onSelectNode: { node in
                 windowModel.jumpToNode(node, totalCount: messages.count, scrollProxy: proxy)
               }

@@ -88,8 +88,10 @@ struct ForgeShellView: View {
   }
 
   private var showsGlobalActivityCorner: Bool {
-    (destination != .activity && !isSettingsSurface && clientMode == .agent)
-      || activeSubsystemId != nil
+    guard destination != .activity && !isSettingsSurface else { return false }
+    if clientMode == .agent || activeSubsystemId != nil { return true }
+    return model.busy
+      || model.globalActivityItems.contains { $0.actuallyRunning || $0.status == .waitingDecision }
   }
 
   private var enabledSubsystems: [ForgeExtensionRegistryEntry] {
@@ -173,6 +175,29 @@ struct ForgeShellView: View {
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isSettingsSurface)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: activityPanelOpen)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: browserSplitOpen)
+    .onChange(of: inspectorVisible) { open in
+      if open {
+        activityPanelOpen = false
+        browserSplitOpen = false
+      }
+    }
+    .onChange(of: activityPanelOpen) { open in
+      if open {
+        inspectorVisible = false
+        browserSplitOpen = false
+      }
+    }
+    .onChange(of: browserSplitOpen) { open in
+      if open {
+        inspectorVisible = false
+        activityPanelOpen = false
+      }
+    }
+    .onChange(of: model.selectedThreadId) { nextThreadId in
+      if let anchor = navigationStore.botReturnAnchor, anchor.threadId != nextThreadId {
+        navigationStore.botReturnAnchor = nil
+      }
+    }
     .overlay(alignment: .topLeading) {
       if !isSettingsSurface {
         fixedSidebarToggleButton
@@ -445,6 +470,9 @@ struct ForgeShellView: View {
       }
       lastNonSettingsDestination = next
       lastNonSettingsSubsystemId = nil
+      if next != .bot {
+        navigationStore.botReturnAnchor = nil
+      }
     }
     activeSubsystemId = nil
     destinationRaw = next.rawValue

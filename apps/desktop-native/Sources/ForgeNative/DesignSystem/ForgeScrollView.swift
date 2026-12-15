@@ -26,8 +26,11 @@ private final class ForgeScrollOverlayNSView: NSView {
   var reduceMotion = false
   var onReachTopBoundary: (() -> Void)?
   var onReachBottomBoundary: (() -> Void)?
+  var onScrollProgress: ((Double) -> Void)?
   private var lastTopTriggerAt: TimeInterval = 0
   private var lastBottomTriggerAt: TimeInterval = 0
+  private var lastProgressEmitAt: TimeInterval = 0
+  private var lastRawOffset: CGFloat = 0
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -198,12 +201,19 @@ private final class ForgeScrollOverlayNSView: NSView {
       docView.isFlipped
       ? clipView.bounds.origin.y
       : (contentHeight - viewportHeight - clipView.bounds.origin.y)
+    let delta = rawOffset - lastRawOffset
+    lastRawOffset = rawOffset
     let now = ProcessInfo.processInfo.systemUptime
-    if rawOffset <= 140, let onReachTopBoundary, now - lastTopTriggerAt >= 0.25 {
+    if let onScrollProgress, now - lastProgressEmitAt >= 0.14 {
+      lastProgressEmitAt = now
+      let progress = min(max(rawOffset / maxOffset, 0), 1)
+      onScrollProgress(progress)
+    }
+    if rawOffset <= 140, delta <= 0, let onReachTopBoundary, now - lastTopTriggerAt >= 0.30 {
       lastTopTriggerAt = now
       onReachTopBoundary()
-    } else if (maxOffset - rawOffset) <= 140, let onReachBottomBoundary,
-      now - lastBottomTriggerAt >= 0.25
+    } else if (maxOffset - rawOffset) <= 140, delta >= 0, let onReachBottomBoundary,
+      now - lastBottomTriggerAt >= 0.30
     {
       lastBottomTriggerAt = now
       onReachBottomBoundary()
@@ -262,6 +272,7 @@ private struct ForgeScrollOverlayRepresentable: NSViewRepresentable {
   let reduceMotion: Bool
   let onReachTopBoundary: (() -> Void)?
   let onReachBottomBoundary: (() -> Void)?
+  let onScrollProgress: ((Double) -> Void)?
 
   func makeNSView(context: Context) -> ForgeScrollOverlayNSView {
     let view = ForgeScrollOverlayNSView(frame: .zero)
@@ -283,6 +294,7 @@ private struct ForgeScrollOverlayRepresentable: NSViewRepresentable {
     view.reduceMotion = reduceMotion
     view.onReachTopBoundary = onReachTopBoundary
     view.onReachBottomBoundary = onReachBottomBoundary
+    view.onScrollProgress = onScrollProgress
   }
 }
 
@@ -294,6 +306,7 @@ struct ForgeScrollView<Content: View>: View {
   let showsIndicator: Bool
   let onReachTopBoundary: (() -> Void)?
   let onReachBottomBoundary: (() -> Void)?
+  let onScrollProgress: ((Double) -> Void)?
   @ViewBuilder let content: () -> Content
 
   @Environment(\.forgeTheme) private var theme
@@ -304,12 +317,14 @@ struct ForgeScrollView<Content: View>: View {
     showsIndicators: Bool = true,
     onReachTopBoundary: (() -> Void)? = nil,
     onReachBottomBoundary: (() -> Void)? = nil,
+    onScrollProgress: ((Double) -> Void)? = nil,
     @ViewBuilder content: @escaping () -> Content
   ) {
     self.axes = axes
     self.showsIndicator = showsIndicators
     self.onReachTopBoundary = onReachTopBoundary
     self.onReachBottomBoundary = onReachBottomBoundary
+    self.onScrollProgress = onScrollProgress
     self.content = content
   }
 
@@ -326,7 +341,8 @@ struct ForgeScrollView<Content: View>: View {
         tracksVertical: axes.contains(.vertical),
         reduceMotion: reduceMotion,
         onReachTopBoundary: onReachTopBoundary,
-        onReachBottomBoundary: onReachBottomBoundary
+        onReachBottomBoundary: onReachBottomBoundary,
+        onScrollProgress: onScrollProgress
       )
     }
   }

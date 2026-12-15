@@ -205,6 +205,7 @@ final class ConversationWindowModel: ObservableObject {
   @Published private(set) var loadedRange: Range<Int> = 0..<0
   @Published private(set) var keyNodes: [ConversationKeyNode] = []
   @Published var highlightedNodeId: String?
+  @Published var readingNodeId: String?
   @Published private(set) var isAnchoredToTail: Bool = true
 
   private var currentThreadId: String = ""
@@ -317,8 +318,14 @@ final class ConversationWindowModel: ObservableObject {
     }
   }
 
-  func loadOlderSegment(totalCount: Int) {
+  func loadOlderSegment(
+    totalCount: Int,
+    messages: [ChatMessage] = [],
+    scrollProxy: ScrollViewProxy? = nil
+  ) {
     guard totalCount > 0, loadedRange.lowerBound > 0 else { return }
+    let anchorId: String? =
+      loadedRange.lowerBound < messages.count ? messages[loadedRange.lowerBound].id : nil
     let nextLower = max(0, loadedRange.lowerBound - scrollSegmentStep)
     loadedRange = nextLower..<min(totalCount, loadedRange.upperBound)
     ConversationSegmentCache.shared.saveWindowState(
@@ -326,6 +333,23 @@ final class ConversationWindowModel: ObservableObject {
       range: loadedRange,
       anchorMessageId: highlightedNodeId
     )
+    if let anchorId, let scrollProxy {
+      DispatchQueue.main.async {
+        scrollProxy.scrollTo(AnyHashable(anchorId), anchor: .top)
+      }
+    }
+  }
+
+  func updateReadingProgress(_ progress: Double, totalCount: Int) {
+    guard totalCount > 0, !keyNodes.isEmpty, !loadedRange.isEmpty else { return }
+    let clamped = min(max(progress, 0), 1)
+    let span = max(0, loadedRange.count - 1)
+    let approxIndex = loadedRange.lowerBound + Int((Double(span) * clamped).rounded())
+    let nearest =
+      keyNodes.last(where: { $0.messageIndex <= approxIndex }) ?? keyNodes.first
+    if readingNodeId != nearest?.id {
+      readingNodeId = nearest?.id
+    }
   }
 
   func loadNewerSegment(totalCount: Int) {
