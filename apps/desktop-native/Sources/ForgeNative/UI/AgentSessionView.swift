@@ -289,21 +289,21 @@ struct AgentSessionView: View {
           }
           .onAppear {
             windowModel.sync(
-              threadId: model.selectedThreadId,
+              threadId: model.selectedThreadId ?? "",
               messages: messages,
               isStreaming: model.busy
             )
           }
           .onChange(of: model.selectedThreadId) { nextId in
             windowModel.sync(
-              threadId: nextId,
+              threadId: nextId ?? "",
               messages: messages,
               isStreaming: model.busy
             )
           }
           .onChange(of: messages.count) { _ in
             windowModel.sync(
-              threadId: model.selectedThreadId,
+              threadId: model.selectedThreadId ?? "",
               messages: messages,
               isStreaming: model.busy
             )
