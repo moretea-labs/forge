@@ -4,7 +4,7 @@ import { pathToFileURL } from 'url';
 import { Command } from 'commander';
 import { CanonicalForgeRuntime } from '../../runtime/root/runtime';
 import { parseRuntimeDeploymentTopologyArgument } from '../../runtime/root/deployment-topology';
-import { startConfiguredRuntimeLocalBridge } from '../local-bridge/runtime-bridge';
+import { attachLocalVaultOwner, startConfiguredRuntimeLocalBridge } from '../local-bridge/runtime-bridge';
 import { applyRuntimeOutboundProxyLaunchPolicy } from '../../runtime/shared/process-environment';
 
 interface CliOptions {
@@ -38,25 +38,31 @@ export async function runCanonicalRuntimeCli(argv = process.argv): Promise<void>
   const options = command.opts<CliOptions>();
   const port = Number(options.port);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('RUNTIME_CONFIG_INVALID: port');
-  const runtime = new CanonicalForgeRuntime({
-    controllerHome: resolve(options.controllerHome),
-    ...(options.repo?.trim() ? { repositoryRoot: resolve(options.repo) } : {}),
-    releaseManifestPath: resolve(options.releaseManifest),
-    host: options.host,
-    port,
-    topology: parseRuntimeDeploymentTopologyArgument(options.deploymentTopology),
-    authToken: readAuthToken(options.authTokenFile),
-  }, {
-    startLocalBridge: startConfiguredRuntimeLocalBridge,
-  });
+  const runtime = new CanonicalForgeRuntime(
+    {
+      controllerHome: resolve(options.controllerHome),
+      ...(options.repo?.trim() ? { repositoryRoot: resolve(options.repo) } : {}),
+      releaseManifestPath: resolve(options.releaseManifest),
+      host: options.host,
+      port,
+      topology: parseRuntimeDeploymentTopologyArgument(options.deploymentTopology),
+      authToken: readAuthToken(options.authTokenFile),
+    },
+    {
+      startLocalBridge: startConfiguredRuntimeLocalBridge,
+      attachLocalVaultOwner,
+    },
+  );
   await runtime.start();
-  process.stderr.write(`${JSON.stringify({
-    event: 'forge_runtime_started',
-    forgeInstanceId: runtime.forgeInstanceId,
-    runtimeInstanceId: runtime.runtimeInstanceId,
-    endpoint: runtime.endpoint(),
-    readiness: runtime.readiness(),
-  })}\n`);
+  process.stderr.write(
+    `${JSON.stringify({
+      event: 'forge_runtime_started',
+      forgeInstanceId: runtime.forgeInstanceId,
+      runtimeInstanceId: runtime.runtimeInstanceId,
+      endpoint: runtime.endpoint(),
+      readiness: runtime.readiness(),
+    })}\n`,
+  );
 
   const stopForSignal = (signal: NodeJS.Signals): void => {
     void runtime.stop(`SIGNAL_${signal}`);

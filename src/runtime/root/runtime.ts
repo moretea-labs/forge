@@ -22,8 +22,6 @@ import { loadRuntimeReleaseManifest, requireCompleteCompiledRuntimeReleaseManife
 import { ensureActiveRuntimeRelease, readRuntimeReleaseAuthority, type RuntimeReleaseAuthority } from './release-store';
 import { migrateReleaseDurableState } from '../release/release-state-migration';
 import { normalizeLegacyRequirementAcceptance } from '../control-plane/persistence/requirement-store';
-import { attachForgeLocalVaultNativeOwner } from '../safe-tooling/forge-local-vault-computer';
-import { createForgeLocalVaultNativeOwner } from '../safe-tooling/forge-local-vault-native-owner';
 import { bindRuntimeWriteClaim, clearRuntimeWriteClaim } from './write-fence';
 import { startInProcessScheduler, type RuntimeSchedulerHandle } from './scheduler';
 import {
@@ -55,6 +53,7 @@ export interface RuntimeLocalBridgeHandle {
 }
 
 export interface CanonicalRuntimeDependencies {
+  attachLocalVaultOwner?(controllerHome: string): () => void;
   loadReleaseManifest(path: string, controllerHome: string): RuntimeReleaseManifest;
   migrateReleaseState(controllerHome: string): void;
   ensureReleaseAuthority(controllerHome: string, manifestPath: string): RuntimeReleaseAuthority;
@@ -559,10 +558,7 @@ export class CanonicalForgeRuntime {
       this.controller.initialize();
       normalizeLegacyRequirementAcceptance({ controllerHome: this.config.controllerHome });
       if (!this.detachLocalVaultOwner) {
-        this.detachLocalVaultOwner = attachForgeLocalVaultNativeOwner(
-          this.config.controllerHome,
-          createForgeLocalVaultNativeOwner(),
-        );
+        this.detachLocalVaultOwner = this.dependencies.attachLocalVaultOwner?.(this.config.controllerHome);
       }
       // The Canonical Runtime is the only process that keeps a control-plane
       // reader alive across operations. Writers remain short-lived WAL/CAS

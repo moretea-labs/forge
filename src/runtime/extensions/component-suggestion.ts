@@ -29,8 +29,12 @@ export function suggestPrivateComponent(
   controllerHome?: string,
 ): PrivateComponentSuggestion | undefined {
   if (input.catalogState !== 'no-match' || input.dismissed) return undefined;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(input.messageId) ||
-      !Number.isSafeInteger(input.blockIndex) || input.blockIndex < 0) return undefined;
+  if (
+    !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(input.messageId) ||
+    !Number.isSafeInteger(input.blockIndex) ||
+    input.blockIndex < 0
+  )
+    return undefined;
   try {
     assertValidExtensionId(input.componentId);
   } catch {
@@ -43,8 +47,8 @@ export function suggestPrivateComponent(
   if ((proto !== Object.prototype && proto !== null) || Object.keys(props).length === 0) return undefined;
 
   // An installed-but-disabled or restart-staged component must not be re-created.
-  if (listExtensions(controllerHome).some((entry) =>
-    entry.kind === 'component' && entry.id === input.componentId)) return undefined;
+  if (listExtensions(controllerHome).some((entry) => entry.kind === 'component' && entry.id === input.componentId))
+    return undefined;
 
   // The preview deliberately never copies values, field names, code, URLs, or actions
   // from the result. The existing readable fallback remains visible in the host.

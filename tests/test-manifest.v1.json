@@ -404,6 +404,10 @@
       "module": "core",
       "resource": "pure"
     },
+    "tests/runtime/app-store-connect-auto-tag.test.ts": {
+      "module": "ios",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/app-store-connect-plugin.test.ts": {
       "module": "ios",
       "resource": "temp-isolated"
@@ -479,6 +483,10 @@
     },
     "tests/runtime/brokered-keychain-store.test.ts": {
       "module": "controller",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/browser-auth-discovery-and-frame-autofill.test.ts": {
+      "module": "browser",
       "resource": "temp-isolated"
     },
     "tests/runtime/browser-exact-tab-and-upload.test.ts": {
@@ -584,6 +592,10 @@
     "tests/runtime/cognitive-memory.test.ts": {
       "module": "controller",
       "resource": "controller-home-isolated"
+    },
+    "tests/runtime/component-suggestion.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
     },
     "tests/runtime/composer-voice-approval-644.test.ts": {
       "module": "controller",

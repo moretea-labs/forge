@@ -419,7 +419,9 @@ export async function summarizeAscAnalytics(
       });
       selectedReportId = selectedReportId ?? reports[0]?.id;
     } else {
-      warnings.push('No Analytics report requests found; call request_analytics_report to enable Apple Analytics exports.');
+      warnings.push(
+        'No Analytics report requests found; call request_analytics_report to enable Apple Analytics exports.',
+      );
     }
 
     if (selectedReportId) {
@@ -456,7 +458,9 @@ export async function summarizeAscAnalytics(
     }
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    warnings.push(`Analytics reports unavailable: ${msg} (verify API key has Analytics/Reports role in App Store Connect).`);
+    warnings.push(
+      `Analytics reports unavailable: ${msg} (verify API key has Analytics/Reports role in App Store Connect).`,
+    );
   }
 
   const lowThreshold = input.lowRatingThreshold ?? 2;

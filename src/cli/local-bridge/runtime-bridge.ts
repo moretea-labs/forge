@@ -1,3 +1,5 @@
+import { attachForgeLocalVaultNativeOwner } from '../../runtime/safe-tooling/forge-local-vault-computer';
+import { createForgeLocalVaultNativeOwner } from '../../runtime/safe-tooling/forge-local-vault-native-owner';
 import {
   loadMcpServiceLocalConfig,
   loadMcpServiceRuntimeState,
@@ -6,6 +8,10 @@ import {
 import { readRuntimeGeneration } from '../../runtime/control-plane/runtime-generation';
 import { startLocalBridgeServer } from './server';
 import type { RuntimeLocalBridgeHandle } from '../../runtime/root/runtime';
+
+export function attachLocalVaultOwner(home: string): () => void {
+  return attachForgeLocalVaultNativeOwner(home, createForgeLocalVaultNativeOwner());
+}
 
 /**
  * Start the configured Local Bridge inside the canonical Runtime process.
