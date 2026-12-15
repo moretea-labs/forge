@@ -13,6 +13,7 @@ import {
   listRequirements,
   readRequirement,
   requirementSemanticView,
+  resolveRequirementAncestry,
   reviseRequirementSemantic,
   REQUIREMENT_PRIORITIES,
   REQUIREMENT_STATES,
@@ -656,6 +657,7 @@ export async function callRhProjectRequirementOperation(
     );
     const dependentRequirementCount =
       dependentScan && dependentScan.length < 1_000 ? dependentRecords?.length : undefined;
+    const ancestry = resolveRequirementAncestry({ controllerHome: ctx.controllerHome }, semantic.requirementId);
     return result(
       buildFacadeResult({
         summary: `Requirement ${semantic.requirementId} retrieved at semantic revision ${semantic.revision}.`,
@@ -666,6 +668,7 @@ export async function callRhProjectRequirementOperation(
             blockingDependencyIds: blockingDependencies,
             ...(projectId || requestedProjectId ? { projectId: projectId ?? requestedProjectId } : {}),
           },
+          ...(ancestry ? { ancestry } : {}),
           ...(revisionHistory ? { revisionHistory } : {}),
           ...(activityHistory ? { activityHistory, activityHistoryTruncated: (activityEvents?.length ?? 0) > 20 } : {}),
           ...(dependencyRequirements ? { dependencyRequirements } : {}),
@@ -735,7 +738,9 @@ export async function callRhProjectRequirementOperation(
       typeof args.requirement_assignee === 'string' ||
       typeof args.requirement_status === 'string' ||
       typeof args.requirement_parent_id === 'string' ||
+      args.requirement_parent_id === null ||
       args.requirement_is_project_root === true ||
+      args.requirement_is_root === true ||
       args.requirement_state === 'open' ||
       args.requirement_state === 'completed' ||
       args.requirement_state === 'cancelled';
@@ -781,8 +786,12 @@ export async function callRhProjectRequirementOperation(
           : {}),
         ...(typeof args.requirement_assignee === 'string' ? { assignee: args.requirement_assignee } : {}),
         ...(typeof args.requirement_status === 'string' ? { status: args.requirement_status as RequirementState } : {}),
-        ...(typeof args.requirement_parent_id === 'string' ? { parentRequirementId: args.requirement_parent_id } : {}),
+        ...(typeof args.requirement_parent_id === 'string' || args.requirement_parent_id === null
+          ? { parentRequirementId: args.requirement_parent_id }
+          : {}),
+        ...(args.requirement_allow_reparent === true ? { allowReparent: true } : {}),
         ...(args.requirement_is_project_root === true ? { isProjectRoot: true } : {}),
+        ...(args.requirement_is_root === true ? { isRoot: true } : {}),
         ...(args.requirement_state === 'open' ||
         args.requirement_state === 'completed' ||
         args.requirement_state === 'cancelled'
@@ -876,6 +885,7 @@ export async function callRhProjectRequirementOperation(
         : [],
       ...(typeof args.requirement_parent_id === 'string' ? { parentRequirementId: args.requirement_parent_id } : {}),
       ...(args.requirement_is_project_root === true ? { isProjectRoot: true } : {}),
+      ...(args.requirement_is_root === true ? { isRoot: true } : {}),
     };
     const admission =
       operation === 'requirement_promote_candidate'

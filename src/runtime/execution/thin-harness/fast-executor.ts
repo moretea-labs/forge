@@ -11,7 +11,9 @@ import { getToolPolicy } from '../../control-plane/tool-policy';
 import { readRepositoryRange } from '../../repositories/inspector';
 import type { RepositoryRecord } from '../../../core/repository/types';
 import { getLeaseSideEffectMetrics } from '../../resources/leases/store';
+import { buildIncrementalWriteFeedbackField } from '../../control-plane/facade/architecture-write-feedback';
 import { runBoundedGit, runBoundedProcess } from './async-process';
+import { assertArchitectureCommitAllowed, executeFastGitCommit } from './fast-git-commit';
 import { extractPatchPaths, pathAllowed, routeExecution } from './execution-router';
 import { LatencyTrace } from './latency-trace';
 import {
@@ -101,90 +103,7 @@ function stringList(value: unknown): string[] | undefined {
   return value.map(String).filter(Boolean);
 }
 
-async function executeFastGitCommit(
-  repoRoot: string,
-  input: Record<string, unknown>,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
-  const message = String(input.message ?? '').trim();
-  if (!message) throw new Error('GIT_COMMIT_MESSAGE_REQUIRED: message is required');
-  if (message.length > 4_000 || message.includes('\0')) {
-    throw new Error('GIT_COMMIT_MESSAGE_INVALID: message is too long or contains a null byte');
-  }
-  const paths = [
-    ...new Set((stringList(input.paths) ?? []).map((path) => path.trim().replace(/\\/g, '/')).filter(Boolean)),
-  ].sort();
-  if (paths.length > 200) throw new Error('GIT_PATHS_INVALID: at most 200 paths are allowed');
-  const allowEmpty = input.allow_empty === true;
 
-  let stage: Awaited<ReturnType<typeof runBoundedGit>> | undefined;
-  if (paths.length > 0) {
-    stage = await runBoundedGit(repoRoot, ['add', '--all', '--', ...paths], {
-      timeoutMs,
-      maxOutputBytes: FAST_PATH_MAX_OUTPUT_BYTES,
-      signal,
-    });
-    if (stage.cancelled) throw new Error('CANCELLED: git add cancelled');
-    if (stage.timedOut) throw new Error('GIT_STAGE_TIMEOUT: git add timed out');
-    if (!stage.ok) throw new Error(`GIT_STAGE_FAILED: ${stage.stderr || `exit ${stage.exitCode}`}`);
-  }
-
-  const diffCheck = await runBoundedGit(repoRoot, ['diff', '--cached', '--quiet'], {
-    timeoutMs,
-    maxOutputBytes: 8_192,
-    signal,
-  });
-  if (diffCheck.cancelled) throw new Error('CANCELLED: staged diff check cancelled');
-  if (diffCheck.timedOut) throw new Error('GIT_DIFF_CHECK_TIMEOUT: staged diff check timed out');
-  if (diffCheck.exitCode !== 0 && diffCheck.exitCode !== 1) {
-    throw new Error(`GIT_DIFF_CHECK_FAILED: ${diffCheck.stderr || `exit ${diffCheck.exitCode}`}`);
-  }
-  if (diffCheck.exitCode === 0 && !allowEmpty) {
-    throw new Error('GIT_NOTHING_STAGED: no staged changes to commit');
-  }
-
-  const commitArgs = [
-    'commit',
-    '-m',
-    message,
-    ...(allowEmpty ? ['--allow-empty'] : []),
-    ...(paths.length > 0 ? ['--only', '--', ...paths] : []),
-  ];
-  const commit = await runBoundedGit(repoRoot, commitArgs, {
-    timeoutMs,
-    maxOutputBytes: FAST_PATH_MAX_OUTPUT_BYTES,
-    signal,
-  });
-  if (commit.cancelled) throw new Error('CANCELLED: git commit cancelled');
-  if (commit.timedOut) throw new Error('GIT_COMMIT_TIMEOUT: git commit timed out');
-  if (!commit.ok) throw new Error(`GIT_COMMIT_FAILED: ${commit.stderr || `exit ${commit.exitCode}`}`);
-
-  const head = await runBoundedGit(repoRoot, ['rev-parse', '--verify', 'HEAD'], {
-    timeoutMs: Math.min(timeoutMs, 5_000),
-    maxOutputBytes: 4_096,
-    signal,
-  });
-  if (!head.ok) throw new Error(`GIT_COMMIT_VERIFY_FAILED: ${head.stderr || `exit ${head.exitCode}`}`);
-
-  return {
-    committed: true,
-    head: head.stdout.trim(),
-    paths,
-    stage: stage
-      ? {
-          exitCode: stage.exitCode,
-          stdout: stage.stdout,
-          stderr: stage.stderr,
-        }
-      : undefined,
-    commit: {
-      exitCode: commit.exitCode,
-      stdout: commit.stdout,
-      stderr: commit.stderr,
-    },
-  };
-}
 
 function policyFor(repoRoot: string) {
   return getToolPolicy('controller', { repoRoot });
@@ -907,6 +826,7 @@ export async function executeFast(ctx: FastExecutorContext, request: FastExecute
         const exactPaths = stringList(request.input.paths) ?? [];
         const exactPathCommit =
           operation !== 'repository_git_commit' && exactPaths.length > 0 && request.input.allow_empty !== true;
+        if (exactPathCommit) assertArchitectureCommitAllowed(root, exactPaths);
         const commit = await trace.measure('executionMs', async () =>
           exactPathCommit
             ? commitSelectedWorkingTreePaths(ctx.controllerHome, ctx.repository, {
@@ -1027,6 +947,11 @@ export async function executeFast(ctx: FastExecutorContext, request: FastExecute
           repositoryChanged: execution.repositoryChanged,
           changedPaths: execution.changedPaths,
           classification: execution.classification,
+          ...buildIncrementalWriteFeedbackField(
+            root,
+            execution.repositoryChanged ? 'applied' : 'none',
+            execution.changedPaths ?? [],
+          ),
         };
       } else {
         throw new Error(`FAST_OPERATION_UNSUPPORTED: ${operation}`);

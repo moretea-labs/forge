@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { existsSync, lstatSync, readFileSync } from 'fs';
 import { join, relative, resolve } from 'path';
-import { findOccurrence, normalizeEditOperation, type EditOperation } from '../editing/edit-operation-contract';
+import { normalizeEditOperation, type EditOperation } from '../editing/edit-operation-contract';
 import { getToolPolicy } from '../control-plane/tool-policy';
 import {
   atomicApplyPathMutationGroup,
@@ -16,6 +16,11 @@ import {
 } from '../../effects/fs-transaction';
 import { globMatches, resolveMcpPath } from '../safe-tooling/path-policy';
 import type { RepositoryRecord } from '../../core/repository/types';
+import {
+  applyTextPreview,
+  checkSafePatchArchitectureGuard,
+  snippetAround,
+} from './safe-patch-architecture-guard';
 
 export interface SafePatchFingerprint {
   path: string;
@@ -60,6 +65,7 @@ export interface SafePatchPreflightFailure {
     | 'SEMANTIC_CONFLICT'
     | 'MOVE_TARGET_EXISTS'
     | 'SEMANTIC_GROUP_UNSUPPORTED'
+    | 'ARCHITECTURE_VIOLATION'
     | 'APPLY_FAILED';
   message: string;
   currentSha256?: string;
@@ -166,61 +172,9 @@ function buildChunks(operations: NormalizedOperation[], size: number): Normalize
   return result;
 }
 
-function snippetAround(content: string, needle: string): SafePatchFailureContext {
-  const lines = content.split(/\r?\n/);
-  const index = needle ? content.indexOf(needle.slice(0, Math.min(needle.length, 80))) : -1;
-  let lineIndex = 0;
-  if (index >= 0) lineIndex = content.slice(0, index).split(/\r?\n/).length - 1;
-  else {
-    const trimmed = needle.trim().split(/\r?\n/).find(Boolean)?.slice(0, 21) ?? '';
-    const found = trimmed ? lines.findIndex((line) => line.includes(trimmed)) : -1;
-    lineIndex = Math.max(found, 0);
-  }
-  const before = lines
-    .slice(Math.max(0, lineIndex - 3), lineIndex)
-    .join('\n')
-    .slice(-MAX_TEXT_PREVIEW);
-  const focus = (lines[lineIndex] ?? '').slice(0, MAX_TEXT_PREVIEW);
-  const after = lines
-    .slice(lineIndex + 1, lineIndex + 4)
-    .join('\n')
-    .slice(0, MAX_TEXT_PREVIEW);
-  return { line: lineIndex + 1, before, focus, after };
-}
 
-function applyTextPreview(
-  operation: Exclude<EditOperation, { type: 'create' | 'write' | 'delete' }>,
-  before: string,
-  requireUnique = false,
-): string {
-  if (operation.type === 'replace') {
-    let after = before;
-    for (const replacement of operation.replacements) {
-      if (!replacement.oldText) throw new Error('replacement oldText is empty');
-      const index = after.indexOf(replacement.oldText);
-      if (index < 0) throw new Error('replacement text not found');
-      if (requireUnique && after.indexOf(replacement.oldText, index + 1) >= 0)
-        throw new Error(
-          'replacement text is ambiguous; provide unique context or an exact file version for bulk replacement',
-        );
-      after = replacement.replaceAll
-        ? after.split(replacement.oldText).join(replacement.newText)
-        : after.slice(0, index) + replacement.newText + after.slice(index + replacement.oldText.length);
-    }
-    return after;
-  }
-  if (operation.type === 'prepend') return operation.content + before;
-  if (operation.type === 'append') return before + operation.content;
-  const anchored = operation as Extract<EditOperation, { type: 'insert_before' | 'insert_after' }>;
-  if (!anchored.anchor) throw new Error('anchor is empty');
-  const occurrence = Math.max(1, Math.trunc(anchored.occurrence ?? 1));
-  const index = findOccurrence(before, anchored.anchor, occurrence);
-  if (index < 0) throw new Error('anchor occurrence ' + occurrence + ' not found');
-  if (requireUnique && (occurrence !== 1 || before.indexOf(anchored.anchor, index + 1) >= 0))
-    throw new Error('anchor is ambiguous; provide unique context or an exact file version for ordinal insertion');
-  const insertion = anchored.type === 'insert_before' ? index : index + anchored.anchor.length;
-  return before.slice(0, insertion) + anchored.content + before.slice(insertion);
-}
+
+
 
 function operationRepositoryPaths(repository: RepositoryRecord, operation: EditOperation): string[] {
   const path = repoRelativePath(repository, operation.path);
@@ -357,6 +311,12 @@ function applySessionlessCreate(
         currentSha256: current.sha256,
       },
     ]);
+  const archFailures = checkSafePatchArchitectureGuard(
+    repository.canonicalRoot,
+    [{ path, exists: true, content: operation.content }],
+    { chunkIndex: 1, operationIndex: 1, type: operation.type, fallbackPath: path },
+  );
+  if (archFailures.length > 0) return sessionlessFailure(plan, archFailures);
   try {
     return sessionlessSuccess(plan, path, atomicCreateText(repository.canonicalRoot, path, operation.content));
   } catch (error) {
@@ -585,6 +545,12 @@ function applySessionlessTextOperation(
 
     const preview = previewSessionlessText(operation, current.content, current.sha256, retryLocal, base, needle);
     if ('failure' in preview) return failureResult([preview.failure]);
+    const archFailures = checkSafePatchArchitectureGuard(
+      repository.canonicalRoot,
+      [{ path, exists: true, content: preview.content }],
+      { chunkIndex: 1, operationIndex: 1, type: operation.type, fallbackPath: path },
+    );
+    if (archFailures.length > 0) return failureResult(archFailures);
 
     try {
       return sessionlessSuccess(
@@ -809,6 +775,12 @@ function applySessionlessTextGroup(
       retryLocal,
     );
     if ('failure' in preview) return sessionlessFailure(plan, [preview.failure]);
+    const archFailures = checkSafePatchArchitectureGuard(
+      repository.canonicalRoot,
+      [{ path, exists: true, content: preview.content }],
+      { chunkIndex: groupIndex, operationIndex: operations[0]!.__originalIndex + 1, type: operations[0]!.type, fallbackPath: path },
+    );
+    if (archFailures.length > 0) return sessionlessFailure(plan, archFailures);
 
     try {
       const receipt = atomicCompareAndSwapText(repository.canonicalRoot, path, currentSha256, preview.content);
@@ -911,6 +883,12 @@ function applySessionlessMultiPathTextGroup(
       if ('failure' in preview) return sessionlessFailure(plan, [preview.failure]);
       entries.push({ path, expectedSha256: current.sha256!, after: preview.content });
     }
+    const archFailures = checkSafePatchArchitectureGuard(
+      repository.canonicalRoot,
+      entries.map((e) => ({ path: e.path, exists: true, content: e.after })),
+      { chunkIndex: groupIndex, operationIndex: group.operations[0]!.__originalIndex + 1, type: group.operations[0]!.type, fallbackPath: entries[0]!.path },
+    );
+    if (archFailures.length > 0) return sessionlessFailure(plan, archFailures);
 
     try {
       const applied = atomicCompareAndSwapTextGroup(repository.canonicalRoot, entries);
@@ -1337,6 +1315,12 @@ function applySessionlessMixedMutationGroup(
       );
     }
 
+    const archFailures = checkSafePatchArchitectureGuard(
+      repository.canonicalRoot,
+      entries.map((e) => (e.after.exists ? { path: e.path, exists: true, content: e.after.content } : { path: e.path, exists: false })),
+      { chunkIndex: groupIndex, operationIndex: group.operations[0]!.__originalIndex + 1, type: group.operations[0]!.type, fallbackPath: entries[0]!.path },
+    );
+    if (archFailures.length > 0) return sessionlessFailure(plan, archFailures);
     try {
       const applied = atomicApplyPathMutationGroup(repository.canonicalRoot, entries);
       const changedFiles = entries.map((entry) => entry.path);

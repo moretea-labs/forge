@@ -29,6 +29,18 @@ import {
   PROJECT_PLACEMENT_NAMESPACE,
   PROJECT_SEMANTIC_NAMESPACE,
 } from '../workspace/workspace-store';
+import {
+  collectDescendantRootUpdatesWithinTransaction,
+  resolveActiveProjectIdentityWithinTransaction,
+  resolveProjectIdForRequirementWithinTransaction,
+  resolveRequirementParentHierarchyWithinTransaction,
+} from './requirement-hierarchy';
+export {
+  listActiveRootRequirements,
+  resolveRequirementAncestry,
+  type RequirementAncestorNode,
+  type RequirementAncestryView,
+} from './requirement-hierarchy';
 export {
   REQUIREMENT_PRIORITIES,
   REQUIREMENT_STATES,
@@ -99,8 +111,10 @@ export interface CreateRequirementInput {
   dependsOnRequirementIds?: string[];
   /** Existing rooted Requirement to attach beneath; the root is inherited atomically. */
   parentRequirementId?: string;
-  /** Explicitly designate this Requirement as the Project's single root. */
+  /** Explicitly designate this Requirement as the Project's primary root. */
   isProjectRoot?: boolean;
+  /** Explicitly designate this Requirement as an independent root tree (multi-root supported). */
+  isRoot?: boolean;
   /** Authority-derived provenance only; raw transports must not pass arbitrary audit refs. */
   auditRefs?: string[];
 }
@@ -155,10 +169,14 @@ export interface ReviseRequirementSemanticInput {
   acceptedEvidenceRefs?: string[];
   dependsOnRequirementIds?: string[];
   legacyAliases?: string[];
-  /** Attach a legacy/unrooted Requirement beneath an existing Project root. Immutable once assigned. */
-  parentRequirementId?: string;
-  /** Promote this unparented Requirement to the Project's one root. */
+  /** Attach or (with allowReparent) safely reparent beneath an active tree, or pass null with allowReparent to detach as a root. */
+  parentRequirementId?: string | null;
+  /** Explicitly authorize safe CAS reparenting/merging with atomic descendant root propagation. */
+  allowReparent?: boolean;
+  /** Promote this unparented Requirement to the Project's primary root. */
   isProjectRoot?: boolean;
+  /** Promote this Requirement to an independent root tree (multi-root supported). */
+  isRoot?: boolean;
   state?: SemanticRequirementState;
 }
 
@@ -191,95 +209,7 @@ function assertRepositoryProjectAcceptsTask(database: SqliteDatabase, repoId: st
   }
 }
 
-function projectIdForRequirementWithinTransaction(
-  database: SqliteDatabase,
-  requirement: Pick<Requirement, 'projectId' | 'repoId'>,
-): string | undefined {
-  if (requirement.projectId) return requirement.projectId;
-  const repoId = repositoryId(requirement.repoId);
-  if (!repoId) return undefined;
-  const placements = listControlPlaneRecordsWithinTransaction<ProjectPlacement>(database, {
-    namespace: PROJECT_PLACEMENT_NAMESPACE,
-    limit: 1_000,
-  });
-  if (placements.length >= 1_000) throw new Error('PROJECT_PLACEMENT_LOOKUP_LIMIT');
-  const projectIds = [
-    ...new Set(placements.filter(({ value }) => value.repositoryId === repoId).map(({ value }) => value.projectId)),
-  ];
-  if (projectIds.length > 1) throw new Error(`REQUIREMENT_PROJECT_PLACEMENT_AMBIGUOUS:${repoId}`);
-  return projectIds[0];
-}
 
-function projectIdentityWithinTransaction(
-  database: SqliteDatabase,
-  projectId: string,
-): ControlPlaneRecord<ProjectIdentity> {
-  const projects = listControlPlaneRecordsWithinTransaction<ProjectIdentity>(database, {
-    namespace: PROJECT_SEMANTIC_NAMESPACE,
-    limit: 1_000,
-  });
-  if (projects.length >= 1_000) throw new Error('PROJECT_IDENTITY_LOOKUP_LIMIT');
-  const matches = projects.filter(({ value }) => value.projectId === projectId);
-  if (matches.length !== 1)
-    throw new Error(
-      matches.length ? `PROJECT_IDENTITY_AMBIGUOUS:${projectId}` : `REQUIREMENT_PROJECT_NOT_FOUND:${projectId}`,
-    );
-  if ((matches[0]!.value.status ?? 'active') === 'archived')
-    throw new Error(`REQUIREMENT_PROJECT_ARCHIVED:${projectId}`);
-  return matches[0]!;
-}
-
-function assertRequirementHierarchyParentWithinTransaction(
-  database: SqliteDatabase,
-  input: { requirementId: string; repoId?: string; projectId?: string; parentRequirementId: string },
-): { parentRequirementId: string; rootRequirementId: string; projectId: string } {
-  const parentRequirementId = id(input.parentRequirementId);
-  if (parentRequirementId === input.requirementId)
-    throw new Error(`REQUIREMENT_HIERARCHY_CYCLE:${input.requirementId}`);
-  const parent = readWithin(database, parentRequirementId);
-  if (!parent) throw new Error(`REQUIREMENT_PARENT_NOT_FOUND:${parentRequirementId}`);
-  if (parent.value.state === 'done' || parent.value.state === 'cancelled') {
-    throw new Error(`REQUIREMENT_PARENT_TERMINAL:${parentRequirementId}`);
-  }
-  const projectId = projectIdForRequirementWithinTransaction(database, input);
-  const parentProjectId = projectIdForRequirementWithinTransaction(database, parent.value);
-  if (!projectId || projectId !== parentProjectId) {
-    throw new Error(`REQUIREMENT_HIERARCHY_PROJECT_MISMATCH:${input.requirementId}:${parentRequirementId}`);
-  }
-  const rootRequirementId = parent.value.rootRequirementId;
-  if (!rootRequirementId) throw new Error(`REQUIREMENT_PARENT_ROOT_NOT_ESTABLISHED:${parentRequirementId}`);
-  const project = projectIdentityWithinTransaction(database, projectId);
-  if (project.value.rootRequirementId !== rootRequirementId) {
-    throw new Error(`REQUIREMENT_PROJECT_ROOT_MISMATCH:${projectId}:${rootRequirementId}`);
-  }
-  const root = readWithin(database, rootRequirementId);
-  if (!root || root.value.rootRequirementId !== rootRequirementId || root.value.parentRequirementId) {
-    throw new Error(`REQUIREMENT_HIERARCHY_ROOT_INVALID:${rootRequirementId}`);
-  }
-  if (root.value.state === 'done' || root.value.state === 'cancelled')
-    throw new Error(`REQUIREMENT_PARENT_TERMINAL:${rootRequirementId}`);
-  if (projectIdForRequirementWithinTransaction(database, root.value) !== projectId) {
-    throw new Error(`REQUIREMENT_HIERARCHY_PROJECT_MISMATCH:${rootRequirementId}:${projectId}`);
-  }
-  const visited = new Set<string>([parentRequirementId]);
-  let cursor = parent.value;
-  while (cursor.parentRequirementId) {
-    const ancestorId = cursor.parentRequirementId;
-    if (ancestorId === input.requirementId || visited.has(ancestorId)) {
-      throw new Error(`REQUIREMENT_HIERARCHY_CYCLE:${input.requirementId}`);
-    }
-    visited.add(ancestorId);
-    const ancestor = readWithin(database, ancestorId);
-    if (!ancestor) throw new Error(`REQUIREMENT_PARENT_NOT_FOUND:${ancestorId}`);
-    if (ancestor.value.rootRequirementId !== rootRequirementId) {
-      throw new Error(`REQUIREMENT_HIERARCHY_ROOT_MISMATCH:${ancestorId}:${rootRequirementId}`);
-    }
-    cursor = ancestor.value;
-  }
-  if (cursor.requirementId !== rootRequirementId)
-    throw new Error(`REQUIREMENT_HIERARCHY_ROOT_INVALID:${rootRequirementId}`);
-  return { parentRequirementId, rootRequirementId, projectId };
-}
 
 /** Startup-only format conversion in the existing Requirement owner. The old
  * acceptance remains immutable provenance, never a second completion authority.
@@ -690,37 +620,46 @@ export function reviseRequirementSemantic(
       );
     }
     if (requestedRepoId && !current.value.repoId) assertRepositoryProjectAcceptsTask(database, requestedRepoId);
+    const detachingToRoot = input.parentRequirementId === null;
     const requestedParentRequirementId =
-      input.parentRequirementId === undefined ? undefined : id(input.parentRequirementId);
-    if (input.isProjectRoot && requestedParentRequirementId)
+      input.parentRequirementId === undefined || input.parentRequirementId === null
+        ? undefined
+        : id(input.parentRequirementId);
+    if ((input.isProjectRoot || input.isRoot) && requestedParentRequirementId)
       throw new Error('REQUIREMENT_HIERARCHY_ROOT_PARENT_CONFLICT');
     let nextParentRequirementId = current.value.parentRequirementId;
     let nextRootRequirementId = current.value.rootRequirementId;
     let projectRootToBind: string | undefined;
     if (input.isProjectRoot) {
-      if (nextParentRequirementId || (nextRootRequirementId && nextRootRequirementId !== requirementId)) {
+      if (!input.allowReparent && (nextParentRequirementId || (nextRootRequirementId && nextRootRequirementId !== requirementId))) {
         throw new Error(`REQUIREMENT_HIERARCHY_ROOT_IMMUTABLE:${requirementId}`);
       }
-      const projectId = projectIdForRequirementWithinTransaction(database, {
+      const projectId = resolveProjectIdForRequirementWithinTransaction(database, {
         projectId: current.value.projectId,
         repoId: requestedRepoId ?? current.value.repoId,
       });
       if (!projectId) throw new Error(`REQUIREMENT_PROJECT_ROOT_REQUIRES_PROJECT:${requirementId}`);
-      const project = projectIdentityWithinTransaction(database, projectId);
+      const project = resolveActiveProjectIdentityWithinTransaction(database, projectId);
       if (project.value.rootRequirementId && project.value.rootRequirementId !== requirementId) {
         throw new Error(`PROJECT_ROOT_REQUIREMENT_ALREADY_BOUND:${projectId}:${project.value.rootRequirementId}`);
       }
       nextParentRequirementId = undefined;
       nextRootRequirementId = requirementId;
       projectRootToBind = projectId;
-    } else if (requestedParentRequirementId) {
-      if (nextParentRequirementId && nextParentRequirementId !== requestedParentRequirementId) {
+    } else if (input.isRoot || detachingToRoot) {
+      if (nextParentRequirementId && !input.allowReparent) {
         throw new Error(`REQUIREMENT_PARENT_IMMUTABLE:${requirementId}`);
       }
-      if (nextRootRequirementId && !nextParentRequirementId) {
+      nextParentRequirementId = undefined;
+      nextRootRequirementId = requirementId;
+    } else if (requestedParentRequirementId) {
+      if (!input.allowReparent && nextParentRequirementId && nextParentRequirementId !== requestedParentRequirementId) {
+        throw new Error(`REQUIREMENT_PARENT_IMMUTABLE:${requirementId}`);
+      }
+      if (!input.allowReparent && nextRootRequirementId && !nextParentRequirementId) {
         throw new Error(`REQUIREMENT_HIERARCHY_ROOT_IMMUTABLE:${requirementId}`);
       }
-      const hierarchy = assertRequirementHierarchyParentWithinTransaction(database, {
+      const hierarchy = resolveRequirementParentHierarchyWithinTransaction(database, {
         requirementId,
         repoId: requestedRepoId ?? current.value.repoId,
         projectId: current.value.projectId,
@@ -732,17 +671,16 @@ export function reviseRequirementSemantic(
     const hierarchyChanged =
       nextParentRequirementId !== current.value.parentRequirementId ||
       nextRootRequirementId !== current.value.rootRequirementId;
-    // Structural attachment of an already-owned legacy task is not a
-    // lifecycle/content revision. Permit exactly this operation even for
-    // terminal tasks, preserving every other field (including historical
-    // acceptance facts). Never allow terminal root promotion or mixed edits.
+    // Structural attachment or explicit CAS reparenting preserves IDs, history,
+    // acceptance evidence, and dependencies while atomically propagating roots.
     const hierarchyOnlyAttachment =
-      requestedParentRequirementId !== undefined &&
+      (requestedParentRequirementId !== undefined || detachingToRoot || Boolean(input.isRoot)) &&
       !input.isProjectRoot &&
       (!requestedRepoId || requestedRepoId === current.value.repoId) &&
       Object.entries(input).every(
         ([key, value]) =>
-          value === undefined || ['expectedRevision', 'repoId', 'parentRequirementId', 'isProjectRoot'].includes(key),
+          value === undefined ||
+          ['expectedRevision', 'repoId', 'parentRequirementId', 'isProjectRoot', 'isRoot', 'allowReparent'].includes(key),
       );
     if (hierarchyOnlyAttachment) {
       if (!hierarchyChanged) return current.value;
@@ -756,7 +694,21 @@ export function reviseRequirementSemantic(
         revision: current.value.revision + 1,
         updatedAt: at,
       };
-      return writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at).value;
+      const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at).value;
+      if (nextRootRequirementId) {
+        collectDescendantRootUpdatesWithinTransaction(database, requirementId, nextRootRequirementId, at, (child, nextRoot, updatedAt) => {
+          writeControlPlaneRecordWithinTransaction(database, {
+            namespace: NAMESPACE,
+            scope: SCOPE,
+            key: child.value.requirementId,
+            schemaVersion: SCHEMA_VERSION,
+            value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
+            action: 'requirement_hierarchy_root_propagated',
+            expectedRevision: child.revision,
+          });
+        });
+      }
+      return written;
     }
     const currentDependencies = [...(current.value.dependsOnRequirementIds ?? [])];
     const dependsOnRequirementIds =
@@ -870,6 +822,19 @@ export function reviseRequirementSemantic(
       updatedAt: at,
     };
     const written = writeRequirementSemanticRevisionWithinTransaction(database, current, updated, at);
+    if (hierarchyChanged && nextRootRequirementId) {
+      collectDescendantRootUpdatesWithinTransaction(database, requirementId, nextRootRequirementId, at, (child, nextRoot, updatedAt) => {
+        writeControlPlaneRecordWithinTransaction(database, {
+          namespace: NAMESPACE,
+          scope: SCOPE,
+          key: child.value.requirementId,
+          schemaVersion: SCHEMA_VERSION,
+          value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
+          action: 'requirement_hierarchy_root_propagated',
+          expectedRevision: child.revision,
+        });
+      });
+    }
     if (projectRootToBind) bindProjectRootRequirementWithinTransaction(database, projectRootToBind, requirementId, at);
     return written.value;
   });
@@ -923,11 +888,11 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
   let createdRequirement = requirement;
   withControlPlaneTransaction(options.controllerHome, (database) => {
     if (readWithin(database, requirementId)) throw new Error(`REQUIREMENT_ALREADY_EXISTS: ${requirementId}`);
-    if (projectId) projectIdentityWithinTransaction(database, projectId);
+    if (projectId) resolveActiveProjectIdentityWithinTransaction(database, projectId);
     if (repoId) assertRepositoryProjectAcceptsTask(database, repoId);
-    const resolvedProjectId = projectIdForRequirementWithinTransaction(database, requirement);
+    const resolvedProjectId = resolveProjectIdForRequirementWithinTransaction(database, requirement);
     if (parentRequirementId) {
-      const hierarchy = assertRequirementHierarchyParentWithinTransaction(database, {
+      const hierarchy = resolveRequirementParentHierarchyWithinTransaction(database, {
         requirementId,
         repoId,
         projectId,
@@ -940,12 +905,14 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
       };
     } else if (input.isProjectRoot) {
       if (!resolvedProjectId) throw new Error(`REQUIREMENT_PROJECT_ROOT_REQUIRES_PROJECT:${requirementId}`);
-      const project = projectIdentityWithinTransaction(database, resolvedProjectId);
+      const project = resolveActiveProjectIdentityWithinTransaction(database, resolvedProjectId);
       if (project.value.rootRequirementId && project.value.rootRequirementId !== requirementId) {
         throw new Error(
           `PROJECT_ROOT_REQUIREMENT_ALREADY_BOUND:${resolvedProjectId}:${project.value.rootRequirementId}`,
         );
       }
+      createdRequirement = { ...requirement, rootRequirementId: requirementId };
+    } else if (input.isRoot) {
       createdRequirement = { ...requirement, rootRequirementId: requirementId };
     }
     assertUniqueRequirementLegacyAliasesWithinTransaction(database, requirementId, legacyAliases);

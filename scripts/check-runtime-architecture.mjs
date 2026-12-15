@@ -792,7 +792,6 @@ const SEMANTIC_STRING_AUTHORITY_DEBT = new Set([
   `src/runtime/execution/process-runtime/process-runner-entry.ts::message.startsWith('PROCESS_RUNNER_ALREADY_STARTED:')`,
   `src/runtime/execution/process-runtime/process-runner-entry.ts::message.startsWith('PROCESS_RUNNER_RECEIPT_CORRUPT:')`,
   `src/runtime/execution/thin-harness/fast-executor.ts::message.includes(':')`,
-  `src/runtime/execution/thin-harness/fast-executor.ts::message.includes('\\0')`,
   `src/runtime/execution/thin-harness/fingerprint-worker.ts::error.message.startsWith('SNAPSHOT_BUDGET')`,
   `src/runtime/execution/thin-harness/fingerprint-worker.ts::message.startsWith('CANCELLED')`,
   `src/runtime/execution/thin-harness/fingerprint-worker.ts::message.startsWith('SNAPSHOT_BUDGET')`,

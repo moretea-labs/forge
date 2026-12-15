@@ -1,4 +1,7 @@
-import { createHash } from 'crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import {
   memoryAddressKey,
   parseMemoryAddressKey,
@@ -18,6 +21,7 @@ import {
   type CognitiveUsageRejectionKind,
 } from '../control-plane/persistence/cognition-store';
 import { readRequirement } from '../control-plane/persistence/requirement-store';
+import { queryProjectBroadcasts } from '../control-plane/project-broadcast';
 import { resolveProjectForRepositoryPlacement } from '../control-plane/workspace/workspace-store';
 import { findPluginActionReceipt } from '../plugins/store';
 import { assertControlPlaneMetadataPayload } from '../control-plane/persistence/metadata-payload-policy';
@@ -98,14 +102,39 @@ function directSourceId(input: {
     .slice(0, 24)}`;
 }
 
+function isSafeRepoRelativeEvidencePath(canonicalRoot: string, relativePath: string): boolean {
+  const trimmed = relativePath.trim();
+  if (!trimmed || trimmed.includes('\0') || path.isAbsolute(trimmed)) return false;
+  const resolvedRoot = path.resolve(canonicalRoot);
+  const resolvedTarget = path.resolve(resolvedRoot, trimmed);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  return existsSync(resolvedTarget);
+}
+
+function gitCommitExistsInRepo(canonicalRoot: string, sha: string): boolean {
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) return false;
+  try {
+    execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], {
+      cwd: canonicalRoot,
+      stdio: 'ignore',
+      timeout: 3_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function directLearningAuthority(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId'>;
+  repository: Pick<RepositoryRecord, 'repoId'> & { canonicalRoot?: string };
   scopes: readonly ScopeRef[];
   principalId?: string;
   sourceId: string;
 }): CognitiveWriteAuthorityPort {
   const scopeAllowed = (scope: ScopeRef) => input.scopes.some((candidate) => sameScope(candidate, scope));
+  const projectScopeId = input.scopes.find((candidate) => candidate.kind === 'project')?.id;
   return {
     assertMemoryWrite(memory: MemoryUnit) {
       if (
@@ -124,11 +153,62 @@ function directLearningAuthority(input: {
     },
     evidenceAvailable(ref, scope) {
       if (!scopeAllowed(scope)) return false;
-      const receipt = findPluginActionReceipt(input.controllerHome, ref);
-      if (!receipt) return false;
-      if (receipt.repoId === input.repository.repoId) return true;
-      const principal = input.principalId?.trim();
-      return receipt.scopeKey === FORGE_INSTANCE_SCOPE_KEY && Boolean(principal) && receipt.origin?.actor === principal;
+      const trimmedRef = ref.trim();
+      if (!trimmedRef) return false;
+
+      const receipt = findPluginActionReceipt(input.controllerHome, trimmedRef);
+      if (receipt) {
+        if (receipt.repoId === input.repository.repoId) return true;
+        const principal = input.principalId?.trim();
+        return receipt.scopeKey === FORGE_INSTANCE_SCOPE_KEY && Boolean(principal) && receipt.origin?.actor === principal;
+      }
+
+      if (trimmedRef.startsWith('requirement:')) {
+        const reqId = trimmedRef.slice('requirement:'.length).trim();
+        if (!reqId) return false;
+        const req = readRequirement({ controllerHome: input.controllerHome }, reqId)?.value;
+        if (!req) return false;
+        if (!req.projectId) return true;
+        if (projectScopeId && req.projectId === projectScopeId) return true;
+        return req.repoId === input.repository.repoId;
+      }
+
+      if (trimmedRef.startsWith('source:') || trimmedRef.startsWith('doc:')) {
+        const canonicalRoot = input.repository.canonicalRoot?.trim();
+        if (!canonicalRoot) return false;
+        const relPath = trimmedRef.slice(trimmedRef.indexOf(':') + 1).trim();
+        return isSafeRepoRelativeEvidencePath(canonicalRoot, relPath);
+      }
+
+      if (trimmedRef.startsWith('commit:')) {
+        const canonicalRoot = input.repository.canonicalRoot?.trim();
+        if (!canonicalRoot) return false;
+        const sha = trimmedRef.slice('commit:'.length).trim();
+        return gitCommitExistsInRepo(canonicalRoot, sha);
+      }
+
+      if (trimmedRef.startsWith('broadcast:')) {
+        const broadcastId = trimmedRef.slice('broadcast:'.length).trim();
+        if (!broadcastId || !projectScopeId) return false;
+        try {
+          const result = queryProjectBroadcasts(input.controllerHome, {
+            projectId: projectScopeId,
+            limit: 100,
+          });
+          return result.items.some((item) => item.value.broadcastId === broadcastId);
+        } catch {
+          return false;
+        }
+      }
+
+      if (trimmedRef.startsWith('user_correction:') || trimmedRef.startsWith('user_decision:')) {
+        const principal = input.principalId?.trim();
+        if (!principal) return false;
+        const token = trimmedRef.slice(trimmedRef.indexOf(':') + 1).trim();
+        return /^[A-Za-z0-9._:-]{4,128}$/.test(token);
+      }
+
+      return false;
     },
   };
 }
@@ -216,7 +296,7 @@ export function recordDirectControllerLearningFeedback(input: {
 
 export function persistDirectControllerLearning(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>;
+  repository: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'> & { canonicalRoot?: string };
   requirementId?: string;
   signals: readonly ControllerLearningSignalDraft[];
   principalId?: string;

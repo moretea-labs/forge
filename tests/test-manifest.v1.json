@@ -429,6 +429,10 @@
       "resource": "temp-isolated",
       "smoke": true
     },
+    "tests/runtime/autonomous-convergence.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/asc-workflows-744.test.ts": {
       "module": "ios",
       "resource": "pure"

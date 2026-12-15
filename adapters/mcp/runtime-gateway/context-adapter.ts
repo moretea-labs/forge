@@ -59,9 +59,9 @@ import {
   auditCognitiveMemory,
 } from '../../../src/runtime/control-plane/persistence/cognition-store';
 import {
-  readRequirement,
-  requirementSemanticView,
-} from '../../../src/runtime/control-plane/persistence/requirement-store';
+  activateContextualKnowledgeForRepository,
+  rhContextContinuationProject,
+} from './context-continuation';
 import { cognitiveUsageFeedbackForContext } from '../../../src/runtime/context/cognitive-attention';
 import {
   classifyMemoryLayer,
@@ -130,76 +130,7 @@ function rhContextKnowledgeScopes(
   };
 }
 
-function rhContextContinuationProject(
-  ctx: MultiRepositoryMcpToolContext,
-  repository: ReturnType<typeof selected>,
-): {
-  projectId?: string;
-  workspaceId?: string;
-  rootRequirementId?: string;
-  semanticRequirement?: {
-    authority: 'forge_requirement';
-    requirementId: string;
-    revision: number;
-    state: string;
-    progressSummary: string;
-    remainingWork: string[];
-    acceptedEvidenceRefs: string[];
-    requiredDeliveryReferences: string[];
-    updatedAt: string;
-  };
-  gaps: string[];
-} {
-  try {
-    const instance = readForgeInstanceIdentity(ctx.controllerHome);
-    if (!instance) return { gaps: ['forge_instance_identity_unavailable'] };
-    const project = resolveProjectForRepositoryPlacement({
-      controllerHome: ctx.controllerHome,
-      forgeInstanceId: instance.instanceId,
-      repositoryId: repository.repoId,
-      checkoutId: repository.activeCheckoutId,
-    });
-    if (!project) return { gaps: ['project_placement_unavailable'] };
-    if (!project.rootRequirementId) {
-      return {
-        projectId: project.projectId,
-        workspaceId: project.workspaceId,
-        gaps: [],
-      };
-    }
-    const requirement = readRequirement({ controllerHome: ctx.controllerHome }, project.rootRequirementId);
-    if (!requirement) {
-      return {
-        projectId: project.projectId,
-        workspaceId: project.workspaceId,
-        rootRequirementId: project.rootRequirementId,
-        gaps: ['project_root_requirement_record_unavailable'],
-      };
-    }
-    const semantic = requirementSemanticView(requirement.value);
-    return {
-      projectId: project.projectId,
-      workspaceId: project.workspaceId,
-      rootRequirementId: project.rootRequirementId,
-      semanticRequirement: {
-        authority: 'forge_requirement',
-        requirementId: semantic.requirementId,
-        revision: semantic.revision,
-        state: semantic.state,
-        progressSummary: semantic.progressSummary,
-        remainingWork: semantic.remainingWork.slice(0, 20),
-        acceptedEvidenceRefs: semantic.acceptedEvidenceRefs.slice(0, 20),
-        requiredDeliveryReferences: semantic.requiredDeliveryReferences.slice(0, 20),
-        updatedAt: semantic.updatedAt,
-      },
-      gaps: [],
-    };
-  } catch {
-    // Continuation must remain available even when semantic placement needs
-    // repair; execution identity still comes from the explicit checkout.
-    return { gaps: ['project_context_unresolved'] };
-  }
-}
+
 
 function rhContextKnowledgeAudit(
   ctx: MultiRepositoryMcpToolContext,
@@ -876,12 +807,25 @@ export async function callContextAdapter(
             ...(ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
           })
         : undefined;
+    const contextualKnowledge =
+      repository && recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
+        ? await activateContextualKnowledgeForRepository(ctx, repository, {
+            userQuery: recallQuery,
+            queryVariants,
+            maxItems: 5,
+            maxBytes: 8 * 1024,
+            enableSessionDedup: true,
+          })
+        : undefined;
     const learningRecall = explicitRecallResolution
-      ? formatLearningRecallProjection(
-          explicitRecallResolution,
-          'unified_relevance_with_narrow_scope_prior',
-          Boolean(ctx.pksAdapter),
-        )
+      ? {
+          ...formatLearningRecallProjection(
+            explicitRecallResolution,
+            'unified_relevance_with_narrow_scope_prior',
+            Boolean(ctx.pksAdapter),
+          ),
+          ...(contextualKnowledge ? { contextualKnowledge } : {}),
+        }
       : repoFreeResolution && args.include_learning_recall !== false
         ? formatLearningRecallProjection(repoFreeResolution, 'intent_first_entity_resolution', Boolean(ctx.pksAdapter))
         : undefined;
@@ -1065,6 +1009,14 @@ export async function callContextAdapter(
     ? await freshGitIdentityAsync(repository.canonicalRoot)
     : undefined;
   const continuationProject = includeCapabilityInventory ? rhContextContinuationProject(ctx, repository) : undefined;
+  const continuationKnowledge = includeCapabilityInventory
+    ? await activateContextualKnowledgeForRepository(ctx, repository, {
+        continuationProject,
+        maxItems: 4,
+        maxBytes: 6 * 1024,
+        enableSessionDedup: true,
+      })
+    : undefined;
   const continuationCandidates = includeCapabilityInventory
     ? [
         ...new Map(
@@ -1161,7 +1113,9 @@ export async function callContextAdapter(
             projectId: continuationProject?.projectId,
             workspaceId: continuationProject?.workspaceId,
             rootRequirementId: continuationProject?.rootRequirementId,
+            activeRootRequirements: continuationProject?.activeRootRequirements ?? [],
             semanticRequirement: continuationProject?.semanticRequirement,
+            ...(continuationKnowledge ? { contextualKnowledge: continuationKnowledge } : {}),
             projectContextGaps: continuationProject?.gaps ?? [],
             progressAuthority: 'forge_requirement',
             externalReferences: {

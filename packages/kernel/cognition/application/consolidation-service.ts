@@ -138,12 +138,28 @@ export function consolidateMemories(scope: ScopeRef, memories: readonly MemoryUn
     const sharedFacets = intersection(sources.map(memory => new Set(memory.facets)));
     const averageUtility = sources.reduce((sum, memory) => sum + memory.utility, 0) / sources.length;
     const averageConfidence = sources.reduce((sum, memory) => sum + memory.confidence, 0) / sources.length;
-    const sourceObservations = new Set(sources.map(memory => {
+    // Distinguish independent corroboration from same-source derivation or repeated consolidation clones.
+    const nonConsolidatedSources = sources.filter(
+      memory => !memory.facets.includes('consolidated') && !memory.provenance.sourceId?.startsWith('consolidation:'),
+    );
+    const independentSourceIds = new Set<string>();
+    const independentEvidenceSets = new Set<string>();
+    let independentCorroborations = 0;
+    for (const memory of nonConsolidatedSources) {
       const provenance = memory.provenance;
-      if (provenance.sourceId) return `${provenance.sourceKind}:${provenance.sourceId}`;
-      return `evidence:${[...provenance.evidenceRefs].sort().join('|')}`;
-    }));
-    const corroborationBoost = Math.min(0.15, Math.max(0, sourceObservations.size - 1) * 0.05);
+      const sourceKey = provenance.sourceId
+        ? `${provenance.sourceKind}:${provenance.sourceId}`
+        : `anon:${memory.id}`;
+      const evidenceKey = [...new Set(provenance.evidenceRefs)].sort().join('|');
+      const isNewSource = !independentSourceIds.has(sourceKey);
+      const isNewEvidence = !evidenceKey || !independentEvidenceSets.has(evidenceKey);
+      if (isNewSource && isNewEvidence) {
+        independentCorroborations += 1;
+      }
+      independentSourceIds.add(sourceKey);
+      if (evidenceKey) independentEvidenceSets.add(evidenceKey);
+    }
+    const corroborationBoost = Math.min(0.15, Math.max(0, independentCorroborations - 1) * 0.05);
     const confidence = Math.min(0.99, averageConfidence + corroborationBoost);
     const clusterKey = sources.map(memory => memory.id).sort().join('|');
     const key = digest(`${scope.kind}:${scope.id}:${clusterKey}`).slice(0, 24);

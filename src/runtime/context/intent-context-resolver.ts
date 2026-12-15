@@ -27,8 +27,28 @@ import { PksAdapterError, type PksCapabilityAdapter, type PksKnowledgeChunk } fr
 
 export type ContextMemoryLayer = 'memory' | 'knowledge';
 
-export function classifyMemoryLayer(sourceKind: MemorySourceKind): ContextMemoryLayer {
-  return sourceKind === 'knowledge' ? 'knowledge' : 'memory';
+const KNOWLEDGE_LAYER_FACETS = new Set([
+  'knowledge',
+  'consolidated',
+  'principle',
+  'pattern',
+  'procedure',
+  'portability.portable',
+  'design-system',
+  'first-party-pack',
+  'pks_knowledge',
+]);
+
+export function classifyMemoryLayer(
+  sourceKind: MemorySourceKind,
+  metadata?: { facets?: readonly string[]; scopeKind?: ScopeRef['kind'] },
+): ContextMemoryLayer {
+  if (sourceKind === 'knowledge') return 'knowledge';
+  if (metadata?.scopeKind === 'workspace') return 'knowledge';
+  if (metadata?.facets?.some((facet) => KNOWLEDGE_LAYER_FACETS.has(facet))) {
+    return 'knowledge';
+  }
+  return 'memory';
 }
 
 export interface EntityRepositoryHintInput extends ProjectResolutionRepositoryHint {
@@ -362,7 +382,10 @@ function collectBoundedContextItems(input: {
       suppressedPromptInjectionCount += 1;
       continue;
     }
-    const layer = classifyMemoryLayer(entry.memory.provenance.sourceKind);
+    const layer = classifyMemoryLayer(entry.memory.provenance.sourceKind, {
+      facets: entry.memory.facets,
+      scopeKind: entry.memory.scope.kind,
+    });
     if (input.layerFilter && layer !== input.layerFilter) continue;
 
     const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
@@ -473,21 +496,17 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
     ...(entityStage.selectedProject ? { projectId: entityStage.selectedProject.projectId } : {}),
   });
   const usageByAddress = new Map(usage.map((item) => [memoryAddressKey(item.address), item]));
-  const sourceKinds: MemorySourceKind[] | undefined =
-    input.layerFilter === 'knowledge'
-      ? ['knowledge']
-      : input.layerFilter === 'memory'
-        ? ['experience', 'outcome', 'controller', 'system', 'external']
-        : undefined;
+  // Do not hard-filter sourceKinds for layerFilter because consolidated/portable knowledge
+  // may have provenance.sourceKind === 'system' or 'controller'; collectBoundedContextItems
+  // applies the multi-signal classifyMemoryLayer filter accurately.
   const activation = resolveCognitiveAttention({
     controllerHome: input.controllerHome,
     scopes: scopeResolution.scopes,
     query,
     queryVariants: input.queryVariants,
     now,
-    maxItems,
-    maxBytes,
-    sourceKinds,
+    maxItems: input.layerFilter ? Math.min(32, maxItems * 2) : maxItems,
+    maxBytes: input.layerFilter ? Math.min(64 * 1024, maxBytes * 2) : maxBytes,
     usageFeedback: usage,
   });
 
