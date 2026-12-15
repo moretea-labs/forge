@@ -32,7 +32,6 @@ import {
   type WorkflowEffectRuntimeDependencies,
 } from './effect-runtime';
 import { assertWorkflowExecutionScope, type ExecuteRegisteredWorkflowInput } from './runtime';
-import { executeRegisteredWorkflowFeature } from './feature-runtime';
 
 export interface WorkflowGraphRuntimeChildResult {
   workflowId: string;
@@ -121,7 +120,10 @@ function withDefaultChildRuntime(dependencies: WorkflowGraphRuntimeDependencies)
   const { executeChild: _ignored, ...graphDependencies } = dependencies;
   return {
     ...dependencies,
-    executeChild: async (child) => (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never,
+    executeChild: async (child) => {
+      const { executeRegisteredWorkflowFeature } = await import('./feature-runtime');
+      return (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never;
+    },
   };
 }
 

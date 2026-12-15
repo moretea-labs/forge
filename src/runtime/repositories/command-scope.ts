@@ -5,18 +5,15 @@ import {
   grantCoversPath,
   readOnlyProgram,
   sensitivePathDenied,
+  type RepositoryCommandExternalPathOperation,
 } from './command-scope-path-policy';
+export type { RepositoryCommandExternalPathOperation } from './command-scope-path-policy';
 import {
   normalizeRepositoryCommand,
   type CanonicalRepositoryCommand,
 } from '../../core/repository-command/normalization';
 
 const MAX_COMMAND_LENGTH = 32 * 1024;
-
-export type RepositoryCommandExternalPathOperation =
-  | 'external_read'
-  | 'external_copy_into_workspace'
-  | 'controller_local_effect';
 
 export interface RepositoryCommandExternalPathUsage {
   token: string;

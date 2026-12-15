@@ -1,7 +1,11 @@
 import { isAbsolute, relative } from 'path';
 import type { ExternalFilesystemGrant } from '../safe-tooling/external-filesystem';
 import { externalFilesystemGrantExpired } from '../safe-tooling/external-filesystem';
-import type { RepositoryCommandExternalPathOperation } from './command-scope';
+
+export type RepositoryCommandExternalPathOperation =
+  | 'external_read'
+  | 'external_copy_into_workspace'
+  | 'controller_local_effect';
 
 export function sensitivePathDenied(canonicalPath: string): boolean {
   const lower = canonicalPath.toLowerCase();

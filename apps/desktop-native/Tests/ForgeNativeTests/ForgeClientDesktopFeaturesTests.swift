@@ -294,10 +294,10 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     // 1. Settings hides main sidebar and provides dedicated full-takeover Settings sidebar with Back to app
     XCTAssertTrue(shellSource.contains("if !sidebarCollapsed && !isSettingsSurface"))
     XCTAssertTrue(shellSource.contains("onBackToApp: returnFromSettings"))
-    let historyBtnsSource = try String(
-      contentsOf: uiRoot.appendingPathComponent("ShellHistoryButtons.swift"), encoding: .utf8)
-    XCTAssertTrue(shellSource.contains("forge.shell.navBack") || historyBtnsSource.contains("forge.shell.navBack"))
-    XCTAssertTrue(shellSource.contains("forge.shell.navForward") || historyBtnsSource.contains("forge.shell.navForward"))
+    let microViewsSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeShellMicroViews.swift"), encoding: .utf8)
+    XCTAssertTrue(shellSource.contains("forge.shell.navBack") || microViewsSource.contains("forge.shell.navBack"))
+    XCTAssertTrue(shellSource.contains("forge.shell.navForward") || microViewsSource.contains("forge.shell.navForward"))
     XCTAssertTrue(settingsSource.contains("settings.backToApp"))
     XCTAssertTrue(settingsSource.contains("返回应用"))
 
