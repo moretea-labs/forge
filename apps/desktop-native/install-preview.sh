@@ -70,8 +70,8 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.9</string>
-  <key>CFBundleVersion</key><string>0.1.9</string>
+  <key>CFBundleShortVersionString</key><string>0.1.10</string>
+  <key>CFBundleVersion</key><string>0.1.10</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>

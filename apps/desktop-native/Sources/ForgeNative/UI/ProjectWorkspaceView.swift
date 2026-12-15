@@ -258,16 +258,29 @@ struct ProjectWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .center)
       }
     }
+    .task {
+      if model.records.isEmpty && model.repoId != nil {
+        await model.loadPage()
+        await model.refreshPlanningAutopilotStatuses()
+      }
+    }
     .sheet(item: $inspectingRequirement) { item in
       RequirementDetailSheet(
         item: item,
-        onOpenActivity: { id in
-          ForgeWindowRouter.shared.openActivityItem(id)
-        },
+        onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
         onContinueInBot: { target in
-          onContinueInBot(
-            "继续推进工作区任务：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))"
-          )
+          onContinueInBot("继续推进工作区任务：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))")
+        },
+        loadDetail: { try await model.readGlobalRequirementDetail(item.record.recordId) },
+        onRevise: { rev, title, outcome, criteria, priority, remaining in
+          let ok = await model.reviseRequirement(id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority, remainingWork: remaining)
+          if ok { await model.loadPage(); return nil }
+          return model.error ?? "修改需求失败，请刷新后重试。"
+        },
+        onTransition: { rev, title, outcome, criteria, state, refs, remaining in
+          let ok = await model.transitionRequirement(id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome, acceptanceCriteria: criteria, state: state, acceptedEvidenceRefs: refs, remainingWork: remaining)
+          if ok { await model.loadPage(); return nil }
+          return model.error ?? "更新需求状态失败，请刷新后重试。"
         }
       )
     }

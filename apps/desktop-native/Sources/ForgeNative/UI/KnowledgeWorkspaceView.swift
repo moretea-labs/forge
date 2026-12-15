@@ -73,12 +73,30 @@ struct KnowledgeWorkspaceView: View {
           .padding(.top, 16)
           .padding(.bottom, 12)
 
-          if items.isEmpty {
-            HStack(spacing: 12) {
-              Text("暂无匹配记忆")
+          if items.isEmpty && model.knowledgeLoading {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("正在加载记忆…")
                 .font(.system(size: 13))
                 .foregroundStyle(theme.ink.tertiary.color)
-              Button("刷新") {
+              Spacer()
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 12)
+            Spacer()
+          } else if items.isEmpty {
+            HStack(spacing: 12) {
+              if let err = model.error, !err.isEmpty {
+                Text("记忆读取失败：\(err)")
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.semantic.decision.color)
+                  .lineLimit(2)
+              } else {
+                Text("暂无匹配记忆")
+                  .font(.system(size: 13))
+                  .foregroundStyle(theme.ink.tertiary.color)
+              }
+              Button("重试") {
                 Task { await model.searchKnowledge() }
               }
               .buttonStyle(.forgeSecondary)
@@ -226,5 +244,10 @@ struct KnowledgeWorkspaceView: View {
         }
       }
     )
+    .task {
+      if model.knowledgeResult == nil && !model.knowledgeLoading {
+        await model.searchKnowledge()
+      }
+    }
   }
 }

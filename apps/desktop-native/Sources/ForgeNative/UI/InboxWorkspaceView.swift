@@ -125,6 +125,8 @@ struct InboxWorkspaceView: View {
                 .foregroundStyle(theme.ink.secondary.color)
                 .fixedSize(horizontal: false, vertical: true)
               Spacer()
+              Button("重试") { Task { await model.loadUserRequests() } }
+                .buttonStyle(.forgeSecondary)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -136,7 +138,18 @@ struct InboxWorkspaceView: View {
             .padding(.bottom, 10)
           }
 
-          if items.isEmpty {
+          if items.isEmpty && model.userRequestsLoading {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("正在加载待确认事项…")
+                .font(.system(size: 13))
+                .foregroundStyle(theme.ink.tertiary.color)
+              Spacer()
+            }
+            .padding(.horizontal, 36)
+            .padding(.top, 14)
+            Spacer()
+          } else if items.isEmpty {
             emptyStateStage
               .padding(.horizontal, 22)
               .padding(.top, 8)
@@ -185,6 +198,11 @@ struct InboxWorkspaceView: View {
         }
       }
     )
+    .task {
+      if model.userRequests.isEmpty && !model.userRequestsLoading {
+        await model.loadUserRequests()
+      }
+    }
   }
 
   private func categoryFilterPill(_ title: String, category: DetaillessInboxCategory) -> some View {

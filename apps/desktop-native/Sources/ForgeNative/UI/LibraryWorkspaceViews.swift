@@ -93,6 +93,14 @@ struct ExtensionsWorkspaceView: View {
         }
       }
     }
+    .task {
+      if model.plugins.isEmpty && !model.pluginsLoading {
+        await model.loadPluginsPage()
+      }
+      if !model.extensionCatalogLoading {
+        await model.refreshExtensionCatalog()
+      }
+    }
     .sheet(item: $selectedOfficialPlugin) { item in
       officialPluginDetailSheet(item)
     }
