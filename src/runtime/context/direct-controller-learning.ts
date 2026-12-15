@@ -172,6 +172,22 @@ export function recordDirectControllerLearningFeedback(input: {
   const allowedScopes = new Set(scopes.map((scope) => `${scope.kind}:${scope.id}`));
   const now = input.now ?? new Date().toISOString();
   const read = cognitionReadPort(input.controllerHome);
+  const requirement = input.requirementId?.trim()
+    ? readRequirement({ controllerHome: input.controllerHome }, input.requirementId.trim())?.value
+    : undefined;
+  // A requirement is a coarse context, never proof of item-level usefulness.
+  const context = requirement
+    ? {
+        identity: JSON.stringify([
+          input.repository.repoId,
+          requirement.requirementId,
+          requirement.semanticRevision,
+          interactionId,
+        ]),
+        query: [requirement.title, requirement.outcomeStatement].join('\n'),
+        evidenceRefs: requirement.acceptedEvidenceRefs ?? [],
+      }
+    : undefined;
   const observations = input.feedback.map((draft, index) => {
     const address = parseMemoryAddressKey(draft.memoryAddress);
     if (!address || !allowedScopes.has(`${address.scope.kind}:${address.scope.id}`)) {
@@ -192,6 +208,7 @@ export function recordDirectControllerLearningFeedback(input: {
       .update(
         JSON.stringify({
           actor: principalId,
+          context: context?.identity,
           interaction: interactionId,
           address: memoryAddressKey(address),
           decision: draft.decision,
@@ -201,15 +218,19 @@ export function recordDirectControllerLearningFeedback(input: {
       )
       .digest('hex')
       .slice(0, 32)}`;
-    return recordCognitiveUsageObservation(input.controllerHome, {
-      observationId,
-      address,
-      actorId: principalId,
-      decision: draft.decision,
-      reason,
-      ...(draft.rejectionKind ? { rejectionKind: draft.rejectionKind } : {}),
-      observedAt: now,
-    });
+    return recordCognitiveUsageObservation(
+      input.controllerHome,
+      {
+        observationId,
+        address,
+        actorId: principalId,
+        decision: draft.decision,
+        reason,
+        ...(draft.rejectionKind ? { rejectionKind: draft.rejectionKind } : {}),
+        observedAt: now,
+      },
+      context,
+    );
   });
   return { observationIds: observations.map((item) => item.observationId), scopes };
 }

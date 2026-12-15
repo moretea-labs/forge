@@ -1,9 +1,13 @@
+import { ensureSchema, statement, type Statement } from './cognition-schema';
 import { createHash } from 'node:crypto';
+import { snapshotRanker } from './cognitive-ranker';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ScopeRef } from '../../../../packages/kernel/identity/api/index';
 import {
   activateMemory,
+  associationFeatures,
+  RANK_SCHEMA,
   cognitiveTerms,
   memoryAddressKey,
   validateMemoryEdge,
@@ -31,22 +35,6 @@ const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const CANONICAL_TABLES = ['cognition_memory_units', 'cognition_memory_evidence', 'cognition_memory_edges'] as const;
 const CONCEPT_INDEX_TABLE = 'cognition_concept_index' as const;
 const TERM_INDEX_TABLE = 'cognition_term_index' as const;
-
-interface Statement {
-  get(...parameters: unknown[]): unknown;
-  all(...parameters: unknown[]): unknown[];
-  run(...parameters: unknown[]): unknown;
-  finalize?(): void;
-}
-
-function statement<T>(database: SqliteDatabase, sql: string, operation: (prepared: Statement) => T): T {
-  const prepared = database.prepare(sql) as Statement;
-  try {
-    return operation(prepared);
-  } finally {
-    prepared.finalize?.();
-  }
-}
 
 function scopeKey(scope: ScopeRef): [string, string] {
   return [scope.kind, scope.id];
@@ -89,106 +77,6 @@ function derivedIndexesHealthy(database: SqliteDatabase): boolean {
   } catch {
     return false;
   }
-}
-
-function ensureSchema(database: SqliteDatabase): void {
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS cognition_memory_units (
-      scope_kind TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      memory_id TEXT NOT NULL,
-      schema_version INTEGER NOT NULL,
-      revision INTEGER NOT NULL,
-      canonical_text TEXT NOT NULL,
-      facets_json TEXT NOT NULL,
-      concepts_json TEXT NOT NULL,
-      confidence REAL NOT NULL,
-      utility REAL NOT NULL,
-      tier TEXT NOT NULL,
-      payload_digest TEXT,
-      payload_media_type TEXT,
-      payload_bytes INTEGER,
-      source_kind TEXT NOT NULL,
-      source_id TEXT,
-      recorded_at TEXT NOT NULL,
-      valid_from TEXT NOT NULL,
-      expires_at TEXT,
-      supersedes_id TEXT,
-      retracted_at TEXT,
-      retraction_reason TEXT,
-      PRIMARY KEY (scope_kind, scope_id, memory_id)
-    );
-    CREATE INDEX IF NOT EXISTS cognition_memory_units_rank
-      ON cognition_memory_units (scope_kind, scope_id, tier, utility DESC, confidence DESC, recorded_at DESC);
-
-    CREATE TABLE IF NOT EXISTS cognition_memory_evidence (
-      scope_kind TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      memory_id TEXT NOT NULL,
-      evidence_ref TEXT NOT NULL,
-      evidence_kind TEXT NOT NULL,
-      PRIMARY KEY (scope_kind, scope_id, memory_id, evidence_ref, evidence_kind),
-      FOREIGN KEY (scope_kind, scope_id, memory_id)
-        REFERENCES cognition_memory_units(scope_kind, scope_id, memory_id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS cognition_memory_evidence_ref ON cognition_memory_evidence (evidence_ref);
-
-    CREATE TABLE IF NOT EXISTS cognition_memory_edges (
-      scope_kind TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      edge_id TEXT NOT NULL,
-      from_memory_id TEXT NOT NULL,
-      to_memory_id TEXT NOT NULL,
-      relation TEXT NOT NULL,
-      weight REAL NOT NULL,
-      evidence_json TEXT NOT NULL,
-      recorded_at TEXT NOT NULL,
-      expires_at TEXT,
-      retracted_at TEXT,
-      PRIMARY KEY (scope_kind, scope_id, edge_id)
-    );
-    CREATE INDEX IF NOT EXISTS cognition_memory_edges_from
-      ON cognition_memory_edges (scope_kind, scope_id, from_memory_id);
-    CREATE INDEX IF NOT EXISTS cognition_memory_edges_to
-      ON cognition_memory_edges (scope_kind, scope_id, to_memory_id);
-
-    CREATE TABLE IF NOT EXISTS cognition_memory_usage (
-      scope_kind TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      memory_id TEXT NOT NULL,
-      observation_id TEXT NOT NULL,
-      actor_id TEXT NOT NULL,
-      decision TEXT NOT NULL,
-      rejection_kind TEXT,
-      reason TEXT NOT NULL,
-      observed_at TEXT NOT NULL,
-      PRIMARY KEY (scope_kind, scope_id, memory_id, observation_id),
-      FOREIGN KEY (scope_kind, scope_id, memory_id)
-        REFERENCES cognition_memory_units(scope_kind, scope_id, memory_id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS cognition_memory_usage_rank
-      ON cognition_memory_usage (scope_kind, scope_id, memory_id, observed_at DESC);
-
-    CREATE TABLE IF NOT EXISTS cognition_concept_index (
-      scope_kind TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      concept_id TEXT NOT NULL,
-      memory_id TEXT NOT NULL,
-      PRIMARY KEY (scope_kind, scope_id, concept_id, memory_id)
-    );
-    CREATE INDEX IF NOT EXISTS cognition_concept_lookup
-      ON cognition_concept_index (scope_kind, scope_id, concept_id);
-
-    CREATE TABLE IF NOT EXISTS cognition_term_index (
-      scope_kind TEXT NOT NULL,
-      scope_id TEXT NOT NULL,
-      term TEXT NOT NULL,
-      memory_id TEXT NOT NULL,
-      PRIMARY KEY (scope_kind, scope_id, term, memory_id)
-    );
-    CREATE INDEX IF NOT EXISTS cognition_term_lookup
-      ON cognition_term_index (scope_kind, scope_id, term);
-  `);
 }
 
 function rowToMemory(row: Record<string, unknown>, evidenceRefs: string[], counterEvidenceRefs: string[]): MemoryUnit {
@@ -470,6 +358,13 @@ export type CognitiveUsageRejectionKind = 'irrelevant' | 'stale' | 'contradicted
 
 export interface CognitiveUsageObservation {
   observationId: string;
+  association?: {
+    schema: string;
+    revision: number;
+    context: string;
+    features: number[];
+    evidence: string[];
+  };
   address: MemoryAddress;
   actorId: string;
   decision: CognitiveUsageDecision;
@@ -481,6 +376,7 @@ export interface CognitiveUsageObservation {
 export function recordCognitiveUsageObservation(
   controllerHome: string,
   input: CognitiveUsageObservation,
+  context?: { query: string; identity: string; evidenceRefs: string[] },
 ): CognitiveUsageObservation {
   const observationId = input.observationId.trim();
   const actorId = input.actorId.trim();
@@ -499,16 +395,26 @@ export function recordCognitiveUsageObservation(
 
   return withControlPlaneTransaction(controllerHome, (database) => {
     ensureSchema(database);
-    if (!readMemory(database, input.address.scope, input.address.id))
-      throw new Error('COGNITION_USAGE_MEMORY_NOT_FOUND');
+    const memory = readMemory(database, input.address.scope, input.address.id);
+    if (!memory) throw new Error('COGNITION_USAGE_MEMORY_NOT_FOUND');
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+    const association = context?.query.trim()
+      ? {
+          schema: RANK_SCHEMA,
+          revision: memory.revision,
+          context: hash(JSON.stringify([actorId, context.identity, context.query])),
+          features: associationFeatures(context.query.slice(0, 8192), memory),
+          evidence: [...new Set(context.evidenceRefs.filter((ref) => ref.trim()).map(hash))].sort().slice(0, 32),
+        }
+      : undefined;
     const [kind, id] = scopeKey(input.address.scope);
     statement(
       database,
       `
       INSERT OR IGNORE INTO cognition_memory_usage (
         scope_kind, scope_id, memory_id, observation_id, actor_id, decision,
-        rejection_kind, reason, observed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        rejection_kind, reason, observed_at, association_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       (prepared) =>
         prepared.run(
           kind,
@@ -520,10 +426,12 @@ export function recordCognitiveUsageObservation(
           input.rejectionKind ?? null,
           reason,
           input.observedAt,
+          association ? JSON.stringify(association) : null,
         ),
     );
     return {
       ...input,
+      ...(association ? { association } : {}),
       observationId,
       actorId,
       reason,
@@ -971,7 +879,10 @@ export function activateCognitiveMemory(
     }
   }
   const pack = withControlPlaneReadDatabase(controllerHome, (database) =>
-    activateMemory(readPortForDatabase(database), scopes, query, options),
+    activateMemory(readPortForDatabase(database), scopes, query, {
+      ...options,
+      rankAdjustment: snapshotRanker(database, scopes, query),
+    }),
   );
   return rebuilt ? { ...pack, gaps: [...new Set([...pack.gaps, 'derived_index_rebuilt'])] } : pack;
 }
@@ -1038,6 +949,7 @@ export function exportCognitionBackupSnapshot(controllerHome: string): Cognition
           (prepared) => prepared.all() as Array<Record<string, unknown>>,
         ).map((row) => ({
           observationId: row.observation_id as string,
+          ...(row.association_json ? { association: JSON.parse(String(row.association_json)) } : {}),
           address: {
             scope: {
               schemaVersion: 1 as const,
@@ -1142,8 +1054,8 @@ export function restoreCognitionBackupSnapshot(
         `
         INSERT OR IGNORE INTO cognition_memory_usage (
           scope_kind, scope_id, memory_id, observation_id, actor_id, decision,
-          rejection_kind, reason, observed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          rejection_kind, reason, observed_at, association_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         (prepared) =>
           prepared.run(
             kind,
@@ -1155,6 +1067,7 @@ export function restoreCognitionBackupSnapshot(
             obs.rejectionKind ?? null,
             obs.reason,
             obs.observedAt,
+            obs.association ? JSON.stringify(obs.association) : null,
           ),
       );
       restoredUsageObservations += 1;

@@ -26,25 +26,15 @@ import {
   writeWorkflowGraphRunCheckpoint,
   type WorkflowRunExecutionSnapshot,
 } from '../control-plane/persistence/workflow-run-store';
-import {
-  executeWorkflowCapabilityEffect,
-  executeWorkflowScriptEffect,
-  type WorkflowEffectRuntimeDependencies,
-} from './effect-runtime';
+import { executeWorkflowCapabilityEffect, executeWorkflowScriptEffect } from './effect-runtime';
 import { assertWorkflowExecutionScope, type ExecuteRegisteredWorkflowInput } from './runtime';
 
-export interface WorkflowGraphRuntimeChildResult {
-  workflowId: string;
-  status: string;
-  [key: string]: unknown;
-}
-
-export interface WorkflowGraphRuntimeDependencies extends WorkflowEffectRuntimeDependencies {
-  executeChild?: (
-    input: ExecuteRegisteredWorkflowInput & { origin?: { kind: 'workflow'; id: string } },
-  ) => Promise<WorkflowGraphRuntimeChildResult>;
-  now?: () => Date;
-}
+import {
+  executeRegisteredWorkflowFeature,
+  type WorkflowGraphRuntimeDependencies,
+  type WorkflowGraphRuntimeChildResult,
+} from './feature-dispatch';
+export type { WorkflowGraphRuntimeDependencies, WorkflowGraphRuntimeChildResult } from './feature-dispatch';
 
 function childRunId(
   parentRunId: string,
@@ -121,8 +111,10 @@ function withDefaultChildRuntime(dependencies: WorkflowGraphRuntimeDependencies)
   return {
     ...dependencies,
     executeChild: async (child) => {
-      const { executeRegisteredWorkflowFeature } = await import('./feature-runtime');
-      return (await executeRegisteredWorkflowFeature(child, { graphDependencies })) as never;
+      return (await executeRegisteredWorkflowFeature(child, {
+        graphDependencies,
+        executeGraph: executeRegisteredWorkflowGraph,
+      })) as never;
     },
   };
 }
