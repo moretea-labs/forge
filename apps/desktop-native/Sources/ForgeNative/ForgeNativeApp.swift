@@ -101,7 +101,7 @@ struct ForgeNativeApp: App {
           NotificationCenter.default.post(
             name: .forgeNavigateDestination, object: DetaillessDestination.activity)
         }.keyboardShortcut("2")
-        Button("工作流") {
+        Button("自动化") {
           NotificationCenter.default.post(
             name: .forgeNavigateDestination, object: DetaillessDestination.workflows)
         }.keyboardShortcut("3")

@@ -34,7 +34,7 @@ struct BotWorkspaceView: View {
   }
 
   private var isAgentDetailMode: Bool {
-    model.repoId != nil
+    clientMode == .agent
   }
 
   private var messages: [ChatMessage] {
@@ -309,12 +309,8 @@ struct BotWorkspaceView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.ink.secondary.color)
                   Spacer()
-                  Button(clientMode == .bot ? "查看活动" : "会话检查器") {
-                    if clientMode == .bot {
-                      NotificationCenter.default.post(name: .forgeOpenActivityPanel, object: nil)
-                    } else {
-                      inspectorVisible = true
-                    }
+                  Button("会话检查器") {
+                    inspectorVisible = true
                   }
                   .buttonStyle(.forgeGhost)
                 }
