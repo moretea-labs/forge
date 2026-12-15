@@ -34,7 +34,17 @@ struct WorkflowsWorkspaceView: View {
   @State private var runningWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
-  @State private var viewMode: WorkflowViewMode = .list
+  @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list.rawValue
+  private var viewMode: WorkflowViewMode {
+    get { WorkflowViewMode(rawValue: viewModeRaw) ?? .list }
+    nonmutating set { viewModeRaw = newValue.rawValue }
+  }
+  private var viewModeBinding: Binding<WorkflowViewMode> {
+    Binding(
+      get: { viewMode },
+      set: { viewModeRaw = $0.rawValue }
+    )
+  }
   @State private var canvasWorkflowId: String?
   @Environment(\.forgeTheme) private var theme
 
@@ -157,7 +167,7 @@ struct WorkflowsWorkspaceView: View {
               }
               ForgeSegmentedControl(
                 options: WorkflowViewMode.allCases,
-                selection: $viewMode,
+                selection: viewModeBinding,
                 title: { $0.rawValue }
               )
             }

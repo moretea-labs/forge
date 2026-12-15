@@ -289,7 +289,9 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       contentsOf: uiRoot.appendingPathComponent("SettingsWorkspaceView.swift"), encoding: .utf8)
     let paletteSource = try String(
       contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteOverlay.swift"), encoding: .utf8
-    )
+    ) + "\n" + (try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeCommandPaletteQuickActions.swift"), encoding: .utf8
+    ))
 
     // 1. Settings hides main sidebar and provides dedicated full-takeover Settings sidebar with Back to app
     XCTAssertTrue(shellSource.contains("if !sidebarCollapsed && !isSettingsSurface"))

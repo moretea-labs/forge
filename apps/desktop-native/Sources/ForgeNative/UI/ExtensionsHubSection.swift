@@ -30,9 +30,6 @@ struct ForgeExtensionsGalleryView: View {
   @State private var hoveringPreviewID: String?
   @State private var graceVisibleIDs: Set<String> = []
   @State private var undoToggle: (entry: ForgeExtensionRegistryEntry, previousEnabled: Bool)?
-  @State private var selectedSubsystemID: String?
-  @State private var selectedSubsystemHTML: String?
-  @State private var loadingSubsystemUI = false
   @State private var searchQuery = ""
   @State private var filter: ExtensionGalleryFilter = .all
   @State private var loading = false
@@ -89,144 +86,96 @@ struct ForgeExtensionsGalleryView: View {
   ]
 
   var body: some View {
-    if filterKind == .subsystem,
-      let selectedID = selectedSubsystemID,
-      let manifest = coordinator.subsystemsByID[selectedID]
-    {
-      VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 10) {
-          Button {
-            selectedSubsystemID = nil
-            selectedSubsystemHTML = nil
-          } label: {
-            Label("返回子系统列表", systemImage: "chevron.left")
-          }
-          .buttonStyle(.forgeGhost)
-          Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+    ForgeScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        toolbarStrip
 
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(height: 0.5)
-
-        ForgeSubsystemWorkspaceView(
-          subsystem: manifest,
-          pendingRestart: coordinator.pendingRestartIDs.contains(manifest.id),
-          htmlEntryContent: selectedSubsystemHTML,
-          isLoadingUI: loadingSubsystemUI,
-          onAction: { action, payload in
-            model.handleExtensionAction(
-              sourceSubsystemID: manifest.id, action: action, payload: payload)
-          },
-          onInvokeAction: { action, payload in
-            try await model.invokeExtensionHostBridge(
-              sourceSubsystemID: manifest.id, actionName: action, params: payload)
-          },
-          onAskAgentModify: { target in
-            openInBotDraft("请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移）：")
-          },
-          onExportBackup: { _ in
-            Task { await exportBlueprint(kind: .subsystem, id: manifest.id) }
-          }
-        )
-      }
-      .task(id: selectedID) {
-        await loadSubsystemUI(id: selectedID)
-      }
-    } else {
-      ForgeScrollView {
-        VStack(alignment: .leading, spacing: 22) {
-          toolbarStrip
-
-          if let banner = statusBanner {
-            HStack(spacing: 8) {
-              ForgeIcon(
-                systemName: banner.isError ? "exclamationmark.triangle" : "checkmark.circle",
-                size: 11.5
-              )
-              .foregroundStyle(
-                banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
-              Text(banner.text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.secondary.color)
-              Spacer()
-              if let undo = undoToggle {
-                Button("撤销") {
-                  undoToggle = nil
-                  statusBanner = nil
-                  Task {
-                    await setEnabled(undo.entry, enabled: undo.previousEnabled, recordUndo: false)
-                  }
-                }
-                .buttonStyle(.forgeGhost)
-              }
-              Button("关闭") {
+        if let banner = statusBanner {
+          HStack(spacing: 8) {
+            ForgeIcon(
+              systemName: banner.isError ? "exclamationmark.triangle" : "checkmark.circle",
+              size: 11.5
+            )
+            .foregroundStyle(
+              banner.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
+            Text(banner.text)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+            Spacer()
+            if let undo = undoToggle {
+              Button("撤销") {
                 undoToggle = nil
                 statusBanner = nil
+                Task {
+                  await setEnabled(undo.entry, enabled: undo.previousEnabled, recordUndo: false)
+                }
               }
               .buttonStyle(.forgeGhost)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-            )
-          }
-
-          if catalogReadFailed {
-            ForgeInlineEmptyNotice("扩展目录刷新失败。若有缓存，仍可查看上次读到的组件。") {
-              Button("重试") { Task { await loadCatalog() } }
-                .buttonStyle(.forgeSecondary)
+            Button("关闭") {
+              undoToggle = nil
+              statusBanner = nil
             }
+            .buttonStyle(.forgeGhost)
           }
-          installedGallerySection
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(
+            theme.surfaces.canvasRecessed.color,
+            in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+          )
         }
-        .padding(theme.metrics.canvasPadding)
+
+        if catalogReadFailed {
+          ForgeInlineEmptyNotice("扩展目录刷新失败。若有缓存，仍可查看上次读到的组件。") {
+            Button("重试") { Task { await loadCatalog() } }
+              .buttonStyle(.forgeSecondary)
+          }
+        }
+        installedGallerySection
       }
-      .task { await loadCatalog() }
-      .sheet(item: $previewComponent) { entry in
-        ForgeInstalledComponentPreview(
-          entry: entry,
-          manifest: coordinator.componentsByID[entry.id],
-          onAskBotRepair: { prompt in
-            openInBotDraft(prompt, contextTitle: entry.title)
-          },
-          onRollback: { version in await rollbackExtension(entry, targetVersion: version) }
-        )
-      }
-      .sheet(item: $detailEntry) { entry in
-        ForgeExtensionDetailSheet(
-          entry: entry,
-          component: coordinator.componentsByID[entry.id],
-          subsystem: coordinator.subsystemsByID[entry.id],
-          loading: loading,
-          onAskBot: {
-            let kindLabel = entry.kind == .component ? "组件" : "子系统"
+      .padding(theme.metrics.canvasPadding)
+    }
+    .task { await loadCatalog() }
+    .sheet(item: $previewComponent) { entry in
+      ForgeInstalledComponentPreview(
+        entry: entry,
+        manifest: coordinator.componentsByID[entry.id],
+        onAskBotRepair: { prompt in
+          openInBotDraft(prompt, contextTitle: entry.title)
+        },
+        onRollback: { version in await rollbackExtension(entry, targetVersion: version) }
+      )
+    }
+    .sheet(item: $detailEntry) { entry in
+      ForgeExtensionDetailSheet(
+        entry: entry,
+        component: coordinator.componentsByID[entry.id],
+        subsystem: coordinator.subsystemsByID[entry.id],
+        loading: loading,
+        onAskBot: {
+          let kindLabel = entry.kind == .component ? "组件" : "子系统"
+          detailEntry = nil
+          openInBotDraft(
+            "请帮我优化\(kindLabel) `\(entry.id)`（\(entry.title)）的展示风格或功能：",
+            contextTitle: entry.title
+          )
+        },
+        onPreview: entry.kind == .component
+          ? {
             detailEntry = nil
-            openInBotDraft(
-              "请帮我优化\(kindLabel) `\(entry.id)`（\(entry.title)）的展示风格或功能：",
-              contextTitle: entry.title
-            )
-          },
-          onPreview: entry.kind == .component
-            ? {
-              detailEntry = nil
-              previewComponent = entry
-            }
-            : nil,
-          onRevokeCapability: { cap in
-            Task { await revokeSubsystemCapability(id: entry.id, capability: cap) }
-          },
-          onRollback: entry.activeVersion > 1
-            ? { targetVersion in
-              await rollbackExtension(entry, targetVersion: targetVersion)
-            }
-            : nil
-        )
-      }
+            previewComponent = entry
+          }
+          : nil,
+        onRevokeCapability: { cap in
+          Task { await revokeSubsystemCapability(id: entry.id, capability: cap) }
+        },
+        onRollback: entry.activeVersion > 1
+          ? { targetVersion in
+            await rollbackExtension(entry, targetVersion: targetVersion)
+          }
+          : nil
+      )
     }
   }
 
@@ -530,17 +479,6 @@ struct ForgeExtensionsGalleryView: View {
     }
   }
 
-  private func loadSubsystemUI(id: String) async {
-    loadingSubsystemUI = true
-    selectedSubsystemHTML = nil
-    defer { loadingSubsystemUI = false }
-    do {
-      selectedSubsystemHTML = try await model.fetchSubsystemUI(id: id)
-    } catch {
-      statusBanner = ("加载子系统界面失败：\(error.localizedDescription)", true)
-    }
-  }
-
   private func setEnabled(
     _ entry: ForgeExtensionRegistryEntry,
     enabled: Bool,
@@ -615,10 +553,6 @@ struct ForgeExtensionsGalleryView: View {
           "id": entry.id,
         ]
       )
-      if selectedSubsystemID == entry.id {
-        selectedSubsystemID = nil
-        selectedSubsystemHTML = nil
-      }
       statusBanner = ("已卸载\(kindLabel)：\(entry.title)", false)
       await loadCatalog()
     } catch {

@@ -47,7 +47,17 @@ struct ProjectWorkspaceView: View {
 
   @State private var searchQuery = ""
   @State private var treeFilter: RequirementTreeFilter = .all
-  @State private var viewMode: RequirementViewMode = .board
+  @SceneStorage("forge.v4.projectViewMode") private var viewModeRaw: String = RequirementViewMode.board.rawValue
+  private var viewMode: RequirementViewMode {
+    get { RequirementViewMode(rawValue: viewModeRaw) ?? .board }
+    nonmutating set { viewModeRaw = newValue.rawValue }
+  }
+  private var viewModeBinding: Binding<RequirementViewMode> {
+    Binding(
+      get: { viewMode },
+      set: { viewModeRaw = $0.rawValue }
+    )
+  }
   @State private var inspectingRequirement: RequirementDisplayItem?
   @State private var collapsedNodeIds: Set<String> = []
   @Environment(\.forgeTheme) private var theme
@@ -164,7 +174,7 @@ struct ProjectWorkspaceView: View {
 
               ForgeSegmentedControl(
                 options: RequirementViewMode.allCases,
-                selection: $viewMode,
+                selection: viewModeBinding,
                 title: { $0.rawValue }
               )
 
