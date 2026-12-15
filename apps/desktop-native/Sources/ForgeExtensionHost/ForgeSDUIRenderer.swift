@@ -6,6 +6,7 @@ public struct ForgeSDUIRenderView: View {
   public var onAction: ((String, Any?) -> Void)?
   public var onInvoke: ((String, Any?) async throws -> Any?)?
   @State private var copiedFeedback: String?
+  @State private var refreshToken = 0
 
   public init(
     document: ForgeSDUIDocument,
@@ -78,7 +79,8 @@ public struct ForgeSDUIRenderView: View {
         default: return .system(size: 12)
         }
       }()
-      let color: Color = tone == .neutral
+      let color: Color =
+        tone == .neutral
         ? (style.lowercased() == "caption" ? .secondary : .primary)
         : tone.foregroundColor
       return AnyView(
@@ -342,6 +344,28 @@ public struct ForgeSDUIRenderView: View {
             renderNode(child)
           }
         }
+      )
+
+    case .tabs(let tabItems):
+      return AnyView(
+        ForgeSDUITabsView(tabs: tabItems, renderNode: renderNode)
+      )
+
+    case .dataTable(let spec):
+      return AnyView(
+        ForgeSDUIDataTableView(spec: spec, refreshToken: refreshToken, onInvoke: onInvoke)
+      )
+
+    case .form(let spec):
+      return AnyView(
+        ForgeSDUIFormView(spec: spec, onInvoke: onInvoke) {
+          refreshToken += 1
+        }
+      )
+
+    case .chart(let spec):
+      return AnyView(
+        ForgeSDUIChartView(spec: spec, refreshToken: refreshToken, onInvoke: onInvoke)
       )
     }
   }

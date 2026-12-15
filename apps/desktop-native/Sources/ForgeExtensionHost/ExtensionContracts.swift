@@ -51,6 +51,18 @@ public struct ForgeExtensionRegistryEntry: Codable, Sendable, Equatable, Identif
     self.pendingRestart = pendingRestart
     self.updatedAt = updatedAt
   }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.kind = try c.decode(ForgeExtensionKind.self, forKey: .kind)
+    self.id = try c.decode(String.self, forKey: .id)
+    self.title = try c.decode(String.self, forKey: .title)
+    self.activeVersion = try c.decodeIfPresent(Int.self, forKey: .activeVersion) ?? 1
+    self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    self.tier = try c.decodeIfPresent(ForgeExtensionTier.self, forKey: .tier) ?? .tier1Hot
+    self.pendingRestart = try c.decodeIfPresent(Bool.self, forKey: .pendingRestart) ?? false
+    self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+  }
 }
 
 public struct ForgeComponentManifest: Codable, Sendable, Equatable, Identifiable {
@@ -96,6 +108,24 @@ public struct ForgeComponentManifest: Codable, Sendable, Equatable, Identifiable
     self.styleTokens = styleTokens
     self.template = template
     self.updatedAt = updatedAt
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+    self.kind = try c.decodeIfPresent(ForgeExtensionKind.self, forKey: .kind) ?? .component
+    self.id = try c.decode(String.self, forKey: .id)
+    self.version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+    self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    self.tier = try c.decodeIfPresent(ForgeExtensionTier.self, forKey: .tier) ?? .tier1Hot
+    self.title = try c.decode(String.self, forKey: .title)
+    self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+    self.renderer =
+      try c.decodeIfPresent(ForgeComponentRendererKind.self, forKey: .renderer) ?? .declarativeJSON
+    self.triggerHints = try c.decodeIfPresent([String].self, forKey: .triggerHints) ?? []
+    self.styleTokens = try c.decodeIfPresent([String: String].self, forKey: .styleTokens) ?? [:]
+    self.template = try c.decode(String.self, forKey: .template)
+    self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
   }
 }
 
@@ -159,5 +189,22 @@ public struct ForgeSubsystemManifest: Codable, Sendable, Equatable, Identifiable
     self.linkedComponentIds = linkedComponentIds
     self.permissions = permissions
     self.updatedAt = updatedAt
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+    self.kind = try c.decodeIfPresent(ForgeExtensionKind.self, forKey: .kind) ?? .subsystem
+    self.id = try c.decode(String.self, forKey: .id)
+    self.version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+    self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    self.tier = try c.decodeIfPresent(ForgeExtensionTier.self, forKey: .tier) ?? .tier1Hot
+    self.title = try c.decode(String.self, forKey: .title)
+    self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+    self.ui = try c.decode(ForgeSubsystemUISpec.self, forKey: .ui)
+    self.linkedComponentIds =
+      try c.decodeIfPresent([String].self, forKey: .linkedComponentIds) ?? []
+    self.permissions = try c.decodeIfPresent(ForgeSubsystemPermissions.self, forKey: .permissions)
+    self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
   }
 }

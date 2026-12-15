@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-public struct ForgeContentStyle: Sendable {
+public struct ForgeContentStyle: Sendable, Equatable {
   public let primaryInk: Color
   public let secondaryInk: Color
   public let tertiaryInk: Color
@@ -39,16 +39,45 @@ public struct ForgeContentStyle: Sendable {
   public static let compact = ForgeContentStyle(bodyFontSize: 12, blockSpacing: 6, compact: true)
 }
 
+private final class ForgeContentBlocksBox: NSObject {
+  let blocks: [ForgeContentBlock]
+  init(_ blocks: [ForgeContentBlock]) { self.blocks = blocks }
+}
+
+private enum ForgeContentParseCache {
+  static let shared: NSCache<NSString, ForgeContentBlocksBox> = {
+    let cache = NSCache<NSString, ForgeContentBlocksBox>()
+    cache.countLimit = 400
+    return cache
+  }()
+
+  static func blocks(for text: String) -> [ForgeContentBlock] {
+    let key = text as NSString
+    if let cached = shared.object(forKey: key) {
+      return cached.blocks
+    }
+    let parsed = ForgeContentBlock.parse(text)
+    if text.count <= 32_768 {
+      shared.setObject(ForgeContentBlocksBox(parsed), forKey: key)
+    }
+    return parsed
+  }
+}
+
 /// Shared Content Rendering Subsystem view reused across Bot, Agent, Requirement,
 /// Activity, Inbox/Result, and Library surfaces.
 /// Pure presentation: renders validated blocks and delegates actions through typed callbacks.
-public struct ForgeContentRenderView: View {
+public struct ForgeContentRenderView: View, Equatable {
+  public static func == (lhs: ForgeContentRenderView, rhs: ForgeContentRenderView) -> Bool {
+    lhs.text == rhs.text && lhs.style == rhs.style
+  }
   public let text: String
   public var style: ForgeContentStyle
   public var componentResolver: ((String) -> ForgeComponentManifest?)?
   public var onReplySelection: ((String) -> Void)?
   public var onComponentAction: ((String, Any?) -> Void)?
   public var onComponentInvoke: ((String, Any?) async throws -> Any?)?
+  public var onComponentRepair: ((String, String) -> Void)?
   @State private var copiedCodeKey: String?
 
   public init(
@@ -57,7 +86,8 @@ public struct ForgeContentRenderView: View {
     componentResolver: ((String) -> ForgeComponentManifest?)? = nil,
     onReplySelection: ((String) -> Void)? = nil,
     onComponentAction: ((String, Any?) -> Void)? = nil,
-    onComponentInvoke: ((String, Any?) async throws -> Any?)? = nil
+    onComponentInvoke: ((String, Any?) async throws -> Any?)? = nil,
+    onComponentRepair: ((String, String) -> Void)? = nil
   ) {
     self.text = text
     self.style = style
@@ -65,10 +95,11 @@ public struct ForgeContentRenderView: View {
     self.onReplySelection = onReplySelection
     self.onComponentAction = onComponentAction
     self.onComponentInvoke = onComponentInvoke
+    self.onComponentRepair = onComponentRepair
   }
 
   private var blocks: [ForgeContentBlock] {
-    ForgeContentBlock.parse(text)
+    ForgeContentParseCache.blocks(for: text)
   }
 
   public var body: some View {
@@ -86,7 +117,8 @@ public struct ForgeContentRenderView: View {
     case .markdown(let content):
       markdownText(content)
     case .heading(let level, let content):
-      let size: CGFloat = style.compact
+      let size: CGFloat =
+        style.compact
         ? (level <= 1 ? 13.5 : 12.5)
         : (level <= 1 ? 16 : (level == 2 ? 14.5 : 13.5))
       Text(content)
@@ -164,10 +196,7 @@ public struct ForgeContentRenderView: View {
               .frame(height: 0.5)
             HStack(spacing: 12) {
               ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                Text(cell)
-                  .font(.system(size: 12))
-                  .foregroundStyle(style.secondaryInk)
-                  .textSelection(.enabled)
+                markdownText(cell, fontSize: 12, color: style.secondaryInk, expandWidth: false)
                   .frame(minWidth: 84, alignment: .leading)
               }
             }
@@ -223,7 +252,8 @@ public struct ForgeContentRenderView: View {
           { componentId in
             reply("请调整组件 `\(componentId)` 的样式或布局配置，并递增组件版本（保持现有数据字段兼容）：")
           }
-        }
+        },
+        onRepairComponent: onComponentRepair
       )
     case .code(let language, let code):
       let codeKey = "\(blockIndex):\(code.hashValue)"
@@ -263,29 +293,36 @@ public struct ForgeContentRenderView: View {
   }
 
   @ViewBuilder
-  private func markdownText(_ source: String) -> some View {
+  private func markdownText(
+    _ source: String,
+    fontSize: CGFloat? = nil,
+    color: Color? = nil,
+    expandWidth: Bool = true
+  ) -> some View {
+    let resolvedSize = fontSize ?? style.bodyFontSize
+    let resolvedColor = color ?? style.primaryInk
+    let normalized = ForgeInlineMarkdownCache.normalizeCJKFlanking(source)
     if let attributed = try? AttributedString(
-      markdown: source,
+      markdown: normalized,
       options: AttributedString.MarkdownParsingOptions(
         interpretedSyntax: .inlineOnlyPreservingWhitespace)
     ) {
       Text(attributed)
-        .font(.system(size: style.bodyFontSize))
-        .foregroundStyle(style.primaryInk)
+        .font(.system(size: resolvedSize))
+        .foregroundStyle(resolvedColor)
         .lineSpacing(style.compact ? 2.5 : 3.5)
         .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: expandWidth ? .infinity : nil, alignment: .leading)
     } else {
       Text(source)
-        .font(.system(size: style.bodyFontSize))
-        .foregroundStyle(style.primaryInk)
+        .font(.system(size: resolvedSize))
+        .foregroundStyle(resolvedColor)
         .lineSpacing(style.compact ? 2.5 : 3.5)
         .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: expandWidth ? .infinity : nil, alignment: .leading)
     }
   }
 }
-
 
 private struct ForgeRenderedImageBlock: View {
   let url: URL

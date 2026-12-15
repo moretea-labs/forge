@@ -123,6 +123,10 @@ public enum ForgeSDUINode: Sendable, Equatable {
   case actions([ForgeSDUIActionSpec])
   case divider
   case stack(axis: String, spacing: CGFloat, children: [ForgeSDUINode])
+  case tabs([ForgeSDUITabItem])
+  case dataTable(ForgeSDUIDataTableSpec)
+  case form(ForgeSDUIFormSpec)
+  case chart(ForgeSDUIChartSpec)
 }
 
 public struct ForgeSDUIDocument: Sendable, Equatable {
@@ -148,7 +152,9 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
 
   /// Resolves a `declarative_json` manifest template (if present) with `payloadJSON`,
   /// or parses `payloadJSON` directly into a native SDUI tree.
-  public static func parse(payloadJSON: String, manifestTemplate: String? = nil) -> ForgeSDUIDocument? {
+  public static func parse(payloadJSON: String, manifestTemplate: String? = nil)
+    -> ForgeSDUIDocument?
+  {
     guard let payloadData = payloadJSON.data(using: .utf8),
       let payloadObj = try? JSONSerialization.jsonObject(with: payloadData)
     else {
@@ -244,29 +250,38 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
         }
         let nestedRows = nestedDict.keys.sorted().compactMap { k -> ForgeSDUIKeyValueItem? in
           guard let v = nestedDict[k] else { return nil }
-          return ForgeSDUIKeyValueItem(label: k, value: stringify(v), monospace: false, tone: .neutral)
+          return ForgeSDUIKeyValueItem(
+            label: k, value: stringify(v), monospace: false, tone: .neutral)
         }
-        nodes.append(.stack(axis: "vstack", spacing: 6, children: [
-          .text(key, style: "subtitle", tone: .neutral),
-          .keyValue(nestedRows),
-        ]))
+        nodes.append(
+          .stack(
+            axis: "vstack", spacing: 6,
+            children: [
+              .text(key, style: "subtitle", tone: .neutral),
+              .keyValue(nestedRows),
+            ]))
       } else if let arr = val as? [Any], !arr.isEmpty {
         if !kvItems.isEmpty {
           nodes.append(.keyValue(kvItems))
           kvItems.removeAll()
         }
         if let listItems = parseListItems(arr) {
-          nodes.append(.stack(axis: "vstack", spacing: 6, children: [
-            .text(key, style: "subtitle", tone: .neutral),
-            .list(listItems),
-          ]))
+          nodes.append(
+            .stack(
+              axis: "vstack", spacing: 6,
+              children: [
+                .text(key, style: "subtitle", tone: .neutral),
+                .list(listItems),
+              ]))
         } else {
           kvItems.append(
-            ForgeSDUIKeyValueItem(label: key, value: stringify(val), monospace: false, tone: .neutral))
+            ForgeSDUIKeyValueItem(
+              label: key, value: stringify(val), monospace: false, tone: .neutral))
         }
       } else {
         kvItems.append(
-          ForgeSDUIKeyValueItem(label: key, value: stringify(val), monospace: false, tone: .neutral))
+          ForgeSDUIKeyValueItem(label: key, value: stringify(val), monospace: false, tone: .neutral)
+        )
       }
     }
     if !kvItems.isEmpty {
@@ -275,27 +290,36 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
     if nodes.isEmpty {
       return nil
     }
-    return ForgeSDUIDocument(title: title, subtitle: subtitle, badge: badge, tone: tone, nodes: nodes)
+    return ForgeSDUIDocument(
+      title: title, subtitle: subtitle, badge: badge, tone: tone, nodes: nodes)
   }
 
-  private static func parseNode(_ raw: Any) -> ForgeSDUINode? {
+  static func parseNode(_ raw: Any) -> ForgeSDUINode? {
     guard let dict = raw as? [String: Any] else { return nil }
     let kind = (stringValue(dict["type"]) ?? stringValue(dict["kind"]) ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
+
+    if let interactive = parseInteractiveNode(kind, dict: dict) {
+      return interactive
+    }
 
     switch kind {
     case "divider", "separator":
       return .divider
 
     case "text", "markdown", "heading":
-      guard let text = stringValue(dict["text"]) ?? stringValue(dict["content"]) ?? stringValue(dict["value"])
+      guard
+        let text = stringValue(dict["text"]) ?? stringValue(dict["content"])
+          ?? stringValue(dict["value"])
       else { return nil }
       let style = stringValue(dict["style"]) ?? (kind == "heading" ? "title" : "body")
       return .text(text, style: style, tone: ForgeSDUITone(raw: stringValue(dict["tone"])))
 
     case "kpi_row", "kpi", "metrics", "stats":
-      guard let rawItems = (dict["items"] as? [Any]) ?? (dict["metrics"] as? [Any]) else { return nil }
+      guard let rawItems = (dict["items"] as? [Any]) ?? (dict["metrics"] as? [Any]) else {
+        return nil
+      }
       let items = rawItems.compactMap { item -> ForgeSDUIKPIItem? in
         guard let d = item as? [String: Any],
           let label = stringValue(d["label"]) ?? stringValue(d["title"]),
@@ -333,11 +357,7 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
       return .list(items)
 
     case "table":
-      let headers = (dict["headers"] as? [Any] ?? dict["columns"] as? [Any] ?? []).map(stringify)
-      let rawRows = (dict["rows"] as? [[Any]]) ?? []
-      let rows = rawRows.map { $0.map(stringify) }
-      guard !headers.isEmpty || !rows.isEmpty else { return nil }
-      return .table(headers: headers, rows: rows)
+      return parseTableNode(dict)
 
     case "progress", "status_bar", "meter":
       let label = stringValue(dict["label"]) ?? stringValue(dict["title"]) ?? "进度"
@@ -353,7 +373,8 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
       )
 
     case "callout", "notice", "banner", "alert":
-      let body = stringValue(dict["body"]) ?? stringValue(dict["text"]) ?? stringValue(dict["message"]) ?? ""
+      let body =
+        stringValue(dict["body"]) ?? stringValue(dict["text"]) ?? stringValue(dict["message"]) ?? ""
       guard !body.isEmpty else { return nil }
       return .callout(
         title: stringValue(dict["title"]),
@@ -363,14 +384,17 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
       )
 
     case "actions", "button_row", "buttons":
-      guard let rawItems = (dict["items"] as? [Any]) ?? (dict["actions"] as? [Any]) else { return nil }
+      guard let rawItems = (dict["items"] as? [Any]) ?? (dict["actions"] as? [Any]) else {
+        return nil
+      }
       let specs = rawItems.compactMap(parseActionSpec)
       return specs.isEmpty ? nil : .actions(specs)
 
     case "vstack", "hstack", "stack", "section":
       let axis = kind == "hstack" ? "hstack" : (stringValue(dict["axis"]) ?? "vstack")
       let spacing = CGFloat(doubleValue(dict["spacing"]) ?? 8)
-      let rawChildren = (dict["children"] as? [Any])
+      let rawChildren =
+        (dict["children"] as? [Any])
         ?? (dict["blocks"] as? [Any])
         ?? (dict["nodes"] as? [Any])
         ?? []
@@ -408,18 +432,16 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
       if let str = raw as? String {
         return ForgeSDUIListItem(title: str, subtitle: nil, badge: nil, tone: .neutral, action: nil)
       }
-      guard let d = raw as? [String: Any] else { return nil }
-      guard let title = stringValue(d["title"]) ?? stringValue(d["label"]) ?? stringValue(d["name"])
+      guard let d = raw as? [String: Any],
+        let title = stringValue(d["title"]) ?? stringValue(d["label"]) ?? stringValue(d["name"])
       else { return nil }
-      let subtitle = stringValue(d["subtitle"]) ?? stringValue(d["description"]) ?? stringValue(d["detail"])
-      let badge = stringValue(d["badge"]) ?? stringValue(d["status"]) ?? stringValue(d["value"])
-      let action = (d["action"] as? [String: Any]).flatMap(parseActionSpec)
       return ForgeSDUIListItem(
         title: title,
-        subtitle: subtitle,
-        badge: badge,
+        subtitle: stringValue(d["subtitle"]) ?? stringValue(d["description"])
+          ?? stringValue(d["detail"]),
+        badge: stringValue(d["badge"]) ?? stringValue(d["status"]) ?? stringValue(d["value"]),
         tone: ForgeSDUITone(raw: stringValue(d["tone"])),
-        action: action
+        action: (d["action"] as? [String: Any]).flatMap(parseActionSpec)
       )
     }
     return items.isEmpty ? nil : items
@@ -429,32 +451,22 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
     guard let d = raw as? [String: Any],
       let label = stringValue(d["label"]) ?? stringValue(d["title"])
     else { return nil }
-    let style = stringValue(d["style"]) ?? "secondary"
-    let actionType = stringValue(d["actionType"]) ?? stringValue(d["type"]) ?? "ask_bot"
-    let actionName = stringValue(d["actionName"]) ?? stringValue(d["action"])
-    let subsystemId = stringValue(d["subsystemId"])
-    let prompt = stringValue(d["prompt"])
-    let text = stringValue(d["text"])
     var paramsJSON: String?
     if let params = d["params"], JSONSerialization.isValidJSONObject(params),
-      let data = try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]),
-      let str = String(data: data, encoding: .utf8)
+      let data = try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys])
     {
-      paramsJSON = str
+      paramsJSON = String(data: data, encoding: .utf8)
     }
     return ForgeSDUIActionSpec(
-      label: label,
-      style: style,
-      actionType: actionType,
-      actionName: actionName,
-      subsystemId: subsystemId,
-      prompt: prompt,
-      text: text,
-      paramsJSON: paramsJSON
+      label: label, style: stringValue(d["style"]) ?? "secondary",
+      actionType: stringValue(d["actionType"]) ?? stringValue(d["type"]) ?? "ask_bot",
+      actionName: stringValue(d["actionName"]) ?? stringValue(d["action"]),
+      subsystemId: stringValue(d["subsystemId"]), prompt: stringValue(d["prompt"]),
+      text: stringValue(d["text"]), paramsJSON: paramsJSON
     )
   }
 
-  private static func stringValue(_ raw: Any?) -> String? {
+  static func stringValue(_ raw: Any?) -> String? {
     if let s = raw as? String {
       let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
       return trimmed.isEmpty ? nil : trimmed
@@ -468,7 +480,7 @@ public struct ForgeSDUIDocument: Sendable, Equatable {
     return nil
   }
 
-  private static func stringify(_ raw: Any) -> String {
+  static func stringify(_ raw: Any) -> String {
     if let s = raw as? String { return s }
     if let b = raw as? Bool { return b ? "true" : "false" }
     if let n = raw as? NSNumber { return n.stringValue }

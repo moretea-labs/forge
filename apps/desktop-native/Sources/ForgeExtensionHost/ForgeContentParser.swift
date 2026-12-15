@@ -339,8 +339,10 @@ public enum ForgeContentBlock: Equatable, Sendable {
         if key == "ref", !val.isEmpty { ref = val }
       }
       if !matches.isEmpty {
-        text = regex.stringByReplacingMatches(in: text, options: [], range: nsRange, withTemplate: "")
-          .trimmingCharacters(in: .whitespaces)
+        text = regex.stringByReplacingMatches(
+          in: text, options: [], range: nsRange, withTemplate: ""
+        )
+        .trimmingCharacters(in: .whitespaces)
       }
     }
     return (text, status, detail, ref)
@@ -498,13 +500,25 @@ public final class ForgeInlineMarkdownCache {
 
   public init() {}
 
+  public static func normalizeCJKFlanking(_ source: String) -> String {
+    guard source.contains("**") else { return source }
+    return source.replacingOccurrences(
+      of: #"([：，。、；！？）】」》”’])\*\*(?=[^\s\*：，。、；！？）】」》”’])"#,
+      with: "$1** ",
+      options: .regularExpression
+    )
+  }
+
   public func attributedString(for source: String) -> AttributedString? {
     if let cached = entries[source] { return cached }
-    guard let parsed = try? AttributedString(
-      markdown: source,
-      options: AttributedString.MarkdownParsingOptions(
-        interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    ) else { return nil }
+    let normalized = Self.normalizeCJKFlanking(source)
+    guard
+      let parsed = try? AttributedString(
+        markdown: normalized,
+        options: AttributedString.MarkdownParsingOptions(
+          interpretedSyntax: .inlineOnlyPreservingWhitespace)
+      )
+    else { return nil }
     if order.count >= limit {
       let oldest = order.removeFirst()
       entries.removeValue(forKey: oldest)

@@ -148,20 +148,26 @@ public struct ForgeComponentHostBlockView: View {
   public var onAction: ((String, Any?) -> Void)?
   public var onInvoke: ((String, Any?) async throws -> Any?)?
   public var onAskAgentRestyle: ((String) -> Void)?
+  public var onRepairComponent: ((String, String) -> Void)?
+  public var showHeader: Bool
   @State private var showSource = false
 
   public init(
     payload: ForgeComponentPayload,
     manifest: ForgeComponentManifest?,
+    showHeader: Bool = true,
     onAction: ((String, Any?) -> Void)? = nil,
     onInvoke: ((String, Any?) async throws -> Any?)? = nil,
-    onAskAgentRestyle: ((String) -> Void)? = nil
+    onAskAgentRestyle: ((String) -> Void)? = nil,
+    onRepairComponent: ((String, String) -> Void)? = nil
   ) {
     self.payload = payload
     self.manifest = manifest
+    self.showHeader = showHeader
     self.onAction = onAction
     self.onInvoke = onInvoke
     self.onAskAgentRestyle = onAskAgentRestyle
+    self.onRepairComponent = onRepairComponent
   }
 
   private var sduiDocument: ForgeSDUIDocument? {
@@ -185,64 +191,66 @@ public struct ForgeComponentHostBlockView: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        Image(systemName: "square.grid.2x2.fill")
-          .font(.system(size: 11))
-          .foregroundStyle(Color.accentColor)
-        Text(headerTitle)
-          .font(.system(size: 12, weight: .semibold))
-        if let manifest {
-          Text("v\(manifest.version)")
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.secondary.opacity(0.12), in: Capsule())
-        } else if sduiDocument != nil {
-          Text("SDUI 原生")
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.secondary.opacity(0.12), in: Capsule())
-        } else {
-          Text("降级预览")
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.orange.opacity(0.14), in: Capsule())
-        }
-        Spacer()
-        Button {
-          showSource.toggle()
-        } label: {
-          Text(showSource ? "视图" : "数据")
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.secondary.opacity(0.10), in: Capsule())
-        }
-        .buttonStyle(.plain)
-
-        if let onAskAgentRestyle {
+    VStack(alignment: .leading, spacing: showHeader ? 10 : 0) {
+      if showHeader {
+        HStack(spacing: 8) {
+          Image(systemName: "square.grid.2x2.fill")
+            .font(.system(size: 11))
+            .foregroundStyle(Color.accentColor)
+          Text(headerTitle)
+            .font(.system(size: 12, weight: .semibold))
+          if let manifest {
+            Text("v\(manifest.version)")
+              .font(.system(size: 10, weight: .medium, design: .monospaced))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(Color.secondary.opacity(0.12), in: Capsule())
+          } else if sduiDocument != nil {
+            Text("SDUI 原生")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(Color.secondary.opacity(0.12), in: Capsule())
+          } else {
+            Text("降级预览")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(.orange)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(Color.orange.opacity(0.14), in: Capsule())
+          }
+          Spacer()
           Button {
-            onAskAgentRestyle(payload.componentId)
+            showSource.toggle()
           } label: {
-            Label("调样式", systemImage: "sparkles")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(Color.accentColor)
-              .padding(.horizontal, 8)
+            Text(showSource ? "视图" : "数据")
+              .font(.system(size: 10.5, weight: .medium))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 7)
               .padding(.vertical, 3)
-              .background(Color.accentColor.opacity(0.14), in: Capsule())
+              .background(Color.secondary.opacity(0.10), in: Capsule())
           }
           .buttonStyle(.plain)
-        }
-      }
 
-      Divider().opacity(0.25)
+          if let onAskAgentRestyle {
+            Button {
+              onAskAgentRestyle(payload.componentId)
+            } label: {
+              Label("调样式", systemImage: "sparkles")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+          }
+        }
+
+        Divider().opacity(0.25)
+      }
 
       if showSource {
         Text(payload.payloadJSON)
@@ -269,13 +277,46 @@ public struct ForgeComponentHostBlockView: View {
           onInvoke: onInvoke
         )
       } else {
-        Text(payload.payloadJSON)
-          .font(.system(size: 11.5, design: .monospaced))
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(8)
-          .background(
-            Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 8) {
+            Text(
+              manifest != nil
+                ? "组件模板渲染降级（v\(manifest!.version)），字段或模板格式可能不匹配。"
+                : "尚未安装该组件或无法解析为声明式视图，已保留原始结构化数据。"
+            )
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            if onRepairComponent != nil || onAskAgentRestyle != nil {
+              Button {
+                if let onRepairComponent {
+                  onRepairComponent(payload.componentId, payload.payloadJSON)
+                } else {
+                  onAskAgentRestyle?(payload.componentId)
+                }
+              } label: {
+                HStack(spacing: 4) {
+                  Image(systemName: "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                  Text("让 Bot 修复")
+                    .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.accentColor, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          Text(payload.payloadJSON)
+            .font(.system(size: 11.5, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background(
+              Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
       }
     }
     .padding(12)

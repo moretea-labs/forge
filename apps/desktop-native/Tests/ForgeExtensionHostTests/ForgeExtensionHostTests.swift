@@ -83,19 +83,19 @@ final class ForgeExtensionHostTests: XCTestCase {
 
   func testSDUIDocumentParsesAllPrimitivesAndTemplates() {
     let raw = #"""
-    {
-      "title": "投资组合概览",
-      "badge": "实时",
-      "tone": "positive",
-      "blocks": [
-        { "type": "kpi_row", "items": [{ "label": "总市值", "value": "$128,400", "delta": "+3.2%", "tone": "positive" }] },
-        { "type": "key_value", "items": [{ "label": "基准", "value": "SPY", "mono": true }] },
-        { "type": "progress", "label": "年度目标", "value": 72, "max": 100 },
-        { "type": "table", "headers": ["标的", "净额"], "rows": [["AAPL", "$42,000"]] },
-        { "type": "actions", "items": [{ "label": "深入分析", "actionType": "ask_bot", "prompt": "分析持仓风险" }] }
-      ]
-    }
-    """#
+      {
+        "title": "投资组合概览",
+        "badge": "实时",
+        "tone": "positive",
+        "blocks": [
+          { "type": "kpi_row", "items": [{ "label": "总市值", "value": "$128,400", "delta": "+3.2%", "tone": "positive" }] },
+          { "type": "key_value", "items": [{ "label": "基准", "value": "SPY", "mono": true }] },
+          { "type": "progress", "label": "年度目标", "value": 72, "max": 100 },
+          { "type": "table", "headers": ["标的", "净额"], "rows": [["AAPL", "$42,000"]] },
+          { "type": "actions", "items": [{ "label": "深入分析", "actionType": "ask_bot", "prompt": "分析持仓风险" }] }
+        ]
+      }
+      """#
     let payload = ForgeComponentPayload.parse(raw)
     XCTAssertEqual(payload?.componentId, "declarative_json")
 
@@ -107,7 +107,8 @@ final class ForgeExtensionHostTests: XCTestCase {
 
     let templated = ForgeSDUIDocument.parse(
       payloadJSON: #"{"symbol":"NVDA","amount":"15000"}"#,
-      manifestTemplate: #"{"title":"{{symbol}} 快照","blocks":[{"type":"key_value","items":[{"label":"金额","value":"{{amount}}"}]}]}"#
+      manifestTemplate:
+        #"{"title":"{{symbol}} 快照","blocks":[{"type":"key_value","items":[{"label":"金额","value":"{{amount}}"}]}]}"#
     )
     XCTAssertEqual(templated?.title, "NVDA 快照")
     XCTAssertEqual(templated?.nodes.count, 1)
@@ -143,5 +144,114 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertEqual(items[1].checked, true)
     XCTAssertEqual(items[1].indent, 1)
     XCTAssertEqual(items[1].ref, "#751")
+  }
+
+  func testExtensionContractsDecodeWithOmittedOptionalMetadata() throws {
+    let entryJSON =
+      #"{"kind":"component","id":"subscription_renewal_reminders","title":"订阅续费提醒","activeVersion":1,"enabled":true,"pendingRestart":false}"#
+    let entry = try JSONDecoder().decode(
+      ForgeExtensionRegistryEntry.self, from: Data(entryJSON.utf8))
+    XCTAssertEqual(entry.tier, .tier1Hot)
+    XCTAssertEqual(entry.updatedAt, "")
+
+    let componentJSON =
+      #"{"id":"subscription_renewal_reminders","version":1,"enabled":true,"title":"订阅续费提醒","renderer":"declarative_json","template":"{}"}"#
+    let comp = try JSONDecoder().decode(ForgeComponentManifest.self, from: Data(componentJSON.utf8))
+    XCTAssertEqual(comp.schemaVersion, 1)
+    XCTAssertEqual(comp.tier, .tier1Hot)
+    XCTAssertEqual(comp.styleTokens, [:])
+    XCTAssertEqual(comp.updatedAt, "")
+  }
+
+  func testSDUIParsesInteractiveTabsDataTableFormAndChartNodes() {
+    let json = #"""
+      {
+        "title": "ASO & 推广运营子系统",
+        "badge": "原生 SDUI",
+        "tone": "positive",
+        "sections": [
+          {
+            "type": "tabs",
+            "items": [
+              {
+                "id": "ranks",
+                "label": "搜索排名",
+                "icon": "magnifyingglass",
+                "children": [
+                  {
+                    "type": "data_table",
+                    "title": "App Store 关键词排名",
+                    "actionName": "list_keyword_ranks",
+                    "columns": [
+                      { "key": "keyword", "label": "关键词" },
+                      { "key": "rank_position", "label": "排名", "mono": true }
+                    ],
+                    "searchable": true
+                  },
+                  {
+                    "type": "form",
+                    "title": "录入新排名",
+                    "actionName": "record_keyword_rank",
+                    "submitLabel": "保存排名",
+                    "fields": [
+                      { "name": "country", "label": "地区", "kind": "select", "options": ["CN", "US"] },
+                      { "name": "keyword", "label": "关键词", "kind": "text", "required": true },
+                      { "name": "rank_position", "label": "位次", "kind": "number" },
+                      { "name": "checked_at", "label": "时间", "kind": "timestamp" }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "chart",
+                "label": "趋势",
+                "children": [
+                  {
+                    "type": "bar_chart",
+                    "title": "渠道线索对比",
+                    "points": [
+                      { "label": "小红书", "value": 42, "tone": "positive" },
+                      { "label": "V2EX", "value": 18, "tone": "accent" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """#
+    guard let doc = ForgeSDUIDocument.parse(payloadJSON: json) else {
+      return XCTFail("Expected SDUI document to parse")
+    }
+    XCTAssertEqual(doc.title, "ASO & 推广运营子系统")
+    XCTAssertEqual(doc.nodes.count, 1)
+    guard case .tabs(let tabs) = doc.nodes[0] else {
+      return XCTFail("Expected tabs node")
+    }
+    XCTAssertEqual(tabs.count, 2)
+    XCTAssertEqual(tabs[0].children.count, 2)
+    guard case .dataTable(let dt) = tabs[0].children[0] else {
+      return XCTFail("Expected dataTable node")
+    }
+    XCTAssertEqual(dt.actionName, "list_keyword_ranks")
+    XCTAssertEqual(dt.columns.count, 2)
+    XCTAssertTrue(dt.columns[1].monospace)
+    guard case .form(let form) = tabs[0].children[1] else {
+      return XCTFail("Expected form node")
+    }
+    XCTAssertEqual(form.actionName, "record_keyword_rank")
+    XCTAssertEqual(form.fields.count, 4)
+    XCTAssertEqual(form.fields[0].options.count, 2)
+    guard case .chart(let chart) = tabs[1].children[0] else {
+      return XCTFail("Expected chart node")
+    }
+    XCTAssertEqual(chart.points.count, 2)
+
+    let extracted = ForgeSDUIDocument.extractRows(from: [
+      "data": [["keyword": "肾宝保", "rank_position": 1]]
+    ])
+    XCTAssertEqual(extracted.count, 1)
+    XCTAssertEqual(extracted[0]["keyword"] as? String, "肾宝保")
   }
 }
