@@ -1,5 +1,23 @@
 import Foundation
 
+/// Thread-safe shared ISO-8601 formatter for `ForgeBrowserHost`.
+public enum ForgeBrowserISO8601 {
+  private static let lock = NSLock()
+  private static let formatter = ISO8601DateFormatter()
+
+  public static func nowString() -> String {
+    lock.withLock { formatter.string(from: Date()) }
+  }
+
+  public static func string(from date: Date) -> String {
+    lock.withLock { formatter.string(from: date) }
+  }
+
+  public static func date(from string: String) -> Date? {
+    lock.withLock { formatter.date(from: string) }
+  }
+}
+
 public enum ForgeBrowserControlState: String, Codable, Equatable, Sendable {
   case idle
   case agentRunning = "agent_running"
@@ -240,7 +258,7 @@ public struct ForgeBrowserDialogRecord: Identifiable, Codable, Equatable, Sendab
     defaultText: String? = nil,
     accepted: Bool,
     responseText: String? = nil,
-    timestamp: String = ISO8601DateFormatter().string(from: Date())
+    timestamp: String = ForgeBrowserISO8601.nowString()
   ) {
     self.id = id
     self.kind = kind
@@ -264,7 +282,7 @@ public struct ForgeBrowserClosedTabRecord: Identifiable, Codable, Equatable, Sen
     url: String,
     title: String,
     profile: String,
-    closedAt: String = ISO8601DateFormatter().string(from: Date())
+    closedAt: String = ForgeBrowserISO8601.nowString()
   ) {
     self.id = id
     self.url = url

@@ -156,6 +156,7 @@ struct BotInspectorPanel: View {
 
   @ViewBuilder
   private var inspectorProgressTimelineView: some View {
+    let turnEvents = model.liveActivity == nil ? latestTurnActivityEvents : []
     if let live = model.liveActivity {
       ForgeSectionHeader("当前对话执行", count: live.events?.count ?? live.toolActivityCount)
       VStack(alignment: .leading, spacing: 8) {
@@ -244,13 +245,14 @@ struct BotInspectorPanel: View {
       }
     }
 
-    if model.liveActivity == nil && !latestTurnActivityEvents.isEmpty {
-      ForgeSectionHeader("上一轮执行记录", count: latestTurnActivityEvents.count)
+    if model.liveActivity == nil && !turnEvents.isEmpty {
+      let recentEvents = Array(turnEvents.suffix(12))
+      ForgeSectionHeader("上一轮执行记录", count: turnEvents.count)
       ForgeListContainer {
-        ForEach(Array(latestTurnActivityEvents.suffix(12).enumerated()), id: \.element.id) {
+        ForEach(Array(recentEvents.enumerated()), id: \.element.id) {
           idx, ev in
           ForgeListRow(
-            showDivider: idx < min(latestTurnActivityEvents.count, 12) - 1, verticalPadding: 7
+            showDivider: idx < recentEvents.count - 1, verticalPadding: 7
           ) {
             HStack(alignment: .top, spacing: 8) {
               Circle()
@@ -293,7 +295,7 @@ struct BotInspectorPanel: View {
       }
     }
 
-    if model.liveActivity == nil && latestTurnActivityEvents.isEmpty && activeAutopilotItems.isEmpty
+    if model.liveActivity == nil && turnEvents.isEmpty && activeAutopilotItems.isEmpty
     {
       ForgeInlineEmptyNotice("当前对话暂无进行中的活动") {
         Button("刷新") { Task { await model.refreshPlanningAutopilotStatuses() } }
@@ -375,15 +377,22 @@ struct BotInspectorPanel: View {
 
   @ViewBuilder
   private var inspectorAttachmentsBody: some View {
-    let sentPaths = Array(
-      NSOrderedSet(array: Array(messages.compactMap(\.contextPaths).joined()))
-        .compactMap { $0 as? String }
-    )
+    let pendingImages = model.pendingImageURLs
+    let pendingContexts = model.pendingContextPaths
+    let sentPaths: [String] = {
+      var seen = Set<String>()
+      var ordered: [String] = []
+      for msg in messages {
+        guard let paths = msg.contextPaths else { continue }
+        for path in paths where seen.insert(path).inserted { ordered.append(path) }
+      }
+      return ordered
+    }()
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        ForgeSectionHeader("待发送图片", count: model.pendingImageURLs.count)
+        ForgeSectionHeader("待发送图片", count: pendingImages.count)
         Spacer()
-        if model.pendingImageURLs.count > 1 {
+        if pendingImages.count > 1 {
           Button("清空") {
             model.pendingImageURLs = []
           }
@@ -395,12 +404,12 @@ struct BotInspectorPanel: View {
         .buttonStyle(.forgeGhost)
       }
 
-      if model.pendingImageURLs.isEmpty {
+      if pendingImages.isEmpty {
         ForgeInlineEmptyNotice("暂无待发送图片")
       } else {
         ForgeListContainer {
-          ForEach(Array(model.pendingImageURLs.enumerated()), id: \.offset) { idx, url in
-            ForgeListRow(showDivider: idx < model.pendingImageURLs.count - 1, verticalPadding: 7) {
+          ForEach(Array(pendingImages.enumerated()), id: \.offset) { idx, url in
+            ForgeListRow(showDivider: idx < pendingImages.count - 1, verticalPadding: 7) {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "photo", size: 11)
                   .foregroundStyle(theme.ink.secondary.color)
@@ -420,9 +429,9 @@ struct BotInspectorPanel: View {
       }
 
       HStack {
-        ForgeSectionHeader("待发送文件", count: model.pendingContextPaths.count)
+        ForgeSectionHeader("待发送文件", count: pendingContexts.count)
         Spacer()
-        if model.pendingContextPaths.count > 1 {
+        if pendingContexts.count > 1 {
           Button("清空") {
             model.pendingContextPaths = []
           }
@@ -434,12 +443,12 @@ struct BotInspectorPanel: View {
         .buttonStyle(.forgeGhost)
       }
 
-      if model.pendingContextPaths.isEmpty {
+      if pendingContexts.isEmpty {
         ForgeInlineEmptyNotice("暂无待发送文件")
       } else {
         ForgeListContainer {
-          ForEach(Array(model.pendingContextPaths.enumerated()), id: \.offset) { idx, path in
-            ForgeListRow(showDivider: idx < model.pendingContextPaths.count - 1, verticalPadding: 7)
+          ForEach(Array(pendingContexts.enumerated()), id: \.offset) { idx, path in
+            ForgeListRow(showDivider: idx < pendingContexts.count - 1, verticalPadding: 7)
             {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "doc.text", size: 11)

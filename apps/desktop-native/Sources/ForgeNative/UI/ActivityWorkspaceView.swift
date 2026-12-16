@@ -255,13 +255,16 @@ struct ActivityWorkspaceView: View {
     showBackToList: Bool,
     allItems: [DetaillessActivityItem]
   ) -> some View {
-    let record = model.globalActivityRecords.first(where: { $0.recordId == item.requirementId })
-    let parentRecord = record?.parentRequirementId.flatMap { pid in
-      model.globalActivityRecords.first(where: { $0.recordId == pid })
+    let allRecords = model.globalActivityRecords
+    var recordById: [String: ForgeRecord] = [:]
+    recordById.reserveCapacity(allRecords.count)
+    var childRecords: [ForgeRecord] = []
+    for rec in allRecords {
+      recordById[rec.recordId] = rec
+      if rec.parentRequirementId == item.requirementId { childRecords.append(rec) }
     }
-    let childRecords = model.globalActivityRecords.filter {
-      $0.parentRequirementId == item.requirementId
-    }
+    let record = recordById[item.requirementId]
+    let parentRecord = record?.parentRequirementId.flatMap { recordById[$0] }
 
     return VStack(spacing: 0) {
       ForgeScrollView {
@@ -384,7 +387,7 @@ struct ActivityWorkspaceView: View {
           }
 
           // 2. Execution Topology Swimlane / Rail
-          let topologySnapshot = ActivityTopologySnapshot.build(primary: item, allItems: model.globalActivityItems)
+          let topologySnapshot = ActivityTopologySnapshot.build(primary: item, allItems: allItems)
           ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 16) {
             ActivityExecutionTopologyView(
               snapshot: topologySnapshot,
@@ -406,6 +409,10 @@ struct ActivityWorkspaceView: View {
                   .font(.system(size: 11.5, weight: .semibold))
                   .foregroundStyle(theme.ink.tertiary.color)
 
+                let itemIdByReqId = Dictionary(
+                  allItems.map { ($0.requirementId, $0.id) },
+                  uniquingKeysWith: { first, _ in first }
+                )
                 if let parent = parentRecord {
                   HStack(spacing: 8) {
                     ForgeIcon(systemName: "arrow.turn.left.up", size: 10.5)
@@ -414,8 +421,8 @@ struct ActivityWorkspaceView: View {
                       .font(.system(size: 11, weight: .medium))
                       .foregroundStyle(theme.ink.tertiary.color)
                     Button(parent.title) {
-                      if let match = model.globalActivityItems.first(where: { $0.requirementId == parent.recordId }) {
-                        selectedItemId = match.id
+                      if let matchId = itemIdByReqId[parent.recordId] {
+                        selectedItemId = matchId
                       }
                     }
                     .buttonStyle(.forgeSecondary)
@@ -433,8 +440,8 @@ struct ActivityWorkspaceView: View {
                     ) {
                       ForEach(childRecords) { child in
                         Button {
-                          if let match = model.globalActivityItems.first(where: { $0.requirementId == child.recordId }) {
-                            selectedItemId = match.id
+                          if let matchId = itemIdByReqId[child.recordId] {
+                            selectedItemId = matchId
                           }
                         } label: {
                           HStack(spacing: 6) {

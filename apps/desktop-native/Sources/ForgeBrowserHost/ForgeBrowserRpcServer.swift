@@ -84,7 +84,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       endpoint: "http://127.0.0.1:\(boundPort)/rpc",
       healthEndpoint: "http://127.0.0.1:\(boundPort)/health",
       token: token,
-      startedAt: ISO8601DateFormatter().string(from: Date()),
+      startedAt: ForgeBrowserISO8601.nowString(),
       capabilities: Self.supportedCapabilities
     )
     try writeManifest(manifest)
@@ -320,7 +320,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       let isSecure = params["secure"] as? Bool ?? false
       let isHTTPOnly = params["httpOnly"] as? Bool ?? false
       let expiresDate = (params["expiresAt"] as? String).flatMap {
-        ISO8601DateFormatter().date(from: $0)
+        ForgeBrowserISO8601.date(from: $0)
       }
       let result = try await store.setCookie(
         profile: profile,
@@ -494,7 +494,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     case "download.wait":
       let tabId = params["tabId"] as? String
       let timeoutMs = params["timeoutMs"] as? Int ?? 30_000
-      let since = (params["since"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+      let since = (params["since"] as? String).flatMap { ForgeBrowserISO8601.date(from: $0) }
       let record = try await store.downloadManager.waitForDownload(
         tabId: tabId, since: since, timeoutMs: timeoutMs)
       return ["ok": true, "download": try encodeToJSONObject(record)]

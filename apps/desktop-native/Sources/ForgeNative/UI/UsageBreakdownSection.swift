@@ -209,32 +209,29 @@ struct UsageBreakdownSection: View {
   }
 
   private func computeProjectRows() -> [ProjectUsageRow] {
-    var grouped: [String: [ChatThread]] = [:]
+    let projectNameByRepoId = Dictionary(
+      projects.map { ($0.repoId, $0.displayName) },
+      uniquingKeysWith: { first, _ in first }
+    )
+    var accByRepo: [String: (count: Int, tokens: Int, missing: Int)] = [:]
     for thread in threads {
-      grouped[thread.repoId ?? "", default: []].append(thread)
-    }
-    var rows: [ProjectUsageRow] = []
-    for (repoId, items) in grouped {
-      let name =
-        repoId.isEmpty
-        ? "未绑定项目"
-        : (projects.first(where: { $0.repoId == repoId })?.displayName ?? repoId)
-      var tokens = 0
-      var missing = 0
-      for item in items {
-        for msg in item.messages where msg.role == "assistant" {
-          if let usage = msg.usage {
-            tokens += usage.totalTokens
-          } else {
-            missing += 1
-          }
+      let key = thread.repoId ?? ""
+      var acc = accByRepo[key] ?? (0, 0, 0)
+      acc.count += 1
+      for msg in thread.messages where msg.role == "assistant" {
+        if let usage = msg.usage {
+          acc.tokens += usage.totalTokens
+        } else {
+          acc.missing += 1
         }
       }
-      rows.append(
-        ProjectUsageRow(
-          id: repoId, name: name, count: items.count, tokens: tokens, missing: missing))
+      accByRepo[key] = acc
     }
-    return rows.sorted { $0.tokens > $1.tokens }
+    return accByRepo.map { repoId, acc in
+      let name = repoId.isEmpty ? "未绑定项目" : (projectNameByRepoId[repoId] ?? repoId)
+      return ProjectUsageRow(
+        id: repoId, name: name, count: acc.count, tokens: acc.tokens, missing: acc.missing)
+    }.sorted { $0.tokens > $1.tokens }
   }
 
   private var projectDistributionBody: some View {

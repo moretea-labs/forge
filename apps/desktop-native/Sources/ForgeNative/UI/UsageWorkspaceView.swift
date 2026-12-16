@@ -14,7 +14,6 @@ struct UsageWorkspaceView: View {
   @State private var seriesDimension: UsageDimension = .workMode
   @State private var breakdownDimension: UsageDimension = .model
   @State private var distributionMode: UsageDimension = .provider
-  @State private var hoveredBucketKey: String? = nil
   @State private var showCustomDatePopover = false
   @State private var expandedRowIds: Set<String> = []
   @State private var cachedSnapshot: UsageAnalyticsSnapshot?
@@ -91,8 +90,7 @@ struct UsageWorkspaceView: View {
               data: data,
               chartMetric: $chartMetric,
               seriesDimension: $seriesDimension,
-              filter: $filter,
-              hoveredBucketKey: $hoveredBucketKey
+              filter: $filter
             )
 
             UsageBreakdownSection(

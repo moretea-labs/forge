@@ -46,7 +46,7 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
   ) {
     self.id = id
     self.store = store
-    let now = ISO8601DateFormatter().string(from: Date())
+    let now = ForgeBrowserISO8601.nowString()
     self.snapshot = ForgeBrowserTabSnapshot(
       id: id,
       profile: profile,
@@ -164,7 +164,7 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
     snapshot.isLoading = isLoadingOverride ?? webView.isLoading
     snapshot.canGoBack = webView.canGoBack
     snapshot.canGoForward = webView.canGoForward
-    snapshot.updatedAt = ISO8601DateFormatter().string(from: Date())
+    snapshot.updatedAt = ForgeBrowserISO8601.nowString()
     store?.publishTabUpdate(snapshot)
   }
 
@@ -227,7 +227,7 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
       message: "WebContent process terminated unexpectedly",
       url: snapshot.url,
       status: nil,
-      timestamp: ISO8601DateFormatter().string(from: Date())
+      timestamp: ForgeBrowserISO8601.nowString()
     )
     diagnostics.append(entry)
     if diagnostics.count > 100 {
@@ -418,7 +418,7 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
       message: body["message"] as? String ?? "",
       url: body["url"] as? String,
       status: body["status"] as? Int,
-      timestamp: ISO8601DateFormatter().string(from: Date())
+      timestamp: ForgeBrowserISO8601.nowString()
     )
     diagnostics.append(entry)
     if diagnostics.count > 100 {

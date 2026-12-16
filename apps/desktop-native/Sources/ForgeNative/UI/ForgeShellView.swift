@@ -11,8 +11,6 @@ struct ForgeShellView: View {
   @ObservedObject var model: NativeWorkspace
   @ObservedObject private var extensionHost: ForgeExtensionHostCoordinator
   @ObservedObject private var navigationStore: NavigationAndSearchStore
-  @ObservedObject private var projectCatalogStore: ProjectCatalogStore
-  @ObservedObject private var zenStore: ZenAndRecordsStore
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -49,8 +47,6 @@ struct ForgeShellView: View {
     self._model = ObservedObject(wrappedValue: model)
     self._extensionHost = ObservedObject(wrappedValue: model.extensionHost)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
-    self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
-    self._zenStore = ObservedObject(wrappedValue: model.zenStore)
   }
 
   private var destination: DetaillessDestination {

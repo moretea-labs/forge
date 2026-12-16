@@ -30,6 +30,7 @@ private struct BrowserHistoryPopoverContent: View {
   @ObservedObject var historyStore: ForgeBrowserHistoryStore
   var onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
+  @FocusState private var queryFocused: Bool
   @State private var query: String = ""
 
   private var filtered: [ForgeBrowserHistoryEntry] {
@@ -60,6 +61,12 @@ private struct BrowserHistoryPopoverContent: View {
           .textFieldStyle(.plain)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.primary.color)
+          .focused($queryFocused)
+          .onSubmit {
+            if let first = filtered.first {
+              openHistoryItem(first)
+            }
+          }
         if !query.isEmpty {
           Button {
             query = ""
@@ -133,6 +140,9 @@ private struct BrowserHistoryPopoverContent: View {
     .padding(12)
     .frame(width: 360)
     .background(theme.surfaces.canvasOpaque.color)
+    .onAppear {
+      queryFocused = true
+    }
   }
 
   private func openHistoryItem(_ item: ForgeBrowserHistoryEntry) {

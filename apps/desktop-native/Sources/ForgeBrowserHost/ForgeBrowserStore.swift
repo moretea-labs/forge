@@ -103,7 +103,7 @@ public final class ForgeBrowserStore: ObservableObject {
       action: action,
       target: String(target.prefix(160)),
       ok: ok,
-      timestamp: ISO8601DateFormatter().string(from: Date())
+      timestamp: ForgeBrowserISO8601.nowString()
     )
     var list = actionLogs[tabId] ?? []
     list.append(entry)

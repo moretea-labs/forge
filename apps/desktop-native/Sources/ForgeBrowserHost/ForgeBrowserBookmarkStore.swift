@@ -12,7 +12,7 @@ public struct ForgeBrowserBookmark: Identifiable, Codable, Equatable, Sendable {
     title: String,
     url: String,
     profile: String = "default",
-    createdAt: String = ISO8601DateFormatter().string(from: Date())
+    createdAt: String = ForgeBrowserISO8601.nowString()
   ) {
     self.id = id
     self.title = title

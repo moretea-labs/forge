@@ -8,13 +8,19 @@ struct UsageChartsSection: View {
   @Binding var chartMetric: UsageChartMetric
   @Binding var seriesDimension: UsageDimension
   @Binding var filter: UsageFilterState
-  @Binding var hoveredBucketKey: String?
+  @State private var hoveredBucketKey: String? = nil
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
     let hasPositiveValues = data.timeSeries.contains { $0.value(for: chartMetric) > 0 }
     let seriesLabels = orderedSeriesLabels(from: data.timeSeries)
     let colorMap = seriesColorMap(labels: seriesLabels)
+    var labelByBucketKey: [String: String] = [:]
+    var bucketKeyByLabel: [String: String] = [:]
+    for pt in data.timeSeries {
+      if labelByBucketKey[pt.bucketKey] == nil { labelByBucketKey[pt.bucketKey] = pt.label }
+      if bucketKeyByLabel[pt.label] == nil { bucketKeyByLabel[pt.label] = pt.bucketKey }
+    }
 
     return VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
@@ -73,10 +79,7 @@ struct UsageChartsSection: View {
               .cornerRadius(3)
             }
 
-            if let hoveredBucketKey,
-              let hoveredLabel = data.timeSeries.first(where: { $0.bucketKey == hoveredBucketKey })?
-                .label
-            {
+            if let hoveredBucketKey, let hoveredLabel = labelByBucketKey[hoveredBucketKey] {
               RuleMark(x: .value("悬停", hoveredLabel))
                 .foregroundStyle(theme.ink.tertiary.color.opacity(0.35))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -115,13 +118,14 @@ struct UsageChartsSection: View {
                       let origin = geo[plotFrame].origin
                       let xPos = location.x - origin.x
                       if let label: String = proxy.value(atX: xPos),
-                        let match = data.timeSeries.first(where: { $0.label == label })
+                        let matchKey = bucketKeyByLabel[label],
+                        hoveredBucketKey != matchKey
                       {
-                        hoveredBucketKey = match.bucketKey
+                        hoveredBucketKey = matchKey
                       }
                     }
                   case .ended:
-                    hoveredBucketKey = nil
+                    if hoveredBucketKey != nil { hoveredBucketKey = nil }
                   }
                 }
                 .onTapGesture {
@@ -138,9 +142,14 @@ struct UsageChartsSection: View {
           .frame(height: 196)
 
           if let hoveredBucketKey {
-            hoveredTooltip(bucketKey: hoveredBucketKey, points: data.timeSeries, colorMap: colorMap)
-              .padding(8)
-              .allowsHitTesting(false)
+            hoveredTooltip(
+              bucketKey: hoveredBucketKey,
+              title: labelByBucketKey[hoveredBucketKey] ?? hoveredBucketKey,
+              points: data.timeSeries,
+              colorMap: colorMap
+            )
+            .padding(8)
+            .allowsHitTesting(false)
           }
         }
         .padding(.vertical, 6)
@@ -176,13 +185,13 @@ struct UsageChartsSection: View {
 
   private func hoveredTooltip(
     bucketKey: String,
+    title: String,
     points: [UsageTimeSeriesPoint],
     colorMap: [String: Color]
   ) -> some View {
     let bucketPoints = points.filter {
       $0.bucketKey == bucketKey && $0.value(for: chartMetric) > 0
     }
-    let title = points.first(where: { $0.bucketKey == bucketKey })?.label ?? bucketKey
     let total = bucketPoints.reduce(0) { $0 + $1.value(for: chartMetric) }
 
     return VStack(alignment: .leading, spacing: 5) {

@@ -44,10 +44,21 @@ private final class ForgeContentBlocksBox: NSObject {
   init(_ blocks: [ForgeContentBlock]) { self.blocks = blocks }
 }
 
+private final class ForgeAttributedStringBox: NSObject {
+  let value: AttributedString
+  init(_ value: AttributedString) { self.value = value }
+}
+
 private enum ForgeContentParseCache {
   static let shared: NSCache<NSString, ForgeContentBlocksBox> = {
     let cache = NSCache<NSString, ForgeContentBlocksBox>()
     cache.countLimit = 400
+    return cache
+  }()
+
+  static let inlineCache: NSCache<NSString, ForgeAttributedStringBox> = {
+    let cache = NSCache<NSString, ForgeAttributedStringBox>()
+    cache.countLimit = 1000
     return cache
   }()
 
@@ -59,6 +70,25 @@ private enum ForgeContentParseCache {
     let parsed = ForgeContentBlock.parse(text)
     if text.count <= 32_768 {
       shared.setObject(ForgeContentBlocksBox(parsed), forKey: key)
+    }
+    return parsed
+  }
+
+  static func inlineAttributed(for source: String) -> AttributedString? {
+    let key = source as NSString
+    if let cached = inlineCache.object(forKey: key) {
+      return cached.value
+    }
+    let normalized = ForgeInlineMarkdownCache.normalizeCJKFlanking(source)
+    guard
+      let parsed = try? AttributedString(
+        markdown: normalized,
+        options: AttributedString.MarkdownParsingOptions(
+          interpretedSyntax: .inlineOnlyPreservingWhitespace)
+      )
+    else { return nil }
+    if source.count <= 8_192 {
+      inlineCache.setObject(ForgeAttributedStringBox(parsed), forKey: key)
     }
     return parsed
   }
@@ -301,12 +331,7 @@ public struct ForgeContentRenderView: View, Equatable {
   ) -> some View {
     let resolvedSize = fontSize ?? style.bodyFontSize
     let resolvedColor = color ?? style.primaryInk
-    let normalized = ForgeInlineMarkdownCache.normalizeCJKFlanking(source)
-    if let attributed = try? AttributedString(
-      markdown: normalized,
-      options: AttributedString.MarkdownParsingOptions(
-        interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    ) {
+    if let attributed = ForgeContentParseCache.inlineAttributed(for: source) {
       Text(attributed)
         .font(.system(size: resolvedSize))
         .foregroundStyle(resolvedColor)

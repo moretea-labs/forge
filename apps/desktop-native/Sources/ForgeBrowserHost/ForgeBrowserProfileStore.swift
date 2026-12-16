@@ -20,11 +20,21 @@ public final class ForgeBrowserProfileStore {
     self.ephemeral = ephemeral
   }
 
+  private nonisolated static let invalidProfileIdCharsRegex = try? NSRegularExpression(
+    pattern: "[^a-z0-9_-]"
+  )
+
   public nonisolated static func normalizeProfileId(_ raw: String?) -> String {
-    let cleaned = (raw ?? "")
+    let lowered = (raw ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
-      .replacingOccurrences(of: "[^a-z0-9_-]", with: "-", options: .regularExpression)
+    let cleaned: String
+    if let regex = invalidProfileIdCharsRegex {
+      let range = NSRange(lowered.startIndex..<lowered.endIndex, in: lowered)
+      cleaned = regex.stringByReplacingMatches(in: lowered, options: [], range: range, withTemplate: "-")
+    } else {
+      cleaned = lowered
+    }
     return cleaned.isEmpty ? "default" : String(cleaned.prefix(32))
   }
 
@@ -74,7 +84,6 @@ public final class ForgeBrowserProfileStore {
     let (profileId, store) = dataStore(for: rawProfile)
     let all = await store.httpCookieStore.allCookies()
     let domainFilter = domain?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let formatter = ISO8601DateFormatter()
     let filtered = all.filter { cookie in
       guard let filter = domainFilter, !filter.isEmpty else { return true }
       let cookieDomain = cookie.domain.lowercased()
@@ -89,7 +98,7 @@ public final class ForgeBrowserProfileStore {
         path: cookie.path,
         isSecure: cookie.isSecure,
         isHTTPOnly: cookie.isHTTPOnly,
-        expiresAt: cookie.expiresDate.map { formatter.string(from: $0) }
+        expiresAt: cookie.expiresDate.map { ForgeBrowserISO8601.string(from: $0) }
       )
     }
     return (profileId, records)
@@ -119,7 +128,6 @@ public final class ForgeBrowserProfileStore {
       throw ForgeBrowserError.unsupportedAction("Invalid cookie parameters for \(name)@\(domain)")
     }
     await store.httpCookieStore.setCookie(cookie)
-    let formatter = ISO8601DateFormatter()
     return (
       profileId,
       ForgeBrowserCookieRecord(
@@ -129,7 +137,7 @@ public final class ForgeBrowserProfileStore {
         path: cookie.path,
         isSecure: cookie.isSecure,
         isHTTPOnly: cookie.isHTTPOnly,
-        expiresAt: cookie.expiresDate.map { formatter.string(from: $0) }
+        expiresAt: cookie.expiresDate.map { ForgeBrowserISO8601.string(from: $0) }
       )
     )
   }

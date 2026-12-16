@@ -14,7 +14,7 @@ public struct ForgeBrowserHistoryEntry: Identifiable, Codable, Equatable, Sendab
     title: String,
     profile: String = "default",
     visitCount: Int = 1,
-    lastVisitedAt: String = ISO8601DateFormatter().string(from: Date())
+    lastVisitedAt: String = ForgeBrowserISO8601.nowString()
   ) {
     self.id = id
     self.url = url
@@ -55,7 +55,7 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let displayTitle =
       cleanTitle.isEmpty ? (URL(string: normalized)?.host ?? normalized) : cleanTitle
-    let now = ISO8601DateFormatter().string(from: Date())
+    let now = ForgeBrowserISO8601.nowString()
 
     if let idx = entries.firstIndex(where: { $0.url == normalized && $0.profile == profile }) {
       var item = entries.remove(at: idx)

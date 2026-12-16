@@ -14,6 +14,7 @@ struct CreateRequirementSheet: View {
   @State private var priority = "medium"
   @State private var creating = false
   @State private var createError: String?
+  @FocusState private var titleFocused: Bool
   @Environment(\.forgeTheme) private var theme
 
   private let priorities: [(id: String, label: String)] = [
@@ -32,7 +33,8 @@ struct CreateRequirementSheet: View {
     self.initialRepoId = initialRepoId
     self.onDismiss = onDismiss
     self.onSubmit = onSubmit
-    self._targetRepoId = State(initialValue: initialRepoId)
+    let resolvedRepoId = initialRepoId.isEmpty ? (projects.first?.repoId ?? "") : initialRepoId
+    self._targetRepoId = State(initialValue: resolvedRepoId)
   }
 
   var body: some View {
@@ -44,6 +46,7 @@ struct CreateRequirementSheet: View {
         Spacer()
         Button("取消") { onDismiss() }
           .buttonStyle(.forgeGhost)
+          .keyboardShortcut(.cancelAction)
       }
 
       if !projects.isEmpty {
@@ -68,6 +71,7 @@ struct CreateRequirementSheet: View {
           .foregroundStyle(theme.ink.secondary.color)
         TextField("简明描述要交付的目标", text: $title)
           .textFieldStyle(.plain)
+          .focused($titleFocused)
           .font(.system(size: 13))
           .padding(.horizontal, 10)
           .padding(.vertical, 7)
@@ -150,6 +154,8 @@ struct CreateRequirementSheet: View {
           submit()
         }
         .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("创建需求 (⌘↩)")
         .disabled(
           creating
             || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -159,6 +165,9 @@ struct CreateRequirementSheet: View {
     }
     .padding(22)
     .frame(width: 480)
+    .onAppear {
+      titleFocused = true
+    }
   }
 
   private func submit() {

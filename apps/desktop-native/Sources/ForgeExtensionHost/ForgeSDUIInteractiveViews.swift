@@ -82,13 +82,15 @@ struct ForgeSDUIDataTableView: View {
   }
 
   var body: some View {
+    let currentRows = filteredRows
+    let currentColumns = resolvedColumns
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         if let title = spec.title {
           Text(title)
             .font(.system(size: 12.5, weight: .semibold))
         }
-        Text("\(filteredRows.count) 条")
+        Text("\(currentRows.count) 条")
           .font(.system(size: 10.5, design: .monospaced))
           .foregroundStyle(.secondary)
           .padding(.horizontal, 6)
@@ -120,7 +122,7 @@ struct ForgeSDUIDataTableView: View {
         Text("加载失败：\(errorText)")
           .font(.system(size: 11.5))
           .foregroundStyle(.red)
-      } else if filteredRows.isEmpty {
+      } else if currentRows.isEmpty {
         Text(spec.emptyText)
           .font(.system(size: 11.5))
           .foregroundStyle(.secondary)
@@ -129,7 +131,7 @@ struct ForgeSDUIDataTableView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-              ForEach(Array(resolvedColumns.enumerated()), id: \.offset) { _, col in
+              ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
                 Text(col.label)
                   .font(.system(size: 11, weight: .semibold))
                   .foregroundStyle(.secondary)
@@ -140,9 +142,9 @@ struct ForgeSDUIDataTableView: View {
             .padding(.vertical, 6)
             .background(Color.primary.opacity(0.04))
 
-            ForEach(Array(filteredRows.enumerated()), id: \.offset) { idx, row in
+            ForEach(Array(currentRows.enumerated()), id: \.offset) { idx, row in
               HStack(spacing: 12) {
-                ForEach(Array(resolvedColumns.enumerated()), id: \.offset) { _, col in
+                ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
                   let cellText = row[col.key].map(ForgeSDUIDocument.stringify) ?? "—"
                   Text(cellText)
                     .font(
@@ -155,7 +157,7 @@ struct ForgeSDUIDataTableView: View {
               }
               .padding(.horizontal, 8)
               .padding(.vertical, 5.5)
-              if idx + 1 < filteredRows.count {
+              if idx + 1 < currentRows.count {
                 Rectangle()
                   .fill(Color.primary.opacity(0.06))
                   .frame(height: 0.5)
@@ -303,6 +305,9 @@ struct ForgeSDUIFormView: View {
     }
   }
 
+  private static let isoFormatterLock = NSLock()
+  private static let isoFormatter = ISO8601DateFormatter()
+
   private func submit() async {
     guard let onInvoke else {
       isError = true
@@ -310,7 +315,7 @@ struct ForgeSDUIFormView: View {
       return
     }
     var params: [Any] = []
-    let isoNow = ISO8601DateFormatter().string(from: Date())
+    let isoNow = Self.isoFormatterLock.withLock { Self.isoFormatter.string(from: Date()) }
     for field in spec.fields {
       if field.kind == "timestamp" {
         params.append(isoNow)

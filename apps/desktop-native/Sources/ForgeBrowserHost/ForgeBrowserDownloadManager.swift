@@ -74,10 +74,20 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
       .appendingPathComponent("browser-downloads", isDirectory: true)
   }
 
+  private nonisolated static let unsafeFilenameCharsRegex = try? NSRegularExpression(
+    pattern: "[/:\\\0]"
+  )
+
   public nonisolated static func sanitizeFilename(_ raw: String, fallbackId: String) -> String {
-    let base = (raw as NSString).lastPathComponent
+    let trimmed = (raw as NSString).lastPathComponent
       .trimmingCharacters(in: .whitespacesAndNewlines)
-      .replacingOccurrences(of: "[/:\\\0]", with: "_", options: .regularExpression)
+    let base: String
+    if let regex = unsafeFilenameCharsRegex {
+      let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+      base = regex.stringByReplacingMatches(in: trimmed, options: [], range: range, withTemplate: "_")
+    } else {
+      base = trimmed
+    }
     if base.isEmpty || base == "." || base == ".." {
       return "download-\(fallbackId.prefix(8))"
     }
@@ -94,7 +104,7 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
       sourceURL: sourceURL,
       suggestedFilename: Self.sanitizeFilename(
         download.originalRequest?.url?.lastPathComponent ?? "", fallbackId: id),
-      startedAt: ISO8601DateFormatter().string(from: Date())
+      startedAt: ForgeBrowserISO8601.nowString()
     )
     activeDownloads[ObjectIdentifier(download)] = id
     downloads.insert(record, at: 0)
@@ -123,11 +133,10 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
     since: Date? = nil,
     timeoutMs: Int = 30_000
   ) async throws -> ForgeBrowserDownloadRecord {
-    let iso = ISO8601DateFormatter()
     if let existing = downloads.first(where: { rec in
       guard rec.status == .completed else { return false }
       if let tabId, !tabId.isEmpty, rec.tabId != tabId { return false }
-      if let since, let finished = rec.finishedAt.flatMap({ iso.date(from: $0) }), finished < since
+      if let since, let finished = rec.finishedAt.flatMap({ ForgeBrowserISO8601.date(from: $0) }), finished < since
       {
         return false
       }
@@ -205,7 +214,7 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
         self.downloads[idx].bytesWritten = size.int64Value
       }
       self.downloads[idx].status = .completed
-      self.downloads[idx].finishedAt = ISO8601DateFormatter().string(from: Date())
+      self.downloads[idx].finishedAt = ForgeBrowserISO8601.nowString()
       let finished = self.downloads[idx]
       self.resolveMatchingWaiters(with: .success(finished), tabId: finished.tabId)
     }
@@ -222,7 +231,7 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
       else { return }
       self.downloads[idx].status = .failed
       self.downloads[idx].errorMessage = error.localizedDescription
-      self.downloads[idx].finishedAt = ISO8601DateFormatter().string(from: Date())
+      self.downloads[idx].finishedAt = ForgeBrowserISO8601.nowString()
       let failedTabId = self.downloads[idx].tabId
       self.resolveMatchingWaiters(with: .failure(error), tabId: failedTabId)
     }
