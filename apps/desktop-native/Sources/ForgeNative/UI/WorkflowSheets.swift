@@ -29,6 +29,7 @@ struct WorkflowConfigSheet: View {
         Spacer()
         Button("关闭") { dismiss() }
           .buttonStyle(.forgeGhost)
+          .keyboardShortcut(.cancelAction)
       }
 
       if let errorNotice, !errorNotice.isEmpty {
@@ -87,7 +88,11 @@ struct WorkflowConfigSheet: View {
             let perms = detail?.permissions ?? workflow.permissions
             if !perms.isEmpty {
               ForgeOpenSection("声明权限", showTopDivider: true) {
-                HStack(spacing: 6) {
+                LazyVGrid(
+                  columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)],
+                  alignment: .leading,
+                  spacing: 6
+                ) {
                   ForEach(perms, id: \.self) { perm in
                     ForgeMetaBadge(text: perm, tone: .neutral)
                   }
@@ -118,6 +123,8 @@ struct WorkflowConfigSheet: View {
           Task { await save() }
         }
         .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("保存配置 (⌘↩)")
         .disabled(loading || saving)
       }
     }
@@ -309,14 +316,19 @@ struct WorkflowConfigSheet: View {
 
   private func save() async {
     saving = true
+    errorNotice = nil
     defer { saving = false }
     let schema = detail?.configSchema ?? workflow.configSchema
     var payloadValues: [String: Any] = [:]
     for field in schema {
-      if let val = draftValues[field.key] ?? field.defaultValue,
-        let converted = val.toAny(forType: field.type)
-      {
+      guard let val = draftValues[field.key] ?? field.defaultValue else { continue }
+      let rawStr = val.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      if rawStr.isEmpty && field.type != "boolean" { continue }
+      if let converted = val.toAny(forType: field.type) {
         payloadValues[field.key] = converted
+      } else {
+        errorNotice = "字段「\(field.title)」格式无效（期望 \(field.type)）。"
+        return
       }
     }
     let cleanedBindings = draftBindings.mapValues {
@@ -353,6 +365,7 @@ struct InstallWorkflowPackageSheet: View {
         Spacer()
         Button("关闭") { dismiss() }
           .buttonStyle(.forgeGhost)
+          .keyboardShortcut(.cancelAction)
       }
 
       Text("粘贴工作流包 JSON，安装后可按需启用。")
@@ -379,6 +392,8 @@ struct InstallWorkflowPackageSheet: View {
           Task { await install() }
         }
         .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("安装工作流包 (⌘↩)")
         .disabled(installing || bundleJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
@@ -388,6 +403,7 @@ struct InstallWorkflowPackageSheet: View {
 
   private func install() async {
     installing = true
+    errorMessage = nil
     defer { installing = false }
     guard let data = bundleJSON.data(using: .utf8),
       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

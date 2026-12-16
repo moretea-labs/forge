@@ -37,73 +37,138 @@ private struct BrowserBookmarksPopoverContent: View {
   @ObservedObject var bookmarkStore: ForgeBrowserBookmarkStore
   let onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
+  @FocusState private var queryFocused: Bool
+  @State private var query: String = ""
+
+  private var filteredBookmarks: [ForgeBrowserBookmark] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !trimmed.isEmpty else { return bookmarkStore.bookmarks }
+    return bookmarkStore.bookmarks.filter {
+      $0.title.lowercased().contains(trimmed)
+        || $0.url.lowercased().contains(trimmed)
+        || $0.profile.lowercased().contains(trimmed)
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("常用工作台与书签")
+        Text("常用工作台与书签（\(bookmarkStore.bookmarks.count)）")
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         if let active = store.activeTab, active.url != "about:blank", !active.url.isEmpty {
-          Button(bookmarkStore.isBookmarked(url: active.url) ? "已收藏" : "收藏当前页") {
-            _ = try? bookmarkStore.add(
-              title: active.title, urlString: active.url, profile: active.profile)
+          let existing = bookmarkStore.bookmarks.first(where: { $0.url == active.url })
+          Button(existing != nil ? "取消收藏" : "收藏当前页") {
+            if let existing {
+              bookmarkStore.remove(id: existing.id)
+            } else {
+              _ = try? bookmarkStore.add(
+                title: active.title, urlString: active.url, profile: active.profile)
+            }
           }
           .buttonStyle(.plain)
           .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(theme.ink.primary.color)
+          .foregroundStyle(
+            existing != nil ? theme.semantic.running.color : theme.ink.primary.color
+          )
           .padding(.horizontal, 8)
           .padding(.vertical, 3)
           .background(theme.surfaces.controlSecondary.color, in: Capsule())
         }
       }
 
-      ForgeScrollView {
-        LazyVStack(alignment: .leading, spacing: 6) {
-          ForEach(bookmarkStore.bookmarks) { item in
-            HStack(spacing: 8) {
-              Button {
-                openBookmark(item)
-              } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(item.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.ink.primary.color)
-                    .lineLimit(1)
-                  Text("\(item.url) · \(item.profile)")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+      if !bookmarkStore.bookmarks.isEmpty {
+        HStack(spacing: 6) {
+          ForgeIcon(systemName: "magnifyingglass", size: 11)
+            .foregroundStyle(theme.ink.tertiary.color)
+          TextField("搜索书签标题或网址…", text: $query)
+            .textFieldStyle(.plain)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.primary.color)
+            .focused($queryFocused)
+            .onSubmit {
+              if let first = filteredBookmarks.first {
+                openBookmark(first)
               }
-              .buttonStyle(.plain)
-
-              Button {
-                bookmarkStore.remove(id: item.id)
-              } label: {
-                ForgeIcon(systemName: "xmark", size: 10)
-                  .foregroundStyle(theme.ink.tertiary.color)
-                  .frame(width: 20, height: 20)
-              }
-              .buttonStyle(.plain)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-              theme.surfaces.controlSecondary.color.opacity(0.55),
-              in: RoundedRectangle(cornerRadius: 8))
+          if !query.isEmpty {
+            Button {
+              query = ""
+            } label: {
+              ForgeIcon(systemName: "xmark.circle.fill", size: 11)
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
+            .buttonStyle(.plain)
           }
         }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(
+          theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
       }
-      .frame(maxHeight: 260)
+
+      if filteredBookmarks.isEmpty {
+        Text(
+          bookmarkStore.bookmarks.isEmpty
+            ? "暂无书签，点击右上角可收藏当前页面。" : "未找到匹配的书签。"
+        )
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.tertiary.color)
+        .padding(.vertical, 8)
+      } else {
+        ForgeScrollView {
+          LazyVStack(alignment: .leading, spacing: 6) {
+            ForEach(filteredBookmarks) { item in
+              HStack(spacing: 8) {
+                Button {
+                  openBookmark(item)
+                } label: {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                      .font(.system(size: 12, weight: .medium))
+                      .foregroundStyle(theme.ink.primary.color)
+                      .lineLimit(1)
+                    Text("\(item.url) · \(item.profile)")
+                      .font(.system(size: 10.5))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                  bookmarkStore.remove(id: item.id)
+                } label: {
+                  ForgeIcon(systemName: "xmark", size: 10)
+                    .foregroundStyle(theme.ink.tertiary.color)
+                    .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("移除书签")
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 6)
+              .background(
+                theme.surfaces.controlSecondary.color.opacity(0.55),
+                in: RoundedRectangle(cornerRadius: 8))
+            }
+          }
+        }
+        .frame(maxHeight: 260)
+      }
     }
     .padding(12)
     .frame(width: 340)
     .background(theme.surfaces.canvasOpaque.color)
+    .onAppear {
+      if !bookmarkStore.bookmarks.isEmpty {
+        queryFocused = true
+      }
+    }
   }
 
   private func openBookmark(_ item: ForgeBrowserBookmark) {

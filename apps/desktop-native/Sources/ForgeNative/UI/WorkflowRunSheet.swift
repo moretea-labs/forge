@@ -17,6 +17,7 @@ struct WorkflowRunSheet: View {
   private var missingRequiredFields: [String] {
     workflow.inputContract.compactMap { field in
       guard field.required else { return nil }
+      if field.type == "boolean" { return nil }
       let val = draftValues[field.key] ?? field.defaultValue
       let str = val?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       return str.isEmpty ? field.title : nil
@@ -107,6 +108,7 @@ struct WorkflowRunSheet: View {
           Task { await triggerExecute() }
         }
         .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
         .disabled(running || !missingRequiredFields.isEmpty)
         .help(
           missingRequiredFields.isEmpty
@@ -177,7 +179,12 @@ struct WorkflowRunSheet: View {
 
     var inputs: [String: Any] = [:]
     for field in workflow.inputContract {
-      guard let val = draftValues[field.key] ?? field.defaultValue else { continue }
+      let resolvedVal = draftValues[field.key] ?? field.defaultValue
+      if field.type == "boolean" {
+        inputs[field.key] = resolvedVal?.boolValue ?? false
+        continue
+      }
+      guard let val = resolvedVal else { continue }
       let rawStr = val.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
       if rawStr.isEmpty && !field.required { continue }
       if let converted = val.toAny(forType: field.type) {

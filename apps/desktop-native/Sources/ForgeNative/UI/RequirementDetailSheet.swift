@@ -80,11 +80,20 @@ struct RequirementDetailSheet: View {
     }
   }
 
+  private var liveStatus: ForgeTaskStatus {
+    switch detail?.state.lowercased() {
+    case "completed": return .delivered
+    case "cancelled": return .cancelled
+    case "open": return (item.status == .delivered || item.status == .cancelled) ? .idleRequirement : item.status
+    default: return item.status
+    }
+  }
+
   private var topHeader: some View {
     HStack(alignment: .top, spacing: 10) {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 6) {
-          ForgeStatusPill(status: item.status)
+          ForgeStatusPill(status: liveStatus)
           if let priority = (detail?.priority ?? item.record.priority), !priority.isEmpty {
             ForgeMetaBadge(text: priority.uppercased(), tone: .neutral)
           }
@@ -121,6 +130,7 @@ struct RequirementDetailSheet: View {
       }
       Button("关闭") { dismiss() }
         .buttonStyle(.forgeGhost)
+        .keyboardShortcut(.cancelAction)
     }
   }
 
@@ -151,6 +161,7 @@ struct RequirementDetailSheet: View {
           Text(detail.outcomeStatement)
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.primary.color)
+            .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -160,6 +171,7 @@ struct RequirementDetailSheet: View {
           Text(detail.progressSummary)
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.secondary.color)
+            .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -329,6 +341,7 @@ struct RequirementDetailSheet: View {
         Spacer()
         Button(saving ? "保存中…" : "保存修改") { saveRevision() }
           .buttonStyle(.forgePrimary)
+          .keyboardShortcut(.return, modifiers: .command)
           .disabled(
             saving
               || editTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
