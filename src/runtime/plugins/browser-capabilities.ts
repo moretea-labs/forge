@@ -117,6 +117,7 @@ export function browserCapabilities(): AssistantPluginCapability[] {
         'press',
         'keyboard_shortcut',
         'trusted_input',
+        'solve_captcha',
         'dispatch_event',
         'wait_for_selector',
         'attach_local_file',

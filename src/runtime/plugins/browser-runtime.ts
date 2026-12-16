@@ -76,6 +76,7 @@ const INTERNAL_RESOURCE_READ_ACTIONS = new Set(['list_unpacked_extensions']);
 const INTERNAL_RESOURCE_MUTATION_ACTIONS = new Set(['install_unpacked_extension']);
 const TRUSTED_INPUT_ACTIONS = new Set([
   'trusted_input',
+  'solve_captcha',
   'activate_page',
   'autofill_saved_password',
   'autofill_forge_vault_password',

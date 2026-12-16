@@ -211,12 +211,7 @@ import {
   unpackedExtensionPath,
   waitForManagedExtension,
 } from './browser-extensions';
-import { handleSessionAndHandoffAction } from './browser-actions/session-and-handoff';
-import { handleNavigationAction } from './browser-actions/navigation';
-import { handleInspectionAction } from './browser-actions/inspection';
-import { handleInteractionAction } from './browser-actions/interaction';
-import { handlePasswordAutofillAction } from './browser-actions/password-autofill';
-import { handleInputAndFilesAction } from './browser-actions/input-and-files';
+import { BROWSER_ACTION_HANDLERS } from './browser-actions/handlers';
 import type {
   BrowserActionContext,
   BrowserActionRuntimeDeps,
@@ -1949,15 +1944,7 @@ async function executeBrowserPluginActionInternal(
       current,
       deps: buildBrowserActionRuntimeDeps(),
     };
-    const actionHandlers = [
-      handleSessionAndHandoffAction,
-      handleNavigationAction,
-      handleInspectionAction,
-      handleInteractionAction,
-      handlePasswordAutofillAction,
-      handleInputAndFilesAction,
-    ];
-    for (const handler of actionHandlers) {
+    for (const handler of BROWSER_ACTION_HANDLERS) {
       const handled = await handler(actionCtx);
       if (handled !== undefined) return handled;
     }
