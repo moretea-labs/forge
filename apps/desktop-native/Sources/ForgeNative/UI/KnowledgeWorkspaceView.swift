@@ -24,6 +24,7 @@ struct KnowledgeWorkspaceView: View {
   @State private var selectedMemoryId: String?
   @State private var copiedMemoryId: String?
   @State private var markingStaleId: String?
+  @State private var markedStaleId: String?
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -95,6 +96,13 @@ struct KnowledgeWorkspaceView: View {
                   .font(.system(size: 13))
                   .foregroundStyle(theme.ink.tertiary.color)
               }
+              if !model.knowledgeQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("清空搜索") {
+                  model.knowledgeQuery = ""
+                  Task { await model.searchKnowledge() }
+                }
+                .buttonStyle(.forgeSecondary)
+              }
               Button("重试") {
                 Task { await model.searchKnowledge() }
               }
@@ -153,7 +161,7 @@ struct KnowledgeWorkspaceView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 8)
               }
-              .frame(minWidth: 280, idealWidth: 340, maxWidth: 400)
+              .frame(minWidth: 220, idealWidth: 300, maxWidth: 380)
 
               Rectangle()
                 .fill(theme.strokes.hairline.color.opacity(0.6))
@@ -191,11 +199,14 @@ struct KnowledgeWorkspaceView: View {
                     )
 
                     if !detail.memory.concepts.isEmpty {
-                      HStack(spacing: 6) {
+                      LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 84), spacing: 6, alignment: .leading)],
+                        alignment: .leading,
+                        spacing: 6
+                      ) {
                         ForEach(detail.memory.concepts.prefix(6), id: \.self) { concept in
                           ForgeMetaBadge(text: concept, tone: .neutral)
                         }
-                        Spacer()
                       }
                     }
 
@@ -217,11 +228,20 @@ struct KnowledgeWorkspaceView: View {
                       }
                       .buttonStyle(.forgeSecondary)
 
-                      Button(markingStaleId == detail.memory.id ? "标记中…" : "反馈已过时") {
+                      Button(
+                        markingStaleId == detail.memory.id
+                          ? "标记中…"
+                          : (markedStaleId == detail.memory.id ? "✓ 已标记过时" : "反馈已过时")
+                      ) {
                         markingStaleId = detail.memory.id
                         Task {
-                          _ = await model.markKnowledgeStale(detail)
+                          let ok = await model.markKnowledgeStale(detail)
                           markingStaleId = nil
+                          if ok {
+                            markedStaleId = detail.memory.id
+                            try? await Task.sleep(for: .seconds(2))
+                            if markedStaleId == detail.memory.id { markedStaleId = nil }
+                          }
                         }
                       }
                       .buttonStyle(.forgeGhost)

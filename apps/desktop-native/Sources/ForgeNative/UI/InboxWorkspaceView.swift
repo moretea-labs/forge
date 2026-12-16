@@ -112,14 +112,14 @@ struct InboxWorkspaceView: View {
                 selection: $filter,
                 title: { $0.rawValue }
               )
-              if !allItems.isEmpty {
-                if categoryCounts.decision > 0 {
+              if !allItems.isEmpty || selectedCategory != nil {
+                if categoryCounts.decision > 0 || selectedCategory == .decision {
                   categoryFilterPill("需拍板 \(categoryCounts.decision)", category: .decision)
                 }
-                if categoryCounts.delivery > 0 {
+                if categoryCounts.delivery > 0 || selectedCategory == .delivery {
                   categoryFilterPill("待验收 \(categoryCounts.delivery)", category: .delivery)
                 }
-                if categoryCounts.failure > 0 {
+                if categoryCounts.failure > 0 || selectedCategory == .failure {
                   categoryFilterPill("阻断 \(categoryCounts.failure)", category: .failure)
                 }
               }
@@ -212,6 +212,17 @@ struct InboxWorkspaceView: View {
         }
       }
     )
+    .onChange(of: filter) { _ in
+      selectedCategory = nil
+    }
+    .onChange(of: allItems.count) { _ in
+      if let cat = selectedCategory,
+        !allItems.isEmpty,
+        !allItems.contains(where: { $0.category == cat })
+      {
+        selectedCategory = nil
+      }
+    }
     .task {
       if model.userRequests.isEmpty && !model.userRequestsLoading {
         await model.loadUserRequests()
@@ -289,7 +300,7 @@ struct InboxWorkspaceView: View {
           .lineLimit(2)
           .multilineTextAlignment(.leading)
         if !req.actionRequired.isEmpty {
-          Text(req.actionRequired)
+          Text(localizedActionRequired(req.actionRequired))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(1)
@@ -335,7 +346,7 @@ struct InboxWorkspaceView: View {
                 ForgeMetaBadge(text: "合并 ×\(item.occurrenceCount)", tone: .neutral)
               }
               if req.status != "pending" {
-                ForgeMetaBadge(text: req.status, tone: .neutral)
+                ForgeMetaBadge(text: localizedRequestStatus(req.status), tone: .neutral)
               }
             }
             Text(req.title)
@@ -366,7 +377,7 @@ struct InboxWorkspaceView: View {
           HStack(alignment: .center, spacing: 8) {
             ForgeIcon(.arrowRight, size: 13)
               .foregroundStyle(accentColor)
-            Text(req.actionRequired)
+            Text(localizedActionRequired(req.actionRequired))
               .font(.system(size: 12.5, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
               .fixedSize(horizontal: false, vertical: true)
@@ -448,6 +459,26 @@ struct InboxWorkspaceView: View {
     case .delivery: return .positive
     case .decision: return .caution
     case .failure: return .critical
+    }
+  }
+
+  private func localizedActionRequired(_ raw: String) -> String {
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "login": return "需前往连接设置完成登录"
+    case "grant_permission": return "需前往权限设置授予对应权限"
+    case "confirm_destructive": return "请在原操作中核对影响并确认"
+    default: return raw
+    }
+  }
+
+  private func localizedRequestStatus(_ raw: String) -> String {
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "approved": return "已同意"
+    case "rejected": return "已拒绝"
+    case "resolved": return "已处理"
+    case "cancelled": return "已取消"
+    case "expired": return "已过期"
+    default: return raw
     }
   }
 }
