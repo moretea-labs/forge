@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Interactive 5-style live animated Mascot gallery with 1:1 synchronized Dock App Icon
+/// Interactive 10-style live animated Mascot gallery with 1:1 synchronized Dock App Icon
 /// & Menu Bar Status Icon.
 struct ForgeMascotPickerGallery: View {
   @ObservedObject private var mascotStore = ForgeMascotStore.shared
@@ -35,7 +35,8 @@ struct ForgeMascotPickerGallery: View {
               ForgeBotMascotView(
                 isTyping: isSelected,
                 overrideStyle: style,
-                scale: 0.58
+                scale: 0.58,
+                animated: isSelected
               )
               .frame(height: 58)
 

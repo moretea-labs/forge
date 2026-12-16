@@ -197,7 +197,10 @@ struct BotEditorSheet: View {
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
 
-            HStack(spacing: 8) {
+            LazyVGrid(
+              columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+              spacing: 8
+            ) {
               ForEach(ForgeBotMascotStyle.allCases) { style in
                 let isSelected = mascotStyle == style
                 Button {
@@ -206,8 +209,13 @@ struct BotEditorSheet: View {
                   }
                 } label: {
                   VStack(spacing: 5) {
-                    ForgeBotMascotView(isTyping: isSelected, overrideStyle: style, scale: 0.34)
-                      .frame(width: 34, height: 34)
+                    ForgeBotMascotView(
+                      isTyping: isSelected,
+                      overrideStyle: style,
+                      scale: 0.34,
+                      animated: isSelected
+                    )
+                    .frame(width: 34, height: 34)
                     Text(style.title)
                       .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
                       .foregroundStyle(
@@ -391,7 +399,7 @@ struct BotEditorSheet: View {
         .frame(height: 44)
       }
     }
-    .frame(width: 480, height: 470)
+    .frame(width: 492, height: 536)
     .background(theme.surfaces.canvasOpaque.color)
     .onAppear {
       if !isEditing { nameFocused = true }

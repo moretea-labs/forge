@@ -10,6 +10,11 @@ enum ForgeBotMascotStyle: String, CaseIterable, Identifiable, Sendable {
   case pulseWave = "pulse_wave"
   case prismStar = "prism_star"
   case jellyBuddy = "jelly_buddy"
+  case pixelCat = "pixel_cat"
+  case mechOwl = "mech_owl"
+  case orbitAtom = "orbit_atom"
+  case cloudSprite = "cloud_sprite"
+  case flameCore = "flame_core"
 
   var id: String { rawValue }
 
@@ -20,6 +25,11 @@ enum ForgeBotMascotStyle: String, CaseIterable, Identifiable, Sendable {
     case .pulseWave: return "声波光环"
     case .prismStar: return "棱镜星核"
     case .jellyBuddy: return "灵动团子"
+    case .pixelCat: return "像素灵猫"
+    case .mechOwl: return "智眸猫头鹰"
+    case .orbitAtom: return "轨道原子"
+    case .cloudSprite: return "云朵精灵"
+    case .flameCore: return "炽焰火灵"
     }
   }
 
@@ -36,6 +46,16 @@ enum ForgeBotMascotStyle: String, CaseIterable, Identifiable, Sendable {
       return (ForgeColorSpec(hex: 0x7C3AED), ForgeColorSpec(hex: 0x38BDF8))
     case .jellyBuddy:
       return (ForgeColorSpec(hex: 0xF59E0B), ForgeColorSpec(hex: 0xFB923C))
+    case .pixelCat:
+      return (ForgeColorSpec(hex: 0xEC4899), ForgeColorSpec(hex: 0xFB7185))
+    case .mechOwl:
+      return (ForgeColorSpec(hex: 0x10B981), ForgeColorSpec(hex: 0x14B8A6))
+    case .orbitAtom:
+      return (ForgeColorSpec(hex: 0x06B6D4), ForgeColorSpec(hex: 0x34D399))
+    case .cloudSprite:
+      return (ForgeColorSpec(hex: 0x818CF8), ForgeColorSpec(hex: 0x93C5FD))
+    case .flameCore:
+      return (ForgeColorSpec(hex: 0xF97316), ForgeColorSpec(hex: 0xEF4444))
     }
   }
 }
