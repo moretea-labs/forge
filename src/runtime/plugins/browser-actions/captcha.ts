@@ -2,14 +2,28 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { promisify } from 'node:util';
 import { AssistantPluginError } from '../errors';
 import { browserExplicitPostActionWaitMs } from '../browser-runtime';
 import { VIEWPORT_METRICS_SCRIPT } from '../browser-dom-scripts';
 import { positiveNumber, stringValue } from '../browser-config-policy';
 import type { BrowserActionContext } from './types';
 
-const execFileAsync = promisify(execFile);
+function execFileAsync(
+  file: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number },
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, args, options, (error, stdout, stderr) => {
+      if (error) {
+        reject(Object.assign(error, { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }));
+        return;
+      }
+      resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+    });
+    child.stdin?.end();
+  });
+}
 
 export type CaptchaKind = 'image_grid' | 'text_click' | 'slider' | 'checkbox' | 'unknown' | 'none';
 
