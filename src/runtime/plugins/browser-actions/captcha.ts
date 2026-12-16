@@ -249,6 +249,42 @@ async function analyzeCaptchaWithCodex(input: {
     );
     const raw = readFileSync(outputPath, 'utf8');
     return JSON.parse(raw) as CaptchaVisionAnalysis;
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+async function analyzeCaptchaWithVision(input: {
+  screenshotPath: string;
+  viewport: { width: number; height: number };
+  url: string;
+  hint?: string;
+  timeoutMs: number;
+}): Promise<CaptchaVisionAnalysis> {
+  const preferredProvider = process.env.FORGE_CAPTCHA_PROVIDER?.trim().toLowerCase();
+  const claudeBin = resolveClaudeBinary();
+  const tryClaudeFirst = preferredProvider !== 'codex' && (preferredProvider === 'claude' || existsSync(claudeBin));
+
+  if (tryClaudeFirst) {
+    try {
+      return await analyzeCaptchaWithClaude(input);
+    } catch (claudeError) {
+      try {
+        return await analyzeCaptchaWithCodex(input);
+      } catch (codexError) {
+        const claudeMsg = claudeError instanceof Error ? claudeError.message : String(claudeError);
+        const codexMsg = codexError instanceof Error ? codexError.message : String(codexError);
+        throw new AssistantPluginError(
+          'PLUGIN_BROWSER_CAPTCHA_VISION_FAILED',
+          `CAPTCHA vision inspection failed (claude: ${claudeMsg}; codex: ${codexMsg})`,
+          { retryable: true },
+        );
+      }
+    }
+  }
+
+  try {
+    return await analyzeCaptchaWithCodex(input);
   } catch (codexError) {
     try {
       return await analyzeCaptchaWithClaude(input);
@@ -261,8 +297,6 @@ async function analyzeCaptchaWithCodex(input: {
         { retryable: true },
       );
     }
-  } finally {
-    rmSync(workDir, { recursive: true, force: true });
   }
 }
 
@@ -355,7 +389,7 @@ export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Re
       const screenshotPath = screenshotFilePath(input.repoRoot, 'captcha', target.sessionId, target.url);
       await page.screenshot({ path: screenshotPath, fullPage: false });
 
-      const analyzer = testCaptchaVisionAnalyzer ?? analyzeCaptchaWithCodex;
+      const analyzer = testCaptchaVisionAnalyzer ?? analyzeCaptchaWithVision;
       const analysis = await analyzer({
         screenshotPath,
         viewport,
