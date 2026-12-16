@@ -115,12 +115,9 @@ struct AgentSessionView: View {
       content: {
         HStack(spacing: 0) {
           conversationColumn(
-            messages: currentMessages,
-            pendingDecisionCards: currentPendingDecisionCards,
-            activityItems: currentActivityItems,
-            activeAutopilotItems: currentActiveAutopilotItems
-          )
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+            messages: currentMessages, pendingDecisionCards: currentPendingDecisionCards,
+            activityItems: currentActivityItems, activeAutopilotItems: currentActiveAutopilotItems
+          ).frame(maxWidth: .infinity, maxHeight: .infinity)
 
           if inspectorVisible {
             Rectangle()
@@ -149,10 +146,8 @@ struct AgentSessionView: View {
   // MARK: - Conversation Column
 
   private func conversationColumn(
-    messages: [ChatMessage],
-    pendingDecisionCards: [DetaillessInboxDedupeItem],
-    activityItems: [DetaillessActivityItem],
-    activeAutopilotItems: [DetaillessActivityItem]
+    messages: [ChatMessage], pendingDecisionCards: [DetaillessInboxDedupeItem],
+    activityItems: [DetaillessActivityItem], activeAutopilotItems: [DetaillessActivityItem]
   ) -> some View {
     VStack(spacing: 0) {
       if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty {
@@ -349,8 +344,7 @@ struct AgentSessionView: View {
 
   @ViewBuilder
   private func messageRow(
-    _ message: ChatMessage,
-    activityItems: [DetaillessActivityItem],
+    _ message: ChatMessage, activityItems: [DetaillessActivityItem],
     activityByKey: [String: DetaillessActivityItem]
   ) -> some View
   {
