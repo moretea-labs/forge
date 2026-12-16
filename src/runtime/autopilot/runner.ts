@@ -9,8 +9,8 @@ import {
 import type { ProcessHandle } from '../execution/process-runtime/types';
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelUsage, AutopilotRun } from './types';
+import { collectAutopilotGitDeliveryRefs } from './delivery-evidence';
 import { readAutopilotProviderApiKey } from './provider-config';
-import { deriveGitDeliverySummary, readRepositoryGitStatusSample } from '../projections/git-status-sampler';
 
 const ALLOWED_REPOSITORY_TOOLS = new Set([
   'read_repository_file',
@@ -793,17 +793,10 @@ export async function runAutopilotLoop(
               : decision.action === 'blocked'
                 ? 'blocked'
                 : 'running';
-        const deliveryRefs: string[] = [];
-        if (status !== 'running') {
-          const gitSample = readRepositoryGitStatusSample(controllerHome, repoId, latest.checkoutId);
-          if (gitSample) {
-            const delivery = deriveGitDeliverySummary(gitSample);
-            if (delivery.head) deliveryRefs.push(`git:head:${delivery.head}`);
-            deliveryRefs.push(`git:delivery:${delivery.deliveryState}`);
-            if (delivery.dirtyCount > 0) deliveryRefs.push(`git:dirty:${delivery.dirtyCount}`);
-            if (delivery.aheadCount > 0) deliveryRefs.push(`git:ahead:${delivery.aheadCount}`);
-          }
-        }
+        const deliveryRefs =
+          status !== 'running'
+            ? await collectAutopilotGitDeliveryRefs(dependencies.executeTool, repoId, latest.checkoutId)
+            : [];
         updateAutopilotRun(
           controllerHome,
           repoId,
