@@ -108,10 +108,14 @@ public final class ForgeBrowserBookmarkStore: ObservableObject {
     bookmarks.contains { $0.url == url }
   }
 
+  private var persistTask: Task<Void, Never>?
+
   private func persistAsync() {
     guard let url = fileURL else { return }
     let snapshot = bookmarks
-    Task.detached(priority: .utility) {
+    let previous = persistTask
+    persistTask = Task.detached(priority: .utility) {
+      await previous?.value
       let dir = url.deletingLastPathComponent()
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       if let data = try? JSONEncoder().encode(snapshot) {

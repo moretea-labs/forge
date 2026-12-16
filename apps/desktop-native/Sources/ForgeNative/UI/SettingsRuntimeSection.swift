@@ -3,12 +3,12 @@ import SwiftUI
 
 /// Advanced runtime health, diagnostics, and local cleanup (#649 C06).
 struct SettingsRuntimeSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var runtimeStore: RuntimeConnectionStore
   @Environment(\.forgeTheme) private var theme
 
   init(model: NativeWorkspace) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._runtimeStore = ObservedObject(wrappedValue: model.runtimeStore)
   }
 

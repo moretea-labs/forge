@@ -87,12 +87,12 @@ extension SettingsTab {
   }
 
   func matchesSearch(_ query: String) -> Bool {
-    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return true }
-    return rawValue.lowercased().contains(q)
-      || subtitle.lowercased().contains(q)
-      || searchKeywords.lowercased().contains(q)
-      || navGroup.rawValue.lowercased().contains(q)
+    return rawValue.localizedCaseInsensitiveContains(q)
+      || subtitle.localizedCaseInsensitiveContains(q)
+      || searchKeywords.localizedCaseInsensitiveContains(q)
+      || navGroup.rawValue.localizedCaseInsensitiveContains(q)
   }
 }
 
@@ -103,6 +103,7 @@ struct SettingsWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @ObservedObject private var runtimeStore: RuntimeConnectionStore
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
+  @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @Binding var sidebarCollapsed: Bool
   @Binding var tab: SettingsTab
   let onBackToApp: () -> Void
@@ -118,6 +119,7 @@ struct SettingsWorkspaceView: View {
     self._model = ObservedObject(wrappedValue: model)
     self._runtimeStore = ObservedObject(wrappedValue: model.runtimeStore)
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+    self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._sidebarCollapsed = sidebarCollapsed
     self._tab = tab
     self.onBackToApp = onBackToApp

@@ -38,11 +38,11 @@ final class ForgeBridgeTransportTests: XCTestCase {
     let counter = LockedCounter()
     let first = try await coalescer.run(key: "read_projects:{}", ttlSeconds: 5) {
       let n = counter.increment()
-      return Data("{"n":\(n)}".utf8)
+      return Data("{\"n\":\(n)}".utf8)
     }
     let second = try await coalescer.run(key: "read_projects:{}", ttlSeconds: 5) {
       let n = counter.increment()
-      return Data("{"n":\(n)}".utf8)
+      return Data("{\"n\":\(n)}".utf8)
     }
     XCTAssertEqual(first, second)
     XCTAssertEqual(counter.value, 1)
@@ -50,10 +50,106 @@ final class ForgeBridgeTransportTests: XCTestCase {
     await coalescer.invalidateAll()
     let third = try await coalescer.run(key: "read_projects:{}", ttlSeconds: 5) {
       let n = counter.increment()
-      return Data("{"n":\(n)}".utf8)
+      return Data("{\"n\":\(n)}".utf8)
     }
     XCTAssertNotEqual(first, third)
     XCTAssertEqual(counter.value, 2)
+  }
+
+  func testCoalescerClassificationPreservesCacheAcrossSubsystemInvokes() {
+    XCTAssertTrue(ForgeBridgeReadCoalescer.isCoalesceable("ext_subsystem_ui"))
+    XCTAssertTrue(ForgeBridgeReadCoalescer.isCoalesceable("ext_catalog"))
+    XCTAssertFalse(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("ext_invoke"))
+    XCTAssertFalse(
+      ForgeBridgeReadCoalescer.shouldInvalidateReadCache(
+        "managed_api_credential_control", arguments: ["operation": "list"]))
+    XCTAssertTrue(
+      ForgeBridgeReadCoalescer.shouldInvalidateReadCache(
+        "managed_api_credential_control", arguments: ["operation": "create"]))
+    XCTAssertFalse(
+      ForgeBridgeReadCoalescer.shouldInvalidateReadCache(
+        "autopilot_control", arguments: ["action": "status"]))
+    XCTAssertGreaterThanOrEqual(
+      ForgeBridgeReadCoalescer.timeoutSeconds(for: "login_codex_chatgpt"), 135)
+    XCTAssertTrue(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("ext_mutate_def"))
+    XCTAssertTrue(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("create_requirement"))
+    XCTAssertTrue(NativeWorkspace.isReadOnlySubsystemAction("get_settings"))
+    XCTAssertTrue(NativeWorkspace.isReadOnlySubsystemAction("get_output"))
+    XCTAssertTrue(NativeWorkspace.isReadOnlySubsystemAction("list_runtime_presets"))
+    XCTAssertFalse(NativeWorkspace.isReadOnlySubsystemAction("set_settings"))
+    XCTAssertFalse(NativeWorkspace.isReadOnlySubsystemAction("update_item"))
+  }
+
+  func testReadCoalescerDoesNotCacheErrorsAndPreventsStaleCachePoisoningAcrossInvalidation()
+    async throws
+  {
+    let coalescer = ForgeBridgeReadCoalescer()
+    let attempts = LockedCounter()
+
+    // 1. Thrown errors must never be cached.
+    do {
+      _ = try await coalescer.run(key: "read_fail:{}", ttlSeconds: 5) {
+        _ = attempts.increment()
+        throw ForgeBridgeError.remote("TRANSIENT_FAILURE")
+      }
+      XCTFail("Expected error")
+    } catch {}
+    let recovered = try await coalescer.run(key: "read_fail:{}", ttlSeconds: 5) {
+      let n = attempts.increment()
+      return Data("{\"ok\":true,\"attempt\":\(n)}".utf8)
+    }
+    XCTAssertEqual(attempts.value, 2)
+    XCTAssertEqual(String(data: recovered, encoding: .utf8), "{\"ok\":true,\"attempt\":2}")
+
+    // 2. An in-flight read started before invalidateAll() must NOT populate recentCache.
+    let started = expectation(description: "slow read started")
+    let slowTask = Task {
+      try await coalescer.run(key: "read_items:{}", ttlSeconds: 5) {
+        started.fulfill()
+        try await Task.sleep(nanoseconds: 120_000_000)
+        return Data("{\"version\":1}".utf8)
+      }
+    }
+    await fulfillment(of: [started], timeout: 1.0)
+    await coalescer.invalidateAll()
+    let staleValue = try await slowTask.value
+    XCTAssertEqual(String(data: staleValue, encoding: .utf8), "{\"version\":1}")
+
+    // Next read must execute fresh instead of seeing stale version 1.
+    let freshValue = try await coalescer.run(key: "read_items:{}", ttlSeconds: 5) {
+      Data("{\"version\":2}".utf8)
+    }
+    XCTAssertEqual(String(data: freshValue, encoding: .utf8), "{\"version\":2}")
+
+    // 3. bypassCache skips recentCache and refreshes the entry.
+    let bypassed = try await coalescer.run(key: "read_items:{}", ttlSeconds: 5, bypassCache: true) {
+      Data("{\"version\":3}".utf8)
+    }
+    XCTAssertEqual(String(data: bypassed, encoding: .utf8), "{\"version\":3}")
+  }
+
+  func testPersistentWorkerRespondsPromptlyToSwiftTaskCancellation() async throws {
+    let worker = ForgeBridgePersistentWorker(arguments: ["-c", "sleep 5"])
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    let start = Date()
+    let task = Task {
+      try await worker.send(
+        executable: shell,
+        operation: "read_projects",
+        argumentsJSON: Data("{}".utf8),
+        timeoutSeconds: 5.0,
+        cancellable: true
+      )
+    }
+    try await Task.sleep(nanoseconds: 60_000_000)
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("Expected CancellationError")
+    } catch is CancellationError {
+      XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)
+    }
+    await worker.shutdown()
   }
 }
 

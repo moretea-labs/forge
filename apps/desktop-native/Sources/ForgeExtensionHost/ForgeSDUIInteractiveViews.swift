@@ -129,7 +129,7 @@ struct ForgeSDUIDataTableView: View {
           .padding(.vertical, 6)
       } else {
         ScrollView(.horizontal, showsIndicators: false) {
-          VStack(alignment: .leading, spacing: 0) {
+          LazyVStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
               ForEach(Array(currentColumns.enumerated()), id: \.offset) { _, col in
                 Text(col.label)

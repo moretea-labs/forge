@@ -21,10 +21,27 @@ public enum ForgeBrowserError: LocalizedError, Sendable {
   }
 }
 
+private final class WeakBrowserScriptHandler: NSObject, WKScriptMessageHandler {
+  weak var target: WKScriptMessageHandler?
+  init(target: WKScriptMessageHandler) { self.target = target }
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    target?.userContentController(userContentController, didReceive: message)
+  }
+}
+
 @MainActor
 final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate,
   WKScriptMessageHandler
 {
+  private struct LoadWaiter {
+    let id: UUID
+    let continuation: CheckedContinuation<Void, Error>
+    let timeoutTask: Task<Void, Never>
+  }
+
   let id: String
   let webView: WKWebView
   var snapshot: ForgeBrowserTabSnapshot
@@ -32,7 +49,7 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
   var dialogLog: [ForgeBrowserDialogRecord] = []
   var nextDialogAccept: Bool = true
   var nextDialogPromptText: String? = nil
-  private var loadContinuations: [CheckedContinuation<Void, Error>] = []
+  private var loadWaiters: [LoadWaiter] = []
   private weak var store: ForgeBrowserStore?
 
   init(
@@ -127,15 +144,18 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
         }
       })();
       """
-    controller.addUserScript(
-      WKUserScript(source: hookSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-    )
-    config.userContentController = controller
+    if popupConfiguration == nil {
+      controller.addUserScript(
+        WKUserScript(source: hookSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+      )
+      config.userContentController = controller
+    }
     // Give background tabs a realistic desktop viewport even before attaching to a window.
     self.webView = WKWebView(
       frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
     super.init()
-    controller.add(self, name: "forgeBrowserDiag")
+    controller.removeScriptMessageHandler(forName: "forgeBrowserDiag")
+    controller.add(WeakBrowserScriptHandler(target: self), name: "forgeBrowserDiag")
     webView.navigationDelegate = self
     webView.uiDelegate = self
     if popupConfiguration == nil {
@@ -170,22 +190,44 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
 
   func waitForLoad(timeoutMs: Int) async throws {
     if !webView.isLoading { return }
-    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-      loadContinuations.append(cont)
-      let currentUrl = snapshot.url
+    try Task.checkCancellation()
+    let waiterId = UUID()
+    let currentUrl = snapshot.url
+    let timeoutNs = UInt64(max(timeoutMs, 200)) * 1_000_000
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+        if Task.isCancelled {
+          cont.resume(throwing: CancellationError())
+          return
+        }
+        let timeoutTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(nanoseconds: timeoutNs)
+          guard !Task.isCancelled else { return }
+          self?.resumeLoadWaiter(
+            id: waiterId, with: .failure(ForgeBrowserError.navigationTimeout(currentUrl)))
+        }
+        loadWaiters.append(LoadWaiter(id: waiterId, continuation: cont, timeoutTask: timeoutTask))
+      }
+    } onCancel: {
       Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: UInt64(max(timeoutMs, 200)) * 1_000_000)
-        guard let self, !self.loadContinuations.isEmpty else { return }
-        self.resumeLoadWaiters(with: .failure(ForgeBrowserError.navigationTimeout(currentUrl)))
+        self?.resumeLoadWaiter(id: waiterId, with: .failure(CancellationError()))
       }
     }
   }
 
+  private func resumeLoadWaiter(id: UUID, with result: Result<Void, Error>) {
+    guard let idx = loadWaiters.firstIndex(where: { $0.id == id }) else { return }
+    let waiter = loadWaiters.remove(at: idx)
+    waiter.timeoutTask.cancel()
+    waiter.continuation.resume(with: result)
+  }
+
   private func resumeLoadWaiters(with result: Result<Void, Error>) {
-    let waiters = loadContinuations
-    loadContinuations.removeAll()
+    let waiters = loadWaiters
+    loadWaiters.removeAll()
     for waiter in waiters {
-      waiter.resume(with: result)
+      waiter.timeoutTask.cancel()
+      waiter.continuation.resume(with: result)
     }
   }
 

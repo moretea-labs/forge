@@ -21,9 +21,11 @@ extension NativeWorkspace {
     var idsToWrite: Set<String> = []
     var idsToDelete: Set<String> = []
     if includeDirtyMessages {
-      idsToWrite = dirtyThreadIds
-      for item in retained {
-        if item.id == selectedThreadId && loadedThreadIds.contains(item.id) {
+      // Never write a payload file for an unloaded/evicted stub thread; its `messages`
+      // array is empty in RAM while its real history remains on disk.
+      idsToWrite = dirtyThreadIds.intersection(loadedThreadIds)
+      for item in retained where loadedThreadIds.contains(item.id) {
+        if item.id == selectedThreadId {
           idsToWrite.insert(item.id)
         } else if item.messages.count != (item.cachedMessageCount ?? 0) {
           idsToWrite.insert(item.id)
@@ -33,8 +35,8 @@ extension NativeWorkspace {
       for idx in threads.indices where idsToWrite.contains(threads[idx].id) {
         threads[idx].cachedMessageCount = threads[idx].messages.count
       }
-      dirtyThreadIds.removeAll()
-      deletedThreadIds.removeAll()
+      dirtyThreadIds.subtract(idsToWrite)
+      deletedThreadIds.subtract(idsToDelete)
     }
 
     Self.persistenceSequenceClock &+= 1
@@ -63,9 +65,14 @@ extension NativeWorkspace {
       do {
         try await ThreadPersistenceActor.shared.persistSnapshot(snapshot)
       } catch {
-        if surfaceErrors {
-          await MainActor.run { [weak self] in
-            self?.error = "无法保存会话：\(error.localizedDescription)"
+        let failedDirtyIds = Set(snapshot.dirtyPayloads.map(\.threadId))
+        let failedDeletedIds = snapshot.deletedThreadIds
+        await MainActor.run { [weak self] in
+          guard let self else { return }
+          self.dirtyThreadIds.formUnion(failedDirtyIds.intersection(self.loadedThreadIds))
+          self.deletedThreadIds.formUnion(failedDeletedIds)
+          if surfaceErrors {
+            self.error = "无法保存会话：\(error.localizedDescription)"
           }
         }
       }
@@ -113,5 +120,12 @@ extension NativeWorkspace {
 
   func searchConversationHistory(_ query: String, limit: Int = 20) -> [ThreadSearchHit] {
     ThreadSQLiteIndexStore.searchMessages(query: query, storeURL: store, limit: limit)
+  }
+
+  func searchConversationHistoryAsync(_ query: String, limit: Int = 20) async -> [ThreadSearchHit] {
+    let storeURL = self.store
+    return await Task.detached(priority: .userInitiated) {
+      ThreadSQLiteIndexStore.searchMessages(query: query, storeURL: storeURL, limit: limit)
+    }.value
   }
 }

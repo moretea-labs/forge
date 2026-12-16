@@ -31,7 +31,7 @@ struct BrowserFindBarView: View {
             findTask = nil
             lastMatched = nil
           } else {
-            runFind(backwards: false)
+            runFind(backwards: false, debounceMs: 120)
           }
         }
 
@@ -110,11 +110,15 @@ struct BrowserFindBarView: View {
     }
   }
 
-  private func runFind(backwards: Bool) {
+  private func runFind(backwards: Bool, debounceMs: UInt64 = 0) {
     guard let tabId = store.activeTab?.id, hasQuery else { return }
     let current = query
     findTask?.cancel()
     findTask = Task {
+      if debounceMs > 0 {
+        try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+        guard !Task.isCancelled, query == current else { return }
+      }
       let matched =
         (try? await store.findInPage(tabId: tabId, query: current, backwards: backwards)) ?? false
       guard !Task.isCancelled, query == current else { return }

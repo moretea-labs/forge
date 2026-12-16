@@ -53,10 +53,10 @@ private final class ForgeDesktopServices: ObservableObject {
 }
 
 private struct ForgeRootSceneView: View {
-  @ObservedObject var workspace: NativeWorkspace
+  let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
-  @ObservedObject var mascotStore: ForgeMascotStore
-  @ObservedObject var desktopServices: ForgeDesktopServices
+  let mascotStore: ForgeMascotStore
+  let desktopServices: ForgeDesktopServices
   @Environment(\.colorScheme) private var systemColorScheme
 
   private var activeTheme: ForgeTheme {

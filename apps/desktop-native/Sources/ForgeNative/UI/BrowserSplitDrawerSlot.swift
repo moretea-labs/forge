@@ -40,7 +40,7 @@ struct BrowserPaneHeaderToggleButton: View {
 /// Self-contained shell slot that hosts `BrowserSplitDrawerView` and handles `.forgeToggleBrowserSplit`
 /// and `.forgeOpenBrowserPane` notifications from sidebar, headers, shortcuts, and `/browser` commands.
 struct BrowserSplitDrawerSlot: View {
-  @ObservedObject private var browserStore = ForgeBrowserStore.shared
+  private let browserStore = ForgeBrowserStore.shared
   @Binding var isOpen: Bool
   let destination: DetaillessDestination
   let isSettingsSurface: Bool
@@ -48,6 +48,7 @@ struct BrowserSplitDrawerSlot: View {
   var maxAvailableWidth: CGFloat? = nil
   let onSelectDestination: (DetaillessDestination) -> Void
   let onContinueInBot: (String) -> Void
+  @State private var lastPendingHandoffCount = 0
 
   var body: some View {
     Group {
@@ -79,9 +80,12 @@ struct BrowserSplitDrawerSlot: View {
         break
       }
     }
-    .onChange(of: browserStore.pendingHandoffCount) { nextCount in
-      guard nextCount > 0, destination != .browser, !isSettingsSurface else { return }
-      if let handoffTab = browserStore.tabs.first(where: { $0.controlState == .awaitingHandoff }) {
+    .onReceive(ForgeBrowserStore.shared.$tabs) { tabs in
+      let nextCount = tabs.filter { $0.controlState == .awaitingHandoff }.count
+      let prevCount = lastPendingHandoffCount
+      lastPendingHandoffCount = nextCount
+      guard nextCount > prevCount, destination != .browser, !isSettingsSurface else { return }
+      if let handoffTab = tabs.first(where: { $0.controlState == .awaitingHandoff }) {
         browserStore.selectedTabId = handoffTab.id
       }
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {

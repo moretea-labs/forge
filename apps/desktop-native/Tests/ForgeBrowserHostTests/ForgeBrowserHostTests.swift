@@ -417,4 +417,11 @@ final class ForgeBrowserHostTests: XCTestCase {
     XCTAssertFalse(session.snapshot.isLoading)
     XCTAssertEqual(session.diagnostics.last?.kind, "webcontent_terminated")
   }
+
+  func testRpcServerRejectsNegativeAndOversizedContentLengthSafely() {
+    let negative = Data("POST /rpc HTTP/1.1\r\nContent-Length: -1\r\n\r\n{}".utf8)
+    XCTAssertNil(ForgeBrowserRpcServer.parseHTTPRequest(negative))
+    let huge = Data("POST /rpc HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n{}".utf8)
+    XCTAssertNil(ForgeBrowserRpcServer.parseHTTPRequest(huge))
+  }
 }

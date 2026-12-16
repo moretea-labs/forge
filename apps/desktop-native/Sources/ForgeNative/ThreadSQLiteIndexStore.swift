@@ -57,9 +57,11 @@ enum ThreadSQLiteIndexStore {
       upsertThreadMetadata(db, entry: entry)
     }
 
-    for record in snapshot.dirtyPayloads {
-      let title = titleById[record.threadId] ?? ""
-      replaceThreadMessages(db, threadId: record.threadId, title: title, messages: record.messages)
+    if !snapshot.dirtyPayloads.isEmpty {
+      for record in snapshot.dirtyPayloads {
+        let title = titleById[record.threadId] ?? ""
+        replaceThreadMessages(db, threadId: record.threadId, title: title, messages: record.messages)
+      }
     }
 
     if exec(db, "COMMIT;") {
@@ -91,6 +93,7 @@ enum ThreadSQLiteIndexStore {
       return []
     }
     defer { sqlite3_close(db) }
+    _ = exec(db, "PRAGMA busy_timeout=2000;")
 
     let cappedLimit = max(1, min(limit, 100))
     if let ftsQuery = buildFTSQuery(trimmed) {
@@ -202,19 +205,33 @@ enum ThreadSQLiteIndexStore {
       INSERT INTO thread_messages_fts (thread_id, message_id, title, text)
       VALUES (?, ?, ?, ?);
       """
+    var msgStmt: OpaquePointer?
+    var ftsStmt: OpaquePointer?
+    let hasMsgStmt = sqlite3_prepare_v2(db, insertMsg, -1, &msgStmt, nil) == SQLITE_OK
+    let hasFtsStmt = sqlite3_prepare_v2(db, insertFts, -1, &ftsStmt, nil) == SQLITE_OK
+    defer {
+      if let msgStmt { sqlite3_finalize(msgStmt) }
+      if let ftsStmt { sqlite3_finalize(ftsStmt) }
+    }
     for msg in messages {
-      runPrepared(db, insertMsg) { stmt in
+      if hasMsgStmt, let stmt = msgStmt {
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
         bindText(stmt, 1, msg.id)
         bindText(stmt, 2, threadId)
         bindText(stmt, 3, msg.role)
         bindText(stmt, 4, msg.text)
         sqlite3_bind_double(stmt, 5, msg.createdAt.timeIntervalSince1970)
+        _ = sqlite3_step(stmt)
       }
-      runPrepared(db, insertFts) { stmt in
+      if hasFtsStmt, let stmt = ftsStmt {
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
         bindText(stmt, 1, threadId)
         bindText(stmt, 2, msg.id)
         bindText(stmt, 3, title)
         bindText(stmt, 4, msg.text)
+        _ = sqlite3_step(stmt)
       }
     }
   }
@@ -267,17 +284,24 @@ enum ThreadSQLiteIndexStore {
     return hits
   }
 
+  private static func escapeLikePattern(_ query: String) -> String {
+    query
+      .replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "%", with: "\\%")
+      .replacingOccurrences(of: "_", with: "\\_")
+  }
+
   private static func queryFallbackLike(
     _ db: OpaquePointer,
     query: String,
     limit: Int
   ) -> [ThreadSearchHit] {
-    let pattern = "%\(query)%"
+    let pattern = "%\(escapeLikePattern(query))%"
     let sql = """
       SELECT tm.thread_id, tm.id, COALESCE(t.title, ''), substr(tm.text, 1, 140)
       FROM thread_messages tm
       LEFT JOIN threads t ON t.id = tm.thread_id
-      WHERE tm.text LIKE ? OR t.title LIKE ?
+      WHERE tm.text LIKE ? ESCAPE '\\' OR t.title LIKE ? ESCAPE '\\'
       ORDER BY tm.created_at DESC
       LIMIT ?;
       """
@@ -290,16 +314,45 @@ enum ThreadSQLiteIndexStore {
     sqlite3_bind_int(stmt, 3, Int32(limit))
 
     var hits: [ThreadSearchHit] = []
+    var seenThreadIds = Set<String>()
     while sqlite3_step(stmt) == SQLITE_ROW {
       let threadId = columnText(stmt, 0) ?? ""
       let messageId = columnText(stmt, 1)
       let title = columnText(stmt, 2) ?? ""
       let snippet = columnText(stmt, 3) ?? ""
       if !threadId.isEmpty {
+        seenThreadIds.insert(threadId)
         hits.append(
           ThreadSearchHit(
             threadId: threadId, messageId: messageId, title: title, snippet: snippet
           ))
+      }
+    }
+    if hits.count < limit {
+      let titleSql = """
+        SELECT id, title, COALESCE(last_preview, '')
+        FROM threads
+        WHERE title LIKE ? ESCAPE '\\'
+        ORDER BY updated_at DESC
+        LIMIT ?;
+        """
+      var titleStmt: OpaquePointer?
+      if sqlite3_prepare_v2(db, titleSql, -1, &titleStmt, nil) == SQLITE_OK, let titleStmt {
+        defer { sqlite3_finalize(titleStmt) }
+        bindText(titleStmt, 1, pattern)
+        sqlite3_bind_int(titleStmt, 2, Int32(limit))
+        while hits.count < limit && sqlite3_step(titleStmt) == SQLITE_ROW {
+          let threadId = columnText(titleStmt, 0) ?? ""
+          let title = columnText(titleStmt, 1) ?? ""
+          let preview = columnText(titleStmt, 2) ?? ""
+          if !threadId.isEmpty && !seenThreadIds.contains(threadId) {
+            seenThreadIds.insert(threadId)
+            hits.append(
+              ThreadSearchHit(
+                threadId: threadId, messageId: nil, title: title, snippet: preview
+              ))
+          }
+        }
       }
     }
     return hits

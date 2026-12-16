@@ -1,5 +1,33 @@
 import Foundation
+import Foundation
 import SwiftUI
+
+final class ForgeSDUIDocumentBox: NSObject {
+  let document: ForgeSDUIDocument?
+  init(_ document: ForgeSDUIDocument?) { self.document = document }
+}
+
+public enum ForgeSDUIDocumentCache {
+  private static let cache: NSCache<NSString, ForgeSDUIDocumentBox> = {
+    let c = NSCache<NSString, ForgeSDUIDocumentBox>()
+    c.countLimit = 96
+    return c
+  }()
+
+  public static func parse(payloadJSON: String, manifestTemplate: String?) -> ForgeSDUIDocument? {
+    let keyString = "\(manifestTemplate ?? "")\u{1F}\(payloadJSON)"
+    let key = keyString as NSString
+    if let cached = cache.object(forKey: key) {
+      return cached.document
+    }
+    let parsed = ForgeSDUIDocument.parse(
+      payloadJSON: payloadJSON, manifestTemplate: manifestTemplate)
+    if keyString.utf8.count <= 262_144 {
+      cache.setObject(ForgeSDUIDocumentBox(parsed), forKey: key)
+    }
+    return parsed
+  }
+}
 
 public struct ForgeComponentPayload: Equatable, Sendable {
   public let componentId: String
@@ -170,20 +198,20 @@ public struct ForgeComponentHostBlockView: View {
     self.onRepairComponent = onRepairComponent
   }
 
-  private var sduiDocument: ForgeSDUIDocument? {
+  private func resolveSDUIDocument() -> ForgeSDUIDocument? {
     if let manifest, manifest.enabled, manifest.renderer == .declarativeJSON {
-      return ForgeSDUIDocument.parse(
+      return ForgeSDUIDocumentCache.parse(
         payloadJSON: payload.payloadJSON,
         manifestTemplate: manifest.template
       )
     }
     if manifest == nil {
-      return ForgeSDUIDocument.parse(payloadJSON: payload.payloadJSON)
+      return ForgeSDUIDocumentCache.parse(payloadJSON: payload.payloadJSON, manifestTemplate: nil)
     }
     return nil
   }
 
-  private var headerTitle: String {
+  private func headerTitle(for sduiDocument: ForgeSDUIDocument?) -> String {
     if let title = manifest?.title, !title.isEmpty { return title }
     if let docTitle = sduiDocument?.title, !docTitle.isEmpty { return docTitle }
     if payload.componentId == "declarative_json" { return "结构化卡片" }
@@ -191,13 +219,14 @@ public struct ForgeComponentHostBlockView: View {
   }
 
   public var body: some View {
+    let resolvedSDUIDocument = resolveSDUIDocument()
     VStack(alignment: .leading, spacing: showHeader ? 10 : 0) {
       if showHeader {
         HStack(spacing: 8) {
           Image(systemName: "square.grid.2x2.fill")
             .font(.system(size: 11))
             .foregroundStyle(Color.accentColor)
-          Text(headerTitle)
+          Text(headerTitle(for: resolvedSDUIDocument))
             .font(.system(size: 12, weight: .semibold))
           if let manifest {
             Text("v\(manifest.version)")
@@ -206,7 +235,7 @@ public struct ForgeComponentHostBlockView: View {
               .padding(.horizontal, 6)
               .padding(.vertical, 2)
               .background(Color.secondary.opacity(0.12), in: Capsule())
-          } else if sduiDocument != nil {
+          } else if resolvedSDUIDocument != nil {
             Text("SDUI 原生")
               .font(.system(size: 10, weight: .medium))
               .foregroundStyle(.secondary)
@@ -270,7 +299,7 @@ public struct ForgeComponentHostBlockView: View {
           onInvoke: onInvoke
         )
         .frame(minHeight: 120, maxHeight: 320)
-      } else if let sduiDocument {
+      } else if let sduiDocument = resolvedSDUIDocument {
         ForgeSDUIRenderView(
           document: sduiDocument,
           onAction: onAction,

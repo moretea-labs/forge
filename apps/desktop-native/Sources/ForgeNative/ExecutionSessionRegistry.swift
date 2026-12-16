@@ -100,6 +100,11 @@ final class ExecutionSessionRegistry: ObservableObject {
     recomputeRunningSets()
   }
 
+  func removeIdleStreamState(for threadId: String) {
+    guard sessionsByThreadId[threadId] == nil else { return }
+    streamStatesByThreadId.removeValue(forKey: threadId)
+  }
+
   func cancelSession(threadId: String) {
     guard let session = sessionsByThreadId[threadId] else { return }
     if session.knowledgeRecallPending {

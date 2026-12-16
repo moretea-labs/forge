@@ -9,6 +9,7 @@ struct SubsystemFloatingBotDock: View {
   let subsystemTitle: String
   let onSubmitQuestion: (String) -> Void
   let onReturnToChat: () -> Void
+  var onDismiss: (() -> Void)? = nil
 
   @State private var expanded = true
   @State private var promptText = ""
@@ -51,8 +52,12 @@ struct SubsystemFloatingBotDock: View {
             .help("回到原入口页")
 
             Button {
-              withAnimation(.easeInOut(duration: 0.16)) {
-                expanded = false
+              if let onDismiss {
+                onDismiss()
+              } else {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                  expanded = false
+                }
               }
             } label: {
               ForgeIcon(.chevronDown, size: 10.5)

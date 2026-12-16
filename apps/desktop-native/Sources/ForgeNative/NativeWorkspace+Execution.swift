@@ -169,11 +169,14 @@ extension NativeWorkspace {
       guard !output.isEmpty else {
         throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_RESPONSE_MISSING")
       }
-      draft = Self.draftWithAgentProfileReport(
-        profileName: context.name,
-        report: output,
-        currentDraft: draft
-      )
+      if selectedThreadId == id {
+        draft = Self.draftWithAgentProfileReport(
+          profileName: context.name, report: output, currentDraft: draft)
+      } else if let idx = threads.firstIndex(where: { $0.id == id }) {
+        threads[idx].pendingDraft = Self.draftWithAgentProfileReport(
+          profileName: context.name, report: output, currentDraft: threads[idx].pendingDraft ?? "")
+        persist()
+      }
       self.error = nil
     } catch {
       self.error = "Agent Profile 咨询失败：\(error.localizedDescription)"
@@ -292,6 +295,7 @@ extension NativeWorkspace {
     draftSaveTask?.cancel()
     threads[index].pendingClientTurn = PendingClientTurn(id: turnId, thread: previousThread)
     if !usingPromptOverride {
+      composerState.text = ""
       threads[index].pendingDraft = nil
       threads[index].pendingImagePaths = nil
       threads[index].pendingContextPaths = nil
@@ -307,10 +311,12 @@ extension NativeWorkspace {
       ))
     if threads[index].messages.count == 1 { threads[index].title = String(prompt.prefix(46)) }
     threads[index].updatedAt = Date()
+    dirtyThreadIds.insert(id)
     // No model request is started unless the write-ahead marker and original
     // user message are durable. Preserve draft and attachments on failure.
     guard await persistDurable() else {
-      threads[index] = previousThread
+      if let idx = threads.firstIndex(where: { $0.id == id }) { threads[idx] = previousThread }
+      if !usingPromptOverride && selectedThreadId == id { composerState.text = previousThread.pendingDraft ?? prompt }
       return
     }
     activeConversationGeneration &+= 1
@@ -431,13 +437,12 @@ extension NativeWorkspace {
       threads[current].updatedAt = Date()
       guard await persistDurable() else { return }
       error = nil
-      await refreshAgentChanges()
-      if resolvedRequirementId != nil {
-        await loadGlobalActivity()
-      }
-      if Self.turnMayHaveUpdatedExtensions(activityEvents: activityEvents, answer: answer) {
-        _ = await refreshExtensionCatalog()
-      }
+      let shouldRefreshDiff = threads[current].repoId == repoId
+      let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(activityEvents: activityEvents, answer: answer)
+      async let diffTask: Void = { if shouldRefreshDiff { await self.refreshAgentChanges() } }()
+      async let activityTask: Void = { if resolvedRequirementId != nil { await self.loadGlobalActivity() } }()
+      async let extTask: Void = { if shouldRefreshExt { _ = await self.refreshExtensionCatalog() } }()
+      _ = await (diffTask, activityTask, extTask)
     } catch {
       // Keep the failed user message and its tool evidence as truthful history.
       // Never auto-resend because a tool may have produced a side effect.

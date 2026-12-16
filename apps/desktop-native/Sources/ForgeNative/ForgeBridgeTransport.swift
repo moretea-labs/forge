@@ -1,158 +1,5 @@
 import Foundation
 
-enum ForgeBridgeError: LocalizedError {
-  case missingHelper, invalidResponse
-  case remote(String)
-  var errorDescription: String? {
-    switch self {
-    case .missingHelper: return "Native Forge helper is missing from the app bundle."
-    case .invalidResponse: return "Native Forge bridge returned an invalid result."
-    case .remote(let message): return message
-    }
-  }
-}
-
-/// Bounded thread-safe ring buffer capturing child `stderr` without pipe-buffer deadlocks (P1-1).
-final class ForgeBridgeStderrBuffer: @unchecked Sendable {
-  private let lock = NSLock()
-  private let maxBytes: Int
-  private var storage = Data()
-  private var handle: FileHandle?
-
-  init(maxBytes: Int = 16_384) {
-    self.maxBytes = maxBytes
-  }
-
-  func attach(to pipe: Pipe) {
-    let reading = pipe.fileHandleForReading
-    lock.lock()
-    handle = reading
-    lock.unlock()
-    reading.readabilityHandler = { [weak self] fileHandle in
-      let data = fileHandle.availableData
-      if data.isEmpty {
-        fileHandle.readabilityHandler = nil
-        return
-      }
-      self?.append(data)
-    }
-  }
-
-  func append(_ data: Data) {
-    guard !data.isEmpty else { return }
-    lock.lock()
-    storage.append(data)
-    if storage.count > maxBytes {
-      storage.removeFirst(storage.count - maxBytes)
-    }
-    lock.unlock()
-  }
-
-  func snapshotText() -> String? {
-    lock.lock()
-    let data = storage
-    lock.unlock()
-    guard !data.isEmpty else { return nil }
-    let text = String(decoding: data, as: UTF8.self)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return text.isEmpty ? nil : text
-  }
-
-  func detach() {
-    lock.lock()
-    let current = handle
-    handle = nil
-    lock.unlock()
-    current?.readabilityHandler = nil
-  }
-}
-
-final class ForgeApiTurn: @unchecked Sendable {
-  private let child: Process
-  private let input: FileHandle
-  private let output: FileHandle
-  private let stderrBuffer: ForgeBridgeStderrBuffer?
-  private let writeLock = NSLock()
-  private var cancelSent = false
-
-  init(
-    child: Process,
-    input: FileHandle,
-    output: FileHandle,
-    stderrBuffer: ForgeBridgeStderrBuffer? = nil
-  ) {
-    self.child = child
-    self.input = input
-    self.output = output
-    self.stderrBuffer = stderrBuffer
-  }
-
-  func cancel() {
-    writeLock.lock()
-    defer { writeLock.unlock() }
-    guard !cancelSent, child.isRunning else { return }
-    cancelSent = true
-    guard let data = "{\"action\":\"cancel\"}\n".data(using: .utf8) else { return }
-    input.write(data)
-  }
-
-  static func decodeEvent(_ data: Data) -> [String: Any]? {
-    guard !data.isEmpty,
-      let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      value["type"] as? String != nil
-    else { return nil }
-    return value
-  }
-
-  func wait(onProgress: @escaping ([String: Any]) async -> Void) async throws -> [String: Any] {
-    try await Task.detached(priority: .userInitiated) { [child, input, output, stderrBuffer] in
-      var buffer = Data()
-      var result: [String: Any]?
-      var remoteError: String?
-
-      func consume(_ line: Data) async {
-        guard let event = Self.decodeEvent(line), let type = event["type"] as? String else {
-          return
-        }
-        if type == "progress", let payload = event["data"] as? [String: Any] {
-          await onProgress(payload)
-        } else if type == "result", let ok = event["ok"] as? Bool {
-          if ok {
-            result = event["data"] as? [String: Any]
-          } else {
-            remoteError = event["error"] as? String ?? "FORGE_NATIVE_API_ERROR"
-          }
-        }
-      }
-
-      while true {
-        let chunk = try output.read(upToCount: 4096) ?? Data()
-        if chunk.isEmpty { break }
-        buffer.append(chunk)
-        let newline = Data([0x0A])
-        while let range = buffer.range(of: newline) {
-          let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-          buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-          await consume(line)
-        }
-      }
-      if !buffer.isEmpty { await consume(buffer) }
-      try? input.close()
-      child.waitUntilExit()
-      stderrBuffer?.detach()
-      guard child.terminationStatus == 0 else {
-        if let stderrTail = stderrBuffer?.snapshotText(), !stderrTail.isEmpty {
-          throw ForgeBridgeError.remote(String(stderrTail.suffix(600)))
-        }
-        throw ForgeBridgeError.invalidResponse
-      }
-      if let remoteError { throw ForgeBridgeError.remote(remoteError) }
-      guard let result else { throw ForgeBridgeError.invalidResponse }
-      return result
-    }.value
-  }
-}
-
 final class ForgeBridgeChildProcess: @unchecked Sendable {
   let process: Process
   private let lock = NSLock()
@@ -185,56 +32,147 @@ final class ForgeBridgeChildProcess: @unchecked Sendable {
 
 actor ForgeBridgeReadCoalescer {
   static let shared = ForgeBridgeReadCoalescer()
-  static let defaultCacheTTLSeconds: TimeInterval = 2.0
+  static let defaultCacheTTLSeconds: TimeInterval = 4.0
 
   private struct CacheEntry {
     let data: Data
     let expiresAt: Date
   }
 
-  private var inFlight: [String: Task<Data, Error>] = [:]
+  private struct InFlightEntry {
+    let id: UUID
+    let task: Task<Data, Error>
+    let epoch: UInt64
+    var waiters: Int
+  }
+
+  private var inFlight: [String: InFlightEntry] = [:]
   private var recentCache: [String: CacheEntry] = [:]
+  private var invalidationEpoch: UInt64 = 0
 
   static func isCoalesceable(_ name: String) -> Bool {
     name.hasPrefix("read_") || name == "project_list" || name == "project_get"
-      || name == "ext_catalog"
+      || name == "project_resolve" || name == "ext_catalog" || name == "ext_subsystem_ui"
+  }
+
+  static func ttlSeconds(for operation: String) -> TimeInterval {
+    if operation == "ext_subsystem_ui" || operation == "ext_catalog" {
+      return 12.0
+    }
+    return defaultCacheTTLSeconds
+  }
+
+  static func shouldInvalidateReadCache(_ name: String) -> Bool {
+    shouldInvalidateReadCache(name, arguments: [:])
+  }
+
+  static func shouldInvalidateReadCache(_ name: String, arguments: [String: Any]) -> Bool {
+    if isCoalesceable(name) { return false }
+    if name == "ext_invoke" || name == "runtime_process_wait"
+      || name == "runtime_cleanup_preview" || name == "verify_recovery_runtime"
+      || name == "run_local_security_scan"
+    {
+      return false
+    }
+    if name == "managed_api_credential_control" {
+      let op = (arguments["operation"] as? String ?? "").lowercased()
+      if op == "list" || op == "status" { return false }
+    }
+    if name == "autopilot_control" {
+      let action = (arguments["action"] as? String ?? "").lowercased()
+      if action == "status" { return false }
+    }
+    if name == "global_backup" {
+      let action = (arguments["action"] as? String ?? "").lowercased()
+      if action == "inspect" || action == "preview_restore" { return false }
+    }
+    return true
   }
 
   static func timeoutSeconds(for operation: String) -> TimeInterval {
+    if operation == "login_codex_chatgpt" { return 140 }
     if operation == "read_connection_status" || operation == "read_github_project_items" {
       return 25
     }
-    if isCoalesceable(operation) {
-      return 20
-    }
+    if isCoalesceable(operation) { return 20 }
     return ForgeBridgePersistentWorker.defaultTimeoutSeconds
   }
 
   func invalidateAll() {
+    invalidationEpoch &+= 1
     recentCache.removeAll()
+    inFlight.removeAll()
+  }
+
+  private func releaseWaiter(key: String, entryId: UUID) {
+    guard var entry = inFlight[key], entry.id == entryId else { return }
+    entry.waiters -= 1
+    if entry.waiters <= 0 {
+      inFlight.removeValue(forKey: key)
+      entry.task.cancel()
+    } else {
+      inFlight[key] = entry
+    }
   }
 
   func run(
     key: String,
     ttlSeconds: TimeInterval = ForgeBridgeReadCoalescer.defaultCacheTTLSeconds,
+    bypassCache: Bool = false,
     operation: @Sendable @escaping () async throws -> Data
   ) async throws -> Data {
+    try Task.checkCancellation()
     let now = Date()
-    if ttlSeconds > 0, let cached = recentCache[key], cached.expiresAt > now {
+    if !bypassCache, ttlSeconds > 0, let cached = recentCache[key], cached.expiresAt > now {
       return cached.data
     }
-    if let existing = inFlight[key] {
-      return try await existing.value
+
+    let entry: InFlightEntry
+    if !bypassCache, var existing = inFlight[key], existing.epoch == invalidationEpoch {
+      existing.waiters += 1
+      inFlight[key] = existing
+      entry = existing
+    } else {
+      let epoch = invalidationEpoch
+      let created = InFlightEntry(
+        id: UUID(),
+        task: Task { try await operation() },
+        epoch: epoch,
+        waiters: 1
+      )
+      inFlight[key] = created
+      entry = created
     }
-    let task = Task { try await operation() }
-    inFlight[key] = task
-    defer { inFlight[key] = nil }
-    let data = try await task.value
-    if ttlSeconds > 0 {
-      if recentCache.count >= 64 {
-        recentCache = recentCache.filter { $0.value.expiresAt > now }
+
+    let waiterTask = Task { try await entry.task.value }
+    let data: Data
+    do {
+      data = try await withTaskCancellationHandler {
+        try await waiterTask.value
+      } onCancel: {
+        waiterTask.cancel()
       }
-      recentCache[key] = CacheEntry(data: data, expiresAt: Date().addingTimeInterval(ttlSeconds))
+    } catch {
+      releaseWaiter(key: key, entryId: entry.id)
+      throw error
+    }
+
+    if inFlight[key]?.id == entry.id {
+      inFlight.removeValue(forKey: key)
+    }
+    if ttlSeconds > 0, invalidationEpoch == entry.epoch {
+      let storeNow = Date()
+      if recentCache.count >= 64 {
+        recentCache = recentCache.filter { $0.value.expiresAt > storeNow }
+        if recentCache.count >= 64 {
+          let sortedKeys = recentCache.sorted { $0.value.expiresAt < $1.value.expiresAt }.map(\.key)
+          for staleKey in sortedKeys.prefix(recentCache.count - 47) {
+            recentCache.removeValue(forKey: staleKey)
+          }
+        }
+      }
+      recentCache[key] = CacheEntry(
+        data: data, expiresAt: storeNow.addingTimeInterval(ttlSeconds))
     }
     return data
   }
@@ -244,11 +182,18 @@ actor ForgeBridgePersistentWorker {
   static let shared = ForgeBridgePersistentWorker()
   static let defaultTimeoutSeconds: TimeInterval = 95
 
+  private enum StreamEvent: Sendable {
+    case line(Data)
+    case eof
+  }
+
   private let arguments: [String]
+  private var generation: UInt64 = 0
   private var process: Process?
   private var stdinHandle: FileHandle?
+  private var writeQueue: DispatchQueue?
+  private var consumerTask: Task<Void, Never>?
   private var stderrBuffer: ForgeBridgeStderrBuffer?
-  private var readerTask: Task<Void, Never>?
   private var pending: [String: CheckedContinuation<Data, Error>] = [:]
   private var timeoutTasks: [String: Task<Void, Never>] = [:]
   private var nextId: UInt64 = 1
@@ -261,17 +206,23 @@ actor ForgeBridgePersistentWorker {
     executable: URL,
     operation: String,
     argumentsJSON: Data,
-    timeoutSeconds: TimeInterval = ForgeBridgePersistentWorker.defaultTimeoutSeconds
+    timeoutSeconds: TimeInterval = ForgeBridgePersistentWorker.defaultTimeoutSeconds,
+    cancellable: Bool = false
   ) async throws -> Data {
+    try Task.checkCancellation()
     try ensureRunning(executable: executable)
     let reqId = "w-\(nextId)"
     nextId &+= 1
+    let activeGeneration = generation
 
     let escapedOp =
       (try? JSONSerialization.data(withJSONObject: [operation]))
       .flatMap { String(data: $0, encoding: .utf8) }
       .map { String($0.dropFirst().dropLast()) } ?? "\"\(operation)\""
-    var line = Data("{\"id\":\"\(reqId)\",\"operation\":\(escapedOp),\"arguments\":".utf8)
+    let timeoutMs = Int(max(50, timeoutSeconds * 1000))
+    var line = Data(
+      "{\"id\":\"\(reqId)\",\"operation\":\(escapedOp),\"timeoutMs\":\(timeoutMs),\"arguments\":".utf8
+    )
     line.append(argumentsJSON)
     line.append(Data("}\n".utf8))
     guard line.count <= 1_048_575 else {
@@ -279,42 +230,67 @@ actor ForgeBridgePersistentWorker {
     }
 
     let timeoutNs = UInt64(max(0.05, timeoutSeconds) * 1_000_000_000)
-    return try await withCheckedThrowingContinuation { continuation in
-      pending[reqId] = continuation
-      timeoutTasks[reqId] = Task { [weak self] in
-        try? await Task.sleep(nanoseconds: timeoutNs)
-        guard !Task.isCancelled else { return }
-        await self?.failPending(
-          reqId: reqId,
-          error: ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_TIMEOUT")
-        )
-      }
-      do {
-        guard let stdinHandle else {
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if Task.isCancelled {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        pending[reqId] = continuation
+        timeoutTasks[reqId] = Task { [weak self] in
+          try? await Task.sleep(nanoseconds: timeoutNs)
+          guard !Task.isCancelled else { return }
+          await self?.failPending(
+            reqId: reqId,
+            error: ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_TIMEOUT"),
+            sendCancelFrame: cancellable
+          )
+        }
+        guard let stdinHandle, let writeQueue else {
           failPending(reqId: reqId, error: ForgeBridgeError.invalidResponse)
           return
         }
-        try stdinHandle.write(contentsOf: line)
-      } catch {
-        failPending(reqId: reqId, error: ForgeBridgeError.invalidResponse)
-        handleWorkerTermination()
+        let payload = line
+        writeQueue.async { [weak self] in
+          do {
+            try stdinHandle.write(contentsOf: payload)
+          } catch {
+            Task { [weak self] in
+              await self?.handleWriteFailure(reqId: reqId, generation: activeGeneration)
+            }
+          }
+        }
+      }
+    } onCancel: {
+      Task { [weak self] in
+        await self?.failPending(
+          reqId: reqId, error: CancellationError(), sendCancelFrame: cancellable)
       }
     }
   }
 
   func shutdown() {
-    handleWorkerTermination()
+    handleWorkerTermination(generation: nil)
   }
 
-  private func failPending(reqId: String, error: Error) {
+  private func handleWriteFailure(reqId: String, generation expectedGen: UInt64) {
+    failPending(reqId: reqId, error: ForgeBridgeError.invalidResponse)
+    handleWorkerTermination(generation: expectedGen)
+  }
+
+  private func failPending(reqId: String, error: Error, sendCancelFrame: Bool = false) {
     timeoutTasks.removeValue(forKey: reqId)?.cancel()
     guard let continuation = pending.removeValue(forKey: reqId) else { return }
+    if sendCancelFrame, let stdinHandle, let writeQueue {
+      let frame = Data("{\"cancel\":\"\(reqId)\"}\n".utf8)
+      writeQueue.async { try? stdinHandle.write(contentsOf: frame) }
+    }
     continuation.resume(throwing: error)
   }
 
   private func ensureRunning(executable: URL) throws {
     if let process, process.isRunning, stdinHandle != nil { return }
-    handleWorkerTermination()
+    handleWorkerTermination(generation: nil)
 
     let child = Process()
     child.executableURL = executable
@@ -324,38 +300,68 @@ actor ForgeBridgePersistentWorker {
     let stderrPipe = Pipe()
     let stderrCapture = ForgeBridgeStderrBuffer()
     stderrCapture.attach(to: stderrPipe)
-    child.standardInput = input
-    child.standardOutput = output
-    child.standardError = stderrPipe
-    try child.run()
+    do {
+      child.standardInput = input
+      child.standardOutput = output
+      child.standardError = stderrPipe
+      try child.run()
+    } catch {
+      stderrCapture.detach()
+      throw error
+    }
+
+    generation &+= 1
+    let workerGen = generation
+    let stdinWriter = input.fileHandleForWriting
+    let stdoutReader = output.fileHandleForReading
+    let stdinQueue = DispatchQueue(
+      label: "com.forge.native.bridge.stdin.\(workerGen)", qos: .userInitiated)
+    let stdoutQueue = DispatchQueue(
+      label: "com.forge.native.bridge.stdout.\(workerGen)", qos: .userInitiated)
 
     self.process = child
-    self.stdinHandle = input.fileHandleForWriting
+    self.stdinHandle = stdinWriter
+    self.writeQueue = stdinQueue
     self.stderrBuffer = stderrCapture
-    let stdoutHandle = output.fileHandleForReading
 
-    self.readerTask = Task.detached(priority: .userInitiated) { [weak self] in
-      var buffer = Data()
-      let newline = Data([0x0A])
-      while true {
-        let chunk = (try? stdoutHandle.read(upToCount: 8192)) ?? Data()
-        if chunk.isEmpty { break }
-        buffer.append(chunk)
-        while let range = buffer.range(of: newline) {
-          let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-          buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-          await self?.deliverLine(line)
+    let stream = AsyncStream<StreamEvent> { continuation in
+      stdoutQueue.async {
+        defer {
+          try? stdoutReader.close()
+          continuation.yield(.eof)
+          continuation.finish()
+        }
+        var buffer = Data()
+        let newline = Data([0x0A])
+        while true {
+          let chunk = (try? stdoutReader.read(upToCount: 65_536)) ?? Data()
+          if chunk.isEmpty { break }
+          buffer.append(chunk)
+          while let range = buffer.range(of: newline) {
+            let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
+            buffer.removeSubrange(buffer.startIndex..<range.upperBound)
+            if !line.isEmpty { continuation.yield(.line(line)) }
+          }
+        }
+        if !buffer.isEmpty { continuation.yield(.line(buffer)) }
+      }
+    }
+
+    self.consumerTask = Task { [weak self] in
+      for await event in stream {
+        guard let self else { break }
+        switch event {
+        case .line(let line):
+          await self.deliverLine(line, generation: workerGen)
+        case .eof:
+          await self.handleWorkerTermination(generation: workerGen)
         }
       }
-      if !buffer.isEmpty {
-        await self?.deliverLine(buffer)
-      }
-      await self?.handleWorkerTermination()
     }
   }
 
-  private func deliverLine(_ line: Data) {
-    guard !line.isEmpty,
+  private func deliverLine(_ line: Data, generation expectedGen: UInt64) {
+    guard expectedGen == generation, !line.isEmpty,
       let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let reqId = obj["id"] as? String
     else { return }
@@ -364,18 +370,32 @@ actor ForgeBridgePersistentWorker {
     continuation.resume(returning: line)
   }
 
-  private func handleWorkerTermination() {
-    readerTask?.cancel()
-    readerTask = nil
-    try? stdinHandle?.close()
+  private func handleWorkerTermination(generation expectedGen: UInt64?) {
+    if let expectedGen, expectedGen != generation { return }
+    generation &+= 1
+    consumerTask?.cancel()
+    consumerTask = nil
+    let oldStdin = stdinHandle
+    let oldWriteQueue = writeQueue
     stdinHandle = nil
-    stderrBuffer?.detach()
-    let stderrTail = stderrBuffer?.snapshotText()
-    stderrBuffer = nil
-    if let process, process.isRunning {
-      process.terminate()
+    writeQueue = nil
+    if let oldStdin {
+      if let oldWriteQueue {
+        oldWriteQueue.async { try? oldStdin.close() }
+      } else {
+        try? oldStdin.close()
+      }
     }
-    process = nil
+    let stderrTail = stderrBuffer?.snapshotText()
+    stderrBuffer?.detach()
+    stderrBuffer = nil
+    if let oldProcess = process {
+      process = nil
+      DispatchQueue.global(qos: .utility).async {
+        if oldProcess.isRunning { oldProcess.terminate() }
+        oldProcess.waitUntilExit()
+      }
+    }
     for (_, task) in timeoutTasks { task.cancel() }
     timeoutTasks.removeAll()
     let stranded = pending

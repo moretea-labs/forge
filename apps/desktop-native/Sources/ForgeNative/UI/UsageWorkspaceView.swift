@@ -23,16 +23,26 @@ struct UsageWorkspaceView: View {
     let seriesDimension: UsageDimension
     let threadCount: Int
     let totalMessages: Int
-    let botCount: Int
+    let totalTokens: Int
+    let botSignature: [String]
   }
 
   private var snapshotCacheKey: SnapshotCacheKey {
-    SnapshotCacheKey(
+    var msgCount = 0
+    var tokenSum = 0
+    for thread in threads {
+      msgCount += thread.messages.count
+      for msg in thread.messages {
+        tokenSum &+= msg.usage?.totalTokens ?? 0
+      }
+    }
+    return SnapshotCacheKey(
       filter: filter,
       seriesDimension: seriesDimension,
       threadCount: threads.count,
-      totalMessages: threads.reduce(0) { $0 + $1.messages.count },
-      botCount: bots.count
+      totalMessages: msgCount,
+      totalTokens: tokenSum,
+      botSignature: bots.map { "\($0.id):\($0.name)" }
     )
   }
 

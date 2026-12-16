@@ -28,7 +28,6 @@ struct ForgeCommandPaletteOverlay: View {
   @ObservedObject var model: NativeWorkspace
   let enabledSubsystems: [ForgeExtensionRegistryEntry]
   @Binding var isPresented: Bool
-  @Binding var commandQuery: String
   @Binding var activeSubsystemId: String?
   @Binding var settingsTab: SettingsTab
   @Binding var activityFilter: ActivityFilterTab
@@ -38,14 +37,18 @@ struct ForgeCommandPaletteOverlay: View {
   @EnvironmentObject var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
   @FocusState private var commandInputFocused: Bool
+  @State private var commandQuery = ""
   @State private var category: CommandPaletteCategory = .all
   @State private var selectedIndex = 0
+  @State private var cachedFtsHits: [ThreadSearchHit] = []
 
   var body: some View {
-    let q = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let q = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let quickActions = buildQuickActions()
     let matchedActions = quickActions.filter {
-      q.isEmpty || $0.title.lowercased().contains(q) || $0.keywords.lowercased().contains(q)
+      q.isEmpty
+        || $0.title.localizedCaseInsensitiveContains(q)
+        || $0.keywords.localizedCaseInsensitiveContains(q)
     }
     let entries = buildEntries(query: q, matchedActions: matchedActions)
     let clampedIndex = entries.isEmpty ? 0 : min(max(selectedIndex, 0), entries.count - 1)
@@ -95,7 +98,21 @@ struct ForgeCommandPaletteOverlay: View {
           commandInputFocused = true
           selectedIndex = 0
         }
-        .onChange(of: commandQuery) { _ in selectedIndex = 0 }
+        .onChange(of: commandQuery) { _ in
+          selectedIndex = 0
+        }
+        .task(id: commandQuery) {
+          let trimmed = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !trimmed.isEmpty else {
+            cachedFtsHits = []
+            return
+          }
+          try? await Task.sleep(for: .milliseconds(90))
+          guard !Task.isCancelled else { return }
+          let hits = await model.searchConversationHistoryAsync(trimmed, limit: 8)
+          guard !Task.isCancelled else { return }
+          cachedFtsHits = hits
+        }
         .onChange(of: category) { _ in selectedIndex = 0 }
         .padding(.horizontal, 14)
         .frame(height: 46)
@@ -104,48 +121,57 @@ struct ForgeCommandPaletteOverlay: View {
           .fill(theme.strokes.hairline.color)
           .frame(height: 0.5)
 
-        ForgeScrollView {
-          LazyVStack(alignment: .leading, spacing: 2) {
-            if entries.isEmpty {
-              let raw = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-              HStack(spacing: 8) {
-                Text("未找到与「\(raw)」匹配的入口")
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                Spacer()
-                if !raw.isEmpty {
-                  Button("交给 Bot 处理 ↩") {
-                    isPresented = false
-                    ForgeWindowRouter.shared.summonBot(
-                      ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板"))
+        ScrollViewReader { scrollProxy in
+          ForgeScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+              if entries.isEmpty {
+                let raw = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                HStack(spacing: 8) {
+                  Text("未找到与「\(raw)」匹配的入口")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.ink.tertiary.color)
+                  Spacer()
+                  if !raw.isEmpty {
+                    Button("交给 Bot 处理 ↩") {
+                      isPresented = false
+                      ForgeWindowRouter.shared.summonBot(
+                        ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板"))
+                    }
+                    .buttonStyle(.forgePrimary)
                   }
-                  .buttonStyle(.forgePrimary)
+                  Button("清空") {
+                    commandQuery = ""
+                    category = .all
+                  }
+                  .buttonStyle(.forgeSecondary)
                 }
-                Button("清空") {
-                  commandQuery = ""
-                  category = .all
-                }
-                .buttonStyle(.forgeSecondary)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 16)
-            } else {
-              ForEach(sections, id: \.title) { group in
-                paletteSectionLabel(group.title)
-                ForEach(group.items) { indexed in
-                  let isActive = indexed.index == clampedIndex
-                  CommandPaletteRow(entry: indexed.entry, isActive: isActive) {
-                    indexed.entry.run()
-                    isPresented = false
+                .padding(.horizontal, 12)
+                .padding(.vertical, 16)
+              } else {
+                ForEach(sections, id: \.title) { group in
+                  paletteSectionLabel(group.title)
+                  ForEach(group.items) { indexed in
+                    let isActive = indexed.index == clampedIndex
+                    CommandPaletteRow(entry: indexed.entry, isActive: isActive) {
+                      indexed.entry.run()
+                      isPresented = false
+                    }
+                    .id(indexed.id)
                   }
                 }
               }
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
           }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 8)
+          .frame(maxHeight: 356)
+          .onChange(of: clampedIndex) { nextIdx in
+            guard entries.indices.contains(nextIdx) else { return }
+            withAnimation(.easeOut(duration: 0.12)) {
+              scrollProxy.scrollTo(entries[nextIdx].id, anchor: .center)
+            }
+          }
         }
-        .frame(maxHeight: 356)
 
         Rectangle()
           .fill(theme.strokes.hairline.color)
@@ -263,7 +289,8 @@ struct ForgeCommandPaletteOverlay: View {
         if !visible { return false }
         if q.isEmpty { return true }
         let botName = botNameById[thread.botId ?? ForgeBotProfile.defaultId] ?? ""
-        return thread.title.lowercased().contains(q) || botName.lowercased().contains(q)
+        return thread.title.localizedCaseInsensitiveContains(q)
+          || botName.localizedCaseInsensitiveContains(q)
       }
       let threadLimit = category == .chats ? 12 : (q.isEmpty ? 5 : 6)
       var seenThreadIds = Set<String>()
@@ -291,8 +318,7 @@ struct ForgeCommandPaletteOverlay: View {
       }
 
       if !q.isEmpty {
-        let ftsHits = model.searchConversationHistory(q, limit: 8)
-        for hit in ftsHits where !seenThreadIds.contains(hit.threadId) {
+        for hit in cachedFtsHits where !seenThreadIds.contains(hit.threadId) {
           seenThreadIds.insert(hit.threadId)
           let snippet = hit.snippet
             .replacingOccurrences(of: "\n", with: " ")
@@ -324,7 +350,7 @@ struct ForgeCommandPaletteOverlay: View {
 
     if category == .all || category == .projects {
       let matchingProjects = model.projects.filter {
-        q.isEmpty || $0.displayName.lowercased().contains(q)
+        q.isEmpty || $0.displayName.localizedCaseInsensitiveContains(q)
       }
       let projLimit = category == .projects ? 12 : (q.isEmpty ? 3 : 5)
       for project in matchingProjects.prefix(projLimit) {
@@ -347,9 +373,9 @@ struct ForgeCommandPaletteOverlay: View {
 
       if !q.isEmpty {
         let matchingReqs = model.globalActivityItems.filter { item in
-          item.title.lowercased().contains(q)
-            || item.requirementId.lowercased().contains(q)
-            || (item.projectName?.lowercased().contains(q) ?? false)
+          item.title.localizedCaseInsensitiveContains(q)
+            || item.requirementId.localizedCaseInsensitiveContains(q)
+            || (item.projectName?.localizedCaseInsensitiveContains(q) ?? false)
         }
         for req in matchingReqs.prefix(6) {
           items.append(
@@ -370,7 +396,9 @@ struct ForgeCommandPaletteOverlay: View {
 
     if category == .all || category == .navigation {
       let subsystemMatches = enabledSubsystems.filter {
-        q.isEmpty || $0.title.lowercased().contains(q) || $0.id.lowercased().contains(q)
+        q.isEmpty
+          || $0.title.localizedCaseInsensitiveContains(q)
+          || $0.id.localizedCaseInsensitiveContains(q)
       }
       for sub in subsystemMatches {
         items.append(
@@ -388,7 +416,9 @@ struct ForgeCommandPaletteOverlay: View {
       }
 
       let navMatches = DetaillessDestination.allCases.filter {
-        q.isEmpty || $0.title.lowercased().contains(q) || $0.rawValue.contains(q)
+        q.isEmpty
+          || $0.title.localizedCaseInsensitiveContains(q)
+          || $0.rawValue.localizedCaseInsensitiveContains(q)
       }
       if !(category == .all && q.isEmpty) {
         for dest in navMatches {

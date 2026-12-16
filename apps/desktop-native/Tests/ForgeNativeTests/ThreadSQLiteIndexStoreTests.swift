@@ -72,5 +72,32 @@ final class ThreadSQLiteIndexStoreTests: XCTestCase {
 
     let remainingHits = ThreadSQLiteIndexStore.searchMessages(query: "pooling", storeURL: storeURL)
     XCTAssertEqual(remainingHits.first?.threadId, "thread-beta")
+
+    // LIKE fallback escapes `%` and `_` wildcards and matches 0-message thread titles.
+    let emptyThread = ChatThread(
+      id: "thread-empty-title",
+      title: "100%_Exact_Title",
+      messages: [],
+      updatedAt: Date()
+    )
+    let snap3 = ThreadStorageEngine.makeSnapshot(
+      threads: [t2, emptyThread],
+      dirtyThreadIds: [],
+      deletedThreadIds: [],
+      selectedThreadId: t2.id,
+      selectedProjectId: nil,
+      repoId: nil,
+      checkoutId: nil,
+      sequence: 3,
+      to: storeURL
+    )
+    try await ThreadPersistenceActor.shared.persistSnapshot(snap3)
+
+    let wildcardOnlyHits = ThreadSQLiteIndexStore.searchMessages(query: "%_%", storeURL: storeURL)
+    XCTAssertTrue(wildcardOnlyHits.isEmpty)
+
+    let titleHits = ThreadSQLiteIndexStore.searchMessages(query: "100%_Exact", storeURL: storeURL)
+    XCTAssertEqual(titleHits.first?.threadId, "thread-empty-title")
+    XCTAssertNil(titleHits.first?.messageId)
   }
 }

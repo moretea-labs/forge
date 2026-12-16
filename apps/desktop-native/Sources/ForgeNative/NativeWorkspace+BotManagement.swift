@@ -115,7 +115,7 @@ extension NativeWorkspace {
     var removedIds: [String] = []
     threads.removeAll { item in
       guard (item.botId ?? ForgeBotProfile.defaultId) == botId else { return false }
-      let isBlank = item.messages.isEmpty && !item.hasUnsentContent
+      let isBlank = !item.hasMessages && !item.hasUnsentContent
       if isBlank {
         removedIds.append(item.id)
         return true
@@ -125,10 +125,11 @@ extension NativeWorkspace {
     for id in removedIds {
       deletedThreadIds.insert(id)
       dirtyThreadIds.remove(id)
+      loadedThreadIds.remove(id)
+      executionRegistry.removeIdleStreamState(for: id)
     }
     for idx in threads.indices where (threads[idx].botId ?? ForgeBotProfile.defaultId) == botId {
       threads[idx].botId = fallbackBotId
-      dirtyThreadIds.insert(threads[idx].id)
     }
 
     draftsByBotId.removeValue(forKey: botId)
@@ -160,12 +161,13 @@ extension NativeWorkspace {
 
     if let existing =
       threads.first(where: {
-        ($0.botId ?? ForgeBotProfile.defaultId) == botId && !$0.messages.isEmpty
+        ($0.botId ?? ForgeBotProfile.defaultId) == botId && $0.hasMessages
       })
       ?? threads.first(where: { ($0.botId ?? ForgeBotProfile.defaultId) == botId })
     {
       ensureThreadLoaded(existing.id)
-      activateThreadContext(existing)
+      let loaded = threads.first(where: { $0.id == existing.id }) ?? existing
+      activateThreadContext(loaded)
       persist()
     } else {
       newThread(botId: botId, switchToAgentPage: false)
@@ -246,7 +248,7 @@ extension NativeWorkspace {
     var count = 0
     for thread in threads {
       if (thread.botId ?? ForgeBotProfile.defaultId) == botId,
-        !thread.messages.isEmpty || thread.hasUnsentContent
+        thread.hasMessages || thread.hasUnsentContent
       {
         count += 1
       }
@@ -256,7 +258,7 @@ extension NativeWorkspace {
 
   func threadCountsByBot() -> [String: Int] {
     var counts: [String: Int] = [:]
-    for thread in threads where !thread.messages.isEmpty || thread.hasUnsentContent {
+    for thread in threads where thread.hasMessages || thread.hasUnsentContent {
       counts[thread.botId ?? ForgeBotProfile.defaultId, default: 0] += 1
     }
     return counts

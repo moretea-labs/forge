@@ -2,12 +2,25 @@ import SwiftUI
 
 struct AgentInlineActivityStrip: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var streamState: AgentStreamState
   let activeAutopilotItems: [DetaillessActivityItem]
   @Binding var expanded: Bool
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  init(
+    model: NativeWorkspace,
+    activeAutopilotItems: [DetaillessActivityItem],
+    expanded: Binding<Bool>
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._streamState = ObservedObject(wrappedValue: model.streamState)
+    self.activeAutopilotItems = activeAutopilotItems
+    self._expanded = expanded
+  }
+
   var body: some View {
+    let activity = streamState.liveActivity
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         if model.busy {
@@ -16,8 +29,8 @@ struct AgentInlineActivityStrip: View {
           ForgeStatusDot(status: activeAutopilotItems.first?.status ?? .running)
         }
         Text(
-          model.liveActivity?.lastActivity
-            ?? model.liveActivity?.phase
+          activity?.lastActivity
+            ?? activity?.phase
             ?? activeAutopilotItems.first?.title
             ?? "后台任务推进中"
         )
@@ -25,7 +38,7 @@ struct AgentInlineActivityStrip: View {
         .foregroundStyle(theme.ink.primary.color)
         .lineLimit(1)
 
-        if let count = model.liveActivity?.toolActivityCount, count > 0 {
+        if let count = activity?.toolActivityCount, count > 0 {
           ForgeMetaBadge(text: "\(count) 步", tone: .neutral)
         } else if let firstTask = activeAutopilotItems.first {
           ForgeMetaBadge(text: firstTask.taskRef, tone: .neutral)
@@ -43,7 +56,7 @@ struct AgentInlineActivityStrip: View {
           .buttonStyle(.forgeGhost)
         }
 
-        if let events = model.liveActivity?.events, !events.isEmpty {
+        if let events = activity?.events, !events.isEmpty {
           Button(expanded ? "收起" : "展开") {
             withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
               expanded.toggle()
@@ -58,7 +71,7 @@ struct AgentInlineActivityStrip: View {
         .buttonStyle(.forgeGhost)
       }
 
-      if expanded, let events = model.liveActivity?.events, !events.isEmpty {
+      if expanded, let events = activity?.events, !events.isEmpty {
         AgentRecentEvents(events: events)
           .padding(.top, 2)
       }

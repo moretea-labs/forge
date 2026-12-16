@@ -191,18 +191,38 @@ extension NativeWorkspace {
     }
     schedulesReadLoading = true
     defer { finishSchedulePageRefresh(generation) }
-    var merged: [ProjectScheduleDetail] = []
-    var seenIds = Set<String>()
-    for rid in candidateRepos {
-      guard generation == scheduleRequestGeneration, !Task.isCancelled else { return }
-      if let value = try? await ForgeBridge.request("read_project_schedules", ["repoId": rid]) {
-        for item in Self.projectScheduleRows(value, repoId: rid)
-        where seenIds.insert(item.id).inserted {
-          merged.append(item)
+    let maxConcurrency = 4
+    let perRepoRows = await withTaskGroup(of: (Int, [ProjectScheduleDetail]).self) { group in
+      var nextIdx = 0
+      var collected: [(Int, [ProjectScheduleDetail])] = []
+      collected.reserveCapacity(candidateRepos.count)
+      func enqueueNext() {
+        guard nextIdx < candidateRepos.count else { return }
+        let idx = nextIdx
+        let rid = candidateRepos[idx]
+        nextIdx += 1
+        group.addTask {
+          guard !Task.isCancelled else { return (idx, []) }
+          guard let value = try? await ForgeBridge.request("read_project_schedules", ["repoId": rid])
+          else { return (idx, []) }
+          return (idx, Self.projectScheduleRows(value, repoId: rid))
         }
       }
+      for _ in 0..<min(maxConcurrency, candidateRepos.count) { enqueueNext() }
+      for await batch in group {
+        collected.append(batch)
+        enqueueNext()
+      }
+      return collected.sorted { $0.0 < $1.0 }
     }
     guard generation == scheduleRequestGeneration, !Task.isCancelled else { return }
+    var merged: [ProjectScheduleDetail] = []
+    var seenKeys = Set<String>()
+    for (_, rows) in perRepoRows {
+      for item in rows where seenKeys.insert("\(item.repoId ?? "")::\(item.id)").inserted {
+        merged.append(item)
+      }
+    }
     schedules = merged
     schedulesError = nil
   }

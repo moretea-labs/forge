@@ -48,10 +48,13 @@ extension NativeWorkspace {
       || repoId != target.repoId
       || checkoutId != target.checkoutId
     if let targetThreadId = target.threadId,
-      let targetThread = threads.first(where: { $0.id == targetThreadId }),
+      threads.contains(where: { $0.id == targetThreadId }),
       !zenRefinementActive
     {
-      activateThreadContext(targetThread, refreshProjectContext: false)
+      ensureThreadLoaded(targetThreadId)
+      if let targetThread = threads.first(where: { $0.id == targetThreadId }) {
+        activateThreadContext(targetThread, refreshProjectContext: false)
+      }
     }
     let contextChanged =
       selectedProjectId != target.projectId

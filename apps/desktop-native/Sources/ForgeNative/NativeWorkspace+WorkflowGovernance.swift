@@ -185,32 +185,47 @@ extension NativeWorkspace {
 
   @MainActor
   func loadWorkflowGovernance() async {
+    governanceStore.requestGeneration &+= 1
+    let generation = governanceStore.requestGeneration
     workflowGovernanceLoading = true
-    defer { workflowGovernanceLoading = false }
-    var errors: [String] = []
-    let projectId = project?.id
-
-    do {
-      let controllerDict = try await ForgeBridge.request("read_workflow_catalog", [:])
-      let controllerItems = Self.workflowCatalogItems(controllerDict)
-      var projectItems: [WorkflowCatalogItem] = []
-      if let projectId, !projectId.isEmpty {
-        if let projDict = try? await ForgeBridge.request(
-          "read_workflow_catalog", ["projectId": projectId])
-        {
-          projectItems = Self.workflowCatalogItems(projDict)
-        }
+    defer {
+      if governanceStore.requestGeneration == generation {
+        workflowGovernanceLoading = false
       }
+    }
+    let projectId = project?.id
+    async let controllerResult: Result<[String: Any], Error> = {
+      do { return .success(try await ForgeBridge.request("read_workflow_catalog", [:])) }
+      catch { return .failure(error) }
+    }()
+    async let projectResult: [String: Any]? = {
+      guard let projectId, !projectId.isEmpty else { return nil }
+      return try? await ForgeBridge.request("read_workflow_catalog", ["projectId": projectId])
+    }()
+    async let rulesResult: Result<[String: Any], Error> = {
+      do { return .success(try await ForgeBridge.request("read_event_rules", ["limit": 50])) }
+      catch { return .failure(error) }
+    }()
+    let (controllerOutcome, projDict, rulesOutcome) = await (
+      controllerResult, projectResult, rulesResult
+    )
+    guard governanceStore.requestGeneration == generation else { return }
+
+    var errors: [String] = []
+    switch controllerOutcome {
+    case .success(let controllerDict):
+      let controllerItems = Self.workflowCatalogItems(controllerDict)
+      let projectItems = projDict.map(Self.workflowCatalogItems) ?? []
       workflowCatalog = Self.mergeWorkflowCatalogs(
         controller: controllerItems, project: projectItems)
-    } catch {
+    case .failure(let error):
       errors.append("Workflow 目录暂不可用：\(error.localizedDescription)")
     }
 
-    do {
-      let dict = try await ForgeBridge.request("read_event_rules", ["limit": 50])
+    switch rulesOutcome {
+    case .success(let dict):
       eventRules = Self.eventAutomationRules(dict)
-    } catch {
+    case .failure(let error):
       if errors.isEmpty { errors.append("事件规则暂不可用：\(error.localizedDescription)") }
     }
 

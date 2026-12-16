@@ -243,11 +243,26 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     context.coordinator.onRenderError = onRenderError
     context.coordinator.webView = webView
 
+    let isDark = colorScheme == .dark
+    if context.coordinator.matchesInputs(
+      htmlBody: htmlBody,
+      styleTokens: styleTokens,
+      payloadJSON: payloadJSON,
+      isDark: isDark
+    ) {
+      return
+    }
+    context.coordinator.recordInputs(
+      htmlBody: htmlBody,
+      styleTokens: styleTokens,
+      payloadJSON: payloadJSON,
+      isDark: isDark
+    )
     let html = ForgeSandboxedWebPolicy.wrapHTMLDocument(
       body: htmlBody,
       styleTokens: styleTokens,
       payloadJSON: payloadJSON,
-      isDark: colorScheme == .dark
+      isDark: isDark
     )
     if context.coordinator.lastLoadedHTML != html {
       context.coordinator.lastLoadedHTML = html
@@ -266,6 +281,26 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     WKScriptMessageHandler
   {
     var lastLoadedHTML: String?
+    private var lastHTMLBody: String?
+    private var lastStyleTokens: [String: String]?
+    private var lastPayloadJSON: String?
+    private var lastIsDark: Bool?
+
+    func matchesInputs(
+      htmlBody: String, styleTokens: [String: String], payloadJSON: String?, isDark: Bool
+    ) -> Bool {
+      lastHTMLBody == htmlBody && lastStyleTokens == styleTokens
+        && lastPayloadJSON == payloadJSON && lastIsDark == isDark
+    }
+
+    func recordInputs(
+      htmlBody: String, styleTokens: [String: String], payloadJSON: String?, isDark: Bool
+    ) {
+      lastHTMLBody = htmlBody
+      lastStyleTokens = styleTokens
+      lastPayloadJSON = payloadJSON
+      lastIsDark = isDark
+    }
     weak var webView: WKWebView?
     var onAction: ((String, Any?) -> Void)?
     var onInvoke: ((String, Any?) async throws -> Any?)?

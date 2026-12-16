@@ -56,14 +56,16 @@ extension NativeWorkspace {
   }
 
   func checkpointClientTurn(conversationId: String, turnId: String) {
+    let sessionActivity = executionRegistry.session(for: conversationId)?.streamState.liveActivity
+      ?? (selectedThreadId == conversationId ? liveActivity : nil)
     guard let index = threads.firstIndex(where: { $0.id == conversationId }),
       var pending = threads[index].pendingClientTurn, pending.id == turnId,
-      liveActivity?.conversationId == conversationId
+      sessionActivity?.conversationId == conversationId
     else { return }
     // Persist only bounded, existing tool receipt projections at tool boundaries.
     // Do not persist reasoning streams or untrusted raw response payloads.
-    pending.toolActivityCount = liveActivity?.toolActivityCount
-    pending.events = Array((liveActivity?.events ?? []).filter { $0.phase == "tool" }.suffix(40))
+    pending.toolActivityCount = sessionActivity?.toolActivityCount
+    pending.events = Array((sessionActivity?.events ?? []).filter { $0.phase == "tool" }.suffix(40))
     threads[index].pendingClientTurn = pending
     persist()
   }

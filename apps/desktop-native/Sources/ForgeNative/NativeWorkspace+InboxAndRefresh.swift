@@ -384,23 +384,25 @@ extension NativeWorkspace {
 
   func refresh() async {
     let requestGeneration = beginWorkspaceRefresh()
+    let shouldLoadSettings = !settingsLoading
+    let initialProjectRefreshRev = projectRepositoryRefreshRevision
     async let repositoryRefresh: Void = refreshProjects()
     async let semanticRefresh = refreshSemanticProjects()
-    _ = await (repositoryRefresh, semanticRefresh)
-    guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
-
-    let shouldLoadSettings = !settingsLoading
     async let settingsTask: [String: Any]? = shouldLoadSettings
       ? (try? await ForgeBridge.request("read_local_api_settings")) : nil
-    async let projectTask: Void = refreshProject()
     async let requestsTask: Void = loadUserRequests()
-    let (settingsValue, _, _) = await (settingsTask, projectTask, requestsTask)
+    let (_, _, settingsValue, _) = await (
+      repositoryRefresh, semanticRefresh, settingsTask, requestsTask
+    )
     guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
     if let settingsValue, let parsed = Self.localApiSettingsDetail(settingsValue) {
       localApiSettings = parsed
     }
+    if projectRepositoryRefreshRevision == initialProjectRefreshRev {
+      await refreshProject()
+    }
+    guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
     initialRefreshCompleted = true
-    error = nil
 
     // Defer slow controller connection probe (which invokes external CLI/tunnel checks)
     // so it never blocks workspace startup or stalls concurrent page queries.

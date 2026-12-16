@@ -27,8 +27,10 @@ extension NativeWorkspace {
       if let messages = ThreadStorageEngine.loadMessages(threadId: id, storeURL: store) {
         threads[index].messages = messages
         threads[index].cachedMessageCount = messages.count
+        loadedThreadIds.insert(id)
+      } else if (threads[index].cachedMessageCount ?? 0) == 0 {
+        loadedThreadIds.insert(id)
       }
-      loadedThreadIds.insert(id)
     }
 
     let maxLoadedThreadsInMemory = 12
@@ -61,7 +63,6 @@ extension NativeWorkspace {
     let value = composerState.text.isEmpty ? nil : composerState.text
     if threads[index].pendingDraft != value {
       threads[index].pendingDraft = value
-      dirtyThreadIds.insert(currentId)
     }
   }
 
@@ -265,6 +266,11 @@ extension NativeWorkspace {
     }
     var copy = source
     copy.id = UUID().uuidString
+    copy.messages = source.messages.map { message in
+      var cloned = message
+      cloned.id = UUID().uuidString
+      return cloned
+    }
     copy.title = String(source.title.prefix(76)) + "（副本）"
     if copy.provider == "codex" {
       let fallback = localApiSettings?.defaultProvider ?? "api"
@@ -401,7 +407,6 @@ extension NativeWorkspace {
     guard !title.isEmpty, let index = threads.firstIndex(where: { $0.id == id }) else { return }
     threads[index].title = String(title.prefix(80))
     threads[index].updatedAt = Date()
-    dirtyThreadIds.insert(id)
     persist()
   }
 
@@ -409,7 +414,6 @@ extension NativeWorkspace {
     guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
     let nextPinned = !(threads[index].isPinned == true)
     threads[index].isPinned = nextPinned ? true : nil
-    dirtyThreadIds.insert(id)
     persist()
   }
   func deleteThread(_ id: String) {
@@ -431,6 +435,7 @@ extension NativeWorkspace {
     loadedThreadIds.remove(id)
     dirtyThreadIds.remove(id)
     deletedThreadIds.insert(id)
+    executionRegistry.removeIdleStreamState(for: id)
     if threads.isEmpty {
       newThread(botId: selectedBotId, switchToAgentPage: false)
     } else if removedSelectedThread {

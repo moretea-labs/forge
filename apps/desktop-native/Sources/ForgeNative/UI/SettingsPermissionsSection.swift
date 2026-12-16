@@ -2,13 +2,13 @@ import SwiftUI
 
 /// Canonical workspace authority, workflow permission matrix, and local security scan (#649 C06).
 struct SettingsPermissionsSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
   @Environment(\.forgeTheme) private var theme
 
   init(model: NativeWorkspace) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
   }

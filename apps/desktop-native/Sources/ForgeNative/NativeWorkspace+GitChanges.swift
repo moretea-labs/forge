@@ -55,14 +55,16 @@ extension NativeWorkspace {
       invalidateAgentChangesRequests(clearSnapshot: true)
       return
     }
-    guard !changesLoading else { return }
+    if changesLoading && gitContextStore.changesLoadingStaged == staged { return }
     agentChangesRequestGeneration &+= 1
     let requestGeneration = agentChangesRequestGeneration
     agentChanges = nil
     changesLoading = true
+    gitContextStore.changesLoadingStaged = staged
     defer {
       if agentChangesRequestGeneration == requestGeneration {
         changesLoading = false
+        gitContextStore.changesLoadingStaged = nil
       }
     }
     do {

@@ -458,41 +458,41 @@ extension NativeWorkspace {
   }
 
   func loadAgentExtensions() async {
-    guard !agentExtensionsLoading, let repoId else { return }
+    guard let targetRepoId = repoId else { return }
+    let targetCheckoutId = checkoutId
+    extensionsStore.agentExtensionsGeneration &+= 1
+    let gen = extensionsStore.agentExtensionsGeneration
     agentExtensionsLoading = true
-    defer { agentExtensionsLoading = false }
+    defer { if extensionsStore.agentExtensionsGeneration == gen { agentExtensionsLoading = false } }
     do {
-      var arguments: [String: Any] = ["repoId": repoId]
-      if let checkoutId { arguments["checkoutId"] = checkoutId }
-      let value = try await ForgeBridge.request("read_agent_extensions", arguments)
-      guard let inventory = Self.agentExtensionInventory(value) else {
-        agentExtensionsError = "扩展目录回执无效。"
-        return
-      }
-      agentExtensions = inventory
-      agentExtensionsError = nil
+      var args: [String: Any] = ["repoId": targetRepoId]
+      if let targetCheckoutId { args["checkoutId"] = targetCheckoutId }
+      let value = try await ForgeBridge.request("read_agent_extensions", args)
+      guard extensionsStore.agentExtensionsGeneration == gen, repoId == targetRepoId, checkoutId == targetCheckoutId else { return }
+      guard let inventory = Self.agentExtensionInventory(value) else { agentExtensionsError = "扩展目录回执无效。"; return }
+      agentExtensions = inventory; agentExtensionsError = nil
     } catch {
+      guard extensionsStore.agentExtensionsGeneration == gen else { return }
       agentExtensionsError = error.localizedDescription
     }
   }
 
   func loadToolSurface() async {
-    guard !toolSurfaceLoading else { return }
+    let targetRepoId = repoId; let targetCheckoutId = checkoutId
+    extensionsStore.toolSurfaceGeneration &+= 1
+    let gen = extensionsStore.toolSurfaceGeneration
     toolSurfaceLoading = true
-    defer { toolSurfaceLoading = false }
+    defer { if extensionsStore.toolSurfaceGeneration == gen { toolSurfaceLoading = false } }
     do {
-      var arguments: [String: Any] = [:]
-      if let repoId { arguments["repoId"] = repoId }
-      if let checkoutId { arguments["checkoutId"] = checkoutId }
-      let value = try await ForgeBridge.request("read_tool_surface", arguments)
-      guard let detail = Self.toolSurfaceDetail(value) else {
-        toolSurfaceError = "Controller 工具面回执无效。"
-        return
-      }
-      toolSurface = detail
-      toolSurfaceError = nil
+      var args: [String: Any] = [:]
+      if let targetRepoId { args["repoId"] = targetRepoId }
+      if let targetCheckoutId { args["checkoutId"] = targetCheckoutId }
+      let value = try await ForgeBridge.request("read_tool_surface", args)
+      guard extensionsStore.toolSurfaceGeneration == gen, repoId == targetRepoId, checkoutId == targetCheckoutId else { return }
+      guard let detail = Self.toolSurfaceDetail(value) else { toolSurfaceError = "Controller 工具面回执无效。"; return }
+      toolSurface = detail; toolSurfaceError = nil
     } catch {
-      // Keep the last confirmed snapshot if a refresh fails.
+      guard extensionsStore.toolSurfaceGeneration == gen else { return }
       toolSurfaceError = error.localizedDescription
     }
   }
@@ -594,26 +594,22 @@ extension NativeWorkspace {
   }
 
   func loadPluginAuthorizations(for pluginId: String) async {
-    guard !pluginId.isEmpty, !pluginAuthorizationLoading else { return }
+    guard !pluginId.isEmpty else { return }
+    extensionsStore.pluginAuthorizationGeneration &+= 1
+    let gen = extensionsStore.pluginAuthorizationGeneration
     pluginAuthorizationRequestedPluginId = pluginId
-    if pluginAuthorizationSnapshot?.pluginId != pluginId {
-      pluginAuthorizationSnapshot = nil
-      pluginAuthorizationError = nil
-    }
+    if pluginAuthorizationSnapshot?.pluginId != pluginId { pluginAuthorizationSnapshot = nil; pluginAuthorizationError = nil }
     pluginAuthorizationLoading = true
-    defer { pluginAuthorizationLoading = false }
+    defer { if extensionsStore.pluginAuthorizationGeneration == gen { pluginAuthorizationLoading = false } }
     do {
-      let value = try await ForgeBridge.request(
-        "read_plugin_authorizations", ["pluginId": pluginId])
-      guard pluginAuthorizationRequestedPluginId == pluginId else { return }
+      let value = try await ForgeBridge.request("read_plugin_authorizations", ["pluginId": pluginId])
+      guard extensionsStore.pluginAuthorizationGeneration == gen, pluginAuthorizationRequestedPluginId == pluginId else { return }
       guard let snapshot = Self.pluginAuthorizationSnapshot(value, pluginId: pluginId) else {
-        pluginAuthorizationError = "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"
-        return
+        pluginAuthorizationError = "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"; return
       }
-      pluginAuthorizationSnapshot = snapshot
-      pluginAuthorizationError = nil
+      pluginAuthorizationSnapshot = snapshot; pluginAuthorizationError = nil
     } catch {
-      guard pluginAuthorizationRequestedPluginId == pluginId else { return }
+      guard extensionsStore.pluginAuthorizationGeneration == gen, pluginAuthorizationRequestedPluginId == pluginId else { return }
       pluginAuthorizationError = error.localizedDescription
     }
   }

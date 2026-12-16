@@ -149,21 +149,31 @@ extension NativeWorkspace {
   func loadRuntimePage() async {
     guard beginRuntimePageRefresh() else { return }
     defer { finishRuntimePageRefresh() }
+    async let recoveryResult: Result<[String: Any], Error> = {
+      do { return .success(try await ForgeBridge.request("read_recovery_status")) }
+      catch { return .failure(error) }
+    }()
+    async let connectionResult: Result<[String: Any], Error> = {
+      do { return .success(try await ForgeBridge.request("read_connection_status")) }
+      catch { return .failure(error) }
+    }()
+    let (recoveryOutcome, connectionOutcome) = await (recoveryResult, connectionResult)
     var failures: [String] = []
-    do {
-      let value = try await ForgeBridge.request("read_recovery_status")
+    switch recoveryOutcome {
+    case .success(let value):
       runtimeStatus = Self.runtimeStatusDetail(value)
-    } catch {
+    case .failure(let error):
       runtimeStatus = nil
       failures.append("Runtime：\(error.localizedDescription)")
     }
-    do {
-      let value = try await ForgeBridge.request("read_connection_status")
-      guard let parsed = Self.controllerConnectionDetail(value) else {
-        throw ForgeBridgeError.invalidResponse
+    switch connectionOutcome {
+    case .success(let value):
+      if let parsed = Self.controllerConnectionDetail(value) {
+        connectionStatus = parsed
+      } else {
+        failures.append("连接：\(ForgeBridgeError.invalidResponse.localizedDescription)")
       }
-      connectionStatus = parsed
-    } catch {
+    case .failure(let error):
       failures.append("连接：\(error.localizedDescription)")
     }
     self.error = failures.isEmpty ? nil : failures.joined(separator: "\n")
@@ -260,7 +270,6 @@ extension NativeWorkspace {
 
   func loadSettingsPage() async {
     guard !settingsLoading else { return }
-    invalidateWorkspaceRefreshRequests()
     settingsLoading = true
     defer { settingsLoading = false }
 

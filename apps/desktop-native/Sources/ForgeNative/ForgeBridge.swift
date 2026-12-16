@@ -56,10 +56,17 @@ enum ForgeBridge {
     child.standardInput = input
     child.standardOutput = output
     child.standardError = stderrPipe
-    try child.run()
-    var line = data
-    line.append(0x0A)
-    input.fileHandleForWriting.write(line)
+    do {
+      try child.run()
+      var line = data
+      line.append(0x0A)
+      try input.fileHandleForWriting.write(contentsOf: line)
+    } catch {
+      stderrCapture.detach()
+      try? input.fileHandleForWriting.close()
+      if child.isRunning { child.terminate() }
+      throw error
+    }
     return ForgeApiTurn(
       child: child,
       input: input.fileHandleForWriting,
@@ -68,114 +75,91 @@ enum ForgeBridge {
     )
   }
 
-  static func request(_ name: String, _ arguments: [String: Any] = [:]) async throws -> [String:
-    Any]
-  {
+  static func request(
+    _ name: String,
+    _ arguments: [String: Any] = [:],
+    bypassCache: Bool = false
+  ) async throws -> [String: Any] {
     guard allowed.contains(name) else {
       throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED")
-    }
-    let data = try JSONSerialization.data(
-      withJSONObject: ["operation": name, "arguments": arguments],
-      options: [.sortedKeys]
-    )
-    guard data.count <= 1_048_576 else {
-      throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_REQUEST_TOO_LARGE")
-    }
-    let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/forge-desktop")
-    guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-      throw ForgeBridgeError.missingHelper
     }
     let argumentsJSON = try JSONSerialization.data(
       withJSONObject: arguments,
       options: [.sortedKeys]
     )
-    let timeoutSeconds = ForgeBridgeReadCoalescer.timeoutSeconds(for: name)
-    let executeViaWorker: @Sendable () async throws -> Data = {
-      try await ForgeBridgePersistentWorker.shared.send(
-        executable: executable,
-        operation: name,
-        argumentsJSON: argumentsJSON,
-        timeoutSeconds: timeoutSeconds
-      )
-    }
-    let reply: Data
-    if ForgeBridgeReadCoalescer.isCoalesceable(name),
-      let cacheKey = String(data: data, encoding: .utf8)
-    {
-      reply = try await ForgeBridgeReadCoalescer.shared.run(
-        key: cacheKey, operation: executeViaWorker)
-    } else {
-      await ForgeBridgeReadCoalescer.shared.invalidateAll()
-      reply = try await executeViaWorker()
-    }
-    guard let envelope = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
-      let ok = envelope["ok"] as? Bool
-    else {
-      throw ForgeBridgeError.invalidResponse
-    }
-    guard ok else {
-      throw ForgeBridgeError.remote(envelope["error"] as? String ?? "FORGE_NATIVE_BRIDGE_ERROR")
-    }
-    guard let result = envelope["data"] as? [String: Any] else {
-      throw ForgeBridgeError.invalidResponse
-    }
-    return result
-  }
-
-  // Only the read-only knowledge lookup is cancellable at the process boundary.
-  // Generic bridge requests can contain writes whose outcome must never be guessed.
-  static func requestCancellableProjectKnowledge(_ arguments: [String: Any]) async throws
-    -> [String: Any]
-  {
-    let name = "read_project_knowledge"
-    guard allowed.contains(name) else {
-      throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED")
-    }
-    let data = try JSONSerialization.data(withJSONObject: [
-      "operation": name, "arguments": arguments,
-    ])
-    guard data.count <= 1_048_576 else {
+    guard argumentsJSON.count <= 1_048_000 else {
       throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_REQUEST_TOO_LARGE")
     }
     let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/forge-desktop")
     guard FileManager.default.isExecutableFile(atPath: executable.path) else {
       throw ForgeBridgeError.missingHelper
     }
-    let child = ForgeBridgeChildProcess()
-    child.process.executableURL = executable
-    child.process.arguments = ["--native-bridge"]
-    let input = Pipe()
-    let output = Pipe()
-    child.process.standardInput = input
-    child.process.standardOutput = output
-    child.process.standardError = FileHandle.nullDevice
-
-    return try await withTaskCancellationHandler {
-      try await Task.detached(priority: .userInitiated) {
-        try child.run()
-        input.fileHandleForWriting.write(data)
-        try? input.fileHandleForWriting.close()
-        let reply = output.fileHandleForReading.readDataToEndOfFile()
-        child.process.waitUntilExit()
-        if child.wasCancelled { throw CancellationError() }
-        guard child.process.terminationStatus == 0,
-          let envelope = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
-          let ok = envelope["ok"] as? Bool
-        else {
-          throw ForgeBridgeError.invalidResponse
-        }
-        guard ok else {
-          throw ForgeBridgeError.remote(
-            envelope["error"] as? String ?? "FORGE_NATIVE_BRIDGE_ERROR"
-          )
-        }
-        guard let result = envelope["data"] as? [String: Any] else {
-          throw ForgeBridgeError.invalidResponse
-        }
-        return result
-      }.value
-    } onCancel: {
-      child.cancel()
+    let isReadOnly = ForgeBridgeReadCoalescer.isCoalesceable(name)
+    let timeoutSeconds = ForgeBridgeReadCoalescer.timeoutSeconds(for: name)
+    let executeViaWorker: @Sendable () async throws -> Data = {
+      let raw = try await ForgeBridgePersistentWorker.shared.send(
+        executable: executable,
+        operation: name,
+        argumentsJSON: argumentsJSON,
+        timeoutSeconds: timeoutSeconds,
+        cancellable: isReadOnly
+      )
+      // Validate ok==true before returning to the read coalescer so transient
+      // remote error envelopes are never cached in `recentCache`.
+      guard let envelope = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
+        let ok = envelope["ok"] as? Bool
+      else {
+        throw ForgeBridgeError.invalidResponse
+      }
+      guard ok else {
+        throw ForgeBridgeError.remote(envelope["error"] as? String ?? "FORGE_NATIVE_BRIDGE_ERROR")
+      }
+      guard envelope["data"] as? [String: Any] != nil else {
+        throw ForgeBridgeError.invalidResponse
+      }
+      return raw
     }
+    let reply: Data
+    if isReadOnly, let argsText = String(data: argumentsJSON, encoding: .utf8) {
+      let cacheKey = "\(name):\(argsText)"
+      let ttl = ForgeBridgeReadCoalescer.ttlSeconds(for: name)
+      reply = try await ForgeBridgeReadCoalescer.shared.run(
+        key: cacheKey,
+        ttlSeconds: ttl,
+        bypassCache: bypassCache,
+        operation: executeViaWorker
+      )
+    } else {
+      let invalidates = ForgeBridgeReadCoalescer.shouldInvalidateReadCache(
+        name, arguments: arguments)
+      if invalidates {
+        await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      }
+      do {
+        reply = try await executeViaWorker()
+      } catch {
+        if invalidates {
+          await ForgeBridgeReadCoalescer.shared.invalidateAll()
+        }
+        throw error
+      }
+      if invalidates {
+        await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      }
+    }
+    guard let envelope = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
+      let result = envelope["data"] as? [String: Any]
+    else {
+      throw ForgeBridgeError.invalidResponse
+    }
+    return result
+  }
+
+  // Cancellable read-only knowledge lookup over the persistent worker (reuses
+  // warm HTTP/MCP session pool and sends a cancel frame on Swift Task cancellation).
+  static func requestCancellableProjectKnowledge(_ arguments: [String: Any]) async throws
+    -> [String: Any]
+  {
+    try await request("read_project_knowledge", arguments)
   }
 }

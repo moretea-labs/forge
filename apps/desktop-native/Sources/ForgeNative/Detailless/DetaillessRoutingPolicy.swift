@@ -106,15 +106,18 @@ struct DetaillessBotDelegationDraft: Equatable, Sendable {
   var requiresModelSelection: Bool { false }
 }
 
+@MainActor
 final class DetaillessRoutingPolicyStore: ObservableObject {
   static let shared = DetaillessRoutingPolicyStore()
   private static let storageKey = "forge.detailless.routing.policy.v1"
+  private let defaults: UserDefaults
 
   @Published var policy: DetaillessRoutingPolicy {
     didSet { persist() }
   }
 
   init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
     if let data = defaults.data(forKey: Self.storageKey),
       let decoded = try? JSONDecoder().decode(DetaillessRoutingPolicy.self, from: data)
     {
@@ -126,7 +129,7 @@ final class DetaillessRoutingPolicyStore: ObservableObject {
 
   private func persist() {
     if let data = try? JSONEncoder().encode(policy) {
-      UserDefaults.standard.set(data, forKey: Self.storageKey)
+      defaults.set(data, forKey: Self.storageKey)
     }
   }
 }

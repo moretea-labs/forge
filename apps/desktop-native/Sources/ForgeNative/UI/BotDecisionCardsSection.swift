@@ -4,6 +4,7 @@ import SwiftUI
 /// inside `BotChatView` / `AgentSessionView`.
 struct BotDecisionCardsSection: View {
   @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
   var isBotMode: Bool = true
 
@@ -12,11 +13,21 @@ struct BotDecisionCardsSection: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var syncedReceipts: [BotDecisionSyncReceipt] {
-    botStreamStore.decisionReceipts(forBot: model.selectedBotId)
+  init(
+    model: NativeWorkspace,
+    pendingDecisionCards: [DetaillessInboxDedupeItem],
+    isBotMode: Bool = true
+  ) {
+    self._model = ObservedObject(wrappedValue: model)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+    self.pendingDecisionCards = pendingDecisionCards
+    self.isBotMode = isBotMode
   }
 
   var body: some View {
+    let receipts = botStreamStore.decisionReceipts(forBot: model.selectedBotId)
+    let activeBotName = model.activeBot.name
+    let activeBotMascot = model.activeBotMascotStyle
     VStack(alignment: .leading, spacing: 10) {
       if !pendingDecisionCards.isEmpty {
         if !isBotMode {
@@ -31,7 +42,7 @@ struct BotDecisionCardsSection: View {
           }
         }
         ForEach(pendingDecisionCards) { item in
-          botDecisionCard(item)
+          botDecisionCard(item, botName: activeBotName, mascotStyle: activeBotMascot)
             .transition(
               reduceMotion
                 ? .opacity
@@ -48,7 +59,7 @@ struct BotDecisionCardsSection: View {
           .foregroundStyle(theme.semantic.decision.color)
           .fixedSize(horizontal: false, vertical: true)
       }
-      ForEach(syncedReceipts) { receipt in
+      ForEach(receipts) { receipt in
         HStack(spacing: 8) {
           ForgeIcon(systemName: "checkmark.circle.fill", size: 12)
             .foregroundStyle(theme.semantic.delivered.color)
@@ -90,10 +101,14 @@ struct BotDecisionCardsSection: View {
     .animation(
       reduceMotion ? nil : ForgeTheme.interactiveSpring, value: pendingDecisionCards.map(\.id)
     )
-    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: syncedReceipts.map(\.id))
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: receipts.map(\.id))
   }
 
-  private func botDecisionCard(_ item: DetaillessInboxDedupeItem) -> some View {
+  private func botDecisionCard(
+    _ item: DetaillessInboxDedupeItem,
+    botName: String,
+    mascotStyle: ForgeBotMascotStyle
+  ) -> some View {
     let req = item.primaryRequest
     let tone: ForgeNeutralTone = {
       switch item.category {
@@ -106,9 +121,9 @@ struct BotDecisionCardsSection: View {
     return VStack(alignment: .leading, spacing: 10) {
       if isBotMode {
         HStack(spacing: 7) {
-          ForgeBotMascotView(overrideStyle: model.activeBotMascotStyle, scale: 0.21)
+          ForgeBotMascotView(overrideStyle: mascotStyle, scale: 0.21)
             .frame(width: 20, height: 20)
-          Text(model.activeBot.name)
+          Text(botName)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           ForgeMetaBadge(text: "需要你拍板", tone: tone)

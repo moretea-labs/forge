@@ -232,7 +232,19 @@ enum ThreadStorageEngine {
         let messages = loadMessages(threadId: targetId, storeURL: storeURL)
       {
         threads[idx].messages = messages
+        threads[idx].cachedMessageCount = messages.count
         loadedIds.insert(targetId)
+      }
+      // Load any background threads with an interrupted pending client turn before
+      // recovery runs, so recovery appends to full history instead of an empty stub.
+      for idx in threads.indices where threads[idx].pendingClientTurn != nil {
+        let tid = threads[idx].id
+        guard !loadedIds.contains(tid) else { continue }
+        if let messages = loadMessages(threadId: tid, storeURL: storeURL) {
+          threads[idx].messages = messages
+          threads[idx].cachedMessageCount = messages.count
+          loadedIds.insert(tid)
+        }
       }
       return LoadResult(
         threads: threads,

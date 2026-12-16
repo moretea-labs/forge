@@ -174,13 +174,17 @@ extension ForgeBrowserStore {
     let maxH = max(1, Double(session.webView.bounds.height) - clampedY)
     config.rect = CGRect(x: clampedX, y: clampedY, width: min(w, maxW), height: min(h, maxH))
     let image = try await session.webView.takeSnapshot(configuration: config)
-    guard let tiff = image.tiffRepresentation,
-      let rep = NSBitmapImageRep(data: tiff),
-      let png = rep.representation(using: .png, properties: [:])
-    else {
+    guard let tiff = image.tiffRepresentation else {
       throw ForgeBrowserError.scriptFailed("Failed to encode element PNG snapshot")
     }
-    return png.base64EncodedString()
+    return try await Task.detached(priority: .userInitiated) {
+      guard let rep = NSBitmapImageRep(data: tiff),
+        let png = rep.representation(using: .png, properties: [:])
+      else {
+        throw ForgeBrowserError.scriptFailed("Failed to encode element PNG snapshot")
+      }
+      return png.base64EncodedString()
+    }.value
   }
 
   public func dialogs(tabId: String) throws -> [ForgeBrowserDialogRecord] {

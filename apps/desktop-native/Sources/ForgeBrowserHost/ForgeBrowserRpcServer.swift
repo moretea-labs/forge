@@ -144,14 +144,14 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
     }
   }
 
-  private struct ParsedHTTPRequest {
+  struct ParsedHTTPRequest {
     let method: String
     let path: String
     let headers: [String: String]
     let body: Data
   }
 
-  private static func parseHTTPRequest(_ data: Data) -> ParsedHTTPRequest? {
+  static func parseHTTPRequest(_ data: Data) -> ParsedHTTPRequest? {
     let separator = Data([0x0D, 0x0A, 0x0D, 0x0A])
     guard let headerRange = data.range(of: separator) else { return nil }
     let headerData = data.subdata(in: data.startIndex..<headerRange.lowerBound)
@@ -179,7 +179,8 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       return ParsedHTTPRequest(method: method, path: path, headers: headers, body: body)
     }
     let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-    guard data.count - bodyStart >= contentLength else { return nil }
+    guard contentLength >= 0, contentLength <= 4_194_304, data.count - bodyStart >= contentLength
+    else { return nil }
     let body = data.subdata(in: bodyStart..<(bodyStart + contentLength))
     return ParsedHTTPRequest(method: method, path: path, headers: headers, body: body)
   }

@@ -149,7 +149,6 @@ struct ForgeSidebarProjectsSection: View {
   let onAddLocalProject: () -> Void
 
   @State private var collapsedGroupIds: Set<String> = []
-  @State private var hoveredProjectId: String? = nil
   @State private var activeActionProjectId: String? = nil
   @AppStorage("forge.v4.hiddenProjectIds") private var hiddenProjectIdsRaw = ""
   @AppStorage("forge.v4.removedProjectIds") private var removedProjectIdsRaw = ""
@@ -157,14 +156,10 @@ struct ForgeSidebarProjectsSection: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var visibleProjects: [ForgeProject] {
+  private func computeVisibleProjects() -> [ForgeProject] {
     let hidden = Set(hiddenProjectIdsRaw.split(separator: ",").map(String.init))
     let removed = Set(removedProjectIdsRaw.split(separator: ",").map(String.init))
     return projects.filter { !removed.contains($0.repoId) && !hidden.contains($0.repoId) }
-  }
-
-  private var workspaceGroups: [ForgeWorkspaceGroup] {
-    metadataStore.groupedByParentFolder(visibleProjects)
   }
 
   var body: some View {
@@ -205,7 +200,8 @@ struct ForgeSidebarProjectsSection: View {
       .padding(.bottom, 2)
 
       if expanded {
-        if visibleProjects.isEmpty {
+        let currentVisible = computeVisibleProjects()
+        if currentVisible.isEmpty {
           Button {
             onAddLocalProject()
           } label: {
@@ -225,8 +221,9 @@ struct ForgeSidebarProjectsSection: View {
           .buttonStyle(.plain)
           .forgeHoverFill(cornerRadius: 7)
         } else {
-          let showGroupHeaders = workspaceGroups.count > 1
-          ForEach(workspaceGroups) { group in
+          let groups = metadataStore.groupedByParentFolder(currentVisible)
+          let showGroupHeaders = groups.count > 1
+          ForEach(groups) { group in
             let groupExpanded = !showGroupHeaders || !collapsedGroupIds.contains(group.id)
             if showGroupHeaders {
               Button {
@@ -260,87 +257,106 @@ struct ForgeSidebarProjectsSection: View {
 
             if groupExpanded {
               ForEach(group.projects) { project in
-                let isSelected = project.repoId == activeRepoId && destination == .project
-                let hasRunningThread = runningRepoId == project.repoId
-                let isHovered =
-                  hoveredProjectId == project.repoId || activeActionProjectId == project.repoId
-                HStack(alignment: .center, spacing: 2) {
-                  Button {
-                    onOpenProject(project.repoId)
-                  } label: {
-                    HStack(alignment: .center, spacing: ForgeRhythm.navIconTextGap) {
-                      ForgeIcon(.folder, size: ForgeRhythm.compactIconSize)
-                        .foregroundStyle(
-                          isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
-                        )
-                        .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
-                      Text(metadataStore.effectiveName(for: project))
-                        .font(
-                          .system(
-                            size: ForgeRhythm.compactTextSize,
-                            weight: isSelected ? .medium : .regular)
-                        )
-                        .foregroundStyle(
-                          isSelected ? theme.ink.primary.color : theme.ink.secondary.color
-                        )
-                        .lineLimit(1)
-                      Spacer(minLength: 4)
-                      if hasRunningThread && !isHovered {
-                        ForgeStatusDot(status: .running, size: 6)
+                ForgeSidebarProjectRow(
+                  project: project,
+                  displayName: metadataStore.effectiveName(for: project),
+                  isSelected: project.repoId == activeRepoId && destination == .project,
+                  hasRunningThread: runningRepoId == project.repoId,
+                  showGroupHeaders: showGroupHeaders,
+                  isActionOpen: Binding(
+                    get: { activeActionProjectId == project.repoId },
+                    set: { isOpen in
+                      if isOpen {
+                        activeActionProjectId = project.repoId
+                      } else if activeActionProjectId == project.repoId {
+                        activeActionProjectId = nil
                       }
                     }
-                    .contentShape(Rectangle())
-                  }
-                  .buttonStyle(.plain)
-
-                  if isHovered {
-                    Button {
-                      activeActionProjectId = project.repoId
-                    } label: {
-                      ForgeIcon(.ellipsis, size: 11)
-                        .foregroundStyle(theme.ink.tertiary.color)
-                        .frame(width: 20, height: 20)
-                        .forgeHoverFill(cornerRadius: 5)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("更多操作")
-                    .popover(
-                      isPresented: Binding(
-                        get: { activeActionProjectId == project.repoId },
-                        set: { if !$0 { activeActionProjectId = nil } }
-                      ),
-                      arrowEdge: .trailing
-                    ) {
-                      ForgeProjectActionPopover(
-                        project: project,
-                        isHidden: false,
-                        onToggleHidden: nil,
-                        onRemove: nil,
-                        onDismiss: { activeActionProjectId = nil }
-                      )
-                    }
-                  }
-                }
-                .padding(.leading, showGroupHeaders ? 18 : 10)
-                .padding(.trailing, 8)
-                .frame(height: 28)
-                .background(
-                  isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-                  in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  ),
+                  onOpen: { onOpenProject(project.repoId) }
                 )
-                .forgeHoverFill(cornerRadius: 7)
-                .onHover { inside in
-                  hoveredProjectId =
-                    inside
-                    ? project.repoId : (hoveredProjectId == project.repoId ? nil : hoveredProjectId)
-                }
               }
             }
           }
         }
       }
     }
+  }
+}
+
+private struct ForgeSidebarProjectRow: View {
+  let project: ForgeProject
+  let displayName: String
+  let isSelected: Bool
+  let hasRunningThread: Bool
+  let showGroupHeaders: Bool
+  @Binding var isActionOpen: Bool
+  let onOpen: () -> Void
+
+  @Environment(\.forgeTheme) private var theme
+  @State private var isHovered = false
+
+  var body: some View {
+    let showActions = isHovered || isActionOpen
+    HStack(alignment: .center, spacing: 2) {
+      Button(action: onOpen) {
+        HStack(alignment: .center, spacing: ForgeRhythm.navIconTextGap) {
+          ForgeIcon(.folder, size: ForgeRhythm.compactIconSize)
+            .foregroundStyle(
+              isSelected ? theme.semantic.accent.color : theme.ink.secondary.color
+            )
+            .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
+          Text(displayName)
+            .font(
+              .system(
+                size: ForgeRhythm.compactTextSize,
+                weight: isSelected ? .medium : .regular)
+            )
+            .foregroundStyle(
+              isSelected ? theme.ink.primary.color : theme.ink.secondary.color
+            )
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          if hasRunningThread && !showActions {
+            ForgeStatusDot(status: .running, size: 6)
+          }
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if showActions {
+        Button {
+          isActionOpen = true
+        } label: {
+          ForgeIcon(.ellipsis, size: 11)
+            .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 20, height: 20)
+            .forgeHoverFill(cornerRadius: 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("更多操作")
+        .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
+          ForgeProjectActionPopover(
+            project: project,
+            isHidden: false,
+            onToggleHidden: nil,
+            onRemove: nil,
+            onDismiss: { isActionOpen = false }
+          )
+        }
+      }
+    }
+    .padding(.leading, showGroupHeaders ? 18 : 10)
+    .padding(.trailing, 8)
+    .frame(height: 28)
+    .background(
+      isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+      in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+    )
+    .forgeHoverFill(cornerRadius: 7)
+    .onHover { isHovered = $0 }
   }
 }
 

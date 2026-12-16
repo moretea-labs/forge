@@ -35,17 +35,108 @@ extension NativeWorkspace {
     }
   }
 
-  func fetchSubsystemUI(id: String, relativePath: String? = nil) async throws -> String {
+  private static var subsystemUICache: [String: (version: Int, content: String, cachedAt: Date)] = [:]
+  private static var subsystemActionCacheEpoch: UInt64 = 0
+
+  func cachedSubsystemUI(id: String, relativePath: String? = nil) -> String? {
+    let key = "\(id)::\(relativePath ?? "")"
+    guard let entry = Self.subsystemUICache[key] else { return nil }
+    let currentVersion = extensionHost.subsystemsByID[id]?.version ?? 0
+    if currentVersion > 0 && entry.version != currentVersion {
+      return nil
+    }
+    return entry.content
+  }
+
+  func fetchSubsystemUI(id: String, relativePath: String? = nil, forceRefresh: Bool = false) async throws -> String {
+    if !forceRefresh, let cached = cachedSubsystemUI(id: id, relativePath: relativePath) {
+      return cached
+    }
     var args: [String: Any] = ["id": id]
     if let relativePath, !relativePath.isEmpty { args["relativePath"] = relativePath }
-    let raw = try await ForgeBridge.request("ext_subsystem_ui", args)
+    let raw = try await ForgeBridge.request("ext_subsystem_ui", args, bypassCache: forceRefresh)
     guard let content = raw["content"] as? String else {
       throw ForgeBridgeError.invalidResponse
     }
+    let version = extensionHost.subsystemsByID[id]?.version ?? 0
+    if Self.subsystemUICache.count >= 32 {
+      let oldest = Self.subsystemUICache.sorted { $0.value.cachedAt < $1.value.cachedAt }.prefix(8)
+      for (staleKey, _) in oldest { Self.subsystemUICache.removeValue(forKey: staleKey) }
+    }
+    Self.subsystemUICache["\(id)::\(relativePath ?? "")"] = (
+      version: version, content: content, cachedAt: Date()
+    )
     return content
   }
 
+  private static var subsystemActionCache: [String: (expiresAt: Date, value: Any?)] = [:]
+
+  func invalidateSubsystemActionCache(id: String? = nil) {
+    Self.subsystemActionCacheEpoch &+= 1
+    if let id {
+      let prefix = "\(id)::"
+      Self.subsystemActionCache = Self.subsystemActionCache.filter { !$0.key.hasPrefix(prefix) }
+    } else {
+      Self.subsystemActionCache.removeAll()
+    }
+  }
+
+  nonisolated static func isReadOnlySubsystemAction(_ actionName: String) -> Bool {
+    let trimmed = actionName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    // Split on `_`, `.`, `-`, whitespace, and camelCase transitions so read-only
+    // names like `get_settings`, `get_output`, `get_runtime`, `list_presets`
+    // are never misclassified by substring matches (`set`, `put`, `run`).
+    var tokens: [String] = []
+    var current = ""
+    var prevWasLower = false
+    for ch in trimmed {
+      if ch == "_" || ch == "." || ch == "-" || ch == " " || ch == "/" {
+        if !current.isEmpty { tokens.append(current.lowercased()); current = "" }
+        prevWasLower = false
+      } else if ch.isUppercase && prevWasLower {
+        if !current.isEmpty { tokens.append(current.lowercased()); current = "" }
+        current.append(ch)
+        prevWasLower = false
+      } else {
+        current.append(ch)
+        prevWasLower = ch.isLowercase
+      }
+    }
+    if !current.isEmpty { tokens.append(current.lowercased()) }
+    guard let first = tokens.first else { return false }
+    let readPrefixes: Set<String> = [
+      "get", "list", "read", "query", "fetch", "load", "search",
+      "summary", "stats", "overview", "status", "inspect", "count", "view", "preview",
+    ]
+    let writeTokens: Set<String> = [
+      "create", "add", "insert", "update", "edit", "delete", "remove", "save",
+      "set", "write", "submit", "run", "execute", "sync", "reset", "clear",
+      "toggle", "complete", "approve", "reject", "send", "import", "post",
+      "patch", "put", "upsert", "archive", "mutate",
+    ]
+    if tokens.contains(where: { writeTokens.contains($0) }) { return false }
+    return readPrefixes.contains(first)
+  }
+
   func invokeSubsystemAction(id: String, actionName: String, params: Any?) async throws -> Any? {
+    let isReadOnly = Self.isReadOnlySubsystemAction(actionName)
+    let paramsKey: String = {
+      guard let params,
+        JSONSerialization.isValidJSONObject(params),
+        let data = try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]),
+        let str = String(data: data, encoding: .utf8)
+      else {
+        return String(describing: params)
+      }
+      return str
+    }()
+    let cacheKey = "\(id)::\(actionName)::\(paramsKey)"
+    if isReadOnly, let entry = Self.subsystemActionCache[cacheKey], entry.expiresAt > Date() {
+      return entry.value
+    }
+
+    let startEpoch = Self.subsystemActionCacheEpoch
     var args: [String: Any] = [
       "id": id,
       "actionName": actionName,
@@ -53,7 +144,23 @@ extension NativeWorkspace {
     if let params {
       args["params"] = params
     }
-    return try await ForgeBridge.request("ext_invoke", args)
+    let result = try await ForgeBridge.request("ext_invoke", args)
+    if isReadOnly {
+      if Self.subsystemActionCacheEpoch == startEpoch {
+        let now = Date()
+        if Self.subsystemActionCache.count >= 128 {
+          Self.subsystemActionCache = Self.subsystemActionCache.filter { $0.value.expiresAt > now }
+          if Self.subsystemActionCache.count >= 128 {
+            let oldest = Self.subsystemActionCache.sorted { $0.value.expiresAt < $1.value.expiresAt }.prefix(32)
+            for (staleKey, _) in oldest { Self.subsystemActionCache.removeValue(forKey: staleKey) }
+          }
+        }
+        Self.subsystemActionCache[cacheKey] = (expiresAt: now.addingTimeInterval(15.0), value: result)
+      }
+    } else {
+      invalidateSubsystemActionCache(id: id)
+    }
+    return result
   }
 
   func handleExtensionAction(sourceSubsystemID: String? = nil, action: String, payload: Any?) {

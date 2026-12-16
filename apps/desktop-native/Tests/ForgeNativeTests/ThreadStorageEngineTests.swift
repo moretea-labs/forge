@@ -126,4 +126,100 @@ final class ThreadStorageEngineTests: XCTestCase {
     XCTAssertEqual(restoredThread.messages.last?.text, "最新发送的消息")
     XCTAssertNil(restoredThread.pendingDraft)
   }
+
+  @MainActor
+  func testPersistNeverWipesUnloadedThreadHistoryOnDiskOrSQLite() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-thread-unloaded-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let storeURL = dir.appendingPathComponent("conversations.json")
+    await ThreadPersistenceActor.shared.resetSequence(for: storeURL)
+
+    let model = NativeWorkspace(store: storeURL)
+    let firstId = try XCTUnwrap(model.selectedThreadId)
+    if let idx = model.threads.firstIndex(where: { $0.id == firstId }) {
+      model.threads[idx].title = "Alpha Conversation"
+      model.threads[idx].messages = [
+        ChatMessage(role: "user", text: "PreserveAlphaKeyword one"),
+        ChatMessage(role: "assistant", text: "PreserveAlphaKeyword two"),
+      ]
+      model.dirtyThreadIds.insert(firstId)
+    }
+    model.newThread()
+    let secondId = try XCTUnwrap(model.selectedThreadId)
+    if let idx = model.threads.firstIndex(where: { $0.id == secondId }) {
+      model.threads[idx].title = "Beta Conversation"
+      model.threads[idx].messages = [ChatMessage(role: "user", text: "Beta initial")]
+      model.dirtyThreadIds.insert(secondId)
+    }
+    let initialOk = await model.persistDurable()
+    XCTAssertTrue(initialOk)
+
+    // Reopen: firstId is unloaded stub (messages == [], cachedMessageCount == 2).
+    let reopened = NativeWorkspace(store: storeURL)
+    let stubFirst = try XCTUnwrap(reopened.threads.first(where: { $0.id == firstId }))
+    XCTAssertEqual(stubFirst.messages.count, 0)
+    XCTAssertEqual(stubFirst.cachedMessageCount, 2)
+
+    // Rename & pin unloaded thread and mutate selected thread, then persist.
+    reopened.renameThread(firstId, to: "Alpha Renamed")
+    reopened.togglePinThread(firstId)
+    if let idx = reopened.threads.firstIndex(where: { $0.id == secondId }) {
+      reopened.threads[idx].messages.append(ChatMessage(role: "assistant", text: "Beta reply"))
+      reopened.dirtyThreadIds.insert(secondId)
+    }
+    let secondOk = await reopened.persistDurable()
+    XCTAssertTrue(secondOk)
+
+    // Reopen again and verify unloaded thread history + SQLite FTS are intact.
+    let verified = NativeWorkspace(store: storeURL)
+    verified.selectThread(firstId)
+    let loadedFirst = try XCTUnwrap(verified.threads.first(where: { $0.id == firstId }))
+    XCTAssertEqual(loadedFirst.title, "Alpha Renamed")
+    XCTAssertEqual(loadedFirst.messages.count, 2)
+    XCTAssertEqual(loadedFirst.messages.first?.text, "PreserveAlphaKeyword one")
+    let hits = verified.searchConversationHistory("PreserveAlphaKeyword")
+    XCTAssertFalse(hits.isEmpty)
+  }
+
+  @MainActor
+  func testDuplicateThreadRegeneratesMessageIdsAndPreservesOriginalSQLiteIndex() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-thread-dup-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let storeURL = dir.appendingPathComponent("conversations.json")
+    await ThreadPersistenceActor.shared.resetSequence(for: storeURL)
+
+    let model = NativeWorkspace(store: storeURL)
+    let origId = try XCTUnwrap(model.selectedThreadId)
+    if let idx = model.threads.firstIndex(where: { $0.id == origId }) {
+      model.threads[idx].title = "Original Thread"
+      model.threads[idx].messages = [
+        ChatMessage(role: "user", text: "UniqueDuplicateSafetyToken")
+      ]
+      model.dirtyThreadIds.insert(origId)
+    }
+    _ = await model.persistDurable()
+
+    let copyId = try XCTUnwrap(model.duplicateThread(origId))
+    await model.flushPersistence()
+
+    let origMsgId = model.threads.first(where: { $0.id == origId })?.messages.first?.id
+    let copyMsgId = model.threads.first(where: { $0.id == copyId })?.messages.first?.id
+    XCTAssertNotNil(origMsgId)
+    XCTAssertNotNil(copyMsgId)
+    XCTAssertNotEqual(origMsgId, copyMsgId)
+
+    // Deleting the duplicate must never delete the original thread's SQLite rows.
+    model.deleteThread(copyId)
+    await model.flushPersistence()
+
+    let hits = model.searchConversationHistory("UniqueDuplicateSafetyToken")
+    XCTAssertEqual(hits.count, 1)
+    XCTAssertEqual(hits.first?.threadId, origId)
+  }
 }

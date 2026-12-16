@@ -81,14 +81,21 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
 
   public func search(query: String? = nil, limit: Int = 50) -> [ForgeBrowserHistoryEntry] {
     let cap = max(1, min(limit, Self.maxEntries))
-    let q = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let q = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     if q.isEmpty {
       return Array(entries.prefix(cap))
     }
-    return Array(
-      entries.filter {
-        $0.title.lowercased().contains(q) || $0.url.lowercased().contains(q)
-      }.prefix(cap))
+    var matches: [ForgeBrowserHistoryEntry] = []
+    matches.reserveCapacity(min(cap, entries.count))
+    for entry in entries {
+      if entry.title.localizedCaseInsensitiveContains(q)
+        || entry.url.localizedCaseInsensitiveContains(q)
+      {
+        matches.append(entry)
+        if matches.count >= cap { break }
+      }
+    }
+    return matches
   }
 
   public func remove(id: String) {
@@ -108,11 +115,15 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
     entries = Array(decoded.prefix(Self.maxEntries))
   }
 
+  private var persistTask: Task<Void, Never>?
+
   private func persistAsync() {
     guard !ephemeral else { return }
     let snapshot = entries
     let target = fileURL
-    Task.detached(priority: .utility) {
+    let previous = persistTask
+    persistTask = Task.detached(priority: .utility) {
+      await previous?.value
       let dir = target.deletingLastPathComponent()
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       if let data = try? JSONEncoder().encode(snapshot) {

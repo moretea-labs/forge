@@ -23,7 +23,7 @@ final class NativeWorkspace: ObservableObject {
   var planningPageRequestGeneration = 0
   @Published var repoId: String? { didSet { projectionRevision &+= 1 } }
   @Published var checkoutId: String?
-  @Published var bots: [ForgeBotProfile] = []
+  @Published var bots: [ForgeBotProfile] = [] { didSet { projectionRevision &+= 1 } }
   @Published var selectedBotId: String = ForgeBotProfile.defaultId
   @Published var threads: [ChatThread] = []
   @Published var selectedThreadId: String?
@@ -107,7 +107,7 @@ final class NativeWorkspace: ObservableObject {
   let gitContextStore = GitContextStore()
 
   var checkoutIsAvailable: Bool {
-    checkoutId != nil && Self.checkoutPathIsGitWorktree(checkoutRoot)
+    checkoutId != nil && gitContextStore.checkoutRootIsGitWorktree
   }
   var agentChangesRequestGeneration = 0
   var projectContextGeneration = 0
@@ -200,7 +200,8 @@ final class NativeWorkspace: ObservableObject {
       }
     if let loaded = ThreadStorageEngine.loadInitial(from: self.store) {
       let savedThreads = Array(loaded.threads.prefix(100))
-      let interrupted = savedThreads.contains { $0.pendingClientTurn != nil }
+      let interruptedIds = savedThreads.filter { $0.pendingClientTurn != nil }.map(\.id)
+      let interrupted = !interruptedIds.isEmpty
       threads = Self.recoverPendingClientTurns(savedThreads)
       loadedThreadIds = loaded.loadedThreadIds
       selectedProjectId = loaded.selectedProjectId
@@ -214,8 +215,8 @@ final class NativeWorkspace: ObservableObject {
       if loaded.migratedFromLegacy {
         dirtyThreadIds.formUnion(threads.map(\.id))
       }
-      if interrupted, let selectedThreadId {
-        dirtyThreadIds.insert(selectedThreadId)
+      if interrupted {
+        dirtyThreadIds.formUnion(interruptedIds)
       }
       if interrupted || loaded.migratedFromLegacy { persist() }
     }

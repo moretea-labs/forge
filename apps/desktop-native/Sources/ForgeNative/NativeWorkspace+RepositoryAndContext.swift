@@ -182,6 +182,8 @@ extension NativeWorkspace {
         // Resolve first, then create a new conversation identity. The old selected
         // ChatThread remains the sole context authority until this exact point.
         if repoId != id { invalidateRepositoryAccessRequests() }
+        let matchedProjects = semanticProjects.filter { $0.repositoryIds.contains(id) }
+        selectedProjectId = matchedProjects.count == 1 ? matchedProjects.first?.projectId : nil
         repoId = id
         checkoutId = targetCheckoutId
         checkoutRoot = context.checkoutRoot

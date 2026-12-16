@@ -297,34 +297,32 @@ extension NativeWorkspace {
       let kind = payload["kind"] as? String
     else { return }
     let state = session.streamState
-    let now = ForgeISO8601.nowString()
     var title = state.liveActivity?.lastActivity ?? "正在请求模型"
     var phase = state.liveActivity?.phase ?? "thinking"
     var events = state.liveActivity?.events ?? []
+    var eventsChanged = false
     switch kind {
     case "round_start":
+      let now = ForgeISO8601.nowString()
       // Earlier model text is process narration, not the next round's
       // final answer. Retain a bounded UI event before resetting preview.
       if let narration = Self.modelNarrativeEvent(state.streamedAnswer, now: now) {
         events.append(narration)
+        eventsChanged = true
       }
       state.clearTransientText()
       phase = "waiting"
       title = "等待模型响应"
     case "text_delta":
-      if let delta = payload["delta"] as? String {
-        state.streamedAnswer = Self.appendBoundedPreview(
-          state.streamedAnswer, delta: delta, limit: 32_000)
-        phase = "responding"
-        title = "正在生成回复"
-      }
+      guard let delta = payload["delta"] as? String else { return }
+      state.streamedAnswer = Self.appendBoundedPreview(state.streamedAnswer, delta: delta, limit: 32_000)
+      phase = "responding"; title = "正在生成回复"
+      if state.liveActivity?.phase == phase && state.liveActivity?.lastActivity == title { return }
     case "reasoning_delta":
-      if let delta = payload["delta"] as? String {
-        state.streamedReasoning = Self.appendBoundedPreview(
-          state.streamedReasoning, delta: delta, limit: 4_000)
-        phase = "thinking"
-        title = "正在接收 Provider 推理内容"
-      }
+      guard let delta = payload["delta"] as? String else { return }
+      state.streamedReasoning = Self.appendBoundedPreview(state.streamedReasoning, delta: delta, limit: 4_000)
+      phase = "thinking"; title = "正在接收 Provider 推理内容"
+      if state.liveActivity?.phase == phase && state.liveActivity?.lastActivity == title { return }
     case "round_timing":
       if let timing = AgentProviderTiming.progressLabel(payload) {
         title = timing
@@ -332,7 +330,10 @@ extension NativeWorkspace {
       }
     default: return
     }
-    events = Self.boundedActivityEvents(events)
+    let now = ForgeISO8601.nowString()
+    if eventsChanged {
+      events = Self.boundedActivityEvents(events)
+    }
     state.liveActivity = AgentLiveActivity(
       conversationId: conversationId, status: "running", phase: phase,
       toolActivityCount: state.liveActivity?.toolActivityCount ?? 0,

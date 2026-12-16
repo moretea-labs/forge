@@ -19,10 +19,17 @@
 - `ForgeWindowRouter.shared`（`ForgeWindowRoute` 强类型枚举）统一承载 Shell 导航、侧栏/检查器/浏览器分栏切换、命令面板、Bot Spotlight 与消息跳转，替代零散的 `NotificationCenter` 广播。
 - `ForgeShellView` 协调导航与历史。`BotChatView` 提供结果、待确认事项和简短进度，`AgentSessionView` 展开轨迹与检查器。两者共用会话和任务，并发执行态由 `ExecutionSessionRegistry` 按 `threadId` / `botId` 隔离。
 - `NativeWorkspace` 协调刷新。`WorkspaceDomainStores` 分开项目、活动、授权请求、自动化和设置等状态。`AgentStreamState` 承载高频更新，`BotStreamingRowView` 只接收流状态、形象与操作回调。菜单与侧栏共用待决策投影。
-- `ThreadStorageEngine` + `ThreadPersistenceActor` 负责会话索引与按需正文的后台序列化写入，并由 `ThreadSQLiteIndexStore`（SQLite WAL + FTS5 `unicode61`）同步维护全文检索索引，供命令面板跨未加载历史对话检索。
-- Bot 和 Agent 用 `LazyVStack` 和消息 ID 展示正文。`ForgeExtensionHost` 缓存内容解析，负责展示组件、图表、表格和表单；`SandboxedWebHostView` 为 JS `invokeHost` 提供 30s 超时回收并在 `WebContent` 进程异常终止时复位重载状态。`ForgeBrowserHost` 负责 WebKit 标签、配置、书签、下载和本地 RPC，并在 `WebContent` 终止时记录诊断事件与唤醒挂起等待。
-- `ForgeBridge` 与 `ForgeBridgeTransport` 共同构成唯一子进程边界：`ForgeBridgeReadCoalescer` 合并相同只读请求，`ForgeBridgePersistentWorker` 通过 NDJSON 请求 ID 匹配 Rust 响应（95s 超时保护 + 16 KiB 有界 stderr 环形缓冲）。Rust 端通过共享 `reqwest::Client` 与 600s TTL 的 `mcp_session_pool` 复用 MCP 会话并在失效时自动重握手。
+- `ThreadStorageEngine` + `ThreadPersistenceActor` 负责会话索引与按需正文的后台序列化写入，并由 `ThreadSQLiteIndexStore`（SQLite WAL + FTS5 `unicode61`）同步维护全文检索索引，供命令面板跨未加载历史对话异步防抖检索。
+- Bot 和 Agent 用 `LazyVStack` 和消息 ID 展示正文。`ForgeExtensionHost` 缓存 Markdown 与 SDUI 解析（`ForgeContentParseCache` / `ForgeSDUIDocumentCache`），`SandboxedWebHostView` 比对原始输入短路无效 HTML 重包装、提供 30s `invokeHost` 超时回收并在 `WebContent` 终止时复位。`ForgeBrowserHost` 使用弱引用脚本代理、唯一可取消等待器 ID、串行持久化与严格 `Content-Length` 边界校验。
+- `ForgeBridge` 与 `ForgeBridgeTransport` 共同构成唯一子进程边界：`ForgeBridgeReadCoalescer` 仅在校验 `ok == true` 后缓存、通过 `invalidationEpoch` 与写前后双失效防脏缓存回填并支持 `bypassCache`；`ForgeBridgePersistentWorker` 按 `generation` 与有序 `AsyncStream` 投递响应并支持只读取消帧。Rust 端 `worker.rs` 将阻塞 stdio 隔离到独立 OS 线程并限制并发，`mcp_client.rs` 采用 singleflight 会话握手池、`AtomicU64` 请求 ID、多事件流式 SSE 解析并禁止超时重放非幂等写操作。
 - Rust 的 `native_bridge/global_activity.rs` 负责全局查询和执行观察，`bot_tasks.rs` 负责登记与修订，`workflows.rs` 负责工作流能力。客户端不创建另一套任务台账。
+
+## 性能与并发工程红线
+
+- **零主线程/事件循环阻塞**：禁止在 Swift `@MainActor`、Rust Tokio worker 或 Node/Bun 事件循环执行同步 SQLite/磁盘/FileManager syscall、CLI 探测、阻塞 stdio、或 PNG/Base64 编码；热点状态（如 `checkoutRootIsGitWorktree`、runtime endpoint/token、`codex` 路径）须缓存并在变更/出错时失效。
+- **消除 N+1 与无界并发**：独立查询用 `async let` / `tokio::try_join!` 并行；批量场景提供服务端批量或过滤参数（如 `autopilot_statuses`、`plugin_id`、`search_query`）；分页/多仓拉取用 `TaskGroup` / `Semaphore` 限制并发（4–8）；降级 fallback 仅限明确不支持错误，禁止在超时/故障时触发 N 倍重试放大。
+- **渲染与 Store 订阅纪律**：禁止在 `body` 内创建 Combine publisher 或重复解析 JSON/HTML；高频输入（⌘K 搜索词、草稿、地址栏）须局部化并做 80–150ms 防抖；拆分领域子 Store 移除根 `@ObservedObject` 时必须逐项核对读取属性归属，避免静默失去响应。
+- **懒加载与 SQLite 安全不变量**：未加载/已逐出 stub（`!loadedThreadIds.contains(id)`）严禁写入 payload 文件；空判断用 `hasMessages`；复制会话须重生成消息主键；SQLite 批量写入在单事务内复用 prepared statements，只读连接设 `busy_timeout`，`LIKE` 回退转义 `%`/`_`/`\`；并发本地 JSON 写入使用唯一原子临时文件加写锁。
 
 ## 变更验证
 

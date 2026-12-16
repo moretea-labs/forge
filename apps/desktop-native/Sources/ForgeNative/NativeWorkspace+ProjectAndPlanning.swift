@@ -192,7 +192,7 @@ extension NativeWorkspace {
     generation == planningPageRequestGeneration
       && Self.projectPlanningScopeMatches(
         requestedProjectId: targetProjectId, currentProjectId: selectedProjectId,
-        requestedRepoId: targetRepoId, currentRepoId: projectRepositoryId
+        requestedRepoId: targetRepoId, currentRepoId: projectRepositoryId ?? repoId
       )
       && page == targetPage
       && projectContextGeneration == contextGeneration
@@ -373,7 +373,7 @@ extension NativeWorkspace {
   }
 
   func switchToAssistantMainThread() {
-    if let existing = threads.first(where: { $0.repoId == nil && !$0.messages.isEmpty })
+    if let existing = threads.first(where: { $0.repoId == nil && $0.hasMessages })
       ?? threads.first(where: { $0.repoId == nil && $0.id != selectedThreadId })
     {
       selectThread(existing.id)
@@ -384,7 +384,7 @@ extension NativeWorkspace {
     checkoutRoot = nil
     checkoutBranch = nil
     selectedProjectId = nil
-    if thread?.messages.isEmpty != true {
+    if thread?.hasMessages == true {
       newThread()
     } else if let idx = threads.firstIndex(where: { $0.id == selectedThreadId }) {
       threads[idx].repoId = nil

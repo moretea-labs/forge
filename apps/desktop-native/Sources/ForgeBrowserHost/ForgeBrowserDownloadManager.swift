@@ -54,13 +54,17 @@ public struct ForgeBrowserDownloadRecord: Identifiable, Codable, Equatable, Send
 public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
   @Published public private(set) var downloads: [ForgeBrowserDownloadRecord] = []
 
+  private struct DownloadWaiter {
+    let id: UUID
+    let tabId: String?
+    let since: Date?
+    let continuation: CheckedContinuation<ForgeBrowserDownloadRecord, Error>
+    let timeoutTask: Task<Void, Never>
+  }
+
   public let baseDirectory: URL
   private var activeDownloads: [ObjectIdentifier: String] = [:]
-  private var waiters:
-    [(
-      tabId: String?, since: Date?,
-      continuation: CheckedContinuation<ForgeBrowserDownloadRecord, Error>
-    )] = []
+  private var waiters: [DownloadWaiter] = []
 
   public init(baseDirectory: URL? = nil) {
     self.baseDirectory = baseDirectory ?? Self.defaultBaseDirectory()
@@ -145,19 +149,45 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
       return existing
     }
 
-    return try await withCheckedThrowingContinuation { cont in
-      waiters.append((tabId: tabId, since: since, continuation: cont))
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: UInt64(max(timeoutMs, 200)) * 1_000_000)
-        guard let self else { return }
-        if let idx = self.waiters.firstIndex(where: { $0.tabId == tabId && $0.since == since }) {
-          let entry = self.waiters.remove(at: idx)
-          entry.continuation.resume(
-            throwing: ForgeBrowserError.navigationTimeout(
-              "Download did not complete within \(timeoutMs)ms"))
+    try Task.checkCancellation()
+    let waiterId = UUID()
+    let timeoutNs = UInt64(max(timeoutMs, 200)) * 1_000_000
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { cont in
+        if Task.isCancelled {
+          cont.resume(throwing: CancellationError())
+          return
         }
+        let timeoutTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(nanoseconds: timeoutNs)
+          guard !Task.isCancelled else { return }
+          self?.resolveWaiter(
+            id: waiterId,
+            with: .failure(
+              ForgeBrowserError.navigationTimeout(
+                "Download did not complete within \(timeoutMs)ms"))
+          )
+        }
+        waiters.append(
+          DownloadWaiter(
+            id: waiterId, tabId: tabId, since: since,
+            continuation: cont, timeoutTask: timeoutTask
+          ))
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.resolveWaiter(id: waiterId, with: .failure(CancellationError()))
       }
     }
+  }
+
+  private func resolveWaiter(
+    id: UUID, with result: Result<ForgeBrowserDownloadRecord, Error>
+  ) {
+    guard let idx = waiters.firstIndex(where: { $0.id == id }) else { return }
+    let entry = waiters.remove(at: idx)
+    entry.timeoutTask.cancel()
+    entry.continuation.resume(with: result)
   }
 
   private func resolveDestinationURL(profile: String, filename: String) -> URL {
@@ -240,13 +270,10 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
   private func resolveMatchingWaiters(
     with result: Result<ForgeBrowserDownloadRecord, Error>, tabId: String
   ) {
-    var remaining:
-      [(
-        tabId: String?, since: Date?,
-        continuation: CheckedContinuation<ForgeBrowserDownloadRecord, Error>
-      )] = []
+    var remaining: [DownloadWaiter] = []
     for waiter in waiters {
       if waiter.tabId == nil || waiter.tabId?.isEmpty == true || waiter.tabId == tabId {
+        waiter.timeoutTask.cancel()
         waiter.continuation.resume(with: result)
       } else {
         remaining.append(waiter)

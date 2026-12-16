@@ -288,13 +288,17 @@ public final class ForgeBrowserStore: ObservableObject {
   public func takeScreenshotBase64(tabId: String) async throws -> String {
     guard let session = sessions[tabId] else { throw ForgeBrowserError.tabNotFound(tabId) }
     let image = try await session.webView.takeSnapshot(configuration: nil)
-    guard let tiff = image.tiffRepresentation,
-      let rep = NSBitmapImageRep(data: tiff),
-      let png = rep.representation(using: .png, properties: [:])
-    else {
+    guard let tiff = image.tiffRepresentation else {
       throw ForgeBrowserError.scriptFailed("Failed to encode PNG snapshot")
     }
-    return png.base64EncodedString()
+    return try await Task.detached(priority: .userInitiated) {
+      guard let rep = NSBitmapImageRep(data: tiff),
+        let png = rep.representation(using: .png, properties: [:])
+      else {
+        throw ForgeBrowserError.scriptFailed("Failed to encode PNG snapshot")
+      }
+      return png.base64EncodedString()
+    }.value
   }
 
   public func diagnostics(tabId: String) throws -> [ForgeBrowserDiagnosticEntry] {

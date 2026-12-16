@@ -27,7 +27,6 @@ struct ForgeSidebarContextList: View {
   @State private var projectsExpanded = true
   @State private var showAllRecentThreads = false
   @State private var renamingThreadId: String?
-  @State private var hoveredThreadId: String?
   @State private var activeActionThreadId: String?
   @State private var renameDraft = ""
   @State private var editingBotSheet: ForgeBotProfile?
@@ -134,11 +133,7 @@ struct ForgeSidebarContextList: View {
 
   // MARK: - Active Bot Switcher
 
-  private var runningBotIds: Set<String> {
-    model.runningBotIds
-  }
-
-  private var pendingDecisionCountByBot: [String: Int] {
+  private func computePendingDecisionCountByBot() -> [String: Int] {
     var counts: [String: Int] = [:]
     for bot in model.bots {
       let c = model.cachedPendingDecisionCards(forBot: bot.id).count
@@ -148,17 +143,19 @@ struct ForgeSidebarContextList: View {
   }
 
   private var botContextHeader: some View {
-    let otherBotPending = pendingDecisionCountByBot.contains {
+    let runningBots = model.runningBotIds
+    let pendingByBot = computePendingDecisionCountByBot()
+    let otherBotPending = pendingByBot.contains {
       $0.key != model.selectedBotId && $0.value > 0
     }
-    let otherBotRunning = runningBotIds.contains { $0 != model.selectedBotId }
+    let otherBotRunning = runningBots.contains { $0 != model.selectedBotId }
     return HStack(spacing: 4) {
       Button {
         botSwitcherPresented.toggle()
       } label: {
         HStack(spacing: 5) {
           ForgeBotMascotView(
-            isTyping: model.isBotRunning(model.selectedBotId),
+            isTyping: runningBots.contains(model.selectedBotId),
             overrideStyle: model.activeBotMascotStyle,
             scale: 0.16
           )
@@ -189,8 +186,8 @@ struct ForgeSidebarContextList: View {
         ForgeCompactBotMenuPopover(
           bots: model.bots,
           selectedBotId: model.selectedBotId,
-          runningBotIds: runningBotIds,
-          pendingDecisionCountByBot: pendingDecisionCountByBot,
+          runningBotIds: runningBots,
+          pendingDecisionCountByBot: pendingByBot,
           onSelectBot: { model.selectBot($0) },
           onCreateBot: { creatingBotSheet = true },
           onEditActiveBot: { editingBotSheet = model.activeBot },
@@ -336,73 +333,31 @@ struct ForgeSidebarContextList: View {
         }
         .onExitCommand { renamingThreadId = nil }
     } else {
-      Button {
-        onSelectDestination(.bot)
-        model.selectThread(item.id)
-      } label: {
-        HStack(spacing: 6) {
-          Text(item.title.isEmpty ? "新对话" : item.title)
-            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-            .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
-            .lineLimit(1)
-          Spacer(minLength: 4)
-          if isThreadBusy {
-            ForgeStatusDot(status: .running, size: 6)
-          } else if hasUnsent {
-            Circle()
-              .fill(theme.semantic.accent.color.opacity(0.65))
-              .frame(width: 5, height: 5)
+      ForgeSidebarThreadRow(
+        title: item.title.isEmpty ? "新对话" : item.title,
+        isSelected: isSelected,
+        isBusy: isThreadBusy,
+        hasUnsent: hasUnsent,
+        isPinned: item.isPinned == true,
+        isActionOpen: Binding(
+          get: { activeActionThreadId == item.id },
+          set: {
+            activeActionThreadId =
+              $0 ? item.id : (activeActionThreadId == item.id ? nil : activeActionThreadId)
           }
-        }
-        .padding(.leading, 10)
-        .padding(
-          .trailing, (hoveredThreadId == item.id || activeActionThreadId == item.id) ? 30 : 10
-        )
-        .frame(height: 30)
-        .background(
-          isSelected ? theme.surfaces.sidebarSelection.color : .clear,
-          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .forgeHoverFill(cornerRadius: 7)
-      .overlay(alignment: .trailing) {
-        if hoveredThreadId == item.id || activeActionThreadId == item.id {
-          Button {
-            activeActionThreadId = (activeActionThreadId == item.id) ? nil : item.id
-          } label: {
-            ForgeIcon(.ellipsis, size: 12)
-              .foregroundStyle(theme.ink.tertiary.color)
-              .frame(width: 22, height: 22)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .padding(.trailing, 4)
-          .popover(
-            isPresented: Binding(
-              get: { activeActionThreadId == item.id },
-              set: { if !$0 && activeActionThreadId == item.id { activeActionThreadId = nil } }
-            ),
-            arrowEdge: .trailing
-          ) {
-            ForgeThreadActionPopover(
-              isPinned: item.isPinned == true,
-              onTogglePin: { model.togglePinThread(item.id) },
-              onRename: {
-                renameDraft = item.title
-                renamingThreadId = item.id
-              },
-              onExportMarkdown: { exportThreadMarkdown(item) },
-              onDelete: { model.deleteThread(item.id) },
-              onDismiss: { activeActionThreadId = nil }
-            )
-          }
-        }
-      }
-      .onHover { inside in
-        hoveredThreadId = inside ? item.id : (hoveredThreadId == item.id ? nil : hoveredThreadId)
-      }
+        ),
+        onSelect: {
+          onSelectDestination(.bot)
+          model.selectThread(item.id)
+        },
+        onTogglePin: { model.togglePinThread(item.id) },
+        onRename: {
+          renameDraft = item.title
+          renamingThreadId = item.id
+        },
+        onExportMarkdown: { exportThreadMarkdown(item) },
+        onDelete: { model.deleteThread(item.id) }
+      )
     }
   }
 
@@ -418,5 +373,77 @@ struct ForgeSidebarContextList: View {
         model.error = "导出对话失败：\(error.localizedDescription)"
       }
     }
+  }
+}
+
+private struct ForgeSidebarThreadRow: View {
+  let title: String
+  let isSelected: Bool
+  let isBusy: Bool
+  let hasUnsent: Bool
+  let isPinned: Bool
+  @Binding var isActionOpen: Bool
+  let onSelect: () -> Void
+  let onTogglePin: () -> Void
+  let onRename: () -> Void
+  let onExportMarkdown: () -> Void
+  let onDelete: () -> Void
+
+  @Environment(\.forgeTheme) private var theme
+  @State private var isHovered = false
+
+  var body: some View {
+    let showActions = isHovered || isActionOpen
+    Button(action: onSelect) {
+      HStack(spacing: 6) {
+        Text(title)
+          .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+          .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        if isBusy {
+          ForgeStatusDot(status: .running, size: 6)
+        } else if hasUnsent {
+          Circle()
+            .fill(theme.semantic.accent.color.opacity(0.65))
+            .frame(width: 5, height: 5)
+        }
+      }
+      .padding(.leading, 10)
+      .padding(.trailing, showActions ? 30 : 10)
+      .frame(height: 30)
+      .background(
+        isSelected ? theme.surfaces.sidebarSelection.color : .clear,
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .forgeHoverFill(cornerRadius: 7)
+    .overlay(alignment: .trailing) {
+      if showActions {
+        Button {
+          isActionOpen.toggle()
+        } label: {
+          ForgeIcon(.ellipsis, size: 12)
+            .foregroundStyle(theme.ink.tertiary.color)
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
+          ForgeThreadActionPopover(
+            isPinned: isPinned,
+            onTogglePin: onTogglePin,
+            onRename: onRename,
+            onExportMarkdown: onExportMarkdown,
+            onDelete: onDelete,
+            onDismiss: { isActionOpen = false }
+          )
+        }
+      }
+    }
+    .onHover { isHovered = $0 }
   }
 }
