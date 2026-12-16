@@ -163,29 +163,47 @@ async function analyzeCaptchaWithClaude(input: {
   const claudeBin = resolveClaudeBinary();
   const prompt = buildCaptchaVisionPrompt({ ...input, useReadTool: true });
   try {
-    const { stdout } = await execFileAsync(
-      claudeBin,
-      [
-        '-p',
-        '--output-format',
-        'json',
-        '--tools',
-        'Read',
-        '--allowedTools',
-        'Read',
-        '--permission-mode',
-        'bypassPermissions',
-        '--json-schema',
-        JSON.stringify(CAPTCHA_OUTPUT_SCHEMA),
-        prompt,
-      ],
-      {
-        cwd: workDir,
-        env: buildCodexExecEnv(claudeBin),
-        timeout: Math.min(Math.max(input.timeoutMs, 10_000), 50_000),
-        maxBuffer: 2 * 1024 * 1024,
-      },
-    );
+    let stdout = '';
+    try {
+      const res = await execFileAsync(
+        claudeBin,
+        [
+          '-p',
+          '--output-format',
+          'json',
+          '--tools',
+          'Read',
+          '--allowedTools',
+          'Read',
+          '--permission-mode',
+          'bypassPermissions',
+          '--json-schema',
+          JSON.stringify(CAPTCHA_OUTPUT_SCHEMA),
+          prompt,
+        ],
+        {
+          cwd: workDir,
+          env: buildCodexExecEnv(claudeBin),
+          timeout: Math.min(Math.max(input.timeoutMs, 10_000), 50_000),
+          maxBuffer: 2 * 1024 * 1024,
+        },
+      );
+      stdout = res.stdout;
+    } catch (err) {
+      const errStdout =
+        err && typeof err === 'object' && 'stdout' in err ? String((err as { stdout?: unknown }).stdout ?? '') : '';
+      const jsonLine = errStdout
+        .split('\n')
+        .map((line) => line.trim())
+        .find((line) => line.startsWith('{') && line.endsWith('}'));
+      if (jsonLine) {
+        const parsedErr = JSON.parse(jsonLine) as { result?: string; is_error?: boolean };
+        if (parsedErr.result) {
+          throw new Error(parsedErr.result);
+        }
+      }
+      throw err;
+    }
     const parsed = JSON.parse(stdout) as {
       structured_output?: CaptchaVisionAnalysis;
       result?: string;
@@ -220,35 +238,47 @@ async function analyzeCaptchaWithCodex(input: {
 
   const prompt = buildCaptchaVisionPrompt(input);
 
-  try {
+  const runCodex = async (modelOverride?: string): Promise<CaptchaVisionAnalysis> => {
     const codexBin = resolveCodexBinary();
-    await execFileAsync(
-      codexBin,
-      [
-        'exec',
-        '--ephemeral',
-        '--skip-git-repo-check',
-        '--sandbox',
-        'read-only',
-        '--color',
-        'never',
-        '--output-schema',
-        schemaPath,
-        '-o',
-        outputPath,
-        '-i',
-        input.screenshotPath,
-        prompt,
-      ],
-      {
-        cwd: workDir,
-        env: buildCodexExecEnv(codexBin),
-        timeout: Math.min(Math.max(input.timeoutMs, 10_000), 25_000),
-        maxBuffer: 1024 * 1024,
-      },
-    );
+    const args = [
+      'exec',
+      '--ephemeral',
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      '--color',
+      'never',
+    ];
+    if (modelOverride) {
+      args.push('-m', modelOverride);
+    }
+    args.push('--output-schema', schemaPath, '-o', outputPath, '-i', input.screenshotPath, '--', prompt);
+    const { stdout, stderr } = await execFileAsync(codexBin, args, {
+      cwd: workDir,
+      env: buildCodexExecEnv(codexBin),
+      timeout: Math.min(Math.max(input.timeoutMs, 15_000), 45_000),
+      maxBuffer: 1024 * 1024,
+    });
+    if (!existsSync(outputPath)) {
+      const combined = `${stdout ?? ''}\n${stderr ?? ''}`.trim();
+      throw new Error(combined ? `Codex did not produce result.json: ${combined.slice(-400)}` : 'Codex did not produce result.json');
+    }
     const raw = readFileSync(outputPath, 'utf8');
     return JSON.parse(raw) as CaptchaVisionAnalysis;
+  };
+
+  try {
+    const configuredModel = process.env.FORGE_CAPTCHA_CODEX_MODEL?.trim() || undefined;
+    try {
+      return await runCodex(configuredModel);
+    } catch (firstError) {
+      const msg = firstError instanceof Error ? firstError.message : String(firstError);
+      const fallbackModel = process.env.FORGE_CAPTCHA_CODEX_FALLBACK_MODEL?.trim() || 'gpt-6-astra';
+      if (!configuredModel && /model.*not supported/i.test(msg)) {
+        return await runCodex(fallbackModel);
+      }
+      throw firstError;
+    }
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
