@@ -30,6 +30,13 @@ import {
 } from '../../../packages/protocols/client/extensions-contract';
 import { resolveControllerHome } from '../../effects/controller-home';
 
+export const FORGE_SUBSYSTEM_DESIGN_SYSTEM_PROMPT = [
+  'Forge Subsystem UI Design System (Precision Porcelain / Precision Graphite):',
+  '1. De-SaaS-ification & Open Canvas: Do NOT render redundant top hero banners, marketing headers, or nested card walls; the host 40pt header already shows title, version, reload, info, export, and AI-modify actions.',
+  '2. Theme Tokens (Light & Dark): In sandboxedWeb HTML/CSS, always style against host-injected CSS variables (var(--forge-bg), var(--forge-surface), var(--forge-surface-elevated), var(--forge-surface-recessed), var(--forge-ink), var(--forge-ink-secondary), var(--forge-ink-tertiary), var(--forge-accent), var(--forge-positive), var(--forge-warning), var(--forge-hairline), var(--forge-radius), var(--forge-font-sans)) instead of hardcoded SaaS indigo/slate palettes.',
+  '3. Structure & Density: Use 0.5px/1px hairline dividers, flat open-canvas tables/lists, tabular numerals for metrics, and concise Chinese labels. Prefer native SDUI components (tabs, dataTable, chart, form) when standard CRUD + analytics suffice.',
+].join('\n');
+
 interface SqliteStatement {
   get(...parameters: unknown[]): unknown;
   all(...parameters: unknown[]): unknown[];

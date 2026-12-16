@@ -7,7 +7,7 @@ import {
   type DirectToolName,
   type NativeProviderTransport,
   type NativeProviderTurnResponse,
-} from '../execution/native-agent-state';
+} from '../shared/native-agent-contract';
 import type { RoutableModelCandidate } from '../../../packages/kernel/models/api';
 
 // A typed local executor address, not a fabricated HTTP endpoint/API key.

@@ -55,7 +55,7 @@ import {
 } from '../../../src/runtime/projections/controller-context';
 import { loadMcpRuntimeState } from '../auth';
 import { readRecentMcpTimingSummary } from '../../../src/runtime/diagnostics/mcp-timing';
-import { resolveLocalBridgeSurface, summarizeRecentJobs } from '../../../src/runtime/shared/local-bridge-surface';
+import { resolveLocalBridgeSurface, summarizeRecentJobs } from '../../../src/runtime/diagnostics/local-bridge-surface';
 import { listAssistantPluginManifests } from '../../../src/runtime/plugins/store';
 import { sessionCacheGlobalDiagnostics } from '../../../src/runtime/repositories/session-cache';
 import {

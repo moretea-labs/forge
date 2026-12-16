@@ -23,6 +23,12 @@ import {
   createDesktopOperatorComputerProvider,
   type DesktopOperatorComputerProvider,
 } from '../../../adapters/computer/index';
+export {
+  desktopOperatorComputerSocketPath,
+  resetDesktopOperatorComputerSocketPathForTest,
+  setDesktopOperatorComputerSocketPathForTest,
+  validateDesktopOperatorComputerHandshake,
+} from '../../../adapters/computer/index';
 import { resolveControllerHome } from '../../effects/controller-home';
 import { currentComputerPlatform } from '../platform/computer-platform';
 import { resolveWindowsComputerPowerShell } from '../platform/windows-computer-observation';

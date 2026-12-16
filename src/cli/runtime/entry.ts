@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { pathToFileURL } from 'url';
 import { Command } from 'commander';
+import { registerDefaultRuntimeGatewayProvider } from '../../../adapters/mcp/runtime-gateway/runtime-gateway-provider';
 import { CanonicalForgeRuntime } from '../../runtime/root/runtime';
 import { parseRuntimeDeploymentTopologyArgument } from '../../runtime/root/deployment-topology';
 import { attachLocalVaultOwner, startConfiguredRuntimeLocalBridge } from '../local-bridge/runtime-bridge';
@@ -24,6 +25,7 @@ function readAuthToken(path: string): string {
 }
 
 export async function runCanonicalRuntimeCli(argv = process.argv): Promise<void> {
+  registerDefaultRuntimeGatewayProvider();
   applyRuntimeOutboundProxyLaunchPolicy(process.env, process.platform);
   const command = new Command('forge-runtime')
     .description('Run the canonical single Forge Runtime root process')

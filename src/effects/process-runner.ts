@@ -1,7 +1,7 @@
-import { existsSync, statSync } from "fs";
-import { delimiter, extname, isAbsolute, join } from "path";
-import { spawnSync } from "child_process";
-import { redactSensitiveText, redactSensitiveValue } from "../runtime/evidence/sensitive-output";
+import { existsSync, statSync } from 'fs';
+import { delimiter, extname, isAbsolute, join } from 'path';
+import { spawnSync } from 'child_process';
+import { redactSensitiveText, redactSensitiveValue } from './sensitive-output';
 
 export interface ProcessOutputRedaction {
   readonly pattern: RegExp;
@@ -13,7 +13,7 @@ export interface RunProcessOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** Use opts.env as the complete child environment instead of overlaying process.env. */
   readonly replaceEnv?: boolean;
-  readonly stdio?: "pipe" | "inherit" | "ignore";
+  readonly stdio?: 'pipe' | 'inherit' | 'ignore';
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
   readonly redactions?: readonly ProcessOutputRedaction[];
@@ -55,13 +55,10 @@ export const DEFAULT_PROCESS_MAX_OUTPUT_BYTES = 64 * 1024;
 export const DEFAULT_PROCESS_MAX_BUFFER_BYTES = 1024 * 1024;
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error ?? "");
+  return error instanceof Error ? error.message : String(error ?? '');
 }
 
-export function redactProcessOutput(
-  value: string,
-  redactions: readonly ProcessOutputRedaction[] = [],
-): string {
+export function redactProcessOutput(value: string, redactions: readonly ProcessOutputRedaction[] = []): string {
   // CLI JSON is a structured protocol, not free-form log text. Regex redaction
   // can replace an array/object value with a bare [REDACTED] marker, destroying
   // the JSON and causing an otherwise successful CoreDevice action to fail.
@@ -70,7 +67,7 @@ export function redactProcessOutput(
   if (redactions.length === 0) {
     try {
       const parsed = JSON.parse(value);
-      if (parsed !== null && typeof parsed === "object") {
+      if (parsed !== null && typeof parsed === 'object') {
         const structured = redactSensitiveValue(parsed);
         if (structured.changed) return JSON.stringify(structured.value);
       }
@@ -86,13 +83,16 @@ export function redactProcessOutput(
 }
 
 export function capProcessOutput(value: string, maxBytes = DEFAULT_PROCESS_MAX_OUTPUT_BYTES): string {
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
-  const clipped = Buffer.from(value, "utf8").subarray(0, maxBytes).toString("utf8").replace(/\uFFFD$/, "");
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value;
+  const clipped = Buffer.from(value, 'utf8')
+    .subarray(0, maxBytes)
+    .toString('utf8')
+    .replace(/\uFFFD$/, '');
   return `${clipped}\n[output truncated after ${maxBytes} bytes]`;
 }
 
 function envValue(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
-  if (platform !== "win32") return env[key];
+  if (platform !== 'win32') return env[key];
   const target = key.toLowerCase();
   let value: string | undefined;
   for (const [name, candidate] of Object.entries(env)) {
@@ -114,19 +114,19 @@ export function resolveProcessCommand(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  if (platform !== "win32" || isAbsolute(command) || command.includes("/") || command.includes("\\")) {
+  if (platform !== 'win32' || isAbsolute(command) || command.includes('/') || command.includes('\\')) {
     return command;
   }
 
-  const pathValue = envValue(env, "PATH", platform) ?? "";
-  const pathExtValue = envValue(env, "PATHEXT", platform) ?? ".COM;.EXE;.BAT;.CMD";
+  const pathValue = envValue(env, 'PATH', platform) ?? '';
+  const pathExtValue = envValue(env, 'PATHEXT', platform) ?? '.COM;.EXE;.BAT;.CMD';
   const extensions = extname(command)
-    ? [""]
+    ? ['']
     : pathExtValue
-        .split(";")
+        .split(';')
         .map((value) => value.trim())
         .filter(Boolean)
-        .map((value) => (value.startsWith(".") ? value : `.${value}`));
+        .map((value) => (value.startsWith('.') ? value : `.${value}`));
 
   for (const directory of pathValue.split(delimiter).filter(Boolean)) {
     for (const extension of extensions) {
@@ -149,24 +149,24 @@ export function prepareProcessInvocation(
   platform: NodeJS.Platform = process.platform,
 ): PreparedProcessInvocation {
   const resolvedCommand = resolveProcessCommand(command, env, platform);
-  if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(resolvedCommand)) {
+  if (platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(resolvedCommand)) {
     return { command: resolvedCommand, args: [...args], resolvedCommand };
   }
 
-  const comspec = envValue(env, "ComSpec", platform) ?? envValue(env, "COMSPEC", platform) ?? "cmd.exe";
+  const comspec = envValue(env, 'ComSpec', platform) ?? envValue(env, 'COMSPEC', platform) ?? 'cmd.exe';
   const variableNames = [
-    "FORGE_PROCESS_RUNNER_COMMAND",
+    'FORGE_PROCESS_RUNNER_COMMAND',
     ...args.map((_, index) => `FORGE_PROCESS_RUNNER_ARG_${index}`),
   ];
   const invocationEnv = { ...env };
   [resolvedCommand, ...args].forEach((value, index) => {
     invocationEnv[variableNames[index]!] = escapeWindowsCommandArgument(value);
   });
-  const clearVariables = variableNames.map((name) => `set "${name}="`).join(" & ");
-  const expandedCommand = variableNames.map((name) => `%${name}%`).join(" ");
+  const clearVariables = variableNames.map((name) => `set "${name}="`).join(' & ');
+  const expandedCommand = variableNames.map((name) => `%${name}%`).join(' ');
   return {
     command: comspec,
-    args: ["/d", "/v:off", "/s", "/c", `"${clearVariables} & ${expandedCommand}"`],
+    args: ['/d', '/v:off', '/s', '/c', `"${clearVariables} & ${expandedCommand}"`],
     resolvedCommand,
     env: invocationEnv,
     windowsVerbatimArguments: true,
@@ -182,22 +182,22 @@ export function runProcess(command: string, args: readonly string[], opts: RunPr
   const redactedCommand = [invocation.resolvedCommand, ...args].map((part) => redactProcessOutput(part, redactions));
   const result = spawnSync(invocation.command, [...invocation.args], {
     cwd: opts.cwd,
-    encoding: opts.stdio === "inherit" || opts.stdio === "ignore" ? undefined : "utf8",
+    encoding: opts.stdio === 'inherit' || opts.stdio === 'ignore' ? undefined : 'utf8',
     env: invocation.env ?? childEnv,
-    stdio: opts.stdio ?? "pipe",
+    stdio: opts.stdio ?? 'pipe',
     timeout: timeoutMs,
     maxBuffer: Math.max(maxOutputBytes, DEFAULT_PROCESS_MAX_BUFFER_BYTES),
     input: opts.input,
     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
   });
   const error = result.error as NodeJS.ErrnoException | undefined;
-  const timedOut = error?.code === "ETIMEDOUT";
-  const stdout = typeof result.stdout === "string" ? result.stdout : "";
-  const stdoutTruncated = Buffer.byteLength(stdout, "utf8") > maxOutputBytes;
-  const stderr = typeof result.stderr === "string" ? result.stderr : "";
-  const rawError = error ? errorMessage(error) : "";
-  const timeoutMessage = timedOut ? `process timed out after ${timeoutMs}ms: ${redactedCommand.join(" ")}` : "";
-  const stderrOrError = [stderr, timeoutMessage || (!stderr && rawError ? rawError : "")].filter(Boolean).join("\n");
+  const timedOut = error?.code === 'ETIMEDOUT';
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  const stdoutTruncated = Buffer.byteLength(stdout, 'utf8') > maxOutputBytes;
+  const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+  const rawError = error ? errorMessage(error) : '';
+  const timeoutMessage = timedOut ? `process timed out after ${timeoutMs}ms: ${redactedCommand.join(' ')}` : '';
+  const stderrOrError = [stderr, timeoutMessage || (!stderr && rawError ? rawError : '')].filter(Boolean).join('\n');
 
   return {
     ok: result.status === 0 && !result.error,
@@ -205,10 +205,7 @@ export function runProcess(command: string, args: readonly string[], opts: RunPr
     signal: result.signal,
     timedOut,
     command: redactedCommand,
-    stdout: capProcessOutput(
-      opts.structuredStdout ? stdout : redactProcessOutput(stdout, redactions),
-      maxOutputBytes,
-    ),
+    stdout: capProcessOutput(opts.structuredStdout ? stdout : redactProcessOutput(stdout, redactions), maxOutputBytes),
     stderr: capProcessOutput(redactProcessOutput(stderrOrError, redactions), maxOutputBytes),
     error: redactProcessOutput(timeoutMessage || rawError, redactions),
     stdoutTruncated,

@@ -8,6 +8,7 @@ import {
 import { assertFencingToken, releaseExecutionLeases, renewExecutionLeases } from '../../runtime/resources/leases/store';
 import { boundExecutionResult } from '../../runtime/evidence/artifact-store';
 import { executeExecutionJob } from '../../runtime/execution/workers/executor';
+import { dispatchWorkerMcpTool } from '../../../adapters/mcp/runtime-gateway/worker-tool-dispatcher';
 import { dispatchLocalBridgeJob, getLocalBridgeJob } from '../local-bridge/job-store';
 import {
   buildDelegatedExecutionResult,
@@ -174,10 +175,15 @@ async function main(): Promise<void> {
   heartbeat.unref();
 
   executionStarted = true;
-  const execution = await executeExecutionJob(controllerHome, job, {
-    getJob: getLocalBridgeJob,
-    dispatchJob: dispatchLocalBridgeJob,
-  });
+  const execution = await executeExecutionJob(
+    controllerHome,
+    job,
+    {
+      getJob: getLocalBridgeJob,
+      dispatchJob: dispatchLocalBridgeJob,
+    },
+    dispatchWorkerMcpTool,
+  );
   const current = getExecutionJob(controllerHome, repoId, jobId);
   const completionInvalidation = invalidateExecutionWorker(controllerHome, repoId, jobId, {
     workerPid: process.pid,

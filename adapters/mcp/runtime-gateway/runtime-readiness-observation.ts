@@ -23,7 +23,7 @@ import {
   FORGE_VERSION,
 } from '../../../src/runtime/shared/runtime-config';
 import { inspectRepositoryRuntimeStorage } from '../../../src/runtime/repositories/runtime-storage';
-import { resolveLocalBridgeSurface } from '../../../src/runtime/shared/local-bridge-surface';
+import { resolveLocalBridgeSurface } from '../../../src/runtime/diagnostics/local-bridge-surface';
 
 export function ageMs(value: string | undefined): number | undefined {
   if (!value) return undefined;

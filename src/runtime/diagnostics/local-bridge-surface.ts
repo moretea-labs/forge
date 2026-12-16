@@ -7,8 +7,8 @@
 
 import { join } from 'path';
 import { resolveControllerHome } from '../../effects/controller-home';
-import { readJsonFile } from './json-files';
-import { inferLocalControllerProcess } from '../diagnostics/performance';
+import { readJsonFile } from '../shared/json-files';
+import { inferLocalControllerProcess } from './performance';
 import type { LocalBridgeMode } from '../health/evaluator';
 
 interface LocalBridgeMcpLocalConfig {

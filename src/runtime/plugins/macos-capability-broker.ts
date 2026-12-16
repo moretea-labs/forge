@@ -2,11 +2,11 @@
 import type { ComputerBrowserAutomationRequest } from '../../../packages/protocols/computer/index';
 import {
   desktopOperatorComputerSocketPath,
+  executeRuntimeComputerBrowserAutomation,
   resetDesktopOperatorComputerSocketPathForTest,
   setDesktopOperatorComputerSocketPathForTest,
   validateDesktopOperatorComputerHandshake,
-} from '../../../adapters/computer/desktop-operator-provider';
-import { executeRuntimeComputerBrowserAutomation } from '../root/computer-composition';
+} from '../root/computer-composition';
 
 export const macOsCapabilityBrokerSocketPath = desktopOperatorComputerSocketPath;
 export const resetMacOsCapabilityBrokerSocketPathForTest = resetDesktopOperatorComputerSocketPathForTest;
@@ -17,5 +17,8 @@ export async function callMacOsCapabilityBroker(
   params: Record<string, unknown>,
   timeoutMs: number,
 ): Promise<Record<string, unknown>> {
-  return await executeRuntimeComputerBrowserAutomation(params as unknown as ComputerBrowserAutomationRequest, timeoutMs);
+  return await executeRuntimeComputerBrowserAutomation(
+    params as unknown as ComputerBrowserAutomationRequest,
+    timeoutMs,
+  );
 }

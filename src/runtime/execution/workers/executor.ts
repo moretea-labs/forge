@@ -1,15 +1,8 @@
 import { bindRepositoryEntities } from '../../repositories/entity-migration';
-import {
-  getRepository,
-  listRepositories,
-  repositorySummary,
-  resolveRepositorySelection,
-  selectRepositoryCheckout,
-} from '../../repositories/registry';
+import { getRepository, repositorySummary, selectRepositoryCheckout } from '../../repositories/registry';
 import { callRepositoryTool } from '../../control-plane/facade/repository-tool-dispatch';
-import { callMcpTool, type CallToolResult, type McpToolContext } from '../../../../adapters/mcp/tool-mapping/tools';
-import { runtimePolicy, type MultiRepositoryMcpToolContext } from '../../../../adapters/mcp/multi-repository';
-import { callRuntimeTool } from '../../../../adapters/mcp/runtime-gateway/runtime-tools';
+import type { CallToolResult } from '../../../../packages/protocols/mcp/tool-contract';
+import { getWorkerMcpToolDispatcher, type WorkerMcpToolDispatcher } from './mcp-tool-port';
 import { ensureRepositoryRuntimeStorage } from '../../repositories/runtime-storage';
 import type { LocalBridgeJob } from '../../local-bridge/types';
 import type { LocalBridgeExecutionPort } from '../../local-bridge/lifecycle';
@@ -328,6 +321,7 @@ export async function executeExecutionJob(
   controllerHome: string,
   job: ExecutionJob,
   localBridge: LocalBridgeExecutionPort,
+  mcpToolDispatcher?: WorkerMcpToolDispatcher,
 ): Promise<WorkerExecutionResult> {
   try {
     if (job.origin.surface === 'schedule' || (job.origin.surface === 'system' && job.payload.portfolioWorkflowId)) {
@@ -561,41 +555,9 @@ export async function executeExecutionJob(
       return { ok: true, result: materializePluginArtifacts(controllerHome, job, pluginResult), repoRoot };
     }
 
-    const allowedAgents = Array.isArray(job.payload.allowedAgents)
-      ? job.payload.allowedAgents.filter((value): value is string => typeof value === 'string')
-      : [];
-    const policy = runtimePolicy(repoRoot, {
-      controllerHome,
-      profile: job.payload.profile ?? 'controller',
-      enableChatgptBrowser: job.payload.enableChatgptBrowser === true,
-      enableDevRunner: job.payload.enableDevRunner === true,
-      devRunnerAgents: allowedAgents.join(','),
-      devRunnerTimeoutMs: typeof job.payload.runnerTimeoutMs === 'number' ? job.payload.runnerTimeoutMs : undefined,
-      devRunnerMaxTimeoutMs:
-        typeof job.payload.runnerMaxTimeoutMs === 'number' ? job.payload.runnerMaxTimeoutMs : undefined,
-    });
-    const context: McpToolContext = {
-      repoRoot,
-      policy,
-      enableChatgptBrowser: job.payload.enableChatgptBrowser === true,
-      sessionId: typeof job.payload.sessionId === 'string' ? job.payload.sessionId : undefined,
-      principalId: typeof job.payload.principalId === 'string' ? job.payload.principalId : undefined,
-      controllerInstanceId:
-        typeof job.payload.controllerInstanceId === 'string' ? job.payload.controllerInstanceId : undefined,
-    };
-    const runtimeContext: MultiRepositoryMcpToolContext = {
-      ...context,
-      controllerHome,
-      explicitRepository: repository,
-      repositoryAccess: { list: listRepositories, resolve: resolveRepositorySelection },
-      toolset: 'full',
-    };
-    const toolArguments = { ...(job.payload.arguments ?? {}) };
-    const runtimeResult =
-      policy.profile === 'controller'
-        ? await callRuntimeTool(runtimeContext, job.payload.operation, toolArguments)
-        : undefined;
-    const result = runtimeResult ?? (await callMcpTool(context, job.payload.operation, toolArguments));
+    const dispatcher = mcpToolDispatcher ?? getWorkerMcpToolDispatcher();
+    if (!dispatcher) throw new Error('WORKER_MCP_TOOL_DISPATCHER_UNREGISTERED');
+    const result = await dispatcher({ controllerHome, repoRoot, repository, job });
     let record: Record<string, unknown> = {
       ...toolResultRecord(result),
       repoId: repository.repoId,

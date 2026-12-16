@@ -1,36 +1,32 @@
-import type { AgentJobMeta, AgentJobStatus } from "../agent-jobs/types";
-import type { ControllerIssue, ControllerTask, TaskStatus } from "./types";
-import { completionEvidenceComplete } from "./execution-policy";
+import type { AgentJobMeta, AgentJobStatus } from './agent-job-types';
+import type { ControllerIssue, ControllerTask, TaskStatus } from './types';
+import { completionEvidenceComplete } from './execution-policy';
 
-export type IssueLifecycleStatus = "active" | "completed" | "cancelled" | "archived";
+export type IssueLifecycleStatus = 'active' | 'completed' | 'cancelled' | 'archived';
 
 export type EffectiveTaskStatus =
   | TaskStatus
-  | "queued"
-  | "waiting_for_user"
-  | "cancelled_by_parent"
-  | "archived_by_parent"
-  | "inactive_by_parent";
+  | 'queued'
+  | 'waiting_for_user'
+  | 'cancelled_by_parent'
+  | 'archived_by_parent'
+  | 'inactive_by_parent';
 
 export type EffectiveTaskStateReason =
-  | "issue_archived"
-  | "issue_cancelled"
-  | "issue_completed"
-  | "declared_done"
-  | "declared_cancelled"
-  | "declared_superseded"
-  | "completion_evidence_missing"
-  | "superseded_by_relation"
-  | "active_run_queued"
-  | "active_run_running"
-  | "active_run_waiting_for_user"
-  | "declared_status";
+  | 'issue_archived'
+  | 'issue_cancelled'
+  | 'issue_completed'
+  | 'declared_done'
+  | 'declared_cancelled'
+  | 'declared_superseded'
+  | 'completion_evidence_missing'
+  | 'superseded_by_relation'
+  | 'active_run_queued'
+  | 'active_run_running'
+  | 'active_run_waiting_for_user'
+  | 'declared_status';
 
-export type VerificationStatus =
-  | "not_started"
-  | "pending"
-  | "passed"
-  | "changes_requested";
+export type VerificationStatus = 'not_started' | 'pending' | 'passed' | 'changes_requested';
 
 export interface HistoricalRunOutcome {
   runId: string;
@@ -84,9 +80,9 @@ export interface TaskDependencyState {
   migratedDependsOn: string[];
 }
 
-const EXPLICIT_TERMINAL = new Set<TaskStatus>(["done", "cancelled", "superseded"]);
-const ACTIVE_RUN = new Set<AgentJobStatus>(["queued", "starting", "running"]);
-const RETRYABLE_RUN = new Set<AgentJobStatus>(["failed", "cancelled", "unknown", "waiting_for_user"]);
+const EXPLICIT_TERMINAL = new Set<TaskStatus>(['done', 'cancelled', 'superseded']);
+const ACTIVE_RUN = new Set<AgentJobStatus>(['queued', 'starting', 'running']);
+const RETRYABLE_RUN = new Set<AgentJobStatus>(['failed', 'cancelled', 'unknown', 'waiting_for_user']);
 
 function runTimestamp(run: AgentJobMeta): number {
   const parsed = Date.parse(run.createdAt);
@@ -113,10 +109,7 @@ function orderedTaskRuns(task: ControllerTask, runs: readonly AgentJobMeta[]): A
   return ordered;
 }
 
-export function aggregateRunEvidence(
-  task: ControllerTask,
-  runs: readonly AgentJobMeta[] = [],
-): RunEvidenceAggregate {
+export function aggregateRunEvidence(task: ControllerTask, runs: readonly AgentJobMeta[] = []): RunEvidenceAggregate {
   const ordered = orderedTaskRuns(task, runs);
   const latestRun = ordered.at(-1);
   const activeRuns = ordered.filter((run) => ACTIVE_RUN.has(run.status));
@@ -138,25 +131,35 @@ export function aggregateRunEvidence(
 }
 
 export function resolveIssueLifecycleStatus(issue: ControllerIssue): IssueLifecycleStatus {
-  if (issue.archivedAt) return "archived";
-  if (issue.status === "cancelled") return "cancelled";
-  if (issue.status === "done") return "completed";
-  return "active";
+  if (issue.archivedAt) return 'archived';
+  if (issue.status === 'cancelled') return 'cancelled';
+  if (issue.status === 'done') return 'completed';
+  return 'active';
 }
 
 function resolveVerificationStatus(task: ControllerTask): VerificationStatus {
-  if (task.status === "changes_requested") return "changes_requested";
-  if (task.verification && task.status === "done" && !completionEvidenceComplete(task.verification)) return "pending";
-  if (task.verification && ["verified", "done"].includes(task.status)) return "passed";
-  if (["review", "integrated", "verifying", "verified"].includes(task.status)) return "pending";
-  return "not_started";
+  if (task.status === 'changes_requested') return 'changes_requested';
+  if (task.verification && task.status === 'done' && !completionEvidenceComplete(task.verification)) return 'pending';
+  if (task.verification && ['verified', 'done'].includes(task.status)) return 'passed';
+  if (['review', 'integrated', 'verifying', 'verified'].includes(task.status)) return 'pending';
+  return 'not_started';
 }
 
 function baseState(
   issue: ControllerIssue,
   task: ControllerTask,
   evidence: RunEvidenceAggregate,
-): Omit<EffectiveTaskState, "effectiveStatus" | "reason" | "terminal" | "inactive" | "dispatchable" | "retryable" | "requiresExplicitRetry" | "dependencySatisfied"> {
+): Omit<
+  EffectiveTaskState,
+  | 'effectiveStatus'
+  | 'reason'
+  | 'terminal'
+  | 'inactive'
+  | 'dispatchable'
+  | 'retryable'
+  | 'requiresExplicitRetry'
+  | 'dependencySatisfied'
+> {
   return {
     taskId: task.id,
     declaredStatus: task.status,
@@ -182,23 +185,20 @@ function finalizeState(
 ): EffectiveTaskState {
   const latestRunStatus = base.latestRunStatus;
   const requiresExplicitRetry =
-    !terminal &&
-    !inactive &&
-    latestRunStatus !== undefined &&
-    RETRYABLE_RUN.has(latestRunStatus);
+    !terminal && !inactive && latestRunStatus !== undefined && RETRYABLE_RUN.has(latestRunStatus);
   const dispatchable =
     !terminal &&
     !inactive &&
     base.activeRunIds.length === 0 &&
     !requiresExplicitRetry &&
-    (effectiveStatus === "ready" || effectiveStatus === "changes_requested");
+    (effectiveStatus === 'ready' || effectiveStatus === 'changes_requested');
   const retryable =
     !terminal &&
     !inactive &&
     base.replacementTaskIds.length === 0 &&
     base.activeRunIds.length === 0 &&
     requiresExplicitRetry;
-  const dependencySatisfied = effectiveStatus === "done" || effectiveStatus === "superseded";
+  const dependencySatisfied = effectiveStatus === 'done' || effectiveStatus === 'superseded';
   return {
     ...base,
     effectiveStatus,
@@ -222,47 +222,51 @@ export function resolveEffectiveTaskState(input: {
   const base = baseState(issue, task, evidence);
 
   // Parent lifecycle is the strongest semantic for archived/cancelled Issues.
-  if (base.issueLifecycleStatus === "archived") {
-    return finalizeState(base, "archived_by_parent", "issue_archived", true, true);
+  if (base.issueLifecycleStatus === 'archived') {
+    return finalizeState(base, 'archived_by_parent', 'issue_archived', true, true);
   }
-  if (base.issueLifecycleStatus === "cancelled") {
-    return finalizeState(base, "cancelled_by_parent", "issue_cancelled", true, true);
+  if (base.issueLifecycleStatus === 'cancelled') {
+    return finalizeState(base, 'cancelled_by_parent', 'issue_cancelled', true, true);
   }
 
   // supersededBy is a strong relation even when legacy data left another declared status.
   if ((task.supersededBy?.length ?? 0) > 0) {
-    return finalizeState(base, "superseded", "superseded_by_relation", true, false);
+    return finalizeState(base, 'superseded', 'superseded_by_relation', true, false);
   }
 
   // Explicit Task terminal state always wins over Run evidence.
-  if (task.status === "done" && completionEvidenceComplete(task.verification)) return finalizeState(base, "done", "declared_done", true, false);
-  if (task.status === "done") {
+  if (task.status === 'done' && completionEvidenceComplete(task.verification))
+    return finalizeState(base, 'done', 'declared_done', true, false);
+  if (task.status === 'done') {
     // When verification names a Run, only that Run can classify its missing
     // closure evidence. A later unrelated Run must not rewrite the historical
     // Task from integration-blocked to cleanup-blocked (or the reverse).
-    const closure = (task.verification?.runId
-      ? evidence.verificationRun
-      : evidence.latestRun)?.closureState;
-    const effective = closure === "cleanup_blocked" ? "cleanup_blocked"
-      : closure === "cleanup_pending" || closure === "cleaning" || closure === "integrated" ? "cleanup_pending"
-        : closure === "ready_to_integrate" || closure === "integration_pending" ? "ready_to_integrate"
-          : closure === "integrating" ? "integrating"
-            : "integration_blocked";
-    return finalizeState(base, effective, "completion_evidence_missing", false, false);
+    const closure = (task.verification?.runId ? evidence.verificationRun : evidence.latestRun)?.closureState;
+    const effective =
+      closure === 'cleanup_blocked'
+        ? 'cleanup_blocked'
+        : closure === 'cleanup_pending' || closure === 'cleaning' || closure === 'integrated'
+          ? 'cleanup_pending'
+          : closure === 'ready_to_integrate' || closure === 'integration_pending'
+            ? 'ready_to_integrate'
+            : closure === 'integrating'
+              ? 'integrating'
+              : 'integration_blocked';
+    return finalizeState(base, effective, 'completion_evidence_missing', false, false);
   }
-  if (task.status === "cancelled") return finalizeState(base, "cancelled", "declared_cancelled", true, false);
-  if (task.status === "superseded") return finalizeState(base, "superseded", "declared_superseded", true, false);
+  if (task.status === 'cancelled') return finalizeState(base, 'cancelled', 'declared_cancelled', true, false);
+  if (task.status === 'superseded') return finalizeState(base, 'superseded', 'declared_superseded', true, false);
 
-  if (base.issueLifecycleStatus === "completed") {
-    return finalizeState(base, "inactive_by_parent", "issue_completed", true, true);
+  if (base.issueLifecycleStatus === 'completed') {
+    return finalizeState(base, 'inactive_by_parent', 'issue_completed', true, true);
   }
 
   // Only a currently active Run may override a non-terminal declared status.
-  if (evidence.currentActiveRun?.status === "queued" || evidence.currentActiveRun?.status === "starting") {
-    return finalizeState(base, "queued", "active_run_queued", false, false);
+  if (evidence.currentActiveRun?.status === 'queued' || evidence.currentActiveRun?.status === 'starting') {
+    return finalizeState(base, 'queued', 'active_run_queued', false, false);
   }
-  if (evidence.currentActiveRun?.status === "running") {
-    return finalizeState(base, "running", "active_run_running", false, false);
+  if (evidence.currentActiveRun?.status === 'running') {
+    return finalizeState(base, 'running', 'active_run_running', false, false);
   }
   // Waiting-for-user Runs are not active execution owners: they are retryable
   // historical evidence attached to the Task. The declared Task status
@@ -271,7 +275,7 @@ export function resolveEffectiveTaskState(input: {
   // deadlock behind its own attention state.
 
   // Completed historical Runs are evidence only. They never resurrect or replace Task intent.
-  return finalizeState(base, task.status, "declared_status", EXPLICIT_TERMINAL.has(task.status), false);
+  return finalizeState(base, task.status, 'declared_status', EXPLICIT_TERMINAL.has(task.status), false);
 }
 
 export function resolveIssueTaskStates(
@@ -305,7 +309,7 @@ export function resolveTaskDependencies(
       continue;
     }
 
-    if (state.effectiveStatus === "superseded") {
+    if (state.effectiveStatus === 'superseded') {
       const replacements = [...(dependency.supersededBy ?? [])];
       if (replacements.length === 0) {
         missingTaskIds.push(dependencyId);
@@ -323,10 +327,10 @@ export function resolveTaskDependencies(
         }
         if (replacementState.dependencySatisfied) continue;
         if (
-          replacementState.effectiveStatus === "cancelled" ||
-          replacementState.effectiveStatus === "cancelled_by_parent" ||
-          replacementState.effectiveStatus === "archived_by_parent" ||
-          replacementState.effectiveStatus === "inactive_by_parent"
+          replacementState.effectiveStatus === 'cancelled' ||
+          replacementState.effectiveStatus === 'cancelled_by_parent' ||
+          replacementState.effectiveStatus === 'archived_by_parent' ||
+          replacementState.effectiveStatus === 'inactive_by_parent'
         ) {
           cancelledTaskIds.push(replacementId);
         } else {
@@ -338,10 +342,10 @@ export function resolveTaskDependencies(
 
     if (state.dependencySatisfied) continue;
     if (
-      state.effectiveStatus === "cancelled" ||
-      state.effectiveStatus === "cancelled_by_parent" ||
-      state.effectiveStatus === "archived_by_parent" ||
-      state.effectiveStatus === "inactive_by_parent"
+      state.effectiveStatus === 'cancelled' ||
+      state.effectiveStatus === 'cancelled_by_parent' ||
+      state.effectiveStatus === 'archived_by_parent' ||
+      state.effectiveStatus === 'inactive_by_parent'
     ) {
       cancelledTaskIds.push(dependencyId);
       continue;
@@ -351,10 +355,7 @@ export function resolveTaskDependencies(
 
   const normalizedMigrated = Array.from(new Set(migratedDependsOn));
   return {
-    ready:
-      pendingTaskIds.length === 0 &&
-      cancelledTaskIds.length === 0 &&
-      missingTaskIds.length === 0,
+    ready: pendingTaskIds.length === 0 && cancelledTaskIds.length === 0 && missingTaskIds.length === 0,
     pendingTaskIds,
     cancelledTaskIds,
     missingTaskIds,
@@ -369,10 +370,7 @@ export function assertTaskDispatchable(
   runs: readonly AgentJobMeta[],
   options: { retryFromRunId?: string } = {},
 ): EffectiveTaskState {
-  const states = resolveIssueTaskStates(
-    issue,
-    new Map([[task.id, runs]]),
-  );
+  const states = resolveIssueTaskStates(issue, new Map([[task.id, runs]]));
   // Resolve every dependency without Run evidence; dependency terminal semantics remain authoritative.
   for (const dependency of issue.tasks) {
     if (!states.has(dependency.id)) {
@@ -385,9 +383,11 @@ export function assertTaskDispatchable(
     state.retryable &&
     state.requiresExplicitRetry &&
     options.retryFromRunId === state.latestRunId &&
-    (state.effectiveStatus === "ready" || state.effectiveStatus === "blocked" || state.effectiveStatus === "changes_requested");
+    (state.effectiveStatus === 'ready' ||
+      state.effectiveStatus === 'blocked' ||
+      state.effectiveStatus === 'changes_requested');
   if (state.activeRunIds.length > 0) {
-    throw new Error(`task has active Run evidence: ${state.activeRunIds.join(", ")}`);
+    throw new Error(`task has active Run evidence: ${state.activeRunIds.join(', ')}`);
   }
   if (!state.dispatchable && !explicitRetryAuthorized) {
     throw new Error(
@@ -395,9 +395,7 @@ export function assertTaskDispatchable(
     );
   }
   if (!dependencies.ready) {
-    throw new Error(
-      `task dependencies are not dispatchable: ${JSON.stringify(dependencies)}`,
-    );
+    throw new Error(`task dependencies are not dispatchable: ${JSON.stringify(dependencies)}`);
   }
   return state;
 }

@@ -1,14 +1,14 @@
-import { existsSync, readFileSync, statSync } from "fs";
-import { resolve } from "path";
-import type { AdoptionMode } from "./modes";
-import type { AdoptionOperation, AdoptionPlan, AdoptionWarning } from "./operations";
-import { makeOperationId } from "./operations";
-import { gitignoreManagedBlockOperation } from "./gitignore-plan";
-import { summarizeOperations } from "./summary";
-import { managedBlockNeedsUpdate } from "../../effects/managed-block";
-import { workflowContractInstallOperation } from "./workflow-contract-plan";
-import { adoptionTemplateFile } from "./manifest-templates";
-import { withRollbackMetadata } from "./rollback";
+import { existsSync, readFileSync, statSync } from 'fs';
+import { resolve } from 'path';
+import type { AdoptionMode } from './modes';
+import type { AdoptionOperation, AdoptionPlan, AdoptionWarning } from './operations';
+import { makeOperationId } from './operations';
+import { gitignoreManagedBlockOperation } from './gitignore-plan';
+import { summarizeOperations } from './summary';
+import { managedBlockNeedsUpdate } from './managed-block';
+import { workflowContractInstallOperation } from './workflow-contract-plan';
+import { adoptionTemplateFile } from './manifest-templates';
+import { withRollbackMetadata } from './rollback';
 
 export interface PlanAdoptionOptions {
   readonly repoRoot: string;
@@ -16,35 +16,35 @@ export interface PlanAdoptionOptions {
   readonly apply?: boolean;
 }
 
-const REQUIRED_DIRS = ["tasks"] as const;
+const REQUIRED_DIRS = ['tasks'] as const;
 
 function directoryPaths(_mode: AdoptionMode): readonly string[] {
   return REQUIRED_DIRS;
 }
 
-function repoFileStatus(repoRoot: string, relPath: string): "planned" | "skipped" {
-  return existsSync(resolve(repoRoot, relPath)) ? "skipped" : "planned";
+function repoFileStatus(repoRoot: string, relPath: string): 'planned' | 'skipped' {
+  return existsSync(resolve(repoRoot, relPath)) ? 'skipped' : 'planned';
 }
 
-function repoDirStatus(repoRoot: string, relPath: string): "planned" | "skipped" {
+function repoDirStatus(repoRoot: string, relPath: string): 'planned' | 'skipped' {
   const target = resolve(repoRoot, relPath);
-  return existsSync(target) && statSync(target).isDirectory() ? "skipped" : "planned";
+  return existsSync(target) && statSync(target).isDirectory() ? 'skipped' : 'planned';
 }
 
 function writeIfMissingOperations(repoRoot: string): AdoptionOperation[] {
   const files = [
-    adoptionTemplateFile(repoRoot, "deferredGoalLedger"),
-    adoptionTemplateFile(repoRoot, "lessonsLog"),
+    adoptionTemplateFile(repoRoot, 'deferredGoalLedger'),
+    adoptionTemplateFile(repoRoot, 'lessonsLog'),
   ] as const;
 
   return files.map((file) => ({
-    id: makeOperationId("writeFile", file.path, "ifMissing"),
-    kind: "writeFile",
+    id: makeOperationId('writeFile', file.path, 'ifMissing'),
+    kind: 'writeFile',
     path: file.path,
     content: file.content,
     ifMissing: true,
     reason: file.reason,
-    risk: "low",
+    risk: 'low',
     status: repoFileStatus(repoRoot, file.path),
   }));
 }
@@ -54,53 +54,57 @@ function workflowContractOperations(repoRoot: string): AdoptionOperation[] {
 }
 
 function selfHostOperations(mode: AdoptionMode): AdoptionOperation[] {
-  if (mode !== "self-host") return [];
+  if (mode !== 'self-host') return [];
   return [
     {
-      id: makeOperationId("runCheck", "self-host-adoption-boundary-review"),
-      kind: "runCheck",
-      command: "manual:self-host-hook-helper-pin-review",
-      reason: "Self-host adoption must preserve repo-pinned hook/helper runtime boundaries",
-      risk: "medium",
-      status: "skipped",
+      id: makeOperationId('runCheck', 'self-host-adoption-boundary-review'),
+      kind: 'runCheck',
+      command: 'manual:self-host-hook-helper-pin-review',
+      reason: 'Self-host adoption must preserve repo-pinned hook/helper runtime boundaries',
+      risk: 'medium',
+      status: 'skipped',
     },
   ];
 }
 
 function selfHostWarnings(mode: AdoptionMode): AdoptionWarning[] {
-  if (mode !== "self-host") return [];
+  if (mode !== 'self-host') return [];
   return [
     {
-      code: "self-host-hook-helper-pin",
-      message: "Self-host mode only records the hook/helper pin review boundary in this sprint; it does not migrate hooks.",
-      risk: "medium",
+      code: 'self-host-hook-helper-pin',
+      message:
+        'Self-host mode only records the hook/helper pin review boundary in this sprint; it does not migrate hooks.',
+      risk: 'medium',
     },
   ];
 }
 
 export function planAdoption(opts: PlanAdoptionOptions): AdoptionPlan {
   const repoRoot = resolve(opts.repoRoot);
-  const mode = opts.mode ?? "standard";
+  const mode = opts.mode ?? 'standard';
   const operations: AdoptionOperation[] = [
     ...directoryPaths(mode).map((path) => ({
-      id: makeOperationId("mkdir", path),
-      kind: "mkdir" as const,
+      id: makeOperationId('mkdir', path),
+      kind: 'mkdir' as const,
       path,
-      reason: "Ensure forge workflow surface directory exists",
-      risk: "low" as const,
+      reason: 'Ensure forge workflow surface directory exists',
+      risk: 'low' as const,
       status: repoDirStatus(repoRoot, path),
     })),
     ...writeIfMissingOperations(repoRoot),
     ...workflowContractOperations(repoRoot),
   ];
 
-  const gitignorePath = resolve(repoRoot, ".gitignore");
-  const gitignoreExtraContent = "";
-  const plannedGitignoreOperation = gitignoreManagedBlockOperation("planned", gitignoreExtraContent);
+  const gitignorePath = resolve(repoRoot, '.gitignore');
+  const gitignoreExtraContent = '';
+  const plannedGitignoreOperation = gitignoreManagedBlockOperation('planned', gitignoreExtraContent);
   const gitignoreOperation = gitignoreManagedBlockOperation(
-    managedBlockNeedsUpdate(existsSync(gitignorePath) ? readFileSync(gitignorePath, "utf-8") : "", plannedGitignoreOperation)
-      ? "planned"
-      : "skipped",
+    managedBlockNeedsUpdate(
+      existsSync(gitignorePath) ? readFileSync(gitignorePath, 'utf-8') : '',
+      plannedGitignoreOperation,
+    )
+      ? 'planned'
+      : 'skipped',
     gitignoreExtraContent,
   );
 
@@ -109,7 +113,7 @@ export function planAdoption(opts: PlanAdoptionOptions): AdoptionPlan {
 
   return {
     protocol: 1,
-    command: "adopt",
+    command: 'adopt',
     repoRoot,
     mode,
     apply: opts.apply === true,

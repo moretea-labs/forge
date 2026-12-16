@@ -8,7 +8,10 @@ import {
   withControlPlaneTransaction,
   writeControlPlaneRecordWithinTransaction,
 } from '../../runtime/control-plane/persistence/sqlite-store';
-import type { Requirement } from '../../runtime/control-plane/persistence/requirement-store';
+import {
+  writeMigratedRequirementWithinTransaction,
+  type Requirement,
+} from '../../runtime/control-plane/persistence/requirement-store';
 import type { EvidenceRef, PlanContract } from '../../runtime/control-plane/facade/types';
 import type { ControllerIssue, IssueStatus, RepositoryCompletionReceipt, TaskStatus } from './types';
 import type { EffectiveTaskState, IssueLifecycleStatus, VerificationStatus } from './task-status-resolver';
@@ -536,12 +539,8 @@ export function recordMigratedTaskCompletion(
         updatedAt: at,
         auditRefs: [...new Set([...current.auditRefs, input.receipt.receiptId])].slice(-50),
       };
-      writeControlPlaneRecordWithinTransaction(database, {
-        namespace: 'requirement',
-        scope: 'controller',
-        key: next.requirementId,
-        schemaVersion: 1,
-        value: next,
+      writeMigratedRequirementWithinTransaction(database, {
+        requirement: next,
         action: allCompleted ? 'requirement_delivery_completed' : 'requirement_plan_step_completed',
         expectedRevision: requirementRecord.revision,
       });

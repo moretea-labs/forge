@@ -11,7 +11,7 @@ import { listControllerChecks } from '../../runtime/execution/process-runtime/ch
 import { createMcpToolContext, type MultiRepositoryMcpToolContext } from '../../../adapters/mcp/multi-repository';
 import { readSchedulerHealthSnapshot } from '../../runtime/control-plane/global-scheduler/scheduler';
 import { observeRuntimeStatus } from '../../runtime/root/status';
-import { createSetupBootstrapControlApi } from '../commands/bootstrap-control';
+import { createSetupBootstrapControlApi } from './bootstrap-control';
 import type { BootstrapSnapshot } from '../../runtime/control-plane/bootstrap';
 import { readForgeRuntimeStatus } from '../../runtime/control-plane/runtime-status-client';
 import {

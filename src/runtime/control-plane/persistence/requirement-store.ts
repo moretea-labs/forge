@@ -1098,3 +1098,22 @@ export function updateRequirement(
     }).value;
   });
 }
+
+export function writeMigratedRequirementWithinTransaction(
+  database: SqliteDatabase,
+  input: {
+    requirement: Requirement;
+    action: string;
+    expectedRevision: number | null;
+  },
+) {
+  return writeControlPlaneRecordWithinTransaction(database, {
+    namespace: NAMESPACE,
+    scope: SCOPE,
+    key: input.requirement.requirementId,
+    schemaVersion: SCHEMA_VERSION,
+    value: input.requirement,
+    action: input.action,
+    expectedRevision: input.expectedRevision,
+  });
+}

@@ -1,6 +1,10 @@
 import { createHash } from 'crypto';
 import type { ControllerIssue, ControllerTask, IssueStatus, TaskStatus } from './types';
-import type { Requirement, RequirementState } from '../../runtime/control-plane/persistence/requirement-store';
+import {
+  writeMigratedRequirementWithinTransaction,
+  type Requirement,
+  type RequirementState,
+} from '../../runtime/control-plane/persistence/requirement-store';
 import {
   readControlPlaneRecordWithinTransaction,
   withControlPlaneTransaction,
@@ -713,12 +717,8 @@ export function applyRequirementPortfolioMigration(
     }
 
     for (const requirement of prepared.requirements) {
-      writeControlPlaneRecordWithinTransaction(database, {
-        namespace: 'requirement',
-        scope: 'controller',
-        key: requirement.requirementId,
-        schemaVersion: 1,
-        value: requirement,
+      writeMigratedRequirementWithinTransaction(database, {
+        requirement,
         action: 'requirement_portfolio_import',
         expectedRevision: null,
       });

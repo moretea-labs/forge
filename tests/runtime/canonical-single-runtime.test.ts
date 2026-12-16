@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { spawnSync } from 'child_process';
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { inspectControlPlaneDatabase } from '../../src/runtime/control-plane/persistence/sqlite-store';
 import { loadRuntimeReleaseManifest } from '../../src/runtime/root/release-manifest';
 import { ensureActiveRuntimeRelease } from '../../src/runtime/root/release-store';
@@ -17,10 +17,10 @@ import {
   getRuntimeWriteClaim,
 } from '../../src/runtime/root/write-fence';
 import { observeRuntimeStatus, writeRuntimeStatusSnapshot } from '../../src/runtime/root/status';
-import {
-  CanonicalForgeRuntime,
-  type CanonicalRuntimeDependencies,
-} from '../../src/runtime/root/runtime';
+import { registerDefaultRuntimeGatewayProvider } from '../../adapters/mcp/runtime-gateway/runtime-gateway-provider';
+import { CanonicalForgeRuntime, type CanonicalRuntimeDependencies } from '../../src/runtime/root/runtime';
+
+registerDefaultRuntimeGatewayProvider();
 import type { CanonicalRuntimeConfig } from '../../src/runtime/root/types';
 import { startConfiguredRuntimeLocalBridge } from '../../src/cli/local-bridge/runtime-bridge';
 import { closeRuntimeMcpTransportResources } from '../../src/runtime/root/mcp-transport';
@@ -35,11 +35,15 @@ test('Runtime MCP shutdown withdraws the listener before bounded session drain',
   const neverSettles = new Promise<void>(() => undefined);
   const startedAt = performance.now();
   await closeRuntimeMcpTransportResources({
-    closeListener: async () => { order.push('listener'); },
-    closeSessions: [async () => {
-      order.push('session');
-      await neverSettles;
-    }],
+    closeListener: async () => {
+      order.push('listener');
+    },
+    closeSessions: [
+      async () => {
+        order.push('session');
+        await neverSettles;
+      },
+    ],
     sessionCloseTimeoutMs: 15,
   });
   expect(order).toEqual(['listener', 'session']);
@@ -66,18 +70,22 @@ function createFixture(overrides: Partial<CanonicalRuntimeConfig> = {}): Fixture
   const repositoryRoot = join(root, 'repository');
   mkdirSync(repositoryRoot, { recursive: true });
   const manifestPath = join(root, 'release.json');
-  writeFileSync(manifestPath, JSON.stringify({
-    schemaVersion: 1,
-    releaseId: 'release-test-1',
-    artifactIdentity: 'sha256:test-artifact',
-    entrypoint: 'forge-runtime',
-    arguments: [],
-    configurationSchemaVersion: 1,
-    controllerHome: resolve(controllerHome),
-    databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
-    workerProtocolVersion: 1,
-    createdAt: '2026-08-05T00:00:00.000Z',
-  }), 'utf8');
+  writeFileSync(
+    manifestPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      releaseId: 'release-test-1',
+      artifactIdentity: 'sha256:test-artifact',
+      entrypoint: 'forge-runtime',
+      arguments: [],
+      configurationSchemaVersion: 1,
+      controllerHome: resolve(controllerHome),
+      databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
+      workerProtocolVersion: 1,
+      createdAt: '2026-08-05T00:00:00.000Z',
+    }),
+    'utf8',
+  );
   const config: CanonicalRuntimeConfig = {
     controllerHome,
     repositoryRoot,
@@ -137,7 +145,9 @@ function inertScheduler() {
       }, 5);
       timer.unref?.();
     }),
-    stop: async () => { stopped = true; },
+    stop: async () => {
+      stopped = true;
+    },
   };
 }
 
@@ -150,7 +160,12 @@ describe('canonical single Runtime', () => {
     const runtime = new CanonicalForgeRuntime(fixture.config, {
       startScheduler: () => inertScheduler(),
       startLocalBridge: async () => undefined,
-      startTransport: async () => ({ endpoint: 'http://127.0.0.1:9881/mcp', host: '127.0.0.1', port: 9881, close: async () => undefined }),
+      startTransport: async () => ({
+        endpoint: 'http://127.0.0.1:9881/mcp',
+        host: '127.0.0.1',
+        port: 9881,
+        close: async () => undefined,
+      }),
       runMcpProbe: async () => undefined,
       stopLightweightProcesses: async () => 0,
       stopContextReadHelpers: async () => undefined,
@@ -195,14 +210,21 @@ describe('canonical single Runtime', () => {
     const runtime = new CanonicalForgeRuntime(fixture.config, {
       startScheduler: () => inertScheduler(),
       startLocalBridge: async () => undefined,
-      startTransport: async () => ({ endpoint: 'http://127.0.0.1:9882/mcp', host: '127.0.0.1', port: 9882, close: async () => undefined }),
+      startTransport: async () => ({
+        endpoint: 'http://127.0.0.1:9882/mcp',
+        host: '127.0.0.1',
+        port: 9882,
+        close: async () => undefined,
+      }),
       runMcpProbe: async () => undefined,
       stopLightweightProcesses: async () => 0,
       stopContextReadHelpers: async () => undefined,
       computeToolSurfaceFingerprint: () => 'test-fingerprint',
       captureJscSamplingProfile: async (options) => {
         captures.push(options);
-        await new Promise<void>((resolve) => { releaseCapture = resolve; });
+        await new Promise<void>((resolve) => {
+          releaseCapture = resolve;
+        });
         return {
           requestedDurationMs: options.durationMs,
           elapsedMs: options.durationMs,
@@ -264,21 +286,25 @@ describe('canonical single Runtime', () => {
 
   test('materialized package Runtime needs no repository overlay while development Runtime still does', async () => {
     const fixture = createFixture({ runtimeInstanceId: 'runtime-package-no-repo' });
-    writeFileSync(fixture.manifestPath, JSON.stringify({
-      schemaVersion: 1,
-      releaseId: 'release-package-no-repo',
-      artifactIdentity: 'sha256:package-no-repo',
-      entrypoint: 'forge-runtime',
-      arguments: [],
-      configurationSchemaVersion: 1,
-      controllerHome: resolve(fixture.controllerHome),
-      databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
-      workerProtocolVersion: 1,
-      sourceCommit: 'source-package-no-repo',
-      releaseRevision: 'release-package-no-repo',
-      cleanWorkspace: true,
-      createdAt: '2026-09-03T00:00:00.000Z',
-    }), 'utf8');
+    writeFileSync(
+      fixture.manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        releaseId: 'release-package-no-repo',
+        artifactIdentity: 'sha256:package-no-repo',
+        entrypoint: 'forge-runtime',
+        arguments: [],
+        configurationSchemaVersion: 1,
+        controllerHome: resolve(fixture.controllerHome),
+        databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
+        workerProtocolVersion: 1,
+        sourceCommit: 'source-package-no-repo',
+        releaseRevision: 'release-package-no-repo',
+        cleanWorkspace: true,
+        createdAt: '2026-09-03T00:00:00.000Z',
+      }),
+      'utf8',
+    );
     const { repositoryRoot: _repositoryRoot, ...packageConfig } = fixture.config;
     let localBridgeInput: { controllerHome: string; repositoryRoot?: string } | undefined;
     const runtime = new CanonicalForgeRuntime(packageConfig, {
@@ -296,8 +322,16 @@ describe('canonical single Runtime', () => {
         observedAt: '2026-09-03T00:00:00.000Z',
       }),
       startScheduler: () => inertScheduler(),
-      startLocalBridge: async (input) => { localBridgeInput = input; return undefined; },
-      startTransport: async () => ({ endpoint: 'http://127.0.0.1:9876/mcp', host: '127.0.0.1', port: 9876, close: async () => undefined }),
+      startLocalBridge: async (input) => {
+        localBridgeInput = input;
+        return undefined;
+      },
+      startTransport: async () => ({
+        endpoint: 'http://127.0.0.1:9876/mcp',
+        host: '127.0.0.1',
+        port: 9876,
+        close: async () => undefined,
+      }),
       runMcpProbe: async () => undefined,
       stopLightweightProcesses: async () => 0,
       stopContextReadHelpers: async () => undefined,
@@ -312,28 +346,39 @@ describe('canonical single Runtime', () => {
     const { repositoryRoot: _developmentRepositoryRoot, ...developmentConfig } = development.config;
     const developmentRuntime = new CanonicalForgeRuntime(developmentConfig, {
       startScheduler: () => inertScheduler(),
-      startTransport: async () => ({ endpoint: 'http://127.0.0.1:9877/mcp', host: '127.0.0.1', port: 9877, close: async () => undefined }),
+      startTransport: async () => ({
+        endpoint: 'http://127.0.0.1:9877/mcp',
+        host: '127.0.0.1',
+        port: 9877,
+        close: async () => undefined,
+      }),
       runMcpProbe: async () => undefined,
     });
-    await expect(developmentRuntime.start()).rejects.toThrow('repositoryRoot is required only for non-materialized development Runtime');
+    await expect(developmentRuntime.start()).rejects.toThrow(
+      'repositoryRoot is required only for non-materialized development Runtime',
+    );
   });
 
   test('package-only release revisions need no source commit or repository overlay', async () => {
     const fixture = createFixture({ runtimeInstanceId: 'runtime-package-revision-no-repo' });
-    writeFileSync(fixture.manifestPath, JSON.stringify({
-      schemaVersion: 1,
-      releaseId: 'release-package-revision-no-repo',
-      artifactIdentity: 'sha256:package-revision-no-repo',
-      entrypoint: 'forge-runtime',
-      arguments: [],
-      configurationSchemaVersion: 1,
-      controllerHome: resolve(fixture.controllerHome),
-      databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
-      workerProtocolVersion: 1,
-      releaseRevision: 'package:9.9.9-test:immutable',
-      cleanWorkspace: true,
-      createdAt: '2026-09-04T00:00:00.000Z',
-    }), 'utf8');
+    writeFileSync(
+      fixture.manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        releaseId: 'release-package-revision-no-repo',
+        artifactIdentity: 'sha256:package-revision-no-repo',
+        entrypoint: 'forge-runtime',
+        arguments: [],
+        configurationSchemaVersion: 1,
+        controllerHome: resolve(fixture.controllerHome),
+        databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
+        workerProtocolVersion: 1,
+        releaseRevision: 'package:9.9.9-test:immutable',
+        cleanWorkspace: true,
+        createdAt: '2026-09-04T00:00:00.000Z',
+      }),
+      'utf8',
+    );
     const { repositoryRoot: _repositoryRoot, ...packageConfig } = fixture.config;
     const runtime = new CanonicalForgeRuntime(packageConfig, {
       collectRuntimeSourceIdentity: (root) => ({
@@ -351,7 +396,12 @@ describe('canonical single Runtime', () => {
       }),
       startScheduler: () => inertScheduler(),
       startLocalBridge: async () => undefined,
-      startTransport: async () => ({ endpoint: 'http://127.0.0.1:9878/mcp', host: '127.0.0.1', port: 9878, close: async () => undefined }),
+      startTransport: async () => ({
+        endpoint: 'http://127.0.0.1:9878/mcp',
+        host: '127.0.0.1',
+        port: 9878,
+        close: async () => undefined,
+      }),
       runMcpProbe: async () => undefined,
       stopLightweightProcesses: async () => 0,
       stopContextReadHelpers: async () => undefined,
@@ -411,9 +461,9 @@ describe('canonical single Runtime', () => {
     inspectControlPlaneDatabase(fixture.controllerHome);
     const db = new Database(join(fixture.controllerHome, 'control-plane.sqlite'));
     try {
-      const rows = db.prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'control_plane_audit_lookup'",
-      ).all();
+      const rows = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'control_plane_audit_lookup'")
+        .all();
       expect(rows).toHaveLength(1);
     } finally {
       db.close();
@@ -426,25 +476,32 @@ describe('canonical single Runtime', () => {
     let monitorStopped = false;
     let superseded = false;
     const runtime = new CanonicalForgeRuntime(fixture.config, {
-      readReleaseAuthority: () => superseded ? {
-        schemaVersion: 2,
-        status: 'committed',
-        revision: 2,
-        fencingToken: 'fence-superseded',
-        active: {
-          releaseId: 'release-test-2',
-          artifactIdentity: 'sha256:superseding-artifact',
-          manifestPath: fixture.manifestPath,
-          manifestSha256: 'superseding-manifest',
-          workerProtocolVersion: 1,
-          publishedAt: '2026-08-05T00:00:01.000Z',
-        },
-        operationId: 'test-supersede',
-        committedAt: '2026-08-05T00:00:01.000Z',
-      } : undefined,
+      readReleaseAuthority: () =>
+        superseded
+          ? {
+              schemaVersion: 2,
+              status: 'committed',
+              revision: 2,
+              fencingToken: 'fence-superseded',
+              active: {
+                releaseId: 'release-test-2',
+                artifactIdentity: 'sha256:superseding-artifact',
+                manifestPath: fixture.manifestPath,
+                manifestSha256: 'superseding-manifest',
+                workerProtocolVersion: 1,
+                publishedAt: '2026-08-05T00:00:01.000Z',
+              },
+              operationId: 'test-supersede',
+              committedAt: '2026-08-05T00:00:01.000Z',
+            }
+          : undefined,
       startReleaseAuthorityMonitor: (observe) => {
         observeAuthority = observe;
-        return { stop: () => { monitorStopped = true; } };
+        return {
+          stop: () => {
+            monitorStopped = true;
+          },
+        };
       },
       startScheduler: () => inertScheduler(),
       startLocalBridge: async () => undefined,
@@ -486,25 +543,32 @@ describe('canonical single Runtime', () => {
     let observation: 'missing' | 'matching' = 'missing';
     let monitorStopped = false;
     const runtime = new CanonicalForgeRuntime(fixture.config, {
-      readReleaseAuthority: () => observation === 'matching' ? {
-        schemaVersion: 2,
-        status: 'committed',
-        revision: 1,
-        fencingToken: 'fence-current',
-        active: {
-          releaseId: 'release-test-1',
-          artifactIdentity: 'sha256:test-artifact',
-          manifestPath: fixture.manifestPath,
-          manifestSha256: 'current-manifest',
-          workerProtocolVersion: 1,
-          publishedAt: '2026-08-05T00:00:00.000Z',
-        },
-        operationId: 'test-current',
-        committedAt: '2026-08-05T00:00:00.000Z',
-      } : undefined,
+      readReleaseAuthority: () =>
+        observation === 'matching'
+          ? {
+              schemaVersion: 2,
+              status: 'committed',
+              revision: 1,
+              fencingToken: 'fence-current',
+              active: {
+                releaseId: 'release-test-1',
+                artifactIdentity: 'sha256:test-artifact',
+                manifestPath: fixture.manifestPath,
+                manifestSha256: 'current-manifest',
+                workerProtocolVersion: 1,
+                publishedAt: '2026-08-05T00:00:00.000Z',
+              },
+              operationId: 'test-current',
+              committedAt: '2026-08-05T00:00:00.000Z',
+            }
+          : undefined,
       startReleaseAuthorityMonitor: (observe) => {
         observeAuthority = observe;
-        return { stop: () => { monitorStopped = true; } };
+        return {
+          stop: () => {
+            monitorStopped = true;
+          },
+        };
       },
       startScheduler: () => inertScheduler(),
       startLocalBridge: async () => undefined,
@@ -539,7 +603,9 @@ describe('canonical single Runtime', () => {
     const fixture = createFixture({ runtimeInstanceId: 'runtime-release-state-migration-order' });
     const order: string[] = [];
     const runtime = new CanonicalForgeRuntime(fixture.config, {
-      migrateReleaseState: () => { order.push('migrate'); },
+      migrateReleaseState: () => {
+        order.push('migrate');
+      },
       ensureReleaseAuthority: (controllerHome, manifestPath) => {
         order.push('ensure');
         return ensureActiveRuntimeRelease(controllerHome, manifestPath);
@@ -590,10 +656,13 @@ describe('canonical single Runtime', () => {
     });
     await first.stop('TEST_RESTART');
 
-    const second = new CanonicalForgeRuntime({
-      ...fixture.config,
-      runtimeInstanceId: 'runtime-source-snapshot-two',
-    }, dependencies);
+    const second = new CanonicalForgeRuntime(
+      {
+        ...fixture.config,
+        runtimeInstanceId: 'runtime-source-snapshot-two',
+      },
+      dependencies,
+    );
     cleanups.push(() => second.stop('TEST_CLEANUP'));
     await second.start();
 
@@ -658,24 +727,30 @@ describe('canonical single Runtime', () => {
         releaseRevision: 'package:1.8.2:test',
         createdAt: '2026-08-05T00:00:00.000Z',
       }),
-      collectRuntimeSourceIdentity: () => ({
-        repoId: 'repo-package-test',
-        checkoutId: 'checkout-package-test',
-        repoRoot: fixture.root,
-        canonicalRoot: fixture.root,
-        branch: null,
-        commit: '0'.repeat(40),
-        defaultBranch: 'main',
-        defaultBranchCommit: '0'.repeat(40),
-        dirty: false,
-        observedAt: '2026-08-05T00:00:00.000Z',
-      }) as any,
+      collectRuntimeSourceIdentity: () =>
+        ({
+          repoId: 'repo-package-test',
+          checkoutId: 'checkout-package-test',
+          repoRoot: fixture.root,
+          canonicalRoot: fixture.root,
+          branch: null,
+          commit: '0'.repeat(40),
+          defaultBranch: 'main',
+          defaultBranchCommit: '0'.repeat(40),
+          dirty: false,
+          observedAt: '2026-08-05T00:00:00.000Z',
+        }) as any,
       startScheduler: (input) => {
         capturedSourceRoot = input.runtimeSourceRoot;
         return inertScheduler();
       },
       startLocalBridge: async () => undefined,
-      startTransport: async () => ({ endpoint: 'http://127.0.0.1:9877/mcp', host: '127.0.0.1', port: 9877, close: async () => undefined }),
+      startTransport: async () => ({
+        endpoint: 'http://127.0.0.1:9877/mcp',
+        host: '127.0.0.1',
+        port: 9877,
+        close: async () => undefined,
+      }),
       runMcpProbe: async () => undefined,
       computeToolSurfaceFingerprint: () => 'test-fingerprint',
       stopLightweightProcesses: async () => 0,
@@ -700,7 +775,9 @@ describe('canonical single Runtime', () => {
         });
         return {
           endpoint: 'http://127.0.0.1:8766/',
-          close: async () => { localBridgeClosed = true; },
+          close: async () => {
+            localBridgeClosed = true;
+          },
         };
       },
       startTransport: async () => ({
@@ -723,7 +800,10 @@ describe('canonical single Runtime', () => {
     const fixture = createFixture();
     spawnSync('git', ['init', '-b', 'main'], { cwd: fixture.repositoryRoot, encoding: 'utf8' });
     spawnSync('git', ['config', 'user.name', 'Forge Test'], { cwd: fixture.repositoryRoot, encoding: 'utf8' });
-    spawnSync('git', ['config', 'user.email', 'forge-test@example.invalid'], { cwd: fixture.repositoryRoot, encoding: 'utf8' });
+    spawnSync('git', ['config', 'user.email', 'forge-test@example.invalid'], {
+      cwd: fixture.repositoryRoot,
+      encoding: 'utf8',
+    });
     writeFileSync(join(fixture.repositoryRoot, 'README.md'), '# fixture\n', 'utf8');
     spawnSync('git', ['add', 'README.md'], { cwd: fixture.repositoryRoot, encoding: 'utf8' });
     spawnSync('git', ['commit', '-m', 'test fixture'], { cwd: fixture.repositoryRoot, encoding: 'utf8' });
@@ -752,7 +832,10 @@ describe('canonical single Runtime', () => {
     });
     expect(bridge).toBeTruthy();
     cleanups.push(() => bridge?.close());
-    const health = await fetch(new URL('/health', bridge!.endpoint)).then((response) => response.json()) as Record<string, unknown>;
+    const health = (await fetch(new URL('/health', bridge!.endpoint)).then((response) => response.json())) as Record<
+      string,
+      unknown
+    >;
     expect(health).toMatchObject({
       status: 'ok',
       localOnly: true,
@@ -930,8 +1013,7 @@ describe('canonical single Runtime', () => {
     const fixture = createFixture();
     const first = acquireRuntimeOwnership(fixture.controllerHome, 'runtime-one');
     cleanups.push(() => first.release());
-    expect(() => acquireRuntimeOwnership(fixture.controllerHome, 'runtime-two'))
-      .toThrow('RUNTIME_OWNERSHIP_CONFLICT');
+    expect(() => acquireRuntimeOwnership(fixture.controllerHome, 'runtime-two')).toThrow('RUNTIME_OWNERSHIP_CONFLICT');
   });
 
   test('release manifest accepts a logical Controller Home symlink to the same physical directory', () => {
@@ -940,43 +1022,56 @@ describe('canonical single Runtime', () => {
     const logicalControllerHome = join(fixture.root, 'controller-home');
     mkdirSync(physicalControllerHome, { recursive: true });
     symlinkSync(physicalControllerHome, logicalControllerHome, 'dir');
-    writeFileSync(fixture.manifestPath, JSON.stringify({
-      schemaVersion: 1,
-      releaseId: 'release-symlink-home',
-      artifactIdentity: 'sha256:test-artifact',
-      entrypoint: 'forge-runtime',
-      arguments: [],
-      configurationSchemaVersion: 1,
-      controllerHome: logicalControllerHome,
-      databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
-      workerProtocolVersion: 1,
-      createdAt: '2026-08-05T00:00:00.000Z',
-    }), 'utf8');
+    writeFileSync(
+      fixture.manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        releaseId: 'release-symlink-home',
+        artifactIdentity: 'sha256:test-artifact',
+        entrypoint: 'forge-runtime',
+        arguments: [],
+        configurationSchemaVersion: 1,
+        controllerHome: logicalControllerHome,
+        databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
+        workerProtocolVersion: 1,
+        createdAt: '2026-08-05T00:00:00.000Z',
+      }),
+      'utf8',
+    );
 
-    expect(loadRuntimeReleaseManifest(fixture.manifestPath, physicalControllerHome).controllerHome)
-      .toBe(resolve(logicalControllerHome));
+    expect(loadRuntimeReleaseManifest(fixture.manifestPath, physicalControllerHome).controllerHome).toBe(
+      resolve(logicalControllerHome),
+    );
   });
 
   test('missing explicit Runtime parameters fail closed', async () => {
     const fixture = createFixture();
-    expect(() => new CanonicalForgeRuntime({ ...fixture.config, authToken: '' }))
-      .toThrow('RUNTIME_CONFIG_REQUIRED: authToken');
-    expect(() => new CanonicalForgeRuntime({
-      ...fixture.config,
-      repositoryRoot: join(fixture.root, 'missing-repository'),
-    })).toThrow('RUNTIME_CONFIG_INVALID: repositoryRoot');
-    writeFileSync(fixture.manifestPath, JSON.stringify({
-      schemaVersion: 1,
-      releaseId: 'bad',
-      artifactIdentity: 'sha256:bad',
-      entrypoint: 'forge-runtime',
-      arguments: [],
-      configurationSchemaVersion: 1,
-      controllerHome: join(fixture.root, 'other-home'),
-      databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
-      workerProtocolVersion: 1,
-      createdAt: '2026-08-05T00:00:00.000Z',
-    }), 'utf8');
+    expect(() => new CanonicalForgeRuntime({ ...fixture.config, authToken: '' })).toThrow(
+      'RUNTIME_CONFIG_REQUIRED: authToken',
+    );
+    expect(
+      () =>
+        new CanonicalForgeRuntime({
+          ...fixture.config,
+          repositoryRoot: join(fixture.root, 'missing-repository'),
+        }),
+    ).toThrow('RUNTIME_CONFIG_INVALID: repositoryRoot');
+    writeFileSync(
+      fixture.manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        releaseId: 'bad',
+        artifactIdentity: 'sha256:bad',
+        entrypoint: 'forge-runtime',
+        arguments: [],
+        configurationSchemaVersion: 1,
+        controllerHome: join(fixture.root, 'other-home'),
+        databaseSchemaCompatibility: { minimum: 1, maximum: 1 },
+        workerProtocolVersion: 1,
+        createdAt: '2026-08-05T00:00:00.000Z',
+      }),
+      'utf8',
+    );
     const runtime = new CanonicalForgeRuntime(fixture.config);
     await expect(runtime.start()).rejects.toThrow('RELEASE_MANIFEST_CONTROLLER_HOME_MISMATCH');
   });
@@ -984,7 +1079,9 @@ describe('canonical single Runtime', () => {
   test('SQLite initialization failure stops the whole Runtime', async () => {
     const fixture = createFixture();
     const runtime = new CanonicalForgeRuntime(fixture.config, {
-      inspectDatabase: () => { throw new Error('injected sqlite open failure'); },
+      inspectDatabase: () => {
+        throw new Error('injected sqlite open failure');
+      },
     });
     await expect(runtime.start()).rejects.toThrow('injected sqlite open failure');
     expect(runtime.readiness()).toMatchObject({
@@ -1017,9 +1114,13 @@ describe('canonical single Runtime', () => {
     const runtime = new CanonicalForgeRuntime(fixture.config, {
       startScheduler: () => ({
         ...inertScheduler(),
-        stop: async () => { schedulerStopped = true; },
+        stop: async () => {
+          schedulerStopped = true;
+        },
       }),
-      startTransport: async () => { throw new Error('injected listener failure'); },
+      startTransport: async () => {
+        throw new Error('injected listener failure');
+      },
     });
     await expect(runtime.start()).rejects.toThrow('injected listener failure');
     expect(schedulerStopped).toBe(true);
@@ -1031,7 +1132,9 @@ describe('canonical single Runtime', () => {
     const fixture = createFixture();
     let rejectScheduler!: (error: Error) => void;
     let transportClosed = false;
-    const schedulerDone = new Promise<void>((_resolve, reject) => { rejectScheduler = reject; });
+    const schedulerDone = new Promise<void>((_resolve, reject) => {
+      rejectScheduler = reject;
+    });
     const overrides: Partial<CanonicalRuntimeDependencies> = {
       startScheduler: () => ({
         ready: Promise.resolve(),
@@ -1042,7 +1145,9 @@ describe('canonical single Runtime', () => {
         endpoint: 'http://127.0.0.1:1/mcp',
         host: '127.0.0.1',
         port: 1,
-        close: async () => { transportClosed = true; },
+        close: async () => {
+          transportClosed = true;
+        },
       }),
       runMcpProbe: async () => undefined,
     };
@@ -1077,14 +1182,18 @@ describe('canonical single Runtime', () => {
         endpoint: 'http://127.0.0.1:1/mcp',
         host: '127.0.0.1',
         port: 1,
-        close: async () => { stopped.push('transport'); },
+        close: async () => {
+          stopped.push('transport');
+        },
       }),
       runMcpProbe: async () => undefined,
       stopLightweightProcesses: async () => {
         stopped.push('lightweight');
         return 0;
       },
-      stopContextReadHelpers: async () => { stopped.push('context-read-helpers'); },
+      stopContextReadHelpers: async () => {
+        stopped.push('context-read-helpers');
+      },
     });
     await runtime.start();
     await runtime.stop('TEST_SHUTDOWN');

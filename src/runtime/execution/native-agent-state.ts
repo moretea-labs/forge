@@ -4,6 +4,23 @@ import {
   type ControlPlaneRecord,
 } from '../control-plane/persistence/sqlite-store';
 import type { ModelWireProtocol, ModelWorkType, RoutableModelCandidate } from '../../../packages/kernel/models/api';
+import {
+  DIRECT_TOOL_NAMES,
+  type DirectToolName,
+  type NativeAgentBudgetState,
+  type NativeProviderTransport,
+  type NativeProviderTurnResponse,
+  type NativeToolResultRecord,
+} from '../shared/native-agent-contract';
+
+export {
+  DIRECT_TOOL_NAMES,
+  type DirectToolName,
+  type NativeAgentBudgetState,
+  type NativeProviderTransport,
+  type NativeProviderTurnResponse,
+  type NativeToolResultRecord,
+};
 
 const NAMESPACE = 'native_agent_run';
 
@@ -37,9 +54,6 @@ export type CredentialResolution =
   | { status: 'missing'; endpoint: string; reason: 'CREDENTIAL_NOT_FOUND' }
   | { status: 'unsupported'; endpoint: string; kind: CredentialKind; reason: 'UNSUPPORTED_CONSUMER_OR_SESSION_AUTH' };
 
-export const DIRECT_TOOL_NAMES = ['read_file', 'edit_file', 'run_command', 'run_test'] as const;
-export type DirectToolName = (typeof DIRECT_TOOL_NAMES)[number];
-
 export type DirectToolDispatcher = {
   read_file: (args: { path: string }) => Promise<{ ok: boolean; content?: string; error?: string }>;
   edit_file: (args: { path: string; content: string }) => Promise<{ ok: boolean; sha256?: string; error?: string }>;
@@ -71,24 +85,6 @@ export type NativeAgentEventType =
   | 'restarted_recovered'
   | 'completed';
 
-export interface NativeToolResultRecord {
-  receiptId?: string;
-  stepIndex: number;
-  toolName: DirectToolName;
-  argsDigest: string;
-  ok: boolean;
-  outcome: 'succeeded' | 'failed' | 'unknown_effect';
-  summary: string;
-  content?: string;
-  sha256?: string;
-  exitCode?: number;
-  output?: string;
-  passed?: number;
-  failed?: number;
-  error?: string;
-  recordedAt: string;
-}
-
 export interface CompletedToolReceipt {
   receiptId: string;
   toolName: DirectToolName;
@@ -105,13 +101,6 @@ export interface PendingToolDispatch {
   argsDigest: string;
   stepIndex: number;
   dispatchedAt: string;
-}
-
-export interface NativeAgentBudgetState {
-  maxSteps: number;
-  maxTokens?: number;
-  spentSteps: number;
-  spentTokens: number;
 }
 
 export interface NativeAgentEvent {
@@ -168,29 +157,6 @@ export interface NativeAgentRunState {
   evidenceRefs: string[];
   updatedAt: string;
 }
-
-export interface NativeProviderTurnResponse {
-  kind: 'tool_call' | 'complete' | 'quota_exhausted';
-  toolCall?: { name: DirectToolName; args: Record<string, unknown>; idempotencyKey?: string };
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
-  summary?: string;
-  evidenceRef?: string;
-}
-
-export type NativeProviderTransport = (input: {
-  provider: RoutableModelCandidate;
-  credentialRef: string;
-  stepIndex: number;
-  runId: string;
-  taskId: string;
-  objective?: string;
-  contextRefs: string[];
-  completedTools: DirectToolName[];
-  toolResults: NativeToolResultRecord[];
-  lastToolResult?: NativeToolResultRecord;
-  budgets: NativeAgentBudgetState;
-  signal: AbortSignal;
-}) => Promise<NativeProviderTurnResponse>;
 
 export interface LoopRuntimeContext {
   controllerHome: string;

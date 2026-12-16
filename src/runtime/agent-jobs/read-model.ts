@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join, relative } from 'path';
 
 export const AGENT_JOB_ROOT = '.ai/harness/jobs';
@@ -137,4 +137,41 @@ export function listActiveAgentJobSnapshots(repoRoot: string, limit = 50): Agent
       const meta = readRawAgentMeta(repoRoot, entry.runId);
       return meta ? [meta] : [];
     });
+}
+
+export function scanPersistedAgentJobMeta<T extends AgentJobMetaReadShape = AgentJobMetaReadShape>(
+  repoRoot: string,
+  limit = 50,
+): T[] {
+  const boundedLimit = Math.min(Math.max(limit, 1), 5000);
+  const root = join(repoRoot, AGENT_JOB_ROOT);
+  if (!existsSync(root)) return [];
+  const createdAtFromRunId = (runId: string): number => {
+    const match = runId.match(/-(\d{13})-[a-f0-9]+$/i);
+    return match ? Number(match[1]) : 0;
+  };
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, 'meta.json')))
+    .sort((a, b) => createdAtFromRunId(b.name) - createdAtFromRunId(a.name))
+    .slice(0, boundedLimit)
+    .flatMap((entry) => {
+      const meta = readRawAgentMeta<T>(repoRoot, entry.name);
+      return meta ? [meta] : [];
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function listPersistedAgentJobs<T extends AgentJobMetaReadShape = AgentJobMetaReadShape>(
+  repoRoot: string,
+  limit = 50,
+): T[] {
+  const boundedLimit = Math.min(Math.max(limit, 1), 5000);
+  const recentIndex = readRunIndex(repoRoot, 'recent');
+  if (recentIndex.runs.length > 0) {
+    return recentIndex.runs.slice(0, boundedLimit).flatMap((entry) => {
+      const meta = readRawAgentMeta<T>(repoRoot, entry.runId);
+      return meta ? [meta] : [];
+    });
+  }
+  return scanPersistedAgentJobMeta<T>(repoRoot, boundedLimit);
 }

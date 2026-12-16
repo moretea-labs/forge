@@ -1,5 +1,5 @@
 import type { ControllerAgent } from '../agents/types';
-import type { ControllerCheckSnapshot } from '../execution/process-runtime/check-runner';
+import type { ControllerCheckSnapshot } from '../shared/check-snapshot';
 import type { RepositoryCommandValue } from '../../core/repository-command/normalization';
 
 export type TaskRisk = 'readonly' | 'low' | 'medium' | 'high' | 'destructive';
@@ -18,11 +18,7 @@ export type LocalBridgeJobStatus =
   | 'failed'
   | 'cancelled';
 
-export type LocalBridgeJobAction =
-  | 'launch-task'
-  | 'quick-agent-session'
-  | 'run-check'
-  | 'repository-command';
+export type LocalBridgeJobAction = 'launch-task' | 'quick-agent-session' | 'run-check' | 'repository-command';
 
 export interface LaunchTaskPayload {
   issueId: string;

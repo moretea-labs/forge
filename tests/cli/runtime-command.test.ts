@@ -217,16 +217,20 @@ describe('runtime command surface', () => {
       'utf8',
     );
     const localBridgeServer = readFileSync(join(ROOT, 'src/cli/local-bridge/server.ts'), 'utf8');
-    const bridgeConnectorFreshness = readFileSync(join(ROOT, 'src/cli/local-bridge/connector-freshness.ts'), 'utf8');
+    const bridgeConnectorFreshness = readFileSync(join(ROOT, 'adapters/mcp/connector-freshness.ts'), 'utf8');
     const bridgeJobStore = readFileSync(join(ROOT, 'src/cli/local-bridge/job-store.ts'), 'utf8');
     const executionWorker = readFileSync(join(ROOT, 'src/runtime/execution/workers/executor.ts'), 'utf8');
+    const workerToolDispatcher = readFileSync(
+      join(ROOT, 'adapters/mcp/runtime-gateway/worker-tool-dispatcher.ts'),
+      'utf8',
+    );
     const globalScheduler = readFileSync(join(ROOT, 'src/runtime/control-plane/global-scheduler/scheduler.ts'), 'utf8');
     const processRuntime = readFileSync(join(ROOT, 'src/runtime/execution/process-runtime/runtime.ts'), 'utf8');
     const daemonClient = readFileSync(join(ROOT, 'src/runtime/control-plane/runtime-status-client.ts'), 'utf8');
     const releaseStore = readFileSync(join(ROOT, 'src/runtime/root/release-store.ts'), 'utf8');
     const writeFence = readFileSync(join(ROOT, 'src/runtime/root/write-fence.ts'), 'utf8');
     const operationReceiptStore = readFileSync(join(ROOT, 'src/runtime/execution/jobs/receipt-store.ts'), 'utf8');
-    const localBridgeSurface = readFileSync(join(ROOT, 'src/runtime/shared/local-bridge-surface.ts'), 'utf8');
+    const localBridgeSurface = readFileSync(join(ROOT, 'src/runtime/diagnostics/local-bridge-surface.ts'), 'utf8');
     const localBridgeFacade = readFileSync(join(ROOT, 'src/cli/local-bridge/facade-api.ts'), 'utf8');
     const standaloneRecovery = readFileSync(join(ROOT, 'src/runtime/standalone-recovery/core.ts'), 'utf8');
     const facadeActions = readFileSync(join(ROOT, 'src/runtime/control-plane/facade/suggested-actions.ts'), 'utf8');
@@ -488,7 +492,7 @@ describe('runtime command surface', () => {
     expect(existsSync(join(ROOT, 'src/runtime/execution/jobs/restart-resume.ts'))).toBe(false);
     expect(executionWorker).not.toContain('runtimeToolArgumentsForExecutionJob');
     expect(executionWorker).not.toContain('jobs/restart-resume');
-    expect(executionWorker).toContain('const toolArguments = { ...(job.payload.arguments ?? {}) }');
+    expect(workerToolDispatcher).toContain('const toolArguments = { ...(job.payload.arguments ?? {}) }');
     expect(executionWorker).not.toContain('controller_restart_verify');
     expect(processRuntime).toContain("from '../../shared/process-identity'");
     expect(daemonClient).toContain('observeRuntimeStatus(home)');

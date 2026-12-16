@@ -15,7 +15,6 @@ import { callCoreCapabilityAdapter } from './core-capability-adapter';
 import { callAutopilotAdapter } from './autopilot-adapter';
 import { callCredentialAdapter } from './credential-adapter';
 export { boundedPluginArtifactImageContent } from './result-adapter';
-export { classifyTerminalCheckEvidence } from '../../../src/runtime/execution/process-runtime/check-result';
 
 export {
   connectorExposedTools,

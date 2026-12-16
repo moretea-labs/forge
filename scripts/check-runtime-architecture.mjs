@@ -505,9 +505,7 @@ if (supervisorComputerBoundaryFixture) {
   process.exit(0);
 }
 
-const MCP_RUNTIME_GATEWAY_AUTHORITY_IMPORT_DEBT = new Set([
-  'adapters/mcp/runtime-gateway/runtime-tools.ts::../../../src/runtime/execution/process-runtime/check-result',
-]);
+const MCP_RUNTIME_GATEWAY_AUTHORITY_IMPORT_DEBT = new Set([]);
 
 const MCP_RUNTIME_TOOLS_SWITCH_CASE_DEBT = new Set();
 
@@ -2427,10 +2425,7 @@ for (const requiredEdge of ['packages/kernel/scheduler/domain/schedule.ts -> pac
     );
 }
 
-const B7_EXISTING_REQUIREMENT_MIGRATION_WRITERS = new Set([
-  'src/cli/controller/legacy-issue-cutover.ts::direct requirement persistence writer',
-  'src/cli/controller/requirement-portfolio-migration.ts::direct requirement persistence writer',
-]);
+const B7_EXISTING_REQUIREMENT_MIGRATION_WRITERS = new Set([]);
 requireExactShrinkingInventory(
   'durable mutation Owner guardrail',
   durableMutationOwnerViolationsFromSources(b7ProductionFiles.map((path) => ({ path, source: text(path) }))),
