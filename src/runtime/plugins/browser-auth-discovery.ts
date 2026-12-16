@@ -115,20 +115,18 @@ export function buildBrowserAuthHints(input: {
   const vaultStatus = inspectForgeLocalVaultOwnerStatus(input.controllerHome);
   const hasVaultGrant = activeGrants.some((grant) => grant.provider === 'forge_local_vault');
   const hasSavedPasswordGrant = activeGrants.some((grant) => grant.provider === 'browser_password_manager');
-  const isPlaywrightProvider = input.browserProvider !== 'macos-apple-events';
 
   let recommendedAction: BrowserAuthRecommendedAction;
   let guidance: string;
 
-  if (hasVaultGrant && vaultStatus.unlocked && isPlaywrightProvider) {
+  if (hasVaultGrant && vaultStatus.unlocked) {
     recommendedAction = 'autofill_forge_vault_password';
     guidance =
       'An active Forge local vault grant is ready and the local vault is unlocked. Call autofill_forge_vault_password with the exact origin, credential_ref, and password selector (plus frame_url/frame_name if inside an iframe).';
   } else if (hasVaultGrant) {
     recommendedAction = 'unlock_local_vault_or_use_saved_password';
-    guidance = !isPlaywrightProvider
-      ? 'A Forge local vault grant exists for this origin, but macos-apple-events cannot carry vault passwords; use autofill_saved_password on this native browser tab or switch to a Playwright/CDP session.'
-      : 'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac or fall back to autofill_saved_password.';
+    guidance =
+      'A Forge local vault grant exists for this origin, but the local vault is not attached/unlocked. Unlock the local vault on this Mac or fall back to autofill_saved_password.';
   } else if (hasSavedPasswordGrant) {
     recommendedAction = 'autofill_saved_password';
     guidance =

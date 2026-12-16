@@ -99,13 +99,6 @@ export async function handlePasswordAutofillAction(
         target,
         input.args,
         async (page, _diagnostics, connection) => {
-          if (connection.provider === 'macos-apple-events') {
-            throw new AssistantPluginError(
-              'FORGE_VAULT_NATIVE_BROWSER_UNSAFE',
-              'Local Forge vault passwords cannot traverse the macOS Apple Events JavaScript adapter.',
-              { retryable: false },
-            );
-          }
           const selection = resolveBrowserEvaluationScope(page, input.args, connection);
           const effectiveUrl = selection.frame?.url ?? page.url();
           if (new URL(effectiveUrl).origin !== expectedOrigin) {
@@ -140,7 +133,7 @@ export async function handlePasswordAutofillAction(
               ...(usernameSelector ? { usernameSelector } : {}),
               ...(selection.frame ? { allowExplicitFrame: true } : {}),
               page: vaultPage,
-              browserProvider: 'playwright',
+              browserProvider: browserResultProvider(connection.provider),
             });
             return {
               ...filled,

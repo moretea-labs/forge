@@ -115,7 +115,9 @@ export function assertForgeLocalVaultUnlocked(controllerHome: string): void {
 }
 
 export async function fillForgeVaultPasswordInComputer(input: VaultFillInput): Promise<Record<string, unknown>> {
-  if (input.browserProvider !== 'playwright') return deny('FORGE_VAULT_NATIVE_BROWSER_UNSAFE');
+  if (input.browserProvider !== 'playwright' && input.browserProvider !== 'macos-apple-events') {
+    return deny('FORGE_VAULT_NATIVE_BROWSER_UNSAFE');
+  }
   if (process.platform !== 'darwin') return deny('FORGE_VAULT_DEVICE_PLATFORM_UNSUPPORTED');
 
   // Check canonical, exact origin/account/provider authority independently

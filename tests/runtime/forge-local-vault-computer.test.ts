@@ -84,11 +84,29 @@ function mockOwner(unlocked: boolean) {
 }
 
 describe('Forge Computer local-vault secret boundary', () => {
-  test('native Apple Events is denied without any registration, grant or Keychain access', async () => {
+  test('unrecognized browser providers are denied without any registration, grant or Keychain access', async () => {
     const { input } = fixture();
     await expect(
-      fillForgeVaultPasswordInComputer({ ...input, browserProvider: 'macos-apple-events' }),
+      fillForgeVaultPasswordInComputer({ ...input, browserProvider: 'unknown-provider' }),
     ).rejects.toMatchObject({ code: 'FORGE_VAULT_NATIVE_BROWSER_UNSAFE' });
+  });
+  test('macos-apple-events native Chrome/Vivaldi provider is allowed into local vault fill flow', async () => {
+    if (process.platform !== 'darwin') return;
+    const { input, authorize } = fixture();
+    authorize();
+    const mock = mockOwner(true);
+    attachForgeLocalVaultNativeOwner(input.controllerHome, mock.owner);
+    const result = await fillForgeVaultPasswordInComputer({ ...input, browserProvider: 'macos-apple-events' });
+    expect(result).toEqual({
+      fillDispatched: true,
+      accountFieldFilled: false,
+      passwordFieldFilled: true,
+      formSubmitted: false,
+      loginVerified: false,
+      source: 'forge-local-vault',
+      credentialMaterialReturned: false,
+    });
+    expect(mock.calls()).toBe(1);
   });
   test('unsupported host refuses before any browser mutation', async () => {
     if (process.platform === 'darwin') return;
