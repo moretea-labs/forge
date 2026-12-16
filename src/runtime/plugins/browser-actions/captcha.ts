@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { AssistantPluginError } from '../errors';
@@ -98,6 +98,15 @@ function resolveCodexBinary(): string {
   return 'codex';
 }
 
+function resolveClaudeBinary(): string {
+  const configured = process.env.FORGE_CAPTCHA_CLAUDE_BIN?.trim();
+  if (configured) return configured;
+  const localClaude = join(homedir(), '.local/bin/claude');
+  if (existsSync(localClaude)) return localClaude;
+  if (existsSync('/opt/homebrew/bin/claude')) return '/opt/homebrew/bin/claude';
+  return 'claude';
+}
+
 export function buildCodexExecEnv(
   codexBin: string,
   baseEnv: NodeJS.ProcessEnv = process.env,
@@ -106,6 +115,7 @@ export function buildCodexExecEnv(
   const extraDirs = [
     dirname(execPath),
     dirname(codexBin),
+    join(homedir(), '.local/bin'),
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ].filter((dir) => Boolean(dir) && dir !== '.');
@@ -115,6 +125,85 @@ export function buildCodexExecEnv(
     ...baseEnv,
     PATH: mergedPath,
   };
+}
+
+function buildCaptchaVisionPrompt(input: {
+  screenshotPath: string;
+  viewport: { width: number; height: number };
+  url: string;
+  hint?: string;
+  useReadTool?: boolean;
+}): string {
+  return [
+    input.useReadTool
+      ? `First call the Read tool on ${input.screenshotPath} to inspect the browser viewport screenshot (CSS viewport size: ${input.viewport.width}x${input.viewport.height}, origin (0,0) at top-left).`
+      : `Inspect the attached browser viewport screenshot (CSS viewport size: ${input.viewport.width}x${input.viewport.height}, origin (0,0) at top-left).`,
+    `Current URL: ${input.url}`,
+    input.hint ? `Additional hint: ${input.hint}` : '',
+    'Determine whether a CAPTCHA or human verification challenge (image-grid selection, text-click, slider puzzle, or verification checkbox) is currently visible.',
+    'If NO challenge is visible, set detected=false, kind="none", instruction="", clicks=[], drag=null.',
+    'If an image_grid, text_click, or checkbox challenge is visible:',
+    '- Set detected=true, the matching kind, and verbatim instruction text.',
+    '- Return clicks[] with exact CSS viewport pixel centers (0 <= x < viewportWidth, 0 <= y < viewportHeight) for each matching tile/character in order, followed by the confirm/submit button (e.g. 确认/确定/验证) if one is visible.',
+    'If a slider puzzle is visible, set drag={from_x, from_y, to_x, to_y} in CSS viewport pixels.',
+    'Return ONLY valid JSON matching the schema.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function analyzeCaptchaWithClaude(input: {
+  screenshotPath: string;
+  viewport: { width: number; height: number };
+  url: string;
+  hint?: string;
+  timeoutMs: number;
+}): Promise<CaptchaVisionAnalysis> {
+  const workDir = mkdtempSync(join(tmpdir(), 'forge-captcha-claude-'));
+  const claudeBin = resolveClaudeBinary();
+  const prompt = buildCaptchaVisionPrompt({ ...input, useReadTool: true });
+  try {
+    const { stdout } = await execFileAsync(
+      claudeBin,
+      [
+        '-p',
+        '--output-format',
+        'json',
+        '--tools',
+        'Read',
+        '--allowedTools',
+        'Read',
+        '--permission-mode',
+        'bypassPermissions',
+        '--json-schema',
+        JSON.stringify(CAPTCHA_OUTPUT_SCHEMA),
+        prompt,
+      ],
+      {
+        cwd: workDir,
+        env: buildCodexExecEnv(claudeBin),
+        timeout: Math.min(Math.max(input.timeoutMs, 10_000), 50_000),
+        maxBuffer: 2 * 1024 * 1024,
+      },
+    );
+    const parsed = JSON.parse(stdout) as {
+      structured_output?: CaptchaVisionAnalysis;
+      result?: string;
+      is_error?: boolean;
+    };
+    if (parsed.is_error) {
+      throw new Error(parsed.result || 'Claude CLI returned is_error=true');
+    }
+    if (parsed.structured_output) {
+      return parsed.structured_output;
+    }
+    if (typeof parsed.result === 'string' && parsed.result.trim()) {
+      return JSON.parse(parsed.result) as CaptchaVisionAnalysis;
+    }
+    throw new Error('Claude CLI output missing structured_output');
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 async function analyzeCaptchaWithCodex(input: {
@@ -129,20 +218,7 @@ async function analyzeCaptchaWithCodex(input: {
   const outputPath = join(workDir, 'result.json');
   writeFileSync(schemaPath, JSON.stringify(CAPTCHA_OUTPUT_SCHEMA), 'utf8');
 
-  const prompt = [
-    `Inspect the attached browser viewport screenshot (CSS viewport size: ${input.viewport.width}x${input.viewport.height}, origin (0,0) at top-left).`,
-    `Current URL: ${input.url}`,
-    input.hint ? `Additional hint: ${input.hint}` : '',
-    'Determine whether a CAPTCHA or human verification challenge (image-grid selection, text-click, slider puzzle, or verification checkbox) is currently visible.',
-    'If NO challenge is visible, set detected=false, kind="none", instruction="", clicks=[], drag=null.',
-    'If an image_grid, text_click, or checkbox challenge is visible:',
-    '- Set detected=true, the matching kind, and verbatim instruction text.',
-    '- Return clicks[] with exact CSS viewport pixel centers (0 <= x < viewportWidth, 0 <= y < viewportHeight) for each matching tile/character in order, followed by the confirm/submit button (e.g. 确认/确定/验证) if one is visible.',
-    'If a slider puzzle is visible, set drag={from_x, from_y, to_x, to_y} in CSS viewport pixels.',
-    'Return ONLY valid JSON matching the schema.',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const prompt = buildCaptchaVisionPrompt(input);
 
   try {
     const codexBin = resolveCodexBinary();
@@ -167,18 +243,24 @@ async function analyzeCaptchaWithCodex(input: {
       {
         cwd: workDir,
         env: buildCodexExecEnv(codexBin),
-        timeout: Math.min(Math.max(input.timeoutMs, 10_000), 50_000),
+        timeout: Math.min(Math.max(input.timeoutMs, 10_000), 25_000),
         maxBuffer: 1024 * 1024,
       },
     );
     const raw = readFileSync(outputPath, 'utf8');
     return JSON.parse(raw) as CaptchaVisionAnalysis;
-  } catch (error) {
-    throw new AssistantPluginError(
-      'PLUGIN_BROWSER_CAPTCHA_VISION_FAILED',
-      `CAPTCHA vision inspection failed: ${error instanceof Error ? error.message : String(error)}`,
-      { retryable: true },
-    );
+  } catch (codexError) {
+    try {
+      return await analyzeCaptchaWithClaude(input);
+    } catch (claudeError) {
+      const codexMsg = codexError instanceof Error ? codexError.message : String(codexError);
+      const claudeMsg = claudeError instanceof Error ? claudeError.message : String(claudeError);
+      throw new AssistantPluginError(
+        'PLUGIN_BROWSER_CAPTCHA_VISION_FAILED',
+        `CAPTCHA vision inspection failed (codex: ${codexMsg}; claude: ${claudeMsg})`,
+        { retryable: true },
+      );
+    }
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

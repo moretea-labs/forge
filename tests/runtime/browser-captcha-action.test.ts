@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildCodexExecEnv,
@@ -202,7 +202,7 @@ describe('solve_captcha browser action', () => {
       '/opt/homebrew/Cellar/node/22.0.0/bin/node',
     );
     expect(env.PATH).toBe(
-      '/opt/homebrew/Cellar/node/22.0.0/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      `/opt/homebrew/Cellar/node/22.0.0/bin:/opt/homebrew/bin:${join(homedir(), '.local/bin')}:/usr/local/bin:/usr/bin:/bin`,
     );
   });
 });
