@@ -517,114 +517,27 @@ struct ForgeShellView: View {
     }
   }
 
-  @ViewBuilder
   private var destinationSurface: some View {
-    if let subsystemId = activeSubsystemId {
-      SubsystemDirectWorkspaceView(
-        model: model,
-        subsystemId: subsystemId,
-        sidebarCollapsed: $sidebarCollapsed,
-        returnLabel: destination == .plugins ? "返回扩展中心" : "关闭子系统",
-        onClose: {
-          activeSubsystemId = nil
-          if backHistory.last?.subsystemId == nil && backHistory.last?.destination == destination {
-            _ = backHistory.popLast()
-          }
-        }
-      )
-    } else {
-      switch destination {
-      case .bot:
-        BotWorkspaceView(
-          model: model, sidebarCollapsed: $sidebarCollapsed,
-          inspectorVisible: inspectorVisibleBinding,
-          clientMode: clientModeBinding)
-      case .requirements:
-        RequirementsWorkspaceView(
-          model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId,
-          onContinueInBot: {
-            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务")
-          })
-      case .activity:
-        ActivityWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          filter: $activityFilter,
-          selectedItemId: $selectedActivityItemId,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "活动")
-          },
-          onContinueTask: { requirementId in
-            guard await model.prepareGlobalTaskConversation(requirementId) else { return false }
-            clientModeRaw = ForgeClientMode.bot.rawValue
-            selectDestination(.bot)
-            return true
-          }
-        )
-      case .project:
-        ProjectWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          onAddLocalProject: chooseLocalProjectFolder,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "项目")
-          }
-        )
-      case .browser:
-        BrowserWorkspaceView(
-          store: ForgeBrowserStore.shared,
-          sidebarCollapsed: $sidebarCollapsed,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "浏览器")
-          }
-        )
-      case .inbox:
-        InboxWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "收件箱")
-          }
-        )
-      case .workflows:
-        WorkflowsWorkspaceView(
-          model: model, tab: $automationTab,
-          sidebarCollapsed: $sidebarCollapsed,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "工作流")
-          }
-        )
-      case .knowledge:
-        KnowledgeWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          onUseInBot: { memory in
-            model.useKnowledgeInCurrentConversation(memory)
-            selectDestination(.bot)
-          }
-        )
-      case .plugins:
-        ExtensionsWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          tab: $extensionsTab
-        )
-      case .usage:
-        SettingsWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          tab: .constant(.usage),
-          onBackToApp: returnFromSettings
-        )
-      case .settings:
-        SettingsWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          tab: $settingsTab,
-          onBackToApp: returnFromSettings
-        )
-      }
-    }
+    ForgeShellDestinationSurface(
+      model: model,
+      destination: destination,
+      activeSubsystemId: $activeSubsystemId,
+      backHistory: $backHistory,
+      sidebarCollapsed: $sidebarCollapsed,
+      inspectorVisible: inspectorVisibleBinding,
+      clientMode: clientModeBinding,
+      clientModeRaw: $clientModeRaw,
+      selectedTaskItemId: $selectedTaskItemId,
+      activityFilter: $activityFilter,
+      selectedActivityItemId: $selectedActivityItemId,
+      automationTab: $automationTab,
+      extensionsTab: $extensionsTab,
+      settingsTab: $settingsTab,
+      summonBotRequest: $summonBotRequest,
+      onSelectDestination: selectDestination,
+      onAddLocalProject: chooseLocalProjectFolder,
+      onReturnFromSettings: returnFromSettings
+    )
   }
 
   private func toggleSidebarMode() {
