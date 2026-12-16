@@ -1,7 +1,10 @@
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 export type AutopilotProviderProtocol = 'chat_completions' | 'responses';
 
@@ -26,6 +29,13 @@ type ProviderSelection = {
 };
 
 const KEYCHAIN_SERVICE = 'com.moretea.forge.desktop.api';
+const KEYCHAIN_CACHE_TTL_MS = 15_000;
+const keychainApiKeyCache = new Map<string, { value: string | undefined; expiresAt: number }>();
+const keychainApiKeyInFlight = new Map<string, Promise<string | undefined>>();
+
+export function clearAutopilotProviderKeyCache(): void {
+  keychainApiKeyCache.clear();
+}
 
 function profilePath(homeDir: string): string {
   return join(homeDir, 'Library', 'Application Support', 'com.moretea.forge.desktop', 'local-api.json');
@@ -156,6 +166,10 @@ export function readAutopilotProviderApiKey(
     if (runtimeKey) return runtimeKey;
   }
   if (process.platform === 'darwin') {
+    const cached = keychainApiKeyCache.get(normalized);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
     try {
       const value = execFileSync(
         '/usr/bin/security',
@@ -166,10 +180,57 @@ export function readAutopilotProviderApiKey(
           timeout: 2_000,
         },
       ).trim();
-      if (value) return value;
+      const resolved = value || undefined;
+      keychainApiKeyCache.set(normalized, { value: resolved, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+      if (resolved) return resolved;
     } catch {
+      keychainApiKeyCache.set(normalized, { value: undefined, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
       // A missing endpoint-scoped Keychain credential simply means the profile is not ready.
     }
+  }
+  return undefined;
+}
+
+export async function readAutopilotProviderApiKeyAsync(
+  endpoint: string,
+  env: NodeJS.ProcessEnv = process.env,
+  _homeDir = homedir(),
+): Promise<string | undefined> {
+  const normalized = validatedEndpoint(endpoint);
+  if (!normalized) return undefined;
+  if (validatedEndpoint(env.FORGE_AUTOPILOT_API_ENDPOINT) === normalized) {
+    const runtimeKey = env.FORGE_AUTOPILOT_API_KEY?.trim();
+    if (runtimeKey) return runtimeKey;
+  }
+  if (process.platform === 'darwin') {
+    const cached = keychainApiKeyCache.get(normalized);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    const existing = keychainApiKeyInFlight.get(normalized);
+    if (existing) return existing;
+    const lookup = (async (): Promise<string | undefined> => {
+      try {
+        const { stdout } = await execFileAsync(
+          '/usr/bin/security',
+          ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', normalized, '-w'],
+          {
+            encoding: 'utf8',
+            timeout: 2_000,
+          },
+        );
+        const resolved = stdout.trim() || undefined;
+        keychainApiKeyCache.set(normalized, { value: resolved, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+        return resolved;
+      } catch {
+        keychainApiKeyCache.set(normalized, { value: undefined, expiresAt: Date.now() + KEYCHAIN_CACHE_TTL_MS });
+        return undefined;
+      } finally {
+        keychainApiKeyInFlight.delete(normalized);
+      }
+    })();
+    keychainApiKeyInFlight.set(normalized, lookup);
+    return lookup;
   }
   return undefined;
 }
@@ -194,6 +255,32 @@ export function autopilotProviderReadiness(
     return { profile, ready: false, credentialSource: 'missing', blocker: selection.blocker ?? 'profile_missing' };
   }
   const ready = Boolean(readAutopilotProviderApiKey(profile.endpoint, env, homeDir));
+  return {
+    profile,
+    ready,
+    credentialSource: ready ? 'endpoint-scoped' : 'missing',
+    ...(ready ? {} : { blocker: 'endpoint_credential_missing' as const }),
+  };
+}
+
+export async function autopilotProviderReadinessAsync(
+  pinnedPolicy?: Pick<AutopilotProviderProfile, 'endpoint' | 'protocol' | 'model'>,
+  homeDir = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{
+  profile?: AutopilotProviderProfile;
+  ready: boolean;
+  credentialSource: 'endpoint-scoped' | 'missing';
+  blocker?: AutopilotProviderBlocker;
+}> {
+  const selection: ProviderSelection = pinnedPolicy
+    ? { profile: { ...pinnedPolicy, source: 'authorized-policy' } }
+    : resolveAutopilotProviderSelection(homeDir, env);
+  const profile = selection.profile;
+  if (!profile || selection.blocker) {
+    return { profile, ready: false, credentialSource: 'missing', blocker: selection.blocker ?? 'profile_missing' };
+  }
+  const ready = Boolean(await readAutopilotProviderApiKeyAsync(profile.endpoint, env, homeDir));
   return {
     profile,
     ready,

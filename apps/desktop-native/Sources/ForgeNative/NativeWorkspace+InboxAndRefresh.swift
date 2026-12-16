@@ -192,9 +192,6 @@ extension NativeWorkspace {
       checkoutRoot = nil
       checkoutBranch = nil
       checkoutContextLoading = localRepository != nil
-      zenGitHubBoardItems = []
-      zenGitHubBoardConfigured = nil
-      zenGitHubBoardError = nil
       planningAutopilotStatuses = [:]
     }
     selectedProjectId = projectId
@@ -419,57 +416,4 @@ extension NativeWorkspace {
     }
   }
 
-  func beginZenGitHubBoardRefresh() -> Int {
-    zenGitHubBoardRequestGeneration &+= 1
-    zenGitHubBoardLoading = true
-    zenGitHubBoardError = nil
-    return zenGitHubBoardRequestGeneration
-  }
-
-  func zenGitHubBoardRequestIsCurrent(_ generation: Int, repoId targetRepoId: String) -> Bool {
-    Self.projectScopedRequestIsCurrent(
-      requestRepoId: targetRepoId, currentRepoId: repoId,
-      requestGeneration: generation, currentGeneration: zenGitHubBoardRequestGeneration
-    )
-  }
-
-  func finishZenGitHubBoardRefresh(_ generation: Int) {
-    guard zenGitHubBoardRequestGeneration == generation else { return }
-    zenGitHubBoardLoading = false
-  }
-
-  func loadZenGitHubBoard() async {
-    guard let repoId = projectRepositoryId else {
-      zenGitHubBoardRequestGeneration &+= 1
-      zenGitHubBoardLoading = false
-      zenGitHubBoardItems = []
-      zenGitHubBoardConfigured = nil
-      zenGitHubBoardTruncated = false
-      zenGitHubBoardError = nil
-      return
-    }
-    let requestGeneration = beginZenGitHubBoardRefresh()
-    defer { finishZenGitHubBoardRefresh(requestGeneration) }
-    do {
-      let data = try await ForgeBridge.request("read_github_project_items", ["repoId": repoId])
-      guard zenGitHubBoardRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
-      guard let configured = data["configured"] as? Bool,
-        let rows = data["items"] as? [[String: Any]],
-        JSONSerialization.isValidJSONObject(rows)
-      else {
-        throw ForgeBridgeError.invalidResponse
-      }
-      let bytes = try JSONSerialization.data(withJSONObject: rows)
-      let items = try JSONDecoder().decode([ZenGitHubBoardItem].self, from: bytes)
-      zenGitHubBoardConfigured = configured
-      zenGitHubBoardItems = configured ? items : []
-      zenGitHubBoardTruncated = data["truncated"] as? Bool ?? false
-      zenGitHubBoardError = nil
-    } catch {
-      guard zenGitHubBoardRequestIsCurrent(requestGeneration, repoId: repoId) else { return }
-      zenGitHubBoardConfigured = nil
-      zenGitHubBoardItems = []
-      zenGitHubBoardError = error.localizedDescription
-    }
-  }
 }

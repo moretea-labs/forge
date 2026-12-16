@@ -114,9 +114,6 @@ extension NativeWorkspace {
     }
     invalidateAgentChangesRequests(clearSnapshot: true)
     repoId = id
-    zenGitHubBoardItems = []
-    zenGitHubBoardConfigured = nil
-    zenGitHubBoardError = nil
     checkoutId = requestedCheckoutId ?? target.checkoutId
     checkoutRoot = nil
     checkoutBranch = nil

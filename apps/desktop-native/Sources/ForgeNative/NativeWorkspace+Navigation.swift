@@ -73,10 +73,6 @@ extension NativeWorkspace {
       detail = ""
       planningAutopilotStatuses = [:]
       planningAutopilotStatusError = nil
-      zenGitHubBoardItems = []
-      zenGitHubBoardConfigured = nil
-      zenGitHubBoardTruncated = false
-      zenGitHubBoardError = nil
     }
     selectedProjectId = target.projectId
     zenMode = target.zenMode

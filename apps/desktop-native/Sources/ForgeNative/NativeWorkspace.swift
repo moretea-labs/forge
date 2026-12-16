@@ -162,8 +162,6 @@ final class NativeWorkspace: ObservableObject {
   @Published var error: String?
   var zenRefinementThreadId: String?
   var zenRefinementCancelRequested = false
-  let zenBoardStore = ZenGitHubBoardStore()
-  var zenGitHubBoardRequestGeneration = 0
   @Published var records: [ForgeRecord] = [] { didSet { projectionRevision &+= 1 } }
   let globalActivityStore = GlobalActivityStore()
   let automationStore = AutomationWorkspaceStore()

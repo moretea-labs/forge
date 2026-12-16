@@ -16,7 +16,7 @@ import {
 import { selected } from './shared-adapter';
 import {
   configureInitialControllerConnection,
-  readControllerConnectionSnapshot,
+  readControllerConnectionSnapshotAsync,
   repairControllerConnection,
 } from './controller-connection';
 import { installControllerOfficialPlugin, readControllerPluginManagement } from './controller-plugins';
@@ -147,7 +147,7 @@ export async function callCoreCapabilityAdapter(
       return await callRhProjectAdapter(ctx, invocationArgs);
     }
     if (capabilityId === 'controller.connection') {
-      if (action === 'get') return result({ ...readControllerConnectionSnapshot(ctx.controllerHome) });
+      if (action === 'get') return result({ ...(await readControllerConnectionSnapshotAsync(ctx.controllerHome)) });
       if (action === 'configure_initial') {
         return result(
           configureInitialControllerConnection(ctx.controllerHome, {

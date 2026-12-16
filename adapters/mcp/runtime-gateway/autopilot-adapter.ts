@@ -8,6 +8,7 @@ import {
   revokeAutopilot,
   startAutopilot,
   autopilotProviderReadiness,
+  autopilotProviderReadinessAsync,
 } from '../../../src/runtime/autopilot';
 import { callRepositoryTool } from '../../../src/runtime/control-plane/facade/repository-tool-dispatch';
 import { repositoryToolDefinitions } from '../tool-mapping/repository-tools';
@@ -46,7 +47,7 @@ export async function callAutopilotAdapter(
           (pinned.protocol === 'responses' || pinned.protocol === 'chat_completions')
             ? { endpoint: pinned.endpoint, model: pinned.model, protocol: pinned.protocol }
             : undefined;
-        const provider = autopilotProviderReadiness(pinnedProfile);
+        const provider = await autopilotProviderReadinessAsync(pinnedProfile);
         const policy =
           current.grant?.constraints ??
           current.run?.policy ??

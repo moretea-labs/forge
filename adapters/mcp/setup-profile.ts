@@ -1,4 +1,5 @@
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
+import { promisify } from 'util';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { loadMcpServiceLocalConfig } from './auth';
@@ -395,6 +396,31 @@ function codexUserControllerConfigured(home = homedir()): boolean {
   }
 }
 
+const execFileAsync = promisify(execFile);
+
+async function execProbeAsync(
+  command: string,
+  args: string[],
+  options: { timeoutMs: number; env?: NodeJS.ProcessEnv },
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync(command, args, {
+      encoding: 'utf8',
+      timeout: options.timeoutMs,
+      env: options.env ?? process.env,
+      windowsHide: true,
+    });
+    return { ok: true, stdout: stdout ?? '', stderr: stderr ?? '' };
+  } catch (error) {
+    const err = error as { stdout?: string | Buffer; stderr?: string | Buffer };
+    return {
+      ok: false,
+      stdout: typeof err.stdout === 'string' ? err.stdout : err.stdout ? err.stdout.toString('utf8') : '',
+      stderr: typeof err.stderr === 'string' ? err.stderr : err.stderr ? err.stderr.toString('utf8') : '',
+    };
+  }
+}
+
 function claudeUserControllerConfigured(): boolean {
   if (!commandExists('claude')) return false;
   const probe = spawnSync('claude', ['mcp', 'get', 'forge'], {
@@ -405,6 +431,78 @@ function claudeUserControllerConfigured(): boolean {
   if (probe.status !== 0) return false;
   const text = `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`;
   return /forge\s+mcp\s+serve|"mcp".*"serve"/is.test(text) && /controller/i.test(text);
+}
+
+async function claudeUserControllerConfiguredAsync(): Promise<boolean> {
+  if (!commandExists('claude')) return false;
+  const probe = await execProbeAsync('claude', ['mcp', 'get', 'forge'], { timeoutMs: 5_000 });
+  if (!probe.ok) return false;
+  const text = `${probe.stdout}\n${probe.stderr}`;
+  return /forge\s+mcp\s+serve|"mcp".*"serve"/is.test(text) && /controller/i.test(text);
+}
+
+export async function resolveControllerGuidanceAsync(
+  profile: SetupProfile | undefined,
+  options: { controllerHome?: string; home?: string } = {},
+): Promise<ControllerGuidance | undefined> {
+  if (!profile) return undefined;
+  const controllerHome = resolveControllerHome(options.controllerHome);
+  const localConfig = loadMcpServiceLocalConfig(controllerHome);
+  for (const controller of profile.controllers) {
+    if (controller === 'chatgpt' || controller === 'mcp') {
+      const localReady =
+        localConfig?.profile === 'controller' &&
+        localConfig.server?.host === '127.0.0.1' &&
+        Number.isInteger(localConfig.server?.port);
+      const connectorReady = controller !== 'chatgpt' || isLoopbackMcpEndpoint(localConfig?.chatgpt?.localEndpoint);
+      const endpointReady = !profile.tunnel.endpoint || localConfig?.chatgpt?.endpoint === profile.tunnel.endpoint;
+      const authReady = localConfig?.auth?.mode === setupConnectorAuthMode(profile);
+      if (!localReady || !connectorReady || !endpointReady || !authReady) {
+        return {
+          controller,
+          ready: false,
+          title:
+            controller === 'chatgpt'
+              ? 'Configure the ChatGPT controller endpoint'
+              : 'Configure the remote MCP controller endpoint',
+          detail:
+            'Create or refresh the transport-aware Forge MCP configuration in the selected Controller Home. Secure Tunnel uses tunnel authority at the loopback Connector; public HTTPS connectors retain OAuth.',
+          command: chatgptConnectorRepairCommand(profile, controllerHome),
+        };
+      }
+      continue;
+    }
+    if (controller === 'codex') {
+      if (!codexUserControllerConfigured(options.home)) {
+        return {
+          controller,
+          ready: false,
+          title: 'Configure Codex as a Forge controller',
+          detail: 'Codex is optional. Configure it only because it was explicitly selected as a controller entry.',
+          command: 'forge mcp setup codex --scope user --profile controller',
+        };
+      }
+      continue;
+    }
+    if (!commandExists('claude')) {
+      return {
+        controller,
+        ready: false,
+        title: 'Install Claude Code only for this selected controller',
+        detail: 'Claude is not a Forge dependency. Install and authenticate Claude Code, then continue setup.',
+      };
+    }
+    if (!(await claudeUserControllerConfiguredAsync())) {
+      return {
+        controller,
+        ready: false,
+        title: 'Configure Claude Code as a Forge controller',
+        detail: 'Forge delegates MCP registration to the official Claude CLI at user scope.',
+        command: 'forge mcp setup claude --scope user --profile controller',
+      };
+    }
+  }
+  return undefined;
 }
 
 export function resolveControllerGuidance(
@@ -709,6 +807,91 @@ export function resolveTunnelGuidance(
     detail:
       'Expose only the loopback OAuth Connector and then record the generated HTTPS /mcp URL. Never expose the bearer-only Canonical Runtime directly.',
     command: 'tailscale funnel --bg 8767',
+  };
+}
+
+export async function resolveTunnelGuidanceAsync(
+  profile: SetupProfile | undefined,
+  platform = detectSetupPlatform(),
+  options: { controllerHome?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<TunnelGuidance> {
+  if (!profile || !setupNeedsRemoteAccess(profile)) {
+    return {
+      provider: 'none',
+      ready: true,
+      title: 'Remote controller connection',
+      detail: 'Not required by the configured local controller set.',
+    };
+  }
+  const provider = profile.tunnel.provider === 'auto' ? 'openai' : profile.tunnel.provider;
+  if (provider !== 'openai' || profile.tunnel.endpoint || !profile.tunnel.tunnelId || !platform.commands.tunnelClient) {
+    return resolveTunnelGuidance(profile, platform, options);
+  }
+  const controllerHome = resolveControllerHome(options.controllerHome);
+  const localConfig = loadMcpServiceLocalConfig(controllerHome);
+  const expectedAuthMode = setupConnectorAuthMode(profile);
+  if (localConfig && localConfig.auth?.mode !== expectedAuthMode) {
+    return resolveTunnelGuidance(profile, platform, options);
+  }
+  const localEndpoint = localConfig?.chatgpt?.localEndpoint;
+  if (!isLoopbackMcpEndpoint(localEndpoint)) {
+    return resolveTunnelGuidance(profile, platform, options);
+  }
+  const tunnelClient = platform.prerequisites?.tunnelClient?.executable ?? 'tunnel-client';
+  const preferredAlias = 'forge';
+  const configuredAliases: string[] = [];
+  const listed = await execProbeAsync(tunnelClient, ['runtimes', 'list', '--json'], {
+    timeoutMs: 5_000,
+    env: options.env,
+  });
+  if (listed.ok) {
+    try {
+      const value = JSON.parse(listed.stdout || '{}') as { aliases?: Array<{ alias?: string; tunnel_id?: string }> };
+      for (const entry of value.aliases ?? []) {
+        if (entry.tunnel_id === profile.tunnel.tunnelId && entry.alias) configuredAliases.push(entry.alias);
+      }
+    } catch {
+      // Keep preferred alias fallback.
+    }
+  }
+  const aliases = Array.from(new Set([...configuredAliases, preferredAlias]));
+  const statusResults = await Promise.all(
+    aliases.map(async (alias) => {
+      const status = await execProbeAsync(tunnelClient, openAiSecureTunnelStatusArgs(alias), {
+        timeoutMs: 5_000,
+        env: options.env,
+      });
+      return { alias, status };
+    }),
+  );
+  for (const { alias, status } of statusResults) {
+    if (!status.ok) continue;
+    try {
+      const value = parseOpenAiSecureTunnelRuntimeStatus(status.stdout || '{}', {
+        alias,
+        tunnelId: profile.tunnel.tunnelId,
+        mcpServerUrl: localEndpoint,
+      });
+      if (value.ok) {
+        return {
+          provider,
+          ready: true,
+          title: 'OpenAI Secure MCP Tunnel',
+          detail: `Managed runtime ${alias} is running, healthy, and bound to ${profile.tunnel.tunnelId} -> ${localEndpoint}.`,
+        };
+      }
+    } catch {
+      // Treat malformed or older status output as not-ready.
+    }
+  }
+  const alias = configuredAliases[0] ?? preferredAlias;
+  return {
+    provider,
+    ready: false,
+    title: 'Connect OpenAI Secure MCP Tunnel',
+    detail:
+      'Create a supervised tunnel-client runtime and verify its tunnel id and MCP target with runtimes status. Keep the runtime API key in an environment or file reference owned by tunnel-client; Forge never reads or stores the key.',
+    command: `tunnel-client runtimes connect --alias ${alias} --tunnel-id ${profile.tunnel.tunnelId} --runtime-api-key env:CONTROL_PLANE_API_KEY --mcp-server-url ${localEndpoint}`,
   };
 }
 

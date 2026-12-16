@@ -2,27 +2,6 @@ import Foundation
 
 @MainActor
 extension NativeWorkspace {
-  var zenGitHubBoardItems: [ZenGitHubBoardItem] {
-    get { zenBoardStore.items }
-    set { zenBoardStore.items = newValue }
-  }
-  var zenGitHubBoardConfigured: Bool? {
-    get { zenBoardStore.configured }
-    set { zenBoardStore.configured = newValue }
-  }
-  var zenGitHubBoardTruncated: Bool {
-    get { zenBoardStore.truncated }
-    set { zenBoardStore.truncated = newValue }
-  }
-  var zenGitHubBoardError: String? {
-    get { zenBoardStore.error }
-    set { zenBoardStore.error = newValue }
-  }
-  var zenGitHubBoardLoading: Bool {
-    get { zenBoardStore.loading }
-    set { zenBoardStore.loading = newValue }
-  }
-
   var runtimeStatus: RuntimeStatusDetail? {
     get { runtimeStore.runtimeStatus }
     set { runtimeStore.runtimeStatus = newValue }
