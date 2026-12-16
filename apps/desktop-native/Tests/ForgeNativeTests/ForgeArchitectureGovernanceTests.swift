@@ -68,18 +68,23 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
   }
 
   /// Rule 1b: Prevent new UI files from subscribing directly to monolithic `NativeWorkspace`.
-  /// Baseline on 2026-12-13: 32 files under Sources/ForgeNative/.
+  /// Baseline tightened from 34 (naive substring) to 22 exact `@ObservedObject ...: NativeWorkspace` files.
   func testNativeWorkspaceObserverSpreadRatchet() throws {
+    let regexPattern =
+      #"@ObservedObject\s+(?:private\s+|fileprivate\s+|internal\s+)?"#
+      + #"var\s+\w+\s*:\s*NativeWorkspace\b"#
+    let pattern = try NSRegularExpression(pattern: regexPattern)
     var observingFiles: [String] = []
     for file in try swiftFiles(under: forgeNativeRoot) {
       let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
-      if code.contains("ObservedObject") && code.contains(": NativeWorkspace") {
+      let range = NSRange(code.startIndex..<code.endIndex, in: code)
+      if pattern.firstMatch(in: code, options: [], range: range) != nil {
         observingFiles.append(relativePath(file))
       }
     }
     XCTAssertLessThanOrEqual(
-      observingFiles.count, 34,
-      "Do not bind new views directly to monolithic NativeWorkspace (found \(observingFiles.count) files, ratchet 34)."
+      observingFiles.count, 22,
+      "Do not bind new views directly to monolithic NativeWorkspace (found \(observingFiles.count) files, ratchet 22)."
     )
   }
 
