@@ -25,11 +25,12 @@ struct ExtensionsWorkspaceView: View {
   @State private var selectedOfficialPlugin: PluginManagementItem?
   @State private var selectedConnectedPlugin: ProjectPluginDetail?
   @State private var pluginSearchQuery = ""
+  @State private var debouncedPluginSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var filteredPlugins: [ProjectPluginDetail] {
-    let q = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedPluginSearchQuery
     guard !q.isEmpty else { return model.plugins }
     return model.plugins.filter { item in
       let status = PluginServiceDirectory.actionableStatus(for: item)
@@ -41,7 +42,7 @@ struct ExtensionsWorkspaceView: View {
   }
 
   private var filteredOfficialPlugins: [PluginManagementItem] {
-    let q = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedPluginSearchQuery
     guard !q.isEmpty else { return model.pluginManagement }
     return model.pluginManagement.filter { item in
       item.name.localizedCaseInsensitiveContains(q)
@@ -92,6 +93,16 @@ struct ExtensionsWorkspaceView: View {
           }
         }
       }
+    }
+    .task(id: pluginSearchQuery) {
+      let trimmed = pluginSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty {
+        debouncedPluginSearchQuery = ""
+        return
+      }
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+      debouncedPluginSearchQuery = trimmed
     }
     .task {
       if model.plugins.isEmpty && !model.pluginsLoading {

@@ -24,6 +24,7 @@ struct ProjectWorkspaceView: View {
   }
 
   @State private var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -60,7 +61,7 @@ struct ProjectWorkspaceView: View {
                 .frame(width: 210)
             }
 
-            Button("查看需求") {
+            Button("查看任务") {
               ForgeWindowRouter.shared.navigate(to: .requirements)
             }
             .buttonStyle(.forgeGhost)
@@ -100,7 +101,7 @@ struct ProjectWorkspaceView: View {
 
           WorkspaceGroupsSection(
             projects: model.projects,
-            searchQuery: searchQuery,
+            searchQuery: debouncedSearchQuery,
             onOpenProject: { repoId in model.openProject(repoId) },
             onRemoveProject: { repoId in model.removeProjectFromList(repoId) }
           )
@@ -109,6 +110,16 @@ struct ProjectWorkspaceView: View {
         .padding(.horizontal, 36)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .center)
+      }
+      .task(id: searchQuery) {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+          debouncedSearchQuery = ""
+          return
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled else { return }
+        debouncedSearchQuery = trimmed
       }
     }
   }

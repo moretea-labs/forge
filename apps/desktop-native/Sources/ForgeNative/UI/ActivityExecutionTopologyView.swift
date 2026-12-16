@@ -6,6 +6,7 @@ struct ActivityExecutionBranch: Identifiable, Equatable, Sendable {
   let taskRef: String
   let title: String
   let status: ForgeTaskStatus
+  let dimensions: TaskSemanticDimensions
   let actuallyRunning: Bool
   let stageSummary: String
   let blocker: String?
@@ -16,6 +17,7 @@ struct ActivityExecutionBranch: Identifiable, Equatable, Sendable {
     self.taskRef = item.taskRef
     self.title = item.title
     self.status = item.status
+    self.dimensions = item.dimensions
     self.actuallyRunning = item.actuallyRunning
     self.stageSummary = item.stageSummary
     self.blocker = item.blocker
@@ -36,6 +38,7 @@ struct ActivityExecutionBranch: Identifiable, Equatable, Sendable {
     self.taskRef = taskRef
     self.title = title
     self.status = status
+    self.dimensions = TaskSemanticDimensions.derive(status: status, stopReason: blocker)
     self.actuallyRunning = actuallyRunning
     self.stageSummary = stageSummary
     self.blocker = blocker
@@ -78,7 +81,7 @@ struct ActivityTopologySnapshot: Equatable, Sendable {
       if let single = branches.first {
         return single.blocker ?? single.stageSummary
       }
-      return overallStatus.label
+      return TaskSemanticDimensions.derive(status: overallStatus).primaryStatusLabel
     }
     var parts = ["\(branches.count) 项并行"]
     if completedCount > 0 {
@@ -305,7 +308,7 @@ struct ActivityExecutionTopologyView: View {
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(isExpanded ? 2 : 1)
           Spacer(minLength: 4)
-          Text(branch.status.label)
+          Text(branch.dimensions.primaryStatusLabel)
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(dotColor)
         }

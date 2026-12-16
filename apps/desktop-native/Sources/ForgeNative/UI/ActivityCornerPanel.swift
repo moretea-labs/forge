@@ -66,7 +66,7 @@ struct ActivityHoverTaskPopover: View {
                       .lineLimit(1)
                   }
                   Spacer(minLength: 4)
-                  Text(item.status.label)
+                  Text(item.dimensions.primaryStatusLabel)
                     .font(.system(size: 10.5))
                     .foregroundStyle(theme.ink.tertiary.color)
                 }
@@ -126,13 +126,17 @@ struct ActivityCornerPanelView: View {
 
   @State private var filter: ActivityFilterTab = .all
   @State private var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessActivityItem] {
     let scoped = model.cachedScopedActivityItems
+    let global = model.globalActivityItems
+    if global.isEmpty { return scoped }
+    if scoped.isEmpty { return global }
     let scopedIds = Set(scoped.map(\.id))
-    let globalExtra = model.globalActivityItems.filter { !scopedIds.contains($0.id) }
-    return scoped + globalExtra
+    let globalExtra = global.filter { !scopedIds.contains($0.id) }
+    return globalExtra.isEmpty ? scoped : scoped + globalExtra
   }
 
   private func filteredItems(from all: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
@@ -146,7 +150,7 @@ struct ActivityCornerPanelView: View {
         return all.filter { $0.status == .delivered }
       }
     }()
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedSearchQuery
     guard !q.isEmpty else { return base }
     return base.filter {
       $0.title.localizedCaseInsensitiveContains(q)
@@ -296,7 +300,7 @@ struct ActivityCornerPanelView: View {
                         .foregroundStyle(theme.ink.primary.color)
                         .lineLimit(1)
                       Spacer()
-                      Text(item.status.label)
+                      Text(item.dimensions.primaryStatusLabel)
                         .font(.system(size: 10.5))
                         .foregroundStyle(theme.ink.tertiary.color)
                     }
@@ -315,6 +319,11 @@ struct ActivityCornerPanelView: View {
                           .font(.system(size: 10.5, design: .monospaced))
                           .foregroundStyle(theme.ink.tertiary.color)
                         Spacer()
+                        Button("在任务中查看") {
+                          onClose()
+                          ForgeWindowRouter.shared.openTaskItem(item.requirementId)
+                        }
+                        .buttonStyle(.forgeGhost)
                         Button("在对话中继续") {
                           onContinueInBot(item.id)
                         }
@@ -343,6 +352,16 @@ struct ActivityCornerPanelView: View {
       }
     }
     .background(theme.surfaces.canvasOpaque.color)
+    .task(id: searchQuery) {
+      let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty {
+        debouncedSearchQuery = ""
+        return
+      }
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+      debouncedSearchQuery = trimmed
+    }
     .task {
       await model.refreshPlanningAutopilotStatuses()
     }

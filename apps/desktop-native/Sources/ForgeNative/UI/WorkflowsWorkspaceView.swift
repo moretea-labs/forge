@@ -26,6 +26,7 @@ struct WorkflowsWorkspaceView: View {
   }
   @State private var filter: WorkflowFilterTab = .all
   @State private var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
   @State private var togglingWorkflowId: String?
   @State private var configuringWorkflow: WorkflowCatalogItem?
   @State private var runningWorkflow: WorkflowCatalogItem?
@@ -37,16 +38,11 @@ struct WorkflowsWorkspaceView: View {
     get { WorkflowViewMode(rawValue: viewModeRaw) ?? .list }
     nonmutating set { viewModeRaw = newValue.rawValue }
   }
-  private var viewModeBinding: Binding<WorkflowViewMode> {
-    Binding(
-      get: { viewMode },
-      set: { viewModeRaw = $0.rawValue }
-    )
-  }
+  private var viewModeBinding: Binding<WorkflowViewMode> { Binding(get: { viewMode }, set: { viewModeRaw = $0.rawValue }) }
   @State private var canvasWorkflowId: String?
   @Environment(\.forgeTheme) private var theme
   private func computeFilteredWorkflows(from catalog: [WorkflowCatalogItem]) -> [WorkflowCatalogItem] {
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedSearchQuery
     return catalog.filter { wf in
       let matchesFilter: Bool = {
         switch filter {
@@ -188,7 +184,7 @@ struct WorkflowsWorkspaceView: View {
                       subtitle: item.blocker ?? item.stageSummary,
                       symbol: "bolt.fill",
                       tone: .accent,
-                      badge: (item.status.label, item.actuallyRunning ? .accent : .caution)
+                      badge: (item.dimensions.primaryStatusLabel, item.actuallyRunning ? .accent : .caution)
                     ) {
                       Button {
                         onContinueInBot("继续跟进工作流任务 \(item.title) (\(item.taskRef))")
@@ -336,9 +332,13 @@ struct WorkflowsWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .center)
       }
       .task(id: [tab.rawValue, model.repoId ?? ""]) { await reload() }
-      .onChange(of: navigationStore.pendingCanvasWorkflowId) { _ in
-        applyPendingCanvasDeepLink()
+      .task(id: searchQuery) {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { debouncedSearchQuery = ""; return }
+        try? await Task.sleep(for: .milliseconds(100))
+        if !Task.isCancelled { debouncedSearchQuery = trimmed }
       }
+      .onChange(of: navigationStore.pendingCanvasWorkflowId) { _ in applyPendingCanvasDeepLink() }
     }
     .sheet(item: $configuringWorkflow) { wf in
       WorkflowConfigSheet(

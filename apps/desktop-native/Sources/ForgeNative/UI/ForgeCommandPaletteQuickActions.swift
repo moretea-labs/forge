@@ -37,7 +37,7 @@ extension ForgeCommandPaletteOverlay {
         { onSelectDestination(.settings) }
       ),
       (
-        "需求 管理 列表 看板 画布 requirements req", "checklist", "打开需求管理", "⇧⌘R",
+        "任务 需求 管理 列表 看板 画布 tasks requirements req", "checklist", "打开任务管理", "⇧⌘R",
         { onSelectDestination(.requirements) }
       ),
       (

@@ -28,7 +28,7 @@ struct BotParallelActivityBarView: View {
         Text(
           snapshot.isParallel
             ? snapshot.summaryLine
-            : "\(first?.status.label ?? "推进中") · \(first?.title ?? "")"
+            : "\(first?.dimensions.primaryStatusLabel ?? "执行中") · \(first?.title ?? "")"
         )
         .font(.system(size: 11.5, weight: .medium))
         .foregroundStyle(theme.ink.primary.color)

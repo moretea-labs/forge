@@ -38,12 +38,13 @@ struct ForgeCommandPaletteOverlay: View {
   @Environment(\.forgeTheme) private var theme
   @FocusState private var commandInputFocused: Bool
   @State private var commandQuery = ""
+  @State private var debouncedQuery = ""
   @State private var category: CommandPaletteCategory = .all
   @State private var selectedIndex = 0
   @State private var cachedFtsHits: [ThreadSearchHit] = []
 
   var body: some View {
-    let q = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedQuery
     let quickActions = buildQuickActions()
     let matchedActions = quickActions.filter {
       q.isEmpty
@@ -104,11 +105,13 @@ struct ForgeCommandPaletteOverlay: View {
         .task(id: commandQuery) {
           let trimmed = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
           guard !trimmed.isEmpty else {
+            debouncedQuery = ""
             cachedFtsHits = []
             return
           }
           try? await Task.sleep(for: .milliseconds(90))
           guard !Task.isCancelled else { return }
+          debouncedQuery = trimmed
           let hits = await model.searchConversationHistoryAsync(trimmed, limit: 8)
           guard !Task.isCancelled else { return }
           cachedFtsHits = hits
@@ -381,13 +384,13 @@ struct ForgeCommandPaletteOverlay: View {
           items.append(
             CommandPaletteEntry(
               id: "req.\(req.id)",
-              section: "需求",
+              section: "任务",
               symbol: "checklist",
               title: req.title,
-              trailingTag: req.projectName,
+              trailingTag: req.projectName ?? req.dimensions.primaryStatusLabel,
               shortcut: nil,
               statusDot: req.actuallyRunning,
-              run: { ForgeWindowRouter.shared.openActivityItem(req.id) }
+              run: { ForgeWindowRouter.shared.openTaskItem(req.requirementId) }
             )
           )
         }
