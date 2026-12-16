@@ -100,7 +100,8 @@ struct RequirementsWorkspaceView: View {
       let childrenByParent = Dictionary(grouping: requirements) { $0.parentRequirementId ?? "" }
       let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
       let activityByReq = Dictionary(
-        uniqueKeysWithValues: model.cachedScopedActivityItems.map { ($0.requirementId, $0) }
+        model.cachedScopedActivityItems.map { ($0.requirementId, $0) },
+        uniquingKeysWith: { first, _ in first }
       )
       rawItems = requirements.map { rec in
         let act = activityByReq[rec.recordId]
@@ -140,6 +141,7 @@ struct RequirementsWorkspaceView: View {
   }
 
   var body: some View {
+    let currentItems = displayItems
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -155,21 +157,21 @@ struct RequirementsWorkspaceView: View {
     ) {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 20) {
-          headerRow
+          headerRow(count: currentItems.count)
           filterRow
-          if displayItems.isEmpty {
+          if currentItems.isEmpty {
             emptyOrErrorState
           } else {
             switch viewMode {
             case .tree:
               LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(displayItems) { item in
+                ForEach(currentItems) { item in
                   requirementRow(item)
                 }
               }
             case .board:
               RequirementKanbanBoardView(
-                items: displayItems,
+                items: currentItems,
                 onInspect: { inspectingRequirement = $0 },
                 onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
                 onContinueInBot: { item in
@@ -180,12 +182,13 @@ struct RequirementsWorkspaceView: View {
               )
             case .canvas:
               if case .project = scope {
-                let validIds = Set(displayItems.map(\.id))
+                let validIds = Set(currentItems.map(\.id))
                 let canvasRecords = model.records.filter {
                   $0.kind == .plan || validIds.contains($0.recordId)
                 }
                 let activityByReq = Dictionary(
-                  uniqueKeysWithValues: model.cachedScopedActivityItems.map { ($0.requirementId, $0) }
+                  model.cachedScopedActivityItems.map { ($0.requirementId, $0) },
+                  uniquingKeysWith: { first, _ in first }
                 )
                 RequirementSpatialCanvasView(
                   records: canvasRecords,
@@ -201,7 +204,7 @@ struct RequirementsWorkspaceView: View {
                 )
               } else {
                 RequirementKanbanBoardView(
-                  items: displayItems,
+                  items: currentItems,
                   onInspect: { inspectingRequirement = $0 },
                   onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
                   onContinueInBot: { item in
@@ -273,7 +276,7 @@ struct RequirementsWorkspaceView: View {
     }
   }
 
-  private var headerRow: some View {
+  private func headerRow(count: Int) -> some View {
     HStack(spacing: 12) {
       Text("需求")
         .font(.system(size: 22, weight: .semibold))
@@ -321,7 +324,7 @@ struct RequirementsWorkspaceView: View {
       .menuStyle(.borderlessButton)
       .fixedSize()
 
-      Text("\(displayItems.count)")
+      Text("\(count)")
         .font(.system(size: 12, design: .monospaced))
         .foregroundStyle(theme.ink.tertiary.color)
 

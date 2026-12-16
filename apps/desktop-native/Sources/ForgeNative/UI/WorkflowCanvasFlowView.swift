@@ -190,7 +190,7 @@ struct WorkflowFlowCanvasPane: View {
   var body: some View {
     let layoutResult = WorkflowFlowLayoutEngine.layout(graph)
     let positionedById = Dictionary(
-      uniqueKeysWithValues: layoutResult.nodes.map { ($0.node.nodeId, $0) })
+      layoutResult.nodes.map { ($0.node.nodeId, $0) }, uniquingKeysWith: { first, _ in first })
 
     ZStack {
       // Subtle dot-grid backdrop

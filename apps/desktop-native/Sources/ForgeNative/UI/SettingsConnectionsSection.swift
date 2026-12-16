@@ -66,7 +66,15 @@ struct SettingsConnectionsSection: View {
           enrollCredentialForm
         }
 
-        if model.brokeredCredentials.isEmpty {
+        if model.brokeredCredentialsLoading && model.brokeredCredentials.isEmpty {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("正在加载凭据列表…")
+              .font(.system(size: 12))
+              .foregroundStyle(theme.ink.secondary.color)
+          }
+          .padding(.vertical, 8)
+        } else if model.brokeredCredentials.isEmpty {
           ForgeInlineEmptyNotice("尚未登记代理凭据连接。点击上方「登记新凭据连接」添加 OAuth、浏览器会话或邮箱连接。")
         } else {
           ForgeListContainer {

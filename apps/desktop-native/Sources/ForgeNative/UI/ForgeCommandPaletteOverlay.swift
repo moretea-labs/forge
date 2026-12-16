@@ -339,6 +339,28 @@ struct ForgeCommandPaletteOverlay: View {
           )
         )
       }
+
+      if !q.isEmpty {
+        let matchingReqs = model.globalActivityItems.filter { item in
+          item.title.lowercased().contains(q)
+            || item.requirementId.lowercased().contains(q)
+            || (item.projectName?.lowercased().contains(q) ?? false)
+        }
+        for req in matchingReqs.prefix(6) {
+          items.append(
+            CommandPaletteEntry(
+              id: "req.\(req.id)",
+              section: "需求",
+              symbol: "checklist",
+              title: req.title,
+              trailingTag: req.projectName,
+              shortcut: nil,
+              statusDot: req.actuallyRunning,
+              run: { ForgeWindowRouter.shared.openActivityItem(req.id) }
+            )
+          )
+        }
+      }
     }
 
     if category == .all || category == .navigation {

@@ -37,6 +37,10 @@ extension ForgeCommandPaletteOverlay {
         { onSelectDestination(.settings) }
       ),
       (
+        "需求 管理 列表 看板 画布 requirements req", "checklist", "打开需求管理", "⇧⌘R",
+        { onSelectDestination(.requirements) }
+      ),
+      (
         "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录", "⌘5",
         { onSelectDestination(.project) }
       ),

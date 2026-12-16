@@ -17,8 +17,27 @@ struct UsageWorkspaceView: View {
   @State private var hoveredBucketKey: String? = nil
   @State private var showCustomDatePopover = false
   @State private var expandedRowIds: Set<String> = []
+  @State private var cachedSnapshot: UsageAnalyticsSnapshot?
 
-  private var snapshot: UsageAnalyticsSnapshot {
+  private struct SnapshotCacheKey: Equatable {
+    let filter: UsageFilterState
+    let seriesDimension: UsageDimension
+    let threadCount: Int
+    let totalMessages: Int
+    let botCount: Int
+  }
+
+  private var snapshotCacheKey: SnapshotCacheKey {
+    SnapshotCacheKey(
+      filter: filter,
+      seriesDimension: seriesDimension,
+      threadCount: threads.count,
+      totalMessages: threads.reduce(0) { $0 + $1.messages.count },
+      botCount: bots.count
+    )
+  }
+
+  private func computeSnapshot() -> UsageAnalyticsSnapshot {
     UsageAnalyticsEngine.build(
       threads: threads,
       bots: bots,
@@ -28,7 +47,7 @@ struct UsageWorkspaceView: View {
   }
 
   var body: some View {
-    let data = snapshot
+    let data = cachedSnapshot ?? computeSnapshot()
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -93,6 +112,12 @@ struct UsageWorkspaceView: View {
         }
       }
     )
+    .onAppear {
+      if cachedSnapshot == nil { cachedSnapshot = computeSnapshot() }
+    }
+    .onChange(of: snapshotCacheKey) { _ in
+      cachedSnapshot = computeSnapshot()
+    }
   }
 
   // MARK: - Top Bar & Multi-Dimensional Filters

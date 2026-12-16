@@ -40,7 +40,7 @@ enum ThreadSQLiteIndexStore {
     guard ensureSchema(db) else { return }
 
     let titleById = Dictionary(
-      uniqueKeysWithValues: snapshot.index.entries.map { ($0.id, $0.title) }
+      snapshot.index.entries.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first }
     )
 
     guard exec(db, "BEGIN IMMEDIATE;") else { return }

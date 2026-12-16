@@ -32,7 +32,7 @@ struct RequirementSpatialCanvasView: View {
   private var layoutNodes: [CanvasLayoutNode] {
     let requirements = records.filter { $0.kind == .requirement }
     let plans = records.filter { $0.kind == .plan }
-    let reqById = Dictionary(uniqueKeysWithValues: requirements.map { ($0.recordId, $0) })
+    let reqById = Dictionary(requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
 
     let childrenMap = Dictionary(grouping: requirements) { rec -> String in
       if let p = rec.parentRequirementId, !p.isEmpty, reqById[p] != nil {
@@ -108,7 +108,7 @@ struct RequirementSpatialCanvasView: View {
 
   var body: some View {
     let nodes = layoutNodes
-    let nodeById = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+    let nodeById = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let maxCol = max(1, (nodes.map(\.column).max() ?? 0) + 1)
     let maxRow = max(1, (nodes.map(\.row).max() ?? 0) + 1)
     let canvasWidth = max(680, CGFloat(maxCol) * 280 + 80)

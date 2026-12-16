@@ -69,13 +69,13 @@ struct ProjectWorkspaceView: View {
   }
 
   private var activityByRequirementId: [String: DetaillessActivityItem] {
-    Dictionary(uniqueKeysWithValues: projectItems.map { ($0.requirementId, $0) })
+    Dictionary(projectItems.map { ($0.requirementId, $0) }, uniquingKeysWith: { first, _ in first })
   }
 
   private var requirementTreeRoots: [RequirementTreeNode] {
     let requirements = model.records.filter { $0.kind == .requirement }
     let plans = model.records.filter { $0.kind == .plan }
-    let reqById = Dictionary(uniqueKeysWithValues: requirements.map { ($0.recordId, $0) })
+    let reqById = Dictionary(requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
 
     func buildNode(_ rec: ForgeRecord, visited: Set<String>) -> RequirementTreeNode {
       let nextVisited = visited.union([rec.recordId])

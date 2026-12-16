@@ -33,12 +33,12 @@ struct InboxWorkspaceView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var allItems: [DetaillessInboxDedupeItem] {
+  private func computeAllItems() -> [DetaillessInboxDedupeItem] {
     let base = filter == .pending ? model.relevantUserRequests : model.userRequests
     return DetaillessInboxProjectionEngine.build(from: base, includeResolved: filter == .all)
   }
 
-  private var items: [DetaillessInboxDedupeItem] {
+  private func filterItems(from allItems: [DetaillessInboxDedupeItem]) -> [DetaillessInboxDedupeItem] {
     let categoryFiltered: [DetaillessInboxDedupeItem] = {
       guard let selectedCategory else { return allItems }
       return allItems.filter { $0.category == selectedCategory }
@@ -55,7 +55,7 @@ struct InboxWorkspaceView: View {
     }
   }
 
-  private var selectedItem: DetaillessInboxDedupeItem? {
+  private func resolveSelectedItem(in items: [DetaillessInboxDedupeItem]) -> DetaillessInboxDedupeItem? {
     if let selectedItemId, let match = items.first(where: { $0.id == selectedItemId }) {
       return match
     }
@@ -63,6 +63,23 @@ struct InboxWorkspaceView: View {
   }
 
   var body: some View {
+    let allItems = computeAllItems()
+    let items = filterItems(from: allItems)
+    let selectedItem = resolveSelectedItem(in: items)
+    let selectedId = selectedItem?.id
+    let categoryCounts: (decision: Int, delivery: Int, failure: Int) = {
+      var decision = 0
+      var delivery = 0
+      var failure = 0
+      for item in allItems {
+        switch item.category {
+        case .decision: decision += 1
+        case .delivery: delivery += 1
+        case .failure: failure += 1
+        }
+      }
+      return (decision, delivery, failure)
+    }()
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -96,17 +113,14 @@ struct InboxWorkspaceView: View {
                 title: { $0.rawValue }
               )
               if !allItems.isEmpty {
-                let decisionCount = allItems.filter { $0.category == .decision }.count
-                let deliveryCount = allItems.filter { $0.category == .delivery }.count
-                let failureCount = allItems.filter { $0.category == .failure }.count
-                if decisionCount > 0 {
-                  categoryFilterPill("需拍板 \(decisionCount)", category: .decision)
+                if categoryCounts.decision > 0 {
+                  categoryFilterPill("需拍板 \(categoryCounts.decision)", category: .decision)
                 }
-                if deliveryCount > 0 {
-                  categoryFilterPill("待验收 \(deliveryCount)", category: .delivery)
+                if categoryCounts.delivery > 0 {
+                  categoryFilterPill("待验收 \(categoryCounts.delivery)", category: .delivery)
                 }
-                if failureCount > 0 {
-                  categoryFilterPill("阻断 \(failureCount)", category: .failure)
+                if categoryCounts.failure > 0 {
+                  categoryFilterPill("阻断 \(categoryCounts.failure)", category: .failure)
                 }
               }
               Spacer()
@@ -162,7 +176,7 @@ struct InboxWorkspaceView: View {
                   ForgeScrollView {
                     LazyVStack(spacing: 10) {
                       ForEach(items) { item in
-                        inboxQueueCard(item, selected: selectedItem?.id == item.id)
+                        inboxQueueCard(item, selected: selectedId == item.id)
                       }
                     }
                     .padding(.horizontal, 22)

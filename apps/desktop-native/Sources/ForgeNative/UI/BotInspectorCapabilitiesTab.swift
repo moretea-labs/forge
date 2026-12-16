@@ -32,11 +32,17 @@ struct BotInspectorCapabilitiesTab: View {
           }
         }
       } else if let toolErr = model.toolSurfaceError, !toolErr.isEmpty {
-        ForgeInlineEmptyNotice("工具面读取失败：\(toolErr)")
+        ForgeInlineEmptyNotice("工具面读取失败：\(toolErr)") {
+          Button("重试") { Task { await model.loadAgentCapabilities() } }
+            .buttonStyle(.forgeGhost)
+        }
       }
 
       if let extErr = model.agentExtensionsError, !extErr.isEmpty {
-        ForgeInlineEmptyNotice("扩展目录读取失败：\(extErr)")
+        ForgeInlineEmptyNotice("扩展目录读取失败：\(extErr)") {
+          Button("重试") { Task { await model.loadAgentCapabilities() } }
+            .buttonStyle(.forgeGhost)
+        }
       }
 
       if let skills = model.agentExtensions?.skills, !skills.isEmpty {
