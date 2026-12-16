@@ -44,28 +44,10 @@ struct AgentSessionView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var messages: [ChatMessage] {
-    model.thread?.messages ?? []
-  }
-
-  private var pendingDecisionCards: [DetaillessInboxDedupeItem] {
-    model.cachedPendingDecisionCards
-  }
-
   private var statusTone: ForgeNeutralTone {
     if model.busy { return .caution }
     if model.selectedProviderReady { return .positive }
     return .neutral
-  }
-
-  private var allActivityItems: [DetaillessActivityItem] {
-    model.cachedScopedActivityItems
-  }
-
-  private var activeAutopilotItems: [DetaillessActivityItem] {
-    allActivityItems.filter {
-      $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
-    }
   }
 
   private var headerTitle: String {
@@ -78,6 +60,12 @@ struct AgentSessionView: View {
   }
 
   var body: some View {
+    let currentMessages = model.thread?.messages ?? []
+    let currentPendingDecisionCards = model.cachedPendingDecisionCards
+    let currentActivityItems = model.cachedScopedActivityItems
+    let currentActiveAutopilotItems = currentActivityItems.filter {
+      $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
+    }
     ForgePageShell(
       title: headerTitle,
       statusPill: model.busy ? (status: .running, detail: model.liveActivity?.phase) : nil,
@@ -126,8 +114,13 @@ struct AgentSessionView: View {
       },
       content: {
         HStack(spacing: 0) {
-          conversationColumn
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          conversationColumn(
+            messages: currentMessages,
+            pendingDecisionCards: currentPendingDecisionCards,
+            activityItems: currentActivityItems,
+            activeAutopilotItems: currentActiveAutopilotItems
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
 
           if inspectorVisible {
             Rectangle()
@@ -138,8 +131,8 @@ struct AgentSessionView: View {
               extensionHost: extensionHost,
               inspectorVisible: $inspectorVisible,
               inspectorTab: $inspectorTab,
-              messages: messages,
-              activeAutopilotItems: activeAutopilotItems,
+              messages: currentMessages,
+              activeAutopilotItems: currentActiveAutopilotItems,
               onChooseImages: onChooseImages,
               onChooseContextFiles: onChooseContextFiles
             )
@@ -155,12 +148,17 @@ struct AgentSessionView: View {
 
   // MARK: - Conversation Column
 
-  private var conversationColumn: some View {
+  private func conversationColumn(
+    messages: [ChatMessage],
+    pendingDecisionCards: [DetaillessInboxDedupeItem],
+    activityItems: [DetaillessActivityItem],
+    activeAutopilotItems: [DetaillessActivityItem]
+  ) -> some View {
     VStack(spacing: 0) {
       if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty {
         VStack(spacing: 0) {
           if model.liveActivity != nil || !activeAutopilotItems.isEmpty {
-            inlineActivityStrip
+            inlineActivityStrip(activeAutopilotItems: activeAutopilotItems)
               .frame(maxWidth: 740)
               .padding(.horizontal, 24)
               .padding(.top, 12)
@@ -198,7 +196,7 @@ struct AgentSessionView: View {
           ) {
             LazyVStack(alignment: .leading, spacing: 24) {
               if model.busy || model.liveActivity != nil || !activeAutopilotItems.isEmpty {
-                inlineActivityStrip
+                inlineActivityStrip(activeAutopilotItems: activeAutopilotItems)
               }
               let visibleMessages = Array(windowModel.visibleSlice(from: messages))
               let hiddenBefore = windowModel.loadedRange.lowerBound
@@ -207,9 +205,16 @@ struct AgentSessionView: View {
                 windowModel.loadOlderSegment(
                   totalCount: messages.count, messages: messages, scrollProxy: proxy)
               }
-              let activityItems = allActivityItems
+              let activityByKey: [String: DetaillessActivityItem] = {
+                var map: [String: DetaillessActivityItem] = [:]
+                for item in activityItems {
+                  if map[item.id] == nil { map[item.id] = item }
+                  if !item.taskRef.isEmpty, map[item.taskRef] == nil { map[item.taskRef] = item }
+                }
+                return map
+              }()
               ForEach(visibleMessages, id: \.id) { message in
-                messageRow(message, activityItems: activityItems)
+                messageRow(message, activityItems: activityItems, activityByKey: activityByKey)
                   .id(message.id)
               }
               ConversationSegmentBottomBar(
@@ -343,8 +348,11 @@ struct AgentSessionView: View {
   // MARK: - Message Rows (Full Engineering Detail)
 
   @ViewBuilder
-  private func messageRow(_ message: ChatMessage, activityItems: [DetaillessActivityItem])
-    -> some View
+  private func messageRow(
+    _ message: ChatMessage,
+    activityItems: [DetaillessActivityItem],
+    activityByKey: [String: DetaillessActivityItem]
+  ) -> some View
   {
     if message.role == "user" {
       VStack(alignment: .trailing, spacing: 4) {
@@ -435,9 +443,7 @@ struct AgentSessionView: View {
         }
 
         let messageActivityId = BotLiveFeedbackProjection.attributedActivityId(for: message)
-        let matchedActivityItem = messageActivityId.flatMap { id in
-          activityItems.first(where: { $0.id == id || $0.taskRef == id })
-        }
+        let matchedActivityItem = messageActivityId.flatMap { activityByKey[$0] }
 
         if let item = matchedActivityItem {
           BotMessageActivityLinkView(
@@ -557,7 +563,7 @@ struct AgentSessionView: View {
 
   // MARK: - Inline Activity Strip
 
-  private var inlineActivityStrip: some View {
+  private func inlineActivityStrip(activeAutopilotItems: [DetaillessActivityItem]) -> some View {
     AgentInlineActivityStrip(
       model: model,
       activeAutopilotItems: activeAutopilotItems,
