@@ -5,13 +5,19 @@ import SwiftUI
 /// Line 1: Title (priority) + concise status label (no duplicate dot+pill).
 /// Line 2: Project · latest meaningful progress (omitted if none) + relative time.
 /// Secondary actions appear only on hover or selection; internal ID moves to detail/context menu.
-struct TaskListRowView: View {
+struct TaskListRowView: View, Equatable {
   let item: DetaillessActivityItem
   let isSelected: Bool
   let showProjectLabel: Bool
   let onSelect: () -> Void
   let onOpenActivity: () -> Void
   let onTriggerPrimary: () -> Void
+
+  static func == (lhs: TaskListRowView, rhs: TaskListRowView) -> Bool {
+    lhs.item == rhs.item
+      && lhs.isSelected == rhs.isSelected
+      && lhs.showProjectLabel == rhs.showProjectLabel
+  }
 
   @Environment(\.forgeTheme) private var theme
   @State private var hovering = false
@@ -131,30 +137,36 @@ struct TaskListRowView: View {
   }
 
   private var hoverActionButtons: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: 5) {
+      Button(action: onTriggerPrimary) {
+        HStack(spacing: 4) {
+          ForgeIcon(actionPlan.primary.icon, size: 11)
+          Text(actionPlan.primary.title)
+            .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+        }
+        .foregroundStyle(theme.ink.primary.color)
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(
+          theme.surfaces.controlSecondary.color,
+          in: Capsule()
+        )
+      }
+      .buttonStyle(.plain)
+      .help(actionPlan.primary.title)
+
       Button(action: onOpenActivity) {
-        ForgeIcon(.activity, size: 12.5)
+        ForgeIcon(.activity, size: 11.5)
           .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 24, height: 24)
+          .frame(width: 22, height: 22)
           .background(
             theme.surfaces.controlSecondary.color,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            in: Circle()
           )
       }
       .buttonStyle(.plain)
       .help("查看实时活动")
-
-      Button(action: onTriggerPrimary) {
-        ForgeIcon(actionPlan.primary.icon, size: 12.5)
-          .foregroundStyle(theme.ink.primary.color)
-          .frame(width: 24, height: 24)
-          .background(
-            theme.surfaces.controlSecondary.color,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-          )
-      }
-      .buttonStyle(.plain)
-      .help(actionPlan.primary.title)
     }
   }
 }

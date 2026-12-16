@@ -94,6 +94,8 @@ final class GlobalActivityStore: ObservableObject {
   var revision: UInt64 = 0
   var cachedItemsKey: (UInt64, UInt64)?
   var cachedItems: [DetaillessActivityItem] = []
+  var cachedRunningCount: Int = 0
+  var cachedHasActiveOrWaiting: Bool = false
 }
 
 @MainActor
@@ -147,6 +149,8 @@ final class UserRequestsStatusStore: ObservableObject {
   @Published var lastLoadedAt: Date?
   @Published var possiblyTruncated = false
   @Published var totalCount: Int?
+  var cachedInboxProjectionKey: (UInt64, Bool)?
+  var cachedInboxProjection: [DetaillessInboxDedupeItem] = []
 }
 
 @MainActor

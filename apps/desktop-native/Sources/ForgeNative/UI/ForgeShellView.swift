@@ -31,6 +31,7 @@ struct ForgeShellView: View {
   @State private var automationTab: AutomationTab = .workflows
   @State private var activityFilter: ActivityFilterTab = .all
   @State private var selectedActivityItemId: String?
+  @State private var selectedTaskItemId: String?
   @State private var extensionsTab: ExtensionsHubTab = .plugins
   @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 236
   @State private var sidebarCollapsed = true
@@ -85,8 +86,7 @@ struct ForgeShellView: View {
   private var showsGlobalActivityCorner: Bool {
     guard destination != .activity && !isSettingsSurface else { return false }
     if clientMode == .agent || activeSubsystemId != nil { return true }
-    return model.busy
-      || model.globalActivityItems.contains { $0.actuallyRunning || $0.status == .waitingDecision }
+    return model.busy || model.cachedGlobalHasActiveOrWaiting
   }
 
   private var enabledSubsystems: [ForgeExtensionRegistryEntry] {
@@ -247,6 +247,11 @@ struct ForgeShellView: View {
         selectedActivityItemId = itemId
       }
       selectDestination(.activity)
+    case .openTaskItem(let itemId):
+      if !itemId.isEmpty {
+        selectedTaskItemId = itemId
+      }
+      selectDestination(.requirements)
     case .openExtensionsTab(let target):
       extensionsTab = target
       selectDestination(.plugins)
@@ -500,7 +505,7 @@ struct ForgeShellView: View {
       case .bot:
         BotWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, inspectorVisible: $inspectorVisible, clientMode: clientModeBinding)
       case .requirements:
-        RequirementsWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务") })
+        RequirementsWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId, onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务") })
       case .activity:
         ActivityWorkspaceView(
           model: model,
@@ -631,7 +636,7 @@ struct ForgeShellView: View {
         activeSubsystemId: activeSubsystemId,
         enabledSubsystems: enabledSubsystems,
         pendingInboxCount: model.cachedPendingDecisionCards.count,
-        runningCount: model.globalActivityItems.filter(\.actuallyRunning).count,
+        runningCount: model.cachedGlobalRunningCount,
         libraryExpanded: $libraryExpanded,
         onSelectDestination: selectDestination,
         onSelectSubsystem: openSubsystem,

@@ -30,12 +30,21 @@ struct InboxWorkspaceView: View {
   @State private var selectedCategory: DetaillessInboxCategory? = nil
   @State private var selectedItemId: String? = nil
   @State private var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func computeAllItems() -> [DetaillessInboxDedupeItem] {
-    let base = filter == .pending ? model.relevantUserRequests : model.userRequests
-    return DetaillessInboxProjectionEngine.build(from: base, includeResolved: filter == .all)
+    let includeResolved = filter == .all
+    let key = (model.projectionRevision, includeResolved)
+    if let cachedKey = userRequestsStatusStore.cachedInboxProjectionKey, cachedKey == key {
+      return userRequestsStatusStore.cachedInboxProjection
+    }
+    let base = includeResolved ? model.userRequests : model.relevantUserRequests
+    let built = DetaillessInboxProjectionEngine.build(from: base, includeResolved: includeResolved)
+    userRequestsStatusStore.cachedInboxProjection = built
+    userRequestsStatusStore.cachedInboxProjectionKey = key
+    return built
   }
 
   private func filterItems(from allItems: [DetaillessInboxDedupeItem]) -> [DetaillessInboxDedupeItem] {
@@ -43,7 +52,7 @@ struct InboxWorkspaceView: View {
       guard let selectedCategory else { return allItems }
       return allItems.filter { $0.category == selectedCategory }
     }()
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return categoryFiltered }
     return categoryFiltered.filter { item in
       let req = item.primaryRequest
@@ -210,6 +219,15 @@ struct InboxWorkspaceView: View {
         await model.loadUserRequests()
       }
     }
+    .task(id: searchQuery) {
+      if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        debouncedSearchQuery = ""
+        return
+      }
+      try? await Task.sleep(nanoseconds: 100_000_000)
+      guard !Task.isCancelled else { return }
+      debouncedSearchQuery = searchQuery
+    }
   }
 
   private func categoryFilterPill(_ title: String, category: DetaillessInboxCategory) -> some View {
@@ -222,27 +240,35 @@ struct InboxWorkspaceView: View {
     .buttonStyle(isSelected ? .forgePrimary : .forgeGhost)
   }
 
+  @ViewBuilder
   private var emptyStateStage: some View {
     let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    return HStack(spacing: 12) {
-      Text(
-        !trimmed.isEmpty
-          ? "未找到「\(trimmed)」"
-          : (selectedCategory != nil ? "该分类下暂无事项" : "暂无通知事项")
+    if model.userRequestsError != nil && model.userRequests.isEmpty {
+      ForgeTruthfulEmptyStateView(
+        icon: .alertTriangle,
+        title: "暂时无法读取待确认事项",
+        message: "请重试或检查连接状态；连接恢复后会自动同步待决策项。",
+        primaryActionTitle: "重试",
+        primaryAction: { Task { await model.loadUserRequests() } }
       )
-      .font(.system(size: 13))
-      .foregroundStyle(theme.ink.tertiary.color)
-      if !trimmed.isEmpty || selectedCategory != nil {
-        Button("清空筛选") {
+    } else if !trimmed.isEmpty || selectedCategory != nil {
+      ForgeTruthfulEmptyStateView(
+        icon: .search,
+        title: trimmed.isEmpty ? "该分类下暂无事项" : "未找到「\(trimmed)」",
+        message: "可以清除筛选条件查看全部待确认事项。",
+        primaryActionTitle: "清空筛选",
+        primaryAction: {
           searchQuery = ""
           selectedCategory = nil
         }
-        .buttonStyle(.forgeSecondary)
-      }
-      Spacer()
+      )
+    } else {
+      ForgeTruthfulEmptyStateView(
+        icon: .inbox,
+        title: "当前没有需要你处理的决策",
+        message: "当任务需要你拍板、授权或验收时，会第一时间出现在这里。"
+      )
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
   }
 
   private func inboxQueueCard(_ item: DetaillessInboxDedupeItem, selected: Bool) -> some View {
@@ -380,6 +406,12 @@ struct InboxWorkspaceView: View {
             Task { await model.resolveUserRequest(req, decision: decision, source: .inbox) }
           }
           Spacer(minLength: 6)
+          if let requirementId = req.targetRequirementId, !requirementId.isEmpty {
+            Button("查看关联任务") {
+              ForgeWindowRouter.shared.openTaskItem(requirementId)
+            }
+            .buttonStyle(.forgeSecondary(size: .sm))
+          }
           let ownerBot = model.bot(for: req)
           Button {
             model.selectBot(ownerBot.id)

@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 
 @testable import ForgeNative
@@ -131,5 +132,79 @@ final class TaskStatusSemanticsTests: XCTestCase {
     XCTAssertEqual(byId["req-standalone"]?.stageSummary, "")
     XCTAssertNil(byId["req-hex-project"]?.projectName)
     XCTAssertEqual(byId["req-hex-project"]?.isStandalone, false)
+  }
+
+  func testTaskListRowViewEquatableIgnoresClosureIdentityAndTracksVisualProps() {
+    let item = DetaillessActivityItem(
+      id: "req-1",
+      taskRef: "req:req-1",
+      requirementId: "req-1",
+      title: "重构任务列表",
+      projectId: nil,
+      projectName: nil,
+      status: .running,
+      requirementActive: true,
+      actuallyRunning: true,
+      stageSummary: "正在验证性能",
+      blocker: nil,
+      updatedAt: nil,
+      currentPlanId: nil,
+      runId: nil,
+      model: nil,
+      turns: 1,
+      evidenceCount: 0
+    )
+    let rowA = TaskListRowView(
+      item: item,
+      isSelected: false,
+      showProjectLabel: true,
+      onSelect: {},
+      onOpenActivity: {},
+      onTriggerPrimary: {}
+    )
+    let rowB = TaskListRowView(
+      item: item,
+      isSelected: false,
+      showProjectLabel: true,
+      onSelect: {},
+      onOpenActivity: {},
+      onTriggerPrimary: {}
+    )
+    let rowSelected = TaskListRowView(
+      item: item,
+      isSelected: true,
+      showProjectLabel: true,
+      onSelect: {},
+      onOpenActivity: {},
+      onTriggerPrimary: {}
+    )
+    XCTAssertEqual(rowA, rowB)
+    XCTAssertNotEqual(rowA, rowSelected)
+  }
+
+  @MainActor
+  func testWindowRouterSupportsTaskDeepLinkAndGlobalActivityCachesCounts() {
+    let router = ForgeWindowRouter()
+    var received: [ForgeWindowRoute] = []
+    let cancellable = router.routes.sink { received.append($0) }
+    defer { cancellable.cancel() }
+
+    router.openTaskItem("REQ-DEEP-1")
+    XCTAssertEqual(received, [.openTaskItem("REQ-DEEP-1")])
+
+    let workspace = NativeWorkspace()
+    workspace.globalActivityRecords = [
+      ForgeRecord(
+        recordId: "req-run", title: "运行中任务", state: "open", kind: .requirement, depth: 0,
+        requirementId: "req-run", parentPlanId: nil, taskStatus: "active",
+        observedRunStatus: "running"
+      ),
+      ForgeRecord(
+        recordId: "req-wait", title: "待确认任务", state: "open", kind: .requirement, depth: 0,
+        requirementId: "req-wait", parentPlanId: nil, taskStatus: "waiting_for_user"
+      ),
+    ]
+    XCTAssertEqual(workspace.globalActivityItems.count, 2)
+    XCTAssertTrue(workspace.cachedGlobalHasActiveOrWaiting)
   }
 }

@@ -41,6 +41,7 @@ struct ActivityWorkspaceView: View {
   @State private var openingTask = false
   @State private var taskOpenError: String?
   @State private var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
   @State private var runtimeObservation: GlobalTaskRuntimeObservation?
   @State private var runtimeRefreshRevision = 0
   @State private var runtimeObservationError: String?
@@ -62,7 +63,7 @@ struct ActivityWorkspaceView: View {
         return allItems.filter { $0.status == .delivered }
       }
     }()
-    let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = debouncedSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return base }
     return base.filter {
       $0.title.localizedCaseInsensitiveContains(q)
@@ -83,7 +84,7 @@ struct ActivityWorkspaceView: View {
 
   var body: some View {
     let allItems = model.globalActivityItems
-    let runningCount = allItems.reduce(0) { $0 + ($1.actuallyRunning ? 1 : 0) }
+    let runningCount = model.cachedGlobalRunningCount
     let filteredItems = filterActivityItems(from: allItems)
     let selectedItem = resolveSelectedActivityItem(in: filteredItems)
     let selectedId = selectedItem?.id
@@ -160,6 +161,15 @@ struct ActivityWorkspaceView: View {
             }
           }
           .task { await model.loadGlobalActivityIfNeeded() }
+          .task(id: searchQuery) {
+            if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              debouncedSearchQuery = ""
+              return
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            debouncedSearchQuery = searchQuery
+          }
         }
       }
     )
@@ -329,7 +339,13 @@ struct ActivityWorkspaceView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                ForgeStatusPill(status: item.status)
+                HStack(spacing: 8) {
+                  Button("在任务中查看") {
+                    ForgeWindowRouter.shared.openTaskItem(item.requirementId)
+                  }
+                  .buttonStyle(.forgeSecondary(size: .sm))
+                  ForgeStatusPill(status: item.status)
+                }
               }
 
               if let detail = canonicalDetail, detail.requirementId == item.requirementId {

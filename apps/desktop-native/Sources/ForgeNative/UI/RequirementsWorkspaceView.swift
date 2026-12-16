@@ -11,11 +11,13 @@ struct RequirementsWorkspaceView: View {
   @ObservedObject private var zenStore: ZenAndRecordsStore
   @ObservedObject private var globalActivityStore: GlobalActivityStore
   @Binding var sidebarCollapsed: Bool
+  @Binding var selectedTaskId: String?
   let onContinueInBot: (String) -> Void
 
   init(
     model: RequirementsWorkspaceHost,
     sidebarCollapsed: Binding<Bool>,
+    selectedTaskId: Binding<String?> = .constant(nil),
     onContinueInBot: @escaping (String) -> Void
   ) {
     self._model = ObservedObject(wrappedValue: model)
@@ -23,15 +25,16 @@ struct RequirementsWorkspaceView: View {
     self._zenStore = ObservedObject(wrappedValue: model.zenStore)
     self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
     self._sidebarCollapsed = sidebarCollapsed
+    self._selectedTaskId = selectedTaskId
     self.onContinueInBot = onContinueInBot
   }
 
   @State var scope: TaskScope = .allTasks
   @State var searchQuery = ""
+  @State private var debouncedSearchQuery = ""
   @State var statusFilter: TaskWorkspaceFilter = .all
   @SceneStorage("forge.v4.requirementsViewMode") var viewModeRaw: String =
     RequirementViewMode.tree.rawValue
-  @State var selectedTaskId: String?
   @State var selectedDetail: RequirementRecordDetail?
   @State var detailLoading = false
   @State var detailError: String?
@@ -45,12 +48,12 @@ struct RequirementsWorkspaceView: View {
     RequirementViewMode(rawValue: viewModeRaw) ?? .tree
   }
 
-  private var isInitialLoading: Bool {
+  private func isInitialLoading(allScopeItemsEmpty: Bool) -> Bool {
     switch scope {
     case .allTasks, .standalone:
       return !globalActivityStore.hasLoadedOnce && globalActivityStore.loading
     case .project:
-      return loadingProjectScope && scopeItems.isEmpty
+      return loadingProjectScope && allScopeItemsEmpty
     }
   }
 
@@ -64,8 +67,8 @@ struct RequirementsWorkspaceView: View {
   }
 
   var body: some View {
-    let allScopeItems = scopeItems
-    let currentItems = filteredItems
+    let snapshot = computeWorkspaceSnapshot(query: debouncedSearchQuery)
+    let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -81,17 +84,17 @@ struct RequirementsWorkspaceView: View {
     ) {
       GeometryReader { proxy in
         let isWide = proxy.size.width >= 820
-        if let activeItem = selectedDisplayItem, viewMode == .tree, !isWide {
+        if let activeItem = snapshot.selectedItem, viewMode == .tree, !isWide {
           detailPane(for: activeItem, showBackButton: true)
         } else {
           HStack(spacing: 0) {
             listColumn(
-              allScopeItems: allScopeItems,
-              currentItems: currentItems,
-              isSplit: isWide && selectedDisplayItem != nil && viewMode == .tree
+              snapshot: snapshot,
+              isInitialLoading: firstLoad,
+              isSplit: isWide && snapshot.selectedItem != nil && viewMode == .tree
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if isWide, viewMode == .tree, let activeItem = selectedDisplayItem {
+            if isWide, viewMode == .tree, let activeItem = snapshot.selectedItem {
               Rectangle()
                 .fill(theme.strokes.hairline.color)
                 .frame(width: 0.5)
@@ -105,6 +108,18 @@ struct RequirementsWorkspaceView: View {
     }
     .task {
       await model.loadGlobalActivityIfNeeded()
+      if let currentId = selectedTaskId, selectedDetail?.requirementId != currentId {
+        loadDetailForSelection(currentId)
+      }
+    }
+    .task(id: searchQuery) {
+      if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        debouncedSearchQuery = ""
+        return
+      }
+      try? await Task.sleep(nanoseconds: 100_000_000)
+      guard !Task.isCancelled else { return }
+      debouncedSearchQuery = searchQuery
     }
     .onChange(of: selectedTaskId) { nextId in
       if let nextId {
@@ -154,17 +169,17 @@ struct RequirementsWorkspaceView: View {
   }
 
   private func listColumn(
-    allScopeItems: [RequirementDisplayItem],
-    currentItems: [RequirementDisplayItem],
+    snapshot: TaskWorkspaceSnapshot,
+    isInitialLoading: Bool,
     isSplit: Bool
   ) -> some View {
     ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
-        headerRow(totalCount: currentItems.count, showCount: !isInitialLoading)
-        filterRow
+        headerRow(totalCount: snapshot.currentItems.count, showCount: !isInitialLoading)
+        filterRow(counts: snapshot.filterCounts)
         DataLoadStatusBanner(
           isLoading: globalActivityStore.loading || loadingProjectScope,
-          hasCachedData: !allScopeItems.isEmpty,
+          hasCachedData: !snapshot.allScopeItems.isEmpty,
           errorMessage: activeErrorMessage,
           lastLoadedAt: globalActivityStore.lastLoadedAt,
           resourceLabel: "任务进度",
@@ -174,10 +189,10 @@ struct RequirementsWorkspaceView: View {
 
         if isInitialLoading {
           ForgeTruthfulLoadingView(title: "正在加载任务…")
-        } else if currentItems.isEmpty {
-          emptyStateView(hasAnyInScope: !allScopeItems.isEmpty)
+        } else if snapshot.currentItems.isEmpty {
+          emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
         } else {
-          contentBody(currentItems: currentItems)
+          contentBody(currentItems: snapshot.currentItems)
         }
       }
       .frame(maxWidth: isSplit ? .infinity : 960, alignment: .leading)
@@ -202,6 +217,7 @@ struct RequirementsWorkspaceView: View {
             onOpenActivity: { ForgeWindowRouter.shared.openActivityItem(activity.id) },
             onTriggerPrimary: { triggerRowPrimaryAction(item: item, activity: activity) }
           )
+          .equatable()
         }
       }
     case .board:
@@ -254,9 +270,13 @@ struct RequirementsWorkspaceView: View {
 
   private func detailPane(for item: RequirementDisplayItem, showBackButton: Bool) -> some View {
     let activity = item.activity ?? fallbackActivityItem(for: item)
+    let linkedPendingRequests = model.relevantUserRequests.filter {
+      $0.status == "pending" && $0.targetRequirementId == item.id
+    }
     return TaskDetailPaneView(
       item: activity,
       detail: selectedDetail?.requirementId == item.id ? selectedDetail : nil,
+      pendingRequests: linkedPendingRequests,
       loading: detailLoading,
       errorMessage: detailError,
       showBackButton: showBackButton,
@@ -378,12 +398,20 @@ struct RequirementsWorkspaceView: View {
     .fixedSize()
   }
 
-  private var filterRow: some View {
+  private func filterRow(counts: [TaskWorkspaceFilter: Int]) -> some View {
     HStack(spacing: 10) {
       ForgeInlineTabBar(
         options: TaskWorkspaceFilter.allCases,
         selection: $statusFilter,
-        title: { $0.title }
+        title: { filter in
+          switch filter {
+          case .needsMe, .running:
+            let count = counts[filter] ?? 0
+            return count > 0 ? "\(filter.title) \(count)" : filter.title
+          default:
+            return filter.title
+          }
+        }
       )
       Spacer(minLength: 8)
       ForgeFlatMenuTrigger(

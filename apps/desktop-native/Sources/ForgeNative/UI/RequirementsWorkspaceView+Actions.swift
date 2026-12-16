@@ -6,6 +6,13 @@ enum TaskScope: Equatable {
   case project(projectId: String, repoId: String?, label: String)
 }
 
+struct TaskWorkspaceSnapshot {
+  let allScopeItems: [RequirementDisplayItem]
+  let currentItems: [RequirementDisplayItem]
+  let filterCounts: [TaskWorkspaceFilter: Int]
+  let selectedItem: RequirementDisplayItem?
+}
+
 /// Scope projection and mutation helpers for RequirementsWorkspaceView,
 /// extracted to keep each UI file concise and under the 500-line governance cap.
 extension RequirementsWorkspaceView {
@@ -20,7 +27,10 @@ extension RequirementsWorkspaceView {
   var projectOptions: [CreateRequirementSheet.ProjectOption] {
     var options: [CreateRequirementSheet.ProjectOption] = []
     var seenIds = Set<String>()
-    for sp in model.semanticProjects where sp.status == "active" {
+    var coveredRepoIds = Set<String>()
+    for sp in model.semanticProjects {
+      for rid in sp.repositoryIds { coveredRepoIds.insert(rid) }
+      guard sp.status == "active" else { continue }
       if seenIds.insert(sp.projectId).inserted {
         options.append(
           CreateRequirementSheet.ProjectOption(
@@ -29,9 +39,8 @@ extension RequirementsWorkspaceView {
         )
       }
     }
-    for repo in model.projects {
-      let alreadyCovered = model.semanticProjects.contains { $0.repositoryIds.contains(repo.repoId) }
-      if !alreadyCovered && seenIds.insert(repo.repoId).inserted {
+    for repo in model.projects where !coveredRepoIds.contains(repo.repoId) {
+      if seenIds.insert(repo.repoId).inserted {
         options.append(
           CreateRequirementSheet.ProjectOption(
             id: repo.repoId, label: repo.displayName, repoId: repo.repoId
@@ -42,7 +51,7 @@ extension RequirementsWorkspaceView {
     return options
   }
 
-  var scopeItems: [RequirementDisplayItem] {
+  func computeScopeItems() -> [RequirementDisplayItem] {
     switch scope {
     case .allTasks:
       return model.globalActivityItems.map(displayItem(from:))
@@ -52,34 +61,64 @@ extension RequirementsWorkspaceView {
       if let repoId, model.repoId == repoId, !model.records.isEmpty {
         return projectScopedDisplayItems()
       }
+      var recordRepoById: [String: String] = [:]
+      if repoId != nil {
+        recordRepoById.reserveCapacity(model.globalActivityRecords.count)
+        for rec in model.globalActivityRecords {
+          if let rid = rec.repositoryId { recordRepoById[rec.recordId] = rid }
+        }
+      }
       return model.globalActivityItems
         .filter { item in
           item.projectId == projectId
-            || (repoId != nil
-              && model.globalActivityRecords.first(where: { $0.recordId == item.requirementId })?
-                .repositoryId == repoId)
+            || (repoId != nil && recordRepoById[item.requirementId] == repoId)
         }
         .map(displayItem(from:))
     }
   }
 
-  var filteredItems: [RequirementDisplayItem] {
-    let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    return scopeItems.filter { item in
-      let dims = item.activity?.dimensions ?? TaskSemanticDimensions.derive(status: item.status)
-      guard statusFilter.matches(dims) else { return false }
-      guard !query.isEmpty else { return true }
-      return item.record.title.localizedCaseInsensitiveContains(query)
-        || item.record.recordId.localizedCaseInsensitiveContains(query)
-        || item.summaryText.localizedCaseInsensitiveContains(query)
-        || (item.activity?.projectName?.localizedCaseInsensitiveContains(query) ?? false)
-    }
-  }
+  /// Single-pass projection avoiding repeated O(N) rebuilds per SwiftUI body evaluation.
+  func computeWorkspaceSnapshot(query rawQuery: String) -> TaskWorkspaceSnapshot {
+    let allItems = computeScopeItems()
+    let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    var counts: [TaskWorkspaceFilter: Int] = [.all: allItems.count]
+    var filtered: [RequirementDisplayItem] = []
+    filtered.reserveCapacity(allItems.count)
+    var selectedInFiltered: RequirementDisplayItem?
+    var selectedInAll: RequirementDisplayItem?
 
-  var selectedDisplayItem: RequirementDisplayItem? {
-    guard let selectedTaskId else { return nil }
-    return filteredItems.first(where: { $0.id == selectedTaskId })
-      ?? scopeItems.first(where: { $0.id == selectedTaskId })
+    for item in allItems {
+      let dims = item.activity?.dimensions ?? TaskSemanticDimensions.derive(status: item.status)
+      if TaskWorkspaceFilter.needsMe.matches(dims) { counts[.needsMe, default: 0] += 1 }
+      if TaskWorkspaceFilter.running.matches(dims) { counts[.running, default: 0] += 1 }
+      if TaskWorkspaceFilter.waiting.matches(dims) { counts[.waiting, default: 0] += 1 }
+      if TaskWorkspaceFilter.attentionOther.matches(dims) { counts[.attentionOther, default: 0] += 1 }
+      if TaskWorkspaceFilter.completed.matches(dims) { counts[.completed, default: 0] += 1 }
+
+      if let selectedTaskId, item.id == selectedTaskId {
+        selectedInAll = item
+      }
+      guard statusFilter.matches(dims) else { continue }
+      if !query.isEmpty {
+        let matched =
+          item.record.title.localizedCaseInsensitiveContains(query)
+          || item.record.recordId.localizedCaseInsensitiveContains(query)
+          || item.summaryText.localizedCaseInsensitiveContains(query)
+          || (item.activity?.projectName?.localizedCaseInsensitiveContains(query) ?? false)
+        guard matched else { continue }
+      }
+      filtered.append(item)
+      if let selectedTaskId, item.id == selectedTaskId {
+        selectedInFiltered = item
+      }
+    }
+
+    return TaskWorkspaceSnapshot(
+      allScopeItems: allItems,
+      currentItems: filtered,
+      filterCounts: counts,
+      selectedItem: selectedInFiltered ?? selectedInAll
+    )
   }
 
   var defaultCreateProjectId: String? {

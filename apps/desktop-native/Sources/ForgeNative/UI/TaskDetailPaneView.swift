@@ -6,6 +6,7 @@ import SwiftUI
 struct TaskDetailPaneView: View {
   let item: DetaillessActivityItem
   let detail: RequirementRecordDetail?
+  var pendingRequests: [UserRequestDetail] = []
   let loading: Bool
   let errorMessage: String?
   let showBackButton: Bool
@@ -58,6 +59,9 @@ struct TaskDetailPaneView: View {
           }
 
           actionToolbar
+          if !pendingRequests.isEmpty {
+            pendingDecisionBanner
+          }
           latestProgressSection
           TaskAcceptanceSectionView(
             dimensions: dimensions,
@@ -162,8 +166,44 @@ struct TaskDetailPaneView: View {
     }
   }
 
+  private var pendingDecisionBanner: some View {
+    HStack(spacing: 10) {
+      ForgeIcon(.inbox, size: 14)
+        .foregroundStyle(theme.semantic.decision.color)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("有 \(pendingRequests.count) 项需要你确认的决策")
+          .font(.system(size: 12.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        if let first = pendingRequests.first {
+          Text(first.title)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+            .lineLimit(1)
+        }
+      }
+      Spacer(minLength: 8)
+      Button("前往收件箱", action: onOpenInbox)
+        .buttonStyle(.forgeSecondary(size: .sm))
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .background(
+      theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
+  }
+
   private var latestProgressSection: some View {
-    sectionCard(title: "最新进展") {
+    let toolbarKinds: Set<TaskActionKind> = [actionPlan.primary.kind, actionPlan.secondary.kind]
+    let showActivityShortcut = !toolbarKinds.contains(.viewProgress)
+      && !toolbarKinds.contains(.reviewDeliverables)
+      && !toolbarKinds.contains(.viewFailureReason)
+    let showChatShortcut = !toolbarKinds.contains(.startExecution)
+      && !toolbarKinds.contains(.resumeExecution)
+      && !toolbarKinds.contains(.retryExecution)
+      && !toolbarKinds.contains(.viewContext)
+      && !toolbarKinds.contains(.requestChanges)
+    return sectionCard(title: "最新进展") {
       VStack(alignment: .leading, spacing: 10) {
         Text(latestProgressCopy)
           .font(.system(size: 13))
@@ -181,16 +221,16 @@ struct TaskDetailPaneView: View {
           }
         }
 
-        HStack(spacing: 8) {
-          Button("查看实时活动", action: onOpenActivity)
-            .buttonStyle(.forgeSecondary(size: .sm))
-          Button("在对话中继续", action: onContinueInChat)
-            .buttonStyle(.forgeSecondary(size: .sm))
-          if dimensions.userResponsibility == .needsDecision
-            || dimensions.userResponsibility == .needsMoreInfo
-          {
-            Button("前往收件箱处理", action: onOpenInbox)
-              .buttonStyle(.forgeSecondary(size: .sm))
+        if showActivityShortcut || showChatShortcut {
+          HStack(spacing: 8) {
+            if showActivityShortcut {
+              Button("查看实时活动", action: onOpenActivity)
+                .buttonStyle(.forgeSecondary(size: .sm))
+            }
+            if showChatShortcut {
+              Button("在对话中继续", action: onContinueInChat)
+                .buttonStyle(.forgeSecondary(size: .sm))
+            }
           }
         }
       }

@@ -53,9 +53,31 @@ extension NativeWorkspace {
       records: globalActivityRecords, autopilotStatuses: [:], projectName: nil,
       projectNames: names, repositoryNames: repoNames
     )
+    var running = 0
+    var activeOrWaiting = false
+    for item in built {
+      if item.actuallyRunning {
+        running += 1
+        activeOrWaiting = true
+      } else if item.status == .waitingDecision {
+        activeOrWaiting = true
+      }
+    }
     globalActivityStore.cachedItems = built
+    globalActivityStore.cachedRunningCount = running
+    globalActivityStore.cachedHasActiveOrWaiting = activeOrWaiting
     globalActivityStore.cachedItemsKey = key
     return built
+  }
+
+  var cachedGlobalRunningCount: Int {
+    _ = globalActivityItems
+    return globalActivityStore.cachedRunningCount
+  }
+
+  var cachedGlobalHasActiveOrWaiting: Bool {
+    _ = globalActivityItems
+    return globalActivityStore.cachedHasActiveOrWaiting
   }
 
   // No Project selection, repository placement or Plan query is required.
