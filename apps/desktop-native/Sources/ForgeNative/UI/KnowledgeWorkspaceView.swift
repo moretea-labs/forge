@@ -5,7 +5,7 @@ import SwiftUI
 /// Craft-inspired spatial Memory Canvas backed by canonical Cognitive memory store.
 /// Floating memory cards on the left + warm editorial reading canvas on the right.
 struct KnowledgeWorkspaceView: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var knowledgeStore: KnowledgeWorkspaceStore
   @Binding var sidebarCollapsed: Bool
   let onUseInBot: (KnowledgeMemoryDetail) -> Void
@@ -15,7 +15,7 @@ struct KnowledgeWorkspaceView: View {
     sidebarCollapsed: Binding<Bool>,
     onUseInBot: @escaping (KnowledgeMemoryDetail) -> Void
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._knowledgeStore = ObservedObject(wrappedValue: model.knowledgeStore)
     self._sidebarCollapsed = sidebarCollapsed
     self.onUseInBot = onUseInBot
@@ -65,7 +65,7 @@ struct KnowledgeWorkspaceView: View {
                 .foregroundStyle(theme.ink.tertiary.color)
             }
             Spacer()
-            ForgeSearchField(placeholder: "搜索记忆", text: $model.knowledgeQuery)
+            ForgeSearchField(placeholder: "搜索记忆", text: $knowledgeStore.query)
               .frame(width: 220)
               .onSubmit { Task { await model.searchKnowledge() } }
           }

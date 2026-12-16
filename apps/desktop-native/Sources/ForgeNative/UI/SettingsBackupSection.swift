@@ -55,7 +55,7 @@ private struct BackupRestorePreviewState {
 
 /// Global data domain inventory, backup export, and dry-run restore preview (#649 C06).
 struct SettingsBackupSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   let refreshToken: Int
   @Binding var isLoading: Bool
   @Environment(\.forgeTheme) private var theme

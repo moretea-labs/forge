@@ -1,8 +1,9 @@
 import SwiftUI
 
 struct AgentInlineActivityStrip: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var streamState: AgentStreamState
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   let activeAutopilotItems: [DetaillessActivityItem]
   @Binding var expanded: Bool
   @Environment(\.forgeTheme) private var theme
@@ -13,17 +14,19 @@ struct AgentInlineActivityStrip: View {
     activeAutopilotItems: [DetaillessActivityItem],
     expanded: Binding<Bool>
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._streamState = ObservedObject(wrappedValue: model.streamState)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self.activeAutopilotItems = activeAutopilotItems
     self._expanded = expanded
   }
 
   var body: some View {
     let activity = streamState.liveActivity
+    let isBusy = executionRegistry.isRunning(threadId: model.selectedThreadId)
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        if model.busy {
+        if isBusy {
           ProgressView().controlSize(.small)
         } else {
           ForgeStatusDot(status: activeAutopilotItems.first?.status ?? .running)

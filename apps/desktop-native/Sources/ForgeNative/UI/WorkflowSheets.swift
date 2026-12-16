@@ -2,7 +2,7 @@ import ForgeExtensionHost
 import SwiftUI
 
 struct WorkflowConfigSheet: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   let workflow: WorkflowCatalogItem
   let onContinueInBot: (String) -> Void
   @Environment(\.dismiss) private var dismiss
@@ -349,7 +349,7 @@ struct WorkflowConfigSheet: View {
 }
 
 struct InstallWorkflowPackageSheet: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
   @State private var bundleJSON = ""

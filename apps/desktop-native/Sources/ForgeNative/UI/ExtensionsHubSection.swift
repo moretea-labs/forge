@@ -19,7 +19,7 @@ private enum ExtensionGallerySort: String, CaseIterable, Identifiable {
 /// Borderless visual-preview gallery for Components & Subsystems.
 /// Uses clean icon stages and open-canvas rows without hardcoded business blueprints.
 struct ForgeExtensionsGalleryView: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   let filterKind: ForgeExtensionKind
   @ObservedObject private var coordinator: ForgeExtensionHostCoordinator
   @State private var previewComponent: ForgeExtensionRegistryEntry?
@@ -38,7 +38,7 @@ struct ForgeExtensionsGalleryView: View {
   @Environment(\.forgeTheme) private var theme
 
   init(model: NativeWorkspace, filterKind: ForgeExtensionKind) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self.filterKind = filterKind
     self._coordinator = ObservedObject(wrappedValue: model.extensionHost)
   }

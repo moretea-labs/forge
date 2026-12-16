@@ -5,7 +5,7 @@ import SwiftUI
 /// Open-canvas Extensions Directory modeled directly on modern cardless desktop directories:
 /// crisp 38pt icon + title + 1-line summary + minimal `+` / `…` controls in a spacious 2-column grid.
 struct ExtensionsWorkspaceView: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var extensionsStore: ExtensionsWorkspaceStore
   @ObservedObject private var automationStore: AutomationWorkspaceStore
   @Binding var sidebarCollapsed: Bool
@@ -16,7 +16,7 @@ struct ExtensionsWorkspaceView: View {
     sidebarCollapsed: Binding<Bool>,
     tab: Binding<ExtensionsHubTab>
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._extensionsStore = ObservedObject(wrappedValue: model.extensionsStore)
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._sidebarCollapsed = sidebarCollapsed
