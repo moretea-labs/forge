@@ -1,11 +1,12 @@
+import AppKit
 import ForgeBrowserHost
 import SwiftUI
 
 /// Advanced runtime health, diagnostics, and local cleanup (#649 C06).
 struct SettingsRuntimeSection: View {
   let model: NativeWorkspace
-  @ObservedObject private var runtimeStore: RuntimeConnectionStore
-  @Environment(\.forgeTheme) private var theme
+  @ObservedObject var runtimeStore: RuntimeConnectionStore
+  @Environment(\.forgeTheme) var theme
 
   init(model: NativeWorkspace) {
     self.model = model
@@ -20,9 +21,13 @@ struct SettingsRuntimeSection: View {
   @State private var cleanupCandidates:
     [(id: String, title: String, kind: String, reason: String, safe: Bool)] = []
   @State private var cleanupNotice: String?
+  @State var historyCleanupShown = false
+  @State var copiedEndpoint = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
+      localDatabaseSection
+      mcpServiceSection
       ForgeOpenSection(
         "本地运行环境与连接",
         subtitle: "展示当前 Forge Controller 运行状态、隧道健康度与自愈修复。"
@@ -132,8 +137,18 @@ struct SettingsRuntimeSection: View {
       runtimeCleanupSection
     }
     .task {
+      await model.loadLocalDatabaseHealth()
+      await model.loadMcpServiceStatus()
       if model.runtimeStatus == nil && !model.runtimeLoading {
         await model.loadRuntimePage()
+      }
+    }
+    .sheet(isPresented: $historyCleanupShown) {
+      HistoryCleanupSheet {
+        Task {
+          await model.loadLocalDatabaseHealth()
+          await model.loadGlobalActivity()
+        }
       }
     }
   }
@@ -425,4 +440,5 @@ private struct SettingsBuiltInBrowserSection: View {
       }
     }
   }
+
 }

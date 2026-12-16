@@ -34,6 +34,9 @@ enum ForgeBridge {
     "run_local_security_scan",
     "ext_catalog", "ext_subsystem_ui", "ext_invoke", "ext_mutate_def", "ext_backup",
     "global_backup",
+    "archive_requirement", "unarchive_requirement", "delete_requirement",
+    "history_cleanup_preview", "history_cleanup_apply",
+    "read_local_db_health", "read_mcp_service_status", "set_mcp_service_enabled",
   ]
 
   static func startApiTurn(_ arguments: [String: Any]) throws -> ForgeApiTurn {
@@ -82,6 +85,9 @@ enum ForgeBridge {
   ) async throws -> [String: Any] {
     guard allowed.contains(name) else {
       throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED")
+    }
+    if let directResult = try await tryHandleLocalOperation(name, arguments: arguments) {
+      return directResult
     }
     let argumentsJSON = try JSONSerialization.data(
       withJSONObject: arguments,
@@ -161,5 +167,240 @@ enum ForgeBridge {
     -> [String: Any]
   {
     try await request("read_project_knowledge", arguments)
+  }
+
+  // MARK: - Local SQLite Direct Path & Independent MCP Service Mode
+
+  private static func tryHandleLocalOperation(
+    _ name: String,
+    arguments: [String: Any]
+  ) async throws -> [String: Any]? {
+    switch name {
+    case "read_global_requirements":
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.readGlobalRequirements(arguments)
+      }.value
+
+    case "read_global_requirement_detail", "read_requirement_detail":
+      guard let reqId = arguments["requirementId"] as? String, !reqId.isEmpty else { return nil }
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.readRequirementDetail(requirementId: reqId)
+      }.value
+
+    case "read_project_requirement_list":
+      return try await Task.detached(priority: .userInitiated) {
+        var args = arguments
+        if args["limit"] == nil { args["limit"] = 50 }
+        return try LocalControlPlaneStore.readGlobalRequirements(args)
+      }.value
+
+    case "read_project_plan_list":
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.readProjectPlanList(arguments)
+      }.value
+
+    case "project_list":
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.readSemanticProjects(arguments)
+      }.value
+
+    case "archive_requirement":
+      guard let reqId = arguments["requirementId"] as? String, !reqId.isEmpty else {
+        throw ForgeBridgeError.remote("REQUIREMENT_ID_REQUIRED")
+      }
+      let reason = arguments["reason"] as? String
+      await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.setRequirementArchived(
+          requirementId: reqId, archived: true, reason: reason
+        )
+      }.value
+
+    case "unarchive_requirement":
+      guard let reqId = arguments["requirementId"] as? String, !reqId.isEmpty else {
+        throw ForgeBridgeError.remote("REQUIREMENT_ID_REQUIRED")
+      }
+      await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.setRequirementArchived(
+          requirementId: reqId, archived: false, reason: nil
+        )
+      }.value
+
+    case "delete_requirement":
+      guard let reqId = arguments["requirementId"] as? String, !reqId.isEmpty else {
+        throw ForgeBridgeError.remote("REQUIREMENT_ID_REQUIRED")
+      }
+      await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.deleteRequirement(requirementId: reqId)
+      }.value
+
+    case "history_cleanup_preview":
+      let days = arguments["olderThanDays"] as? Int ?? 30
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.previewHistoryCleanup(olderThanDays: days)
+      }.value
+
+    case "history_cleanup_apply":
+      let days = arguments["olderThanDays"] as? Int ?? 30
+      let reqAction = arguments["requirementAction"] as? String ?? "archive"
+      let pruneRuntime = arguments["pruneRuntimeHistory"] as? Bool ?? true
+      let vacuum = arguments["vacuumDatabase"] as? Bool ?? true
+      await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      return try await Task.detached(priority: .userInitiated) {
+        try LocalControlPlaneStore.applyHistoryCleanup(
+          olderThanDays: days,
+          requirementAction: reqAction,
+          pruneRuntimeHistory: pruneRuntime,
+          vacuumDatabase: vacuum
+        )
+      }.value
+
+    case "read_local_db_health":
+      return await Task.detached(priority: .utility) {
+        LocalControlPlaneStore.readLocalDatabaseHealth()
+      }.value
+
+    case "read_mcp_service_status":
+      return await Task.detached(priority: .userInitiated) {
+        readLocalMcpServiceStatus()
+      }.value
+
+    case "set_mcp_service_enabled":
+      let enabled = arguments["enabled"] as? Bool ?? false
+      let includeTunnel = arguments["includeTunnel"] as? Bool ?? false
+      return try await Task.detached(priority: .userInitiated) {
+        try setLocalMcpServiceEnabled(enabled: enabled, includeTunnel: includeTunnel)
+      }.value
+
+    default:
+      return nil
+    }
+  }
+
+  private static func discoverLaunchAgentPlist(prefix: String) -> (label: String, path: String)? {
+    let fm = FileManager.default
+    let dir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents")
+    guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { return nil }
+    let matches = items
+      .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".plist") }
+      .sorted()
+    guard let file = matches.first else { return nil }
+    let label = String(file.dropLast(".plist".count))
+    return (label: label, path: dir.appendingPathComponent(file).path)
+  }
+
+  private static func runLaunchctl(_ args: [String]) -> (exitCode: Int32, stdout: String) {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    proc.arguments = args
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = errPipe
+    do {
+      try proc.run()
+      proc.waitUntilExit()
+      let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+      let text = String(data: data, encoding: .utf8) ?? ""
+      return (proc.terminationStatus, text)
+    } catch {
+      return (-1, "")
+    }
+  }
+
+  private static func formatLoopbackEndpoint(host: String, port: Int) -> String {
+    var comps = URLComponents()
+    comps.scheme = "http"
+    comps.host = host
+    comps.port = port
+    comps.path = "/mcp"
+    return comps.string ?? "\(host):\(port)/mcp"
+  }
+
+  private static func readMcpRuntimeEndpoint() -> (host: String, port: Int, endpoint: String) {
+    let fm = FileManager.default
+    let home = fm.homeDirectoryForCurrentUser
+    let candidates = [
+      home.appendingPathComponent(".forge/mcp/mcp.runtime.json"),
+      home.appendingPathComponent(".forge/controller/mcp/mcp.runtime.json"),
+    ]
+    for url in candidates {
+      if let data = try? Data(contentsOf: url),
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      {
+        let host = (obj["host"] as? String) ?? "127.0.0.1"
+        let port = (obj["port"] as? Int) ?? 8787
+        return (host, port, formatLoopbackEndpoint(host: host, port: port))
+      }
+    }
+    return ("127.0.0.1", 8787, formatLoopbackEndpoint(host: "127.0.0.1", port: 8787))
+  }
+
+  private static func readLocalMcpServiceStatus() -> [String: Any] {
+    let uid = getuid()
+    let gateway = discoverLaunchAgentPlist(prefix: "com.moretea.forge.mcp-gateway.")
+    let tunnel = discoverLaunchAgentPlist(prefix: "com.moretea.forge.secure-tunnel.")
+    let runtimeInfo = readMcpRuntimeEndpoint()
+
+    var gatewayRunning = false
+    if let gateway {
+      let res = runLaunchctl(["print", "gui/\(uid)/\(gateway.label)"])
+      gatewayRunning = (res.exitCode == 0) && res.stdout.contains("state = running")
+    }
+    var tunnelRunning = false
+    if let tunnel {
+      let res = runLaunchctl(["print", "gui/\(uid)/\(tunnel.label)"])
+      tunnelRunning = (res.exitCode == 0) && res.stdout.contains("state = running")
+    }
+    return [
+      "installed": gateway != nil,
+      "enabled": gatewayRunning,
+      "running": gatewayRunning,
+      "serviceLabel": gateway?.label ?? "",
+      "host": runtimeInfo.host,
+      "port": runtimeInfo.port,
+      "endpoint": runtimeInfo.endpoint,
+      "tunnelInstalled": tunnel != nil,
+      "tunnelRunning": tunnelRunning,
+    ]
+  }
+
+  private static func setLocalMcpServiceEnabled(enabled: Bool, includeTunnel: Bool) throws -> [String: Any] {
+    let uid = getuid()
+    let domain = "gui/\(uid)"
+    guard let gateway = discoverLaunchAgentPlist(prefix: "com.moretea.forge.mcp-gateway.") else {
+      throw ForgeBridgeError.remote("MCP_GATEWAY_SERVICE_NOT_INSTALLED")
+    }
+    let tunnel = discoverLaunchAgentPlist(prefix: "com.moretea.forge.secure-tunnel.")
+
+    if enabled {
+      _ = runLaunchctl(["bootstrap", domain, gateway.path])
+      _ = runLaunchctl(["enable", "\(domain)/\(gateway.label)"])
+      _ = runLaunchctl(["kickstart", "-k", "\(domain)/\(gateway.label)"])
+      if includeTunnel, let tunnel {
+        _ = runLaunchctl(["bootstrap", domain, tunnel.path])
+        _ = runLaunchctl(["kickstart", "-k", "\(domain)/\(tunnel.label)"])
+      }
+    } else {
+      _ = runLaunchctl(["bootout", "\(domain)/\(gateway.label)"])
+      if includeTunnel, let tunnel {
+        _ = runLaunchctl(["bootout", "\(domain)/\(tunnel.label)"])
+      }
+    }
+
+    // Persist user preference independently of MCP server
+    let prefURL = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".forge/client-mcp-mode.json")
+    let prefObj: [String: Any] = [
+      "mcpServiceEnabled": enabled,
+      "updatedAt": ISO8601DateFormatter().string(from: Date()),
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: prefObj, options: [.prettyPrinted]) {
+      try? data.write(to: prefURL, options: .atomic)
+    }
+
+    return readLocalMcpServiceStatus()
   }
 }

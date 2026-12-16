@@ -19,11 +19,16 @@ struct TaskDetailPaneView: View {
   let onPauseOrResume: () -> Void
   let onCompleteWithEvidence: (_ evidenceRefs: [String], _ clearRemaining: Bool) -> Void
   let onReopen: () -> Void
+  var isArchived: Bool = false
+  var onArchive: (() -> Void)? = nil
+  var onUnarchive: (() -> Void)? = nil
+  var onDelete: (() -> Void)? = nil
 
   @Environment(\.forgeTheme) private var theme
   @State private var showGoalSection = false
   @State private var showTechInfo = false
   @State private var copiedId = false
+  @State private var confirmDeleteShown = false
 
   private var dimensions: TaskSemanticDimensions {
     let hasEvidence =
@@ -79,6 +84,14 @@ struct TaskDetailPaneView: View {
       }
     }
     .background(theme.surfaces.canvasOpaque.color)
+    .alert("确认永久删除该需求？", isPresented: $confirmDeleteShown) {
+      Button("取消", role: .cancel) {}
+      Button("永久删除", role: .destructive) {
+        onDelete?()
+      }
+    } message: {
+      Text("将从本地数据库永久删除该需求及其修订历史，此操作不可恢复。")
+    }
   }
 
   private var headerBar: some View {
@@ -157,6 +170,20 @@ struct TaskDetailPaneView: View {
       .buttonStyle(.forgeSecondary(size: .md))
 
       Spacer(minLength: 0)
+
+      if dimensions.goalLifecycle == .completed || isArchived {
+        if isArchived, let onUnarchive {
+          Button("取消归档", action: onUnarchive)
+            .buttonStyle(.forgeSecondary(size: .sm))
+        } else if !isArchived, let onArchive {
+          Button("归档", action: onArchive)
+            .buttonStyle(.forgeSecondary(size: .sm))
+        }
+        if onDelete != nil {
+          Button("删除", role: .destructive) { confirmDeleteShown = true }
+            .buttonStyle(.forgeSecondary(size: .sm))
+        }
+      }
 
       if dimensions.goalLifecycle == .active && dimensions.userResponsibility == .none {
         Text(dimensions.userResponsibility.label)

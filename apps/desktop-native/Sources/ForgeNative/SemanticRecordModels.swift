@@ -24,6 +24,7 @@ struct ForgeRecord: Identifiable {
   var observedRunStatus: String? = nil
   var observedRunRequiresReapproval = false
   var observedRunRecoveryPending = false
+  var archivedAt: String? = nil
   var id: String { "\(kind.rawValue):\(recordId)" }
 }
 struct RequirementDependencyDetail: Identifiable {
@@ -66,6 +67,8 @@ struct RequirementRecordDetail {
   let dependentRequirements: [DependentRequirementDetail]?
   let dependentRequirementsTruncated: Bool?
   let dependentRequirementCount: Int?
+  var archivedAt: String? = nil
+  var archivedReason: String? = nil
 }
 
 struct PlanRecordItem: Identifiable {

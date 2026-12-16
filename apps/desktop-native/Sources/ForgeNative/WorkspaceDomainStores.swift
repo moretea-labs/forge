@@ -42,6 +42,27 @@ final class ExtensionsWorkspaceStore: ObservableObject {
   var pluginAuthorizationGeneration = 0
 }
 
+
+struct McpServiceStatusDetail: Equatable {
+  let installed: Bool
+  let enabled: Bool
+  let running: Bool
+  let serviceLabel: String
+  let host: String
+  let port: Int
+  let endpoint: String
+  let tunnelInstalled: Bool
+  let tunnelRunning: Bool
+}
+
+struct LocalDatabaseHealthDetail: Equatable {
+  let available: Bool
+  let dbPath: String
+  let databaseBytes: Int64
+  let requirementCount: Int
+  let runtimeHistoryRowCount: Int
+}
+
 @MainActor
 final class RuntimeConnectionStore: ObservableObject {
   @Published var runtimeStatus: RuntimeStatusDetail?
@@ -49,6 +70,10 @@ final class RuntimeConnectionStore: ObservableObject {
   @Published var runtimeLoading = false
   @Published var connectionStatus: ControllerConnectionDetail?
   @Published var connectionLoading = false
+  @Published var mcpServiceStatus: McpServiceStatusDetail?
+  @Published var mcpServiceLoading = false
+  @Published var mcpServiceError: String?
+  @Published var localDatabaseHealth: LocalDatabaseHealthDetail?
 }
 
 @MainActor
@@ -91,6 +116,13 @@ final class GlobalActivityStore: ObservableObject {
   @Published var error: String?
   @Published var hasLoadedOnce = false
   @Published var lastLoadedAt: Date?
+  @Published var totalCount: Int = 0
+  @Published var archivedCount: Int = 0
+  @Published var hasMore: Bool = false
+  @Published var loadingMore: Bool = false
+  @Published var nextOffset: Int = 0
+  @Published var statusCounts: [String: Int] = [:]
+  var activeQueryArguments: [String: Any] = [:]
   var revision: UInt64 = 0
   var cachedItemsKey: (UInt64, UInt64)?
   var cachedItems: [DetaillessActivityItem] = []

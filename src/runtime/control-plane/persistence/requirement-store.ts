@@ -1117,3 +1117,16 @@ export function writeMigratedRequirementWithinTransaction(
     expectedRevision: input.expectedRevision,
   });
 }
+
+export {
+  archiveRequirement,
+  unarchiveRequirement,
+  deleteRequirement,
+  pruneCompletedRequirements,
+  pruneHistoricalRuntimeRecords,
+  PRUNABLE_RUNTIME_HISTORY_NAMESPACES,
+  type DeleteRequirementResult,
+  type PruneCompletedRequirementsInput,
+  type PruneCompletedRequirementsResult,
+  type PruneHistoricalRuntimeResult,
+} from './requirement-lifecycle';

@@ -34,7 +34,8 @@ extension NativeWorkspace {
       observedUpdatedAt: row["updatedAt"] as? String,
       observedRunStatus: run?["status"] as? String,
       observedRunRequiresReapproval: run?["requiresReapproval"] as? Bool ?? false,
-      observedRunRecoveryPending: run?["processReconciliationPending"] as? Bool ?? false
+      observedRunRecoveryPending: run?["processReconciliationPending"] as? Bool ?? false,
+      archivedAt: row["archivedAt"] as? String
     )
   }
 
@@ -93,99 +94,149 @@ extension NativeWorkspace {
     await loadGlobalActivity()
   }
 
-  func loadGlobalActivity() async {
+  nonisolated static let defaultRequirementPageSize = 30
+
+  func loadGlobalActivity(
+    statusFilter: String = "all",
+    projectId: String? = nil,
+    repoId: String? = nil,
+    standaloneOnly: Bool = false,
+    searchQuery: String = "",
+    pageSize: Int = NativeWorkspace.defaultRequirementPageSize
+  ) async {
     guard !globalActivityLoading else { return }
     globalActivityLoading = true
     defer { globalActivityLoading = false }
     do {
       try Task.checkCancellation()
-      let firstResponse = try await ForgeBridge.request(
-        "read_global_requirements", ["limit": 100, "offset": 0]
-      )
+      let limit = max(1, min(pageSize, 100))
+      var queryArgs: [String: Any] = [
+        "limit": limit,
+        "offset": 0,
+        "statusFilter": statusFilter,
+        "archivedOnly": statusFilter.lowercased() == "archived",
+      ]
+      if let projectId, !projectId.isEmpty { queryArgs["projectId"] = projectId }
+      if let repoId, !repoId.isEmpty { queryArgs["repoId"] = repoId }
+      if standaloneOnly { queryArgs["standaloneOnly"] = true }
+      let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmedQuery.isEmpty { queryArgs["searchQuery"] = trimmedQuery }
+
+      let firstResponse = try await ForgeBridge.request("read_global_requirements", queryArgs)
       let firstData = firstResponse["data"] as? [String: Any] ?? firstResponse
       guard let firstRows = firstData["requirements"] as? [[String: Any]],
-        let total = firstData["totalCount"] as? Int, total >= 0, total <= 5000,
-        let firstMore = firstData["hasMore"] as? Bool,
-        firstData["offset"] as? Int == 0,
-        firstRows.count <= 100
+        let total = firstData["totalCount"] as? Int, total >= 0,
+        let hasMore = firstData["hasMore"] as? Bool
       else { throw ForgeBridgeError.invalidResponse }
 
       var records: [ForgeRecord] = []
-      records.reserveCapacity(total)
+      records.reserveCapacity(firstRows.count)
       var seen = Set<String>()
-      seen.reserveCapacity(total)
       for row in firstRows {
         guard let record = Self.globalActivityRecord(row), seen.insert(record.recordId).inserted
-        else { throw ForgeBridgeError.invalidResponse }
+        else { continue }
         records.append(record)
       }
-      guard records.count <= total, firstMore == (records.count < total)
-      else { throw ForgeBridgeError.invalidResponse }
 
-      if firstMore {
-        guard !firstRows.isEmpty else { throw ForgeBridgeError.invalidResponse }
-        // Show the 100 most recently updated items immediately on cold load
-        // while remaining pages fetch in parallel.
-        if globalActivityRecords.isEmpty {
-          globalActivityRecords = records
-          globalActivityError = nil
-          globalActivityStore.hasLoadedOnce = true
-          globalActivityStore.lastLoadedAt = Date()
-        }
-        let step = firstRows.count
-        let offsets = stride(from: step, to: total, by: step).map { $0 }
-        let maxConcurrency = 4
-        let remainingPages = try await withThrowingTaskGroup(
-          of: (Int, [[String: Any]], Int, Bool, Int).self
-        ) { group in
-          var nextIdx = 0
-          var collected: [(Int, [[String: Any]], Int, Bool, Int)] = []
-          collected.reserveCapacity(offsets.count)
-          func enqueueNext() {
-            guard nextIdx < offsets.count else { return }
-            let offset = offsets[nextIdx]
-            nextIdx += 1
-            group.addTask {
-              try Task.checkCancellation()
-              let resp = try await ForgeBridge.request(
-                "read_global_requirements", ["limit": 100, "offset": offset]
-              )
-              let data = resp["data"] as? [String: Any] ?? resp
-              guard let rows = data["requirements"] as? [[String: Any]],
-                let pageTotal = data["totalCount"] as? Int,
-                let more = data["hasMore"] as? Bool,
-                let pageOffset = data["offset"] as? Int,
-                rows.count <= 100
-              else { throw ForgeBridgeError.invalidResponse }
-              return (offset, rows, pageTotal, more, pageOffset)
-            }
-          }
-          for _ in 0..<min(maxConcurrency, offsets.count) { enqueueNext() }
-          for try await page in group {
-            collected.append(page)
-            enqueueNext()
-          }
-          return collected.sorted { $0.0 < $1.0 }
-        }
-        for (expectedOffset, rows, _, _, pageOffset) in remainingPages {
-          guard pageOffset == expectedOffset else { throw ForgeBridgeError.invalidResponse }
-          for row in rows {
-            guard let record = Self.globalActivityRecord(row) else { continue }
-            if seen.insert(record.recordId).inserted {
-              records.append(record)
-            }
-          }
-        }
-      }
       try Task.checkCancellation()
       globalActivityRecords = records
       globalActivityError = nil
       globalActivityStore.hasLoadedOnce = true
       globalActivityStore.lastLoadedAt = Date()
+      globalActivityStore.totalCount = total
+      globalActivityStore.archivedCount = firstData["archivedCount"] as? Int ?? 0
+      globalActivityStore.hasMore = hasMore
+      globalActivityStore.nextOffset = firstData["nextOffset"] as? Int ?? records.count
+      if let counts = firstData["statusCounts"] as? [String: Int] {
+        globalActivityStore.statusCounts = counts
+      }
+      globalActivityStore.activeQueryArguments = queryArgs
     } catch is CancellationError {
-      // The previous complete snapshot stays visible.
+      // Preserve last good snapshot on cancellation.
     } catch {
       globalActivityError = error.localizedDescription
+    }
+  }
+
+  func loadMoreGlobalActivity() async {
+    guard !globalActivityLoading, !globalActivityStore.loadingMore, globalActivityStore.hasMore else {
+      return
+    }
+    globalActivityStore.loadingMore = true
+    defer { globalActivityStore.loadingMore = false }
+    do {
+      try Task.checkCancellation()
+      var queryArgs = globalActivityStore.activeQueryArguments
+      let limit = queryArgs["limit"] as? Int ?? Self.defaultRequirementPageSize
+      queryArgs["limit"] = limit
+      queryArgs["offset"] = globalActivityStore.nextOffset
+
+      let resp = try await ForgeBridge.request("read_global_requirements", queryArgs)
+      let data = resp["data"] as? [String: Any] ?? resp
+      guard let rows = data["requirements"] as? [[String: Any]],
+        let total = data["totalCount"] as? Int,
+        let hasMore = data["hasMore"] as? Bool
+      else { return }
+
+      var merged = globalActivityRecords
+      var seen = Set(merged.map(\.recordId))
+      for row in rows {
+        guard let record = Self.globalActivityRecord(row), seen.insert(record.recordId).inserted
+        else { continue }
+        merged.append(record)
+      }
+
+      try Task.checkCancellation()
+      globalActivityRecords = merged
+      globalActivityStore.totalCount = total
+      globalActivityStore.hasMore = hasMore
+      globalActivityStore.nextOffset = data["nextOffset"] as? Int ?? merged.count
+      if let counts = data["statusCounts"] as? [String: Int] {
+        globalActivityStore.statusCounts = counts
+      }
+    } catch is CancellationError {
+      // Ignore cancellation.
+    } catch {
+      globalActivityError = error.localizedDescription
+    }
+  }
+
+  func archiveRequirement(_ requirementId: String, reason: String? = nil) async -> Bool {
+    do {
+      var args: [String: Any] = ["requirementId": requirementId]
+      if let reason, !reason.isEmpty { args["reason"] = reason }
+      _ = try await ForgeBridge.request("archive_requirement", args)
+      globalActivityRecords.removeAll { $0.recordId == requirementId }
+      globalActivityStore.totalCount = max(0, globalActivityStore.totalCount - 1)
+      globalActivityStore.archivedCount += 1
+      return true
+    } catch {
+      self.error = error.localizedDescription
+      return false
+    }
+  }
+
+  func unarchiveRequirement(_ requirementId: String) async -> Bool {
+    do {
+      _ = try await ForgeBridge.request("unarchive_requirement", ["requirementId": requirementId])
+      globalActivityRecords.removeAll { $0.recordId == requirementId }
+      globalActivityStore.archivedCount = max(0, globalActivityStore.archivedCount - 1)
+      return true
+    } catch {
+      self.error = error.localizedDescription
+      return false
+    }
+  }
+
+  func deleteRequirement(_ requirementId: String) async -> Bool {
+    do {
+      _ = try await ForgeBridge.request("delete_requirement", ["requirementId": requirementId])
+      globalActivityRecords.removeAll { $0.recordId == requirementId }
+      globalActivityStore.totalCount = max(0, globalActivityStore.totalCount - 1)
+      return true
+    } catch {
+      self.error = error.localizedDescription
+      return false
     }
   }
 

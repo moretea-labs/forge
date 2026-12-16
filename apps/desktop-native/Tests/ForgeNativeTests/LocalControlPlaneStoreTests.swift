@@ -1,0 +1,183 @@
+import Foundation
+import SQLite3
+import XCTest
+
+@testable import ForgeNative
+
+final class LocalControlPlaneStoreTests: XCTestCase {
+  private var tempDir: URL!
+  private var dbURL: URL!
+
+  override func setUpWithError() throws {
+    tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-local-db-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    dbURL = tempDir.appendingPathComponent("control-plane.sqlite")
+    try seedTestDatabase(at: dbURL)
+  }
+
+  override func tearDownWithError() throws {
+    if let tempDir {
+      try? FileManager.default.removeItem(at: tempDir)
+    }
+  }
+
+  private func seedTestDatabase(at url: URL) throws {
+    var db: OpaquePointer?
+    XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let schema = """
+      CREATE TABLE control_plane_records (
+        namespace TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        record_key TEXT NOT NULL,
+        schema_version INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (namespace, scope, record_key)
+      );
+      CREATE TABLE control_plane_audit (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        namespace TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        record_key TEXT NOT NULL,
+        action TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        occurred_at TEXT NOT NULL
+      );
+      """
+    XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+    // Seed 45 requirements: 40 open, 5 done (3 old > 90 days, 2 recent)
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    var stmt: OpaquePointer?
+    let insertSQL = """
+      INSERT INTO control_plane_records (namespace, scope, record_key, schema_version, revision, payload, created_at, updated_at)
+      VALUES (?, ?, ?, 1, 1, ?, ?, ?)
+      """
+    XCTAssertEqual(sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil), SQLITE_OK)
+    defer { sqlite3_finalize(stmt) }
+
+    func insert(ns: String, scope: String, key: String, payload: [String: Any], updatedAt: String) {
+      let data = try! JSONSerialization.data(withJSONObject: payload)
+      let json = String(data: data, encoding: .utf8)!
+      sqlite3_reset(stmt)
+      sqlite3_bind_text(stmt, 1, ns, -1, transient)
+      sqlite3_bind_text(stmt, 2, scope, -1, transient)
+      sqlite3_bind_text(stmt, 3, key, -1, transient)
+      sqlite3_bind_text(stmt, 4, json, -1, transient)
+      sqlite3_bind_text(stmt, 5, updatedAt, -1, transient)
+      sqlite3_bind_text(stmt, 6, updatedAt, -1, transient)
+      XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+    }
+
+    for i in 1...40 {
+      let id = String(format: "REQ-OPEN-%02d", i)
+      let ts = String(format: "2026-12-16T00:%02d:00.000Z", i % 60)
+      insert(
+        ns: "requirement", scope: "controller", key: id,
+        payload: ["requirementId": id, "title": "Open Task \(i)", "state": "planned", "revision": 1, "updatedAt": ts],
+        updatedAt: ts
+      )
+    }
+    for i in 1...3 {
+      let id = "REQ-OLD-DONE-\(i)"
+      let ts = "2026-08-01T00:00:0\(i).000Z"
+      insert(
+        ns: "requirement", scope: "controller", key: id,
+        payload: ["requirementId": id, "title": "Old Done \(i)", "state": "done", "revision": 2, "updatedAt": ts],
+        updatedAt: ts
+      )
+    }
+    for i in 1...2 {
+      let id = "REQ-RECENT-DONE-\(i)"
+      let ts = "2026-12-15T12:00:0\(i).000Z"
+      insert(
+        ns: "requirement", scope: "controller", key: id,
+        payload: ["requirementId": id, "title": "Recent Done \(i)", "state": "done", "revision": 2, "updatedAt": ts],
+        updatedAt: ts
+      )
+    }
+    // Seed 5 old runtime history rows
+    for i in 1...5 {
+      insert(
+        ns: "process_handle_index", scope: "controller", key: "proc-\(i)",
+        payload: ["id": "proc-\(i)"],
+        updatedAt: "2026-08-01T00:00:00.000Z"
+      )
+    }
+  }
+
+  func testDirectSQLitePaginationAndLifecycle() throws {
+    // Page 1: 30 of 45
+    let page1 = try XCTUnwrap(
+      LocalControlPlaneStore.readGlobalRequirements(["limit": 30, "offset": 0], dbPath: dbURL.path)
+    )
+    let rows1 = try XCTUnwrap(page1["requirements"] as? [[String: Any]])
+    XCTAssertEqual(rows1.count, 30)
+    XCTAssertEqual(page1["totalCount"] as? Int, 45)
+    XCTAssertEqual(page1["hasMore"] as? Bool, true)
+    XCTAssertEqual(page1["nextOffset"] as? Int, 30)
+
+    // Page 2: remaining 15
+    let page2 = try XCTUnwrap(
+      LocalControlPlaneStore.readGlobalRequirements(["limit": 30, "offset": 30], dbPath: dbURL.path)
+    )
+    let rows2 = try XCTUnwrap(page2["requirements"] as? [[String: Any]])
+    XCTAssertEqual(rows2.count, 15)
+    XCTAssertEqual(page2["hasMore"] as? Bool, false)
+
+    // Active requirement cannot be archived
+    XCTAssertThrowsError(
+      try LocalControlPlaneStore.setRequirementArchived(
+        requirementId: "REQ-OPEN-01", archived: true, dbPath: dbURL.path
+      )
+    )
+
+    // Completed requirement can be archived, filtered under archivedOnly, and unarchived
+    let archRes = try LocalControlPlaneStore.setRequirementArchived(
+      requirementId: "REQ-RECENT-DONE-1", archived: true, reason: "Done", dbPath: dbURL.path
+    )
+    XCTAssertEqual(archRes["archived"] as? Bool, true)
+
+    let activePage = try XCTUnwrap(
+      LocalControlPlaneStore.readGlobalRequirements(["limit": 30, "offset": 0], dbPath: dbURL.path)
+    )
+    XCTAssertEqual(activePage["totalCount"] as? Int, 44)
+    XCTAssertEqual(activePage["archivedCount"] as? Int, 1)
+
+    let archivedPage = try XCTUnwrap(
+      LocalControlPlaneStore.readGlobalRequirements(
+        ["limit": 30, "offset": 0, "statusFilter": "archived", "archivedOnly": true],
+        dbPath: dbURL.path
+      )
+    )
+    XCTAssertEqual(archivedPage["totalCount"] as? Int, 1)
+
+    _ = try LocalControlPlaneStore.setRequirementArchived(
+      requirementId: "REQ-RECENT-DONE-1", archived: false, dbPath: dbURL.path
+    )
+
+    // One-click history cleanup preview & apply (older than 30 days)
+    let preview = try LocalControlPlaneStore.previewHistoryCleanup(olderThanDays: 30, dbPath: dbURL.path)
+    XCTAssertEqual(preview["matchedRequirements"] as? Int, 3)
+    XCTAssertEqual(preview["matchedRuntimeRows"] as? Int, 5)
+
+    let applied = try LocalControlPlaneStore.applyHistoryCleanup(
+      olderThanDays: 30,
+      requirementAction: "delete",
+      pruneRuntimeHistory: true,
+      vacuumDatabase: true,
+      dbPath: dbURL.path
+    )
+    XCTAssertEqual(applied["affectedRequirements"] as? Int, 3)
+    XCTAssertEqual(applied["deletedRuntimeRows"] as? Int, 5)
+
+    let afterCleanup = try XCTUnwrap(
+      LocalControlPlaneStore.readGlobalRequirements(["limit": 30, "offset": 0], dbPath: dbURL.path)
+    )
+    XCTAssertEqual(afterCleanup["totalCount"] as? Int, 42)
+  }
+}

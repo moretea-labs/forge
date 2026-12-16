@@ -323,12 +323,18 @@ extension RequirementsWorkspaceView {
   }
 
   func refreshCurrentScope() {
+    let filterKey = statusFilter.rawValue
+    let query = debouncedSearchQuery
     Task {
       switch scope {
-      case .allTasks, .standalone:
-        await model.loadGlobalActivity()
-      case .project(_, let repoId, _):
-        await model.loadGlobalActivity()
+      case .allTasks:
+        await model.loadGlobalActivity(statusFilter: filterKey, searchQuery: query)
+      case .standalone:
+        await model.loadGlobalActivity(statusFilter: filterKey, standaloneOnly: true, searchQuery: query)
+      case .project(let projectId, let repoId, _):
+        await model.loadGlobalActivity(
+          statusFilter: filterKey, projectId: projectId, repoId: repoId, searchQuery: query
+        )
         if repoId != nil {
           await model.loadPage()
           await model.refreshPlanningAutopilotStatuses()

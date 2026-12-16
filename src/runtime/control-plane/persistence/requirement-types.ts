@@ -37,6 +37,9 @@ export interface Requirement {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  /** Optional ISO timestamp when a completed/cancelled requirement was archived. */
+  archivedAt?: string;
+  archivedReason?: string;
   auditRefs: string[];
 }
 

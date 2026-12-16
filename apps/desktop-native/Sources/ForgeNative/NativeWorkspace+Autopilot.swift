@@ -52,7 +52,9 @@ extension NativeWorkspace {
       blockingDependencyIds: value["blockingDependencyIds"] as? [String] ?? [],
       dependentRequirements: dependents,
       dependentRequirementsTruncated: data["dependentRequirementsTruncated"] as? Bool,
-      dependentRequirementCount: data["dependentRequirementCount"] as? Int
+      dependentRequirementCount: data["dependentRequirementCount"] as? Int,
+      archivedAt: value["archivedAt"] as? String,
+      archivedReason: value["archivedReason"] as? String
     )
   }
 

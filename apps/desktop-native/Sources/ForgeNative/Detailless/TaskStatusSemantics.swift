@@ -274,6 +274,7 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
   case waiting
   case attentionOther
   case completed
+  case archived
 
   var id: String { rawValue }
 
@@ -285,6 +286,7 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
     case .waiting: return "等待中"
     case .attentionOther: return "暂停与异常"
     case .completed: return "已完成"
+    case .archived: return "已归档"
     }
   }
 
@@ -308,6 +310,8 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
           || dims.executionState == .failed
           || dims.executionState == .unknown)
     case .completed:
+      return dims.goalLifecycle == .completed
+    case .archived:
       return dims.goalLifecycle == .completed
     }
   }
