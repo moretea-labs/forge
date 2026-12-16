@@ -1,9 +1,14 @@
+mod api_turn;
 mod global_activity;
 // One-shot typed IPC adapter for the native SwiftUI client.
 // Reuses the exact Forge MCP and Keychain implementations in main.rs.
 // No daemon, extra token store, shell execution, or general tool gateway.
 use super::*;
-use std::io::{BufRead, Read, Write};
+pub use api_turn::run_api_turn;
+use api_turn::SilentNativeApiHost;
+#[cfg(test)]
+use api_turn::{native_tool_script_for_executable, parse_api_turn_request};
+use std::io::Read;
 
 fn required_bounded(arguments: &Value, field: &str, max_len: usize) -> Result<String, String> {
     let value = arguments
@@ -941,195 +946,6 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         }
         _ => Err("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED".into()),
     }
-}
-
-struct NativeApiTurnRequest {
-    messages: Vec<Value>,
-    repo_id: Option<String>,
-    checkout_id: Option<String>,
-    conversation_id: String,
-    provider: String,
-    model: Option<String>,
-    // Request-scoped ceiling only; the canonical repository AccessPolicy
-    // remains the sole source of write authority.
-    allow_effects: bool,
-}
-
-fn parse_api_turn_request(value: &Value) -> Result<NativeApiTurnRequest, String> {
-    let messages = value
-        .get("messages")
-        .and_then(Value::as_array)
-        .cloned()
-        .ok_or("FORGE_NATIVE_API_MESSAGES_REQUIRED")?;
-    let conversation_id = required(value, "conversationId")?;
-    let repo_id = value
-        .get("repoId")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned);
-    let checkout_id = value
-        .get("checkoutId")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned);
-    let provider = value
-        .get("provider")
-        .and_then(Value::as_str)
-        .unwrap_or("api");
-    let valid_api_profile = provider.strip_prefix("api:").is_some_and(|profile_id| {
-        !profile_id.is_empty()
-            && profile_id.len() <= 64
-            && profile_id
-                .chars()
-                .all(|char| char.is_ascii_alphanumeric() || "._-".contains(char))
-    });
-    if provider != "api" && provider != "codex_chatgpt" && !valid_api_profile {
-        return Err("FORGE_NATIVE_API_PROVIDER_INVALID".into());
-    }
-    let allow_effects = match value.get("allowEffects") {
-        None => true, // Old clients still receive no more than canonical Forge policy.
-        Some(Value::Bool(enabled)) => *enabled,
-        Some(_) => return Err("FORGE_NATIVE_API_EFFECTS_INVALID".into()),
-    };
-    Ok(NativeApiTurnRequest {
-        messages,
-        repo_id,
-        checkout_id,
-        conversation_id,
-        provider: provider.to_string(),
-        model: value
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned),
-        allow_effects,
-    })
-}
-
-fn native_tool_script_for_executable(executable: &Path) -> Result<PathBuf, String> {
-    let macos = executable
-        .parent()
-        .ok_or("FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE")?;
-    let contents = macos
-        .parent()
-        .ok_or("FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE")?;
-    Ok(contents.join("Resources/forge-local-tool.mjs"))
-}
-
-fn write_api_turn_event(value: Value) {
-    let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{value}");
-    let _ = stdout.flush();
-}
-
-struct SilentNativeApiHost;
-impl LocalApiHost for SilentNativeApiHost {
-    fn packaged_tool_script(&self) -> Result<PathBuf, String> {
-        let executable =
-            std::env::current_exe().map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE")?;
-        native_tool_script_for_executable(&executable)
-    }
-    fn emit_tool_progress(&self, _payload: Value) {}
-    fn emit_model_progress(&self, _payload: Value) {}
-}
-
-struct NativeApiHost {
-    sequence: std::sync::atomic::AtomicU64,
-}
-impl LocalApiHost for NativeApiHost {
-    fn packaged_tool_script(&self) -> Result<PathBuf, String> {
-        let executable =
-            std::env::current_exe().map_err(|_| "FORGE_DESKTOP_LOCAL_TOOL_RESOURCE_UNAVAILABLE")?;
-        native_tool_script_for_executable(&executable)
-    }
-
-    fn emit_tool_progress(&self, payload: Value) {
-        write_api_turn_event(
-            json!({ "type":"progress", "data":sequence_local_api_event(payload, &self.sequence) }),
-        );
-    }
-    fn emit_model_progress(&self, payload: Value) {
-        write_api_turn_event(
-            json!({ "type":"progress", "data":sequence_local_api_event(payload, &self.sequence) }),
-        );
-    }
-}
-
-pub fn run_api_turn() -> i32 {
-    let mut first = String::new();
-    let request = (|| -> Result<NativeApiTurnRequest, String> {
-        std::io::stdin()
-            .read_line(&mut first)
-            .map_err(|_| "FORGE_NATIVE_API_READ_FAILED")?;
-        if first.is_empty() || first.len() > 1_048_576 {
-            return Err("FORGE_NATIVE_API_REQUEST_INVALID".into());
-        }
-        let value: Value =
-            serde_json::from_str(first.trim_end()).map_err(|_| "FORGE_NATIVE_API_JSON_INVALID")?;
-        parse_api_turn_request(&value)
-    })();
-    let request = match request {
-        Ok(request) => request,
-        Err(error) => {
-            write_api_turn_event(json!({ "type":"result", "ok":false, "error":error }));
-            return 0;
-        }
-    };
-
-    let (cancel_sender, mut cancel_receiver) = tokio::sync::watch::channel(false);
-    let cancel_reader = cancel_sender.clone();
-    std::thread::spawn(move || {
-        let stdin = std::io::stdin();
-        for line in stdin.lock().lines() {
-            let Ok(line) = line else {
-                break;
-            };
-            let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if value.get("action").and_then(Value::as_str) == Some("cancel") {
-                let _ = cancel_reader.send(true);
-                break;
-            }
-        }
-    });
-
-    // Keep one sender owned by the turn itself. EOF on the parent pipe means
-    // "no more control frames", not "cancel channel failed".
-    let _cancel_channel_lifetime = cancel_sender;
-    let host = NativeApiHost {
-        sequence: std::sync::atomic::AtomicU64::new(0),
-    };
-    let terminal_conversation_id = request.conversation_id.clone();
-    let result = tauri::async_runtime::block_on(async {
-        let repository_effect_access = resolve_repository_effect_access(
-            request.repo_id.as_deref(),
-            request.checkout_id.as_deref(),
-        )
-        .await?;
-        run_local_api_turn(
-            &host,
-            request.messages,
-            request.repo_id,
-            request.checkout_id,
-            request.conversation_id,
-            Some(request.provider),
-            request.model,
-            repository_effect_access && request.allow_effects,
-            &mut cancel_receiver,
-        )
-        .await
-    });
-    host.emit_model_progress(local_api_terminal_progress(
-        &terminal_conversation_id,
-        &result,
-    ));
-    match result {
-        Ok(data) => write_api_turn_event(json!({ "type":"result", "ok":true, "data":data })),
-        Err(error) => write_api_turn_event(json!({ "type":"result", "ok":false, "error":error })),
-    }
-    0
 }
 
 pub fn run() -> i32 {
