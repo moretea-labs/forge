@@ -35,21 +35,21 @@ struct ForgeSidebarContextList: View {
   @State private var botSwitcherPresented = false
   @FocusState private var renameInputFocused: Bool
 
-  private var historyThreads: [ChatThread] {
-    model.activeBotThreads.filter {
-      $0.hasMessages || model.isThreadRunning($0.id) || $0.isPinned == true
+  private func partitionThreads() -> (pinned: [ChatThread], recent: [ChatThread]) {
+    var pinned: [ChatThread] = []
+    var recent: [ChatThread] = []
+    for thread in model.activeBotThreads {
+      if thread.isPinned == true {
+        pinned.append(thread)
+      } else if thread.hasMessages || model.isThreadRunning(thread.id) {
+        recent.append(thread)
+      }
     }
-  }
-
-  private var pinnedThreads: [ChatThread] {
-    historyThreads.filter { $0.isPinned == true }
-  }
-
-  private var recentThreads: [ChatThread] {
-    historyThreads.filter { $0.isPinned != true }
+    return (pinned, recent)
   }
 
   var body: some View {
+    let (pinned, recent) = partitionThreads()
     ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 2) {
         ForgeSidebarToolsSection(
@@ -64,8 +64,8 @@ struct ForgeSidebarContextList: View {
           onOpenSubsystemsCatalog: onOpenSubsystemsCatalog
         )
         botContextHeader
-        if !pinnedThreads.isEmpty {
-          pinnedThreadsSection
+        if !pinned.isEmpty {
+          pinnedThreadsSection(pinned)
         }
         if showProjectsInSidebar {
           ForgeSidebarProjectsSection(
@@ -83,7 +83,7 @@ struct ForgeSidebarContextList: View {
             onAddLocalProject: onAddLocalProject
           )
         }
-        recentThreadsSection
+        recentThreadsSection(recent, hasPinned: !pinned.isEmpty)
       }
       .padding(.horizontal, 8)
       .padding(.top, 4)
@@ -234,7 +234,7 @@ struct ForgeSidebarContextList: View {
   // MARK: - Pinned Threads
 
   @ViewBuilder
-  private var pinnedThreadsSection: some View {
+  private func pinnedThreadsSection(_ pinnedThreads: [ChatThread]) -> some View {
     sidebarSectionHeader("已置顶")
     ForEach(pinnedThreads) { item in
       threadRow(item)
@@ -244,12 +244,12 @@ struct ForgeSidebarContextList: View {
   // MARK: - Recent Threads
 
   @ViewBuilder
-  private var recentThreadsSection: some View {
+  private func recentThreadsSection(_ recentThreads: [ChatThread], hasPinned: Bool) -> some View {
     let limit = showAllRecentThreads ? recentThreads.count : 18
     let visibleThreads = Array(recentThreads.prefix(limit))
 
     sidebarSectionHeader("最近对话")
-    if recentThreads.isEmpty && pinnedThreads.isEmpty {
+    if recentThreads.isEmpty && !hasPinned {
       Text("暂无历史对话")
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)

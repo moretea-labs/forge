@@ -52,7 +52,7 @@ struct BrowserWorkspaceView: View {
               findBarShown.toggle()
             }
             .keyboardShortcut("f", modifiers: .command)
-            BrowserPageToolsMenu(store: store, notice: $errorNotice)
+            BrowserPageToolsMenu(store: store, notice: $errorNotice, infoNotice: $infoNotice)
           }
           BrowserBookmarksToolbarButton(store: store, bookmarkStore: store.bookmarkStore)
           BrowserHistoryToolbarButton(store: store, historyStore: store.historyStore)

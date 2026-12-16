@@ -41,20 +41,21 @@ struct BotChatView: View {
     botStreamStore.items(for: model.selectedThreadId)
   }
 
-  private var isEmptyHero: Bool {
-    messages.isEmpty && !model.isActiveThreadBusy && model.activePendingBotFollowUps.isEmpty
-      && inlineSystemItems.isEmpty
-  }
-
-  private var headerTitle: String {
-    guard !isEmptyHero else { return "" }
-    let raw = model.thread?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return raw.isEmpty ? model.activeBot.name : raw
-  }
-
   var body: some View {
+    let currentMessages = messages
+    let currentPendingDecisionCards = pendingDecisionCards
+    let currentInlineSystemItems = inlineSystemItems
+    let emptyHero =
+      currentMessages.isEmpty && !model.isActiveThreadBusy && model.activePendingBotFollowUps.isEmpty
+      && currentInlineSystemItems.isEmpty
+    let title: String = {
+      guard !emptyHero else { return "" }
+      let raw = model.thread?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return raw.isEmpty ? model.activeBot.name : raw
+    }()
+
     ForgePageShell(
-      title: headerTitle,
+      title: title,
       metaBadge: nil,
       showHeaderDivider: false,
       headerHeight: 40,
@@ -66,29 +67,30 @@ struct BotChatView: View {
       leadingExtra: {
       },
       trailing: {
-        botHeaderControls
+        botHeaderControls(
+          hasMessages: !currentMessages.isEmpty,
+          hasPendingDecisionCards: !currentPendingDecisionCards.isEmpty
+        )
       },
       content: {
         VStack(spacing: 0) {
-          if isEmptyHero {
+          if emptyHero {
+            let recentThread = model.activeBotThreads.first(where: {
+              !$0.messages.isEmpty
+                && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            })
             VStack(spacing: 22) {
               Spacer(minLength: 16)
               BotEmptyHeroView(
                 activeContextName: model.semanticProject?.displayName ?? model.project?.displayName
                   ?? model.projects.first?.displayName,
-                recentThreadTitle: model.activeBotThreads.first(where: {
-                  !$0.messages.isEmpty
-                    && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                })?.title,
-                recentThreadId: model.activeBotThreads.first(where: {
-                  !$0.messages.isEmpty
-                    && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                })?.id,
+                recentThreadTitle: recentThread?.title,
+                recentThreadId: recentThread?.id,
                 isTyping: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 mascotStyle: model.activeBotMascotStyle,
                 hasConfiguredProvider: model.hasConfiguredModelProvider,
                 namespace: botStageNamespace,
-                pendingDecisionCards: pendingDecisionCards,
+                pendingDecisionCards: currentPendingDecisionCards,
                 onSelectStarter: { model.draft = $0 },
                 onSendStarter: { prompt in
                   model.draft = prompt
@@ -133,12 +135,28 @@ struct BotChatView: View {
                 }
               ) {
                 LazyVStack(alignment: .leading, spacing: 28) {
-                  let visibleMessages = Array(windowModel.visibleSlice(from: messages))
+                  let visibleMessages = Array(windowModel.visibleSlice(from: currentMessages))
                   let hiddenBefore = windowModel.loadedRange.lowerBound
-                  let hiddenAfter = max(0, messages.count - windowModel.loadedRange.upperBound)
+                  let hiddenAfter = max(0, currentMessages.count - windowModel.loadedRange.upperBound)
+                  let visibleIds = Set(visibleMessages.map(\.id))
+                  let (anchoredByMessageId, trailingCards): (
+                    [String: [BotInlineSystemItem]], [BotInlineSystemItem]
+                  ) = {
+                    var anchored: [String: [BotInlineSystemItem]] = [:]
+                    var trailing: [BotInlineSystemItem] = []
+                    for item in currentInlineSystemItems {
+                      if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
+                        anchored[afterId, default: []].append(item)
+                      } else {
+                        trailing.append(item)
+                      }
+                    }
+                    return (anchored, trailing)
+                  }()
                   ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
                     windowModel.loadOlderSegment(
-                      totalCount: messages.count, messages: messages, scrollProxy: proxy)
+                      totalCount: currentMessages.count, messages: currentMessages,
+                      scrollProxy: proxy)
                   }
                   ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { idx, message in
                     let prevRole = idx > 0 ? visibleMessages[idx - 1].role : nil
@@ -158,25 +176,22 @@ struct BotChatView: View {
                         message: message,
                         showAvatar: showAvatar,
                         isLatestAssistant: isLastMsg,
-                        hasPendingDecision: isLastMsg && !pendingDecisionCards.isEmpty,
+                        hasPendingDecision: isLastMsg && !currentPendingDecisionCards.isEmpty,
                         onPreviewComponent: { previewingComponent = $0 }
                       )
                       .id(message.id)
                     }
 
-                    let anchoredCards = inlineSystemItems.filter { $0.afterMessageId == message.id }
-                    ForEach(anchoredCards) { card in
-                      BotInlineSystemCardView(
-                        item: card, showAvatar: true, context: inlineCardContext(for: card)
-                      )
-                      .id(card.id)
+                    if let anchoredCards = anchoredByMessageId[message.id] {
+                      ForEach(anchoredCards) { card in
+                        BotInlineSystemCardView(
+                          item: card, showAvatar: true, context: inlineCardContext(for: card)
+                        )
+                        .id(card.id)
+                      }
                     }
                   }
 
-                  let visibleIds = Set(visibleMessages.map(\.id))
-                  let trailingCards = inlineSystemItems.filter { item in
-                    item.afterMessageId == nil || !visibleIds.contains(item.afterMessageId ?? "")
-                  }
                   ForEach(trailingCards) { card in
                     BotInlineSystemCardView(
                       item: card, showAvatar: true, context: inlineCardContext(for: card)
@@ -186,21 +201,23 @@ struct BotChatView: View {
 
                   ConversationSegmentBottomBar(
                     hiddenAfter: hiddenAfter,
-                    onLoadNewer: { windowModel.loadNewerSegment(totalCount: messages.count) },
+                    onLoadNewer: {
+                      windowModel.loadNewerSegment(totalCount: currentMessages.count)
+                    },
                     onJumpLatest: {
                       windowModel.jumpToLatest(
-                        totalCount: messages.count, scrollProxy: proxy,
-                        lastMessageId: messages.last?.id)
+                        totalCount: currentMessages.count, scrollProxy: proxy,
+                        lastMessageId: currentMessages.last?.id)
                     }
                   )
 
                   if windowModel.isAnchoredToTail {
-                    if !pendingDecisionCards.isEmpty
+                    if !currentPendingDecisionCards.isEmpty
                       || !botStreamStore.decisionReceipts(forBot: model.selectedBotId).isEmpty
                     {
                       BotDecisionCardsSection(
                         model: model,
-                        pendingDecisionCards: pendingDecisionCards,
+                        pendingDecisionCards: currentPendingDecisionCards,
                         isBotMode: true
                       )
                       .id("decisions")
@@ -216,7 +233,7 @@ struct BotChatView: View {
                         mascotStyle: model.activeBotMascotStyle,
                         streamState: model.streamState(for: model.selectedThreadId),
                         extensionHost: extensionHost,
-                        hasPendingDecision: !pendingDecisionCards.isEmpty,
+                        hasPendingDecision: !currentPendingDecisionCards.isEmpty,
                         namespace: botStageNamespace
                       )
                       .id("streaming")
@@ -300,7 +317,7 @@ struct BotChatView: View {
                   windowModel.jumpToMessageId(targetId, in: messages, scrollProxy: proxy)
                 }
               }
-              .onChange(of: pendingDecisionCards.count) { count in
+              .onChange(of: currentPendingDecisionCards.count) { count in
                 guard count > 0 else { return }
                 proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
               }
@@ -318,7 +335,7 @@ struct BotChatView: View {
             }
           }
 
-          if !isEmptyHero {
+          if !emptyHero {
             composerDock
               .matchedGeometryEffect(id: "bot.composer.dock", in: botStageNamespace)
               .frame(maxWidth: contentMaxWidth)
@@ -328,7 +345,7 @@ struct BotChatView: View {
               .frame(maxWidth: .infinity)
           }
         }
-        .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isEmptyHero)
+        .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: emptyHero)
         .background {
           if showRoutingPopover || showProjectPopover {
             Color.black.opacity(0.001)
@@ -417,7 +434,10 @@ struct BotChatView: View {
 
   // MARK: - Quiet Header Controls
 
-  private var botHeaderControls: some View {
+  private func botHeaderControls(
+    hasMessages: Bool,
+    hasPendingDecisionCards: Bool
+  ) -> some View {
     let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
     return HStack(spacing: 6) {
       BrowserPaneHeaderToggleButton()
@@ -453,7 +473,7 @@ struct BotChatView: View {
         }
       }
 
-      if !messages.isEmpty || !model.draft.isEmpty {
+      if hasMessages || !model.draft.isEmpty {
         ForgeFlatIconButton(
           systemName: "square.and.pencil",
           helpText: "当前 Bot 新对话 (⌘N)"
@@ -479,7 +499,7 @@ struct BotChatView: View {
             .lineLimit(1)
 
           let totalInboxPending = model.cachedPendingDecisionCards.count
-          if !pendingDecisionCards.isEmpty || totalInboxPending > 0 {
+          if hasPendingDecisionCards || totalInboxPending > 0 {
             Circle()
               .fill(theme.semantic.decision.color)
               .frame(width: 6, height: 6)

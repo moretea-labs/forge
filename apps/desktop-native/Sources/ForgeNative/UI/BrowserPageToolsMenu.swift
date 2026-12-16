@@ -5,6 +5,7 @@ import SwiftUI
 struct BrowserPageToolsMenu: View {
   @ObservedObject var store: ForgeBrowserStore
   @Binding var notice: String?
+  @Binding var infoNotice: String?
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -50,7 +51,8 @@ struct BrowserPageToolsMenu: View {
       do {
         let res = try await store.exportPDF(tabId: tabId, filename: nil, asBase64: false)
         if let path = res["localPath"] as? String {
-          notice = "已导出 PDF：\(URL(fileURLWithPath: path).lastPathComponent)"
+          notice = nil
+          infoNotice = "已导出 PDF：\(URL(fileURLWithPath: path).lastPathComponent)"
           NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
       } catch {

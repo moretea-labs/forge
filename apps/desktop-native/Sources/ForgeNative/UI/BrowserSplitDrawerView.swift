@@ -15,9 +15,11 @@ struct BrowserSplitDrawerView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @SceneStorage("forge.v3.browserSplitWidth") private var drawerWidth: Double = 440
   @State private var dragStartWidth: Double?
+  @State private var hoveringResizeHandle = false
   @State private var findBarShown = false
   @State private var sendingToBot = false
   @State private var errorNotice: String?
+  @State private var infoNotice: String?
   @FocusState private var addressFocused: Bool
 
   private var clampedWidth: CGFloat {
@@ -56,17 +58,21 @@ struct BrowserSplitDrawerView: View {
             .frame(height: 0.5)
         }
 
-        if let errorNotice {
+        if let notice = errorNotice ?? infoNotice {
+          let isError = errorNotice != nil
           HStack(spacing: 6) {
-            Text(errorNotice)
+            Text(notice)
               .font(.system(size: 11.5))
-              .foregroundStyle(theme.semantic.failed.color)
+              .foregroundStyle(isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
               .lineLimit(2)
             Spacer()
-            Button("关闭") { self.errorNotice = nil }
-              .buttonStyle(.plain)
-              .font(.system(size: 11, weight: .medium))
-              .foregroundStyle(theme.ink.secondary.color)
+            Button("关闭") {
+              self.errorNotice = nil
+              self.infoNotice = nil
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
           }
           .padding(.horizontal, 10)
           .padding(.vertical, 5)
@@ -101,7 +107,19 @@ struct BrowserSplitDrawerView: View {
     .frame(maxHeight: .infinity)
     .contentShape(Rectangle())
     .onHover { hovering in
-      if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+      if hovering, !hoveringResizeHandle {
+        hoveringResizeHandle = true
+        NSCursor.resizeLeftRight.push()
+      } else if !hovering, hoveringResizeHandle {
+        hoveringResizeHandle = false
+        NSCursor.pop()
+      }
+    }
+    .onDisappear {
+      if hoveringResizeHandle {
+        hoveringResizeHandle = false
+        NSCursor.pop()
+      }
     }
     .gesture(
       DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -157,12 +175,13 @@ struct BrowserSplitDrawerView: View {
         }
       }
       .padding(.horizontal, 8)
+      .frame(minWidth: 72, maxWidth: .infinity)
       .frame(height: 26)
-      .frame(maxWidth: .infinity)
       .background(
         theme.surfaces.controlSecondary.color,
         in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
       )
+      .layoutPriority(-1)
 
       if onContinueInBot != nil, store.activeTab != nil {
         ForgeFlatIconButton(
@@ -179,7 +198,7 @@ struct BrowserSplitDrawerView: View {
           findBarShown.toggle()
         }
         BrowserDiagnosticsToolbarButton(store: store, onContinueInBot: onContinueInBot)
-        BrowserPageToolsMenu(store: store, notice: $errorNotice)
+        BrowserPageToolsMenu(store: store, notice: $errorNotice, infoNotice: $infoNotice)
       }
 
       ForgeFlatIconButton(systemName: "plus", helpText: "新建标签页") {
@@ -222,8 +241,11 @@ struct BrowserSplitDrawerView: View {
             } label: {
               ForgeIcon(systemName: "xmark", size: 9)
                 .foregroundStyle(theme.ink.tertiary.color)
+                .frame(width: 16, height: 16)
+                .forgeHoverFill(cornerRadius: 4)
             }
             .buttonStyle(.plain)
+            .help("关闭标签页")
           }
           .padding(.horizontal, 8)
           .frame(height: 24)

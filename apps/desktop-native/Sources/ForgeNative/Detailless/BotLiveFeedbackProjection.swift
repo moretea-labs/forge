@@ -149,6 +149,10 @@ enum BotLiveFeedbackProjection {
     return "已自动切至 \(actual)"
   }
 
+  private static let inlineCodeRegex = try? NSRegularExpression(
+    pattern: #"`([a-zA-Z0-9._-]{2,64})`"#
+  )
+
   /// Extracts component IDs that were saved/updated during this assistant turn so Bot chat
   /// can surface an inline preview/verification bar without exposing raw tool logs.
   static func updatedComponentIds(for message: ChatMessage) -> [String] {
@@ -156,9 +160,7 @@ enum BotLiveFeedbackProjection {
     let savedByTool = events.contains {
       $0.phase == "tool" && $0.label.contains("ext_save_component") && $0.status == "completed"
     }
-    guard savedByTool else { return [] }
-    let pattern = #"`([a-zA-Z0-9._-]{2,64})`"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+    guard savedByTool, let regex = inlineCodeRegex else { return [] }
     let ns = message.text as NSString
     let matches = regex.matches(in: message.text, range: NSRange(location: 0, length: ns.length))
     var seen = Set<String>()

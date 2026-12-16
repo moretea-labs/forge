@@ -4,6 +4,7 @@ import SwiftUI
 struct SidebarResizeHandle: View {
   @Binding var sidebarWidth: Double
   @State private var dragStartSidebarWidth: Double?
+  @State private var hoveringHandle = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     Rectangle()
@@ -11,7 +12,19 @@ struct SidebarResizeHandle: View {
       .frame(width: 6)
       .contentShape(Rectangle())
       .onHover { hovering in
-        if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        if hovering, !hoveringHandle {
+          hoveringHandle = true
+          NSCursor.resizeLeftRight.push()
+        } else if !hovering, hoveringHandle {
+          hoveringHandle = false
+          NSCursor.pop()
+        }
+      }
+      .onDisappear {
+        if hoveringHandle {
+          hoveringHandle = false
+          NSCursor.pop()
+        }
       }
       .gesture(
         DragGesture(minimumDistance: 1, coordinateSpace: .global)

@@ -44,28 +44,20 @@ struct BotComposerPanel: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var builtInSlashSuggestions: [BotSlashCommandSpec] {
-    BotLocalIntentRouter.matchingSlashCommands(for: composerState.text).filter {
+  private func computeSuggestions() -> ([BotSlashCommandSpec], [AgentCommandExtensionItem]) {
+    guard !slashPopupDismissed else { return ([], []) }
+    let builtIn = BotLocalIntentRouter.matchingSlashCommands(for: composerState.text).filter {
       clientMode == .bot || $0.command == "/browser"
     }
-  }
-
-  private var commandSuggestions: [AgentCommandExtensionItem] {
-    NativeWorkspace.commandSuggestions(
-      draft: composerState.text,
-      commands: model.currentAgentCommands
-    )
-  }
-
-  private var totalSuggestionCount: Int {
-    builtInSlashSuggestions.count + commandSuggestions.count
-  }
-
-  private var showsSuggestionsBar: Bool {
-    !slashPopupDismissed && totalSuggestionCount > 0
+    let custom = NativeWorkspace.commandSuggestions(
+      draft: composerState.text, commands: model.currentAgentCommands)
+    return (builtIn, custom)
   }
 
   var body: some View {
+    let (builtInSpecs, customCommands) = computeSuggestions()
+    let totalSuggestions = builtInSpecs.count + customCommands.count
+    let showsSuggestions = totalSuggestions > 0
     VStack(alignment: .leading, spacing: 6) {
       if clientMode == .agent || showProjectPopover {
         BotProjectPickerPopover(
@@ -82,7 +74,6 @@ struct BotComposerPanel: View {
         )
         .zIndex(20)
       }
-
       if let activeError = voiceDictation.error ?? model.error, !activeError.isEmpty {
         composerErrorBanner(activeError)
       }
@@ -90,11 +81,10 @@ struct BotComposerPanel: View {
         VoiceRecordingStrip(
           voiceDictation: voiceDictation, finishVoiceDictation: finishVoiceDictation)
       }
-      if showsSuggestionsBar {
+      if showsSuggestions {
         BotComposerSuggestionsBar(
-          builtInSpecs: builtInSlashSuggestions,
-          customCommands: commandSuggestions,
-          highlightedIndex: min(highlightedSlashIndex, max(0, totalSuggestionCount - 1)),
+          builtInSpecs: builtInSpecs, customCommands: customCommands,
+          highlightedIndex: min(highlightedSlashIndex, max(0, totalSuggestions - 1)),
           onSelectBuiltIn: { spec in
             composerState.text = spec.command
             slashPopupDismissed = false
@@ -106,7 +96,7 @@ struct BotComposerPanel: View {
           }
         )
       }
-      composerBar
+      composerBar(builtInSpecs: builtInSpecs, customCommands: customCommands)
         .onChange(of: model.selectedThreadId) { _ in oneOffModelOverride = nil }
         .onChange(of: composerState.text) { _ in
           highlightedSlashIndex = 0
@@ -122,8 +112,12 @@ struct BotComposerPanel: View {
     }
   }
 
-  private var composerBar: some View {
-    VStack(alignment: .leading, spacing: 8) {
+  private func composerBar(
+    builtInSpecs: [BotSlashCommandSpec], customCommands: [AgentCommandExtensionItem]
+  ) -> some View {
+    let totalSuggestions = builtInSpecs.count + customCommands.count
+    let showsSuggestions = totalSuggestions > 0
+    return VStack(alignment: .leading, spacing: 8) {
       if !model.pendingContextPaths.isEmpty || !model.pendingImageURLs.isEmpty
         || !model.selectedSkillIds.isEmpty
       {
@@ -195,20 +189,25 @@ struct BotComposerPanel: View {
       .focused($isComposerFocused)
       .accessibilityIdentifier("agent.composer")
       .forgeSlashKeyboardNavigation(
-        enabled: showsSuggestionsBar && totalSuggestionCount > 0,
+        enabled: showsSuggestions,
         onMoveUp: {
-          highlightedSlashIndex =
-            (highlightedSlashIndex - 1 + totalSuggestionCount) % totalSuggestionCount
+          guard totalSuggestions > 0 else { return }
+          highlightedSlashIndex = (highlightedSlashIndex - 1 + totalSuggestions) % totalSuggestions
         },
         onMoveDown: {
-          highlightedSlashIndex = (highlightedSlashIndex + 1) % totalSuggestionCount
+          guard totalSuggestions > 0 else { return }
+          highlightedSlashIndex = (highlightedSlashIndex + 1) % totalSuggestions
         },
-        onTabComplete: { applyHighlightedSuggestion(execute: false) },
+        onTabComplete: {
+          applyHighlightedSuggestion(builtInSpecs, customCommands, execute: false)
+        },
         onDismiss: { slashPopupDismissed = true }
       )
       .onSubmit {
         guard !voiceDictation.blocksSend else { return }
-        if showsSuggestionsBar, applyHighlightedSuggestion(execute: true) { return }
+        if showsSuggestions, applyHighlightedSuggestion(builtInSpecs, customCommands, execute: true) {
+          return
+        }
         let trimmed = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !model.pendingImageURLs.isEmpty else { return }
         if clientMode == .bot {
@@ -609,19 +608,23 @@ struct BotComposerPanel: View {
     }
   }
 
-  private func applyHighlightedSuggestion(execute: Bool) -> Bool {
-    let idx = min(highlightedSlashIndex, max(0, totalSuggestionCount - 1))
-    if idx < builtInSlashSuggestions.count {
-      let spec = builtInSlashSuggestions[idx]
+  private func applyHighlightedSuggestion(
+    _ builtInSpecs: [BotSlashCommandSpec], _ customCommands: [AgentCommandExtensionItem], execute: Bool
+  ) -> Bool {
+    let total = builtInSpecs.count + customCommands.count
+    guard total > 0 else { return false }
+    let idx = min(highlightedSlashIndex, total - 1)
+    if idx < builtInSpecs.count {
+      let spec = builtInSpecs[idx]
       composerState.text = spec.command
       if execute {
         Task { await model.sendOrAppendInBot() }
       }
       return true
     }
-    let customIdx = idx - builtInSlashSuggestions.count
-    if customIdx >= 0 && customIdx < commandSuggestions.count {
-      model.prepareCommand(commandSuggestions[customIdx])
+    let customIdx = idx - builtInSpecs.count
+    if customIdx >= 0 && customIdx < customCommands.count {
+      model.prepareCommand(customCommands[customIdx])
       return true
     }
     return false

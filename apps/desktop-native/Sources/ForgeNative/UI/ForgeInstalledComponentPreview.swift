@@ -163,10 +163,14 @@ struct ForgeInstalledComponentPreview: View {
     return copy
   }
 
+  private static let placeholderRegex = try? NSRegularExpression(
+    pattern: #"\{\{([A-Za-z_][A-Za-z0-9_.-]{0,63})\}\}"#
+  )
+
   static func syntheticPayload(for manifest: ForgeComponentManifest) -> ForgeComponentPayload? {
     guard manifest.renderer == .declarativeJSON,
       manifest.template.utf8.count <= 65_536,
-      let regex = try? NSRegularExpression(pattern: #"\{\{([A-Za-z_][A-Za-z0-9_.-]{0,63})\}\}"#)
+      let regex = placeholderRegex
     else { return nil }
     let text = manifest.template as NSString
     let keys = regex.matches(
