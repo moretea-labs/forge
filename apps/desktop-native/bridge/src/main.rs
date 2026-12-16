@@ -1345,23 +1345,42 @@ async fn read_project_autopilot_statuses(
         || requirement_ids.is_empty() || requirement_ids.len() > 100 {
         return Err("FORGE_DESKTOP_AUTOPILOT_STATUS_ARGUMENT_INVALID".to_string());
     }
-    let mut statuses = serde_json::Map::new();
+    let mut unique_ids = Vec::with_capacity(requirement_ids.len());
+    let mut seen = std::collections::HashSet::with_capacity(requirement_ids.len());
     for requirement_id in requirement_ids {
         if requirement_id.trim().is_empty() || requirement_id.len() > 256 {
             return Err("FORGE_DESKTOP_AUTOPILOT_STATUS_ARGUMENT_INVALID".to_string());
         }
-        if statuses.contains_key(&requirement_id) { continue; }
-        let status = match call_project_semantics_tool(json!({
-            "repo_id": repo_id.clone(),
-            "checkout_id": checkout_id.clone(),
-            "requirement_id": requirement_id.clone(),
-            "operation": "autopilot_status",
-            "request_id": request_id("project-autopilot-status")
-        })).await {
-            Ok(value) => semantic_facade_data(value),
-            Err(error) => json!({ "error": error }),
-        };
-        statuses.insert(requirement_id, status);
+        if seen.insert(requirement_id.clone()) {
+            unique_ids.push(requirement_id);
+        }
+    }
+    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+    let mut join_set = tokio::task::JoinSet::new();
+    for requirement_id in unique_ids {
+        let permit_sem = semaphore.clone();
+        let repo_id = repo_id.clone();
+        let checkout_id = checkout_id.clone();
+        join_set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await.ok();
+            let status = match call_project_semantics_tool(json!({
+                "repo_id": repo_id,
+                "checkout_id": checkout_id,
+                "requirement_id": requirement_id.clone(),
+                "operation": "autopilot_status",
+                "request_id": request_id("project-autopilot-status")
+            })).await {
+                Ok(value) => semantic_facade_data(value),
+                Err(error) => json!({ "error": error }),
+            };
+            (requirement_id, status)
+        });
+    }
+    let mut statuses = serde_json::Map::new();
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((requirement_id, status)) = joined {
+            statuses.insert(requirement_id, status);
+        }
     }
     Ok(json!({ "statuses": statuses }))
 }

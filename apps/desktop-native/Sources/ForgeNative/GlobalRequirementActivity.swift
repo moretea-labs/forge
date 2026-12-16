@@ -63,32 +63,78 @@ extension NativeWorkspace {
     globalActivityLoading = true
     defer { globalActivityLoading = false }
     do {
+      try Task.checkCancellation()
+      let firstResponse = try await ForgeBridge.request(
+        "read_global_requirements", ["limit": 100, "offset": 0]
+      )
+      let firstData = firstResponse["data"] as? [String: Any] ?? firstResponse
+      guard let firstRows = firstData["requirements"] as? [[String: Any]],
+        let total = firstData["totalCount"] as? Int, total >= 0, total <= 1000,
+        let firstMore = firstData["hasMore"] as? Bool,
+        firstData["offset"] as? Int == 0,
+        firstRows.count <= 100
+      else { throw ForgeBridgeError.invalidResponse }
+
       var records: [ForgeRecord] = []
+      records.reserveCapacity(total)
       var seen = Set<String>()
-      var expectedTotal: Int?
-      while true {
-        try Task.checkCancellation()
-        let response = try await ForgeBridge.request(
-          "read_global_requirements", ["limit": 100, "offset": records.count]
-        )
-        let data = response["data"] as? [String: Any] ?? response
-        guard let rows = data["requirements"] as? [[String: Any]],
-          let total = data["totalCount"] as? Int, total >= 0, total <= 1000,
-          let more = data["hasMore"] as? Bool,
-          data["offset"] as? Int == records.count,
-          expectedTotal == nil || expectedTotal == total,
-          rows.count <= 100
+      seen.reserveCapacity(total)
+      for row in firstRows {
+        guard let record = Self.globalActivityRecord(row), seen.insert(record.recordId).inserted
         else { throw ForgeBridgeError.invalidResponse }
-        expectedTotal = total
-        for row in rows {
-          guard let record = Self.globalActivityRecord(row), seen.insert(record.recordId).inserted
-          else { throw ForgeBridgeError.invalidResponse }
-          records.append(record)
+        records.append(record)
+      }
+      guard records.count <= total, firstMore == (records.count < total)
+      else { throw ForgeBridgeError.invalidResponse }
+
+      if firstMore {
+        guard !firstRows.isEmpty else { throw ForgeBridgeError.invalidResponse }
+        // Show the 100 most recently updated items immediately on cold load
+        // while remaining pages fetch in parallel.
+        if globalActivityRecords.isEmpty {
+          globalActivityRecords = records
+          globalActivityError = nil
         }
-        guard records.count <= total, more == (records.count < total)
-        else { throw ForgeBridgeError.invalidResponse }
-        if !more { break }
-        guard !rows.isEmpty else { throw ForgeBridgeError.invalidResponse }
+        let step = firstRows.count
+        let offsets = stride(from: step, to: total, by: step).map { $0 }
+        let remainingPages = try await withThrowingTaskGroup(
+          of: (Int, [[String: Any]], Int, Bool, Int).self
+        ) { group in
+          for offset in offsets {
+            group.addTask {
+              try Task.checkCancellation()
+              let resp = try await ForgeBridge.request(
+                "read_global_requirements", ["limit": 100, "offset": offset]
+              )
+              let data = resp["data"] as? [String: Any] ?? resp
+              guard let rows = data["requirements"] as? [[String: Any]],
+                let pageTotal = data["totalCount"] as? Int,
+                let more = data["hasMore"] as? Bool,
+                let pageOffset = data["offset"] as? Int,
+                rows.count <= 100
+              else { throw ForgeBridgeError.invalidResponse }
+              return (offset, rows, pageTotal, more, pageOffset)
+            }
+          }
+          var collected: [(Int, [[String: Any]], Int, Bool, Int)] = []
+          collected.reserveCapacity(offsets.count)
+          for try await page in group {
+            collected.append(page)
+          }
+          return collected.sorted { $0.0 < $1.0 }
+        }
+        for (expectedOffset, rows, pageTotal, more, pageOffset) in remainingPages {
+          guard pageOffset == expectedOffset, pageTotal == total,
+            expectedOffset == records.count
+          else { throw ForgeBridgeError.invalidResponse }
+          for row in rows {
+            guard let record = Self.globalActivityRecord(row), seen.insert(record.recordId).inserted
+            else { throw ForgeBridgeError.invalidResponse }
+            records.append(record)
+          }
+          guard records.count <= total, more == (records.count < total)
+          else { throw ForgeBridgeError.invalidResponse }
+        }
       }
       try Task.checkCancellation()
       globalActivityRecords = records

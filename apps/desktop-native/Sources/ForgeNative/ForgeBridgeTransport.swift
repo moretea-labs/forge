@@ -185,24 +185,58 @@ final class ForgeBridgeChildProcess: @unchecked Sendable {
 
 actor ForgeBridgeReadCoalescer {
   static let shared = ForgeBridgeReadCoalescer()
+  static let defaultCacheTTLSeconds: TimeInterval = 2.0
+
+  private struct CacheEntry {
+    let data: Data
+    let expiresAt: Date
+  }
+
   private var inFlight: [String: Task<Data, Error>] = [:]
+  private var recentCache: [String: CacheEntry] = [:]
 
   static func isCoalesceable(_ name: String) -> Bool {
     name.hasPrefix("read_") || name == "project_list" || name == "project_get"
       || name == "ext_catalog"
   }
 
+  static func timeoutSeconds(for operation: String) -> TimeInterval {
+    if operation == "read_connection_status" || operation == "read_github_project_items" {
+      return 25
+    }
+    if isCoalesceable(operation) {
+      return 20
+    }
+    return ForgeBridgePersistentWorker.defaultTimeoutSeconds
+  }
+
+  func invalidateAll() {
+    recentCache.removeAll()
+  }
+
   func run(
     key: String,
+    ttlSeconds: TimeInterval = ForgeBridgeReadCoalescer.defaultCacheTTLSeconds,
     operation: @Sendable @escaping () async throws -> Data
   ) async throws -> Data {
+    let now = Date()
+    if ttlSeconds > 0, let cached = recentCache[key], cached.expiresAt > now {
+      return cached.data
+    }
     if let existing = inFlight[key] {
       return try await existing.value
     }
     let task = Task { try await operation() }
     inFlight[key] = task
     defer { inFlight[key] = nil }
-    return try await task.value
+    let data = try await task.value
+    if ttlSeconds > 0 {
+      if recentCache.count >= 64 {
+        recentCache = recentCache.filter { $0.value.expiresAt > now }
+      }
+      recentCache[key] = CacheEntry(data: data, expiresAt: Date().addingTimeInterval(ttlSeconds))
+    }
+    return data
   }
 }
 

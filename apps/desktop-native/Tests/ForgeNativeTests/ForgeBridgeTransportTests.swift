@@ -32,4 +32,43 @@ final class ForgeBridgeTransportTests: XCTestCase {
     }
     await worker.shutdown()
   }
+
+  func testReadCoalescerCachesWithinTTLAndInvalidatesOnMutation() async throws {
+    let coalescer = ForgeBridgeReadCoalescer()
+    let counter = LockedCounter()
+    let first = try await coalescer.run(key: "read_projects:{}", ttlSeconds: 5) {
+      let n = counter.increment()
+      return Data("{"n":\(n)}".utf8)
+    }
+    let second = try await coalescer.run(key: "read_projects:{}", ttlSeconds: 5) {
+      let n = counter.increment()
+      return Data("{"n":\(n)}".utf8)
+    }
+    XCTAssertEqual(first, second)
+    XCTAssertEqual(counter.value, 1)
+
+    await coalescer.invalidateAll()
+    let third = try await coalescer.run(key: "read_projects:{}", ttlSeconds: 5) {
+      let n = counter.increment()
+      return Data("{"n":\(n)}".utf8)
+    }
+    XCTAssertNotEqual(first, third)
+    XCTAssertEqual(counter.value, 2)
+  }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  var value: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return count
+  }
+  func increment() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    count += 1
+    return count
+  }
 }

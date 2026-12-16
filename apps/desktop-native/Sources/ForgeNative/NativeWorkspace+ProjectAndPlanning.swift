@@ -139,12 +139,13 @@ extension NativeWorkspace {
 
   func readPlanningRecords(projectId: String?, repoId: String?) async throws -> [ForgeRecord] {
     let scope = Self.planningScopeArguments(projectId: projectId, repoId: repoId)
-    let requirementResult = try await ForgeBridge.request("read_project_requirement_list", scope)
+    async let requirementResultTask = ForgeBridge.request("read_project_requirement_list", scope)
+    async let planResultTask = ForgeBridge.request("read_project_plan_list", scope)
+    let (requirementResult, planResult) = try await (requirementResultTask, planResultTask)
     let requirementData = requirementResult["data"] as? [String: Any] ?? requirementResult
     guard let requirementRows = requirementData["requirements"] as? [[String: Any]] else {
       throw ForgeBridgeError.invalidResponse
     }
-    let planResult = try await ForgeBridge.request("read_project_plan_list", scope)
     let planData = planResult["data"] as? [String: Any] ?? planResult
     guard let planRows = planData["plans"] as? [[String: Any]] else {
       throw ForgeBridgeError.invalidResponse

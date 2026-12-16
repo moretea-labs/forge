@@ -391,26 +391,32 @@ extension NativeWorkspace {
     async let semanticRefresh = refreshSemanticProjects()
     _ = await (repositoryRefresh, semanticRefresh)
     guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
-    if !settingsLoading {
-      // Agent repository context is owned by the selected ChatThread. Do not
-      // fabricate a binding from preferredRepoId for an unbound conversation.
-      let settingsValue = try? await ForgeBridge.request("read_local_api_settings")
-      guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
-      if let settingsValue, let parsed = Self.localApiSettingsDetail(settingsValue) {
-        localApiSettings = parsed
-      }
-      let connectionValue = try? await ForgeBridge.request("read_connection_status")
-      guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
-      if let connectionValue, let parsed = Self.controllerConnectionDetail(connectionValue) {
-        connectionStatus = parsed
+
+    let shouldLoadSettings = !settingsLoading
+    async let settingsTask: [String: Any]? = shouldLoadSettings
+      ? (try? await ForgeBridge.request("read_local_api_settings")) : nil
+    async let projectTask: Void = refreshProject()
+    async let requestsTask: Void = loadUserRequests()
+    let (settingsValue, _, _) = await (settingsTask, projectTask, requestsTask)
+    guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
+    if let settingsValue, let parsed = Self.localApiSettingsDetail(settingsValue) {
+      localApiSettings = parsed
+    }
+    initialRefreshCompleted = true
+    error = nil
+
+    // Defer slow controller connection probe (which invokes external CLI/tunnel checks)
+    // so it never blocks workspace startup or stalls concurrent page queries.
+    if shouldLoadSettings && connectionStatus == nil {
+      Task { @MainActor [weak self] in
+        guard let self, self.workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
+        let connectionValue = try? await ForgeBridge.request("read_connection_status")
+        guard self.workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
+        if let connectionValue, let parsed = Self.controllerConnectionDetail(connectionValue) {
+          self.connectionStatus = parsed
+        }
       }
     }
-    await refreshProject()
-    guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
-    initialRefreshCompleted = true
-    await loadUserRequests()
-    guard workspaceRefreshRequestIsCurrent(requestGeneration) else { return }
-    error = nil
   }
 
   func beginZenGitHubBoardRefresh() -> Int {

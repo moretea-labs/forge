@@ -89,11 +89,13 @@ enum ForgeBridge {
       withJSONObject: arguments,
       options: [.sortedKeys]
     )
+    let timeoutSeconds = ForgeBridgeReadCoalescer.timeoutSeconds(for: name)
     let executeViaWorker: @Sendable () async throws -> Data = {
       try await ForgeBridgePersistentWorker.shared.send(
         executable: executable,
         operation: name,
-        argumentsJSON: argumentsJSON
+        argumentsJSON: argumentsJSON,
+        timeoutSeconds: timeoutSeconds
       )
     }
     let reply: Data
@@ -103,6 +105,7 @@ enum ForgeBridge {
       reply = try await ForgeBridgeReadCoalescer.shared.run(
         key: cacheKey, operation: executeViaWorker)
     } else {
+      await ForgeBridgeReadCoalescer.shared.invalidateAll()
       reply = try await executeViaWorker()
     }
     guard let envelope = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
