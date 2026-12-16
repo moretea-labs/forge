@@ -1,0 +1,392 @@
+import AppKit
+import SwiftUI
+
+/// Split-view Task Detail page focused on progress, evidence-driven acceptance,
+/// execution history, and state-driven actions rather than raw record editing.
+struct TaskDetailPaneView: View {
+  let item: DetaillessActivityItem
+  let detail: RequirementRecordDetail?
+  let loading: Bool
+  let errorMessage: String?
+  let showBackButton: Bool
+  let onBack: () -> Void
+  let onRefresh: () -> Void
+  let onOpenActivity: () -> Void
+  let onContinueInChat: () -> Void
+  let onOpenInbox: () -> Void
+  let onEditGoal: () -> Void
+  let onPauseOrResume: () -> Void
+  let onCompleteWithEvidence: (_ evidenceRefs: [String], _ clearRemaining: Bool) -> Void
+  let onReopen: () -> Void
+
+  @Environment(\.forgeTheme) private var theme
+  @State private var showGoalSection = false
+  @State private var showTechInfo = false
+  @State private var copiedId = false
+
+  private var dimensions: TaskSemanticDimensions {
+    let hasEvidence =
+      (detail?.acceptedEvidenceRefs.isEmpty == false) || item.evidenceCount > 0
+    let hasRemaining = detail?.remainingWork.isEmpty == false
+    return TaskSemanticDimensions.derive(
+      status: item.status,
+      hasEvidence: hasEvidence,
+      hasUnfinishedCriteria: hasRemaining,
+      stopReason: item.blocker
+    )
+  }
+
+  private var actionPlan: TaskActionPlan {
+    TaskActionPlan.forDimensions(dimensions)
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      headerBar
+      Divider().opacity(0.4)
+      ForgeScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if let errorMessage, !errorMessage.isEmpty {
+            DataLoadStatusBanner(
+              isLoading: loading,
+              hasCachedData: detail != nil,
+              errorMessage: errorMessage,
+              lastLoadedAt: nil,
+              resourceLabel: "任务详情",
+              onRetry: onRefresh
+            )
+          }
+
+          actionToolbar
+          latestProgressSection
+          TaskAcceptanceSectionView(
+            dimensions: dimensions,
+            detail: detail,
+            loading: loading,
+            onCompleteWithEvidence: onCompleteWithEvidence
+          )
+          executionRecordSection
+          collapsibleGoalSection
+          collapsibleTechnicalSection
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    .background(theme.surfaces.canvasOpaque.color)
+  }
+
+  private var headerBar: some View {
+    HStack(alignment: .top, spacing: 10) {
+      if showBackButton {
+        Button(action: onBack) {
+          HStack(spacing: 4) {
+            ForgeIcon(.chevronLeft, size: 13)
+            Text("任务")
+              .font(.system(size: 12.5, weight: .medium))
+          }
+          .foregroundStyle(theme.ink.secondary.color)
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 3)
+      }
+
+      VStack(alignment: .leading, spacing: 4) {
+        Text(detail?.title ?? item.title)
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .textSelection(.enabled)
+
+        HStack(spacing: 8) {
+          Text(item.projectName ?? "独立任务")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+          Text("·")
+            .foregroundStyle(theme.ink.tertiary.color)
+          Text(dimensions.detailSummaryLabel)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(dimensions.toneColor(in: theme))
+          if let updated = TaskRelativeTimeFormatter.relativeLabel(for: item.updatedAt) {
+            Text("· \(updated)")
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+        }
+      }
+
+      Spacer(minLength: 8)
+
+      Button(action: onRefresh) {
+        ForgeIcon(.rotateCw, size: 13)
+          .foregroundStyle(theme.ink.secondary.color)
+          .frame(width: 28, height: 28)
+      }
+      .buttonStyle(.plain)
+      .disabled(loading)
+      .help("刷新任务详情")
+    }
+    .padding(.horizontal, 20)
+    .padding(.vertical, 14)
+  }
+
+  private var actionToolbar: some View {
+    HStack(spacing: 8) {
+      Button {
+        executeAction(actionPlan.primary.kind)
+      } label: {
+        HStack(spacing: 6) {
+          ForgeIcon(actionPlan.primary.icon, size: 12.5)
+          Text(actionPlan.primary.title)
+        }
+      }
+      .buttonStyle(.forgePrimary(size: .md))
+
+      Button {
+        executeAction(actionPlan.secondary.kind)
+      } label: {
+        HStack(spacing: 6) {
+          ForgeIcon(actionPlan.secondary.icon, size: 12.5)
+          Text(actionPlan.secondary.title)
+        }
+      }
+      .buttonStyle(.forgeSecondary(size: .md))
+
+      Spacer(minLength: 0)
+
+      if dimensions.goalLifecycle == .active && dimensions.userResponsibility == .none {
+        Text(dimensions.userResponsibility.label)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+    }
+  }
+
+  private var latestProgressSection: some View {
+    sectionCard(title: "最新进展") {
+      VStack(alignment: .leading, spacing: 10) {
+        Text(latestProgressCopy)
+          .font(.system(size: 13))
+          .foregroundStyle(theme.ink.primary.color)
+          .textSelection(.enabled)
+
+        if let blocker = item.blocker, !blocker.isEmpty {
+          HStack(alignment: .top, spacing: 6) {
+            ForgeIcon(.alertTriangle, size: 13)
+              .foregroundStyle(theme.semantic.decision.color)
+              .padding(.top, 1)
+            Text(blocker)
+              .font(.system(size: 12))
+              .foregroundStyle(theme.semantic.decision.color)
+          }
+        }
+
+        HStack(spacing: 8) {
+          Button("查看实时活动", action: onOpenActivity)
+            .buttonStyle(.forgeSecondary(size: .sm))
+          Button("在对话中继续", action: onContinueInChat)
+            .buttonStyle(.forgeSecondary(size: .sm))
+          if dimensions.userResponsibility == .needsDecision
+            || dimensions.userResponsibility == .needsMoreInfo
+          {
+            Button("前往收件箱处理", action: onOpenInbox)
+              .buttonStyle(.forgeSecondary(size: .sm))
+          }
+        }
+      }
+    }
+  }
+
+  private var latestProgressCopy: String {
+    if let summary = detail?.progressSummary.trimmingCharacters(in: .whitespacesAndNewlines),
+      !summary.isEmpty
+    {
+      return summary
+    }
+    let stage = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !stage.isEmpty { return stage }
+    switch dimensions.goalLifecycle {
+    case .completed: return "任务已完成交付。"
+    case .cancelled: return "任务已取消。"
+    case .active: return "任务已建立，等待开始执行或补充进展。"
+    }
+  }
+
+  private var executionRecordSection: some View {
+    sectionCard(title: "执行记录") {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 16) {
+          metricPill(label: "执行状态", value: dimensions.executionState.label)
+          metricPill(label: "用户责任", value: dimensions.userResponsibility.label)
+          if item.turns > 0 {
+            metricPill(label: "执行轮次", value: "\(item.turns)")
+          }
+          if item.evidenceCount > 0 {
+            metricPill(label: "产出证据", value: "\(item.evidenceCount)")
+          }
+        }
+        if let model = item.model, !model.isEmpty {
+          Text("最近执行模型：\(model)")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+      }
+    }
+  }
+
+  private var collapsibleGoalSection: some View {
+    disclosureSection(title: "目标与约束", isExpanded: $showGoalSection) {
+      VStack(alignment: .leading, spacing: 8) {
+        if let outcome = detail?.outcomeStatement, !outcome.isEmpty {
+          Text(outcome)
+            .font(.system(size: 12.5))
+            .foregroundStyle(theme.ink.primary.color)
+            .textSelection(.enabled)
+        } else {
+          Text("暂无补充目标描述。")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        if let priority = detail?.priority, !priority.isEmpty {
+          Text("优先级：\(priority)")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        if let assignee = detail?.assignee, !assignee.isEmpty {
+          Text("负责人：\(assignee)")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+        if let deps = detail?.dependencyRequirementIds, !deps.isEmpty {
+          Text("前置依赖：\(deps.joined(separator: ", "))")
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+      }
+    }
+  }
+
+  private var collapsibleTechnicalSection: some View {
+    disclosureSection(title: "技术信息", isExpanded: $showTechInfo) {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text("任务编号：\(item.requirementId)")
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(theme.ink.secondary.color)
+            .textSelection(.enabled)
+          Spacer(minLength: 6)
+          Button(copiedId ? "已复制" : "复制") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item.requirementId, forType: .string)
+            copiedId = true
+            Task {
+              try? await Task.sleep(nanoseconds: 1_200_000_000)
+              copiedId = false
+            }
+          }
+          .buttonStyle(.forgeSecondary(size: .sm))
+        }
+        if let revision = detail?.revision, revision > 0 {
+          Text("修订版本：r\(revision)")
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        if let projectId = item.projectId, !projectId.isEmpty {
+          Text("项目标识：\(projectId)")
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        if let runId = item.runId, !runId.isEmpty {
+          Text("最近运行：\(runId)")
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+      }
+    }
+  }
+
+  private func executeAction(_ kind: TaskActionKind) {
+    switch kind {
+    case .startExecution, .retryExecution, .resumeExecution, .viewContext, .requestChanges:
+      onContinueInChat()
+    case .editGoal:
+      onEditGoal()
+    case .viewProgress, .viewFailureReason, .viewDiagnostics, .reviewDeliverables:
+      onOpenActivity()
+    case .pauseExecution:
+      onPauseOrResume()
+    case .handleDecision:
+      onOpenInbox()
+    case .reopenTask:
+      onReopen()
+    case .verifyStatus:
+      onRefresh()
+    }
+  }
+
+  private func metricPill(label: String, value: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(label)
+        .font(.system(size: 11))
+        .foregroundStyle(theme.ink.tertiary.color)
+      Text(value)
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundStyle(theme.ink.primary.color)
+    }
+  }
+
+  private func sectionCard<Content: View>(
+    title: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(title)
+        .font(.system(size: 12.5, weight: .semibold))
+        .foregroundStyle(theme.ink.secondary.color)
+      content()
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      theme.surfaces.controlSecondary.color.opacity(0.32),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 1)
+    )
+  }
+
+  private func disclosureSection<Content: View>(
+    title: String,
+    isExpanded: Binding<Bool>,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation(.easeOut(duration: 0.14)) { isExpanded.wrappedValue.toggle() }
+      } label: {
+        HStack(spacing: 6) {
+          ForgeIcon(isExpanded.wrappedValue ? .chevronDown : .chevronRight, size: 12)
+            .foregroundStyle(theme.ink.tertiary.color)
+          Text(title)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer(minLength: 0)
+        }
+      }
+      .buttonStyle(.plain)
+
+      if isExpanded.wrappedValue {
+        content()
+          .padding(.leading, 18)
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 10)
+    .background(
+      theme.surfaces.controlSecondary.color.opacity(0.22),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
+  }
+}

@@ -1,0 +1,199 @@
+import SwiftUI
+
+/// Evidence-driven acceptance & completion section for TaskDetailPaneView.
+/// Displays structured acceptance criteria, verified Forge evidence refs, and remaining work
+/// without silently wiping remaining items.
+struct TaskAcceptanceSectionView: View {
+  let dimensions: TaskSemanticDimensions
+  let detail: RequirementRecordDetail?
+  let loading: Bool
+  let onCompleteWithEvidence: (_ evidenceRefs: [String], _ clearRemaining: Bool) -> Void
+
+  @Environment(\.forgeTheme) private var theme
+  @State private var showAcceptComposer = false
+  @State private var newEvidenceInput = ""
+  @State private var confirmClearRemaining = false
+
+  var body: some View {
+    let criteria = detail?.acceptanceCriteria ?? []
+    let evidence = detail?.acceptedEvidenceRefs ?? []
+    let remaining = detail?.remainingWork ?? []
+
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("验收与证据")
+          .font(.system(size: 12.5, weight: .semibold))
+          .foregroundStyle(theme.ink.secondary.color)
+        Spacer(minLength: 6)
+        if !criteria.isEmpty {
+          Text("\(evidence.count) 条证据 · \(criteria.count) 项标准")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+      }
+
+      if loading && detail == nil {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text("正在读取验收标准与证据…")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.secondary.color)
+        }
+      } else {
+        if !criteria.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(criteria.enumerated()), id: \.offset) { _, line in
+              HStack(alignment: .top, spacing: 7) {
+                ForgeIcon(
+                  dimensions.goalLifecycle == .completed ? .checkCircle : .circle,
+                  size: 13
+                )
+                .foregroundStyle(
+                  dimensions.goalLifecycle == .completed
+                    ? theme.semantic.delivered.color
+                    : theme.ink.tertiary.color
+                )
+                .padding(.top, 2)
+                Text(line)
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(theme.ink.primary.color)
+                  .textSelection(.enabled)
+              }
+            }
+          }
+        }
+
+        if !evidence.isEmpty {
+          VStack(alignment: .leading, spacing: 5) {
+            Text("已记录证据")
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+            ForEach(Array(evidence.enumerated()), id: \.offset) { _, ref in
+              HStack(spacing: 6) {
+                ForgeIcon(.checkCircle, size: 12)
+                  .foregroundStyle(theme.semantic.delivered.color)
+                Text(ref)
+                  .font(.system(size: 11.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.primary.color)
+                  .textSelection(.enabled)
+              }
+            }
+          }
+          .padding(8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(
+            theme.surfaces.controlSecondary.color.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          )
+        }
+
+        if !remaining.isEmpty {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("尚未完成项（\(remaining.count)）")
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.semantic.decision.color)
+            ForEach(Array(remaining.enumerated()), id: \.offset) { _, work in
+              Text("• \(work)")
+                .font(.system(size: 12))
+                .foregroundStyle(theme.ink.secondary.color)
+            }
+          }
+        }
+
+        if criteria.isEmpty && evidence.isEmpty && remaining.isEmpty {
+          Text("暂无结构化验收标准，可通过「编辑目标」补充。")
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+
+        if dimensions.goalLifecycle == .active && detail != nil {
+          acceptanceCompletionControls(existingEvidence: evidence, remaining: remaining)
+        }
+      }
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      theme.surfaces.controlSecondary.color.opacity(0.32),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+        .strokeBorder(theme.strokes.hairline.color, lineWidth: 1)
+    )
+  }
+
+  @ViewBuilder
+  private func acceptanceCompletionControls(
+    existingEvidence: [String],
+    remaining: [String]
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if !showAcceptComposer {
+        Button("确认验收并完成") {
+          confirmClearRemaining = remaining.isEmpty
+          showAcceptComposer = true
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+      } else {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("请基于已核查证据完成验收；可补充新的测试、构建或交付物记录：")
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+          TextField("补充验收证据（例如：swift test 通过 / 真机验证完成）", text: $newEvidenceInput)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+              theme.surfaces.input.color,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+
+          if !remaining.isEmpty {
+            Button {
+              confirmClearRemaining.toggle()
+            } label: {
+              HStack(spacing: 6) {
+                ForgeIcon(confirmClearRemaining ? .checkCircle : .circle, size: 13)
+                  .foregroundStyle(
+                    confirmClearRemaining
+                      ? theme.semantic.accent.color
+                      : theme.ink.tertiary.color)
+                Text("确认上述 \(remaining.count) 项剩余工作已全部核对解决")
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.primary.color)
+              }
+            }
+            .buttonStyle(.plain)
+          }
+
+          HStack(spacing: 8) {
+            let trimmedNew = newEvidenceInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mergedEvidence =
+              trimmedNew.isEmpty ? existingEvidence : (existingEvidence + [trimmedNew])
+            let canSubmit = !mergedEvidence.isEmpty && (remaining.isEmpty || confirmClearRemaining)
+            Button("提交验收") {
+              onCompleteWithEvidence(mergedEvidence, confirmClearRemaining)
+              showAcceptComposer = false
+              newEvidenceInput = ""
+            }
+            .buttonStyle(.forgePrimary(size: .sm))
+            .disabled(!canSubmit)
+
+            Button("取消") {
+              showAcceptComposer = false
+              newEvidenceInput = ""
+            }
+            .buttonStyle(.forgeSecondary(size: .sm))
+          }
+        }
+        .padding(10)
+        .background(
+          theme.surfaces.controlSecondary.color.opacity(0.4),
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+      }
+    }
+  }
+}

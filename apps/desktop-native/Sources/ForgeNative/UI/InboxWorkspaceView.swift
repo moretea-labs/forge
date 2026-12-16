@@ -130,38 +130,20 @@ struct InboxWorkspaceView: View {
           .padding(.top, 16)
           .padding(.bottom, 14)
 
-          if let err = model.userRequestsError, !err.isEmpty {
-            HStack(spacing: 8) {
-              ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
-                .foregroundStyle(theme.semantic.decision.color)
-              Text(err)
-                .font(.system(size: 12))
-                .foregroundStyle(theme.ink.secondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-              Spacer()
-              Button("重试") { Task { await model.loadUserRequests() } }
-                .buttonStyle(.forgeSecondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .padding(.horizontal, 22)
-            .padding(.bottom, 10)
-          }
+          DataLoadStatusBanner(
+            isLoading: userRequestsStatusStore.loading,
+            hasCachedData: !allItems.isEmpty,
+            errorMessage: userRequestsStatusStore.error,
+            lastLoadedAt: userRequestsStatusStore.lastLoadedAt,
+            resourceLabel: "待确认事项",
+            onRetry: { Task { await model.loadUserRequests() } },
+            onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
+          )
+          .padding(.horizontal, 22)
+          .padding(.bottom, 10)
 
-          if items.isEmpty && model.userRequestsLoading {
-            HStack(spacing: 8) {
-              ProgressView().controlSize(.small)
-              Text("正在加载待确认事项…")
-                .font(.system(size: 13))
-                .foregroundStyle(theme.ink.tertiary.color)
-              Spacer()
-            }
-            .padding(.horizontal, 36)
-            .padding(.top, 14)
+          if !userRequestsStatusStore.hasLoadedOnce && userRequestsStatusStore.loading {
+            ForgeTruthfulLoadingView(title: "正在加载待确认事项…")
             Spacer()
           } else if items.isEmpty {
             emptyStateStage

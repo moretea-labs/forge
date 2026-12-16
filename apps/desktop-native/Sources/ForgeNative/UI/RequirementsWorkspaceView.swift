@@ -1,24 +1,12 @@
 import SwiftUI
 
-private enum RequirementsStatusFilter: String, CaseIterable, Identifiable {
-  case all = "全部"
-  case running = "推进中"
-  case attention = "待确认"
-  case backlog = "待规划"
-  case delivered = "已交付"
-  var id: String { rawValue }
-}
-
-private enum RequirementsScope: Equatable {
-  case allProjects
-  case project(repoId: String)
-}
-
 typealias RequirementsWorkspaceHost = NativeWorkspace
 
-/// Dedicated top-level Requirements management workspace.
+/// Dedicated top-level Tasks workspace (backed by canonical Forge Requirement records).
+/// Implements 3D status filters, truthful loading/stale-data states, Project decoupling,
+/// high-signal 2-line rows, and a split List + Detail layout on desktop.
 struct RequirementsWorkspaceView: View {
-  let model: RequirementsWorkspaceHost
+  @ObservedObject var model: RequirementsWorkspaceHost
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
   @ObservedObject private var zenStore: ZenAndRecordsStore
   @ObservedObject private var globalActivityStore: GlobalActivityStore
@@ -30,7 +18,7 @@ struct RequirementsWorkspaceView: View {
     sidebarCollapsed: Binding<Bool>,
     onContinueInBot: @escaping (String) -> Void
   ) {
-    self.model = model
+    self._model = ObservedObject(wrappedValue: model)
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
     self._zenStore = ObservedObject(wrappedValue: model.zenStore)
     self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
@@ -38,460 +26,411 @@ struct RequirementsWorkspaceView: View {
     self.onContinueInBot = onContinueInBot
   }
 
-  @State private var scope: RequirementsScope = .allProjects
-  @State private var searchQuery = ""
-  @State private var statusFilter: RequirementsStatusFilter = .all
-  @SceneStorage("forge.v4.requirementsViewMode") private var viewModeRaw: String =
+  @State var scope: TaskScope = .allTasks
+  @State var searchQuery = ""
+  @State var statusFilter: TaskWorkspaceFilter = .all
+  @SceneStorage("forge.v4.requirementsViewMode") var viewModeRaw: String =
     RequirementViewMode.tree.rawValue
-  @State private var inspectingRequirement: RequirementDisplayItem?
-  @State private var collapsedNodeIds: Set<String> = []
-  @State private var createSheetShown = false
-  @State private var loadingProjectScope = false
+  @State var selectedTaskId: String?
+  @State var selectedDetail: RequirementRecordDetail?
+  @State var detailLoading = false
+  @State var detailError: String?
+  @State var editingRequirement: RequirementDisplayItem?
+  @State var collapsedNodeIds: Set<String> = []
+  @State var createSheetShown = false
+  @State var loadingProjectScope = false
   @Environment(\.forgeTheme) private var theme
 
   private var viewMode: RequirementViewMode {
-    get { RequirementViewMode(rawValue: viewModeRaw) ?? .tree }
-    nonmutating set { viewModeRaw = newValue.rawValue }
-  }
-  private var viewModeBinding: Binding<RequirementViewMode> {
-    Binding(get: { viewMode }, set: { viewModeRaw = $0.rawValue })
+    RequirementViewMode(rawValue: viewModeRaw) ?? .tree
   }
 
-  private var scopeLabel: String {
+  private var isInitialLoading: Bool {
     switch scope {
-    case .allProjects:
-      return "全部项目"
-    case .project(let repoId):
-      return model.projects.first(where: { $0.repoId == repoId })?.displayName ?? "当前项目"
-    }
-  }
-
-  private var displayItems: [RequirementDisplayItem] {
-    let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let rawItems: [RequirementDisplayItem]
-
-    switch scope {
-    case .allProjects:
-      rawItems = model.globalActivityItems.map { item in
-        let rec = ForgeRecord(
-          recordId: item.requirementId,
-          title: item.title,
-          state: item.status.rawValue,
-          kind: .requirement,
-          depth: 0,
-          requirementId: item.requirementId,
-          parentPlanId: nil,
-          progressSummary: item.stageSummary.isEmpty ? item.blocker : item.stageSummary,
-          observedUpdatedAt: item.updatedAt,
-          observedRunStatus: item.actuallyRunning ? "running" : nil
-        )
-        return RequirementDisplayItem(
-          id: item.requirementId,
-          record: rec,
-          activity: item,
-          status: item.status,
-          childCount: 0,
-          planCount: 0
-        )
-      }
+    case .allTasks, .standalone:
+      return !globalActivityStore.hasLoadedOnce && globalActivityStore.loading
     case .project:
-      let requirements = model.records.filter { $0.kind == .requirement }
-      let plans = model.records.filter { $0.kind == .plan }
-      let childrenByParent = Dictionary(grouping: requirements) { $0.parentRequirementId ?? "" }
-      let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
-      let activityByReq = Dictionary(
-        model.cachedScopedActivityItems.map { ($0.requirementId, $0) },
-        uniquingKeysWith: { first, _ in first }
-      )
-      rawItems = requirements.map { rec in
-        let act = activityByReq[rec.recordId]
-        return RequirementDisplayItem(
-          id: rec.recordId, record: rec, activity: act, status: act?.status ?? statusFromRecord(rec),
-          childCount: (childrenByParent[rec.recordId] ?? []).count, planCount: (plansByReq[rec.recordId] ?? []).count
-        )
-      }.sorted { lhs, rhs in
-        let lt = lhs.record.observedUpdatedAt ?? lhs.activity?.updatedAt ?? ""
-        let rt = rhs.record.observedUpdatedAt ?? rhs.activity?.updatedAt ?? ""
-        if lt != rt { return lt > rt }
-        return lhs.record.title.localizedCaseInsensitiveCompare(rhs.record.title) == .orderedAscending
-      }
+      return loadingProjectScope && scopeItems.isEmpty
     }
+  }
 
-    return rawItems.filter { item in
-      let matchesStatus: Bool = {
-        switch statusFilter {
-        case .all: return true
-        case .running: return item.activity?.actuallyRunning == true || item.status == .running
-        case .attention:
-          return item.status == .waitingDecision || item.status == .blocked
-            || item.status == .failed || item.status == .paused
-        case .backlog:
-          return item.status == .idleRequirement || item.status == .queued
-            || item.status == .unknown
-        case .delivered: return item.status == .delivered
-        }
-      }()
-      guard matchesStatus else { return false }
-      guard !query.isEmpty else { return true }
-      return item.record.title.lowercased().contains(query)
-        || item.record.recordId.lowercased().contains(query)
-        || item.summaryText.lowercased().contains(query)
-        || (item.activity?.projectName?.lowercased().contains(query) ?? false)
+  private var activeErrorMessage: String? {
+    switch scope {
+    case .allTasks, .standalone:
+      return globalActivityStore.error
+    case .project:
+      return model.error ?? globalActivityStore.error
     }
   }
 
   var body: some View {
-    let currentItems = displayItems
+    let allScopeItems = scopeItems
+    let currentItems = filteredItems
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
       trailing: {
         ForgeFlatIconButton(
           systemName: "arrow.clockwise",
-          helpText: "刷新需求列表",
-          isLoading: model.globalActivityLoading
+          helpText: "刷新任务列表",
+          isLoading: globalActivityStore.loading || loadingProjectScope
         ) {
           refreshCurrentScope()
         }
       }
     ) {
-      ForgeScrollView {
-        LazyVStack(alignment: .leading, spacing: 20) {
-          headerRow(count: currentItems.count)
-          filterRow
-          if currentItems.isEmpty {
-            emptyOrErrorState
-          } else {
-            switch viewMode {
-            case .tree:
-              if case .project = scope {
-                RequirementsProjectTreeView(
-                  records: model.records,
-                  scopedActivities: model.cachedScopedActivityItems,
-                  matchingIds: Set(currentItems.map(\.id)),
-                  collapsedNodeIds: $collapsedNodeIds,
-                  statusResolver: statusFromRecord,
-                  onInspect: { inspectingRequirement = $0 },
-                  onContinueInBot: onContinueInBot
-                )
-              } else {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                  ForEach(currentItems) { item in
-                    requirementRow(item)
-                  }
-                }
-              }
-            case .board:
-              RequirementKanbanBoardView(
-                items: currentItems,
-                onInspect: { inspectingRequirement = $0 },
-                onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
-                onContinueInBot: { item in
-                  onContinueInBot(
-                    "继续推进需求：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
-                  )
-                }
-              )
-            case .canvas:
-              if case .project = scope {
-                let validIds = Set(currentItems.map(\.id))
-                let canvasRecords = model.records.filter {
-                  $0.kind == .plan || validIds.contains($0.recordId)
-                }
-                let activityByReq = Dictionary(
-                  model.cachedScopedActivityItems.map { ($0.requirementId, $0) },
-                  uniquingKeysWith: { first, _ in first }
-                )
-                RequirementSpatialCanvasView(
-                  records: canvasRecords,
-                  activityByRequirementId: activityByReq,
-                  statusResolver: statusFromRecord,
-                  onInspect: { inspectingRequirement = $0 },
-                  onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
-                  onContinueInBot: { item in
-                    onContinueInBot(
-                      "继续推进需求：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
-                    )
-                  }
-                )
-              } else {
-                RequirementsCanvasProjectPickerView(projects: model.projects) { repoId in
-                  scope = .project(repoId: repoId)
-                  loadingProjectScope = true
-                  model.openProject(repoId)
-                  Task {
-                    await model.loadPage()
-                    await model.refreshPlanningAutopilotStatuses()
-                    loadingProjectScope = false
-                  }
-                }
-              }
+      GeometryReader { proxy in
+        let isWide = proxy.size.width >= 820
+        if let activeItem = selectedDisplayItem, viewMode == .tree, !isWide {
+          detailPane(for: activeItem, showBackButton: true)
+        } else {
+          HStack(spacing: 0) {
+            listColumn(
+              allScopeItems: allScopeItems,
+              currentItems: currentItems,
+              isSplit: isWide && selectedDisplayItem != nil && viewMode == .tree
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isWide, viewMode == .tree, let activeItem = selectedDisplayItem {
+              Rectangle()
+                .fill(theme.strokes.hairline.color)
+                .frame(width: 0.5)
+              detailPane(for: activeItem, showBackButton: false)
+                .frame(width: min(max(proxy.size.width * 0.48, 380), 560))
+                .frame(maxHeight: .infinity)
             }
           }
         }
-        .frame(maxWidth: 1000, alignment: .leading)
-        .padding(.horizontal, 36)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, alignment: .center)
       }
     }
     .task {
-      if model.globalActivityItems.isEmpty && !model.globalActivityLoading {
-        await model.loadGlobalActivity()
+      await model.loadGlobalActivityIfNeeded()
+    }
+    .onChange(of: selectedTaskId) { nextId in
+      if let nextId {
+        loadDetailForSelection(nextId)
+      } else {
+        selectedDetail = nil
+        detailError = nil
       }
     }
-    .sheet(item: $inspectingRequirement) { item in
+    .sheet(item: $editingRequirement) { item in
       RequirementDetailSheet(
         item: item,
         onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
         onContinueInBot: { target in
-          onContinueInBot("继续推进需求：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))")
+          onContinueInBot(
+            "继续处理任务：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))"
+          )
         },
         loadDetail: { try await model.readGlobalRequirementDetail(item.record.recordId) },
         onRevise: { rev, title, outcome, criteria, priority, remaining in
-          await ensureProjectContext(for: item)
-          let ok = await model.reviseRequirement(id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome, acceptanceCriteria: criteria, priority: priority, remainingWork: remaining)
-          if ok { refreshCurrentScope(); return nil }
-          return model.error ?? "修改需求失败，请刷新后重试。"
+          await submitRevision(
+            item: item, rev: rev, title: title, outcome: outcome,
+            criteria: criteria, priority: priority, remaining: remaining
+          )
         },
         onTransition: { rev, title, outcome, criteria, state, refs, remaining in
-          await ensureProjectContext(for: item)
-          let ok = await model.transitionRequirement(id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome, acceptanceCriteria: criteria, state: state, acceptedEvidenceRefs: refs, remainingWork: remaining)
-          if ok { refreshCurrentScope(); return nil }
-          return model.error ?? "更新需求状态失败，请刷新后重试。"
+          await submitTransition(
+            item: item, rev: rev, title: title, outcome: outcome,
+            criteria: criteria, state: state, refs: refs, remaining: remaining
+          )
         }
       )
     }
     .sheet(isPresented: $createSheetShown) {
       CreateRequirementSheet(
-        projects: model.projects,
-        initialRepoId: defaultCreateRepoId,
+        projectOptions: projectOptions,
+        initialProjectId: defaultCreateProjectId,
         onDismiss: { createSheetShown = false },
-        onSubmit: { targetRepo, title, outcome, criteria, priority in
-          if !targetRepo.isEmpty && model.repoId != targetRepo {
-            model.openProject(targetRepo)
-            await model.loadPage()
-          }
-          let createdId = await model.createRequirement(
-            title: title,
-            outcome: outcome,
-            acceptanceCriteria: criteria,
-            priority: priority
+        onSubmit: { projectId, repoId, title, outcome, criteria, priority in
+          await submitCreateTask(
+            projectId: projectId, repoId: repoId, title: title,
+            outcome: outcome, criteria: criteria, priority: priority
           )
-          if createdId != nil {
-            refreshCurrentScope()
-            return nil
-          }
-          return model.error ?? "创建需求失败，请检查项目上下文后重试。"
         }
       )
     }
   }
 
-  private func headerRow(count: Int) -> some View {
-    HStack(spacing: 12) {
-      Text("需求")
+  private func listColumn(
+    allScopeItems: [RequirementDisplayItem],
+    currentItems: [RequirementDisplayItem],
+    isSplit: Bool
+  ) -> some View {
+    ForgeScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        headerRow(totalCount: currentItems.count, showCount: !isInitialLoading)
+        filterRow
+        DataLoadStatusBanner(
+          isLoading: globalActivityStore.loading || loadingProjectScope,
+          hasCachedData: !allScopeItems.isEmpty,
+          errorMessage: activeErrorMessage,
+          lastLoadedAt: globalActivityStore.lastLoadedAt,
+          resourceLabel: "任务进度",
+          onRetry: { refreshCurrentScope() },
+          onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
+        )
+
+        if isInitialLoading {
+          ForgeTruthfulLoadingView(title: "正在加载任务…")
+        } else if currentItems.isEmpty {
+          emptyStateView(hasAnyInScope: !allScopeItems.isEmpty)
+        } else {
+          contentBody(currentItems: currentItems)
+        }
+      }
+      .frame(maxWidth: isSplit ? .infinity : 960, alignment: .leading)
+      .padding(.horizontal, isSplit ? 20 : 32)
+      .padding(.vertical, 16)
+      .frame(maxWidth: .infinity, alignment: .center)
+    }
+  }
+
+  @ViewBuilder
+  private func contentBody(currentItems: [RequirementDisplayItem]) -> some View {
+    switch viewMode {
+    case .tree:
+      LazyVStack(alignment: .leading, spacing: 4) {
+        ForEach(currentItems) { item in
+          let activity = item.activity ?? fallbackActivityItem(for: item)
+          TaskListRowView(
+            item: activity,
+            isSelected: selectedTaskId == item.id,
+            showProjectLabel: scope == .allTasks,
+            onSelect: { selectedTaskId = item.id },
+            onOpenActivity: { ForgeWindowRouter.shared.openActivityItem(activity.id) },
+            onTriggerPrimary: { triggerRowPrimaryAction(item: item, activity: activity) }
+          )
+        }
+      }
+    case .board:
+      RequirementKanbanBoardView(
+        items: currentItems,
+        onInspect: {
+          selectedTaskId = $0.id
+          viewModeRaw = RequirementViewMode.tree.rawValue
+        },
+        onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
+        onContinueInBot: { item in
+          onContinueInBot(
+            "继续处理任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
+          )
+        }
+      )
+    case .canvas:
+      if case .project(_, let repoId, _) = scope, repoId != nil {
+        let validIds = Set(currentItems.map(\.id))
+        let canvasRecords = model.records.filter {
+          $0.kind == .plan || validIds.contains($0.recordId)
+        }
+        let activityByReq = Dictionary(
+          model.cachedScopedActivityItems.map { ($0.requirementId, $0) },
+          uniquingKeysWith: { first, _ in first }
+        )
+        RequirementSpatialCanvasView(
+          records: canvasRecords,
+          activityByRequirementId: activityByReq,
+          statusResolver: statusFromRecord,
+          onInspect: {
+            selectedTaskId = $0.id
+            viewModeRaw = RequirementViewMode.tree.rawValue
+          },
+          onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
+          onContinueInBot: { item in
+            onContinueInBot(
+              "继续处理任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
+            )
+          }
+        )
+      } else {
+        RequirementsCanvasProjectPickerView(projects: model.projects) { repoId in
+          let label = model.projects.first(where: { $0.repoId == repoId })?.displayName ?? "项目"
+          selectProjectScope(projectId: repoId, repoId: repoId, label: label)
+        }
+      }
+    }
+  }
+
+  private func detailPane(for item: RequirementDisplayItem, showBackButton: Bool) -> some View {
+    let activity = item.activity ?? fallbackActivityItem(for: item)
+    return TaskDetailPaneView(
+      item: activity,
+      detail: selectedDetail?.requirementId == item.id ? selectedDetail : nil,
+      loading: detailLoading,
+      errorMessage: detailError,
+      showBackButton: showBackButton,
+      onBack: { selectedTaskId = nil },
+      onRefresh: { loadDetailForSelection(item.id) },
+      onOpenActivity: { ForgeWindowRouter.shared.openActivityItem(activity.id) },
+      onContinueInChat: {
+        onContinueInBot("继续处理任务：\(item.record.title) (\(activity.taskRef))")
+      },
+      onOpenInbox: { ForgeWindowRouter.shared.send(.navigateDestination(.inbox)) },
+      onEditGoal: { editingRequirement = item },
+      onPauseOrResume: {
+        onContinueInBot("暂停或调整当前任务：\(item.record.title) (\(activity.taskRef))")
+      },
+      onCompleteWithEvidence: { refs, clearRemaining in
+        guard let detail = selectedDetail, detail.requirementId == item.id else { return }
+        Task {
+          _ = await submitTransition(
+            item: item,
+            rev: detail.revision,
+            title: detail.title,
+            outcome: detail.outcomeStatement,
+            criteria: detail.acceptanceCriteria,
+            state: "completed",
+            refs: refs,
+            remaining: clearRemaining ? [] : detail.remainingWork
+          )
+          loadDetailForSelection(item.id)
+        }
+      },
+      onReopen: {
+        guard let detail = selectedDetail, detail.requirementId == item.id else { return }
+        Task {
+          _ = await submitTransition(
+            item: item,
+            rev: detail.revision,
+            title: detail.title,
+            outcome: detail.outcomeStatement,
+            criteria: detail.acceptanceCriteria,
+            state: "open",
+            refs: detail.acceptedEvidenceRefs,
+            remaining: detail.remainingWork
+          )
+          loadDetailForSelection(item.id)
+        }
+      }
+    )
+  }
+
+  private func headerRow(totalCount: Int, showCount: Bool) -> some View {
+    HStack(spacing: 10) {
+      Text("任务")
         .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(theme.ink.primary.color)
 
-      Menu {
-        Button {
-          scope = .allProjects
-          Task { await model.loadGlobalActivity() }
-        } label: {
-          Text(scope == .allProjects ? "✓ 全部项目" : "全部项目")
-        }
-        if !model.projects.isEmpty {
-          Divider()
-          ForEach(model.projects) { project in
-            let isSelected = scope == .project(repoId: project.repoId)
-            Button {
-              scope = .project(repoId: project.repoId)
-              loadingProjectScope = true
-              model.openProject(project.repoId)
-              Task {
-                await model.loadPage()
-                await model.refreshPlanningAutopilotStatuses()
-                loadingProjectScope = false
-              }
-            } label: {
-              Text(isSelected ? "✓ \(project.displayName)" : project.displayName)
-            }
-          }
-        }
-      } label: {
-        HStack(spacing: 5) {
-          ForgeIcon(.folder, size: 12)
-            .foregroundStyle(theme.ink.secondary.color)
-          Text(scopeLabel)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.ink.primary.color)
-          ForgeIcon(.chevronDown, size: 9)
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(theme.surfaces.controlSecondary.color, in: Capsule())
+      scopePickerMenu
+
+      if showCount {
+        Text("\(totalCount)")
+          .font(.system(size: 12, design: .monospaced))
+          .foregroundStyle(theme.ink.tertiary.color)
       }
-      .menuStyle(.borderlessButton)
-      .fixedSize()
 
-      Text("\(count)")
-        .font(.system(size: 12, design: .monospaced))
-        .foregroundStyle(theme.ink.tertiary.color)
+      Spacer(minLength: 8)
 
-      Spacer()
+      ForgeSearchField(placeholder: "搜索任务", text: $searchQuery)
+        .frame(width: 190)
 
-      ForgeSearchField(placeholder: "搜索需求标题或编号", text: $searchQuery)
-        .frame(width: 210)
-
-      Button("新建需求") {
-        prepareCreateSheet()
+      Button("新建任务") {
+        createSheetShown = true
       }
       .buttonStyle(.forgePrimary)
     }
   }
 
-  private var filterRow: some View {
-    HStack(spacing: 12) {
-      ForgeInlineTabBar(
-        options: RequirementsStatusFilter.allCases,
-        selection: $statusFilter,
-        title: { $0.rawValue }
-      )
-      Spacer()
-      ForgeSegmentedControl(
-        options: RequirementViewMode.allCases,
-        selection: viewModeBinding,
-        title: { $0.rawValue }
-      )
-    }
-  }
-
-  private var emptyOrErrorState: some View {
-    HStack(spacing: 10) {
-      if loadingProjectScope || model.globalActivityLoading {
-        ProgressView().controlSize(.small)
-        Text("正在加载需求…")
-          .font(.system(size: 13))
-          .foregroundStyle(theme.ink.tertiary.color)
-        Spacer()
-      } else if let loadError = model.error, !loadError.isEmpty {
-        Text("需求加载失败：\(loadError)")
-          .font(.system(size: 12.5))
-          .foregroundStyle(theme.semantic.decision.color)
-          .lineLimit(2)
-        Spacer()
-        Button("重试") { refreshCurrentScope() }
-          .buttonStyle(.forgeSecondary)
-      } else {
-        Text(searchQuery.isEmpty ? "当前筛选下暂无需求" : "没有匹配「\(searchQuery)」的需求")
-          .font(.system(size: 13))
-          .foregroundStyle(theme.ink.tertiary.color)
-        Spacer()
+  private var scopePickerMenu: some View {
+    Menu {
+      Button {
+        scope = .allTasks
+        Task { await model.loadGlobalActivityIfNeeded() }
+      } label: {
+        Text(scope == .allTasks ? "✓ 全部任务" : "全部任务")
       }
-    }
-    .padding(.vertical, 16)
-  }
-
-  private func requirementRow(_ item: RequirementDisplayItem) -> some View {
-    Button {
-      inspectingRequirement = item
+      Button {
+        scope = .standalone
+        Task { await model.loadGlobalActivityIfNeeded() }
+      } label: {
+        Text(scope == .standalone ? "✓ 独立任务" : "独立任务")
+      }
+      if !projectOptions.isEmpty {
+        Divider()
+        ForEach(projectOptions) { option in
+          let isSelected: Bool = {
+            if case .project(let pid, _, _) = scope { return pid == option.id }
+            return false
+          }()
+          Button {
+            selectProjectScope(projectId: option.id, repoId: option.repoId, label: option.label)
+          } label: {
+            Text(isSelected ? "✓ \(option.label)" : option.label)
+          }
+        }
+      }
     } label: {
-      HStack(spacing: 10) {
-        ForgeStatusDot(status: item.status, size: 7)
-          .frame(width: 18, height: 18)
+      HStack(spacing: 5) {
+        ForgeIcon(.folder, size: 12)
+          .foregroundStyle(theme.ink.secondary.color)
+        Text(scopeLabel)
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.ink.primary.color)
+        ForgeIcon(.chevronDown, size: 9)
+          .foregroundStyle(theme.ink.tertiary.color)
+      }
+      .padding(.horizontal, 10)
+      .frame(height: 28)
+      .background(theme.surfaces.controlSecondary.color, in: Capsule())
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
+  }
 
-        VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 6) {
-            Text(item.record.title)
-              .font(.system(size: 13.5, weight: .medium))
-              .foregroundStyle(theme.ink.primary.color)
-              .lineLimit(1)
-            if scope == .allProjects, let projectName = item.activity?.projectName,
-              !projectName.isEmpty
-            {
-              Text(projectName)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(theme.ink.tertiary.color)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
-                .background(theme.surfaces.controlSecondary.color, in: Capsule())
-            }
+  private var filterRow: some View {
+    HStack(spacing: 10) {
+      ForgeInlineTabBar(
+        options: TaskWorkspaceFilter.allCases,
+        selection: $statusFilter,
+        title: { $0.title }
+      )
+      Spacer(minLength: 8)
+      ForgeFlatMenuTrigger(
+        systemName: "square.grid.2x2",
+        helpText: "切换视图模式",
+        title: viewMode.rawValue
+      ) {
+        ForEach(RequirementViewMode.allCases) { mode in
+          Button {
+            viewModeRaw = mode.rawValue
+          } label: {
+            Text(viewMode == mode ? "✓ \(mode.rawValue)" : mode.rawValue)
           }
-          if !item.summaryText.isEmpty {
-            Text(item.summaryText)
-              .font(.system(size: 11.5))
-              .foregroundStyle(
-                item.activity?.blocker != nil
-                  ? theme.semantic.decision.color : theme.ink.secondary.color
-              )
-              .lineLimit(1)
-          }
-        }
-
-        Spacer(minLength: 8)
-
-        ForgeStatusPill(status: item.status)
-
-        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
-          ForgeWindowRouter.shared.openActivityItem(item.activity?.id ?? item.record.recordId)
-        }
-        ForgeFlatIconButton(systemName: "arrow.up.right", helpText: "在对话中推进") {
-          onContinueInBot(
-            "继续推进需求：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
-          )
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-      .contentShape(Rectangle())
-      .forgeHoverFill(cornerRadius: 12)
-    }
-    .buttonStyle(.plain)
-  }
-  private var defaultCreateRepoId: String {
-    if case .project(let repoId) = scope {
-      return repoId
-    }
-    return model.repoId ?? model.projects.first?.repoId ?? ""
-  }
-  private func prepareCreateSheet() {
-    createSheetShown = true
-  }
-  private func ensureProjectContext(for item: RequirementDisplayItem) async {
-    let targetRepoId: String? = {
-      if let rid = item.record.repositoryId, !rid.isEmpty { return rid }
-      if case .project(let rid) = scope { return rid }
-      if let name = item.activity?.projectName {
-        return model.projects.first(where: { $0.displayName == name })?.repoId
-      }
-      return nil
-    }()
-    if let targetRepoId, model.repoId != targetRepoId {
-      model.openProject(targetRepoId)
-      await model.loadPage()
     }
   }
-  private func refreshCurrentScope() {
-    Task {
-      switch scope {
-      case .allProjects:
-        await model.loadGlobalActivity()
-      case .project:
-        await model.loadPage()
-        await model.refreshPlanningAutopilotStatuses()
-      }
-    }
-  }
-  private func statusFromRecord(_ rec: ForgeRecord) -> ForgeTaskStatus {
-    switch (rec.observedRunStatus ?? rec.taskStatus ?? rec.state).lowercased() {
-    case "running", "active_run": return .running
-    case "waiting_decision", "paused": return .waitingDecision
-    case "blocked": return .blocked
-    case "failed": return .failed
-    case "delivered", "completed", "done": return .delivered
-    default: return .idleRequirement
+
+  @ViewBuilder
+  private func emptyStateView(hasAnyInScope: Bool) -> some View {
+    if activeErrorMessage != nil && !hasAnyInScope {
+      ForgeTruthfulEmptyStateView(
+        icon: .alertTriangle,
+        title: "暂时无法读取任务列表",
+        message: "请重试或检查连接状态；连接恢复后将自动显示最新任务。",
+        primaryActionTitle: "重试",
+        primaryAction: { refreshCurrentScope() }
+      )
+    } else if hasAnyInScope && (statusFilter != .all || !searchQuery.isEmpty) {
+      ForgeTruthfulEmptyStateView(
+        icon: .search,
+        title: "当前筛选条件下没有匹配任务",
+        message: "可以清除筛选或更换关键词查看全部任务。",
+        primaryActionTitle: "清除筛选",
+        primaryAction: {
+          statusFilter = .all
+          searchQuery = ""
+        }
+      )
+    } else {
+      ForgeTruthfulEmptyStateView(
+        icon: .layers,
+        title: scope == .standalone ? "暂无独立任务" : "暂无任务",
+        message: "直接创建一个目标，无需先配置仓库或项目上下文。",
+        primaryActionTitle: "新建任务",
+        primaryAction: { createSheetShown = true }
+      )
     }
   }
 }

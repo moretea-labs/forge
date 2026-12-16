@@ -13,7 +13,7 @@ enum ActivityFilterTab: String, CaseIterable, Identifiable {
 struct ActivityWorkspaceView: View {
   @ObservedObject var model: NativeWorkspace
   @ObservedObject private var globalActivityStore: GlobalActivityStore
-  @ObservedObject private var zenStore: ZenAndRecordsStore
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
   @Binding var sidebarCollapsed: Bool
   @Binding var filter: ActivityFilterTab
   @Binding var selectedItemId: String?
@@ -30,7 +30,7 @@ struct ActivityWorkspaceView: View {
   ) {
     self._model = ObservedObject(wrappedValue: model)
     self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
-    self._zenStore = ObservedObject(wrappedValue: model.zenStore)
+    self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._sidebarCollapsed = sidebarCollapsed
     self._filter = filter
     self._selectedItemId = selectedItemId
@@ -159,7 +159,7 @@ struct ActivityWorkspaceView: View {
               }
             }
           }
-          .task { await model.loadGlobalActivity() }
+          .task { await model.loadGlobalActivityIfNeeded() }
         }
       }
     )
@@ -172,31 +172,52 @@ struct ActivityWorkspaceView: View {
     filteredItems: [DetaillessActivityItem],
     selectedId: String?
   ) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      if let message = model.globalActivityError {
-        HStack(spacing: 8) {
-          Text("读取未完成：\(message)").font(.system(size: 11.5)).foregroundStyle(theme.semantic.decision.color).lineLimit(2)
-          Spacer()
-          Button("重试") { Task { await model.loadGlobalActivity() } }.buttonStyle(.forgeSecondary)
-        }
-        .padding(.horizontal, 24).padding(.bottom, 8)
-      }
-      if filteredItems.isEmpty && model.globalActivityLoading {
-        HStack(spacing: 8) {
-          ProgressView().controlSize(.small)
-          Text("正在加载活动…").font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
-          Spacer()
-        }
-        .padding(.horizontal, 36).padding(.top, 12)
+    let isFirstLoad = !globalActivityStore.hasLoadedOnce && globalActivityStore.loading
+    return VStack(alignment: .leading, spacing: 0) {
+      DataLoadStatusBanner(
+        isLoading: globalActivityStore.loading,
+        hasCachedData: !model.globalActivityItems.isEmpty,
+        errorMessage: globalActivityStore.error,
+        lastLoadedAt: globalActivityStore.lastLoadedAt,
+        resourceLabel: "实时活动",
+        onRetry: { Task { await model.loadGlobalActivity() } },
+        onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
+      )
+      .padding(.horizontal, 24)
+      .padding(.bottom, 8)
+
+      if isFirstLoad {
+        ForgeTruthfulLoadingView(title: "正在加载活动…")
         Spacer()
       } else if filteredItems.isEmpty {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        HStack(spacing: 10) {
-          Text(trimmed.isEmpty ? "暂无活动" : "未找到「\(trimmed)」").font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
-          if !trimmed.isEmpty { Button("清空") { searchQuery = "" }.buttonStyle(.forgeSecondary) }
-          Spacer()
+        let hasAny = !model.globalActivityItems.isEmpty
+        if globalActivityStore.error != nil && !hasAny {
+          ForgeTruthfulEmptyStateView(
+            icon: .alertTriangle,
+            title: "暂时无法读取活动流",
+            message: "请重试或检查连接状态。",
+            primaryActionTitle: "重试",
+            primaryAction: { Task { await model.loadGlobalActivity() } }
+          )
+        } else if hasAny && (!trimmed.isEmpty || filter != .all) {
+          ForgeTruthfulEmptyStateView(
+            icon: .search,
+            title: trimmed.isEmpty ? "当前筛选下暂无活动" : "未找到「\(trimmed)」",
+            message: "可以清除筛选查看全部实时活动。",
+            primaryActionTitle: "清除筛选",
+            primaryAction: {
+              searchQuery = ""
+              filter = .all
+            }
+          )
+        } else {
+          ForgeTruthfulEmptyStateView(
+            icon: .activity,
+            title: "暂无实时活动",
+            message: "当任务开始执行或产生运行记录时，会在这里实时展示。"
+          )
         }
-        .padding(.horizontal, 36).padding(.top, 12)
         Spacer()
       } else {
         let childCountsByParent = Dictionary(grouping: model.globalActivityRecords) { $0.parentRequirementId ?? "" }.mapValues(\.count)
@@ -668,9 +689,7 @@ struct ActivityWorkspaceView: View {
       runtimeObservation = nil
       runtimeObservationError = nil
       runtimeObservationLoading = true
-      defer {
-        if !Task.isCancelled { runtimeObservationLoading = false }
-      }
+      defer { runtimeObservationLoading = false }
       do {
         let observation = try await model.readGlobalTaskRuntimeObservation(item.requirementId)
         guard !Task.isCancelled else { return }

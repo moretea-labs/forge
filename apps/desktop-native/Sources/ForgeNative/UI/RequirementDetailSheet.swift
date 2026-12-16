@@ -30,15 +30,16 @@ struct RequirementDetailSheet: View {
   @State private var editOutcome = ""
   @State private var editCriteriaText = ""
   @State private var editRemainingText = ""
-  @State private var editPriority = "medium"
+  @State private var editPriority = "normal"
 
   // Completion evidence prompt
   @State private var completingMode = false
   @State private var evidenceInput = ""
+  @State private var confirmClearRemaining = false
 
   private let priorities: [(id: String, label: String)] = [
     ("high", "高"),
-    ("medium", "中"),
+    ("normal", "中"),
     ("low", "低"),
   ]
 
@@ -309,7 +310,11 @@ struct RequirementDetailSheet: View {
   }
 
   private var completeEvidenceBox: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    let hasRemaining = !(detail?.remainingWork.isEmpty ?? true)
+    let canConfirm = !saving
+      && !evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (!hasRemaining || confirmClearRemaining)
+    return VStack(alignment: .leading, spacing: 8) {
       Text("标记完成 — 验收证据（每行一条，如 commit 或测试结果）")
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(theme.ink.secondary.color)
@@ -317,13 +322,34 @@ struct RequirementDetailSheet: View {
         .font(.system(size: 12, design: .monospaced))
         .frame(height: 56)
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+      if hasRemaining {
+        Button {
+          confirmClearRemaining.toggle()
+        } label: {
+          HStack(spacing: 6) {
+            ForgeIcon(confirmClearRemaining ? .checkCircle : .circle, size: 13)
+              .foregroundStyle(
+                confirmClearRemaining
+                  ? theme.semantic.accent.color
+                  : theme.semantic.decision.color
+              )
+            Text("确认当前剩余工作均已处理，允许清空剩余工作并完成任务")
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.semantic.decision.color)
+          }
+        }
+        .buttonStyle(.plain)
+      }
       HStack {
         Spacer()
-        Button("取消") { completingMode = false }
+        Button("取消") {
+          completingMode = false
+          confirmClearRemaining = false
+        }
           .buttonStyle(.forgeGhost)
         Button(saving ? "提交中…" : "确认完成") { submitStateTransition("completed") }
           .buttonStyle(.forgePrimary)
-          .disabled(saving || evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(!canConfirm)
       }
     }
     .padding(12)
@@ -359,6 +385,7 @@ struct RequirementDetailSheet: View {
             if detail.state != "completed" {
               Button("标记为已完成…") {
                 evidenceInput = detail.acceptedEvidenceRefs.joined(separator: "\n")
+                confirmClearRemaining = detail.remainingWork.isEmpty
                 completingMode = true
                 actionError = nil
               }
@@ -416,7 +443,8 @@ struct RequirementDetailSheet: View {
     editOutcome = detail.outcomeStatement
     editCriteriaText = detail.acceptanceCriteria.joined(separator: "\n")
     editRemainingText = detail.remainingWork.joined(separator: "\n")
-    editPriority = (detail.priority ?? "medium").lowercased()
+    let rawPriority = (detail.priority ?? "normal").lowercased()
+    editPriority = rawPriority == "medium" ? "normal" : rawPriority
     actionError = nil
     completingMode = false
     isEditing = true
@@ -434,29 +462,23 @@ struct RequirementDetailSheet: View {
     }
   }
 
+  private func parsedLines(_ text: String) -> [String] {
+    text.components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+  }
+
   private func saveRevision() {
     guard let detail, let onRevise else { return }
     saving = true
     actionError = nil
-    let criteria = editCriteriaText
-      .components(separatedBy: .newlines)
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-    let remaining = editRemainingText
-      .components(separatedBy: .newlines)
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
+    let criteria = parsedLines(editCriteriaText)
+    let remaining = parsedLines(editRemainingText)
     Task {
       let err = await onRevise(
-        detail.revision, editTitle, editOutcome, criteria, editPriority, remaining
-      )
+        detail.revision, editTitle, editOutcome, criteria, editPriority, remaining)
       saving = false
-      if let err {
-        actionError = err
-      } else {
-        isEditing = false
-        await refreshDetail()
-      }
+      if let err { actionError = err } else { isEditing = false; await refreshDetail() }
     }
   }
 
@@ -464,30 +486,14 @@ struct RequirementDetailSheet: View {
     guard let detail, let onTransition else { return }
     saving = true
     actionError = nil
-    let refs: [String]? = targetState == "completed"
-      ? evidenceInput
-        .components(separatedBy: .newlines)
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty }
-      : nil
+    let refs: [String]? = targetState == "completed" ? parsedLines(evidenceInput) : nil
     let remaining: [String]? = targetState == "completed" ? [] : nil
     Task {
       let err = await onTransition(
-        detail.revision,
-        detail.title,
-        detail.outcomeStatement,
-        detail.acceptanceCriteria,
-        targetState,
-        refs,
-        remaining
-      )
+        detail.revision, detail.title, detail.outcomeStatement, detail.acceptanceCriteria,
+        targetState, refs, remaining)
       saving = false
-      if let err {
-        actionError = err
-      } else {
-        completingMode = false
-        await refreshDetail()
-      }
+      if let err { actionError = err } else { completingMode = false; await refreshDetail() }
     }
   }
 }

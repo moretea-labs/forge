@@ -11,6 +11,7 @@ struct ForgeShellView: View {
   @ObservedObject var model: NativeWorkspace
   @ObservedObject private var extensionHost: ForgeExtensionHostCoordinator
   @ObservedObject private var navigationStore: NavigationAndSearchStore
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -40,13 +41,13 @@ struct ForgeShellView: View {
   @State private var activityReturnMessageId: String?
   @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
-  @State private var commandQuery = ""
   @State private var summonBotRequest: ForgeBotSummonRequest? = nil
 
   init(model: NativeWorkspace) {
     self._model = ObservedObject(wrappedValue: model)
     self._extensionHost = ObservedObject(wrappedValue: model.extensionHost)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
+    self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
   }
 
   private var destination: DetaillessDestination {
@@ -208,8 +209,9 @@ struct ForgeShellView: View {
       // Sidebar visibility is independent from Bot/Agent mode.
     }
     .task {
-      await model.refreshExtensionCatalog()
-      await model.loadGlobalActivity()
+      async let catalogTask: Bool? = model.refreshExtensionCatalog()
+      async let activityTask: Void = model.loadGlobalActivityIfNeeded()
+      _ = await (catalogTask, activityTask)
     }
   }
 
@@ -276,7 +278,6 @@ struct ForgeShellView: View {
     case .toggleCommandPalette:
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         commandPaletteShown.toggle()
-        if commandPaletteShown { commandQuery = "" }
       }
     case .openActivityPanel(let req):
       activityReturnClientMode = clientMode
@@ -340,7 +341,6 @@ struct ForgeShellView: View {
           model: model,
           enabledSubsystems: enabledSubsystems,
           isPresented: $commandPaletteShown,
-          commandQuery: $commandQuery,
           activeSubsystemId: $activeSubsystemId,
           settingsTab: $settingsTab,
           activityFilter: $activityFilter,
@@ -446,10 +446,10 @@ struct ForgeShellView: View {
       if model.page != .agent { model.page = .agent }
     case .requirements:
       if model.page != .requirement { model.page = .requirement }
-      Task { await model.loadGlobalActivity(); if model.repoId != nil { await model.loadPage() } }
+      Task { await model.loadGlobalActivityIfNeeded(); if model.repoId != nil { await model.loadPage() } }
     case .activity:
       activityPanelOpen = false
-      Task { await model.loadGlobalActivity() }
+      Task { await model.loadGlobalActivityIfNeeded() }
     case .project:
       if model.page != .requirement { model.page = .requirement }
       Task {
@@ -468,8 +468,9 @@ struct ForgeShellView: View {
     case .plugins:
       if model.page != .plugins { model.page = .plugins }
       Task {
-        await model.loadPluginsPage()
-        await model.refreshExtensionCatalog()
+        async let pluginsTask: Void = model.loadPluginsPage()
+        async let catalogTask: Bool? = model.refreshExtensionCatalog()
+        _ = await (pluginsTask, catalogTask)
       }
     case .usage:
       settingsTab = .usage
@@ -499,7 +500,7 @@ struct ForgeShellView: View {
       case .bot:
         BotWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, inspectorVisible: $inspectorVisible, clientMode: clientModeBinding)
       case .requirements:
-        RequirementsWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "需求") })
+        RequirementsWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务") })
       case .activity:
         ActivityWorkspaceView(
           model: model,
@@ -612,7 +613,6 @@ struct ForgeShellView: View {
         navigateForward: navigateForward,
         onOpenCommandPalette: {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-            commandQuery = ""
             commandPaletteShown = true
           }
         },
@@ -641,7 +641,6 @@ struct ForgeShellView: View {
         },
         onOpenCommandPalette: {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-            commandQuery = ""
             commandPaletteShown = true
           }
         },
