@@ -54,10 +54,12 @@ struct ForgeExtensionDetailSheet: View {
       Text(entry.id)
         .font(.system(size: 11, design: .monospaced))
         .foregroundStyle(theme.ink.tertiary.color)
+        .textSelection(.enabled)
 
       Text(descriptionText)
         .font(.system(size: 12.5))
         .foregroundStyle(theme.ink.secondary.color)
+        .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
 
       if let hints = component?.triggerHints, !hints.isEmpty {

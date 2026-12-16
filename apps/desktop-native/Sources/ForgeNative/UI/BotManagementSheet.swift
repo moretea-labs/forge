@@ -34,6 +34,7 @@ struct BotEditorSheet: View {
   @State private var defaultRepoId: String
   @State private var boundWorkspaceIds: Set<String>
   @State private var confirmDelete = false
+  @FocusState private var nameFocused: Bool
 
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,11 +131,14 @@ struct BotEditorSheet: View {
           onDismiss()
         }
         .buttonStyle(.forgeGhost)
+        .keyboardShortcut(.cancelAction)
 
         Button(isEditing ? "保存" : "创建") {
           saveAndClose()
         }
         .buttonStyle(.forgePrimary)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help(isEditing ? "保存 (⌘↩)" : "创建 (⌘↩)")
         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isEditing)
       }
       .padding(.horizontal, 18)
@@ -153,6 +157,7 @@ struct BotEditorSheet: View {
                 .foregroundStyle(theme.ink.secondary.color)
               TextField("如：代码架构、生活助手", text: $name)
                 .textFieldStyle(.plain)
+                .focused($nameFocused)
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -388,6 +393,9 @@ struct BotEditorSheet: View {
     }
     .frame(width: 480, height: 470)
     .background(theme.surfaces.canvasOpaque.color)
+    .onAppear {
+      if !isEditing { nameFocused = true }
+    }
   }
 
   private func saveAndClose() {

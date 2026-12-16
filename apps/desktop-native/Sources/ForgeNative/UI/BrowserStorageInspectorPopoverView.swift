@@ -31,10 +31,30 @@ private struct BrowserStorageInspectorContent: View {
   @State private var cookies: [ForgeBrowserCookieRecord] = []
   @State private var storageEntries: [(key: String, value: String)] = []
   @State private var loading = false
+  @State private var filterQuery: String = ""
+  @State private var copiedId: String?
 
   private var activeDomain: String? {
     guard let urlStr = store.activeTab?.url, let url = URL(string: urlStr) else { return nil }
     return url.host
+  }
+
+  private var filteredCookies: [ForgeBrowserCookieRecord] {
+    let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !q.isEmpty else { return cookies }
+    return cookies.filter {
+      $0.name.lowercased().contains(q)
+        || $0.value.lowercased().contains(q)
+        || $0.domain.lowercased().contains(q)
+    }
+  }
+
+  private var filteredStorageEntries: [(key: String, value: String)] {
+    let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !q.isEmpty else { return storageEntries }
+    return storageEntries.filter {
+      $0.key.lowercased().contains(q) || $0.value.lowercased().contains(q)
+    }
   }
 
   var body: some View {
@@ -60,6 +80,28 @@ private struct BrowserStorageInspectorContent: View {
           .foregroundStyle(theme.ink.tertiary.color)
       }
 
+      HStack(spacing: 6) {
+        ForgeIcon(systemName: "magnifyingglass", size: 11)
+          .foregroundStyle(theme.ink.tertiary.color)
+        TextField("筛选名称、键或值…", text: $filterQuery)
+          .textFieldStyle(.plain)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.ink.primary.color)
+        if !filterQuery.isEmpty {
+          Button {
+            filterQuery = ""
+          } label: {
+            ForgeIcon(systemName: "xmark.circle.fill", size: 11)
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(.horizontal, 8)
+      .frame(height: 26)
+      .background(
+        theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+
       if loading {
         Text("读取中…")
           .font(.system(size: 11.5))
@@ -74,7 +116,7 @@ private struct BrowserStorageInspectorContent: View {
     .padding(12)
     .frame(width: 380)
     .background(theme.surfaces.canvasOpaque.color)
-    .task { await reloadData() }
+    .task(id: "\(store.activeTab?.id ?? "")|\(store.activeTab?.url ?? "")") { await reloadData() }
   }
 
   private func sectionPill(id: String, label: String) -> some View {
@@ -99,15 +141,18 @@ private struct BrowserStorageInspectorContent: View {
 
   @ViewBuilder
   private var cookiesList: some View {
-    if cookies.isEmpty {
-      Text("当前域名下暂无 Cookie。")
+    if filteredCookies.isEmpty {
+      Text(cookies.isEmpty ? "当前域名下暂无 Cookie。" : "未找到匹配的 Cookie。")
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.vertical, 8)
     } else {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
-          ForEach(cookies, id: \.name) { cookie in
+          ForEach(
+            filteredCookies,
+            id: \.storageInspectorKey
+          ) { cookie in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
@@ -128,16 +173,18 @@ private struct BrowserStorageInspectorContent: View {
                   .lineLimit(1)
               }
               Spacer(minLength: 4)
+              let copyId = "c:\(cookie.storageInspectorKey)"
               Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(cookie.value, forType: .string)
+                copyValue(cookie.value, id: copyId)
               } label: {
-                ForgeIcon(systemName: "doc.on.doc", size: 11)
-                  .foregroundStyle(theme.ink.secondary.color)
+                ForgeIcon(systemName: copiedId == copyId ? "checkmark" : "doc.on.doc", size: 11)
+                  .foregroundStyle(
+                    copiedId == copyId ? theme.semantic.delivered.color : theme.ink.secondary.color
+                  )
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help("复制值")
+              .help(copiedId == copyId ? "已复制" : "复制值")
               Button {
                 Task {
                   _ = await store.deleteCookie(
@@ -166,15 +213,15 @@ private struct BrowserStorageInspectorContent: View {
 
   @ViewBuilder
   private var storageList: some View {
-    if storageEntries.isEmpty {
-      Text("当前页面暂无 LocalStorage 键值。")
+    if filteredStorageEntries.isEmpty {
+      Text(storageEntries.isEmpty ? "当前页面暂无 LocalStorage 键值。" : "未找到匹配的键值。")
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.vertical, 8)
     } else {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
-          ForEach(storageEntries, id: \.key) { entry in
+          ForEach(filteredStorageEntries, id: \.key) { entry in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 Text(entry.key)
@@ -187,15 +234,18 @@ private struct BrowserStorageInspectorContent: View {
                   .lineLimit(1)
               }
               Spacer(minLength: 4)
+              let copyId = "s:\(entry.key)"
               Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(entry.value, forType: .string)
+                copyValue(entry.value, id: copyId)
               } label: {
-                ForgeIcon(systemName: "doc.on.doc", size: 11)
-                  .foregroundStyle(theme.ink.secondary.color)
+                ForgeIcon(systemName: copiedId == copyId ? "checkmark" : "doc.on.doc", size: 11)
+                  .foregroundStyle(
+                    copiedId == copyId ? theme.semantic.delivered.color : theme.ink.secondary.color
+                  )
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
+              .help(copiedId == copyId ? "已复制" : "复制值")
               Button {
                 guard let tabId = store.activeTab?.id else { return }
                 Task {
@@ -209,6 +259,7 @@ private struct BrowserStorageInspectorContent: View {
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
+              .help("删除键值")
             }
             .padding(8)
             .background(
@@ -246,5 +297,20 @@ private struct BrowserStorageInspectorContent: View {
     } else {
       storageEntries = []
     }
+  }
+
+  private func copyValue(_ value: String, id: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value, forType: .string)
+    copiedId = id
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+      if copiedId == id { copiedId = nil }
+    }
+  }
+}
+
+private extension ForgeBrowserCookieRecord {
+  var storageInspectorKey: String {
+    "\(name)|\(domain)|\(path)"
   }
 }

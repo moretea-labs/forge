@@ -1,3 +1,4 @@
+import AppKit
 import ForgeBrowserHost
 import SwiftUI
 
@@ -61,6 +62,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
   var onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
   @State private var selectedTab: String = "diagnostics"
+  @State private var copiedIndex: Int?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -85,6 +87,11 @@ private struct BrowserDiagnosticsPopoverContent: View {
     .padding(12)
     .frame(width: 370)
     .background(theme.surfaces.canvasOpaque.color)
+    .onAppear {
+      if entries.isEmpty && !dialogs.isEmpty {
+        selectedTab = "dialogs"
+      }
+    }
   }
 
   private func sectionPill(id: String, label: String) -> some View {
@@ -117,7 +124,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
     } else {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
-          ForEach(Array(entries.suffix(15).reversed().enumerated()), id: \.offset) { _, item in
+          ForEach(Array(entries.suffix(15).reversed().enumerated()), id: \.offset) { idx, item in
             VStack(alignment: .leading, spacing: 2) {
               HStack(spacing: 6) {
                 Text(item.kind.uppercased())
@@ -128,15 +135,36 @@ private struct BrowserDiagnosticsPopoverContent: View {
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(theme.ink.secondary.color)
                 }
+                Spacer()
+                Button {
+                  let detail = [item.kind.uppercased(), item.message, item.url]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+                  NSPasteboard.general.clearContents()
+                  NSPasteboard.general.setString(detail, forType: .string)
+                  copiedIndex = idx
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    if copiedIndex == idx { copiedIndex = nil }
+                  }
+                } label: {
+                  ForgeIcon(systemName: copiedIndex == idx ? "checkmark" : "doc.on.doc", size: 10)
+                    .foregroundStyle(
+                      copiedIndex == idx ? theme.semantic.delivered.color : theme.ink.tertiary.color
+                    )
+                    .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help(copiedIndex == idx ? "已复制" : "复制诊断详情")
               }
               Text(item.message)
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.primary.color)
+                .textSelection(.enabled)
                 .lineLimit(3)
               if let url = item.url, !url.isEmpty {
                 Text(url)
                   .font(.system(size: 10))
                   .foregroundStyle(theme.ink.tertiary.color)
+                  .textSelection(.enabled)
                   .lineLimit(1)
               }
             }
@@ -176,6 +204,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
               Text(record.message)
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.primary.color)
+                .textSelection(.enabled)
                 .lineLimit(3)
               if let reply = record.responseText, !reply.isEmpty {
                 Text("输入：\(reply)")
