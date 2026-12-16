@@ -250,7 +250,14 @@ struct ForgeCommandPaletteOverlay: View {
 
     if category == .all || category == .chats {
       let multiBot = model.bots.count > 1
-      let botNameById = Dictionary(uniqueKeysWithValues: model.bots.map { ($0.id, $0.name) })
+      let botNameById = Dictionary(
+        model.bots.map { ($0.id, $0.name) },
+        uniquingKeysWith: { first, _ in first }
+      )
+      let projectNameByRepoId = Dictionary(
+        model.projects.map { ($0.repoId, $0.displayName) },
+        uniquingKeysWith: { first, _ in first }
+      )
       let matchingThreads = model.threads.filter { thread in
         let visible = thread.hasMessages || thread.isPinned == true
         if !visible { return false }
@@ -262,9 +269,7 @@ struct ForgeCommandPaletteOverlay: View {
       var seenThreadIds = Set<String>()
       for thread in matchingThreads.prefix(threadLimit) {
         seenThreadIds.insert(thread.id)
-        let projectTag = thread.repoId.flatMap { rId in
-          model.projects.first(where: { $0.repoId == rId })?.displayName
-        }
+        let projectTag = thread.repoId.flatMap { projectNameByRepoId[$0] }
         let botTag = multiBot ? botNameById[thread.botId ?? ForgeBotProfile.defaultId] : nil
         let combinedTag = [botTag, projectTag].compactMap { $0 }.filter { !$0.isEmpty }.joined(
           separator: " · ")

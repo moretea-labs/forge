@@ -1,6 +1,35 @@
 import Foundation
 
 enum UsageAnalyticsEngine {
+  private static let formatterLock = NSLock()
+  private static let dayFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyy-MM-dd"
+    return f
+  }()
+  private static let displayDayFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "zh_CN")
+    f.dateFormat = "M/d"
+    return f
+  }()
+  private static let hourFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyy-MM-dd'T'HH"
+    return f
+  }()
+  private static let displayHourFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "HH:00"
+    return f
+  }()
+
+  private static func format(_ formatter: DateFormatter, _ date: Date) -> String {
+    formatterLock.withLock { formatter.string(from: date) }
+  }
   struct NormalizedEvent {
     let threadId: String
     let botId: String
@@ -51,21 +80,6 @@ enum UsageAnalyticsEngine {
 
     let bounds = dateBounds(for: filter, now: now, calendar: calendar)
     let isHourly = (filter.dateRange == .today)
-    let dayFormatter = DateFormatter()
-    dayFormatter.locale = Locale(identifier: "en_US_POSIX")
-    dayFormatter.dateFormat = "yyyy-MM-dd"
-
-    let displayDayFormatter = DateFormatter()
-    displayDayFormatter.locale = Locale(identifier: "zh_CN")
-    displayDayFormatter.dateFormat = "M/d"
-
-    let hourFormatter = DateFormatter()
-    hourFormatter.locale = Locale(identifier: "en_US_POSIX")
-    hourFormatter.dateFormat = "yyyy-MM-dd'T'HH"
-
-    let displayHourFormatter = DateFormatter()
-    displayHourFormatter.locale = Locale(identifier: "en_US_POSIX")
-    displayHourFormatter.dateFormat = "HH:00"
 
     var dateScopedEvents: [NormalizedEvent] = []
     var totalMessagesInRange = 0
@@ -100,12 +114,12 @@ enum UsageAnalyticsEngine {
         if isHourly {
           let comps = calendar.dateComponents([.year, .month, .day, .hour], from: msg.createdAt)
           bucketDate = calendar.date(from: comps) ?? msg.createdAt
-          bucketKey = hourFormatter.string(from: bucketDate)
-          bucketLabel = displayHourFormatter.string(from: bucketDate)
+          bucketKey = format(hourFormatter, bucketDate)
+          bucketLabel = format(displayHourFormatter, bucketDate)
         } else {
           bucketDate = calendar.startOfDay(for: msg.createdAt)
-          bucketKey = dayFormatter.string(from: bucketDate)
-          bucketLabel = displayDayFormatter.string(from: bucketDate)
+          bucketKey = format(dayFormatter, bucketDate)
+          bucketLabel = format(displayDayFormatter, bucketDate)
         }
 
         let inputT = msg.usage?.inputTokens ?? 0
@@ -178,10 +192,6 @@ enum UsageAnalyticsEngine {
       seriesDimension: seriesDimension,
       bounds: bounds,
       isHourly: isHourly,
-      dayFormatter: dayFormatter,
-      displayDayFormatter: displayDayFormatter,
-      hourFormatter: hourFormatter,
-      displayHourFormatter: displayHourFormatter,
       calendar: calendar
     )
 
@@ -298,10 +308,6 @@ enum UsageAnalyticsEngine {
     seriesDimension: UsageDimension,
     bounds: (start: Date?, end: Date?),
     isHourly: Bool,
-    dayFormatter: DateFormatter,
-    displayDayFormatter: DateFormatter,
-    hourFormatter: DateFormatter,
-    displayHourFormatter: DateFormatter,
     calendar: Calendar
   ) -> [UsageTimeSeriesPoint] {
     var bucketMeta: [String: (label: String, date: Date)] = [:]
@@ -310,8 +316,8 @@ enum UsageAnalyticsEngine {
       if isHourly {
         var cursor = start
         while cursor <= end {
-          let key = hourFormatter.string(from: cursor)
-          bucketMeta[key] = (displayHourFormatter.string(from: cursor), cursor)
+          let key = format(hourFormatter, cursor)
+          bucketMeta[key] = (format(displayHourFormatter, cursor), cursor)
           guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor) else { break }
           cursor = next
         }
@@ -320,8 +326,8 @@ enum UsageAnalyticsEngine {
         let endDay = calendar.startOfDay(for: end)
         var safety = 0
         while cursor <= endDay && safety < 90 {
-          let key = dayFormatter.string(from: cursor)
-          bucketMeta[key] = (displayDayFormatter.string(from: cursor), cursor)
+          let key = format(dayFormatter, cursor)
+          bucketMeta[key] = (format(displayDayFormatter, cursor), cursor)
           guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
           cursor = next
           safety += 1

@@ -38,12 +38,20 @@ struct BrokeredCredentialConnectionItem: Identifiable, Equatable {
     }
   }
 
+  private static let expiryFormatterLock = NSLock()
+  private static let expiryDateFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd"
+    return f
+  }()
+
   var expirySummary: String? {
     guard let expiresAtMs else { return nil }
     let date = Date(timeIntervalSince1970: Double(expiresAtMs) / 1000.0)
-    let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd"
-    return "有效期至 \(formatter.string(from: date))"
+    let formatted = Self.expiryFormatterLock.withLock {
+      Self.expiryDateFormatter.string(from: date)
+    }
+    return "有效期至 \(formatted)"
   }
 }
 

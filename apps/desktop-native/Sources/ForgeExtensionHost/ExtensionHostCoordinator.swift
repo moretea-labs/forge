@@ -37,8 +37,14 @@ public final class ForgeExtensionHostCoordinator: ObservableObject {
     subsystems: [ForgeSubsystemManifest]
   ) {
     self.entries = entries
-    self.componentsByID = Dictionary(uniqueKeysWithValues: components.map { ($0.id, $0) })
-    self.subsystemsByID = Dictionary(uniqueKeysWithValues: subsystems.map { ($0.id, $0) })
+    self.componentsByID = Dictionary(
+      components.map { ($0.id, $0) },
+      uniquingKeysWith: { _, latest in latest }
+    )
+    self.subsystemsByID = Dictionary(
+      subsystems.map { ($0.id, $0) },
+      uniquingKeysWith: { _, latest in latest }
+    )
   }
 
   public var pendingRestartIDs: [String] {
