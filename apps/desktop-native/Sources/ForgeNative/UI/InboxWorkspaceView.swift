@@ -133,7 +133,7 @@ struct InboxWorkspaceView: View {
           DataLoadStatusBanner(
             isLoading: userRequestsStatusStore.loading,
             hasCachedData: !allItems.isEmpty,
-            errorMessage: userRequestsStatusStore.error,
+            errorMessage: model.userRequestsError,
             lastLoadedAt: userRequestsStatusStore.lastLoadedAt,
             resourceLabel: "待确认事项",
             onRetry: { Task { await model.loadUserRequests() } },

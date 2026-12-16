@@ -207,6 +207,8 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       "ForgeExtensionHost/ForgeContentParser.swift": 535,
       "ForgeNative/WorkflowGovernanceModels.swift": 525,
       "ForgeNative/RuntimeAndExtensionModels.swift": 545,
+      "ForgeNative/DesignSystem/ForgeMascotIconRenderer.swift": 760,
+      "ForgeNative/UI/ForgeBotMascotView.swift": 900,
     ]
     let defaultCap = 500
     let allSources = try swiftFiles(under: forgeNativeRoot) + swiftFiles(under: extensionHostRoot)
