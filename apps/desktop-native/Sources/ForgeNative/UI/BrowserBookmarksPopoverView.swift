@@ -106,7 +106,8 @@ private struct BrowserBookmarksPopoverContent: View {
         .padding(.horizontal, 8)
         .frame(height: 26)
         .background(
-          theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+          theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6)
+        )
       }
 
       if currentFiltered.isEmpty {

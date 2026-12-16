@@ -27,7 +27,8 @@ enum WorkflowFlowLayoutEngine {
 
     let nodeIds = graph.nodes.map(\.nodeId)
     let nodeSet = Set(nodeIds)
-    var inDegree: [String: Int] = Dictionary(nodeIds.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
+    var inDegree: [String: Int] = Dictionary(
+      nodeIds.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
     var outgoing: [String: [String]] = [:]
 
     for edge in graph.edges

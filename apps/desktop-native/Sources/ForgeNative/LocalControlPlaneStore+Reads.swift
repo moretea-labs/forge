@@ -17,8 +17,10 @@ extension LocalControlPlaneStore {
     let includeArchived = arguments["includeArchived"] as? Bool ?? false
     let archivedOnly = arguments["archivedOnly"] as? Bool ?? false
     let statusFilter = (arguments["statusFilter"] as? String ?? "all").lowercased()
-    let projectIdFilter = (arguments["projectId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let repoIdFilter = (arguments["repoId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let projectIdFilter = (arguments["projectId"] as? String)?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    let repoIdFilter = (arguments["repoId"] as? String)?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
     let standaloneOnly = arguments["standaloneOnly"] as? Bool ?? false
     let searchQuery = (arguments["searchQuery"] as? String ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -114,7 +116,8 @@ extension LocalControlPlaneStore {
 
       // Search filtering
       if !searchQuery.isEmpty {
-        let haystack = "\(reqId) \(title) \(outcome) \(projectId ?? "") \(repoId ?? "")".lowercased()
+        let haystack = "\(reqId) \(title) \(outcome) \(projectId ?? "") \(repoId ?? "")"
+          .lowercased()
         if !haystack.contains(searchQuery) { continue }
       }
 
@@ -129,7 +132,9 @@ extension LocalControlPlaneStore {
         statusCounts["all", default: 0] += 1
         if semState == "completed" || semState == "cancelled" {
           statusCounts["completed", default: 0] += 1
-        } else if needsAttention || rawStatus == "waiting_for_user" || runStatus == "waiting_decision" {
+        } else if needsAttention || rawStatus == "waiting_for_user"
+          || runStatus == "waiting_decision"
+        {
           statusCounts["needsMe", default: 0] += 1
         } else if runStatus == "running" || runStatus == "active_run" {
           statusCounts["running", default: 0] += 1
@@ -154,14 +159,18 @@ extension LocalControlPlaneStore {
           case "completed":
             return semState == "completed" || semState == "cancelled"
           case "needsme":
-            return semState == "open" && (needsAttention || rawStatus == "waiting_for_user" || runStatus == "waiting_decision")
+            return semState == "open"
+              && (needsAttention || rawStatus == "waiting_for_user"
+                || runStatus == "waiting_decision")
           case "running":
             return semState == "open" && (runStatus == "running" || runStatus == "active_run")
           case "attentionother":
-            return semState == "open" && (runStatus == "paused" || runStatus == "blocked" || runStatus == "failed")
+            return semState == "open"
+              && (runStatus == "paused" || runStatus == "blocked" || runStatus == "failed")
           case "waiting":
             return semState == "open"
-              && !(needsAttention || rawStatus == "waiting_for_user" || runStatus == "waiting_decision")
+              && !(needsAttention || rawStatus == "waiting_for_user"
+                || runStatus == "waiting_decision")
               && !(runStatus == "running" || runStatus == "active_run")
               && !(runStatus == "paused" || runStatus == "blocked" || runStatus == "failed")
           default:
@@ -183,10 +192,14 @@ extension LocalControlPlaneStore {
       if let assignee = obj["assignee"] as? String { row["assignee"] = assignee }
       if let projectId { row["projectId"] = projectId }
       if let repoId { row["repoId"] = repoId }
-      if let parentId = obj["parentRequirementId"] as? String { row["parentRequirementId"] = parentId }
+      if let parentId = obj["parentRequirementId"] as? String {
+        row["parentRequirementId"] = parentId
+      }
       if let summary = obj["progressSummary"] as? String { row["progressSummary"] = summary }
       if let archivedAt { row["archivedAt"] = archivedAt }
-      if let archivedReason = obj["archivedReason"] as? String { row["archivedReason"] = archivedReason }
+      if let archivedReason = obj["archivedReason"] as? String {
+        row["archivedReason"] = archivedReason
+      }
       if let autopilot { row["autopilotRun"] = autopilot }
       matchedRows.append(row)
     }
@@ -253,7 +266,9 @@ extension LocalControlPlaneStore {
     if let priority = obj["priority"] as? String { req["priority"] = priority }
     if let assignee = obj["assignee"] as? String { req["assignee"] = assignee }
     if let archivedAt = obj["archivedAt"] as? String { req["archivedAt"] = archivedAt }
-    if let archivedReason = obj["archivedReason"] as? String { req["archivedReason"] = archivedReason }
+    if let archivedReason = obj["archivedReason"] as? String {
+      req["archivedReason"] = archivedReason
+    }
     return ["requirement": req, "dataSource": "local_sqlite"]
   }
 
@@ -267,7 +282,8 @@ extension LocalControlPlaneStore {
 
     let limit = max(1, min(arguments["limit"] as? Int ?? 50, 200))
     let offset = max(0, arguments["offset"] as? Int ?? 0)
-    let projectId = (arguments["projectId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let projectId = (arguments["projectId"] as? String)?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
     let repoId = (arguments["repoId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
     var stmt: OpaquePointer?

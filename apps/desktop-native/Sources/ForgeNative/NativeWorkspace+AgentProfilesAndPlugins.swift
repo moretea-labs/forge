@@ -468,9 +468,15 @@ extension NativeWorkspace {
       var args: [String: Any] = ["repoId": targetRepoId]
       if let targetCheckoutId { args["checkoutId"] = targetCheckoutId }
       let value = try await ForgeBridge.request("read_agent_extensions", args)
-      guard extensionsStore.agentExtensionsGeneration == gen, repoId == targetRepoId, checkoutId == targetCheckoutId else { return }
-      guard let inventory = Self.agentExtensionInventory(value) else { agentExtensionsError = "扩展目录回执无效。"; return }
-      agentExtensions = inventory; agentExtensionsError = nil
+      guard extensionsStore.agentExtensionsGeneration == gen, repoId == targetRepoId,
+        checkoutId == targetCheckoutId
+      else { return }
+      guard let inventory = Self.agentExtensionInventory(value) else {
+        agentExtensionsError = "扩展目录回执无效。"
+        return
+      }
+      agentExtensions = inventory
+      agentExtensionsError = nil
     } catch {
       guard extensionsStore.agentExtensionsGeneration == gen else { return }
       agentExtensionsError = error.localizedDescription
@@ -478,7 +484,8 @@ extension NativeWorkspace {
   }
 
   func loadToolSurface() async {
-    let targetRepoId = repoId; let targetCheckoutId = checkoutId
+    let targetRepoId = repoId
+    let targetCheckoutId = checkoutId
     extensionsStore.toolSurfaceGeneration &+= 1
     let gen = extensionsStore.toolSurfaceGeneration
     toolSurfaceLoading = true
@@ -488,9 +495,15 @@ extension NativeWorkspace {
       if let targetRepoId { args["repoId"] = targetRepoId }
       if let targetCheckoutId { args["checkoutId"] = targetCheckoutId }
       let value = try await ForgeBridge.request("read_tool_surface", args)
-      guard extensionsStore.toolSurfaceGeneration == gen, repoId == targetRepoId, checkoutId == targetCheckoutId else { return }
-      guard let detail = Self.toolSurfaceDetail(value) else { toolSurfaceError = "Controller 工具面回执无效。"; return }
-      toolSurface = detail; toolSurfaceError = nil
+      guard extensionsStore.toolSurfaceGeneration == gen, repoId == targetRepoId,
+        checkoutId == targetCheckoutId
+      else { return }
+      guard let detail = Self.toolSurfaceDetail(value) else {
+        toolSurfaceError = "Controller 工具面回执无效。"
+        return
+      }
+      toolSurface = detail
+      toolSurfaceError = nil
     } catch {
       guard extensionsStore.toolSurfaceGeneration == gen else { return }
       toolSurfaceError = error.localizedDescription
@@ -598,18 +611,30 @@ extension NativeWorkspace {
     extensionsStore.pluginAuthorizationGeneration &+= 1
     let gen = extensionsStore.pluginAuthorizationGeneration
     pluginAuthorizationRequestedPluginId = pluginId
-    if pluginAuthorizationSnapshot?.pluginId != pluginId { pluginAuthorizationSnapshot = nil; pluginAuthorizationError = nil }
+    if pluginAuthorizationSnapshot?.pluginId != pluginId {
+      pluginAuthorizationSnapshot = nil
+      pluginAuthorizationError = nil
+    }
     pluginAuthorizationLoading = true
-    defer { if extensionsStore.pluginAuthorizationGeneration == gen { pluginAuthorizationLoading = false } }
+    defer {
+      if extensionsStore.pluginAuthorizationGeneration == gen { pluginAuthorizationLoading = false }
+    }
     do {
-      let value = try await ForgeBridge.request("read_plugin_authorizations", ["pluginId": pluginId])
-      guard extensionsStore.pluginAuthorizationGeneration == gen, pluginAuthorizationRequestedPluginId == pluginId else { return }
+      let value = try await ForgeBridge.request(
+        "read_plugin_authorizations", ["pluginId": pluginId])
+      guard extensionsStore.pluginAuthorizationGeneration == gen,
+        pluginAuthorizationRequestedPluginId == pluginId
+      else { return }
       guard let snapshot = Self.pluginAuthorizationSnapshot(value, pluginId: pluginId) else {
-        pluginAuthorizationError = "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"; return
+        pluginAuthorizationError = "PLUGIN_AUTHORIZATION_RESPONSE_INVALID"
+        return
       }
-      pluginAuthorizationSnapshot = snapshot; pluginAuthorizationError = nil
+      pluginAuthorizationSnapshot = snapshot
+      pluginAuthorizationError = nil
     } catch {
-      guard extensionsStore.pluginAuthorizationGeneration == gen, pluginAuthorizationRequestedPluginId == pluginId else { return }
+      guard extensionsStore.pluginAuthorizationGeneration == gen,
+        pluginAuthorizationRequestedPluginId == pluginId
+      else { return }
       pluginAuthorizationError = error.localizedDescription
     }
   }

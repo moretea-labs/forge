@@ -283,7 +283,8 @@ enum ForgeBridge {
     let fm = FileManager.default
     let dir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents")
     guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { return nil }
-    let matches = items
+    let matches =
+      items
       .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".plist") }
       .sorted()
     guard let file = matches.first else { return nil }
@@ -367,7 +368,9 @@ enum ForgeBridge {
     ]
   }
 
-  private static func setLocalMcpServiceEnabled(enabled: Bool, includeTunnel: Bool) throws -> [String: Any] {
+  private static func setLocalMcpServiceEnabled(enabled: Bool, includeTunnel: Bool) throws
+    -> [String: Any]
+  {
     let uid = getuid()
     let domain = "gui/\(uid)"
     guard let gateway = discoverLaunchAgentPlist(prefix: "com.moretea.forge.mcp-gateway.") else {

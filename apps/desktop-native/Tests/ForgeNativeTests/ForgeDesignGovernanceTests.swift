@@ -304,7 +304,8 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       encoding: .utf8
     )
     XCTAssertTrue(
-      requirementsSource.contains("openActivityItem(") || requirementsSource.contains("forgeOpenActivityItem")
+      requirementsSource.contains("openActivityItem(")
+        || requirementsSource.contains("forgeOpenActivityItem")
     )
 
     let inboxSource = try String(

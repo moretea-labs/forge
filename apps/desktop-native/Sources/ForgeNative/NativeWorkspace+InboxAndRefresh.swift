@@ -388,7 +388,8 @@ extension NativeWorkspace {
     let initialProjectRefreshRev = projectRepositoryRefreshRevision
     async let repositoryRefresh: Void = refreshProjects()
     async let semanticRefresh = refreshSemanticProjects()
-    async let settingsTask: [String: Any]? = shouldLoadSettings
+    async let settingsTask: [String: Any]? =
+      shouldLoadSettings
       ? (try? await ForgeBridge.request("read_local_api_settings")) : nil
     async let requestsTask: Void = loadUserRequests()
     let (_, _, settingsValue, _) = await (

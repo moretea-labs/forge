@@ -292,7 +292,8 @@ struct SettingsRuntimeSection: View {
       }
     } catch {
       let message = error.localizedDescription
-      cleanupError = message.contains("TOOL_NOT_FOUND")
+      cleanupError =
+        message.contains("TOOL_NOT_FOUND")
         ? "当前运行时版本未开放本地清理扫描接口。"
         : "扫描失败：\(message)"
     }
@@ -332,7 +333,8 @@ struct SettingsRuntimeSection: View {
       cleanupBytes = 0
     } catch {
       let message = error.localizedDescription
-      cleanupError = message.contains("TOOL_NOT_FOUND")
+      cleanupError =
+        message.contains("TOOL_NOT_FOUND")
         ? "当前运行时版本未开放本地清理执行接口。"
         : "执行清理失败：\(message)"
     }

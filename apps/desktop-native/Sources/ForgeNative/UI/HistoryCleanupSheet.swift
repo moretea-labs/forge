@@ -9,7 +9,7 @@ struct HistoryCleanupSheet: View {
   @Environment(\.forgeTheme) private var theme
 
   @State private var olderThanDays: Int = 30
-  @State private var requirementAction: String = "archive" // "archive" | "delete" | "none"
+  @State private var requirementAction: String = "archive"  // "archive" | "delete" | "none"
   @State private var pruneRuntimeHistory: Bool = true
   @State private var vacuumDatabase: Bool = true
 
@@ -242,7 +242,8 @@ struct HistoryCleanupSheet: View {
     }
   }
   @ViewBuilder
-  private func optionChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+  private func optionChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View
+  {
     if selected {
       Button(title, action: action)
         .buttonStyle(.forgePrimary(size: .sm))

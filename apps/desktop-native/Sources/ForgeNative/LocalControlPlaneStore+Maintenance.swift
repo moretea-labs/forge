@@ -25,11 +25,13 @@ extension LocalControlPlaneStore {
     }
 
     var selectStmt: OpaquePointer?
-    guard sqlite3_prepare_v2(
-      db,
-      "SELECT revision, payload, updated_at FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ? LIMIT 1",
-      -1, &selectStmt, nil
-    ) == SQLITE_OK else {
+    guard
+      sqlite3_prepare_v2(
+        db,
+        "SELECT revision, payload, updated_at FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ? LIMIT 1",
+        -1, &selectStmt, nil
+      ) == SQLITE_OK
+    else {
       throw ForgeBridgeError.remote("LOCAL_SQLITE_PREPARE_FAILED")
     }
     bindText(selectStmt, 1, requirementId)
@@ -69,16 +71,18 @@ extension LocalControlPlaneStore {
     }
 
     var updStmt: OpaquePointer?
-    guard sqlite3_prepare_v2(
-      db,
-      "UPDATE control_plane_records SET revision = ?, payload = ?, updated_at = ? WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ?",
-      -1, &updStmt, nil
-    ) == SQLITE_OK else {
+    guard
+      sqlite3_prepare_v2(
+        db,
+        "UPDATE control_plane_records SET revision = ?, payload = ?, updated_at = ? WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ?",
+        -1, &updStmt, nil
+      ) == SQLITE_OK
+    else {
       throw ForgeBridgeError.remote("LOCAL_SQLITE_PREPARE_FAILED")
     }
     sqlite3_bind_int64(updStmt, 1, Int64(nextRev))
     bindText(updStmt, 2, encodedStr)
-    bindText(updStmt, 3, rowUpdatedAt) // Preserve original updated_at age
+    bindText(updStmt, 3, rowUpdatedAt)  // Preserve original updated_at age
     bindText(updStmt, 4, requirementId)
     let updRc = sqlite3_step(updStmt)
     sqlite3_finalize(updStmt)
@@ -127,11 +131,13 @@ extension LocalControlPlaneStore {
     }
 
     var selectStmt: OpaquePointer?
-    guard sqlite3_prepare_v2(
-      db,
-      "SELECT revision, payload FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ? LIMIT 1",
-      -1, &selectStmt, nil
-    ) == SQLITE_OK else {
+    guard
+      sqlite3_prepare_v2(
+        db,
+        "SELECT revision, payload FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ? LIMIT 1",
+        -1, &selectStmt, nil
+      ) == SQLITE_OK
+    else {
       throw ForgeBridgeError.remote("LOCAL_SQLITE_PREPARE_FAILED")
     }
     bindText(selectStmt, 1, requirementId)
@@ -152,17 +158,20 @@ extension LocalControlPlaneStore {
 
     let deletedMain = deleteWhere(
       db: db,
-      sql: "DELETE FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ?",
+      sql:
+        "DELETE FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ?",
       param: requirementId
     )
     let deletedRevs = deleteWhere(
       db: db,
-      sql: "DELETE FROM control_plane_records WHERE namespace = 'requirement_revision' AND scope = 'controller' AND record_key LIKE ?",
+      sql:
+        "DELETE FROM control_plane_records WHERE namespace = 'requirement_revision' AND scope = 'controller' AND record_key LIKE ?",
       param: "\(requirementId):%"
     )
     let deletedChanges = deleteWhere(
       db: db,
-      sql: "DELETE FROM control_plane_records WHERE namespace = 'requirement_change' AND scope = 'controller' AND record_key LIKE ?",
+      sql:
+        "DELETE FROM control_plane_records WHERE namespace = 'requirement_change' AND scope = 'controller' AND record_key LIKE ?",
       param: "\(requirementId):%"
     )
 
@@ -275,7 +284,8 @@ extension LocalControlPlaneStore {
       defer { sqlite3_close(db) }
       if sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK {
         let placeholders = prunableRuntimeNamespaces.map { _ in "?" }.joined(separator: ", ")
-        let sql = "DELETE FROM control_plane_records WHERE namespace IN (\(placeholders)) AND updated_at <= ?"
+        let sql =
+          "DELETE FROM control_plane_records WHERE namespace IN (\(placeholders)) AND updated_at <= ?"
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
           for (i, ns) in prunableRuntimeNamespaces.enumerated() {

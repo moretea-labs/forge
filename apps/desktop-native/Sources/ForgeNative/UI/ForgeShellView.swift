@@ -103,7 +103,8 @@ struct ForgeShellView: View {
 
   private var shellLayout: some View {
     GeometryReader { proxy in
-      let activeSidebarWidth: CGFloat = (!sidebarCollapsed && !isSettingsSurface)
+      let activeSidebarWidth: CGFloat =
+        (!sidebarCollapsed && !isSettingsSurface)
         ? CGFloat(min(max(sidebarWidth, 212), 360)) : 0
       let maxBrowserWidth = max(320, proxy.size.width - activeSidebarWidth - 420)
       HStack(spacing: 0) {
@@ -123,49 +124,51 @@ struct ForgeShellView: View {
           isOpen: $browserSplitOpen, destination: destination, isSettingsSurface: isSettingsSurface,
           reduceMotion: reduceMotion, maxAvailableWidth: maxBrowserWidth,
           onSelectDestination: selectDestination,
-          onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器") }
+          onContinueInBot: {
+            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器")
+          }
         )
 
-      if activityPanelOpen && showsGlobalActivityCorner {
-        Rectangle()
-          .fill(theme.strokes.hairline.color)
-          .frame(width: 0.5)
-        ActivityCornerPanelView(
-          model: model,
-          selectedItemId: $activityPanelSelectedId,
-          onClose: {
-            activityPanelOpen = false
-            activityReturnMessageId = nil
-            activityReturnClientMode = nil
-          },
-          onReturnToMessage: activityReturnMessageId.map { messageId in
-            {
-              let returnMode = activityReturnClientMode ?? .bot
+        if activityPanelOpen && showsGlobalActivityCorner {
+          Rectangle()
+            .fill(theme.strokes.hairline.color)
+            .frame(width: 0.5)
+          ActivityCornerPanelView(
+            model: model,
+            selectedItemId: $activityPanelSelectedId,
+            onClose: {
               activityPanelOpen = false
               activityReturnMessageId = nil
               activityReturnClientMode = nil
-              if returnMode == .bot {
-                clientModeRaw = ForgeClientMode.bot.rawValue
-                sidebarCollapsed = true
+            },
+            onReturnToMessage: activityReturnMessageId.map { messageId in
+              {
+                let returnMode = activityReturnClientMode ?? .bot
+                activityPanelOpen = false
+                activityReturnMessageId = nil
+                activityReturnClientMode = nil
+                if returnMode == .bot {
+                  clientModeRaw = ForgeClientMode.bot.rawValue
+                  sidebarCollapsed = true
+                }
+                selectDestination(.bot)
+                ForgeWindowRouter.shared.send(.returnToMessage(messageId))
               }
-              selectDestination(.bot)
-              ForgeWindowRouter.shared.send(.returnToMessage(messageId))
+            },
+            onContinueInBot: { itemId in
+              activityPanelOpen = false
+              activityReturnMessageId = nil
+              activityReturnClientMode = nil
+              summonBotRequest = ForgeBotSummonRequest(
+                prompt: "继续查看并推进任务 \(itemId)",
+                contextTitle: "活动"
+              )
             }
-          },
-          onContinueInBot: { itemId in
-            activityPanelOpen = false
-            activityReturnMessageId = nil
-            activityReturnClientMode = nil
-            summonBotRequest = ForgeBotSummonRequest(
-              prompt: "继续查看并推进任务 \(itemId)",
-              contextTitle: "活动"
-            )
-          }
-        )
-        .frame(width: 368)
-        .frame(maxHeight: .infinity)
-        .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
-      }
+          )
+          .frame(width: 368)
+          .frame(maxHeight: .infinity)
+          .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+        }
       }
     }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: sidebarCollapsed)
@@ -451,7 +454,10 @@ struct ForgeShellView: View {
       if model.page != .agent { model.page = .agent }
     case .requirements:
       if model.page != .requirement { model.page = .requirement }
-      Task { await model.loadGlobalActivityIfNeeded(); if model.repoId != nil { await model.loadPage() } }
+      Task {
+        await model.loadGlobalActivityIfNeeded()
+        if model.repoId != nil { await model.loadPage() }
+      }
     case .activity:
       activityPanelOpen = false
       Task { await model.loadGlobalActivityIfNeeded() }
@@ -503,9 +509,15 @@ struct ForgeShellView: View {
     } else {
       switch destination {
       case .bot:
-        BotWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, inspectorVisible: $inspectorVisible, clientMode: clientModeBinding)
+        BotWorkspaceView(
+          model: model, sidebarCollapsed: $sidebarCollapsed, inspectorVisible: $inspectorVisible,
+          clientMode: clientModeBinding)
       case .requirements:
-        RequirementsWorkspaceView(model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId, onContinueInBot: { summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务") })
+        RequirementsWorkspaceView(
+          model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId,
+          onContinueInBot: {
+            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务")
+          })
       case .activity:
         ActivityWorkspaceView(
           model: model,

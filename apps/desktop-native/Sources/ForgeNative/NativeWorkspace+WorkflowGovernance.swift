@@ -195,16 +195,17 @@ extension NativeWorkspace {
     }
     let projectId = project?.id
     async let controllerResult: Result<[String: Any], Error> = {
-      do { return .success(try await ForgeBridge.request("read_workflow_catalog", [:])) }
-      catch { return .failure(error) }
+      do { return .success(try await ForgeBridge.request("read_workflow_catalog", [:])) } catch {
+        return .failure(error)
+      }
     }()
     async let projectResult: [String: Any]? = {
       guard let projectId, !projectId.isEmpty else { return nil }
       return try? await ForgeBridge.request("read_workflow_catalog", ["projectId": projectId])
     }()
     async let rulesResult: Result<[String: Any], Error> = {
-      do { return .success(try await ForgeBridge.request("read_event_rules", ["limit": 50])) }
-      catch { return .failure(error) }
+      do { return .success(try await ForgeBridge.request("read_event_rules", ["limit": 50])) } catch
+      { return .failure(error) }
     }()
     let (controllerOutcome, projDict, rulesOutcome) = await (
       controllerResult, projectResult, rulesResult

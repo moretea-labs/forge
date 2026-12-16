@@ -98,9 +98,7 @@ export async function callAutopilotAdapter(
       const batch = autopilotStatusBatch(ctx.controllerHome, repository.repoId, ids);
       const providerCache = new Map<string, Awaited<ReturnType<typeof autopilotProviderReadinessAsync>>>();
       const getProvider = async (pinnedProfile: Parameters<typeof autopilotProviderReadiness>[0]) => {
-        const key = pinnedProfile
-          ? `${pinnedProfile.endpoint}\0${pinnedProfile.protocol}\0${pinnedProfile.model}`
-          : '';
+        const key = pinnedProfile ? `${pinnedProfile.endpoint}\0${pinnedProfile.protocol}\0${pinnedProfile.model}` : '';
         let cached = providerCache.get(key);
         if (!cached) {
           cached = await autopilotProviderReadinessAsync(pinnedProfile);

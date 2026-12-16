@@ -51,7 +51,8 @@ struct BotComposerPanel: View {
     let builtIn = BotLocalIntentRouter.matchingSlashCommands(for: text).filter {
       clientMode == .bot || $0.command == "/browser"
     }
-    let custom = NativeWorkspace.commandSuggestions(draft: text, commands: model.currentAgentCommands)
+    let custom = NativeWorkspace.commandSuggestions(
+      draft: text, commands: model.currentAgentCommands)
     return (builtIn, custom)
   }
 
@@ -111,7 +112,9 @@ struct BotComposerPanel: View {
   ) -> some View {
     let totalSuggestions = builtInSpecs.count + customCommands.count
     let showsSuggestions = totalSuggestions > 0
-    let pendingImages = model.pendingImageURLs, pendingContexts = model.pendingContextPaths, selectedSkills = model.selectedSkillIds
+    let pendingImages = model.pendingImageURLs
+    let pendingContexts = model.pendingContextPaths
+    let selectedSkills = model.selectedSkillIds
     return VStack(alignment: .leading, spacing: 8) {
       if !pendingContexts.isEmpty || !pendingImages.isEmpty || !selectedSkills.isEmpty {
         ForgeScrollView(.horizontal, showsIndicators: false) {
@@ -119,19 +122,32 @@ struct BotComposerPanel: View {
             ForEach(pendingImages, id: \.self) { url in
               HStack(spacing: 4) {
                 Text(url.lastPathComponent).font(.system(size: 11)).lineLimit(1)
-                Button { model.removePendingImage(url) } label: { ForgeIcon(.x, size: 11) }
-                  .buttonStyle(.plain)
+                Button {
+                  model.removePendingImage(url)
+                } label: {
+                  ForgeIcon(.x, size: 11)
+                }
+                .buttonStyle(.plain)
               }
-              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(.vertical, 3)
+              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
+                .vertical, 3
+              )
               .background(theme.surfaces.card.color, in: Capsule())
             }
             ForEach(pendingContexts, id: \.self) { path in
               HStack(spacing: 4) {
-                Text(URL(fileURLWithPath: path).lastPathComponent).font(.system(size: 11)).lineLimit(1)
-                Button { model.removePendingContextPath(path) } label: { ForgeIcon(.x, size: 11) }
-                  .buttonStyle(.plain)
+                Text(URL(fileURLWithPath: path).lastPathComponent).font(.system(size: 11))
+                  .lineLimit(1)
+                Button {
+                  model.removePendingContextPath(path)
+                } label: {
+                  ForgeIcon(.x, size: 11)
+                }
+                .buttonStyle(.plain)
               }
-              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(.vertical, 3)
+              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
+                .vertical, 3
+              )
               .background(theme.surfaces.card.color, in: Capsule())
             }
             ForEach(selectedSkills, id: \.self) { skillId in
@@ -187,7 +203,8 @@ struct BotComposerPanel: View {
       )
       .onSubmit {
         guard !voiceDictation.blocksSend else { return }
-        if showsSuggestions, applyHighlightedSuggestion(builtInSpecs, customCommands, execute: true) {
+        if showsSuggestions, applyHighlightedSuggestion(builtInSpecs, customCommands, execute: true)
+        {
           return
         }
         let trimmed = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -608,7 +625,8 @@ struct BotComposerPanel: View {
   }
 
   private func applyHighlightedSuggestion(
-    _ builtInSpecs: [BotSlashCommandSpec], _ customCommands: [AgentCommandExtensionItem], execute: Bool
+    _ builtInSpecs: [BotSlashCommandSpec], _ customCommands: [AgentCommandExtensionItem],
+    execute: Bool
   ) -> Bool {
     let total = builtInSpecs.count + customCommands.count
     guard total > 0 else { return false }

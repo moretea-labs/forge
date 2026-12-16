@@ -31,7 +31,8 @@ public final class ForgeBrowserProfileStore {
     let cleaned: String
     if let regex = invalidProfileIdCharsRegex {
       let range = NSRange(lowered.startIndex..<lowered.endIndex, in: lowered)
-      cleaned = regex.stringByReplacingMatches(in: lowered, options: [], range: range, withTemplate: "-")
+      cleaned = regex.stringByReplacingMatches(
+        in: lowered, options: [], range: range, withTemplate: "-")
     } else {
       cleaned = lowered
     }

@@ -26,10 +26,12 @@ enum LocalControlPlaneStore {
       return URL(fileURLWithPath: overridePath)
     }
     let fm = FileManager.default
-    if let envHome = ProcessInfo.processInfo.environment["FORGE_CONTROLLER_HOME"], !envHome.isEmpty {
+    if let envHome = ProcessInfo.processInfo.environment["FORGE_CONTROLLER_HOME"], !envHome.isEmpty
+    {
       let direct = URL(fileURLWithPath: envHome).appendingPathComponent("control-plane.sqlite")
       if fm.fileExists(atPath: direct.path) { return direct }
-      let nested = URL(fileURLWithPath: envHome).appendingPathComponent("controller/control-plane.sqlite")
+      let nested = URL(fileURLWithPath: envHome).appendingPathComponent(
+        "controller/control-plane.sqlite")
       if fm.fileExists(atPath: nested.path) { return nested }
     }
     let home = fm.homeDirectoryForCurrentUser
@@ -121,7 +123,8 @@ enum LocalControlPlaneStore {
 
     let totalReqs = scalarInt(
       db: db,
-      sql: "SELECT COUNT(*) FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller'"
+      sql:
+        "SELECT COUNT(*) FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller'"
     )
     let placeholders = prunableRuntimeNamespaces.map { "'\($0)'" }.joined(separator: ", ")
     let runtimeHistoryRows = scalarInt(
@@ -172,7 +175,8 @@ enum LocalControlPlaneStore {
 
   static func countPrunableRuntimeRows(db: OpaquePointer, cutoffIso: String) -> Int {
     let placeholders = prunableRuntimeNamespaces.map { _ in "?" }.joined(separator: ", ")
-    let sql = "SELECT COUNT(*) FROM control_plane_records WHERE namespace IN (\(placeholders)) AND updated_at <= ?"
+    let sql =
+      "SELECT COUNT(*) FROM control_plane_records WHERE namespace IN (\(placeholders)) AND updated_at <= ?"
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return 0 }
     defer { sqlite3_finalize(stmt) }

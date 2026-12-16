@@ -37,14 +37,18 @@ struct RequirementsProjectTreeView: View {
     var requirements: [ForgeRecord] = []
     var plans: [ForgeRecord] = []
     for rec in records {
-      if rec.kind == .requirement { requirements.append(rec) }
-      else if rec.kind == .plan { plans.append(rec) }
+      if rec.kind == .requirement {
+        requirements.append(rec)
+      } else if rec.kind == .plan {
+        plans.append(rec)
+      }
     }
     let activityMap = Dictionary(
       scopedActivities.map { ($0.requirementId, $0) },
       uniquingKeysWith: { first, _ in first }
     )
-    let reqById = Dictionary(requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
+    let reqById = Dictionary(
+      requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
     let childrenByParent = Dictionary(grouping: requirements) { $0.parentRequirementId ?? "" }
     let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
 
@@ -93,8 +97,11 @@ struct RequirementsProjectTreeView: View {
             if hasChildren {
               Button {
                 withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                  if collapsedNodeIds.contains(node.id) { collapsedNodeIds.remove(node.id) }
-                  else { collapsedNodeIds.insert(node.id) }
+                  if collapsedNodeIds.contains(node.id) {
+                    collapsedNodeIds.remove(node.id)
+                  } else {
+                    collapsedNodeIds.insert(node.id)
+                  }
                 }
               } label: {
                 ForgeIcon(isExpanded ? .chevronDown : .chevronRight, size: ForgeRhythm.chevronSize)
@@ -108,12 +115,17 @@ struct RequirementsProjectTreeView: View {
                 .frame(width: 20, height: 20)
             }
 
-            Button { onInspect(displayItem) } label: {
+            Button {
+              onInspect(displayItem)
+            } label: {
               HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(spacing: 6) {
                     Text(node.record.title)
-                      .font(.system(size: depth == 0 ? 13.5 : 12.5, weight: depth == 0 ? .semibold : .medium))
+                      .font(
+                        .system(
+                          size: depth == 0 ? 13.5 : 12.5, weight: depth == 0 ? .semibold : .medium)
+                      )
                       .foregroundStyle(theme.ink.primary.color)
                       .lineLimit(1)
                     if !node.childRequirements.isEmpty {
@@ -125,7 +137,10 @@ struct RequirementsProjectTreeView: View {
                   if !summary.isEmpty {
                     Text(summary)
                       .font(.system(size: 11.5))
-                      .foregroundStyle(node.activity?.blocker != nil ? theme.semantic.decision.color : theme.ink.secondary.color)
+                      .foregroundStyle(
+                        node.activity?.blocker != nil
+                          ? theme.semantic.decision.color : theme.ink.secondary.color
+                      )
                       .lineLimit(1)
                   }
                 }
@@ -219,7 +234,9 @@ struct RequirementsCanvasProjectPickerView: View {
             spacing: 8
           ) {
             ForEach(projects) { project in
-              Button { onSelectProject(project.repoId) } label: {
+              Button {
+                onSelectProject(project.repoId)
+              } label: {
                 HStack(spacing: 6) {
                   ForgeIcon(.folder, size: 12).foregroundStyle(theme.ink.tertiary.color)
                   Text(project.displayName)

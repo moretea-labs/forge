@@ -46,7 +46,8 @@ struct BotChatView: View {
     let currentPendingDecisionCards = pendingDecisionCards
     let currentInlineSystemItems = inlineSystemItems
     let emptyHero =
-      currentMessages.isEmpty && !model.isActiveThreadBusy && model.activePendingBotFollowUps.isEmpty
+      currentMessages.isEmpty && !model.isActiveThreadBusy
+      && model.activePendingBotFollowUps.isEmpty
       && currentInlineSystemItems.isEmpty
     let title: String = {
       guard !emptyHero else { return "" }
@@ -137,22 +138,24 @@ struct BotChatView: View {
                 LazyVStack(alignment: .leading, spacing: 28) {
                   let visibleMessages = Array(windowModel.visibleSlice(from: currentMessages))
                   let hiddenBefore = windowModel.loadedRange.lowerBound
-                  let hiddenAfter = max(0, currentMessages.count - windowModel.loadedRange.upperBound)
+                  let hiddenAfter = max(
+                    0, currentMessages.count - windowModel.loadedRange.upperBound)
                   let visibleIds = Set(visibleMessages.map(\.id))
-                  let (anchoredByMessageId, trailingCards): (
-                    [String: [BotInlineSystemItem]], [BotInlineSystemItem]
-                  ) = {
-                    var anchored: [String: [BotInlineSystemItem]] = [:]
-                    var trailing: [BotInlineSystemItem] = []
-                    for item in currentInlineSystemItems {
-                      if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
-                        anchored[afterId, default: []].append(item)
-                      } else {
-                        trailing.append(item)
+                  let (anchoredByMessageId, trailingCards):
+                    (
+                      [String: [BotInlineSystemItem]], [BotInlineSystemItem]
+                    ) = {
+                      var anchored: [String: [BotInlineSystemItem]] = [:]
+                      var trailing: [BotInlineSystemItem] = []
+                      for item in currentInlineSystemItems {
+                        if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
+                          anchored[afterId, default: []].append(item)
+                        } else {
+                          trailing.append(item)
+                        }
                       }
-                    }
-                    return (anchored, trailing)
-                  }()
+                      return (anchored, trailing)
+                    }()
                   ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
                     windowModel.loadOlderSegment(
                       totalCount: currentMessages.count, messages: currentMessages,

@@ -22,12 +22,16 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             if let Some(ref q) = query {
                 list_args["search_query"] = json!(q);
             }
-            let receipt = call_runtime_tool("capability_execute", json!({
-                "capability_id": "controller.project_semantics",
-                "action": "requirement_list",
-                "arguments": list_args,
-                "request_id": request_id("bot-task-list"),
-            })).await?;
+            let receipt = call_runtime_tool(
+                "capability_execute",
+                json!({
+                    "capability_id": "controller.project_semantics",
+                    "action": "requirement_list",
+                    "arguments": list_args,
+                    "request_id": request_id("bot-task-list"),
+                }),
+            )
+            .await?;
             let data = semantic_facade_data(receipt);
             let rows = data
                 .get("requirements")

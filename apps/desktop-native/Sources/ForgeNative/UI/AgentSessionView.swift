@@ -190,20 +190,21 @@ struct AgentSessionView: View {
               let hiddenBefore = windowModel.loadedRange.lowerBound
               let hiddenAfter = max(0, messages.count - windowModel.loadedRange.upperBound)
               let visibleIds = Set(visibleMessages.map(\.id))
-              let (anchoredByMessageId, trailingCards): (
-                [String: [BotInlineSystemItem]], [BotInlineSystemItem]
-              ) = {
-                var anchored: [String: [BotInlineSystemItem]] = [:]
-                var trailing: [BotInlineSystemItem] = []
-                for item in inlineSystemItems {
-                  if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
-                    anchored[afterId, default: []].append(item)
-                  } else {
-                    trailing.append(item)
+              let (anchoredByMessageId, trailingCards):
+                (
+                  [String: [BotInlineSystemItem]], [BotInlineSystemItem]
+                ) = {
+                  var anchored: [String: [BotInlineSystemItem]] = [:]
+                  var trailing: [BotInlineSystemItem] = []
+                  for item in inlineSystemItems {
+                    if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
+                      anchored[afterId, default: []].append(item)
+                    } else {
+                      trailing.append(item)
+                    }
                   }
-                }
-                return (anchored, trailing)
-              }()
+                  return (anchored, trailing)
+                }()
               ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
                 windowModel.loadOlderSegment(
                   totalCount: messages.count, messages: messages, scrollProxy: proxy)
@@ -390,8 +391,7 @@ struct AgentSessionView: View {
   private func messageRow(
     _ message: ChatMessage, activityItems: [DetaillessActivityItem],
     activityByKey: [String: DetaillessActivityItem]
-  ) -> some View
-  {
+  ) -> some View {
     if message.role == "user" {
       VStack(alignment: .trailing, spacing: 4) {
         HStack {
@@ -600,7 +600,8 @@ struct AgentSessionView: View {
       onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
       onComponentInvoke: { try await model.invokeExtensionHostBridge(actionName: $0, params: $1) },
       onComponentRepair: { componentId, payloadJSON in
-        model.draft = "组件 `\(componentId)` 渲染降级，请检查并修复其声明式模板以兼容当前数据结构，保存新版本并刷新组件目录：\n```json\n\(String(payloadJSON.prefix(600)))\n```"
+        model.draft =
+          "组件 `\(componentId)` 渲染降级，请检查并修复其声明式模板以兼容当前数据结构，保存新版本并刷新组件目录：\n```json\n\(String(payloadJSON.prefix(600)))\n```"
         Task { await model.send() }
       }
     )
@@ -616,4 +617,3 @@ struct AgentSessionView: View {
     )
   }
 }
-

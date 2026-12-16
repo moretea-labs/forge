@@ -322,9 +322,13 @@ public enum ForgeContentBlock: Equatable, Sendable {
   private static func extractMinimalListMetadata(_ raw: String) -> (
     text: String, status: String?, detail: String?, ref: String?
   ) {
-    guard raw.contains("["), let regex = Self.minimalListMetadataRegex else { return (raw, nil, nil, nil) }
+    guard raw.contains("["), let regex = Self.minimalListMetadataRegex else {
+      return (raw, nil, nil, nil)
+    }
     var text = raw
-    var status: String?, detail: String?, ref: String?
+    var status: String?
+    var detail: String?
+    var ref: String?
     let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
     let matches = regex.matches(in: text, options: [], range: nsRange)
     for match in matches {
@@ -502,7 +506,8 @@ public final class ForgeInlineMarkdownCache {
   public static func normalizeCJKFlanking(_ source: String) -> String {
     guard source.contains("**"), let regex = Self.cjkFlankingRegex else { return source }
     let nsRange = NSRange(source.startIndex..<source.endIndex, in: source)
-    return regex.stringByReplacingMatches(in: source, options: [], range: nsRange, withTemplate: "$1** ")
+    return regex.stringByReplacingMatches(
+      in: source, options: [], range: nsRange, withTemplate: "$1** ")
   }
 
   public func attributedString(for source: String) -> AttributedString? {

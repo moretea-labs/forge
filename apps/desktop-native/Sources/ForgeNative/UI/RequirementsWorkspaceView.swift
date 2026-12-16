@@ -187,7 +187,9 @@ struct RequirementsWorkspaceView: View {
   ) -> some View {
     ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
-        headerRow(totalCount: max(snapshot.currentItems.count, globalActivityStore.totalCount), showCount: !isInitialLoading)
+        headerRow(
+          totalCount: max(snapshot.currentItems.count, globalActivityStore.totalCount),
+          showCount: !isInitialLoading)
         filterRow(counts: snapshot.filterCounts)
         DataLoadStatusBanner(
           isLoading: globalActivityStore.loading || loadingProjectScope,
@@ -273,7 +275,9 @@ struct RequirementsWorkspaceView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink.secondary.color)
             } else {
-              Button("加载更多（已加载 \(globalActivityStore.records.count) / 共 \(globalActivityStore.totalCount) 条）") {
+              Button(
+                "加载更多（已加载 \(globalActivityStore.records.count) / 共 \(globalActivityStore.totalCount) 条）"
+              ) {
                 Task { await model.loadMoreGlobalActivity() }
               }
               .buttonStyle(.forgeGhost)

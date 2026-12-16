@@ -79,10 +79,7 @@ export interface ControllerConnectionOptions {
 }
 
 const CONNECTION_SNAPSHOT_CACHE_TTL_MS = 30_000;
-const connectionSnapshotCache = new Map<
-  string,
-  { snapshot: ControllerConnectionSnapshot; expiresAt: number }
->();
+const connectionSnapshotCache = new Map<string, { snapshot: ControllerConnectionSnapshot; expiresAt: number }>();
 const connectionSnapshotInFlight = new Map<string, Promise<ControllerConnectionSnapshot>>();
 
 function connectionCacheKey(controllerHome: string, setupRoot?: string): string {

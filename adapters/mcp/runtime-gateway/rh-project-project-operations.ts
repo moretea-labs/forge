@@ -471,7 +471,8 @@ export function callRhProjectProjectOperation(
         list.push(value);
         placementsByProjectId.set(value.projectId, list);
       }
-      const allRequirements = pageRecords.length > 0 ? listRequirements({ controllerHome: ctx.controllerHome }, 1000) : [];
+      const allRequirements =
+        pageRecords.length > 0 ? listRequirements({ controllerHome: ctx.controllerHome }, 1000) : [];
       const requirementsById = new Map<string, Requirement | undefined>(
         allRequirements.map((record) => [record.value.requirementId, record.value]),
       );

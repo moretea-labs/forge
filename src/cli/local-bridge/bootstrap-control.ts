@@ -28,10 +28,7 @@ import {
 } from '../../../adapters/mcp/setup-profile';
 import { listControllerPluginManifests } from '../../runtime/plugins/store';
 import { officialPluginCatalogItems } from '../../runtime/plugins/official-plugin-catalog';
-import {
-  bootstrapWslWindowsBridgeBrowser,
-  observeWslWindowsBridgeBrowser,
-} from '../chatgpt-browser/bridge-provider';
+import { bootstrapWslWindowsBridgeBrowser, observeWslWindowsBridgeBrowser } from '../chatgpt-browser/bridge-provider';
 
 export interface SetupBridgeGuidance {
   required: boolean;

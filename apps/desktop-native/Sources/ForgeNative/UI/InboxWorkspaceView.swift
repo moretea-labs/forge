@@ -47,7 +47,9 @@ struct InboxWorkspaceView: View {
     return built
   }
 
-  private func filterItems(from allItems: [DetaillessInboxDedupeItem]) -> [DetaillessInboxDedupeItem] {
+  private func filterItems(from allItems: [DetaillessInboxDedupeItem])
+    -> [DetaillessInboxDedupeItem]
+  {
     let categoryFiltered: [DetaillessInboxDedupeItem] = {
       guard let selectedCategory else { return allItems }
       return allItems.filter { $0.category == selectedCategory }
@@ -64,7 +66,9 @@ struct InboxWorkspaceView: View {
     }
   }
 
-  private func resolveSelectedItem(in items: [DetaillessInboxDedupeItem]) -> DetaillessInboxDedupeItem? {
+  private func resolveSelectedItem(in items: [DetaillessInboxDedupeItem])
+    -> DetaillessInboxDedupeItem?
+  {
     if let selectedItemId, let match = items.first(where: { $0.id == selectedItemId }) {
       return match
     }

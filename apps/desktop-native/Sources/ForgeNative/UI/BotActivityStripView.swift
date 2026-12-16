@@ -119,7 +119,6 @@ struct BotMessageActivityLinkView: View {
   }
 }
 
-
 struct AgentSessionStreamingRow: View {
   let requirementId: String?
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator

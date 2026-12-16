@@ -163,7 +163,8 @@ struct BotInspectorPanel: View {
           .fill(
             ev.status == "completed"
               ? theme.semantic.delivered.color
-              : (ev.status == "failed" ? theme.semantic.decision.color : theme.semantic.accent.color)
+              : (ev.status == "failed"
+                ? theme.semantic.decision.color : theme.semantic.accent.color)
           )
           .frame(width: 6, height: 6)
           .padding(.top, 5)
@@ -259,8 +260,7 @@ struct BotInspectorPanel: View {
       }
     }
 
-    if model.liveActivity == nil && turnEvents.isEmpty && activeAutopilotItems.isEmpty
-    {
+    if model.liveActivity == nil && turnEvents.isEmpty && activeAutopilotItems.isEmpty {
       ForgeInlineEmptyNotice("当前对话暂无进行中的活动") {
         Button("刷新") { Task { await model.refreshPlanningAutopilotStatuses() } }
           .buttonStyle(.forgeGhost)
@@ -412,8 +412,7 @@ struct BotInspectorPanel: View {
       } else {
         ForgeListContainer {
           ForEach(Array(pendingContexts.enumerated()), id: \.offset) { idx, path in
-            ForgeListRow(showDivider: idx < pendingContexts.count - 1, verticalPadding: 7)
-            {
+            ForgeListRow(showDivider: idx < pendingContexts.count - 1, verticalPadding: 7) {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "doc.text", size: 11)
                   .foregroundStyle(theme.ink.secondary.color)

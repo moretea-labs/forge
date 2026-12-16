@@ -60,7 +60,8 @@ enum ThreadSQLiteIndexStore {
     if !snapshot.dirtyPayloads.isEmpty {
       for record in snapshot.dirtyPayloads {
         let title = titleById[record.threadId] ?? ""
-        replaceThreadMessages(db, threadId: record.threadId, title: title, messages: record.messages)
+        replaceThreadMessages(
+          db, threadId: record.threadId, title: title, messages: record.messages)
       }
     }
 

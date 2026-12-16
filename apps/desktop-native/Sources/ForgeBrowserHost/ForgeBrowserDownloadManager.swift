@@ -88,7 +88,8 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
     let base: String
     if let regex = unsafeFilenameCharsRegex {
       let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-      base = regex.stringByReplacingMatches(in: trimmed, options: [], range: range, withTemplate: "_")
+      base = regex.stringByReplacingMatches(
+        in: trimmed, options: [], range: range, withTemplate: "_")
     } else {
       base = trimmed
     }
@@ -140,7 +141,8 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
     if let existing = downloads.first(where: { rec in
       guard rec.status == .completed else { return false }
       if let tabId, !tabId.isEmpty, rec.tabId != tabId { return false }
-      if let since, let finished = rec.finishedAt.flatMap({ ForgeBrowserISO8601.date(from: $0) }), finished < since
+      if let since, let finished = rec.finishedAt.flatMap({ ForgeBrowserISO8601.date(from: $0) }),
+        finished < since
       {
         return false
       }

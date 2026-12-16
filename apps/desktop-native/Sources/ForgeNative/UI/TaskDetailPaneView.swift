@@ -222,10 +222,12 @@ struct TaskDetailPaneView: View {
 
   private var latestProgressSection: some View {
     let toolbarKinds: Set<TaskActionKind> = [actionPlan.primary.kind, actionPlan.secondary.kind]
-    let showActivityShortcut = !toolbarKinds.contains(.viewProgress)
+    let showActivityShortcut =
+      !toolbarKinds.contains(.viewProgress)
       && !toolbarKinds.contains(.reviewDeliverables)
       && !toolbarKinds.contains(.viewFailureReason)
-    let showChatShortcut = !toolbarKinds.contains(.startExecution)
+    let showChatShortcut =
+      !toolbarKinds.contains(.startExecution)
       && !toolbarKinds.contains(.resumeExecution)
       && !toolbarKinds.contains(.retryExecution)
       && !toolbarKinds.contains(.viewContext)

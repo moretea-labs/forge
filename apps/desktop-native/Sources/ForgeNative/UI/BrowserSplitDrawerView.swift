@@ -63,7 +63,9 @@ struct BrowserSplitDrawerView: View {
           HStack(spacing: 6) {
             Text(notice)
               .font(.system(size: 11.5))
-              .foregroundStyle(isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
+              .foregroundStyle(
+                isError ? theme.semantic.failed.color : theme.semantic.delivered.color
+              )
               .lineLimit(2)
             Spacer()
             Button("关闭") {

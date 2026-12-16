@@ -211,7 +211,8 @@ extension NativeWorkspace {
       let generation = projectContextGeneration
       do {
         let target = try await resolveGlobalTaskConversation(taskId)
-        let currentPrompt = (promptOverride ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentPrompt = (promptOverride ?? draft).trimmingCharacters(
+          in: .whitespacesAndNewlines)
         guard !Task.isCancelled, !executionRegistry.isRunning(threadId: id),
           selectedThreadId == id,
           projectContextGeneration == generation,
@@ -231,7 +232,8 @@ extension NativeWorkspace {
     } else {
       await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
     }
-    let currentPromptAfterResolve = (promptOverride ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+    let currentPromptAfterResolve = (promptOverride ?? draft).trimmingCharacters(
+      in: .whitespacesAndNewlines)
     guard !executionRegistry.isRunning(threadId: id), selectedThreadId == id,
       threads.indices.contains(index), threads[index].id == id,
       currentPromptAfterResolve == prompt
@@ -316,7 +318,9 @@ extension NativeWorkspace {
     // user message are durable. Preserve draft and attachments on failure.
     guard await persistDurable() else {
       if let idx = threads.firstIndex(where: { $0.id == id }) { threads[idx] = previousThread }
-      if !usingPromptOverride && selectedThreadId == id { composerState.text = previousThread.pendingDraft ?? prompt }
+      if !usingPromptOverride && selectedThreadId == id {
+        composerState.text = previousThread.pendingDraft ?? prompt
+      }
       return
     }
     activeConversationGeneration &+= 1
@@ -438,10 +442,15 @@ extension NativeWorkspace {
       guard await persistDurable() else { return }
       error = nil
       let shouldRefreshDiff = threads[current].repoId == repoId
-      let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(activityEvents: activityEvents, answer: answer)
+      let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(
+        activityEvents: activityEvents, answer: answer)
       async let diffTask: Void = { if shouldRefreshDiff { await self.refreshAgentChanges() } }()
-      async let activityTask: Void = { if resolvedRequirementId != nil { await self.loadGlobalActivity() } }()
-      async let extTask: Void = { if shouldRefreshExt { _ = await self.refreshExtensionCatalog() } }()
+      async let activityTask: Void = {
+        if resolvedRequirementId != nil { await self.loadGlobalActivity() }
+      }()
+      async let extTask: Void = {
+        if shouldRefreshExt { _ = await self.refreshExtensionCatalog() }
+      }()
       _ = await (diffTask, activityTask, extTask)
     } catch {
       // Keep the failed user message and its tool evidence as truthful history.
@@ -477,10 +486,13 @@ extension NativeWorkspace {
         threads[current].updatedAt = Date()
         guard await persistDurable() else { return }
       }
-      let restored = usingPromptOverride ? false : restoreFailedComposer(
-        conversationId: id, prompt: prompt, imageURLs: imageURLs,
-        contextPaths: contextPaths, requiresReview: requiresReview
-      )
+      let restored =
+        usingPromptOverride
+        ? false
+        : restoreFailedComposer(
+          conversationId: id, prompt: prompt, imageURLs: imageURLs,
+          contextPaths: contextPaths, requiresReview: requiresReview
+        )
       let recoveryNote: String
       if requiresReview {
         recoveryNote = "上次请求与工具回执已保留在历史中，不会自动重试。请先查看改动，再点击「填入核对指令」检查原执行结果。"

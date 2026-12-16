@@ -311,8 +311,8 @@ private struct BrowserStorageInspectorContent: View {
   }
 }
 
-private extension ForgeBrowserCookieRecord {
-  var storageInspectorKey: String {
+extension ForgeBrowserCookieRecord {
+  fileprivate var storageInspectorKey: String {
     "\(name)|\(domain)|\(path)"
   }
 }

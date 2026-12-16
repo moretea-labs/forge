@@ -52,7 +52,9 @@ struct ActivityWorkspaceView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private func filterActivityItems(from allItems: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
+  private func filterActivityItems(from allItems: [DetaillessActivityItem])
+    -> [DetaillessActivityItem]
+  {
     let base: [DetaillessActivityItem] = {
       switch filter {
       case .all:
@@ -139,11 +141,13 @@ struct ActivityWorkspaceView: View {
                 allItems: allItems,
                 detailViewportWidth: geo.size.width
               )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
               HStack(spacing: 0) {
-                activitySpatialFeed(isNarrow: isNarrow, filteredItems: filteredItems, selectedId: selectedId)
-                  .frame(maxWidth: isNarrow ? .infinity : 370, maxHeight: .infinity)
+                activitySpatialFeed(
+                  isNarrow: isNarrow, filteredItems: filteredItems, selectedId: selectedId
+                )
+                .frame(maxWidth: isNarrow ? .infinity : 370, maxHeight: .infinity)
 
                 if !isNarrow, let detail = selectedItem {
                   Rectangle()
@@ -155,7 +159,7 @@ struct ActivityWorkspaceView: View {
                     allItems: allItems,
                     detailViewportWidth: max(360, geo.size.width - 371)
                   )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
               }
             }
@@ -230,7 +234,9 @@ struct ActivityWorkspaceView: View {
         }
         Spacer()
       } else {
-        let childCountsByParent = Dictionary(grouping: model.globalActivityRecords) { $0.parentRequirementId ?? "" }.mapValues(\.count)
+        let childCountsByParent = Dictionary(grouping: model.globalActivityRecords) {
+          $0.parentRequirementId ?? ""
+        }.mapValues(\.count)
         ForgeScrollView {
           LazyVStack(spacing: 4) {
             ForEach(filteredItems) { item in

@@ -1,5 +1,6 @@
 import ForgeExtensionHost
 import SwiftUI
+
 /// Open-canvas Spatial Workflow Directory (Figure-4 ChatGPT/Codex aesthetic):
 /// zero prose clutter, zero card walls, single monochrome action menu, 2-column open grid.
 struct WorkflowsWorkspaceView: View {
@@ -33,15 +34,20 @@ struct WorkflowsWorkspaceView: View {
   @State private var pendingUninstallWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
-  @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list.rawValue
+  @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list
+    .rawValue
   private var viewMode: WorkflowViewMode {
     get { WorkflowViewMode(rawValue: viewModeRaw) ?? .list }
     nonmutating set { viewModeRaw = newValue.rawValue }
   }
-  private var viewModeBinding: Binding<WorkflowViewMode> { Binding(get: { viewMode }, set: { viewModeRaw = $0.rawValue }) }
+  private var viewModeBinding: Binding<WorkflowViewMode> {
+    Binding(get: { viewMode }, set: { viewModeRaw = $0.rawValue })
+  }
   @State private var canvasWorkflowId: String?
   @Environment(\.forgeTheme) private var theme
-  private func computeFilteredWorkflows(from catalog: [WorkflowCatalogItem]) -> [WorkflowCatalogItem] {
+  private func computeFilteredWorkflows(from catalog: [WorkflowCatalogItem])
+    -> [WorkflowCatalogItem]
+  {
     let q = debouncedSearchQuery
     return catalog.filter { wf in
       let matchesFilter: Bool = {
@@ -78,7 +84,8 @@ struct WorkflowsWorkspaceView: View {
     let activeAutopilotItems = model.cachedScopedActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision
     }
-    let selectedCanvasWorkflow = resolveCanvasWorkflow(filtered: filteredWorkflows, catalog: catalog)
+    let selectedCanvasWorkflow = resolveCanvasWorkflow(
+      filtered: filteredWorkflows, catalog: catalog)
     let selectedCanvasId = selectedCanvasWorkflow?.workflowId
     ForgePageShell(
       title: "",
@@ -162,12 +169,15 @@ struct WorkflowsWorkspaceView: View {
             }
             if let err = model.workflowGovernanceError, !err.isEmpty {
               HStack(spacing: 8) {
-                ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(theme.semantic.decision.color)
-                Text(err).font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color).lineLimit(2)
+                ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(
+                  theme.semantic.decision.color)
+                Text(err).font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color)
+                  .lineLimit(2)
                 Spacer()
                 Button("重试") { Task { await reload() } }.buttonStyle(.forgeSecondary)
               }
-              .padding(.horizontal, 12).padding(.vertical, 8).background(theme.surfaces.canvasRecessed.color, in: Capsule())
+              .padding(.horizontal, 12).padding(.vertical, 8).background(
+                theme.surfaces.canvasRecessed.color, in: Capsule())
             }
             if !activeAutopilotItems.isEmpty {
               VStack(alignment: .leading, spacing: 10) {
@@ -184,7 +194,10 @@ struct WorkflowsWorkspaceView: View {
                       subtitle: item.blocker ?? item.stageSummary,
                       symbol: "bolt.fill",
                       tone: .accent,
-                      badge: (item.dimensions.primaryStatusLabel, item.actuallyRunning ? .accent : .caution)
+                      badge: (
+                        item.dimensions.primaryStatusLabel,
+                        item.actuallyRunning ? .accent : .caution
+                      )
                     ) {
                       Button {
                         onContinueInBot("继续跟进工作流任务 \(item.title) (\(item.taskRef))")
@@ -334,7 +347,10 @@ struct WorkflowsWorkspaceView: View {
       .task(id: [tab.rawValue, model.repoId ?? ""]) { await reload() }
       .task(id: searchQuery) {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { debouncedSearchQuery = ""; return }
+        if trimmed.isEmpty {
+          debouncedSearchQuery = ""
+          return
+        }
         try? await Task.sleep(for: .milliseconds(100))
         if !Task.isCancelled { debouncedSearchQuery = trimmed }
       }

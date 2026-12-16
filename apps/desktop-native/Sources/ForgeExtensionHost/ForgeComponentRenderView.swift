@@ -1,5 +1,4 @@
 import Foundation
-import Foundation
 import SwiftUI
 
 final class ForgeSDUIDocumentBox: NSObject {

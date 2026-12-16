@@ -35,7 +35,8 @@ extension NativeWorkspace {
     }
   }
 
-  private static var subsystemUICache: [String: (version: Int, content: String, cachedAt: Date)] = [:]
+  private static var subsystemUICache: [String: (version: Int, content: String, cachedAt: Date)] =
+    [:]
   private static var subsystemActionCacheEpoch: UInt64 = 0
 
   func cachedSubsystemUI(id: String, relativePath: String? = nil) -> String? {
@@ -48,7 +49,9 @@ extension NativeWorkspace {
     return entry.content
   }
 
-  func fetchSubsystemUI(id: String, relativePath: String? = nil, forceRefresh: Bool = false) async throws -> String {
+  func fetchSubsystemUI(id: String, relativePath: String? = nil, forceRefresh: Bool = false)
+    async throws -> String
+  {
     if !forceRefresh, let cached = cachedSubsystemUI(id: id, relativePath: relativePath) {
       return cached
     }
@@ -92,10 +95,16 @@ extension NativeWorkspace {
     var prevWasLower = false
     for ch in trimmed {
       if ch == "_" || ch == "." || ch == "-" || ch == " " || ch == "/" {
-        if !current.isEmpty { tokens.append(current.lowercased()); current = "" }
+        if !current.isEmpty {
+          tokens.append(current.lowercased())
+          current = ""
+        }
         prevWasLower = false
       } else if ch.isUppercase && prevWasLower {
-        if !current.isEmpty { tokens.append(current.lowercased()); current = "" }
+        if !current.isEmpty {
+          tokens.append(current.lowercased())
+          current = ""
+        }
         current.append(ch)
         prevWasLower = false
       } else {
@@ -151,11 +160,15 @@ extension NativeWorkspace {
         if Self.subsystemActionCache.count >= 128 {
           Self.subsystemActionCache = Self.subsystemActionCache.filter { $0.value.expiresAt > now }
           if Self.subsystemActionCache.count >= 128 {
-            let oldest = Self.subsystemActionCache.sorted { $0.value.expiresAt < $1.value.expiresAt }.prefix(32)
+            let oldest = Self.subsystemActionCache.sorted {
+              $0.value.expiresAt < $1.value.expiresAt
+            }.prefix(32)
             for (staleKey, _) in oldest { Self.subsystemActionCache.removeValue(forKey: staleKey) }
           }
         }
-        Self.subsystemActionCache[cacheKey] = (expiresAt: now.addingTimeInterval(15.0), value: result)
+        Self.subsystemActionCache[cacheKey] = (
+          expiresAt: now.addingTimeInterval(15.0), value: result
+        )
       }
     } else {
       invalidateSubsystemActionCache(id: id)

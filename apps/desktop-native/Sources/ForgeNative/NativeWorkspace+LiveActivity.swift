@@ -315,13 +315,17 @@ extension NativeWorkspace {
       title = "等待模型响应"
     case "text_delta":
       guard let delta = payload["delta"] as? String else { return }
-      state.streamedAnswer = Self.appendBoundedPreview(state.streamedAnswer, delta: delta, limit: 32_000)
-      phase = "responding"; title = "正在生成回复"
+      state.streamedAnswer = Self.appendBoundedPreview(
+        state.streamedAnswer, delta: delta, limit: 32_000)
+      phase = "responding"
+      title = "正在生成回复"
       if state.liveActivity?.phase == phase && state.liveActivity?.lastActivity == title { return }
     case "reasoning_delta":
       guard let delta = payload["delta"] as? String else { return }
-      state.streamedReasoning = Self.appendBoundedPreview(state.streamedReasoning, delta: delta, limit: 4_000)
-      phase = "thinking"; title = "正在接收 Provider 推理内容"
+      state.streamedReasoning = Self.appendBoundedPreview(
+        state.streamedReasoning, delta: delta, limit: 4_000)
+      phase = "thinking"
+      title = "正在接收 Provider 推理内容"
       if state.liveActivity?.phase == phase && state.liveActivity?.lastActivity == title { return }
     case "round_timing":
       if let timing = AgentProviderTiming.progressLabel(payload) {

@@ -248,15 +248,19 @@ struct BotInspectorCapabilitiesTab: View {
         }
       }
 
-      let (components, subsystems): ([ForgeExtensionRegistryEntry], [ForgeExtensionRegistryEntry]) = {
-        var comps: [ForgeExtensionRegistryEntry] = []
-        var subs: [ForgeExtensionRegistryEntry] = []
-        for entry in extensionHost.entries {
-          if entry.kind == .component { comps.append(entry) }
-          else if entry.kind == .subsystem { subs.append(entry) }
-        }
-        return (comps, subs)
-      }()
+      let (components, subsystems): ([ForgeExtensionRegistryEntry], [ForgeExtensionRegistryEntry]) =
+        {
+          var comps: [ForgeExtensionRegistryEntry] = []
+          var subs: [ForgeExtensionRegistryEntry] = []
+          for entry in extensionHost.entries {
+            if entry.kind == .component {
+              comps.append(entry)
+            } else if entry.kind == .subsystem {
+              subs.append(entry)
+            }
+          }
+          return (comps, subs)
+        }()
       if !components.isEmpty {
         let visibleComponents = Array(components.prefix(8))
         ForgeSectionHeader("组件库（Components）", count: components.count)

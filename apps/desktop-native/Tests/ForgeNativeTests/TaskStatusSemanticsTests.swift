@@ -57,7 +57,8 @@ final class TaskStatusSemanticsTests: XCTestCase {
   }
 
   func testStateDrivenActionPlanAdaptsToTaskState() {
-    let idlePlan = TaskActionPlan.forDimensions(TaskSemanticDimensions.derive(status: .idleRequirement))
+    let idlePlan = TaskActionPlan.forDimensions(
+      TaskSemanticDimensions.derive(status: .idleRequirement))
     XCTAssertEqual(idlePlan.primary.kind, .startExecution)
     XCTAssertEqual(idlePlan.secondary.kind, .editGoal)
 
@@ -65,7 +66,8 @@ final class TaskStatusSemanticsTests: XCTestCase {
     XCTAssertEqual(runningPlan.primary.kind, .viewProgress)
     XCTAssertEqual(runningPlan.secondary.kind, .pauseExecution)
 
-    let decisionPlan = TaskActionPlan.forDimensions(TaskSemanticDimensions.derive(status: .waitingDecision))
+    let decisionPlan = TaskActionPlan.forDimensions(
+      TaskSemanticDimensions.derive(status: .waitingDecision))
     XCTAssertEqual(decisionPlan.primary.kind, .handleDecision)
     XCTAssertEqual(decisionPlan.secondary.kind, .viewContext)
 
@@ -74,7 +76,8 @@ final class TaskStatusSemanticsTests: XCTestCase {
     XCTAssertEqual(failedPlan.secondary.kind, .viewFailureReason)
 
     let acceptancePlan = TaskActionPlan.forDimensions(
-      TaskSemanticDimensions.derive(status: .idleRequirement, hasEvidence: true, hasUnfinishedCriteria: false)
+      TaskSemanticDimensions.derive(
+        status: .idleRequirement, hasEvidence: true, hasUnfinishedCriteria: false)
     )
     XCTAssertEqual(acceptancePlan.primary.kind, .reviewDeliverables)
     XCTAssertEqual(acceptancePlan.secondary.kind, .requestChanges)

@@ -118,7 +118,8 @@ struct BrowserWorkspaceView: View {
           HStack(spacing: 8) {
             Text(notice)
               .font(.system(size: 12))
-              .foregroundStyle(isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
+              .foregroundStyle(
+                isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
             Spacer()
             Button("关闭") {
               self.errorNotice = nil

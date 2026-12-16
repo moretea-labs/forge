@@ -56,7 +56,10 @@ extension NativeWorkspace {
     )
     var running = 0
     var activeOrWaiting = false
+    var itemIdByReqId: [String: String] = [:]
+    itemIdByReqId.reserveCapacity(built.count)
     for item in built {
+      itemIdByReqId[item.requirementId] = item.id
       if item.actuallyRunning {
         running += 1
         activeOrWaiting = true
@@ -67,7 +70,19 @@ extension NativeWorkspace {
     globalActivityStore.cachedItems = built
     globalActivityStore.cachedRunningCount = running
     globalActivityStore.cachedHasActiveOrWaiting = activeOrWaiting
+    globalActivityStore.cachedItemIdByReqId = itemIdByReqId
+    globalActivityStore.cachedTopologyByItemId.removeAll(keepingCapacity: true)
     globalActivityStore.cachedItemsKey = key
+    return built
+  }
+
+  func cachedActivityTopology(for item: DetaillessActivityItem) -> ActivityTopologySnapshot {
+    let all = globalActivityItems
+    if let cached = globalActivityStore.cachedTopologyByItemId[item.id] {
+      return cached
+    }
+    let built = ActivityTopologySnapshot.build(primary: item, allItems: all)
+    globalActivityStore.cachedTopologyByItemId[item.id] = built
     return built
   }
 
@@ -159,7 +174,8 @@ extension NativeWorkspace {
   }
 
   func loadMoreGlobalActivity() async {
-    guard !globalActivityLoading, !globalActivityStore.loadingMore, globalActivityStore.hasMore else {
+    guard !globalActivityLoading, !globalActivityStore.loadingMore, globalActivityStore.hasMore
+    else {
       return
     }
     globalActivityStore.loadingMore = true
@@ -358,7 +374,8 @@ extension NativeWorkspace {
       "requirementId": id,
       "title": cleanTitle,
       "outcome": cleanOutcome,
-      "acceptanceCriteria": acceptanceCriteria
+      "acceptanceCriteria":
+        acceptanceCriteria
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty },
     ]
@@ -403,7 +420,8 @@ extension NativeWorkspace {
       "expectedRevision": expectedRevision,
       "title": cleanTitle,
       "outcome": cleanOutcome,
-      "acceptanceCriteria": acceptanceCriteria
+      "acceptanceCriteria":
+        acceptanceCriteria
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty },
     ]

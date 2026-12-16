@@ -584,7 +584,8 @@ struct ForgeBotMascotView: View {
     }
   }
 
-  private func owlLensEye(colors: (primary: ForgeColorSpec, secondary: ForgeColorSpec)) -> some View {
+  private func owlLensEye(colors: (primary: ForgeColorSpec, secondary: ForgeColorSpec)) -> some View
+  {
     ZStack {
       Circle()
         .strokeBorder(colors.secondary.color, lineWidth: 2.2)
@@ -693,7 +694,10 @@ struct ForgeBotMascotView: View {
         ForgeCloudShape()
           .fill(
             LinearGradient(
-              colors: [Color.white.opacity(theme.isDark ? 0.92 : 0.98), colors.secondary.color.opacity(0.85)],
+              colors: [
+                Color.white.opacity(theme.isDark ? 0.92 : 0.98),
+                colors.secondary.color.opacity(0.85),
+              ],
               startPoint: .top,
               endPoint: .bottom
             )
@@ -760,7 +764,9 @@ struct ForgeBotMascotView: View {
         ForgeFlameShape()
           .fill(
             LinearGradient(
-              colors: [ForgeColorSpec(hex: 0xFBBF24).color, colors.primary.color, colors.secondary.color],
+              colors: [
+                ForgeColorSpec(hex: 0xFBBF24).color, colors.primary.color, colors.secondary.color,
+              ],
               startPoint: .top,
               endPoint: .bottom
             )

@@ -308,8 +308,7 @@ export function setExtensionEnabled(
   return entry;
 }
 
-const FORBIDDEN_SUBSYSTEM_SQL_PATTERN =
-  /\b(ATTACH|DETACH|PRAGMA|VACUUM|LOAD_EXTENSION)\b/i;
+const FORBIDDEN_SUBSYSTEM_SQL_PATTERN = /\b(ATTACH|DETACH|PRAGMA|VACUUM|LOAD_EXTENSION)\b/i;
 
 function assertSafeSubsystemSql(sql: string, context: string, singleStatement = false): void {
   const trimmed = sql.trim();
@@ -597,11 +596,7 @@ export function rollbackUserPluginVersion(
   return restored;
 }
 
-export function uninstallExtension(
-  kind: ExtensionKind,
-  id: string,
-  controllerHome?: string,
-): { removed: boolean } {
+export function uninstallExtension(kind: ExtensionKind, id: string, controllerHome?: string): { removed: boolean } {
   assertValidExtensionId(id);
   const registry = loadRegistry(controllerHome);
   const nextEntries = registry.entries.filter((item) => !(item.kind === kind && item.id === id));
@@ -740,11 +735,7 @@ function validateNamedActionParams(
   }
 }
 
-export function assertSubsystemCapabilityAllowed(
-  id: string,
-  capabilityId: string,
-  controllerHome?: string,
-): void {
+export function assertSubsystemCapabilityAllowed(id: string, capabilityId: string, controllerHome?: string): void {
   const manifest = getSubsystem(id, controllerHome);
   if (!manifest?.enabled) {
     throw new Error(`SUBSYSTEM_UNAVAILABLE: ${id}`);
@@ -1002,10 +993,7 @@ function rehydrateRestoredExtension(kind: ExtensionKind, id: string, controllerH
   return pendingRestart;
 }
 
-export function previewExtensionBackup(options: {
-  bundleDir: string;
-  controllerHome?: string;
-}): {
+export function previewExtensionBackup(options: { bundleDir: string; controllerHome?: string }): {
   bundle: ExtensionBackupBundle;
   valid: boolean;
   errors: string[];

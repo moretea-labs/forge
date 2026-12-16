@@ -42,7 +42,6 @@ final class ExtensionsWorkspaceStore: ObservableObject {
   var pluginAuthorizationGeneration = 0
 }
 
-
 struct McpServiceStatusDetail: Equatable {
   let installed: Bool
   let enabled: Bool
@@ -128,6 +127,44 @@ final class GlobalActivityStore: ObservableObject {
   var cachedItems: [DetaillessActivityItem] = []
   var cachedRunningCount: Int = 0
   var cachedHasActiveOrWaiting: Bool = false
+  var cachedItemIdByReqId: [String: String] = [:]
+  var cachedTopologyByItemId: [String: ActivityTopologySnapshot] = [:]
+  private var cachedRecordIndexesRevision: UInt64 = .max
+  private var cachedRecordById: [String: ForgeRecord] = [:]
+  private var cachedChildrenByParentId: [String: [ForgeRecord]] = [:]
+  private var cachedChildCountsByParentId: [String: Int] = [:]
+
+  private func ensureRecordIndexes() {
+    guard cachedRecordIndexesRevision != revision else { return }
+    var byId: [String: ForgeRecord] = [:]
+    byId.reserveCapacity(records.count)
+    var children: [String: [ForgeRecord]] = [:]
+    for rec in records {
+      byId[rec.recordId] = rec
+      if let parentId = rec.parentRequirementId, !parentId.isEmpty {
+        children[parentId, default: []].append(rec)
+      }
+    }
+    cachedRecordById = byId
+    cachedChildrenByParentId = children
+    cachedChildCountsByParentId = children.mapValues(\.count)
+    cachedRecordIndexesRevision = revision
+  }
+
+  func record(byId id: String) -> ForgeRecord? {
+    ensureRecordIndexes()
+    return cachedRecordById[id]
+  }
+
+  func childRecords(of parentId: String) -> [ForgeRecord] {
+    ensureRecordIndexes()
+    return cachedChildrenByParentId[parentId] ?? []
+  }
+
+  var childCountsByParentId: [String: Int] {
+    ensureRecordIndexes()
+    return cachedChildCountsByParentId
+  }
 }
 
 @MainActor

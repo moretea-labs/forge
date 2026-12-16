@@ -203,7 +203,8 @@ extension NativeWorkspace {
         nextIdx += 1
         group.addTask {
           guard !Task.isCancelled else { return (idx, []) }
-          guard let value = try? await ForgeBridge.request("read_project_schedules", ["repoId": rid])
+          guard
+            let value = try? await ForgeBridge.request("read_project_schedules", ["repoId": rid])
           else { return (idx, []) }
           return (idx, Self.projectScheduleRows(value, repoId: rid))
         }

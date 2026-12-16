@@ -80,7 +80,10 @@ pub(super) async fn create(args: &Value) -> Result<Value, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if !matches!(status, "planned" | "active" | "waiting_for_user" | "blocked") {
+        if !matches!(
+            status,
+            "planned" | "active" | "waiting_for_user" | "blocked"
+        ) {
             return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_METADATA_INVALID".into());
         }
         action_args["requirement_status"] = json!(status);
@@ -123,7 +126,9 @@ pub(super) async fn create(args: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         != Some(id.as_str())
     {
-        return Err("FORGE_DESKTOP_REQUIREMENT_CREATE_NOT_CONFIRMED: refresh before retrying".into());
+        return Err(
+            "FORGE_DESKTOP_REQUIREMENT_CREATE_NOT_CONFIRMED: refresh before retrying".into(),
+        );
     }
     Ok(data)
 }
@@ -243,7 +248,9 @@ pub(super) async fn revise(args: &Value) -> Result<Value, String> {
             .and_then(Value::as_u64)
             != expected_revision.checked_add(1)
     {
-        return Err("FORGE_DESKTOP_REQUIREMENT_REVISE_NOT_CONFIRMED: refresh before retrying".into());
+        return Err(
+            "FORGE_DESKTOP_REQUIREMENT_REVISE_NOT_CONFIRMED: refresh before retrying".into(),
+        );
     }
     Ok(data)
 }

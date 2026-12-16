@@ -1,7 +1,18 @@
 import { recordCanonicalGrant, revokeCanonicalGrant, listCanonicalGrants } from '../../../packages/kernel/identity/api';
-import { listRequirements, readRequirement, requirementSemanticView } from '../control-plane/persistence/requirement-store';
+import {
+  listRequirements,
+  readRequirement,
+  requirementSemanticView,
+} from '../control-plane/persistence/requirement-store';
 import { listPlanContracts } from '../control-plane/facade/plan-contract-store';
-import { createAutopilotRun, defaultAutopilotPolicy, listAutopilotRuns, readAutopilotRun, setAutopilotRunStatus, updateAutopilotRun } from './store';
+import {
+  createAutopilotRun,
+  defaultAutopilotPolicy,
+  listAutopilotRuns,
+  readAutopilotRun,
+  setAutopilotRunStatus,
+  updateAutopilotRun,
+} from './store';
 import { runAutopilotLoop, type AutopilotRunnerDependencies } from './runner';
 import type { AutopilotPolicy } from './types';
 import { readAutopilotProviderApiKey } from './provider-config';
@@ -53,7 +64,6 @@ export function activeAutopilotLoopCount(): number {
   return activeLoops.size;
 }
 
-
 function policyFromGrant(constraints: Record<string, unknown>): AutopilotPolicy {
   const endpoint = String(constraints.endpoint ?? '').trim();
   const model = String(constraints.model ?? '').trim();
@@ -76,25 +86,30 @@ function providerApiKey(policy: AutopilotPolicy, supplied?: string): string | un
 }
 
 function isBudgetPause(reason: string | undefined): boolean {
-  return reason === 'max_total_tokens_reached'
-    || reason === 'max_turns_reached'
-    || reason === 'max_tool_calls_reached';
+  return reason === 'max_total_tokens_reached' || reason === 'max_turns_reached' || reason === 'max_tool_calls_reached';
 }
 
 function sameExecutionPolicy(left: AutopilotPolicy, right: AutopilotPolicy): boolean {
-  return left.endpoint === right.endpoint
-    && left.protocol === right.protocol
-    && left.model === right.model
-    && JSON.stringify(left.checkpointPlanIds) === JSON.stringify(right.checkpointPlanIds);
+  return (
+    left.endpoint === right.endpoint &&
+    left.protocol === right.protocol &&
+    left.model === right.model &&
+    JSON.stringify(left.checkpointPlanIds) === JSON.stringify(right.checkpointPlanIds)
+  );
 }
 
-function validateBudgetRefresh(current: NonNullable<ReturnType<typeof readAutopilotRun>>['value'], next: AutopilotPolicy): void {
+function validateBudgetRefresh(
+  current: NonNullable<ReturnType<typeof readAutopilotRun>>['value'],
+  next: AutopilotPolicy,
+): void {
   if (!sameExecutionPolicy(current.policy, next)) {
     throw new Error('AUTOPILOT_BUDGET_REAUTHORIZATION_POLICY_CHANGED');
   }
-  if (next.maxTotalTokens < current.policy.maxTotalTokens
-      || next.maxTurns < current.policy.maxTurns
-      || next.maxToolCalls < current.policy.maxToolCalls) {
+  if (
+    next.maxTotalTokens < current.policy.maxTotalTokens ||
+    next.maxTurns < current.policy.maxTurns ||
+    next.maxToolCalls < current.policy.maxToolCalls
+  ) {
     throw new Error('AUTOPILOT_BUDGET_REAUTHORIZATION_INSUFFICIENT');
   }
 }
@@ -126,39 +141,58 @@ export function authorizeAutopilot(input: {
     throw new Error('AUTOPILOT_EXPECTED_REQUIREMENT_REVISION_REQUIRED');
   }
   if (requirement.revision !== input.expectedRequirementRevision) {
-    throw new Error('AUTOPILOT_REQUIREMENT_REVISION_MISMATCH: expected '
-      + input.expectedRequirementRevision + ', current ' + requirement.revision);
+    throw new Error(
+      'AUTOPILOT_REQUIREMENT_REVISION_MISMATCH: expected ' +
+        input.expectedRequirementRevision +
+        ', current ' +
+        requirement.revision,
+    );
   }
   const policy = defaultAutopilotPolicy(input.policy);
   if (policy.checkpointPlanIds.length > 0) {
-    const ownedPlanIds = new Set(listPlanContracts({
-      controllerHome:input.controllerHome,repoId:input.repoId,status:'active',limit:100,
-    }).filter((plan) => plan.requirementId === input.requirementId).map((plan) => plan.planId));
+    const ownedPlanIds = new Set(
+      listPlanContracts({
+        controllerHome: input.controllerHome,
+        repoId: input.repoId,
+        status: 'active',
+        limit: 100,
+      })
+        .filter((plan) => plan.requirementId === input.requirementId)
+        .map((plan) => plan.planId),
+    );
     const invalid = policy.checkpointPlanIds.filter((planId) => !ownedPlanIds.has(planId));
     if (invalid.length > 0) throw new Error(`AUTOPILOT_CHECKPOINT_PLAN_MISMATCH: ${invalid.join(',')}`);
   }
-  const previous = activeAutopilotGrant(input.controllerHome,input.repoId,input.requirementId);
-  const existingRun = readAutopilotRun(input.controllerHome,input.repoId,input.requirementId);
-  const stalePausedRun = existingRun?.value.status === 'paused'
-    && (existingRun.value.requirementRevision !== requirement.revision
-      || existingRun.value.checkoutId !== checkoutId
-      || !previous
-      || existingRun.value.grantId !== previous.grantId);
+  const previous = activeAutopilotGrant(input.controllerHome, input.repoId, input.requirementId);
+  const existingRun = readAutopilotRun(input.controllerHome, input.repoId, input.requirementId);
+  const stalePausedRun =
+    existingRun?.value.status === 'paused' &&
+    (existingRun.value.requirementRevision !== requirement.revision ||
+      existingRun.value.checkoutId !== checkoutId ||
+      !previous ||
+      existingRun.value.grantId !== previous.grantId);
   if (stalePausedRun) {
-    setAutopilotRunStatus(input.controllerHome,input.repoId,input.requirementId,'cancelled','authorization_scope_changed');
+    setAutopilotRunStatus(
+      input.controllerHome,
+      input.repoId,
+      input.requirementId,
+      'cancelled',
+      'authorization_scope_changed',
+    );
   }
-  const budgetRefresh = existingRun?.value.status === 'paused' && isBudgetPause(existingRun.value.stopReason) && !stalePausedRun
-    ? existingRun
-    : undefined;
+  const budgetRefresh =
+    existingRun?.value.status === 'paused' && isBudgetPause(existingRun.value.stopReason) && !stalePausedRun
+      ? existingRun
+      : undefined;
   if (budgetRefresh) validateBudgetRefresh(budgetRefresh.value, policy);
-  if (existingRun && ['running','paused'].includes(existingRun.value.status) && !budgetRefresh && !stalePausedRun) {
+  if (existingRun && ['running', 'paused'].includes(existingRun.value.status) && !budgetRefresh && !stalePausedRun) {
     throw new Error('AUTOPILOT_RUN_REAUTHORIZATION_BLOCKED');
   }
   if (previous) {
-    revokeCanonicalGrant(input.controllerHome,{
-      grantId:previous.grantId,
-      ownerScope:ownerScope(input.repoId,input.requirementId),
-      reason:'superseded_by_new_autopilot_authorization',
+    revokeCanonicalGrant(input.controllerHome, {
+      grantId: previous.grantId,
+      ownerScope: ownerScope(input.repoId, input.requirementId),
+      reason: 'superseded_by_new_autopilot_authorization',
     });
   }
   const grant = recordCanonicalGrant(input.controllerHome, {
@@ -171,18 +205,24 @@ export function authorizeAutopilot(input: {
     expiresInMinutes: input.expiresInMinutes,
   });
   const refreshedRun = budgetRefresh
-    ? updateAutopilotRun(input.controllerHome,input.repoId,input.requirementId,(run) => ({
-        ...run,
-        grantId: grant.grantId,
-        policy,
-        // A new bounded window is authorized; retain the paused run, not its exhausted reason.
-        stopReason: undefined,
-        budgetBaseline: {
-          totalTokens: run.usage.totalTokens,
-          turns: run.usage.turns,
-          toolCalls: run.usage.toolCalls,
-        },
-      }),'autopilot_budget_reauthorized')
+    ? updateAutopilotRun(
+        input.controllerHome,
+        input.repoId,
+        input.requirementId,
+        (run) => ({
+          ...run,
+          grantId: grant.grantId,
+          policy,
+          // A new bounded window is authorized; retain the paused run, not its exhausted reason.
+          stopReason: undefined,
+          budgetBaseline: {
+            totalTokens: run.usage.totalTokens,
+            turns: run.usage.turns,
+            toolCalls: run.usage.toolCalls,
+          },
+        }),
+        'autopilot_budget_reauthorized',
+      )
     : undefined;
   return { grant, requirement, policy, checkoutId, refreshedRun: refreshedRun?.value };
 }
@@ -203,7 +243,13 @@ export function revokeAutopilot(input: {
   activeLoops.get(loopKey(input.controllerHome, input.repoId, input.requirementId))?.abort();
   const run = readAutopilotRun(input.controllerHome, input.repoId, input.requirementId);
   if (run && ['running', 'paused'].includes(run.value.status)) {
-    setAutopilotRunStatus(input.controllerHome, input.repoId, input.requirementId, 'cancelled', 'authorization_revoked');
+    setAutopilotRunStatus(
+      input.controllerHome,
+      input.repoId,
+      input.requirementId,
+      'cancelled',
+      'authorization_revoked',
+    );
   }
   return revoked;
 }
@@ -222,14 +268,14 @@ function launch(
   activeLoops.set(key, controller);
   void runAutopilotLoop(controllerHome, repoId, requirementId, controller.signal, {
     ...dependencies,
-    validateAuthorization:() => {
-      const grant = activeAutopilotGrant(controllerHome,repoId,requirementId);
-      if (!grant) return { ok:false,reason:'authorization_expired_or_revoked' };
-      if (grant.grantId !== grantId) return { ok:false,reason:'authorization_superseded' };
+    validateAuthorization: () => {
+      const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
+      if (!grant) return { ok: false, reason: 'authorization_expired_or_revoked' };
+      if (grant.grantId !== grantId) return { ok: false, reason: 'authorization_superseded' };
       if (Number(grant.constraints?.requirementRevision) !== requirementRevision) {
-        return { ok:false,reason:'authorization_revision_mismatch' };
+        return { ok: false, reason: 'authorization_revision_mismatch' };
       }
-      return { ok:true };
+      return { ok: true };
     },
   })
     .catch((error) => {
@@ -257,14 +303,18 @@ export function startAutopilot(input: {
   if (!grant) throw new Error('AUTOPILOT_EXACT_GRANT_REQUIRED');
   const enrolled = grant.constraints ?? {};
   if (Number(enrolled.requirementRevision) !== requirement.revision) {
-    throw new Error(`AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${String(enrolled.requirementRevision)},current=${requirement.revision}`);
+    throw new Error(
+      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${String(enrolled.requirementRevision)},current=${requirement.revision}`,
+    );
   }
   const checkoutId = String(enrolled.checkoutId ?? '').trim();
   if (!checkoutId) throw new Error('AUTOPILOT_GRANT_CHECKOUT_MISSING');
   const policy = policyFromGrant(enrolled as Record<string, unknown>);
   const key = loopKey(input.controllerHome, input.repoId, input.requirementId);
   if (activeLoops.has(key)) throw new Error('AUTOPILOT_ALREADY_RUNNING');
-  const apiKey = input.dependencies?.modelRound ? input.dependencies.apiKey : providerApiKey(policy, input.dependencies?.apiKey);
+  const apiKey = input.dependencies?.modelRound
+    ? input.dependencies.apiKey
+    : providerApiKey(policy, input.dependencies?.apiKey);
   const run = createAutopilotRun(input.controllerHome, {
     repoId: input.repoId,
     checkoutId,
@@ -274,7 +324,10 @@ export function startAutopilot(input: {
     policy,
     dispatchSource: input.dispatchSource ?? 'explicit',
   });
-  launch(input.controllerHome,input.repoId,input.requirementId,grant.grantId,requirement.revision,{...input.dependencies,apiKey});
+  launch(input.controllerHome, input.repoId, input.requirementId, grant.grantId, requirement.revision, {
+    ...input.dependencies,
+    apiKey,
+  });
   return run;
 }
 
@@ -297,54 +350,64 @@ export function resumeAutopilot(input: {
 }) {
   const run = readAutopilotRun(input.controllerHome, input.repoId, input.requirementId);
   if (!run) throw new Error('AUTOPILOT_RUN_NOT_FOUND');
-  const key = loopKey(input.controllerHome,input.repoId,input.requirementId);
+  const key = loopKey(input.controllerHome, input.repoId, input.requirementId);
   if (activeLoops.has(key)) throw new Error('AUTOPILOT_ALREADY_RUNNING');
-  if (!['paused','blocked','failed','running'].includes(run.value.status)) {
+  if (!['paused', 'blocked', 'failed', 'running'].includes(run.value.status)) {
     throw new Error(`AUTOPILOT_RESUME_STATE_INVALID: ${run.value.status}`);
   }
-  const checkpointPlanId = run.value.status === 'paused'
-    && run.value.stopReason?.startsWith('human_checkpoint:')
-    ? run.value.stopReason.slice('human_checkpoint:'.length)
-    : undefined;
+  const checkpointPlanId =
+    run.value.status === 'paused' && run.value.stopReason?.startsWith('human_checkpoint:')
+      ? run.value.stopReason.slice('human_checkpoint:'.length)
+      : undefined;
   if (checkpointPlanId) {
-    if (input.approvedCheckpointRunId !== run.value.runId
-        || input.approvedCheckpointPlanId !== checkpointPlanId
-        || run.value.currentPlanId !== checkpointPlanId) {
+    if (
+      input.approvedCheckpointRunId !== run.value.runId ||
+      input.approvedCheckpointPlanId !== checkpointPlanId ||
+      run.value.currentPlanId !== checkpointPlanId
+    ) {
       throw new Error('AUTOPILOT_CHECKPOINT_ACCEPTANCE_REQUIRED');
     }
   } else if (input.approvedCheckpointRunId || input.approvedCheckpointPlanId) {
     throw new Error('AUTOPILOT_CHECKPOINT_NOT_PENDING');
   }
-  const apiKey = input.dependencies?.modelRound ? input.dependencies.apiKey : providerApiKey(run.value.policy, input.dependencies?.apiKey);
+  const apiKey = input.dependencies?.modelRound
+    ? input.dependencies.apiKey
+    : providerApiKey(run.value.policy, input.dependencies?.apiKey);
   const requirementRecord = readRequirement({ controllerHome: input.controllerHome }, input.requirementId);
   if (!requirementRecord) throw new Error('AUTOPILOT_REQUIREMENT_NOT_FOUND');
   const requirement = requirementSemanticView(requirementRecord.value);
   const grant = activeAutopilotGrant(input.controllerHome, input.repoId, input.requirementId);
   if (!grant || grant.grantId !== run.value.grantId) throw new Error('AUTOPILOT_EXACT_GRANT_REQUIRED');
   if (requirement.revision !== run.value.requirementRevision) {
-    throw new Error(`AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${run.value.requirementRevision},current=${requirement.revision}`);
+    throw new Error(
+      `AUTOPILOT_REQUIREMENT_REVISION_REAPPROVAL_REQUIRED: approved=${run.value.requirementRevision},current=${requirement.revision}`,
+    );
   }
-  const updated = run.value.status === 'running'
-    ? run
-    : setAutopilotRunStatus(input.controllerHome,input.repoId,input.requirementId,'running');
-  launch(input.controllerHome,input.repoId,input.requirementId,grant.grantId,requirement.revision,{...input.dependencies,apiKey});
+  const updated =
+    run.value.status === 'running'
+      ? run
+      : setAutopilotRunStatus(input.controllerHome, input.repoId, input.requirementId, 'running');
+  launch(input.controllerHome, input.repoId, input.requirementId, grant.grantId, requirement.revision, {
+    ...input.dependencies,
+    apiKey,
+  });
   return updated;
 }
 
 export function autopilotStatus(controllerHome: string, repoId: string, requirementId: string) {
-  const run = readAutopilotRun(controllerHome,repoId,requirementId);
-  const grant = activeAutopilotGrant(controllerHome,repoId,requirementId);
-  const requirementRecord = readRequirement({ controllerHome },requirementId);
+  const run = readAutopilotRun(controllerHome, repoId, requirementId);
+  const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
+  const requirementRecord = readRequirement({ controllerHome }, requirementId);
   const requirement = requirementRecord ? requirementSemanticView(requirementRecord.value) : undefined;
   const approvedRevision = grant ? Number(grant.constraints?.requirementRevision) : undefined;
   return {
-    run:run?.value,
-    runRevision:run?.revision,
+    run: run?.value,
+    runRevision: run?.revision,
     grant,
-    requirementRevision:requirement?.revision,
-    approvedRevision:Number.isFinite(approvedRevision) ? approvedRevision : undefined,
-    requiresReapproval:Boolean(grant && requirement && approvedRevision !== requirement.revision),
-    runtimeActive:activeLoops.has(loopKey(controllerHome,repoId,requirementId)),
+    requirementRevision: requirement?.revision,
+    approvedRevision: Number.isFinite(approvedRevision) ? approvedRevision : undefined,
+    requiresReapproval: Boolean(grant && requirement && approvedRevision !== requirement.revision),
+    runtimeActive: activeLoops.has(loopKey(controllerHome, repoId, requirementId)),
   };
 }
 
@@ -356,9 +419,13 @@ export function autopilotStatusBatch(controllerHome: string, repoId: string, req
   const hasCompleteRequirementScan = allRequirements.length < 1_000;
   const results = new Map<string, ReturnType<typeof autopilotStatus>>();
   for (const requirementId of requirementIds) {
-    const run = runByRequirementId.get(requirementId) ?? (runs.length >= 1_000 ? readAutopilotRun(controllerHome, repoId, requirementId) : undefined);
+    const run =
+      runByRequirementId.get(requirementId) ??
+      (runs.length >= 1_000 ? readAutopilotRun(controllerHome, repoId, requirementId) : undefined);
     const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
-    const requirementRecord = requirementById.get(requirementId) ?? (hasCompleteRequirementScan ? undefined : readRequirement({ controllerHome }, requirementId));
+    const requirementRecord =
+      requirementById.get(requirementId) ??
+      (hasCompleteRequirementScan ? undefined : readRequirement({ controllerHome }, requirementId));
     const requirement = requirementRecord ? requirementSemanticView(requirementRecord.value) : undefined;
     const approvedRevision = grant ? Number(grant.constraints?.requirementRevision) : undefined;
     results.set(requirementId, {

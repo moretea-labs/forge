@@ -92,7 +92,9 @@ extension RequirementsWorkspaceView {
       if TaskWorkspaceFilter.needsMe.matches(dims) { counts[.needsMe, default: 0] += 1 }
       if TaskWorkspaceFilter.running.matches(dims) { counts[.running, default: 0] += 1 }
       if TaskWorkspaceFilter.waiting.matches(dims) { counts[.waiting, default: 0] += 1 }
-      if TaskWorkspaceFilter.attentionOther.matches(dims) { counts[.attentionOther, default: 0] += 1 }
+      if TaskWorkspaceFilter.attentionOther.matches(dims) {
+        counts[.attentionOther, default: 0] += 1
+      }
       if TaskWorkspaceFilter.completed.matches(dims) { counts[.completed, default: 0] += 1 }
 
       if let selectedTaskId, item.id == selectedTaskId {
@@ -150,7 +152,8 @@ extension RequirementsWorkspaceView {
     DetaillessActivityItem(
       id: item.id, taskRef: "req:\(item.id)", requirementId: item.id,
       title: item.record.title, projectId: item.record.projectId, projectName: nil,
-      status: item.status, requirementActive: item.status != .delivered && item.status != .cancelled,
+      status: item.status,
+      requirementActive: item.status != .delivered && item.status != .cancelled,
       actuallyRunning: item.status == .running, stageSummary: item.summaryText,
       blocker: nil, updatedAt: item.record.observedUpdatedAt,
       currentPlanId: nil, runId: nil, model: nil, turns: 0, evidenceCount: 0
@@ -161,7 +164,11 @@ extension RequirementsWorkspaceView {
     var requirements: [ForgeRecord] = []
     var plans: [ForgeRecord] = []
     for r in model.records {
-      if r.kind == .requirement { requirements.append(r) } else if r.kind == .plan { plans.append(r) }
+      if r.kind == .requirement {
+        requirements.append(r)
+      } else if r.kind == .plan {
+        plans.append(r)
+      }
     }
     let childrenByParent = Dictionary(grouping: requirements) { $0.parentRequirementId ?? "" }
     let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
@@ -281,7 +288,10 @@ extension RequirementsWorkspaceView {
       id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
       acceptanceCriteria: criteria, priority: priority, remainingWork: remaining
     )
-    if ok { refreshCurrentScope(); return nil }
+    if ok {
+      refreshCurrentScope()
+      return nil
+    }
     return model.error ?? "修改任务失败，请刷新后重试。"
   }
 
@@ -303,7 +313,10 @@ extension RequirementsWorkspaceView {
       acceptanceCriteria: criteria, state: state, acceptedEvidenceRefs: refs,
       remainingWork: remaining
     )
-    if ok { refreshCurrentScope(); return nil }
+    if ok {
+      refreshCurrentScope()
+      return nil
+    }
     return model.error ?? "更新任务状态失败，请刷新后重试。"
   }
 
@@ -330,7 +343,8 @@ extension RequirementsWorkspaceView {
       case .allTasks:
         await model.loadGlobalActivity(statusFilter: filterKey, searchQuery: query)
       case .standalone:
-        await model.loadGlobalActivity(statusFilter: filterKey, standaloneOnly: true, searchQuery: query)
+        await model.loadGlobalActivity(
+          statusFilter: filterKey, standaloneOnly: true, searchQuery: query)
       case .project(let projectId, let repoId, _):
         await model.loadGlobalActivity(
           statusFilter: filterKey, projectId: projectId, repoId: repoId, searchQuery: query

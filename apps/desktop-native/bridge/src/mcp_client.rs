@@ -19,7 +19,10 @@ pub(crate) fn request_id(prefix: &str) -> String {
         .unwrap_or_default()
         .as_millis();
     let seq = REQUEST_ID_SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("forge-desktop-{prefix}-{}-{millis}-{seq}", std::process::id())
+    format!(
+        "forge-desktop-{prefix}-{}-{millis}-{seq}",
+        std::process::id()
+    )
 }
 
 pub(crate) fn parse_mcp_payload(
@@ -27,7 +30,10 @@ pub(crate) fn parse_mcp_payload(
     content_type: &str,
     error_prefix: &str,
 ) -> Result<Value, String> {
-    if content_type.to_ascii_lowercase().contains("text/event-stream") {
+    if content_type
+        .to_ascii_lowercase()
+        .contains("text/event-stream")
+    {
         let mut last_valid: Option<Value> = None;
         let mut event_data_lines: Vec<&str> = Vec::new();
         let flush_event = |lines: &mut Vec<&str>| -> Option<Value> {
@@ -119,8 +125,14 @@ pub(crate) fn is_idempotent_mcp_call(name: &str, arguments: &Value) -> bool {
             Some("list_plugins" | "list_capability_authorizations" | "get_plugin" | "status")
         ),
         "capability_execute" => {
-            let cap = arguments.get("capability_id").and_then(Value::as_str).unwrap_or("");
-            let action = arguments.get("action").and_then(Value::as_str).unwrap_or("");
+            let cap = arguments
+                .get("capability_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let action = arguments
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             matches!(
                 action,
                 "list"

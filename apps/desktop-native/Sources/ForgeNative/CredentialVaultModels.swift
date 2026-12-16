@@ -125,8 +125,8 @@ extension NativeWorkspace {
         account: row["account"] as? String,
         executionNodeId: row["executionNodeId"] as? String,
         allowedBusinessScopes: (row["allowedBusinessScopes"] as? [String]) ?? [],
-        mfaOrHumanGateRequiredForHighRisk:
-          (row["mfaOrHumanGateRequiredForHighRisk"] as? Bool) ?? true,
+        mfaOrHumanGateRequiredForHighRisk: (row["mfaOrHumanGateRequiredForHighRisk"] as? Bool)
+          ?? true,
         status: (row["status"] as? String) ?? "active",
         createdAtMs: (row["createdAtMs"] as? NSNumber)?.int64Value,
         updatedAtMs: (row["updatedAtMs"] as? NSNumber)?.int64Value,

@@ -221,7 +221,8 @@ actor ForgeBridgePersistentWorker {
       .map { String($0.dropFirst().dropLast()) } ?? "\"\(operation)\""
     let timeoutMs = Int(max(50, timeoutSeconds * 1000))
     var line = Data(
-      "{\"id\":\"\(reqId)\",\"operation\":\(escapedOp),\"timeoutMs\":\(timeoutMs),\"arguments\":".utf8
+      "{\"id\":\"\(reqId)\",\"operation\":\(escapedOp),\"timeoutMs\":\(timeoutMs),\"arguments\":"
+        .utf8
     )
     line.append(argumentsJSON)
     line.append(Data("}\n".utf8))

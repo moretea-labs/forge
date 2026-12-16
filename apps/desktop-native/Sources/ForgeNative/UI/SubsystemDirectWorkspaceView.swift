@@ -200,7 +200,8 @@ struct SubsystemDirectWorkspaceView: View {
   private func askAgentModify(target: String) {
     ForgeWindowRouter.shared.summonBot(
       ForgeBotSummonRequest(
-        prompt: "请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移；界面遵循 Forge 去 SaaS 化开放画布规范，禁止重复顶部信息横幅或卡片墙，优先使用 var(--forge-bg)/var(--forge-surface)/var(--forge-ink)/var(--forge-accent)/var(--forge-hairline) 主题变量或原生 SDUI 组件）：",
+        prompt:
+          "请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移；界面遵循 Forge 去 SaaS 化开放画布规范，禁止重复顶部信息横幅或卡片墙，优先使用 var(--forge-bg)/var(--forge-surface)/var(--forge-ink)/var(--forge-accent)/var(--forge-hairline) 主题变量或原生 SDUI 组件）：",
         contextTitle: manifest?.title ?? target
       ))
   }
@@ -249,7 +250,9 @@ struct SubsystemDirectWorkspaceView: View {
       guard !Task.isCancelled, subsystemId == targetId else { return }
     }
     let currentManifest = coordinator.subsystemsByID[targetId]
-    if currentManifest?.ui.mode == .sandboxedWeb || currentManifest?.ui.mode == .sdui || currentManifest == nil {
+    if currentManifest?.ui.mode == .sandboxedWeb || currentManifest?.ui.mode == .sdui
+      || currentManifest == nil
+    {
       do {
         let fetched = try await model.fetchSubsystemUI(id: targetId, forceRefresh: force)
         guard !Task.isCancelled, subsystemId == targetId else { return }

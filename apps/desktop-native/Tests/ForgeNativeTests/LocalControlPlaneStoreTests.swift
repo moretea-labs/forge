@@ -78,7 +78,10 @@ final class LocalControlPlaneStoreTests: XCTestCase {
       let ts = String(format: "2026-12-16T00:%02d:00.000Z", i % 60)
       insert(
         ns: "requirement", scope: "controller", key: id,
-        payload: ["requirementId": id, "title": "Open Task \(i)", "state": "planned", "revision": 1, "updatedAt": ts],
+        payload: [
+          "requirementId": id, "title": "Open Task \(i)", "state": "planned", "revision": 1,
+          "updatedAt": ts,
+        ],
         updatedAt: ts
       )
     }
@@ -87,7 +90,10 @@ final class LocalControlPlaneStoreTests: XCTestCase {
       let ts = "2026-08-01T00:00:0\(i).000Z"
       insert(
         ns: "requirement", scope: "controller", key: id,
-        payload: ["requirementId": id, "title": "Old Done \(i)", "state": "done", "revision": 2, "updatedAt": ts],
+        payload: [
+          "requirementId": id, "title": "Old Done \(i)", "state": "done", "revision": 2,
+          "updatedAt": ts,
+        ],
         updatedAt: ts
       )
     }
@@ -96,7 +102,10 @@ final class LocalControlPlaneStoreTests: XCTestCase {
       let ts = "2026-12-15T12:00:0\(i).000Z"
       insert(
         ns: "requirement", scope: "controller", key: id,
-        payload: ["requirementId": id, "title": "Recent Done \(i)", "state": "done", "revision": 2, "updatedAt": ts],
+        payload: [
+          "requirementId": id, "title": "Recent Done \(i)", "state": "done", "revision": 2,
+          "updatedAt": ts,
+        ],
         updatedAt: ts
       )
     }
@@ -123,7 +132,8 @@ final class LocalControlPlaneStoreTests: XCTestCase {
 
     // Page 2: remaining 15
     let page2 = try XCTUnwrap(
-      LocalControlPlaneStore.readGlobalRequirements(["limit": 30, "offset": 30], dbPath: dbURL.path)
+      LocalControlPlaneStore.readGlobalRequirements(
+        ["limit": 30, "offset": 30], dbPath: dbURL.path)
     )
     let rows2 = try XCTUnwrap(page2["requirements"] as? [[String: Any]])
     XCTAssertEqual(rows2.count, 15)
@@ -161,7 +171,8 @@ final class LocalControlPlaneStoreTests: XCTestCase {
     )
 
     // One-click history cleanup preview & apply (older than 30 days)
-    let preview = try LocalControlPlaneStore.previewHistoryCleanup(olderThanDays: 30, dbPath: dbURL.path)
+    let preview = try LocalControlPlaneStore.previewHistoryCleanup(
+      olderThanDays: 30, dbPath: dbURL.path)
     XCTAssertEqual(preview["matchedRequirements"] as? Int, 3)
     XCTAssertEqual(preview["matchedRuntimeRows"] as? Int, 5)
 

@@ -200,7 +200,9 @@ struct KnowledgeWorkspaceView: View {
 
                     if !detail.memory.concepts.isEmpty {
                       LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 84), spacing: 6, alignment: .leading)],
+                        columns: [
+                          GridItem(.adaptive(minimum: 84), spacing: 6, alignment: .leading)
+                        ],
                         alignment: .leading,
                         spacing: 6
                       ) {

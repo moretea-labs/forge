@@ -1,6 +1,8 @@
 import Foundation
 
-enum DetaillessRoutingSelectionMode: String, CaseIterable, Identifiable, Codable, Equatable, Sendable {
+enum DetaillessRoutingSelectionMode: String, CaseIterable, Identifiable, Codable, Equatable,
+  Sendable
+{
   case auto
   case preference
   case strictPin = "strict_pin"
@@ -16,7 +18,8 @@ enum DetaillessRoutingSelectionMode: String, CaseIterable, Identifiable, Codable
   }
 }
 
-enum DetaillessAutoOptimizeTarget: String, CaseIterable, Identifiable, Codable, Equatable, Sendable {
+enum DetaillessAutoOptimizeTarget: String, CaseIterable, Identifiable, Codable, Equatable, Sendable
+{
   case balanced
   case quality
   case speed
@@ -69,7 +72,9 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
       return (availableModelIds.first, "Auto", false)
     }
 
-    if let preferred = preferredModelId?.trimmingCharacters(in: .whitespacesAndNewlines), !preferred.isEmpty {
+    if let preferred = preferredModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !preferred.isEmpty
+    {
       if availableModelIds.isEmpty || availableModelIds.contains(preferred) {
         return (preferred, selectionMode == .strictPin ? "全局严格锁定" : "全局偏好", false)
       }

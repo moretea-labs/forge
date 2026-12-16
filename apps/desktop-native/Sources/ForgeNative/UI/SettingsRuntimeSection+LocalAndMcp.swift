@@ -28,9 +28,11 @@ extension SettingsRuntimeSection {
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
-              Text(ByteCountFormatter.string(fromByteCount: health.databaseBytes, countStyle: .file))
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(theme.ink.primary.color)
+              Text(
+                ByteCountFormatter.string(fromByteCount: health.databaseBytes, countStyle: .file)
+              )
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(theme.ink.primary.color)
             }
           }
           ForgeListRow(showDivider: false) {

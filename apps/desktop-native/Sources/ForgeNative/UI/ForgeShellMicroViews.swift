@@ -122,18 +122,26 @@ struct BotSwitcherPopoverView: View {
         }
       }
 
-      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(.horizontal, 8).padding(.vertical, 4)
+      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
+        .horizontal, 8
+      ).padding(.vertical, 4)
 
       if canStartNewThread {
-        popoverActionRow(icon: .squarePen, tint: theme.ink.secondary.color, title: "新对话 (⌘N)", action: onNewThread)
-          .accessibilityIdentifier("bot.header.newThread")
+        popoverActionRow(
+          icon: .squarePen, tint: theme.ink.secondary.color, title: "新对话 (⌘N)", action: onNewThread
+        )
+        .accessibilityIdentifier("bot.header.newThread")
       }
       if hasThreadHistory {
-        popoverActionRow(icon: .clock, tint: theme.ink.secondary.color, title: "历史对话", action: onOpenThreadHistory)
-          .accessibilityIdentifier("bot.header.threadHistory")
+        popoverActionRow(
+          icon: .clock, tint: theme.ink.secondary.color, title: "历史对话", action: onOpenThreadHistory
+        )
+        .accessibilityIdentifier("bot.header.threadHistory")
       }
       if canStartNewThread || hasThreadHistory {
-        Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(.horizontal, 8).padding(.vertical, 4)
+        Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
+          .horizontal, 8
+        ).padding(.vertical, 4)
       }
 
       popoverActionRow(
@@ -147,7 +155,9 @@ struct BotSwitcherPopoverView: View {
       )
       .accessibilityIdentifier("bot.header.manageBots")
 
-      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(.horizontal, 8).padding(.vertical, 4)
+      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
+        .horizontal, 8
+      ).padding(.vertical, 4)
 
       if totalInboxPending > 0 {
         Button(action: onOpenInbox) {

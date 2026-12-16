@@ -85,9 +85,7 @@ fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<
         "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
         "policies": policies
     });
-    if file.write_all(payload.to_string().as_bytes()).is_err()
-        || fs::rename(&temp, path).is_err()
-    {
+    if file.write_all(payload.to_string().as_bytes()).is_err() || fs::rename(&temp, path).is_err() {
         let _ = fs::remove_file(&temp);
         return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED".into());
     }
@@ -182,7 +180,10 @@ pub(super) fn save_workflow_policy(
 
 fn synthesize_workflow_graph_from_file(path: &str) -> Option<Value> {
     let candidate = PathBuf::from(path);
-    if candidate.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if candidate
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return None;
     }
     let home = controller_home().ok()?;

@@ -13,14 +13,15 @@ struct CreateRequirementSheet: View {
   let projectOptions: [ProjectOption]
   let initialProjectId: String?
   let onDismiss: () -> Void
-  let onSubmit: (
-    _ projectId: String?,
-    _ repoId: String?,
-    _ title: String,
-    _ outcome: String,
-    _ criteria: [String],
-    _ priority: String
-  ) async -> String?
+  let onSubmit:
+    (
+      _ projectId: String?,
+      _ repoId: String?,
+      _ title: String,
+      _ outcome: String,
+      _ criteria: [String],
+      _ priority: String
+    ) async -> String?
 
   @State private var selectedProjectId: String
   @State private var title = ""
@@ -43,14 +44,15 @@ struct CreateRequirementSheet: View {
     projectOptions: [ProjectOption],
     initialProjectId: String?,
     onDismiss: @escaping () -> Void,
-    onSubmit: @escaping (
-      _ projectId: String?,
-      _ repoId: String?,
-      _ title: String,
-      _ outcome: String,
-      _ criteria: [String],
-      _ priority: String
-    ) async -> String?
+    onSubmit:
+      @escaping (
+        _ projectId: String?,
+        _ repoId: String?,
+        _ title: String,
+        _ outcome: String,
+        _ criteria: [String],
+        _ priority: String
+      ) async -> String?
   ) {
     self.projectOptions = projectOptions
     self.initialProjectId = initialProjectId
@@ -217,7 +219,8 @@ struct CreateRequirementSheet: View {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
     let resolvedOutcome = trimmedOutcome.isEmpty ? trimmedTitle : trimmedOutcome
-    let criteria = criteriaText
+    let criteria =
+      criteriaText
       .components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
@@ -226,7 +229,8 @@ struct CreateRequirementSheet: View {
     let repoId: String? = matchedProject?.repoId
     let reqPriority = priority
     Task {
-      let errorMsg = await onSubmit(projectId, repoId, trimmedTitle, resolvedOutcome, criteria, reqPriority)
+      let errorMsg = await onSubmit(
+        projectId, repoId, trimmedTitle, resolvedOutcome, criteria, reqPriority)
       creating = false
       if let errorMsg {
         createError = errorMsg

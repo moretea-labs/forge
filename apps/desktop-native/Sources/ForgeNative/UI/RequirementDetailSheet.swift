@@ -7,12 +7,20 @@ struct RequirementDetailSheet: View {
   let onOpenActivity: (String) -> Void
   let onContinueInBot: (RequirementDisplayItem) -> Void
   var loadDetail: (() async throws -> RequirementRecordDetail)? = nil
-  var onRevise: (
-    (_ expectedRevision: Int, _ title: String, _ outcome: String, _ criteria: [String], _ priority: String?, _ remainingWork: [String]) async -> String?
-  )? = nil
-  var onTransition: (
-    (_ expectedRevision: Int, _ title: String, _ outcome: String, _ criteria: [String], _ state: String, _ evidenceRefs: [String]?, _ remainingWork: [String]?) async -> String?
-  )? = nil
+  var onRevise:
+    (
+      (
+        _ expectedRevision: Int, _ title: String, _ outcome: String, _ criteria: [String],
+        _ priority: String?, _ remainingWork: [String]
+      ) async -> String?
+    )? = nil
+  var onTransition:
+    (
+      (
+        _ expectedRevision: Int, _ title: String, _ outcome: String, _ criteria: [String],
+        _ state: String, _ evidenceRefs: [String]?, _ remainingWork: [String]?
+      ) async -> String?
+    )? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
@@ -85,7 +93,9 @@ struct RequirementDetailSheet: View {
     switch detail?.state.lowercased() {
     case "completed": return .delivered
     case "cancelled": return .cancelled
-    case "open": return (item.status == .delivered || item.status == .cancelled) ? .idleRequirement : item.status
+    case "open":
+      return (item.status == .delivered || item.status == .cancelled)
+        ? .idleRequirement : item.status
     default: return item.status
     }
   }
@@ -255,28 +265,32 @@ struct RequirementDetailSheet: View {
           .padding(.horizontal, 10)
           .padding(.vertical, 6)
           .background(RoundedRectangle(cornerRadius: 7).fill(theme.surfaces.input.color))
-          .overlay(RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+          .overlay(
+            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
       fieldBlock("预期结果 (Outcome)") {
         TextEditor(text: $editOutcome)
           .font(.system(size: 12.5))
           .frame(height: 70)
-          .overlay(RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+          .overlay(
+            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
       fieldBlock("验收标准（每行一条）") {
         TextEditor(text: $editCriteriaText)
           .font(.system(size: 12))
           .frame(height: 64)
-          .overlay(RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+          .overlay(
+            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
       fieldBlock("剩余工作（每行一条，完成前需清空）") {
         TextEditor(text: $editRemainingText)
           .font(.system(size: 12))
           .frame(height: 54)
-          .overlay(RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+          .overlay(
+            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
       HStack(spacing: 10) {
@@ -311,7 +325,8 @@ struct RequirementDetailSheet: View {
 
   private var completeEvidenceBox: some View {
     let hasRemaining = !(detail?.remainingWork.isEmpty ?? true)
-    let canConfirm = !saving
+    let canConfirm =
+      !saving
       && !evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && (!hasRemaining || confirmClearRemaining)
     return VStack(alignment: .leading, spacing: 8) {
@@ -321,7 +336,8 @@ struct RequirementDetailSheet: View {
       TextEditor(text: $evidenceInput)
         .font(.system(size: 12, design: .monospaced))
         .frame(height: 56)
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
+        .overlay(
+          RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       if hasRemaining {
         Button {
           confirmClearRemaining.toggle()
@@ -346,7 +362,7 @@ struct RequirementDetailSheet: View {
           completingMode = false
           confirmClearRemaining = false
         }
-          .buttonStyle(.forgeGhost)
+        .buttonStyle(.forgeGhost)
         Button(saving ? "提交中…" : "确认完成") { submitStateTransition("completed") }
           .buttonStyle(.forgePrimary)
           .disabled(!canConfirm)
@@ -402,7 +418,8 @@ struct RequirementDetailSheet: View {
               .foregroundStyle(theme.ink.primary.color)
               .padding(.horizontal, 10)
               .frame(height: 28)
-              .background(theme.surfaces.controlSecondary.color, in: RoundedRectangle(cornerRadius: 7))
+              .background(
+                theme.surfaces.controlSecondary.color, in: RoundedRectangle(cornerRadius: 7))
           }
           .menuStyle(.borderlessButton)
           .fixedSize()
@@ -419,7 +436,9 @@ struct RequirementDetailSheet: View {
     }
   }
 
-  private func detailSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+  private func detailSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content)
+    -> some View
+  {
     VStack(alignment: .leading, spacing: 5) {
       Text(title)
         .font(.system(size: 11.5, weight: .semibold))
@@ -428,7 +447,9 @@ struct RequirementDetailSheet: View {
     }
   }
 
-  private func fieldBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+  private func fieldBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content)
+    -> some View
+  {
     VStack(alignment: .leading, spacing: 4) {
       Text(title)
         .font(.system(size: 12, weight: .medium))
@@ -478,7 +499,12 @@ struct RequirementDetailSheet: View {
       let err = await onRevise(
         detail.revision, editTitle, editOutcome, criteria, editPriority, remaining)
       saving = false
-      if let err { actionError = err } else { isEditing = false; await refreshDetail() }
+      if let err {
+        actionError = err
+      } else {
+        isEditing = false
+        await refreshDetail()
+      }
     }
   }
 
@@ -493,7 +519,12 @@ struct RequirementDetailSheet: View {
         detail.revision, detail.title, detail.outcomeStatement, detail.acceptanceCriteria,
         targetState, refs, remaining)
       saving = false
-      if let err { actionError = err } else { completingMode = false; await refreshDetail() }
+      if let err {
+        actionError = err
+      } else {
+        completingMode = false
+        await refreshDetail()
+      }
     }
   }
 }

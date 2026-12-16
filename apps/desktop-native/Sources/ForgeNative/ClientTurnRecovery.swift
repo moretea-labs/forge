@@ -56,7 +56,8 @@ extension NativeWorkspace {
   }
 
   func checkpointClientTurn(conversationId: String, turnId: String) {
-    let sessionActivity = executionRegistry.session(for: conversationId)?.streamState.liveActivity
+    let sessionActivity =
+      executionRegistry.session(for: conversationId)?.streamState.liveActivity
       ?? (selectedThreadId == conversationId ? liveActivity : nil)
     guard let index = threads.firstIndex(where: { $0.id == conversationId }),
       var pending = threads[index].pendingClientTurn, pending.id == turnId,

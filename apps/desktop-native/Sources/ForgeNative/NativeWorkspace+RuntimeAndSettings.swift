@@ -150,12 +150,14 @@ extension NativeWorkspace {
     guard beginRuntimePageRefresh() else { return }
     defer { finishRuntimePageRefresh() }
     async let recoveryResult: Result<[String: Any], Error> = {
-      do { return .success(try await ForgeBridge.request("read_recovery_status")) }
-      catch { return .failure(error) }
+      do { return .success(try await ForgeBridge.request("read_recovery_status")) } catch {
+        return .failure(error)
+      }
     }()
     async let connectionResult: Result<[String: Any], Error> = {
-      do { return .success(try await ForgeBridge.request("read_connection_status")) }
-      catch { return .failure(error) }
+      do { return .success(try await ForgeBridge.request("read_connection_status")) } catch {
+        return .failure(error)
+      }
     }()
     let (recoveryOutcome, connectionOutcome) = await (recoveryResult, connectionResult)
     var failures: [String] = []
@@ -299,7 +301,7 @@ extension NativeWorkspace {
       failures.append("密钥：\(error.localizedDescription)")
     }
 
-_ = await runtimeRefresh
+    _ = await runtimeRefresh
     _ = await codexRefresh
     if !failures.isEmpty { self.error = failures.joined(separator: "\n") }
   }

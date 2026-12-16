@@ -28,7 +28,9 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
 
   var id: String { rawValue }
 
-  static let primaryCases: [DetaillessDestination] = [.bot, .requirements, .activity, .workflows, .inbox]
+  static let primaryCases: [DetaillessDestination] = [
+    .bot, .requirements, .activity, .workflows, .inbox,
+  ]
   static let libraryCases: [DetaillessDestination] = [
     .project, .browser, .knowledge, .plugins,
   ]

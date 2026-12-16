@@ -56,7 +56,8 @@ struct RequirementSpatialCanvasView: View {
   private func computeLayoutNodes() -> [CanvasLayoutNode] {
     let requirements = records.filter { $0.kind == .requirement }
     let plans = records.filter { $0.kind == .plan }
-    let reqById = Dictionary(requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
+    let reqById = Dictionary(
+      requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
     let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
 
     let childrenMap = Dictionary(grouping: requirements) { rec -> String in

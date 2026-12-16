@@ -332,7 +332,8 @@ enum ForgeMascotIconRenderer {
       NSGraphicsContext.restoreGraphicsState()
 
       let visor = NSBezierPath(
-        roundedRect: NSRect(x: cx - 52, y: cy - 32, width: 104, height: 64), xRadius: 28, yRadius: 28
+        roundedRect: NSRect(x: cx - 52, y: cy - 32, width: 104, height: 64), xRadius: 28,
+        yRadius: 28
       )
       NSColor(srgbRed: 0.11, green: 0.07, blue: 0.13, alpha: 0.94).setFill()
       visor.fill()
@@ -359,13 +360,15 @@ enum ForgeMascotIconRenderer {
       NSGraphicsContext.restoreGraphicsState()
 
       let mask = NSBezierPath(
-        roundedRect: NSRect(x: cx - 52, y: cy - 38, width: 104, height: 76), xRadius: 34, yRadius: 34
+        roundedRect: NSRect(x: cx - 52, y: cy - 38, width: 104, height: 76), xRadius: 34,
+        yRadius: 34
       )
       NSColor(srgbRed: 0.06, green: 0.15, blue: 0.13, alpha: 0.96).setFill()
       mask.fill()
 
       for offsetX in [-22.0, 22.0] as [CGFloat] {
-        let ring = NSBezierPath(ovalIn: NSRect(x: cx + offsetX - 18, y: cy - 12, width: 36, height: 36))
+        let ring = NSBezierPath(
+          ovalIn: NSRect(x: cx + offsetX - 18, y: cy - 12, width: 36, height: 36))
         secondary.setStroke()
         ring.lineWidth = 4.5
         ring.stroke()
@@ -413,7 +416,8 @@ enum ForgeMascotIconRenderer {
       let cloud = cloudPath(center: NSPoint(x: cx, y: cy), width: 148, height: 100)
       NSGraphicsContext.saveGraphicsState()
       cloud.addClip()
-      if let grad = NSGradient(starting: NSColor.white, ending: secondary.withAlphaComponent(0.88)) {
+      if let grad = NSGradient(starting: NSColor.white, ending: secondary.withAlphaComponent(0.88))
+      {
         grad.draw(in: NSRect(x: cx - 74, y: cy - 50, width: 148, height: 100), angle: -90)
       }
       NSGraphicsContext.restoreGraphicsState()
@@ -423,10 +427,12 @@ enum ForgeMascotIconRenderer {
 
       NSColor(srgbRed: 0.12, green: 0.15, blue: 0.25, alpha: 0.90).setFill()
       NSBezierPath(
-        roundedRect: NSRect(x: cx - 22, y: cy - 18, width: 11, height: 18), xRadius: 5.5, yRadius: 5.5
+        roundedRect: NSRect(x: cx - 22, y: cy - 18, width: 11, height: 18), xRadius: 5.5,
+        yRadius: 5.5
       ).fill()
       NSBezierPath(
-        roundedRect: NSRect(x: cx + 11, y: cy - 18, width: 11, height: 18), xRadius: 5.5, yRadius: 5.5
+        roundedRect: NSRect(x: cx + 11, y: cy - 18, width: 11, height: 18), xRadius: 5.5,
+        yRadius: 5.5
       ).fill()
       NSColor(srgbRed: 0.96, green: 0.45, blue: 0.71, alpha: 0.65).setFill()
       NSBezierPath(ovalIn: NSRect(x: cx - 38, y: cy - 16, width: 11, height: 11)).fill()
@@ -450,10 +456,12 @@ enum ForgeMascotIconRenderer {
 
       NSColor(srgbRed: 0.17, green: 0.07, blue: 0.04, alpha: 0.92).setFill()
       NSBezierPath(
-        roundedRect: NSRect(x: cx - 20, y: cy - 34, width: 11, height: 19), xRadius: 5.5, yRadius: 5.5
+        roundedRect: NSRect(x: cx - 20, y: cy - 34, width: 11, height: 19), xRadius: 5.5,
+        yRadius: 5.5
       ).fill()
       NSBezierPath(
-        roundedRect: NSRect(x: cx + 9, y: cy - 34, width: 11, height: 19), xRadius: 5.5, yRadius: 5.5
+        roundedRect: NSRect(x: cx + 9, y: cy - 34, width: 11, height: 19), xRadius: 5.5,
+        yRadius: 5.5
       ).fill()
     }
   }
@@ -600,22 +608,27 @@ enum ForgeMascotIconRenderer {
         let h: CGFloat = 8.4 * s
         let yShift: CGFloat = -1.0 * s
         let head = NSBezierPath(
-          roundedRect: NSRect(x: center.x - w / 2, y: center.y - h / 2 + yShift, width: w, height: h),
+          roundedRect: NSRect(
+            x: center.x - w / 2, y: center.y - h / 2 + yShift, width: w, height: h),
           xRadius: 3.4 * s, yRadius: 3.4 * s
         )
         head.lineWidth = running ? 1.15 : 1.35
         head.stroke()
         for sign in [-1.0, 1.0] as [CGFloat] {
           let ear = NSBezierPath()
-          ear.move(to: NSPoint(x: center.x + sign * 3.8 * s, y: center.y + h / 2 + yShift + 2.6 * s))
+          ear.move(
+            to: NSPoint(x: center.x + sign * 3.8 * s, y: center.y + h / 2 + yShift + 2.6 * s))
           ear.line(to: NSPoint(x: center.x + sign * 1.4 * s, y: center.y + h / 2 + yShift))
-          ear.line(to: NSPoint(x: center.x + sign * 4.8 * s, y: center.y + h / 2 + yShift - 0.8 * s))
+          ear.line(
+            to: NSPoint(x: center.x + sign * 4.8 * s, y: center.y + h / 2 + yShift - 0.8 * s))
           ear.close()
           ear.fill()
         }
         for sign in [-1.0, 1.0] as [CGFloat] {
           NSBezierPath(
-            ovalIn: NSRect(x: center.x + sign * 2.2 * s - 0.9 * s, y: center.y + yShift - 0.4 * s, width: 1.8 * s, height: 2.2 * s)
+            ovalIn: NSRect(
+              x: center.x + sign * 2.2 * s - 0.9 * s, y: center.y + yShift - 0.4 * s,
+              width: 1.8 * s, height: 2.2 * s)
           ).fill()
         }
 
@@ -623,14 +636,17 @@ enum ForgeMascotIconRenderer {
         let s: CGFloat = running ? 0.72 : 1.0
         let r: CGFloat = 5.4 * s
         let body = NSBezierPath(
-          roundedRect: NSRect(x: center.x - r, y: center.y - r * 0.9, width: r * 2, height: r * 1.8),
+          roundedRect: NSRect(
+            x: center.x - r, y: center.y - r * 0.9, width: r * 2, height: r * 1.8),
           xRadius: r * 0.78, yRadius: r * 0.78
         )
         body.lineWidth = running ? 1.15 : 1.35
         body.stroke()
         for sign in [-1.0, 1.0] as [CGFloat] {
           let lens = NSBezierPath(
-            ovalIn: NSRect(x: center.x + sign * 2.1 * s - 1.7 * s, y: center.y - 1.1 * s, width: 3.4 * s, height: 3.4 * s)
+            ovalIn: NSRect(
+              x: center.x + sign * 2.1 * s - 1.7 * s, y: center.y - 1.1 * s, width: 3.4 * s,
+              height: 3.4 * s)
           )
           lens.lineWidth = 1.1
           lens.stroke()
@@ -644,12 +660,16 @@ enum ForgeMascotIconRenderer {
           transform.translateX(by: center.x, yBy: center.y)
           transform.rotate(byDegrees: angle)
           transform.concat()
-          let orbit = NSBezierPath(ovalIn: NSRect(x: -6.2 * s, y: -2.5 * s, width: 12.4 * s, height: 5.0 * s))
+          let orbit = NSBezierPath(
+            ovalIn: NSRect(x: -6.2 * s, y: -2.5 * s, width: 12.4 * s, height: 5.0 * s))
           orbit.lineWidth = 1.15
           orbit.stroke()
           NSGraphicsContext.restoreGraphicsState()
         }
-        NSBezierPath(ovalIn: NSRect(x: center.x - 1.7 * s, y: center.y - 1.7 * s, width: 3.4 * s, height: 3.4 * s)).fill()
+        NSBezierPath(
+          ovalIn: NSRect(
+            x: center.x - 1.7 * s, y: center.y - 1.7 * s, width: 3.4 * s, height: 3.4 * s)
+        ).fill()
 
       case .cloudSprite:
         let s: CGFloat = running ? 0.72 : 1.0
@@ -658,7 +678,9 @@ enum ForgeMascotIconRenderer {
         cloud.stroke()
         for sign in [-1.0, 1.0] as [CGFloat] {
           NSBezierPath(
-            ovalIn: NSRect(x: center.x + sign * 2.1 * s - 0.8 * s, y: center.y - 1.4 * s, width: 1.6 * s, height: 1.8 * s)
+            ovalIn: NSRect(
+              x: center.x + sign * 2.1 * s - 0.8 * s, y: center.y - 1.4 * s, width: 1.6 * s,
+              height: 1.8 * s)
           ).fill()
         }
 
@@ -669,7 +691,9 @@ enum ForgeMascotIconRenderer {
         flame.stroke()
         for sign in [-1.0, 1.0] as [CGFloat] {
           NSBezierPath(
-            ovalIn: NSRect(x: center.x + sign * 1.7 * s - 0.75 * s, y: center.y - 2.4 * s, width: 1.5 * s, height: 2.0 * s)
+            ovalIn: NSRect(
+              x: center.x + sign * 1.7 * s - 0.75 * s, y: center.y - 2.4 * s, width: 1.5 * s,
+              height: 2.0 * s)
           ).fill()
         }
       }
@@ -680,7 +704,9 @@ enum ForgeMascotIconRenderer {
     return image
   }
 
-  private static func cloudPath(center: NSPoint, width w: CGFloat, height h: CGFloat) -> NSBezierPath {
+  private static func cloudPath(center: NSPoint, width w: CGFloat, height h: CGFloat)
+    -> NSBezierPath
+  {
     let originX = center.x - w / 2
     let originY = center.y - h / 2
     let p = NSBezierPath()
@@ -689,13 +715,18 @@ enum ForgeMascotIconRenderer {
       xRadius: h * 0.25,
       yRadius: h * 0.25
     )
-    p.appendOval(in: NSRect(x: originX + w * 0.14, y: originY + h * 0.24, width: w * 0.40, height: h * 0.56))
-    p.appendOval(in: NSRect(x: originX + w * 0.36, y: originY + h * 0.30, width: w * 0.44, height: h * 0.64))
-    p.appendOval(in: NSRect(x: originX + w * 0.56, y: originY + h * 0.22, width: w * 0.34, height: h * 0.50))
+    p.appendOval(
+      in: NSRect(x: originX + w * 0.14, y: originY + h * 0.24, width: w * 0.40, height: h * 0.56))
+    p.appendOval(
+      in: NSRect(x: originX + w * 0.36, y: originY + h * 0.30, width: w * 0.44, height: h * 0.64))
+    p.appendOval(
+      in: NSRect(x: originX + w * 0.56, y: originY + h * 0.22, width: w * 0.34, height: h * 0.50))
     return p
   }
 
-  private static func flamePath(center: NSPoint, width w: CGFloat, height h: CGFloat) -> NSBezierPath {
+  private static func flamePath(center: NSPoint, width w: CGFloat, height h: CGFloat)
+    -> NSBezierPath
+  {
     let left = center.x - w / 2
     let bottom = center.y - h / 2
     let p = NSBezierPath()
