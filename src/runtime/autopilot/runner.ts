@@ -10,6 +10,7 @@ import type { ProcessHandle } from '../execution/process-runtime/types';
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelUsage, AutopilotRun } from './types';
 import { readAutopilotProviderApiKey } from './provider-config';
+import { deriveGitDeliverySummary, readRepositoryGitStatusSample } from '../projections/git-status-sampler';
 
 const ALLOWED_REPOSITORY_TOOLS = new Set([
   'read_repository_file',
@@ -135,7 +136,7 @@ function systemPrompt(
     'You are Forge Autopilot, an autonomous implementation agent operating inside one explicitly authorized repository checkout.',
     'Requirement and Plan are semantic context only. Never invent or mutate their completion/progress state through repository tools.',
     'Git/Process/Repository owners remain authoritative for concrete execution facts.',
-    'Use repository tools to inspect, edit, validate, and make local commits when justified.',
+    'Use repository tools to inspect, edit, validate, and make local commits after focused validation of each coherent slice. Include verified commit:<sha> in evidence_refs when calling forge_autopilot_decision.',
     'Never perform remote-write or destructive actions. Never push, publish, delete remotes, deploy, release, install, activate, rollback, or change Runtime.',
     'Prefer coherent small batches and focused validation. Do not create a second task/progress ledger.',
     'When you need a terminal/build/test command, execute_command is allowed only when Forge classifies it readonly or workspace_write.',
@@ -792,6 +793,17 @@ export async function runAutopilotLoop(
               : decision.action === 'blocked'
                 ? 'blocked'
                 : 'running';
+        const deliveryRefs: string[] = [];
+        if (status !== 'running') {
+          const gitSample = readRepositoryGitStatusSample(controllerHome, repoId, latest.checkoutId);
+          if (gitSample) {
+            const delivery = deriveGitDeliverySummary(gitSample);
+            if (delivery.head) deliveryRefs.push(`git:head:${delivery.head}`);
+            deliveryRefs.push(`git:delivery:${delivery.deliveryState}`);
+            if (delivery.dirtyCount > 0) deliveryRefs.push(`git:dirty:${delivery.dirtyCount}`);
+            if (delivery.aheadCount > 0) deliveryRefs.push(`git:ahead:${delivery.aheadCount}`);
+          }
+        }
         updateAutopilotRun(
           controllerHome,
           repoId,
@@ -806,7 +818,9 @@ export async function runAutopilotLoop(
               : status === 'running'
                 ? undefined
                 : decision.action,
-            evidenceRefs: [...new Set([...run.evidenceRefs, ...(decision.evidenceRefs ?? [])])].slice(-100),
+            evidenceRefs: [...new Set([...run.evidenceRefs, ...(decision.evidenceRefs ?? []), ...deliveryRefs])].slice(
+              -100,
+            ),
             inspectionStreak: 0,
             recentToolNames: appendRecentToolName(run.recentToolNames, 'forge_autopilot_decision'),
             usage: { ...run.usage, toolCalls: run.usage.toolCalls + 1 },

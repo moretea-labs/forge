@@ -30,7 +30,7 @@ export const PRUNABLE_RUNTIME_HISTORY_NAMESPACES = [
 ] as const;
 
 function nowIso(options: RequirementStoreOptions): string {
-  return (options.now ?? (() => new Date()))().toISOString();
+  return options.now?.() ?? new Date().toISOString();
 }
 
 function normalizeId(value: string): string {
@@ -77,10 +77,7 @@ export function archiveRequirement(
   });
 }
 
-export function unarchiveRequirement(
-  options: RequirementStoreOptions,
-  requirementId: string,
-): Requirement {
+export function unarchiveRequirement(options: RequirementStoreOptions, requirementId: string): Requirement {
   const reqId = normalizeId(requirementId);
   return withControlPlaneTransaction(options.controllerHome, (database) => {
     const current = readControlPlaneRecordWithinTransaction<Requirement>(database, NAMESPACE, SCOPE, reqId);
@@ -112,10 +109,7 @@ export interface DeleteRequirementResult {
   deletedChangeCount: number;
 }
 
-export function deleteRequirement(
-  options: RequirementStoreOptions,
-  requirementId: string,
-): DeleteRequirementResult {
+export function deleteRequirement(options: RequirementStoreOptions, requirementId: string): DeleteRequirementResult {
   const reqId = normalizeId(requirementId);
   return withControlPlaneTransaction(options.controllerHome, (database) => {
     const current = readControlPlaneRecordWithinTransaction<Requirement>(database, NAMESPACE, SCOPE, reqId);
@@ -171,8 +165,8 @@ export function pruneCompletedRequirements(
   input: PruneCompletedRequirementsInput,
 ): PruneCompletedRequirementsResult {
   const days = Math.max(0, Math.trunc(input.olderThanDays));
-  const nowDate = (options.now ?? (() => new Date()))();
-  const cutoffIso = new Date(nowDate.getTime() - days * 86_400_000).toISOString();
+  const nowMs = Date.parse(nowIso(options));
+  const cutoffIso = new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) - days * 86_400_000).toISOString();
   const all = listControlPlaneRecords<Requirement>(options.controllerHome, {
     namespace: NAMESPACE,
     scope: SCOPE,
@@ -237,7 +231,11 @@ export function pruneHistoricalRuntimeRecords(
   const cutoffIso = new Date(nowDate.getTime() - days * 86_400_000).toISOString();
   const dbPath = controlPlaneDatabasePath(controllerHome);
   const sizeBeforeBytes = (() => {
-    try { return statSync(dbPath).size; } catch { return 0; }
+    try {
+      return statSync(dbPath).size;
+    } catch {
+      return 0;
+    }
   })();
   const placeholders = PRUNABLE_RUNTIME_HISTORY_NAMESPACES.map(() => '?').join(', ');
 
@@ -271,7 +269,11 @@ export function pruneHistoricalRuntimeRecords(
   }
 
   const sizeAfterBytes = (() => {
-    try { return statSync(dbPath).size; } catch { return sizeBeforeBytes; }
+    try {
+      return statSync(dbPath).size;
+    } catch {
+      return sizeBeforeBytes;
+    }
   })();
 
   return {

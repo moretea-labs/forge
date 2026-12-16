@@ -111,6 +111,7 @@
     "test:coverage": "bun test --coverage",
     "check:type": "bun x tsc --noEmit",
     "check:source-quality": "bun scripts/check-source-quality.mjs",
+    "format:changed": "bun scripts/format-changed.mjs",
     "architecture:health": "bun scripts/architecture-health-report.ts",
     "check:runtime-architecture": "bun scripts/check-candidate-architecture.ts",
     "check:repository-hygiene": "node scripts/check-repository-hygiene.mjs",

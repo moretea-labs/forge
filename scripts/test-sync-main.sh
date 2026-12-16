@@ -76,6 +76,17 @@ bash scripts/sync-main.sh --commit --message 'test: preserve unrelated staged wo
 [[ "$(git --git-dir="$BARE" show main:second-new-source.ts)" == 'second new source' ]] || fail "new selected path was not committed beside unrelated staged work"
 [[ "$(git diff --cached --binary -- unrelated.txt)" == "$FOREIGN_STAGED_BEFORE" ]] || fail "unrelated staged patch changed during exact-path commit"
 [[ "$(git --git-dir="$BARE" show main:unrelated.txt)" == untouched ]] || fail "unrelated staged path leaked into exact-path commit"
+# Local-only commit mode decouples fast local commit from remote Main gate / push.
+printf 'local only committed\n' >local-only-slice.txt
+REMOTE_BEFORE_LOCAL_ONLY="$(git --git-dir="$BARE" rev-parse main)"
+bash scripts/sync-main.sh --commit --local-only --message 'test: local-only path-scoped commit' --check-command 'test -f "$FORGE_CHECK_WORKSPACE_PATHS_FILE"' --path local-only-slice.txt >/dev/null
+LOCAL_ONLY_HEAD="$(git rev-parse HEAD)"
+[[ "$LOCAL_ONLY_HEAD" != "$REMOTE_BEFORE_LOCAL_ONLY" ]] || fail "--local-only did not create a local commit"
+[[ "$(git --git-dir="$BARE" rev-parse main)" == "$REMOTE_BEFORE_LOCAL_ONLY" ]] || fail "--local-only unexpectedly pushed to remote"
+[[ "$(git diff --cached --binary -- unrelated.txt)" == "$FOREIGN_STAGED_BEFORE" ]] || fail "--local-only altered unrelated staged work"
+# Subsequent sync pushes the locally committed slice through the normal publication path.
+bash scripts/sync-main.sh --check-command 'test "$FORGE_CHECK_SOURCE_QUALITY_MODE" = committed' >/dev/null
+[[ "$(git --git-dir="$BARE" rev-parse main)" == "$LOCAL_ONLY_HEAD" ]] || fail "follow-up sync did not publish --local-only commit"
 git restore --staged -- unrelated.txt
 
 # Actual overlap remains a conflict: never consume another Writer's staged

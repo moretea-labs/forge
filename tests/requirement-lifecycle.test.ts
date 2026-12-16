@@ -22,7 +22,7 @@ function makeTempHome(): string {
   return dir;
 }
 
-function markCancelled(opts: { controllerHome: string; now: () => Date }, requirementId: string) {
+function markCancelled(opts: { controllerHome: string; now: () => string }, requirementId: string) {
   updateRequirement(opts, {
     requirementId,
     action: 'cancel',
@@ -40,7 +40,7 @@ afterEach(() => {
 describe('requirement lifecycle (archive, unarchive, delete, prune)', () => {
   test('archives, unarchives, and deletes a terminal requirement while rejecting active ones', () => {
     const home = makeTempHome();
-    const opts = { controllerHome: home, now: () => new Date('2026-10-01T00:00:00.000Z') };
+    const opts = { controllerHome: home, now: () => '2026-10-01T00:00:00.000Z' };
 
     createRequirement(opts, {
       requirementId: 'REQ-TEST-1',
@@ -68,9 +68,9 @@ describe('requirement lifecycle (archive, unarchive, delete, prune)', () => {
 
   test('prunes terminal requirements older than N days and prunes historical runtime records', () => {
     const home = makeTempHome();
-    const oldOpts = { controllerHome: home, now: () => new Date('2026-08-01T00:00:00.000Z') };
-    const recentOpts = { controllerHome: home, now: () => new Date('2026-12-15T00:00:00.000Z') };
-    const nowOpts = { controllerHome: home, now: () => new Date('2026-12-16T00:00:00.000Z') };
+    const oldOpts = { controllerHome: home, now: () => '2026-08-01T00:00:00.000Z' };
+    const recentOpts = { controllerHome: home, now: () => '2026-12-15T00:00:00.000Z' };
+    const nowOpts = { controllerHome: home, now: () => '2026-12-16T00:00:00.000Z' };
 
     createRequirement(oldOpts, {
       requirementId: 'REQ-OLD-DONE',

@@ -11,17 +11,21 @@ cd "$REPO_ROOT"
 REMOTE=origin
 BRANCH=main
 COMMIT=0
+LOCAL_ONLY=0
 DRY_RUN=0
 RETRY_FAILED_CHECK=0
 MESSAGE=""
+CHECK_COMMAND_EXPLICIT=0
 CHECK_COMMAND="${FORGE_SYNC_CHECK_COMMAND:-bun run check:main}"
 PATHS=()
+STATUS_FILE=""
 
 usage() {
   cat <<'USAGE'
 Usage:
   scripts/sync-main.sh
   scripts/sync-main.sh --commit --message "fix: ..." --path <owned-path> [--path <owned-path> ...]
+  scripts/sync-main.sh --commit --local-only --message "fix: ..." --path <owned-path> [...]
   scripts/sync-main.sh --dry-run
   scripts/sync-main.sh --retry-failed-check
 
@@ -32,13 +36,44 @@ divergent merges when linear history is required or policy cannot be verified.
 
 Commit mode runs the configured check (default: bun run check:main), stages
 only the explicitly named --path values, commits them, then synchronizes main.
+With --local-only, commit mode runs a fast local check (default:
+bun run check:type && bun run check:source-quality), commits only the selected
+paths locally, and skips remote fetch, GitHub Actions Main gate, and push so
+delivery publication can proceed independently.
 Known failed candidates require a source change or --retry-failed-check.
 Unrelated staged changes are never included. No branches, worktrees, PRs,
 rebases, resets, stashes, or force pushes are created or used.
 USAGE
 }
 
+write_sync_status() {
+  local state="$1" detail="${2:-}"
+  [[ -n "$STATUS_FILE" ]] || return 0
+  local head_sha remote_sha ahead_count
+  head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+  remote_sha="$(git rev-parse "$REMOTE/$BRANCH" 2>/dev/null || true)"
+  ahead_count="$(git rev-list --count "$REMOTE/$BRANCH..$BRANCH" 2>/dev/null || printf '0')"
+  if command -v node >/dev/null 2>&1; then
+    node -e '
+      const fs = require("fs");
+      const [file, state, head, remote, ahead, detail] = process.argv.slice(1);
+      const payload = {
+        schemaVersion: 1,
+        state,
+        head: head || null,
+        remoteSha: remote || null,
+        aheadCount: Number(ahead) || 0,
+        detail: detail || null,
+        updatedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(file + ".tmp", JSON.stringify(payload, null, 2) + "\n");
+      fs.renameSync(file + ".tmp", file);
+    ' "$STATUS_FILE" "$state" "$head_sha" "$remote_sha" "$ahead_count" "$detail" 2>/dev/null || true
+  fi
+}
+
 fail() {
+  write_sync_status "failed" "$*"
   echo "sync-main: $*" >&2
   exit 1
 }
@@ -47,6 +82,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
   --commit)
     COMMIT=1
+    shift
+    ;;
+  --local-only | --commit-only)
+    LOCAL_ONLY=1
     shift
     ;;
   --message)
@@ -63,6 +102,7 @@ while [[ $# -gt 0 ]]; do
       exit 2
     }
     CHECK_COMMAND="$2"
+    CHECK_COMMAND_EXPLICIT=1
     shift 2
     ;;
   --path)
@@ -111,6 +151,7 @@ git remote get-url "$REMOTE" >/dev/null 2>&1 || fail "remote '$REMOTE' is not co
 # working tree, and is always released on normal exit/signals.
 LOCK_DIR="$(git rev-parse --git-path forge-sync-main.lock)"
 LEGACY_STATUS_PENDING_PATH="$(git rev-parse --git-path forge-main-gate-status-pending)"
+STATUS_FILE="$(git rev-parse --git-path forge-sync-main-status.json)"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   LOCK_PID="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
   if [[ "$LOCK_PID" =~ ^[0-9]+$ ]] && kill -0 "$LOCK_PID" 2>/dev/null; then
@@ -132,6 +173,12 @@ trap cleanup_sync_main EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [[ "$LOCAL_ONLY" -eq 1 && "$COMMIT" -eq 0 ]]; then
+  fail "--local-only requires --commit"
+fi
+if [[ "$LOCAL_ONLY" -eq 1 && "$CHECK_COMMAND_EXPLICIT" -eq 0 && -z "${FORGE_SYNC_CHECK_COMMAND:-}" ]]; then
+  CHECK_COMMAND="bun run check:type && bun run check:source-quality"
+fi
 if [[ "$COMMIT" -eq 1 ]]; then
   [[ -n "$MESSAGE" ]] || fail "--commit requires --message"
   [[ "${#PATHS[@]}" -gt 0 ]] || fail "--commit requires one or more explicit --path values"
@@ -668,6 +715,44 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
+if [[ "$LOCAL_ONLY" -eq 1 ]]; then
+  CHECK_BASE_REF="${TEST_BASE_REF:-$REMOTE/$BRANCH}"
+  VALIDATED_HEAD="$(git rev-parse HEAD)"
+  VALIDATION_PATH_SCOPE_FILE="$(mktemp "${TMPDIR:-/tmp}/forge-sync-main-paths.XXXXXX")"
+  {
+    git diff --no-renames --name-only -z -- "${PATHS[@]}"
+    git ls-files --others --exclude-standard -z -- "${PATHS[@]}"
+  } >"$VALIDATION_PATH_SCOPE_FILE"
+  echo "[sync-main] running local validation: $CHECK_COMMAND (base=$CHECK_BASE_REF)"
+  TEST_BASE_REF="$CHECK_BASE_REF" FORGE_CHECK_SOURCE_QUALITY_MODE=workspace FORGE_CHECK_CANDIDATE_SHA="$VALIDATED_HEAD" FORGE_CHECK_WORKSPACE_PATHS_FILE="$VALIDATION_PATH_SCOPE_FILE" bash -lc "$CHECK_COMMAND"
+  [[ "$(git rev-parse HEAD)" == "$VALIDATED_HEAD" ]] || fail "HEAD changed during validation; keep successor commits and retry"
+  git diff --check -- "${PATHS[@]}"
+  [[ -n "$(git status --porcelain=v1 --untracked-files=all -- "${PATHS[@]}")" ]] ||
+    fail "the selected paths contain no changes"
+  SELECTED_UNTRACKED_PATHS=()
+  while IFS= read -r -d '' path; do
+    SELECTED_UNTRACKED_PATHS+=("$path")
+  done < <(git ls-files --others --exclude-standard -z -- "${PATHS[@]}")
+  if [[ "${#SELECTED_UNTRACKED_PATHS[@]}" -gt 0 ]]; then
+    git add -N -- "${SELECTED_UNTRACKED_PATHS[@]}"
+  fi
+  echo "[sync-main] committing only the selected paths locally; unrelated staged entries remain in the shared index"
+  if ! git commit --only -m "$MESSAGE" -- "${PATHS[@]}"; then
+    if [[ "${#SELECTED_UNTRACKED_PATHS[@]}" -gt 0 ]]; then
+      git reset -q HEAD -- "${SELECTED_UNTRACKED_PATHS[@]}" >/dev/null 2>&1 || true
+    fi
+    fail "could not commit the selected paths; unrelated staged entries were not included"
+  fi
+  LOCAL_SHA="$(git rev-parse "$BRANCH")"
+  write_sync_status "committed_unpushed" "local commit created; remote publication pending"
+  echo "[sync-main] committed locally at $LOCAL_SHA (pending remote sync/push)"
+  if [[ -n "$(git status --porcelain=v1 --untracked-files=all)" ]]; then
+    echo "[sync-main] unrelated or unselected working-tree changes remain; they were not staged or committed:"
+    git status --short
+  fi
+  exit 0
+fi
+
 echo "[sync-main] checking $REMOTE/$BRANCH"
 fetch_remote_main
 reconcile_divergence
@@ -682,6 +767,7 @@ if [[ "$COMMIT" -eq 0 && "$ahead" -eq 0 ]]; then
   REMOTE_SHA="$(git rev-parse "$REMOTE/$BRANCH")"
   [[ "$LOCAL_SHA" == "$REMOTE_SHA" ]] || fail "main synchronization did not converge: local=$LOCAL_SHA remote=$REMOTE_SHA"
   rm -f "$LEGACY_STATUS_PENDING_PATH"
+  write_sync_status "synced" "main synchronized at $LOCAL_SHA"
   echo "[sync-main] main synchronized at $LOCAL_SHA"
   if [[ -n "$(git status --porcelain=v1 --untracked-files=all)" ]]; then
     echo "[sync-main] unrelated or unselected working-tree changes remain; they were not staged or committed:"
@@ -852,6 +938,7 @@ if [[ "$LOCAL_SHA" != "$REMOTE_SHA" ]]; then
 fi
 cleanup_validation_refs
 rm -f "$LEGACY_STATUS_PENDING_PATH"
+write_sync_status "synced" "main synchronized at $LOCAL_SHA"
 
 echo "[sync-main] main synchronized at $LOCAL_SHA"
 if [[ -n "$(git status --porcelain=v1 --untracked-files=all)" ]]; then

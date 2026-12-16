@@ -8,6 +8,12 @@ import {
 import { listRequirementsForRepository } from './requirement-authority';
 import { isCurrentPlanContract, readPlanContractStore, summarizePlanContract } from './plan-contract-store';
 import type { PlanContract } from './types';
+import { getRepository } from '../../repositories/registry';
+import {
+  deriveGitDeliverySummary,
+  readRepositoryGitStatusSample,
+  type GitDeliverySummary,
+} from '../../projections/git-status-sampler';
 
 const DEFAULT_REQUIREMENT_LIMIT = 12;
 const DIAGNOSTIC_DETAIL_LIMIT = 20;
@@ -113,6 +119,20 @@ function requirementCounts(requirements: readonly RequirementBoardItem[]): Recor
   return counts;
 }
 
+function loadRepositoryGitDelivery(controllerHome: string, repoId?: string): GitDeliverySummary | undefined {
+  const normalizedRepoId = repoId?.trim();
+  if (!normalizedRepoId) return undefined;
+  try {
+    const repository = getRepository(normalizedRepoId, controllerHome);
+    if (!repository) return undefined;
+    const sample = readRepositoryGitStatusSample(controllerHome, repository.repoId, repository.activeCheckoutId);
+    if (!sample) return undefined;
+    return deriveGitDeliverySummary(sample);
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildRequirementBoard(options: RequirementBoardOptions): Record<string, unknown> {
   const contracts = options.repoId?.trim()
     ? readPlanContractStore({ controllerHome: options.controllerHome, repoId: options.repoId }).contracts
@@ -126,12 +146,14 @@ export function buildRequirementBoard(options: RequirementBoardOptions): Record<
   );
   const requirements = allRequirements.slice(0, DEFAULT_REQUIREMENT_LIMIT);
   const counts = requirementCounts(allRequirements);
+  const gitDelivery = loadRepositoryGitDelivery(options.controllerHome, options.repoId);
   return {
     schemaVersion: 2,
     detailLevel: 'summary',
     view: 'requirement_board',
     authority: 'forge_requirement',
     progressAuthority: 'forge_requirement',
+    ...(gitDelivery ? { gitDelivery } : {}),
     requirementCount: allRequirements.length,
     counts,
     activeRequirementCount: counts.active + counts.waiting_for_user,
@@ -210,6 +232,7 @@ export function buildExecutionDiagnostics(
       summary:
         'Persisted waiting_for_user was projected as planned/active because no explicit user decision was recorded.',
     }));
+  const gitDelivery = loadRepositoryGitDelivery(options.controllerHome, options.repoId);
   return {
     schemaVersion: 2,
     detailLevel: options.detailLevel,
@@ -217,6 +240,7 @@ export function buildExecutionDiagnostics(
     authority: 'runtime_and_semantic_context',
     progressAuthority: 'forge_requirement',
     repositoryScope: options.repoId,
+    ...(gitDelivery ? { gitDelivery } : {}),
     requirementFilter: options.requirementId,
     requirementCount: requirements.length,
     requirements: requirements.slice(0, limit),
