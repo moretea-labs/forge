@@ -13,8 +13,14 @@ import type { BrowserActionContext, PageLike } from './types';
 
 export async function handleInteractionAction(ctx: BrowserActionContext): Promise<Record<string, unknown> | undefined> {
   const { input, current } = ctx;
-  const { delay, establishAuthoritativeNativeForeground, finalizeInteractiveAction, resolveActionTarget, withPage } =
-    ctx.deps;
+  const {
+    delay,
+    establishAuthoritativeNativeForeground,
+    finalizeInteractiveAction,
+    resolveActionTarget,
+    resolveBrowserEvaluationScope,
+    withPage,
+  } = ctx.deps;
   switch (input.actionId) {
     case 'activate_page': {
       const target = resolveActionTarget(input.repoRoot, input.args);
@@ -72,7 +78,9 @@ export async function handleInteractionAction(ctx: BrowserActionContext): Promis
         target,
         input.args,
         async (page, _diagnostics, connection) => {
-          const clicked = await page.evaluate(
+          const selection = resolveBrowserEvaluationScope(page, input.args, connection);
+          const scope = selection.frameHandle ?? page;
+          const clicked = await scope.evaluate(
             (payload) => {
               const args = payload as { text: string };
               const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -141,9 +149,11 @@ export async function handleInteractionAction(ctx: BrowserActionContext): Promis
           target,
           input.args,
           async (page, _diagnostics, connection) => {
+            const selection = resolveBrowserEvaluationScope(page, input.args, connection);
+            const scope = selection.frameHandle ?? page;
             if (input.actionId === 'click' && openShadowSelectorParts(selector).length > 1) {
               const parts = openShadowSelectorParts(selector);
-              await page.evaluate(
+              await scope.evaluate(
                 (payload) => {
                   const args = payload as { parts: string[] };
                   let root: Document | ShadowRoot = document;
@@ -161,20 +171,28 @@ export async function handleInteractionAction(ctx: BrowserActionContext): Promis
                 },
                 { parts },
               );
-            } else if (input.actionId === 'click') await page.click(selector, { timeout: timeoutMs });
-            else if (input.actionId === 'double_click') {
-              if (page.dblclick) await page.dblclick(selector, { timeout: timeoutMs });
-              else await page.click(selector, { timeout: timeoutMs, clickCount: 2 } as Record<string, unknown>);
+            } else if (input.actionId === 'click') {
+              if (!scope.click) {
+                throw new AssistantPluginError(
+                  'PLUGIN_BROWSER_FRAME_SCOPE_UNAVAILABLE',
+                  'The selected browser frame does not support click.',
+                  { retryable: false },
+                );
+              }
+              await scope.click(selector, { timeout: timeoutMs });
+            } else if (input.actionId === 'double_click') {
+              if (scope.dblclick) await scope.dblclick(selector, { timeout: timeoutMs });
+              else if (scope.click) await scope.click(selector, { timeout: timeoutMs, clickCount: 2 } as Record<string, unknown>);
             } else if (input.actionId === 'hover') {
-              if (page.hover) await page.hover(selector, { timeout: timeoutMs });
+              if (scope.hover) await scope.hover(selector, { timeout: timeoutMs });
             } else if (input.actionId === 'focus') {
-              if (page.focus) await page.focus(selector, { timeout: timeoutMs });
+              if (scope.focus) await scope.focus(selector, { timeout: timeoutMs });
             } else if (input.actionId === 'check') {
-              if (page.check) await page.check(selector, { timeout: timeoutMs });
-              else await page.click(selector, { timeout: timeoutMs });
+              if (scope.check) await scope.check(selector, { timeout: timeoutMs });
+              else if (scope.click) await scope.click(selector, { timeout: timeoutMs });
             } else if (input.actionId === 'uncheck') {
-              if (page.uncheck) await page.uncheck(selector, { timeout: timeoutMs });
-              else await page.click(selector, { timeout: timeoutMs });
+              if (scope.uncheck) await scope.uncheck(selector, { timeout: timeoutMs });
+              else if (scope.click) await scope.click(selector, { timeout: timeoutMs });
             }
             await delay(browserExplicitPostActionWaitMs(input.args.post_action_wait_ms));
             const summary =
@@ -230,8 +248,20 @@ export async function handleInteractionAction(ctx: BrowserActionContext): Promis
         target,
         input.args,
         async (page, _diagnostics, connection) => {
-          if (input.actionId === 'fill' || !page.type) await page.fill(selector, text, { timeout: timeoutMs });
-          else await page.type(selector, text, { timeout: timeoutMs });
+          const selection = resolveBrowserEvaluationScope(page, input.args, connection);
+          const scope = selection.frameHandle ?? page;
+          if (input.actionId === 'fill' || !scope.type) {
+            if (!scope.fill) {
+              throw new AssistantPluginError(
+                'PLUGIN_BROWSER_FRAME_SCOPE_UNAVAILABLE',
+                'The selected browser frame does not support fill.',
+                { retryable: false },
+              );
+            }
+            await scope.fill(selector, text, { timeout: timeoutMs });
+          } else {
+            await scope.type(selector, text, { timeout: timeoutMs });
+          }
           await delay(browserExplicitPostActionWaitMs(input.args.post_action_wait_ms));
           return finalizeInteractiveAction(
             input.repoRoot,

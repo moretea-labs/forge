@@ -142,6 +142,7 @@ function launchOptionsForRepo(
   const { managedExtensionPaths } = deps;
   const extensionPaths = [...(managedExtensionPaths.get(managedContextKey(profile)) ?? [])].sort();
   const args = [
+    '--window-size=1280,720',
     ...(profile.profileDirectory ? [`--profile-directory=${profile.profileDirectory}`] : []),
     ...(extensionPaths.length > 0 ? ['--enable-unsafe-extension-debugging'] : []),
   ];
@@ -162,7 +163,7 @@ function launchOptionsForRepo(
   return {
     headless: false,
     acceptDownloads: true,
-    viewport: { width: 1280, height: 900 },
+    viewport: null,
     ...(config.executablePath ? { executablePath: resolveConfiguredPath(repoRoot, config.executablePath) } : {}),
     ...(!config.executablePath &&
     extensionPaths.length === 0 &&

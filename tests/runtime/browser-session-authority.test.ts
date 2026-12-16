@@ -2425,7 +2425,7 @@ describe('browser session compatibility on Computer target authority', () => {
     });
     expect(launchOptions?.channel).toBeUndefined();
     expect(launchOptions?.ignoreDefaultArgs).toEqual(['--disable-extensions']);
-    expect(launchOptions?.args).toEqual(['--enable-unsafe-extension-debugging']);
+    expect(launchOptions?.args).toEqual(['--window-size=1280,720', '--enable-unsafe-extension-debugging']);
     expect(methods).toEqual(['Extensions.getExtensions']);
     const projectedHost = JSON.parse(
       readFileSync(join(launchedProfileDir, 'NativeMessagingHosts', 'com.moretea.forge.fixture.json'), 'utf8'),
@@ -2525,7 +2525,7 @@ describe('browser session compatibility on Computer target authority', () => {
     });
     expect(methods).toEqual(['Extensions.getExtensions', 'Extensions.loadUnpacked', 'Extensions.getExtensions']);
     expect(detached).toBe(1);
-    expect(launchOptions?.args).toEqual(['--enable-unsafe-extension-debugging']);
+    expect(launchOptions?.args).toEqual(['--window-size=1280,720', '--enable-unsafe-extension-debugging']);
     expect(result).toMatchObject({
       provider: 'playwright-persistent-context',
       extension: {
@@ -2944,7 +2944,11 @@ describe('browser session compatibility on Computer target authority', () => {
       '--use-mock-keychain',
       '--password-store=basic',
     ]);
-    expect(launchOptions?.args).toEqual(['--profile-directory=Default', '--enable-unsafe-extension-debugging']);
+    expect(launchOptions?.args).toEqual([
+      '--window-size=1280,720',
+      '--profile-directory=Default',
+      '--enable-unsafe-extension-debugging',
+    ]);
     expect(
       ((launchOptions?.args ?? []) as string[]).some((arg) => arg.startsWith('--disable-extensions-except=')),
     ).toBe(false);
@@ -3146,7 +3150,7 @@ describe('browser session compatibility on Computer target authority', () => {
       '--use-mock-keychain',
       '--password-store=basic',
     ]);
-    expect(launchOptions?.args).toEqual(['--profile-directory=Default']);
+    expect(launchOptions?.args).toEqual(['--window-size=1280,720', '--profile-directory=Default']);
     expect(((launchOptions?.args ?? []) as string[]).includes('--enable-unsafe-extension-debugging')).toBe(false);
   });
 

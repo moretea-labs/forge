@@ -751,7 +751,7 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
       idempotent: false,
       scopes: ['browser.interact', 'browser.profile'],
       resourceClaims: writeRemote,
-      argumentsSchema: interactSchema({ selector: { type: 'string' } }, ['selector']),
+      argumentsSchema: interactSchema({ selector: { type: 'string' }, frame_url: { type: 'string' }, frame_name: { type: 'string' } }, ['selector']),
     },
     {
       actionId: 'click_text',
@@ -766,7 +766,7 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
       idempotent: false,
       scopes: ['browser.interact', 'browser.profile'],
       resourceClaims: writeRemote,
-      argumentsSchema: interactSchema({ text: { type: 'string', minLength: 1, maxLength: 200 } }, ['text']),
+      argumentsSchema: interactSchema({ text: { type: 'string', minLength: 1, maxLength: 200 }, frame_url: { type: 'string' }, frame_name: { type: 'string' } }, ['text']),
     },
     {
       actionId: 'double_click',
@@ -922,7 +922,7 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
       idempotent: false,
       scopes: ['browser.interact', 'browser.profile'],
       resourceClaims: writeRemote,
-      argumentsSchema: interactSchema({ selector: { type: 'string' }, text: { type: 'string' } }, ['selector', 'text']),
+      argumentsSchema: interactSchema({ selector: { type: 'string' }, text: { type: 'string' }, frame_url: { type: 'string' }, frame_name: { type: 'string' } }, ['selector', 'text']),
     },
     {
       actionId: 'select_option',

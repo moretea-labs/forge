@@ -152,15 +152,19 @@ async function main(): Promise<void> {
       }>;
     };
   };
+  const handoffArgs = [
+    '--window-size=1280,720',
+    ...(spec.profileDirectory ? [`--profile-directory=${spec.profileDirectory}`] : []),
+  ];
   const launchOptions: Record<string, unknown> = {
     headless: false,
     acceptDownloads: true,
-    viewport: { width: 1280, height: 900 },
+    viewport: null,
     ...(spec.executablePath ? { executablePath: spec.executablePath } : {}),
     ...(!spec.executablePath && spec.browserChannel && spec.browserChannel !== 'chromium'
       ? { channel: spec.browserChannel }
       : {}),
-    ...(spec.profileDirectory ? { args: [`--profile-directory=${spec.profileDirectory}`] } : {}),
+    args: handoffArgs,
   };
   let context: Awaited<ReturnType<typeof playwright.chromium.launchPersistentContext>> | undefined;
   let terminalOutcome: {

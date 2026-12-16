@@ -24,7 +24,7 @@ const BROWSER_MANIFEST_MUTATING_ACTIONS = new Set([
 export const browserPluginAdapter: AssistantPluginAdapter = {
   pluginId: 'browser',
   scope: 'controller',
-  exposure: 'internal',
+  exposure: 'product',
   buildDiscoveryManifest: buildBrowserDiscoveryManifest,
   buildManifest: buildBrowserPluginManifest,
   normalizeLegacyConfig: normalizeLegacyBrowserConfig,

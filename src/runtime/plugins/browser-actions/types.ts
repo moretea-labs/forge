@@ -65,7 +65,14 @@ export type FrameLike = {
   url(): string;
   name(): string;
   evaluate<T>(expression: string | ((...args: unknown[]) => unknown), arg?: unknown): Promise<T>;
+  click?(selector: string, options?: Record<string, unknown>): Promise<void>;
+  dblclick?(selector: string, options?: Record<string, unknown>): Promise<void>;
+  hover?(selector: string, options?: Record<string, unknown>): Promise<void>;
+  focus?(selector: string, options?: Record<string, unknown>): Promise<void>;
+  check?(selector: string, options?: Record<string, unknown>): Promise<void>;
+  uncheck?(selector: string, options?: Record<string, unknown>): Promise<void>;
   fill?(selector: string, value: string, options?: Record<string, unknown>): Promise<void>;
+  type?(selector: string, value: string, options?: Record<string, unknown>): Promise<void>;
   frameElement?(): Promise<{ boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }>;
 };
 

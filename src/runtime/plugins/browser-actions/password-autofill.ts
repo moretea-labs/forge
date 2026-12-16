@@ -53,7 +53,8 @@ export async function handlePasswordAutofillAction(
           { retryable: false },
         );
       }
-      if (new URL(target.url).origin !== expectedOrigin) {
+      const hasFrameScope = Boolean(stringValue(input.args.frame_url) || stringValue(input.args.frame_name));
+      if (!hasFrameScope && new URL(target.url).origin !== expectedOrigin) {
         throw new AssistantPluginError(
           'FORGE_VAULT_BROWSER_ORIGIN_MISMATCH',
           'The existing browser tab differs from the credential site.',
