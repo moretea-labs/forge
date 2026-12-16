@@ -174,15 +174,12 @@ struct WorkflowsWorkspaceView: View {
 
             if let err = model.workflowGovernanceError, !err.isEmpty {
               HStack(spacing: 8) {
-                ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
-                  .foregroundStyle(theme.semantic.decision.color)
-                Text(err)
-                  .font(.system(size: 12))
-                  .foregroundStyle(theme.ink.secondary.color)
+                ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(theme.semantic.decision.color)
+                Text(err).font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color).lineLimit(2)
+                Spacer()
+                Button("重试") { Task { await reload() } }.buttonStyle(.forgeSecondary)
               }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
-              .background(theme.surfaces.canvasRecessed.color, in: Capsule())
+              .padding(.horizontal, 12).padding(.vertical, 8).background(theme.surfaces.canvasRecessed.color, in: Capsule())
             }
 
             if !activeAutopilotItems.isEmpty {
@@ -221,7 +218,13 @@ struct WorkflowsWorkspaceView: View {
             }
 
             // Open 2-column Workflow Grid
-            if filteredWorkflows.isEmpty {
+            if filteredWorkflows.isEmpty && model.workflowGovernanceLoading {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在加载工作流…").font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
+              }
+              .padding(.vertical, 10)
+            } else if filteredWorkflows.isEmpty {
               let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
               let hasActiveFilter = !trimmed.isEmpty || filter != .all
               HStack(spacing: 12) {

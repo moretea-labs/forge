@@ -104,15 +104,15 @@ struct RequirementsWorkspaceView: View {
       )
       rawItems = requirements.map { rec in
         let act = activityByReq[rec.recordId]
-        let status = act?.status ?? statusFromRecord(rec)
         return RequirementDisplayItem(
-          id: rec.recordId,
-          record: rec,
-          activity: act,
-          status: status,
-          childCount: (childrenByParent[rec.recordId] ?? []).count,
-          planCount: (plansByReq[rec.recordId] ?? []).count
+          id: rec.recordId, record: rec, activity: act, status: act?.status ?? statusFromRecord(rec),
+          childCount: (childrenByParent[rec.recordId] ?? []).count, planCount: (plansByReq[rec.recordId] ?? []).count
         )
+      }.sorted { lhs, rhs in
+        let lt = lhs.record.observedUpdatedAt ?? lhs.activity?.updatedAt ?? ""
+        let rt = rhs.record.observedUpdatedAt ?? rhs.activity?.updatedAt ?? ""
+        if lt != rt { return lt > rt }
+        return lhs.record.title.localizedCaseInsensitiveCompare(rhs.record.title) == .orderedAscending
       }
     }
 

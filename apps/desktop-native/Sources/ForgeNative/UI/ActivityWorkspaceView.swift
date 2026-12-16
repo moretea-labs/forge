@@ -162,36 +162,37 @@ struct ActivityWorkspaceView: View {
   private func activitySpatialFeed(isNarrow: Bool) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if let message = model.globalActivityError {
-        Text("读取未完成：\(message)")
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.semantic.decision.color)
-          .padding(.horizontal, 24)
-          .padding(.bottom, 8)
+        HStack(spacing: 8) {
+          Text("读取未完成：\(message)").font(.system(size: 11.5)).foregroundStyle(theme.semantic.decision.color).lineLimit(2)
+          Spacer()
+          Button("重试") { Task { await model.loadGlobalActivity() } }.buttonStyle(.forgeSecondary)
+        }
+        .padding(.horizontal, 24).padding(.bottom, 8)
       }
-
-      if filteredItems.isEmpty {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        HStack(spacing: 10) {
-          Text(trimmed.isEmpty ? "暂无活动" : "未找到「\(trimmed)」")
-            .font(.system(size: 13))
-            .foregroundStyle(theme.ink.tertiary.color)
-          if !trimmed.isEmpty {
-            Button("清空") { searchQuery = "" }
-              .buttonStyle(.forgeSecondary)
-          }
+      if filteredItems.isEmpty && model.globalActivityLoading {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text("正在加载活动…").font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
           Spacer()
         }
-        .padding(.horizontal, 36)
-        .padding(.top, 12)
+        .padding(.horizontal, 36).padding(.top, 12)
+        Spacer()
+      } else if filteredItems.isEmpty {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 10) {
+          Text(trimmed.isEmpty ? "暂无活动" : "未找到「\(trimmed)」").font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
+          if !trimmed.isEmpty { Button("清空") { searchQuery = "" }.buttonStyle(.forgeSecondary) }
+          Spacer()
+        }
+        .padding(.horizontal, 36).padding(.top, 12)
         Spacer()
       } else {
+        let childCountsByParent = Dictionary(grouping: model.globalActivityRecords) { $0.parentRequirementId ?? "" }.mapValues(\.count)
         ForgeScrollView {
           LazyVStack(spacing: 4) {
             ForEach(filteredItems) { item in
               let isSelected = selectedItem?.id == item.id
-              let childCount = model.globalActivityRecords.filter {
-                $0.parentRequirementId == item.requirementId
-              }.count
+              let childCount = childCountsByParent[item.requirementId] ?? 0
 
               Button {
                 withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
