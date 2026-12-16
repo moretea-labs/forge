@@ -12,9 +12,11 @@ struct TaskDetailPaneView: View {
   let showBackButton: Bool
   let onBack: () -> Void
   let onRefresh: () -> Void
+  var onOpenTreeCanvas: (() -> Void)? = nil
   let onOpenActivity: () -> Void
   let onContinueInChat: () -> Void
   let onOpenInbox: () -> Void
+  var onResolvePendingRequest: ((UserRequestDetail, String) -> Void)? = nil
   let onEditGoal: () -> Void
   let onPauseOrResume: () -> Void
   let onCompleteWithEvidence: (_ evidenceRefs: [String], _ clearRemaining: Bool) -> Void
@@ -84,13 +86,13 @@ struct TaskDetailPaneView: View {
       }
     }
     .background(theme.surfaces.canvasOpaque.color)
-    .alert("确认永久删除该需求？", isPresented: $confirmDeleteShown) {
+    .alert("确认永久删除该任务？", isPresented: $confirmDeleteShown) {
       Button("取消", role: .cancel) {}
       Button("永久删除", role: .destructive) {
         onDelete?()
       }
     } message: {
-      Text("将从本地数据库永久删除该需求及其修订历史，此操作不可恢复。")
+      Text("将从本地数据库永久删除该任务及其修订历史，此操作不可恢复。")
     }
   }
 
@@ -133,6 +135,22 @@ struct TaskDetailPaneView: View {
       }
 
       Spacer(minLength: 8)
+
+      if let onOpenTreeCanvas {
+        Button(action: onOpenTreeCanvas) {
+          HStack(spacing: 5) {
+            ForgeIcon(systemName: "point.3.connected.trianglepath.dotted", size: 12)
+            Text("任务树")
+              .font(.system(size: 11.5, weight: .medium))
+          }
+          .foregroundStyle(theme.ink.secondary.color)
+          .padding(.horizontal, 9)
+          .frame(height: 26)
+          .background(theme.surfaces.controlSecondary.color.opacity(0.65), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("在关系画布中查看该任务的父子树与关联计划")
+      }
 
       Button(action: onRefresh) {
         ForgeIcon(.rotateCw, size: 13)
@@ -194,26 +212,33 @@ struct TaskDetailPaneView: View {
   }
 
   private var pendingDecisionBanner: some View {
-    HStack(spacing: 10) {
-      ForgeIcon(.inbox, size: 14)
-        .foregroundStyle(theme.semantic.decision.color)
-      VStack(alignment: .leading, spacing: 2) {
-        Text("有 \(pendingRequests.count) 项需要你确认的决策")
-          .font(.system(size: 12.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        if let first = pendingRequests.first {
-          Text(first.title)
-            .font(.system(size: 11.5))
-            .foregroundStyle(theme.ink.secondary.color)
-            .lineLimit(1)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        ForgeIcon(.inbox, size: 14)
+          .foregroundStyle(theme.semantic.decision.color)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("有 \(pendingRequests.count) 项需要你确认的决策")
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          if let first = pendingRequests.first {
+            Text(first.title)
+              .font(.system(size: 11.5))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(2)
+          }
+        }
+        Spacer(minLength: 8)
+        Button("收件箱", action: onOpenInbox)
+          .buttonStyle(.forgeGhost)
+      }
+      if let first = pendingRequests.first, let onResolvePendingRequest {
+        UserRequestDecisionActions(request: first, isBusy: loading) { decision in
+          onResolvePendingRequest(first, decision)
         }
       }
-      Spacer(minLength: 8)
-      Button("前往收件箱", action: onOpenInbox)
-        .buttonStyle(.forgeSecondary(size: .sm))
     }
     .padding(.horizontal, 14)
-    .padding(.vertical, 10)
+    .padding(.vertical, 11)
     .background(
       theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),
       in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)

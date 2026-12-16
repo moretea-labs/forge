@@ -393,52 +393,11 @@ struct AgentSessionView: View {
     activityByKey: [String: DetaillessActivityItem]
   ) -> some View {
     if message.role == "user" {
-      VStack(alignment: .trailing, spacing: 4) {
-        HStack {
-          Spacer(minLength: 48)
-          VStack(alignment: .trailing, spacing: 5) {
-            let imageLabels =
-              (message.attachmentPaths ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }
-              + (message.attachmentNames ?? [])
-            if !imageLabels.isEmpty || !(message.contextPaths ?? []).isEmpty {
-              HStack(spacing: 5) {
-                ForEach(Array(imageLabels.enumerated()), id: \.offset) { _, name in
-                  ForgeMetaBadge(text: name, tone: .neutral)
-                }
-                ForEach(message.contextPaths ?? [], id: \.self) { p in
-                  ForgeMetaBadge(text: URL(fileURLWithPath: p).lastPathComponent, tone: .neutral)
-                }
-              }
-            }
-            Text(message.text)
-              .font(.system(size: 13.5))
-              .foregroundStyle(theme.ink.primary.color)
-              .multilineTextAlignment(.leading)
-              .fixedSize(horizontal: false, vertical: true)
-              .textSelection(.enabled)
-              .padding(.horizontal, 15)
-              .padding(.vertical, 10)
-              .background(
-                theme.surfaces.userBubble.color,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                  .strokeBorder(
-                    theme.semantic.accent.color.opacity(theme.isDark ? 0.22 : 0.12),
-                    lineWidth: 0.5
-                  )
-              )
-          }
-        }
-        HStack(spacing: 6) {
-          Spacer()
-          Button("重新编辑") {
-            model.reeditMessage(message)
-          }
-          .buttonStyle(.forgeGhost)
-        }
-      }
+      BotUserMessageRow(
+        message: message,
+        showAvatar: false,
+        onReedit: { model.reeditMessage(message) }
+      )
     } else {
       VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .center, spacing: 5) {

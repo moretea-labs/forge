@@ -51,6 +51,12 @@ struct ForgeSidebarContextList: View {
     let (pinned, recent) = partitionThreads()
     ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 2) {
+        botContextHeader
+        Rectangle()
+          .fill(theme.strokes.hairline.color.opacity(0.55))
+          .frame(height: 0.5)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 4)
         ForgeSidebarToolsSection(
           destination: destination,
           activeSubsystemId: activeSubsystemId,
@@ -62,7 +68,6 @@ struct ForgeSidebarContextList: View {
           onSelectSubsystem: onSelectSubsystem,
           onOpenSubsystemsCatalog: onOpenSubsystemsCatalog
         )
-        botContextHeader
         if !pinned.isEmpty {
           pinnedThreadsSection(pinned)
         }
@@ -224,7 +229,7 @@ struct ForgeSidebarContextList: View {
       .help("管理 Bot 实例")
     }
     .padding(.horizontal, 4)
-    .padding(.top, 14)
+    .padding(.top, 4)
     .padding(.bottom, 2)
   }
 

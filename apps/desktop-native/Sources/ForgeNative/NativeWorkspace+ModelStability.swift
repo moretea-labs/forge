@@ -35,6 +35,8 @@ extension NativeWorkspace {
       executionRegistry.updateLiveActivityText(note, threadId: id)
     }
 
+    let instructions = ForgeBotProfile.instructions(for: item.botId, in: bots)
+
     func runSingleAttempt(provider: String, model: String?) async throws -> [String: Any] {
       var apiArguments: [String: Any] = [
         "conversationId": id,
@@ -45,7 +47,7 @@ extension NativeWorkspace {
         "messages": Self.apiTurnMessages(
           item, prompt: prompt, contextPaths: contextPaths, advisoryKnowledge: advisoryKnowledge,
           selectedSkills: selectedSkills, invokedCommand: invokedCommand,
-          botInstructions: bot(forThread: item).systemInstructions
+          botInstructions: instructions
         ),
         "model": model ?? "",
       ]

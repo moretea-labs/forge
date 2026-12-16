@@ -42,7 +42,7 @@ struct ForgeBotQuickComposerOverlay: View {
       ?? bots.first
       ?? ForgeBotProfile(
         id: ForgeBotProfile.defaultId,
-        name: "默认助手",
+        name: ForgeBotProfile.defaultName,
         mascotStyleRaw: ForgeBotMascotStyle.classicBot.rawValue
       )
   }

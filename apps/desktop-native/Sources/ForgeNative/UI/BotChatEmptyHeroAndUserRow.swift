@@ -131,7 +131,7 @@ struct BotEmptyHeroView: View {
         .multilineTextAlignment(.center)
         .lineLimit(2)
 
-      HStack(spacing: 8) {
+      BotStarterFlowLayout(spacing: 8) {
         ForEach(starterSuggestions) { item in
           let hovering = hoveredStarterId == item.id
           Button {
@@ -148,7 +148,7 @@ struct BotEmptyHeroView: View {
                     ? theme.semantic.decision.color
                     : (hovering ? theme.semantic.accent.color : theme.ink.tertiary.color)
                 )
-              Text(item.title)
+              Text(item.autoSend ? item.title : "\(item.title)…")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(hovering ? theme.ink.primary.color : theme.ink.secondary.color)
                 .lineLimit(1)
@@ -171,6 +171,7 @@ struct BotEmptyHeroView: View {
             .contentShape(Capsule())
           }
           .buttonStyle(.plain)
+          .help(item.autoSend ? "点击直接发送" : "点击填入输入框后继续编辑")
           .onHover { inside in
             hoveredStarterId =
               inside ? item.id : (hoveredStarterId == item.id ? nil : hoveredStarterId)
@@ -320,5 +321,55 @@ struct BotUserMessageRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+  }
+}
+
+/// Centered wrapping flow layout for Bot empty-hero starter pills so narrow windows never clip labels.
+private struct BotStarterFlowLayout: Layout {
+  var spacing: CGFloat = 8
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let maxWidth = proposal.width ?? .infinity
+    let rows = arrangeRows(maxWidth: maxWidth, subviews: subviews)
+    let height = rows.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * spacing
+    let width = rows.map(\.width).max() ?? 0
+    return CGSize(width: min(width, maxWidth), height: height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let rows = arrangeRows(maxWidth: bounds.width, subviews: subviews)
+    var y = bounds.minY
+    for row in rows {
+      var x = bounds.minX + max(0, (bounds.width - row.width) / 2)
+      for item in row.items {
+        item.subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
+        x += item.size.width + spacing
+      }
+      y += row.height + spacing
+    }
+  }
+
+  private struct Row {
+    var items: [(subview: LayoutSubview, size: CGSize)] = []
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+  }
+
+  private func arrangeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+    var rows: [Row] = []
+    var current = Row()
+    for subview in subviews {
+      let size = subview.sizeThatFits(.unspecified)
+      let nextWidth = current.items.isEmpty ? size.width : current.width + spacing + size.width
+      if !current.items.isEmpty && nextWidth > maxWidth {
+        rows.append(current)
+        current = Row()
+      }
+      current.width = current.items.isEmpty ? size.width : current.width + spacing + size.width
+      current.height = max(current.height, size.height)
+      current.items.append((subview, size))
+    }
+    if !current.items.isEmpty { rows.append(current) }
+    return rows
   }
 }

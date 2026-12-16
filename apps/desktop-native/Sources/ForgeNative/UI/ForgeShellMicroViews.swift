@@ -47,7 +47,6 @@ struct BotSwitcherPopoverView: View {
   let onCreateBot: () -> Void
   let onManageBots: () -> Void
   let onOpenInbox: () -> Void
-  let onSwitchToAgent: () -> Void
 
   @Environment(\.forgeTheme) private var theme
 
@@ -155,11 +154,10 @@ struct BotSwitcherPopoverView: View {
       )
       .accessibilityIdentifier("bot.header.manageBots")
 
-      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
-        .horizontal, 8
-      ).padding(.vertical, 4)
-
       if totalInboxPending > 0 {
+        Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
+          .horizontal, 8
+        ).padding(.vertical, 4)
         Button(action: onOpenInbox) {
           HStack(spacing: 8) {
             ForgeIcon(.inbox, size: ForgeRhythm.compactIconSize)
@@ -176,25 +174,6 @@ struct BotSwitcherPopoverView: View {
         .buttonStyle(.plain)
         .forgeHoverFill(cornerRadius: 8)
       }
-
-      Button(action: onSwitchToAgent) {
-        HStack(spacing: 8) {
-          ForgeIcon(.panelLeft, size: ForgeRhythm.compactIconSize)
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 20, height: 20)
-          Text("切换到 Agent 工作台")
-            .font(.system(size: 12.5))
-            .foregroundStyle(theme.ink.primary.color)
-          Spacer()
-          Text("⌘\\")
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .forgeHoverFill(cornerRadius: 8)
-      .accessibilityIdentifier("bot.header.switchToAgent")
     }
     .padding(8)
     .frame(width: 276)

@@ -3,7 +3,6 @@ import SwiftUI
 enum RequirementViewMode: String, CaseIterable, Identifiable {
   case tree = "列表"
   case board = "看板"
-  case canvas = "画布"
   var id: String { rawValue }
 }
 
@@ -139,7 +138,7 @@ struct RequirementKanbanBoardView: View {
 
       HStack(spacing: 8) {
         if item.childCount > 0 {
-          Text("\(item.childCount) 子需求")
+          Text("\(item.childCount) 子任务")
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }

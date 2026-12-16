@@ -1,12 +1,14 @@
 import Foundation
 
 struct ForgeBotProfile: Codable, Identifiable, Equatable, Sendable {
+  static let defaultName = "Forge"
   static let defaultId = "bot-default"
   var id: String = UUID().uuidString
   var name: String
   var mascotStyleRaw: String = ForgeBotMascotStyle.classicBot.rawValue
   var roleSummary: String? = nil
   var systemInstructions: String? = nil
+  var expertise: [String: ForgeExpertise.Preference]? = nil
   var defaultProvider: String? = nil
   var defaultModel: String? = nil
   var defaultRepoId: String? = nil

@@ -4,6 +4,13 @@ import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum ForgeRightRailPane: Equatable {
+  case none
+  case inspector
+  case activity
+  case browser
+}
+
 /// Single-router Canvas-on-Glass desktop shell.
 /// One navigation state (`destination`), optional direct Subsystem host (`activeSubsystemId`),
 /// one unified scrollable translucent sidebar (hidden on dedicated Settings), and one 44pt canvas surface.
@@ -35,9 +42,7 @@ struct ForgeShellView: View {
   @State private var extensionsTab: ExtensionsHubTab = .plugins
   @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 236
   @State private var sidebarCollapsed = true
-  @State private var inspectorVisible = false
-  @State private var browserSplitOpen = false
-  @State private var activityPanelOpen = false
+  @State private var rightRailPane: ForgeRightRailPane = .none
   @State private var activityPanelSelectedId: String?
   @State private var activityReturnMessageId: String?
   @State private var activityReturnClientMode: ForgeClientMode?
@@ -70,6 +75,34 @@ struct ForgeShellView: View {
     )
   }
 
+  private var inspectorVisibleBinding: Binding<Bool> {
+    Binding(
+      get: { rightRailPane == .inspector },
+      set: { open in
+        if open {
+          rightRailPane = .inspector
+        } else if rightRailPane == .inspector {
+          rightRailPane = .none
+        }
+      }
+    )
+  }
+
+  private var browserSplitOpenBinding: Binding<Bool> {
+    Binding(
+      get: { rightRailPane == .browser },
+      set: { open in
+        if open {
+          rightRailPane = .browser
+        } else if rightRailPane == .browser {
+          rightRailPane = .none
+        }
+      }
+    )
+  }
+
+  private var isActivityPanelOpen: Bool { rightRailPane == .activity }
+
   private var clientModeBinding: Binding<ForgeClientMode> {
     Binding(
       get: { clientMode },
@@ -77,8 +110,8 @@ struct ForgeShellView: View {
         if clientMode == .bot && nextMode == .agent { captureBotReturnAnchor() }
         if nextMode == .bot { navigationStore.botReturnAnchor = nil }
         clientModeRaw = nextMode.rawValue
-        if nextMode == .bot { inspectorVisible = false }
-        activityPanelOpen = false
+        if nextMode == .bot && rightRailPane == .inspector { rightRailPane = .none }
+        if rightRailPane == .activity { rightRailPane = .none }
       }
     )
   }
@@ -121,7 +154,8 @@ struct ForgeShellView: View {
           .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
           .layoutPriority(1)
         BrowserSplitDrawerSlot(
-          isOpen: $browserSplitOpen, destination: destination, isSettingsSurface: isSettingsSurface,
+          isOpen: browserSplitOpenBinding, destination: destination,
+          isSettingsSurface: isSettingsSurface,
           reduceMotion: reduceMotion, maxAvailableWidth: maxBrowserWidth,
           onSelectDestination: selectDestination,
           onContinueInBot: {
@@ -129,7 +163,7 @@ struct ForgeShellView: View {
           }
         )
 
-        if activityPanelOpen && showsGlobalActivityCorner {
+        if isActivityPanelOpen && showsGlobalActivityCorner {
           Rectangle()
             .fill(theme.strokes.hairline.color)
             .frame(width: 0.5)
@@ -137,26 +171,25 @@ struct ForgeShellView: View {
             model: model,
             selectedItemId: $activityPanelSelectedId,
             onClose: {
-              activityPanelOpen = false
+              rightRailPane = .none
               activityReturnMessageId = nil
               activityReturnClientMode = nil
             },
             onReturnToMessage: activityReturnMessageId.map { messageId in
               {
                 let returnMode = activityReturnClientMode ?? .bot
-                activityPanelOpen = false
+                rightRailPane = .none
                 activityReturnMessageId = nil
                 activityReturnClientMode = nil
                 if returnMode == .bot {
                   clientModeRaw = ForgeClientMode.bot.rawValue
-                  sidebarCollapsed = true
                 }
                 selectDestination(.bot)
                 ForgeWindowRouter.shared.send(.returnToMessage(messageId))
               }
             },
             onContinueInBot: { itemId in
-              activityPanelOpen = false
+              rightRailPane = .none
               activityReturnMessageId = nil
               activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(
@@ -173,26 +206,7 @@ struct ForgeShellView: View {
     }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: sidebarCollapsed)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isSettingsSurface)
-    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: activityPanelOpen)
-    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: browserSplitOpen)
-    .onChange(of: inspectorVisible) { open in
-      if open {
-        activityPanelOpen = false
-        browserSplitOpen = false
-      }
-    }
-    .onChange(of: activityPanelOpen) { open in
-      if open {
-        inspectorVisible = false
-        browserSplitOpen = false
-      }
-    }
-    .onChange(of: browserSplitOpen) { open in
-      if open {
-        inspectorVisible = false
-        activityPanelOpen = false
-      }
-    }
+    .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: rightRailPane)
     .onChange(of: model.selectedThreadId) { nextThreadId in
       if let anchor = navigationStore.botReturnAnchor, anchor.threadId != nextThreadId {
         navigationStore.botReturnAnchor = nil
@@ -271,16 +285,19 @@ struct ForgeShellView: View {
       selectDestination(.workflows)
     case .toggleSidebar:
       toggleSidebarMode()
+    case .toggleClientMode:
+      withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+        clientModeBinding.wrappedValue = (clientMode == .bot ? .agent : .bot)
+      }
     case .toggleInspector:
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot) }
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         if clientMode == .bot {
           captureBotReturnAnchor()
           clientModeRaw = ForgeClientMode.agent.rawValue
-          sidebarCollapsed = false
-          inspectorVisible = true
+          rightRailPane = .inspector
         } else {
-          inspectorVisible.toggle()
+          rightRailPane = (rightRailPane == .inspector ? .none : .inspector)
         }
       }
     case .toggleCommandPalette:
@@ -294,7 +311,7 @@ struct ForgeShellView: View {
       }
       if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
       activityReturnMessageId = req.sourceMessageId
-      activityPanelOpen = true
+      rightRailPane = .activity
     case .summonBot(let req):
       summonBotRequest = req
     case .toggleBrowserSplit, .openBrowserPane, .returnToMessage, .openBotSpotlight:
@@ -302,18 +319,31 @@ struct ForgeShellView: View {
     }
   }
 
+  private var rightRailReservedWidth: CGFloat {
+    switch rightRailPane {
+    case .browser:
+      return (destination != .browser && !isSettingsSurface) ? 460 : 0
+    case .activity:
+      return showsGlobalActivityCorner ? 368 : 0
+    case .inspector:
+      return destination == .bot ? 340 : 0
+    case .none:
+      return 0
+    }
+  }
+
   var body: some View {
     navigationSurface
       .overlay(alignment: .topTrailing) {
-        if !activityPanelOpen && showsGlobalActivityCorner {
+        if !isActivityPanelOpen && showsGlobalActivityCorner {
           ForgeShellActivityCornerView(
             items: model.globalActivityItems,
             busy: model.busy,
             onSelectItem: { item in
               activityPanelSelectedId = item.id
-              activityPanelOpen = true
+              rightRailPane = .activity
             },
-            onOpenPanel: { activityPanelOpen = true }
+            onOpenPanel: { rightRailPane = .activity }
           )
         }
       }
@@ -328,11 +358,7 @@ struct ForgeShellView: View {
           bots: model.bots,
           initialBotId: model.selectedBotId,
           isBusy: model.busy,
-          rightRailReservedWidth: (browserSplitOpen && destination != .browser
-            && !isSettingsSurface)
-            ? 460
-            : ((activityPanelOpen && showsGlobalActivityCorner)
-              ? 368 : (inspectorVisible && destination == .bot ? 340 : 0)),
+          rightRailReservedWidth: rightRailReservedWidth,
           request: req,
           onSend: { botId, trimmed in
             Task { await model.sendPromptInBot(trimmed, botId: botId) }
@@ -436,7 +462,7 @@ struct ForgeShellView: View {
         lastNonSettingsSubsystemId = activeSubsystemId
         sidebarCollapsedBeforeSettings = sidebarCollapsed
       }
-      activityPanelOpen = false
+      if rightRailPane == .activity { rightRailPane = .none }
     } else {
       if destination != next || activeSubsystemId != nil {
         pushHistoryIfNeeded()
@@ -459,7 +485,7 @@ struct ForgeShellView: View {
         if model.repoId != nil { await model.loadPage() }
       }
     case .activity:
-      activityPanelOpen = false
+      if rightRailPane == .activity { rightRailPane = .none }
       Task { await model.loadGlobalActivityIfNeeded() }
     case .project:
       if model.page != .requirement { model.page = .requirement }
@@ -510,7 +536,8 @@ struct ForgeShellView: View {
       switch destination {
       case .bot:
         BotWorkspaceView(
-          model: model, sidebarCollapsed: $sidebarCollapsed, inspectorVisible: $inspectorVisible,
+          model: model, sidebarCollapsed: $sidebarCollapsed,
+          inspectorVisible: inspectorVisibleBinding,
           clientMode: clientModeBinding)
       case .requirements:
         RequirementsWorkspaceView(
@@ -530,7 +557,6 @@ struct ForgeShellView: View {
           onContinueTask: { requirementId in
             guard await model.prepareGlobalTaskConversation(requirementId) else { return false }
             clientModeRaw = ForgeClientMode.bot.rawValue
-            sidebarCollapsed = true
             selectDestination(.bot)
             return true
           }

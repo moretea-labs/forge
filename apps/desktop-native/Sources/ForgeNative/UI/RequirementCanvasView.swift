@@ -18,6 +18,7 @@ private struct CanvasLayoutNode: Identifiable {
 struct RequirementSpatialCanvasView: View {
   let records: [ForgeRecord]
   let activityByRequirementId: [String: DetaillessActivityItem]
+  var focusRequirementId: String? = nil
   let statusResolver: (ForgeRecord) -> ForgeTaskStatus
   let onInspect: (RequirementDisplayItem) -> Void
   let onOpenActivity: (String) -> Void
@@ -54,8 +55,32 @@ struct RequirementSpatialCanvasView: View {
   }
 
   private func computeLayoutNodes() -> [CanvasLayoutNode] {
-    let requirements = records.filter { $0.kind == .requirement }
+    let allRequirements = records.filter { $0.kind == .requirement }
     let plans = records.filter { $0.kind == .plan }
+    let allReqById = Dictionary(
+      allRequirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
+    let requirements: [ForgeRecord] = {
+      guard let focusId = focusRequirementId, allReqById[focusId] != nil else {
+        return allRequirements
+      }
+      var rootId = focusId
+      var seenAncestors: Set<String> = [rootId]
+      while let parentId = allReqById[rootId]?.parentRequirementId,
+        !parentId.isEmpty, allReqById[parentId] != nil, seenAncestors.insert(parentId).inserted
+      {
+        rootId = parentId
+      }
+      let rawChildren = Dictionary(grouping: allRequirements) { $0.parentRequirementId ?? "" }
+      var familyIds: Set<String> = [rootId]
+      var queue: [String] = [rootId]
+      while !queue.isEmpty {
+        let current = queue.removeFirst()
+        for child in rawChildren[current] ?? [] where familyIds.insert(child.recordId).inserted {
+          queue.append(child.recordId)
+        }
+      }
+      return allRequirements.filter { familyIds.contains($0.recordId) }
+    }()
     let reqById = Dictionary(
       requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
     let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
@@ -278,6 +303,7 @@ struct RequirementSpatialCanvasView: View {
         }
     )
     .onAppear {
+      if selectedId == nil, let focusRequirementId { selectedId = focusRequirementId }
       if cachedNodes == nil { cachedNodes = computeLayoutNodes() }
     }
     .onChange(of: layoutFingerprint) { _ in
@@ -314,7 +340,7 @@ struct RequirementSpatialCanvasView: View {
           .foregroundStyle(theme.ink.tertiary.color)
         }
         if node.item.childCount > 0 {
-          Text("\(node.item.childCount) 子需求")
+          Text("\(node.item.childCount) 子任务")
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }

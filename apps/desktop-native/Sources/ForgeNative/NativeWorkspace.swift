@@ -208,7 +208,7 @@ final class NativeWorkspace: ObservableObject {
       repoId = loaded.repoId
       checkoutId = loaded.checkoutId
       selectedThreadId = loaded.selectedThreadId
-      bots = loaded.bots
+      bots = loaded.bots.map { $0.restoringDefaultName() }
       if let savedBotId = loaded.selectedBotId, bots.contains(where: { $0.id == savedBotId }) {
         selectedBotId = savedBotId
       }
@@ -224,7 +224,7 @@ final class NativeWorkspace: ObservableObject {
       bots = [
         ForgeBotProfile(
           id: ForgeBotProfile.defaultId,
-          name: "默认助手",
+          name: ForgeBotProfile.defaultName,
           mascotStyleRaw: ForgeMascotStore.shared.style.rawValue
         )
       ]
@@ -293,7 +293,7 @@ final class NativeWorkspace: ObservableObject {
       ?? bots.first
       ?? ForgeBotProfile(
         id: ForgeBotProfile.defaultId,
-        name: "默认助手",
+        name: ForgeBotProfile.defaultName,
         mascotStyleRaw: ForgeMascotStore.shared.style.rawValue
       )
   }

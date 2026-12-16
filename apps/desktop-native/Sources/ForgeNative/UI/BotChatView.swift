@@ -493,8 +493,8 @@ struct BotChatView: View {
       .buttonStyle(.plain)
       .onHover { botSwitcherHovering = $0 }
       .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering)
-      .help("切换 Bot、新建 Bot 或进入 Agent 工作台")
-      .accessibilityLabel("切换 Bot 或工作台")
+      .help("切换 Bot 实例、历史对话或管理 Bot")
+      .accessibilityLabel("切换 Bot")
       .accessibilityIdentifier("bot.header.botSwitcher")
       .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
         botSwitcherPopover(hasMessages: hasMessages, hasHistory: !historyThreads.isEmpty)
@@ -565,10 +565,6 @@ struct BotChatView: View {
       onOpenInbox: {
         showBotSwitcher = false
         ForgeWindowRouter.shared.navigate(to: DetaillessDestination.inbox)
-      },
-      onSwitchToAgent: {
-        showBotSwitcher = false
-        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) { clientMode = .agent }
       }
     )
   }

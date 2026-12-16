@@ -144,4 +144,69 @@ extension RequirementsWorkspaceView {
       )
     }
   }
+
+  func taskTreeCanvasSheet(for focusItem: RequirementDisplayItem) -> some View {
+    let sourceRecords: [ForgeRecord] = {
+      var byId: [String: ForgeRecord] = [:]
+      for rec in model.globalActivityRecords { byId[rec.recordId] = rec }
+      for rec in model.records { byId[rec.recordId] = rec }
+      if byId[focusItem.record.recordId] == nil {
+        byId[focusItem.record.recordId] = focusItem.record
+      }
+      return Array(byId.values)
+    }()
+    let activityByReq: [String: DetaillessActivityItem] = {
+      var map: [String: DetaillessActivityItem] = [:]
+      for item in model.globalActivityItems { map[item.requirementId] = item }
+      for item in model.cachedScopedActivityItems { map[item.requirementId] = item }
+      if let act = focusItem.activity { map[focusItem.id] = act }
+      return map
+    }()
+    return VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        ForgeIcon(systemName: "point.3.connected.trianglepath.dotted", size: 14)
+          .foregroundStyle(theme.semantic.accent.color)
+        Text(focusItem.record.title)
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        ForgeMetaBadge(text: "任务关系树", tone: .neutral)
+        Spacer()
+        Button("关闭") {
+          canvasFocusItem = nil
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+        .keyboardShortcut(.cancelAction)
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 12)
+
+      Divider().opacity(0.4)
+
+      RequirementSpatialCanvasView(
+        records: sourceRecords,
+        activityByRequirementId: activityByReq,
+        focusRequirementId: focusItem.id,
+        statusResolver: statusFromRecord,
+        onInspect: { picked in
+          selectedTaskId = picked.id
+          canvasFocusItem = nil
+        },
+        onOpenActivity: { activityId in
+          canvasFocusItem = nil
+          ForgeWindowRouter.shared.openActivityItem(activityId)
+        },
+        onContinueInBot: { picked in
+          canvasFocusItem = nil
+          onContinueInBot(
+            "继续处理任务：\(picked.record.title) (\(picked.activity?.taskRef ?? picked.record.recordId))"
+          )
+        }
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .padding(14)
+    }
+    .frame(minWidth: 760, minHeight: 540)
+    .background(theme.surfaces.canvasOpaque.color)
+  }
 }

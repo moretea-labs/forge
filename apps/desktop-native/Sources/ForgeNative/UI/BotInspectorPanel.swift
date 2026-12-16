@@ -64,12 +64,6 @@ struct BotInspectorPanel: View {
           .buttonStyle(.plain)
         }
         Spacer()
-        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "切换到活动面板") {
-          ForgeWindowRouter.shared.openActivityPanel()
-        }
-        ForgeFlatIconButton(systemName: "globe", helpText: "切换到浏览器栏 (⌘⇧B)") {
-          ForgeWindowRouter.shared.send(.toggleBrowserSplit)
-        }
         ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "刷新检查栏") {
           loadInspectorData(for: inspectorTab)
         }

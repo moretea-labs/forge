@@ -1,12 +1,12 @@
 import SwiftUI
 
 /// Single authoritative navigation model for Forge Desktop (#743).
-/// - 个人助手核心 (4): 对话 · 活动 · 自动化 · 待我确认
-/// - 更多资源 (4): 工作区 · 知识 · 扩展 · 用量
+/// - 个人助手核心 (4): 对话 · 任务 · 自动化 · 收件箱（实时活动收束为全局抽屉与任务详情内的执行观测）
+/// - 更多资源 (4): 工作区 · 浏览器 · 知识 · 扩展
 /// - 系统 (1): 设置
 /// Primary client interaction mode (#649):
-/// - `bot`: global requirement management, full delegation, and result delivery (with global Activity).
-/// - `agent`: session-scoped workspace without independent global Activity.
+/// - `bot`: global task management, full delegation, and result delivery (with global Activity drawer).
+/// - `agent`: session-scoped engineering workbench with full trace and inspector.
 enum ForgeClientMode: String, CaseIterable, Identifiable, Hashable, Sendable {
   case bot = "Bot"
   case agent = "Agent"
@@ -29,7 +29,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
   var id: String { rawValue }
 
   static let primaryCases: [DetaillessDestination] = [
-    .bot, .requirements, .activity, .workflows, .inbox,
+    .bot, .requirements, .workflows, .inbox,
   ]
   static let libraryCases: [DetaillessDestination] = [
     .project, .browser, .knowledge, .plugins,

@@ -246,7 +246,7 @@ struct BotComposerPanel: View {
           }
         }
 
-        if clientMode == .agent || !model.hasConfiguredModelProvider {
+        if clientMode == .agent || !model.hasConfiguredModelProvider || showRoutingPopover {
           Button {
             showProjectPopover = false
             withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
@@ -283,23 +283,21 @@ struct BotComposerPanel: View {
           }
         }
 
-        if clientMode == .agent {
-          ForgeSegmentedControl(
-            options: ForgeClientMode.allCases,
-            selection: Binding(
-              get: { clientMode },
-              set: { nextMode in
-                withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                  clientMode = nextMode
-                }
+        ForgeSegmentedControl(
+          options: ForgeClientMode.allCases,
+          selection: Binding(
+            get: { clientMode },
+            set: { nextMode in
+              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                clientMode = nextMode
               }
-            )
-          ) { mode in
-            mode.rawValue
-          }
-          .accessibilityIdentifier("agent.mode.switcher")
-          .help("切换 Bot 模式（极简对话）与 Agent 模式（完整工作台，⌘\\）")
+            }
+          )
+        ) { mode in
+          mode.rawValue
         }
+        .accessibilityIdentifier("agent.mode.switcher")
+        .help("切换 Bot 模式（极简对话）与 Agent 模式（完整工作台，⌘⇧M）")
 
         Spacer()
 
@@ -564,7 +562,7 @@ struct BotComposerPanel: View {
         .padding(.vertical, 4)
 
       routingMenuItem(
-        title: clientMode == .bot ? "切换到 Agent 工作台 (⌘\\)" : "切换到 Bot 极简对话 (⌘\\)",
+        title: clientMode == .bot ? "切换到 Agent 工作台 (⌘⇧M)" : "切换到 Bot 极简对话 (⌘⇧M)",
         isSelected: false,
         muted: true
       ) {

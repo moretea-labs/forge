@@ -39,6 +39,7 @@ struct RequirementsWorkspaceView: View {
   @State var detailLoading = false
   @State var detailError: String?
   @State var editingRequirement: RequirementDisplayItem?
+  @State var canvasFocusItem: RequirementDisplayItem?
   @State var collapsedNodeIds: Set<String> = []
   @State var createSheetShown = false
   @State var cleanupSheetShown = false
@@ -160,6 +161,9 @@ struct RequirementsWorkspaceView: View {
         }
       )
     }
+    .sheet(item: $canvasFocusItem) { focusItem in
+      taskTreeCanvasSheet(for: focusItem)
+    }
     .sheet(isPresented: $cleanupSheetShown) {
       HistoryCleanupSheet {
         refreshCurrentScope()
@@ -246,7 +250,7 @@ struct RequirementsWorkspaceView: View {
                   }
                 }
               } else {
-                Button("归档已完成需求") {
+                Button("归档已完成任务") {
                   Task {
                     if await model.archiveRequirement(item.id) {
                       if selectedTaskId == item.id { selectedTaskId = nil }
@@ -304,37 +308,6 @@ struct RequirementsWorkspaceView: View {
           )
         }
       )
-    case .canvas:
-      if case .project(_, let repoId, _) = scope, repoId != nil {
-        let validIds = Set(currentItems.map(\.id))
-        let canvasRecords = model.records.filter {
-          $0.kind == .plan || validIds.contains($0.recordId)
-        }
-        let activityByReq = Dictionary(
-          model.cachedScopedActivityItems.map { ($0.requirementId, $0) },
-          uniquingKeysWith: { first, _ in first }
-        )
-        RequirementSpatialCanvasView(
-          records: canvasRecords,
-          activityByRequirementId: activityByReq,
-          statusResolver: statusFromRecord,
-          onInspect: {
-            selectedTaskId = $0.id
-            viewModeRaw = RequirementViewMode.tree.rawValue
-          },
-          onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
-          onContinueInBot: { item in
-            onContinueInBot(
-              "继续处理任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
-            )
-          }
-        )
-      } else {
-        RequirementsCanvasProjectPickerView(projects: model.projects) { repoId in
-          let label = model.projects.first(where: { $0.repoId == repoId })?.displayName ?? "项目"
-          selectProjectScope(projectId: repoId, repoId: repoId, label: label)
-        }
-      }
     }
   }
 
@@ -352,11 +325,15 @@ struct RequirementsWorkspaceView: View {
       showBackButton: showBackButton,
       onBack: { selectedTaskId = nil },
       onRefresh: { loadDetailForSelection(item.id) },
+      onOpenTreeCanvas: { canvasFocusItem = item },
       onOpenActivity: { ForgeWindowRouter.shared.openActivityItem(activity.id) },
       onContinueInChat: {
         onContinueInBot("继续处理任务：\(item.record.title) (\(activity.taskRef))")
       },
       onOpenInbox: { ForgeWindowRouter.shared.send(.navigateDestination(.inbox)) },
+      onResolvePendingRequest: { request, decision in
+        Task { await model.resolveUserRequest(request, decision: decision, source: .inbox) }
+      },
       onEditGoal: { editingRequirement = item },
       onPauseOrResume: {
         onContinueInBot("暂停或调整当前任务：\(item.record.title) (\(activity.taskRef))")

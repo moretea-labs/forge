@@ -137,11 +137,8 @@ struct ForgeNativeApp: App {
         Button("对话") {
           ForgeWindowRouter.shared.navigate(to: .bot)
         }.keyboardShortcut("1")
-        Button("需求") {
+        Button("任务") {
           ForgeWindowRouter.shared.navigate(to: .requirements)
-        }.keyboardShortcut("r", modifiers: [.command, .shift])
-        Button("活动") {
-          ForgeWindowRouter.shared.navigate(to: .activity)
         }.keyboardShortcut("2")
         Button("自动化") {
           ForgeWindowRouter.shared.navigate(to: .workflows)
@@ -149,6 +146,9 @@ struct ForgeNativeApp: App {
         Button("收件箱") {
           ForgeWindowRouter.shared.navigate(to: .inbox)
         }.keyboardShortcut("4")
+        Button("实时活动") {
+          ForgeWindowRouter.shared.navigate(to: .activity)
+        }.keyboardShortcut("a", modifiers: [.command, .shift])
         Divider()
         Button("工作区") {
           ForgeWindowRouter.shared.navigate(to: .project)
@@ -172,6 +172,9 @@ struct ForgeNativeApp: App {
         Button("切换侧栏") {
           ForgeWindowRouter.shared.send(.toggleSidebar)
         }.keyboardShortcut("\\")
+        Button("切换 Bot / Agent 模式") {
+          ForgeWindowRouter.shared.send(.toggleClientMode)
+        }.keyboardShortcut("m", modifiers: [.command, .shift])
         Button("切换检查栏") {
           ForgeWindowRouter.shared.send(.toggleInspector)
         }.keyboardShortcut("i", modifiers: [.command, .option])

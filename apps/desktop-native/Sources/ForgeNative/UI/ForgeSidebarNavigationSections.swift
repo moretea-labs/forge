@@ -26,7 +26,7 @@ struct ForgeSidebarToolsSection: View {
         destination: item,
         selected: activeSubsystemId == nil && destination == item,
         badgeCount: item == .inbox ? pendingInboxCount : 0,
-        activeDot: item == .activity && runningCount > 0
+        activeDot: item == .requirements && runningCount > 0
       ) {
         onSelectDestination(item)
       }

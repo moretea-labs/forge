@@ -400,24 +400,31 @@ struct ActivityWorkspaceView: View {
           }
           if !taskPendingRequests.isEmpty {
             ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14) {
-              HStack(spacing: 10) {
-                ForgeStatusDot(status: .waitingDecision, size: 7)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text("有 \(taskPendingRequests.count) 项待确认决策")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.ink.primary.color)
-                  if let first = taskPendingRequests.first {
-                    Text(first.title)
-                      .font(.system(size: 12))
-                      .foregroundStyle(theme.ink.secondary.color)
-                      .lineLimit(1)
+              VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                  ForgeStatusDot(status: .waitingDecision, size: 7)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text("有 \(taskPendingRequests.count) 项待确认决策")
+                      .font(.system(size: 13, weight: .semibold))
+                      .foregroundStyle(theme.ink.primary.color)
+                    if let first = taskPendingRequests.first {
+                      Text(first.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.ink.secondary.color)
+                        .lineLimit(2)
+                    }
+                  }
+                  Spacer()
+                  Button("收件箱") {
+                    ForgeWindowRouter.shared.navigate(to: .inbox)
+                  }
+                  .buttonStyle(.forgeGhost)
+                }
+                if let first = taskPendingRequests.first {
+                  UserRequestDecisionActions(request: first, isBusy: model.busy) { decision in
+                    Task { await model.resolveUserRequest(first, decision: decision) }
                   }
                 }
-                Spacer()
-                Button("前往收件箱处理") {
-                  ForgeWindowRouter.shared.navigate(to: .inbox)
-                }
-                .buttonStyle(.forgeSecondary)
               }
             }
           }
@@ -441,7 +448,7 @@ struct ActivityWorkspaceView: View {
               recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
             ) {
               VStack(alignment: .leading, spacing: 10) {
-                Text("需求层级关系")
+                Text("任务层级关系")
                   .font(.system(size: 11.5, weight: .semibold))
                   .foregroundStyle(theme.ink.tertiary.color)
 
@@ -450,7 +457,7 @@ struct ActivityWorkspaceView: View {
                   HStack(spacing: 8) {
                     ForgeIcon(systemName: "arrow.turn.left.up", size: 10.5)
                       .foregroundStyle(theme.ink.tertiary.color)
-                    Text("父需求")
+                    Text("父任务")
                       .font(.system(size: 11, weight: .medium))
                       .foregroundStyle(theme.ink.tertiary.color)
                     Button(parent.title) {
@@ -464,7 +471,7 @@ struct ActivityWorkspaceView: View {
 
                 if !childRecords.isEmpty {
                   VStack(alignment: .leading, spacing: 6) {
-                    Text("子需求（\(childRecords.count)）")
+                    Text("子任务（\(childRecords.count)）")
                       .font(.system(size: 11, weight: .medium))
                       .foregroundStyle(theme.ink.tertiary.color)
                     LazyVGrid(
@@ -603,21 +610,21 @@ struct ActivityWorkspaceView: View {
             }
           }
 
-          // 4. Remaining Work & Acceptance Criteria
+          // 4. Remaining Work & Task Acceptance Shortcut
           if let detail = canonicalDetail, detail.requirementId == item.requirementId,
             !detail.remainingWork.isEmpty || !detail.acceptanceCriteria.isEmpty
           {
             ForgeSpatialTile(
               recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
             ) {
-              VStack(alignment: .leading, spacing: 10) {
+              VStack(alignment: .leading, spacing: 8) {
                 if !detail.remainingWork.isEmpty {
-                  ForgeDisclosureRow(showDivider: !detail.acceptanceCriteria.isEmpty) {
+                  ForgeDisclosureRow(showDivider: false) {
                     Text("剩余工作（\(detail.remainingWork.count)）")
                       .font(.system(size: 12, weight: .semibold))
                       .foregroundStyle(theme.ink.primary.color)
                   } detail: {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 5) {
                       ForEach(Array(detail.remainingWork.enumerated()), id: \.offset) { _, work in
                         Text("• \(work)")
                           .font(.system(size: 11.5))
@@ -627,26 +634,22 @@ struct ActivityWorkspaceView: View {
                   }
                 }
                 if !detail.acceptanceCriteria.isEmpty {
-                  ForgeDisclosureRow(showDivider: false) {
-                    Text("验收标准与证据（\(detail.acceptanceCriteria.count)）")
-                      .font(.system(size: 12, weight: .semibold))
-                      .foregroundStyle(theme.ink.primary.color)
-                  } detail: {
-                    VStack(alignment: .leading, spacing: 6) {
-                      ForEach(Array(detail.acceptanceCriteria.enumerated()), id: \.offset) {
-                        _, criterion in
-                        Text("• \(criterion)")
-                          .font(.system(size: 11.5))
-                          .foregroundStyle(theme.ink.secondary.color)
-                      }
+                  HStack(spacing: 8) {
+                    Text("验收标准共 \(detail.acceptanceCriteria.count) 项，以任务详情为准")
+                      .font(.system(size: 11.5))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                    Spacer()
+                    Button("在任务中验收 →") {
+                      ForgeWindowRouter.shared.openTaskItem(item.requirementId)
                     }
+                    .buttonStyle(.forgeGhost)
                   }
                 }
               }
             }
           }
 
-          Text("回读不授予执行权限；需求交付以原生验收记录为准。")
+          Text("回读不授予执行权限；任务交付以原生验收记录为准。")
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.horizontal, 4)

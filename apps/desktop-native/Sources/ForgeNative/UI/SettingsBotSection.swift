@@ -9,13 +9,18 @@ struct ForgeMascotPickerGallery: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        Text("机器人动效与图标")
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        Text(mascotStore.style.title)
-          .font(.system(size: 12))
+      VStack(alignment: .leading, spacing: 3) {
+        HStack {
+          Text("默认机器人动效与图标")
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Spacer()
+          Text(mascotStore.style.title)
+            .font(.system(size: 12))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Text("作用于应用图标、菜单栏及未单独配置的 Bot；可在「Bot 协作」中为单个 Bot 覆盖形象。")
+          .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
 
