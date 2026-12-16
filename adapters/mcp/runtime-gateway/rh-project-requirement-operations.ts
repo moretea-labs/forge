@@ -203,8 +203,11 @@ export async function callRhProjectRequirementOperation(
         true,
       );
     }
+    const requirementLookupCache = new Map<string, (typeof records)[number]['value'] | undefined>(
+      records.map((record) => [record.value.requirementId, record.value]),
+    );
     const blockers = (dependencyIds: readonly string[]) =>
-      blockingRequirementIds({ controllerHome: ctx.controllerHome }, dependencyIds);
+      blockingRequirementIds({ controllerHome: ctx.controllerHome }, dependencyIds, requirementLookupCache);
     const sortBy = typeof args.sort_by === 'string' ? args.sort_by : 'updated_at';
     const sortOrder = typeof args.sort_order === 'string' ? args.sort_order : 'desc';
     if (

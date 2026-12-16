@@ -1,7 +1,7 @@
 import { recordCanonicalGrant, revokeCanonicalGrant, listCanonicalGrants } from '../../../packages/kernel/identity/api';
-import { readRequirement, requirementSemanticView } from '../control-plane/persistence/requirement-store';
+import { listRequirements, readRequirement, requirementSemanticView } from '../control-plane/persistence/requirement-store';
 import { listPlanContracts } from '../control-plane/facade/plan-contract-store';
-import { createAutopilotRun, defaultAutopilotPolicy, readAutopilotRun, setAutopilotRunStatus, updateAutopilotRun } from './store';
+import { createAutopilotRun, defaultAutopilotPolicy, listAutopilotRuns, readAutopilotRun, setAutopilotRunStatus, updateAutopilotRun } from './store';
 import { runAutopilotLoop, type AutopilotRunnerDependencies } from './runner';
 import type { AutopilotPolicy } from './types';
 import { readAutopilotProviderApiKey } from './provider-config';
@@ -346,4 +346,30 @@ export function autopilotStatus(controllerHome: string, repoId: string, requirem
     requiresReapproval:Boolean(grant && requirement && approvedRevision !== requirement.revision),
     runtimeActive:activeLoops.has(loopKey(controllerHome,repoId,requirementId)),
   };
+}
+
+export function autopilotStatusBatch(controllerHome: string, repoId: string, requirementIds: readonly string[]) {
+  const runs = listAutopilotRuns(controllerHome, repoId, 1_000);
+  const runByRequirementId = new Map(runs.map((record) => [record.value.requirementId, record] as const));
+  const allRequirements = listRequirements({ controllerHome }, 1_000);
+  const requirementById = new Map(allRequirements.map((record) => [record.value.requirementId, record] as const));
+  const hasCompleteRequirementScan = allRequirements.length < 1_000;
+  const results = new Map<string, ReturnType<typeof autopilotStatus>>();
+  for (const requirementId of requirementIds) {
+    const run = runByRequirementId.get(requirementId) ?? (runs.length >= 1_000 ? readAutopilotRun(controllerHome, repoId, requirementId) : undefined);
+    const grant = activeAutopilotGrant(controllerHome, repoId, requirementId);
+    const requirementRecord = requirementById.get(requirementId) ?? (hasCompleteRequirementScan ? undefined : readRequirement({ controllerHome }, requirementId));
+    const requirement = requirementRecord ? requirementSemanticView(requirementRecord.value) : undefined;
+    const approvedRevision = grant ? Number(grant.constraints?.requirementRevision) : undefined;
+    results.set(requirementId, {
+      run: run?.value,
+      runRevision: run?.revision,
+      grant,
+      requirementRevision: requirement?.revision,
+      approvedRevision: Number.isFinite(approvedRevision) ? approvedRevision : undefined,
+      requiresReapproval: Boolean(grant && requirement && approvedRevision !== requirement.revision),
+      runtimeActive: activeLoops.has(loopKey(controllerHome, repoId, requirementId)),
+    });
+  }
+  return results;
 }

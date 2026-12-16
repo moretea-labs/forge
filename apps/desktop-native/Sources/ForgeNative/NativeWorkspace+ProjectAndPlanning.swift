@@ -108,13 +108,13 @@ extension NativeWorkspace {
       checkoutBranch = context.checkoutBranch
       checkoutContextLoading = false
       projectRepositoryRefreshRevision &+= 1
-      await loadRepositoryAccess(for: repoId)
-      guard
-        projectRepositoryRequestIsCurrent(
-          requestGeneration, repoId: repoId, requestedCheckoutId: context.checkoutId
-        )
-      else { return }
-      if page != .agent { await loadPage() }
+      if page != .agent {
+        async let accessTask: Void = loadRepositoryAccess(for: repoId)
+        async let pageTask: Void = loadPage()
+        _ = await (accessTask, pageTask)
+      } else {
+        await loadRepositoryAccess(for: repoId)
+      }
     } catch {
       guard
         projectRepositoryRequestIsCurrent(
@@ -151,6 +151,16 @@ extension NativeWorkspace {
       throw ForgeBridgeError.invalidResponse
     }
     return Self.planningRecords(requirementRows: requirementRows, planRows: planRows)
+  }
+
+  func readPlanRecordsOnly(projectId: String?, repoId: String?) async throws -> [ForgeRecord] {
+    let scope = Self.planningScopeArguments(projectId: projectId, repoId: repoId)
+    let planResult = try await ForgeBridge.request("read_project_plan_list", scope)
+    let planData = planResult["data"] as? [String: Any] ?? planResult
+    guard let planRows = planData["plans"] as? [[String: Any]] else {
+      throw ForgeBridgeError.invalidResponse
+    }
+    return Self.planningRecords(requirementRows: [], planRows: planRows)
   }
 
   func beginPlanningPageRefresh() -> Int {
@@ -219,14 +229,23 @@ extension NativeWorkspace {
     let contextGeneration = projectContextGeneration
     let requestGeneration = beginPlanningPageRefresh()
     do {
-      let planning = try await readPlanningRecords(projectId: targetProjectId, repoId: targetRepoId)
+      let planning: [ForgeRecord]
+      if targetPage == .plan {
+        planning = try await readPlanRecordsOnly(
+          projectId: targetProjectId, repoId: targetRepoId
+        )
+      } else {
+        planning = try await readPlanningRecords(
+          projectId: targetProjectId, repoId: targetRepoId
+        )
+      }
       guard
         projectPlanningPageRequestIsCurrent(
           requestGeneration, projectId: targetProjectId, repoId: targetRepoId,
           page: targetPage, contextGeneration: contextGeneration
         )
       else { return }
-      records = targetPage == .requirement ? planning : planning.filter { $0.kind == .plan }
+      records = planning
       planningAutopilotStatuses = [:]
       planningAutopilotStatusError = nil
       detail = ""
@@ -263,28 +282,36 @@ extension NativeWorkspace {
       )
     }
     var result: [ForgeRecord] = []
+    result.reserveCapacity(requirementRows.count + plans.count)
     var emitted = Set<String>()
+    emitted.reserveCapacity(plans.count)
 
     func appendPlanTree(_ owned: [PlanNode], baseDepth: Int) {
+      guard !owned.isEmpty else { return }
       let ids = Set(owned.map(\.id))
-      func appendChildren(parentId: String?, depth: Int) {
-        let children = owned.filter { node in
-          guard !emitted.contains(node.id) else { return false }
-          if let parentId { return node.parentPlanId == parentId }
-          guard let parent = node.parentPlanId else { return true }
-          return !ids.contains(parent)
+      var roots: [PlanNode] = []
+      var childrenByParent: [String: [PlanNode]] = [:]
+      for node in owned {
+        if let parent = node.parentPlanId, ids.contains(parent) {
+          childrenByParent[parent, default: []].append(node)
+        } else {
+          roots.append(node)
         }
-        for node in children {
+      }
+      func appendChildren(_ nodes: [PlanNode], depth: Int) {
+        for node in nodes where !emitted.contains(node.id) {
           emitted.insert(node.id)
           result.append(
             ForgeRecord(
               recordId: node.id, title: node.title, state: "Plan", kind: .plan, depth: depth,
               requirementId: node.requirementId, parentPlanId: node.parentPlanId
             ))
-          appendChildren(parentId: node.id, depth: depth + 1)
+          if let children = childrenByParent[node.id] {
+            appendChildren(children, depth: depth + 1)
+          }
         }
       }
-      appendChildren(parentId: nil, depth: baseDepth)
+      appendChildren(roots, depth: baseDepth)
       // A malformed/cyclic legacy relation must remain visible instead of disappearing.
       for node in owned where !emitted.contains(node.id) {
         emitted.insert(node.id)
@@ -297,6 +324,15 @@ extension NativeWorkspace {
     }
 
     let requirementIds = Set(requirementRows.compactMap { $0["requirementId"] as? String })
+    var plansByRequirementId: [String: [PlanNode]] = [:]
+    var orphanPlans: [PlanNode] = []
+    for plan in plans {
+      if let requirementId = plan.requirementId, requirementIds.contains(requirementId) {
+        plansByRequirementId[requirementId, default: []].append(plan)
+      } else {
+        orphanPlans.append(plan)
+      }
+    }
     for row in requirementRows {
       guard let requirementId = row["requirementId"] as? String else { continue }
       result.append(
@@ -314,13 +350,11 @@ extension NativeWorkspace {
           progressSummary: row["progressSummary"] as? String ?? row["outcomeStatement"] as? String,
           observedUpdatedAt: row["updatedAt"] as? String
         ))
-      appendPlanTree(plans.filter { $0.requirementId == requirementId }, baseDepth: 1)
+      if let owned = plansByRequirementId[requirementId] {
+        appendPlanTree(owned, baseDepth: 1)
+      }
     }
-    appendPlanTree(
-      plans.filter { plan in
-        guard let requirementId = plan.requirementId else { return true }
-        return !requirementIds.contains(requirementId)
-      }, baseDepth: 0)
+    appendPlanTree(orphanPlans, baseDepth: 0)
     return result
   }
 

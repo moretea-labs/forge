@@ -15,6 +15,7 @@ import { buildFacadeResult } from '../../../src/runtime/control-plane/facade';
 import {
   blockingRequirementIds,
   listRequirementsForProject,
+  type ProjectRequirementLookupSnapshot,
 } from '../../../src/runtime/control-plane/facade/requirement-authority';
 import { readPlanContractStore } from '../../../src/runtime/control-plane/facade/plan-contract-store';
 import { listAutopilotRunSummaries } from '../../../src/runtime/autopilot/read-model';
@@ -22,9 +23,11 @@ import { SEMANTIC_SCOPE_KEY } from '../../../src/effects/controller-home';
 import {
   bindRequirementProjectPlacement,
   bindRequirementRepositoryPlacement,
+  listRequirements,
   readRequirement,
   requirementSemanticView,
   REQUIREMENT_STATES,
+  type Requirement,
   type RequirementState,
 } from '../../../src/runtime/control-plane/persistence/requirement-store';
 import {
@@ -120,7 +123,11 @@ function currentPlacements(ctx: MultiRepositoryMcpToolContext, projectId: string
   return placements.filter(({ value }) => value.projectId === projectId).map(({ value }) => value);
 }
 
-function projectView(ctx: MultiRepositoryMcpToolContext, record: ProjectRecord) {
+function projectView(
+  ctx: MultiRepositoryMcpToolContext,
+  record: ProjectRecord,
+  preloadedPlacements?: ProjectPlacement[],
+) {
   const value: ProjectIdentity = record.value;
   return {
     projectId: value.projectId,
@@ -133,17 +140,25 @@ function projectView(ctx: MultiRepositoryMcpToolContext, record: ProjectRecord) 
     ...(value.rootRequirementId ? { rootRequirementId: value.rootRequirementId } : {}),
     revision: record.revision,
     updatedAt: record.updatedAt,
-    placements: currentPlacements(ctx, value.projectId),
+    placements: preloadedPlacements ?? currentPlacements(ctx, value.projectId),
   };
 }
 
-function projectTasks(ctx: MultiRepositoryMcpToolContext, projectId: string) {
-  return listRequirementsForProject({ controllerHome: ctx.controllerHome }, projectId, 1000).map((record) =>
+function projectTasks(
+  ctx: MultiRepositoryMcpToolContext,
+  projectId: string,
+  snapshot?: ProjectRequirementLookupSnapshot,
+) {
+  return listRequirementsForProject({ controllerHome: ctx.controllerHome }, projectId, 1000, snapshot).map((record) =>
     requirementSemanticView(record.value),
   );
 }
 
-function projectTaskSummary(ctx: MultiRepositoryMcpToolContext, tasks: ReturnType<typeof projectTasks>) {
+function projectTaskSummary(
+  ctx: MultiRepositoryMcpToolContext,
+  tasks: ReturnType<typeof projectTasks>,
+  requirementsById?: Map<string, Requirement | undefined>,
+) {
   const taskStatusCounts = Object.fromEntries(REQUIREMENT_STATES.map((status) => [status, 0])) as Record<
     RequirementState,
     number
@@ -154,7 +169,10 @@ function projectTaskSummary(ctx: MultiRepositoryMcpToolContext, tasks: ReturnTyp
     taskStatusCounts[task.status] += 1;
     const priority = task.priority && task.priority in taskPriorityCounts ? task.priority : 'unset';
     taskPriorityCounts[priority] += 1;
-    if (blockingRequirementIds({ controllerHome: ctx.controllerHome }, task.dependsOnRequirementIds).length > 0) {
+    if (
+      blockingRequirementIds({ controllerHome: ctx.controllerHome }, task.dependsOnRequirementIds, requirementsById)
+        .length > 0
+    ) {
       blockedTaskCount += 1;
     }
   }
@@ -207,7 +225,11 @@ function projectRequirementTree(tasks: ReturnType<typeof projectTasks>, complete
 }
 
 function projectRequirements(ctx: MultiRepositoryMcpToolContext, projectId: string, limit: number, offset: number) {
-  const all = projectTasks(ctx, projectId);
+  const rawRecords = listRequirementsForProject({ controllerHome: ctx.controllerHome }, projectId, 1000);
+  const requirementsById = new Map<string, Requirement | undefined>(
+    rawRecords.map((record) => [record.value.requirementId, record.value]),
+  );
+  const all = rawRecords.map((record) => requirementSemanticView(record.value));
   const visible = all.slice(offset, offset + limit);
   // One Plan/Run store read per distinct scope/repository, not per visible task row.
   const planCountsByScope = new Map<string, Map<string, number>>();
@@ -228,7 +250,7 @@ function projectRequirements(ctx: MultiRepositoryMcpToolContext, projectId: stri
     return counts.get(requirement.requirementId) ?? 0;
   };
   return {
-    ...projectTaskSummary(ctx, all),
+    ...projectTaskSummary(ctx, all, requirementsById),
     requirementTree: projectRequirementTree(
       visible,
       offset === 0 && visible.length === all.length && all.length < 1000,
@@ -253,6 +275,7 @@ function projectRequirements(ctx: MultiRepositoryMcpToolContext, projectId: stri
       blockingDependencyIds: blockingRequirementIds(
         { controllerHome: ctx.controllerHome },
         requirement.dependsOnRequirementIds,
+        requirementsById,
       ),
       updatedAt: requirement.updatedAt,
     })),
@@ -438,9 +461,28 @@ export function callRhProjectProjectOperation(
           return direction * compared || left.value.projectId.localeCompare(right.value.projectId);
         });
       const totalCount = filtered.length;
-      const projects = filtered.slice(offset, offset + limit).map((record) => ({
-        ...projectView(ctx, record),
-        ...projectTaskSummary(ctx, projectTasks(ctx, record.value.projectId)),
+      const pageRecords = filtered.slice(offset, offset + limit);
+      const instance = readForgeInstanceIdentity(ctx.controllerHome);
+      const allPlacements = instance ? listProjectPlacements(ctx.controllerHome, instance.instanceId) : [];
+      if (allPlacements.length >= 1_000) throw new Error('PROJECT_PLACEMENT_LOOKUP_LIMIT');
+      const placementsByProjectId = new Map<string, ProjectPlacement[]>();
+      for (const { value } of allPlacements) {
+        const list = placementsByProjectId.get(value.projectId) ?? [];
+        list.push(value);
+        placementsByProjectId.set(value.projectId, list);
+      }
+      const allRequirements = pageRecords.length > 0 ? listRequirements({ controllerHome: ctx.controllerHome }, 1000) : [];
+      const requirementsById = new Map<string, Requirement | undefined>(
+        allRequirements.map((record) => [record.value.requirementId, record.value]),
+      );
+      const lookupSnapshot: ProjectRequirementLookupSnapshot = {
+        allRequirements,
+        allPlacements,
+        plansByRepoId: new Map(),
+      };
+      const projects = pageRecords.map((record) => ({
+        ...projectView(ctx, record, placementsByProjectId.get(record.value.projectId) ?? []),
+        ...projectTaskSummary(ctx, projectTasks(ctx, record.value.projectId, lookupSnapshot), requirementsById),
       }));
       const hasMore = offset + projects.length < totalCount;
       return result(

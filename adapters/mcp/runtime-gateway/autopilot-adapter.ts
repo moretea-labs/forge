@@ -3,6 +3,7 @@ import type { MultiRepositoryMcpToolContext } from '../multi-repository';
 import {
   authorizeAutopilot,
   autopilotStatus,
+  autopilotStatusBatch,
   pauseAutopilot,
   resumeAutopilot,
   revokeAutopilot,
@@ -22,6 +23,63 @@ function requirementId(args: Record<string, unknown>): string {
   return value;
 }
 
+function requirementIds(args: Record<string, unknown>): string[] {
+  if (!Array.isArray(args.requirement_ids)) throw new Error('AUTOPILOT_REQUIREMENT_IDS_REQUIRED');
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const item of args.requirement_ids) {
+    if (typeof item !== 'string') throw new Error('AUTOPILOT_REQUIREMENT_IDS_INVALID');
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 256) throw new Error('AUTOPILOT_REQUIREMENT_IDS_INVALID');
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      unique.push(trimmed);
+    }
+  }
+  if (unique.length === 0 || unique.length > 100) throw new Error('AUTOPILOT_REQUIREMENT_IDS_INVALID');
+  return unique;
+}
+
+function buildAutopilotStatusPayload(
+  current: ReturnType<typeof autopilotStatus>,
+  provider: Awaited<ReturnType<typeof autopilotProviderReadinessAsync>>,
+  activeCheckoutId: string,
+) {
+  const policy =
+    current.grant?.constraints ??
+    current.run?.policy ??
+    (provider.profile
+      ? defaultAutopilotPolicy({
+          endpoint: provider.profile.endpoint,
+          protocol: provider.profile.protocol,
+          model: provider.profile.model,
+        })
+      : undefined);
+  const requiresReapproval =
+    current.requiresReapproval ||
+    Boolean(current.run && current.run.requirementRevision !== current.requirementRevision) ||
+    Boolean(current.run && current.run.checkoutId !== activeCheckoutId) ||
+    Boolean(current.run && (!current.grant || current.run.grantId !== current.grant.grantId)) ||
+    Boolean(current.grant && String(current.grant.constraints?.checkoutId ?? '') !== activeCheckoutId);
+  return {
+    ...current,
+    policy,
+    requiresReapproval,
+    providerReady: provider.ready,
+    providerBlocker: provider.blocker,
+    providerEndpoint: provider.profile?.endpoint,
+    providerProtocol: provider.profile?.protocol,
+    providerModel: provider.profile?.model,
+    providerProfileSource: provider.profile?.source,
+    authority: {
+      approval: 'canonical-authorization-grant',
+      execution: 'runtime-autopilot',
+      semantic: 'requirement-plan',
+      sourceProgress: 'github-project-issue',
+    },
+  };
+}
+
 export async function callAutopilotAdapter(
   ctx: MultiRepositoryMcpToolContext,
   name: string,
@@ -35,6 +93,37 @@ export async function callAutopilotAdapter(
       ? requestedOperation.slice('autopilot_'.length)
       : requestedOperation || 'status';
     const repository = selected(ctx, args);
+    if (operation === 'statuses') {
+      const ids = requirementIds(args);
+      const batch = autopilotStatusBatch(ctx.controllerHome, repository.repoId, ids);
+      const providerCache = new Map<string, Awaited<ReturnType<typeof autopilotProviderReadinessAsync>>>();
+      const getProvider = async (pinnedProfile: Parameters<typeof autopilotProviderReadiness>[0]) => {
+        const key = pinnedProfile
+          ? `${pinnedProfile.endpoint}\0${pinnedProfile.protocol}\0${pinnedProfile.model}`
+          : '';
+        let cached = providerCache.get(key);
+        if (!cached) {
+          cached = await autopilotProviderReadinessAsync(pinnedProfile);
+          providerCache.set(key, cached);
+        }
+        return cached;
+      };
+      const statuses: Record<string, ReturnType<typeof buildAutopilotStatusPayload>> = {};
+      for (const id of ids) {
+        const current = batch.get(id)!;
+        const pinned = current.grant?.constraints ?? current.run?.policy;
+        const pinnedProfile: Parameters<typeof autopilotProviderReadiness>[0] =
+          pinned &&
+          typeof pinned.endpoint === 'string' &&
+          typeof pinned.model === 'string' &&
+          (pinned.protocol === 'responses' || pinned.protocol === 'chat_completions')
+            ? { endpoint: pinned.endpoint, model: pinned.model, protocol: pinned.protocol }
+            : undefined;
+        const provider = await getProvider(pinnedProfile);
+        statuses[id] = buildAutopilotStatusPayload(current, provider, repository.activeCheckoutId);
+      }
+      return result({ statuses });
+    }
     const reqId = requirementId(args);
     switch (operation) {
       case 'status': {
@@ -48,39 +137,7 @@ export async function callAutopilotAdapter(
             ? { endpoint: pinned.endpoint, model: pinned.model, protocol: pinned.protocol }
             : undefined;
         const provider = await autopilotProviderReadinessAsync(pinnedProfile);
-        const policy =
-          current.grant?.constraints ??
-          current.run?.policy ??
-          (provider.profile
-            ? defaultAutopilotPolicy({
-                endpoint: provider.profile.endpoint,
-                protocol: provider.profile.protocol,
-                model: provider.profile.model,
-              })
-            : undefined);
-        const requiresReapproval =
-          current.requiresReapproval ||
-          Boolean(current.run && current.run.requirementRevision !== current.requirementRevision) ||
-          Boolean(current.run && current.run.checkoutId !== repository.activeCheckoutId) ||
-          Boolean(current.run && (!current.grant || current.run.grantId !== current.grant.grantId)) ||
-          Boolean(current.grant && String(current.grant.constraints?.checkoutId ?? '') !== repository.activeCheckoutId);
-        return result({
-          ...current,
-          policy,
-          requiresReapproval,
-          providerReady: provider.ready,
-          providerBlocker: provider.blocker,
-          providerEndpoint: provider.profile?.endpoint,
-          providerProtocol: provider.profile?.protocol,
-          providerModel: provider.profile?.model,
-          providerProfileSource: provider.profile?.source,
-          authority: {
-            approval: 'canonical-authorization-grant',
-            execution: 'runtime-autopilot',
-            semantic: 'requirement-plan',
-            sourceProgress: 'github-project-issue',
-          },
-        });
+        return result(buildAutopilotStatusPayload(current, provider, repository.activeCheckoutId));
       }
       case 'authorize': {
         const provider = autopilotProviderReadiness();

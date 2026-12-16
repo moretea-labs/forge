@@ -1355,6 +1355,18 @@ async fn read_project_autopilot_statuses(
             unique_ids.push(requirement_id);
         }
     }
+    if let Ok(batch_result) = call_project_semantics_tool(json!({
+        "repo_id": repo_id,
+        "checkout_id": checkout_id,
+        "requirement_ids": unique_ids,
+        "operation": "autopilot_statuses",
+        "request_id": request_id("project-autopilot-statuses-batch")
+    })).await {
+        let data = semantic_facade_data(batch_result);
+        if data.get("statuses").is_some_and(Value::is_object) {
+            return Ok(data);
+        }
+    }
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     let mut join_set = tokio::task::JoinSet::new();
     for requirement_id in unique_ids {

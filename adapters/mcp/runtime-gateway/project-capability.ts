@@ -31,6 +31,7 @@ const READ_ONLY_PROJECT_OPERATIONS = new Set<RhProjectOperation>([
   'requirement_manifest',
   'requirement_get',
   'autopilot_status',
+  'autopilot_statuses',
   'plan_get',
   'plan_list',
   'schedule_list',

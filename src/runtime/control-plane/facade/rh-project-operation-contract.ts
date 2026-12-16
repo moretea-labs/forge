@@ -27,6 +27,7 @@ export const RH_PROJECT_OPERATIONS = [
   'requirement_revise',
   'requirement_promote_candidate',
   'autopilot_status',
+  'autopilot_statuses',
   'autopilot_authorize',
   'autopilot_start',
   'autopilot_pause',

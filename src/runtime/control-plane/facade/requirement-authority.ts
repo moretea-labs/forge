@@ -19,9 +19,19 @@ import { readForgeInstanceIdentity } from '../../../../packages/kernel/identity/
 import { listProjectPlacements } from '../workspace/workspace-store';
 
 /** Read-only dependency readiness from canonical Requirement records. */
-export function blockingRequirementIds(options: RequirementStoreOptions, dependencyIds: readonly string[]): string[] {
+export function blockingRequirementIds(
+  options: RequirementStoreOptions,
+  dependencyIds: readonly string[],
+  requirementsById?: Map<string, Requirement | undefined>,
+): string[] {
   return dependencyIds.filter((dependencyId) => {
-    const dependency = readRequirement(options, dependencyId)?.value;
+    let dependency: Requirement | undefined;
+    if (requirementsById && requirementsById.has(dependencyId)) {
+      dependency = requirementsById.get(dependencyId);
+    } else {
+      dependency = readRequirement(options, dependencyId)?.value;
+      requirementsById?.set(dependencyId, dependency);
+    }
     return !dependency || requirementSemanticView(dependency).status !== 'done';
   });
 }
@@ -139,14 +149,21 @@ export function admitRequirement(
   }
 }
 
+export interface ProjectRequirementLookupSnapshot {
+  allRequirements?: ReturnType<typeof listRequirements>;
+  allPlacements?: ReturnType<typeof listProjectPlacements>;
+  plansByRepoId?: Map<string, readonly PlanContract[]>;
+}
+
 export function listRequirementsForRepository(
   options: RequirementStoreOptions,
   repoIdInput?: string,
   limit = 500,
   plans?: readonly PlanContract[],
+  allRequirements?: ReturnType<typeof listRequirements>,
 ) {
   const repoId = String(repoIdInput ?? '').trim();
-  const all = listRequirements(options, 1000);
+  const all = allRequirements ?? listRequirements(options, 1000);
   if (!repoId) return all.slice(0, limit);
   // Reuse the board's canonical Plan snapshot instead of rematerializing rows.
   const relatedRequirementIds = new Set(
@@ -171,10 +188,15 @@ export function listRequirementsForRepository(
  * Legacy Plan-linked Requirements remain visible, but explicit placement on a
  * different Project or repository is never misattributed.
  */
-export function listRequirementsForProject(options: RequirementStoreOptions, projectIdInput: string, limit = 1000) {
+export function listRequirementsForProject(
+  options: RequirementStoreOptions,
+  projectIdInput: string,
+  limit = 1000,
+  snapshot?: ProjectRequirementLookupSnapshot,
+) {
   const projectId = String(projectIdInput ?? '').trim();
   if (!projectId) throw new Error('REQUIREMENT_PROJECT_REQUIRED');
-  const all = listRequirements(options, 1000);
+  const all = snapshot?.allRequirements ?? listRequirements(options, 1000);
   if (all.length >= 1000) throw new Error('REQUIREMENT_PROJECT_TASK_LOOKUP_LIMIT');
 
   const byId = new Map(
@@ -183,14 +205,26 @@ export function listRequirementsForProject(options: RequirementStoreOptions, pro
       .map((record) => [record.value.requirementId, record] as const),
   );
 
-  const instance = readForgeInstanceIdentity(options.controllerHome);
-  if (instance) {
-    const allPlacements = listProjectPlacements(options.controllerHome, instance.instanceId);
+  let allPlacements = snapshot?.allPlacements;
+  if (allPlacements === undefined) {
+    const instance = readForgeInstanceIdentity(options.controllerHome);
+    if (instance) {
+      allPlacements = listProjectPlacements(options.controllerHome, instance.instanceId);
+    }
+  }
+  if (allPlacements) {
     if (allPlacements.length >= 1000) throw new Error('PROJECT_PLACEMENT_LOOKUP_LIMIT');
-    for (const placement of allPlacements.filter(({ value }) => value.projectId === projectId)) {
-      for (const record of listRequirementsForRepository(options, placement.value.repositoryId, 1000)) {
+    for (const placement of allPlacements) {
+      if (placement.value.projectId !== projectId) continue;
+      const repoId = placement.value.repositoryId;
+      let repoPlans = snapshot?.plansByRepoId?.get(repoId);
+      if (repoPlans === undefined) {
+        repoPlans = readPlanContractStore({ controllerHome: options.controllerHome, repoId }).contracts;
+        snapshot?.plansByRepoId?.set(repoId, repoPlans);
+      }
+      for (const record of listRequirementsForRepository(options, repoId, 1000, repoPlans, all)) {
         if (record.value.projectId && record.value.projectId !== projectId) continue;
-        if (record.value.repoId && record.value.repoId !== placement.value.repositoryId) continue;
+        if (record.value.repoId && record.value.repoId !== repoId) continue;
         byId.set(record.value.requirementId, record);
       }
     }

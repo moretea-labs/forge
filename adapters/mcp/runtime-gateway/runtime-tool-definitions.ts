@@ -538,6 +538,12 @@ export const runtimeToolDefinitions: McpToolDefinition[] = [
         description:
           'Stable Requirement identity for Requirement operations, project_attach_requirement, Autopilot operations, Plan provenance, or optional Workflow semantic guard.',
       },
+      requirement_ids: {
+        type: 'array',
+        maxItems: 100,
+        items: { type: 'string', minLength: 1, maxLength: 256 },
+        description: 'Batch Requirement identities for autopilot_statuses.',
+      },
       requirement_parent_id: {
         type: 'string',
         maxLength: 160,

@@ -62,8 +62,20 @@ export async function callRhProjectPlanOperation(
 
   if (operation === 'plan_list') {
     const limit = Math.max(1, Math.min(Math.trunc(typeof args.limit === 'number' ? args.limit : 20), 100));
+    const projectRequirementIds = projectId
+      ? new Set(
+          listRequirementsForProject({ controllerHome: store.controllerHome }, projectId, 1_000)
+            .filter(({ value }) => (store.repoId ? value.repoId === store.repoId : !value.repoId))
+            .map(({ value }) => value.requirementId),
+        )
+      : undefined;
     const plans = listPlanContracts({ ...store, status: 'active', limit: 100 })
-      .filter(belongsToRequestedProject)
+      .filter((plan) =>
+        !projectId
+          ? true
+          : plan.scopeKey === projectId &&
+            Boolean(plan.requirementId && projectRequirementIds?.has(plan.requirementId)),
+      )
       .slice(0, limit);
     const summaries = plans.map((plan) => {
       const semantic = planSemanticView(plan);
