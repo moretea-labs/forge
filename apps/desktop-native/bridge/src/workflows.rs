@@ -73,7 +73,7 @@ fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
         .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    let temp = path.with_extension("json.tmp");
+    let temp = unique_atomic_temp_path(path);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .truncate(true)
@@ -85,9 +85,12 @@ fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<
         "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
         "policies": policies
     });
-    file.write_all(payload.to_string().as_bytes())
-        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
-    fs::rename(&temp, path).map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    if file.write_all(payload.to_string().as_bytes()).is_err()
+        || fs::rename(&temp, path).is_err()
+    {
+        let _ = fs::remove_file(&temp);
+        return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED".into());
+    }
     Ok(())
 }
 
@@ -113,6 +116,12 @@ pub(super) fn save_workflow_policy_to_path(
     if clean_notes.as_ref().is_some_and(|value| value.len() > 500) {
         return Err("FORGE_DESKTOP_WORKFLOW_POLICY_NOTES_TOO_LONG".into());
     }
+    static WORKFLOW_POLICY_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+        std::sync::OnceLock::new();
+    let _guard = WORKFLOW_POLICY_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
     let mut rows = load_workflow_policies_from_path(path)?;
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -172,11 +181,21 @@ pub(super) fn save_workflow_policy(
 }
 
 fn synthesize_workflow_graph_from_file(path: &str) -> Option<Value> {
-    let meta = fs::metadata(path).ok()?;
+    let candidate = PathBuf::from(path);
+    if candidate.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    let home = controller_home().ok()?;
+    let canonical = fs::canonicalize(&candidate).ok()?;
+    let canonical_home = fs::canonicalize(&home).unwrap_or(home);
+    if !path_within(&canonical, &canonical_home) {
+        return None;
+    }
+    let meta = fs::metadata(&canonical).ok()?;
     if meta.len() > 512 * 1024 {
         return None;
     }
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = fs::read_to_string(&canonical).ok()?;
     let doc: Value = serde_json::from_str(&raw).ok()?;
     if let Some(graph) = doc.get("graph").filter(|v| v.is_object()) {
         if graph

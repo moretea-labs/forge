@@ -2,17 +2,24 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
 pub(crate) const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
+const MCP_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+static REQUEST_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn request_id(prefix: &str) -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    format!("forge-desktop-{prefix}-{}-{millis}", std::process::id())
+    let seq = REQUEST_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("forge-desktop-{prefix}-{}-{millis}-{seq}", std::process::id())
 }
 
 pub(crate) fn parse_mcp_payload(
@@ -20,19 +27,49 @@ pub(crate) fn parse_mcp_payload(
     content_type: &str,
     error_prefix: &str,
 ) -> Result<Value, String> {
-    let source = if content_type.contains("text/event-stream") {
-        body.lines()
-            .filter_map(|line| line.strip_prefix("data:").map(str::trim))
-            .find(|data| !data.is_empty() && *data != "[DONE]")
-            .ok_or_else(|| format!("{error_prefix}_RESPONSE_INVALID"))?
-    } else {
-        body.trim()
-    };
-    serde_json::from_str(source).map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))
+    if content_type.to_ascii_lowercase().contains("text/event-stream") {
+        let mut last_valid: Option<Value> = None;
+        let mut event_data_lines: Vec<&str> = Vec::new();
+        let flush_event = |lines: &mut Vec<&str>| -> Option<Value> {
+            if lines.is_empty() {
+                return None;
+            }
+            let joined = lines.join("\n");
+            lines.clear();
+            let trimmed = joined.trim();
+            if trimmed.is_empty() || trimmed == "[DONE]" {
+                return None;
+            }
+            serde_json::from_str::<Value>(trimmed).ok()
+        };
+
+        for raw_line in body.lines() {
+            let line = raw_line.trim_end_matches('\r');
+            if line.is_empty() {
+                if let Some(val) = flush_event(&mut event_data_lines) {
+                    if val.get("result").is_some() || val.get("error").is_some() {
+                        return Ok(val);
+                    }
+                    last_valid = Some(val);
+                }
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                event_data_lines.push(rest.trim_start());
+            }
+        }
+        if let Some(val) = flush_event(&mut event_data_lines) {
+            if val.get("result").is_some() || val.get("error").is_some() {
+                return Ok(val);
+            }
+            last_valid = Some(val);
+        }
+        return last_valid.ok_or_else(|| format!("{error_prefix}_RESPONSE_INVALID"));
+    }
+
+    serde_json::from_str(body.trim()).map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))
 }
 
 async fn read_mcp_payload(
-    response: reqwest::Response,
+    mut response: reqwest::Response,
     error_prefix: &str,
 ) -> Result<Value, String> {
     let content_type = response
@@ -41,16 +78,76 @@ async fn read_mcp_payload(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let payload = response
-        .bytes()
+    let mut payload = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))?;
-    if payload.len() > 8 * 1024 * 1024 {
-        return Err(format!("{error_prefix}_RESPONSE_TOO_LARGE"));
+        .map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))?
+    {
+        if payload.len().saturating_add(chunk.len()) > MCP_MAX_RESPONSE_BYTES {
+            return Err(format!("{error_prefix}_RESPONSE_TOO_LARGE"));
+        }
+        payload.extend_from_slice(&chunk);
     }
     let body =
         std::str::from_utf8(&payload).map_err(|_| format!("{error_prefix}_RESPONSE_INVALID"))?;
     parse_mcp_payload(body, &content_type, error_prefix)
+}
+
+pub(crate) fn is_idempotent_mcp_call(name: &str, arguments: &Value) -> bool {
+    match name {
+        "repository_list"
+        | "repository_get"
+        | "read_repository_file"
+        | "rh_status"
+        | "rh_context"
+        | "result_read"
+        | "result_search"
+        | "process_get"
+        | "process_logs"
+        | "process_wait"
+        | "runtime_cleanup_preview"
+        | "recovery_status"
+        | "recovery_verify" => true,
+        "rh_inbox" => arguments.get("operation").and_then(Value::as_str) == Some("list"),
+        "rh_access" => matches!(
+            arguments.get("operation").and_then(Value::as_str),
+            Some("status" | "credential_status" | "get")
+        ),
+        "plugin_action_execute" => matches!(
+            arguments.get("action_id").and_then(Value::as_str),
+            Some("list_plugins" | "list_capability_authorizations" | "get_plugin" | "status")
+        ),
+        "capability_execute" => {
+            let cap = arguments.get("capability_id").and_then(Value::as_str).unwrap_or("");
+            let action = arguments.get("action").and_then(Value::as_str).unwrap_or("");
+            matches!(
+                action,
+                "list"
+                    | "get"
+                    | "status"
+                    | "diff"
+                    | "overview"
+                    | "catalog"
+                    | "subsystem_ui"
+                    | "requirement_list"
+                    | "requirement_get"
+                    | "requirement_manifest"
+                    | "plan_list"
+                    | "plan_get"
+                    | "project_list"
+                    | "project_get"
+                    | "project_resolve"
+                    | "autopilot_status"
+                    | "autopilot_statuses"
+                    | "list_schedules"
+                    | "list_plugins"
+                    | "list_event_rules"
+                    | "get_config"
+            ) || (cap == "controller.cognition" && matches!(action, "get" | "recall" | "audit"))
+        }
+        _ => false,
+    }
 }
 
 struct PooledMcpSession {
@@ -62,14 +159,13 @@ struct PooledMcpSession {
 const MCP_SESSION_POOL_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn shared_mcp_http_client(error_prefix: &str) -> Result<&'static reqwest::Client, String> {
-    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
-        std::sync::OnceLock::new();
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(90))
                 .redirect(reqwest::redirect::Policy::none())
-                .pool_max_idle_per_host(8)
+                .pool_max_idle_per_host(12)
                 .build()
                 .map_err(|_| "MCP_CLIENT_FAILED".to_string())
         })
@@ -78,9 +174,25 @@ fn shared_mcp_http_client(error_prefix: &str) -> Result<&'static reqwest::Client
 }
 
 fn mcp_session_pool() -> &'static tokio::sync::Mutex<HashMap<String, PooledMcpSession>> {
-    static POOL: std::sync::OnceLock<tokio::sync::Mutex<HashMap<String, PooledMcpSession>>> =
-        std::sync::OnceLock::new();
+    static POOL: OnceLock<tokio::sync::Mutex<HashMap<String, PooledMcpSession>>> = OnceLock::new();
     POOL.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+fn mcp_handshake_locks() -> &'static tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>
+{
+    static LOCKS: OnceLock<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    LOCKS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+async fn handshake_lock_for(pool_key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut map = mcp_handshake_locks().lock().await;
+    if map.len() > 32 {
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
+    map.entry(pool_key.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
 }
 
 fn mcp_pool_key(endpoint: &str, token: &str) -> String {
@@ -190,10 +302,12 @@ async fn handshake_mcp_session(
     .send()
     .await
     .map_err(|_| format!("{error_prefix}_UNREACHABLE"))?;
-    if !notified.status().is_success() {
+    let notified_status = notified.status();
+    let _ = notified.bytes().await;
+    if !notified_status.is_success() {
         return Err(format!(
             "{error_prefix}_INITIALIZED_HTTP_{}",
-            notified.status().as_u16()
+            notified_status.as_u16()
         ));
     }
     Ok((session_id, negotiated_version))
@@ -209,6 +323,7 @@ async fn invoke_mcp_tools_call(
     session_id: Option<&str>,
     error_prefix: &str,
     allow_session_retry: bool,
+    idempotent: bool,
 ) -> Result<Value, McpCallFailure> {
     let response = build_mcp_post(
         client,
@@ -226,19 +341,25 @@ async fn invoke_mcp_tools_call(
     .timeout(std::time::Duration::from_secs(90))
     .send()
     .await
-    .map_err(|_| {
-        if allow_session_retry {
+    .map_err(|err| {
+        // Never replay non-idempotent writes or timed-out calls on transport failure.
+        if allow_session_retry && idempotent && !err.is_timeout() && err.is_connect() {
             McpCallFailure::SessionInvalid
+        } else if err.is_timeout() {
+            McpCallFailure::Other(format!("{error_prefix}_TIMEOUT"))
         } else {
             McpCallFailure::Other(format!("{error_prefix}_UNREACHABLE"))
         }
     })?;
 
     let status = response.status();
-    if allow_session_retry && matches!(status.as_u16(), 401 | 403 | 404 | 410) {
+    // Only 404/410 indicate an expired/unknown MCP session; never treat 401/403 as session retry.
+    if allow_session_retry && matches!(status.as_u16(), 404 | 410) {
+        let _ = response.bytes().await;
         return Err(McpCallFailure::SessionInvalid);
     }
     if !status.is_success() {
+        let _ = response.bytes().await;
         return Err(McpCallFailure::Other(format!(
             "{error_prefix}_HTTP_{}",
             status.as_u16()
@@ -296,6 +417,46 @@ async fn invoke_mcp_tools_call(
         .map_err(|_| McpCallFailure::Other(format!("{error_prefix}_TOOL_RESULT_INVALID")))
 }
 
+async fn lookup_pooled_session(pool_key: &str) -> Option<(String, String)> {
+    let mut pool = mcp_session_pool().lock().await;
+    if let Some(entry) = pool.get(pool_key) {
+        if entry.last_used.elapsed() < MCP_SESSION_POOL_TTL {
+            return Some((entry.session_id.clone(), entry.protocol_version.clone()));
+        }
+        pool.remove(pool_key);
+    }
+    None
+}
+
+async fn ensure_pooled_session(
+    client: &reqwest::Client,
+    endpoint: &str,
+    token: &str,
+    pool_key: &str,
+    error_prefix: &str,
+) -> Result<(Option<String>, String), String> {
+    let lock = handshake_lock_for(pool_key).await;
+    let _guard = lock.lock().await;
+    if let Some((sid, version)) = lookup_pooled_session(pool_key).await {
+        return Ok((Some(sid), version));
+    }
+    let (session_id, negotiated_version) =
+        handshake_mcp_session(client, endpoint, token, error_prefix).await?;
+    if let Some(ref sid) = session_id {
+        let mut pool = mcp_session_pool().lock().await;
+        pool.retain(|_, entry| entry.last_used.elapsed() < MCP_SESSION_POOL_TTL);
+        pool.insert(
+            pool_key.to_string(),
+            PooledMcpSession {
+                session_id: sid.clone(),
+                protocol_version: negotiated_version.clone(),
+                last_used: std::time::Instant::now(),
+            },
+        );
+    }
+    Ok((session_id, negotiated_version))
+}
+
 pub(crate) async fn call_mcp_tool(
     endpoint: &str,
     token: &str,
@@ -305,22 +466,9 @@ pub(crate) async fn call_mcp_tool(
 ) -> Result<Value, String> {
     let client = shared_mcp_http_client(error_prefix)?;
     let pool_key = mcp_pool_key(endpoint, token);
+    let idempotent = is_idempotent_mcp_call(name, &arguments);
 
-    let cached = {
-        let mut pool = mcp_session_pool().lock().await;
-        if let Some(entry) = pool.get(&pool_key) {
-            if entry.last_used.elapsed() < MCP_SESSION_POOL_TTL {
-                Some((entry.session_id.clone(), entry.protocol_version.clone()))
-            } else {
-                pool.remove(&pool_key);
-                None
-            }
-        } else {
-            None
-        }
-    };
-
-    if let Some((session_id, version)) = cached {
+    if let Some((session_id, version)) = lookup_pooled_session(&pool_key).await {
         match invoke_mcp_tools_call(
             client,
             endpoint,
@@ -331,6 +479,7 @@ pub(crate) async fn call_mcp_tool(
             Some(&session_id),
             error_prefix,
             true,
+            idempotent,
         )
         .await
         {
@@ -357,18 +506,7 @@ pub(crate) async fn call_mcp_tool(
     }
 
     let (session_id, negotiated_version) =
-        handshake_mcp_session(client, endpoint, token, error_prefix).await?;
-    if let Some(ref sid) = session_id {
-        let mut pool = mcp_session_pool().lock().await;
-        pool.insert(
-            pool_key,
-            PooledMcpSession {
-                session_id: sid.clone(),
-                protocol_version: negotiated_version.clone(),
-                last_used: std::time::Instant::now(),
-            },
-        );
-    }
+        ensure_pooled_session(client, endpoint, token, &pool_key, error_prefix).await?;
 
     invoke_mcp_tools_call(
         client,
@@ -380,6 +518,7 @@ pub(crate) async fn call_mcp_tool(
         session_id.as_deref(),
         error_prefix,
         false,
+        idempotent,
     )
     .await
     .map_err(|failure| match failure {

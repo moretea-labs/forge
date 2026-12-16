@@ -22,11 +22,19 @@ pub(super) fn project_plugin_authorizations(
             authorizations.push(row.clone());
         }
     }
+    let truncated = payload
+        .pointer("/result/result/truncated")
+        .or_else(|| payload.pointer("/result/truncated"))
+        .or_else(|| payload.pointer("/result/data/truncated"))
+        .or_else(|| payload.pointer("/data/truncated"))
+        .or_else(|| payload.get("truncated"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let total_count = authorizations.len();
     Ok(json!({
         "authorizations": authorizations,
         "totalCount": total_count,
-        "truncated": false
+        "truncated": truncated
     }))
 }
 
@@ -36,7 +44,7 @@ pub(super) async fn read_plugin_authorizations(plugin_id: String) -> Result<Valu
         json!({
             "plugin_id": "plugin_management",
             "action_id": "list_capability_authorizations",
-            "arguments": {},
+            "arguments": { "plugin_id": plugin_id },
             "request_id": request_id("plugin-authorizations-read")
         }),
     )

@@ -1,10 +1,6 @@
 use super::*;
 
 pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Result<Value, String> {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
     match tool_name {
         "forge_task_list" => {
             let limit = arguments
@@ -15,13 +11,22 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
             let query = arguments
                 .get("query")
                 .and_then(Value::as_str)
-                .map(|s| s.trim().to_lowercase())
+                .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            let mut list_args = json!({
+                "limit": limit,
+                "offset": 0,
+                "sort_by": "updated_at",
+                "sort_order": "desc"
+            });
+            if let Some(ref q) = query {
+                list_args["search_query"] = json!(q);
+            }
             let receipt = call_runtime_tool("capability_execute", json!({
                 "capability_id": "controller.project_semantics",
                 "action": "requirement_list",
-                "arguments": { "limit": 50, "offset": 0, "sort_by": "created_at", "sort_order": "desc" },
-                "request_id": format!("bot-task-list-{}-{nonce}", std::process::id()),
+                "arguments": list_args,
+                "request_id": request_id("bot-task-list"),
             })).await?;
             let data = semantic_facade_data(receipt);
             let rows = data
@@ -29,10 +34,11 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            let query_lower = query.as_deref().map(str::to_lowercase);
             let filtered: Vec<Value> = rows
                 .into_iter()
                 .filter(|row| {
-                    let Some(ref q) = query else {
+                    let Some(ref q) = query_lower else {
                         return true;
                     };
                     let id = row
@@ -88,7 +94,10 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("REQ-BOT-{}-{nonce}", std::process::id()));
+                .unwrap_or_else(|| {
+                    let unique = request_id("bot");
+                    format!("REQ-BOT-{unique}")
+                });
             let mut action_args = json!({
                 "requirement_id": req_id,
                 "requirement_title": title,
@@ -113,7 +122,7 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
                     "capability_id": "controller.project_semantics",
                     "action": "requirement_create",
                     "arguments": action_args,
-                    "request_id": format!("bot-task-admit-{}-{nonce}", std::process::id()),
+                    "request_id": request_id("bot-task-admit"),
                 }),
             )
             .await?;
@@ -170,7 +179,7 @@ pub(super) async fn run_bot_task_tool(tool_name: &str, arguments: Value) -> Resu
                     "capability_id": "controller.project_semantics",
                     "action": "requirement_revise",
                     "arguments": action_args,
-                    "request_id": format!("bot-task-revise-{}-{nonce}", std::process::id()),
+                    "request_id": request_id("bot-task-revise"),
                 }),
             )
             .await?;

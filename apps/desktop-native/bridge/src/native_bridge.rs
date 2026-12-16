@@ -180,6 +180,8 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "read_global_requirements" | "read_global_requirement_detail" => {
             global_activity::read(operation, args).await
         }
+        "create_global_requirement" => global_activity::create(args).await,
+        "revise_global_requirement" => global_activity::revise(args).await,
         "read_global_task_execution" => global_activity::execution(args).await,
         "read_project_requirement_list" => {
             read_project_requirement_list(

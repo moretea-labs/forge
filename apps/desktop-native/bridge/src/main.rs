@@ -120,17 +120,81 @@ fn path_within(path: &Path, root: &Path) -> bool {
     path == root || path.strip_prefix(root).is_ok()
 }
 
-async fn call_runtime_tool(name: &str, arguments: Value) -> Result<Value, String> {
+fn unique_atomic_temp_path(path: &Path) -> PathBuf {
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pid = std::process::id();
+    let stem = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("store.json");
+    path.with_file_name(format!(".{stem}.{pid}.{seq}.tmp"))
+}
+
+fn local_json_store_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+struct CachedRuntimeEndpoint {
+    controller_home: PathBuf,
+    endpoint: String,
+    token: String,
+    cached_at: std::time::Instant,
+}
+
+fn runtime_endpoint_cache() -> &'static std::sync::Mutex<Option<CachedRuntimeEndpoint>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedRuntimeEndpoint>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn invalidate_runtime_endpoint_cache() {
+    if let Ok(mut guard) = runtime_endpoint_cache().lock() {
+        *guard = None;
+    }
+}
+
+fn resolve_runtime_endpoint_and_token() -> Result<(String, String), String> {
+    let home = controller_home()?;
+    if let Ok(guard) = runtime_endpoint_cache().lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.controller_home == home
+                && entry.cached_at.elapsed() < std::time::Duration::from_secs(3)
+            {
+                return Ok((entry.endpoint.clone(), entry.token.clone()));
+            }
+        }
+    }
     let config = runtime_config()?;
     let token = fs::read_to_string(&config.auth_token_file)
         .map_err(|_| "FORGE_DESKTOP_RUNTIME_TOKEN_UNAVAILABLE".to_string())?;
-    let token = token.trim();
+    let token = token.trim().to_string();
     if token.is_empty() {
         return Err("FORGE_DESKTOP_RUNTIME_TOKEN_EMPTY".to_string());
     }
     let host = if config.host == "::1" { "[::1]" } else { config.host.as_str() };
     let endpoint = format!("http://{host}:{}/mcp", config.port);
-    call_mcp_tool(&endpoint, token, name, arguments, "FORGE_DESKTOP_RUNTIME").await
+    if let Ok(mut guard) = runtime_endpoint_cache().lock() {
+        *guard = Some(CachedRuntimeEndpoint {
+            controller_home: home,
+            endpoint: endpoint.clone(),
+            token: token.clone(),
+            cached_at: std::time::Instant::now(),
+        });
+    }
+    Ok((endpoint, token))
+}
+
+async fn call_runtime_tool(name: &str, arguments: Value) -> Result<Value, String> {
+    let (endpoint, token) = resolve_runtime_endpoint_and_token()?;
+    let result = call_mcp_tool(&endpoint, &token, name, arguments, "FORGE_DESKTOP_RUNTIME").await;
+    if let Err(ref err) = result {
+        if err.contains("_HTTP_401") || err.contains("_UNREACHABLE") {
+            invalidate_runtime_endpoint_cache();
+        }
+    }
+    result
 }
 
 async fn call_project_semantics_tool(mut payload: Value) -> Result<Value, String> {
@@ -891,34 +955,71 @@ fn merge_user_request_projections(
 
 #[tauri::command]
 async fn read_user_requests(repo_id: Option<String>) -> Result<Value, String> {
-    let global_scoped = call_runtime_tool("rh_inbox", json!({
-        "operation": "list",
-        "scope": "global",
-        "detail_level": "summary",
-        "limit": 100,
-        "request_id": request_id("user-requests-global-list")
-    })).await;
+    let normalized_repo = repo_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let global_fut = call_runtime_tool(
+        "rh_inbox",
+        json!({
+            "operation": "list",
+            "scope": "global",
+            "detail_level": "summary",
+            "limit": 100,
+            "request_id": request_id("user-requests-global-list")
+        }),
+    );
+    let repo_fut = async {
+        match normalized_repo {
+            Some(ref rid) => Some(
+                call_runtime_tool(
+                    "rh_inbox",
+                    json!({
+                        "repo_id": rid,
+                        "operation": "list",
+                        "detail_level": "summary",
+                        "limit": 100,
+                        "request_id": request_id("user-requests-repository-list")
+                    }),
+                )
+                .await,
+            ),
+            None => None,
+        }
+    };
+    let (global_scoped, repo_outcome) = tokio::join!(global_fut, repo_fut);
     let (global_result, global_scope_supported) = match global_scoped {
-        Ok(result) if semantic_facade_data(result.clone())
-            .get("scope").and_then(Value::as_str) == Some("global") => (result, true),
+        Ok(result)
+            if semantic_facade_data(result.clone())
+                .get("scope")
+                .and_then(Value::as_str)
+                == Some("global") =>
+        {
+            (result, true)
+        }
+        Err(ref err)
+            if err.contains("TIMEOUT")
+                || err.contains("UNREACHABLE")
+                || err.contains("_HTTP_5")
+                || err.contains("_HTTP_401") =>
+        {
+            return Err(err.clone());
+        }
         Ok(_) | Err(_) => (
-            call_runtime_tool("rh_inbox", json!({
-                "operation": "list",
-                "detail_level": "summary",
-                "limit": 100,
-                "request_id": request_id("user-requests-legacy-list")
-            })).await?,
+            call_runtime_tool(
+                "rh_inbox",
+                json!({
+                    "operation": "list",
+                    "detail_level": "summary",
+                    "limit": 100,
+                    "request_id": request_id("user-requests-legacy-list")
+                }),
+            )
+            .await?,
             false,
         ),
     };
-    let repo_result = match repo_id.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) {
-        Some(repo_id) => Some(call_runtime_tool("rh_inbox", json!({
-            "repo_id": repo_id,
-            "operation": "list",
-            "detail_level": "summary",
-            "limit": 100,
-            "request_id": request_id("user-requests-repository-list")
-        })).await?),
+    let repo_result = match repo_outcome {
+        Some(res) => Some(res?),
         None => None,
     };
     Ok(merge_user_request_projections(global_result, repo_result, global_scope_supported))
@@ -1355,17 +1456,30 @@ async fn read_project_autopilot_statuses(
             unique_ids.push(requirement_id);
         }
     }
-    if let Ok(batch_result) = call_project_semantics_tool(json!({
+    match call_project_semantics_tool(json!({
         "repo_id": repo_id,
         "checkout_id": checkout_id,
         "requirement_ids": unique_ids,
         "operation": "autopilot_statuses",
         "request_id": request_id("project-autopilot-statuses-batch")
-    })).await {
-        let data = semantic_facade_data(batch_result);
-        if data.get("statuses").is_some_and(Value::is_object) {
-            return Ok(data);
+    }))
+    .await
+    {
+        Ok(batch_result) => {
+            let data = semantic_facade_data(batch_result);
+            if data.get("statuses").is_some_and(Value::is_object) {
+                return Ok(data);
+            }
         }
+        Err(err)
+            if err.contains("TIMEOUT")
+                || err.contains("UNREACHABLE")
+                || err.contains("_HTTP_5")
+                || err.contains("_HTTP_401") =>
+        {
+            return Err(err);
+        }
+        Err(_) => {}
     }
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     let mut join_set = tokio::task::JoinSet::new();
@@ -2017,6 +2131,9 @@ fn load_managed_api_credential_registry() -> Result<Vec<Value>, String> {
 }
 
 fn save_managed_api_credential_registry(rows: &[Value]) -> Result<(), String> {
+    let _guard = local_json_store_lock()
+        .lock()
+        .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
     let path = managed_api_credential_registry_path()?;
     let parent = path.parent().ok_or("FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
     fs::create_dir_all(parent).map_err(|_| "FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
@@ -2026,13 +2143,16 @@ fn save_managed_api_credential_registry(rows: &[Value]) -> Result<(), String> {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
-        let temp = path.with_extension("json.tmp");
+        let temp = unique_atomic_temp_path(&path);
         let mut file = fs::OpenOptions::new().write(true).truncate(true).create(true)
             .mode(0o600).open(&temp)
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
-        file.write_all(json!({"schemaVersion":1,"credentials":rows}).to_string().as_bytes())
-            .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
-        fs::rename(temp, path).map_err(|_| "FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED")?;
+        if file.write_all(json!({"schemaVersion":1,"credentials":rows}).to_string().as_bytes()).is_err()
+            || fs::rename(&temp, &path).is_err()
+        {
+            let _ = fs::remove_file(&temp);
+            return Err("FORGE_DESKTOP_CREDENTIAL_REGISTRY_WRITE_FAILED".into());
+        }
         Ok(())
     }
     #[cfg(not(unix))]
@@ -2236,19 +2356,39 @@ async fn managed_api_credential_control(
     match operation.as_str() {
         "list" => {
             let rows = load_managed_api_credential_registry()?;
-            let mut items = Vec::with_capacity(rows.len());
-            for row in rows {
-                let credential_ref = row.get("credentialRef").and_then(Value::as_str).unwrap_or("");
-                let endpoint = row.get("endpoint").and_then(Value::as_str).unwrap_or("");
-                let (has_secret, keychain_state) = managed_credential_secret_state(credential_ref)?;
-                let status = credential_authorization_status(credential_ref, endpoint).await
-                    .unwrap_or_else(|_| json!({"authorized":false}));
-                let mut metadata = managed_credential_metadata(&row, has_secret);
-                metadata["keychainState"] = Value::String(keychain_state.to_string());
-                metadata["authorized"] = Value::Bool(status.get("authorized").and_then(Value::as_bool) == Some(true));
-                metadata["expiresAt"] = status.get("expiresAt").cloned().unwrap_or(Value::Null);
-                items.push(metadata);
+            let mut prepared = Vec::with_capacity(rows.len());
+            for (idx, row) in rows.into_iter().enumerate() {
+                let credential_ref = row.get("credentialRef").and_then(Value::as_str).unwrap_or("").to_string();
+                let endpoint = row.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string();
+                let (has_secret, keychain_state) = managed_credential_secret_state(&credential_ref)?;
+                prepared.push((idx, row, credential_ref, endpoint, has_secret, keychain_state));
             }
+            let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+            let mut join_set = tokio::task::JoinSet::new();
+            for (idx, row, credential_ref, endpoint, has_secret, keychain_state) in prepared {
+                let sem = semaphore.clone();
+                join_set.spawn(async move {
+                    let _permit = sem.acquire_owned().await.ok();
+                    let status = credential_authorization_status(&credential_ref, &endpoint)
+                        .await
+                        .unwrap_or_else(|_| json!({"authorized":false}));
+                    let mut metadata = managed_credential_metadata(&row, has_secret);
+                    metadata["keychainState"] = Value::String(keychain_state.to_string());
+                    metadata["authorized"] = Value::Bool(
+                        status.get("authorized").and_then(Value::as_bool) == Some(true),
+                    );
+                    metadata["expiresAt"] = status.get("expiresAt").cloned().unwrap_or(Value::Null);
+                    (idx, metadata)
+                });
+            }
+            let mut ordered: Vec<(usize, Value)> = Vec::new();
+            while let Some(joined) = join_set.join_next().await {
+                if let Ok(entry) = joined {
+                    ordered.push(entry);
+                }
+            }
+            ordered.sort_by_key(|(idx, _)| *idx);
+            let items: Vec<Value> = ordered.into_iter().map(|(_, item)| item).collect();
             Ok(json!({"credentials":items,"credentialMaterialReturned":false}))
         }
         "create" => {
@@ -2361,14 +2501,43 @@ fn api_profile_from_config<'a>(config: &'a Value, provider: &str) -> Result<&'a 
         .ok_or_else(|| "FORGE_DESKTOP_API_PROFILE_NOT_FOUND".to_string())
 }
 
+fn api_profile_secret_state_with_registry(
+    profile: &Value,
+    registry: Option<&[Value]>,
+) -> Result<(bool, Value), String> {
+    let endpoint = profile.get("endpoint").and_then(Value::as_str).unwrap_or("");
+    if let Some(credential_ref) = profile.get("credentialRef").and_then(Value::as_str) {
+        if let Some(rows) = registry {
+            let row = managed_credential_row(rows, credential_ref)
+                .ok_or("FORGE_DESKTOP_CREDENTIAL_NOT_FOUND")?;
+            let stored_endpoint = row.get("endpoint").and_then(Value::as_str).unwrap_or("");
+            if stored_endpoint != endpoint {
+                return Err("FORGE_DESKTOP_CREDENTIAL_ENDPOINT_MISMATCH".into());
+            }
+        } else {
+            managed_credential_matches_endpoint(credential_ref, endpoint)?;
+        }
+        let (has_secret, state) = managed_credential_secret_state(credential_ref)?;
+        return Ok((has_secret, Value::String(state.to_string())));
+    }
+    Ok((false, Value::Null))
+}
+
 #[tauri::command]
 fn read_local_api_settings() -> Result<Value, String> {
     let config = local_api_config()?;
     let profiles = config.get("apiProfiles").and_then(Value::as_array)
         .ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_INVALID")?;
+    let needs_registry = profiles.iter().any(|p| p.get("credentialRef").and_then(Value::as_str).is_some());
+    let registry = if needs_registry {
+        Some(load_managed_api_credential_registry()?)
+    } else {
+        None
+    };
     let mut projected = Vec::with_capacity(profiles.len());
     for profile in profiles {
-        let (has_key, keychain_state) = api_profile_secret_state(profile)?;
+        let (has_key, keychain_state) =
+            api_profile_secret_state_with_registry(profile, registry.as_deref())?;
         let mut row = profile.clone();
         row["hasKey"] = Value::Bool(has_key);
         row["keychainState"] = keychain_state;
@@ -2406,6 +2575,9 @@ fn read_local_api_settings() -> Result<Value, String> {
 
 #[cfg(unix)]
 fn persist_local_api_config(normalized: &Value) -> Result<(), String> {
+    let _guard = local_json_store_lock()
+        .lock()
+        .map_err(|_| "FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED")?;
     let path = local_api_config_path()?;
     let parent = path.parent().ok_or("FORGE_DESKTOP_LOCAL_SETTINGS_DIR_UNAVAILABLE")?;
     fs::create_dir_all(parent).map_err(|_| "FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED")?;
@@ -2413,12 +2585,15 @@ fn persist_local_api_config(normalized: &Value) -> Result<(), String> {
     fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
         .map_err(|_| "FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED")?;
     use std::io::Write;
-    let temp = path.with_extension("json.tmp");
+    let temp = unique_atomic_temp_path(&path);
     let mut file = fs::OpenOptions::new().write(true).truncate(true).create(true)
         .mode(0o600).open(&temp).map_err(|_| "FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED")?;
-    file.write_all(normalized.to_string().as_bytes())
-        .map_err(|_| "FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED")?;
-    fs::rename(&temp, &path).map_err(|_| "FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED")?;
+    if file.write_all(normalized.to_string().as_bytes()).is_err()
+        || fs::rename(&temp, &path).is_err()
+    {
+        let _ = fs::remove_file(&temp);
+        return Err("FORGE_DESKTOP_LOCAL_SETTINGS_WRITE_FAILED".into());
+    }
     Ok(())
 }
 
@@ -2596,6 +2771,9 @@ fn load_brokered_credentials_from_path(path: &Path) -> Result<Vec<Value>, String
 
 #[cfg(unix)]
 fn persist_brokered_credentials_to_path(path: &Path, connections: &[Value]) -> Result<(), String> {
+    let _guard = local_json_store_lock()
+        .lock()
+        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
     let parent = path
         .parent()
         .ok_or("FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
@@ -2604,7 +2782,7 @@ fn persist_brokered_credentials_to_path(path: &Path, connections: &[Value]) -> R
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
         .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
-    let temp = path.with_extension("json.tmp");
+    let temp = unique_atomic_temp_path(path);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .truncate(true)
@@ -2616,9 +2794,12 @@ fn persist_brokered_credentials_to_path(path: &Path, connections: &[Value]) -> R
         "schemaVersion": BROKERED_CREDENTIALS_SCHEMA_VERSION,
         "connections": connections
     });
-    file.write_all(payload.to_string().as_bytes())
-        .map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
-    fs::rename(&temp, path).map_err(|_| "FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED")?;
+    if file.write_all(payload.to_string().as_bytes()).is_err()
+        || fs::rename(&temp, path).is_err()
+    {
+        let _ = fs::remove_file(&temp);
+        return Err("FORGE_DESKTOP_BROKERED_CREDENTIALS_WRITE_FAILED".into());
+    }
     Ok(())
 }
 
@@ -3324,7 +3505,6 @@ async fn read_agent_git_diff_for_review(
     staged: bool,
     paths: Option<&[String]>,
 ) -> Result<Value, String> {
-    let mut diff = read_agent_git_diff_runtime(repo_id, checkout_id, staged, paths).await?;
     let mut request = json!({
         "capability_id": "repository.git",
         "action": "status",
@@ -3335,7 +3515,10 @@ async fn read_agent_git_diff_for_review(
     if let Some(checkout_id) = checkout_id {
         request["checkout_id"] = Value::String(checkout_id.to_string());
     }
-    let result = call_runtime_tool("capability_execute", request).await?;
+    let (mut diff, result) = tokio::try_join!(
+        read_agent_git_diff_runtime(repo_id, checkout_id, staged, paths),
+        call_runtime_tool("capability_execute", request)
+    )?;
     let status = result.get("status")
         .ok_or_else(|| "FORGE_DESKTOP_GIT_STATUS_RESULT_INVALID".to_string())?;
     if status.get("repoId").and_then(Value::as_str) != Some(repo_id)
@@ -3419,12 +3602,11 @@ async fn commit_reviewed_agent_git_files(
         return Err("FORGE_DESKTOP_GIT_COMMIT_REVIEW_REQUIRED".into());
     }
 
-    // Re-read the exact reviewed paths through Forge at commit time; a stale
-    // or truncated inspection cannot authorize a different patch, HEAD,
-    // branch, checkout or file set.
-    let current = read_agent_git_diff_runtime(
-        &repo_id, Some(&checkout_id), staged, Some(&paths)
-    ).await?;
+    // Re-read both sides of the reviewed paths concurrently through Forge at commit time.
+    let (current, opposite) = tokio::try_join!(
+        read_agent_git_diff_runtime(&repo_id, Some(&checkout_id), staged, Some(&paths)),
+        read_agent_git_diff_runtime(&repo_id, Some(&checkout_id), !staged, Some(&paths))
+    )?;
     if !reviewed_commit_scope_matches(
         &current, &paths, &expected_patch, &expected_head, &expected_branch, &checkout_id, staged,
     ) {
@@ -3434,9 +3616,6 @@ async fn commit_reviewed_agent_git_files(
     // Selected-path commit stages working-tree content. Reject any opposite
     // index/worktree diff for the reviewed paths so --only cannot cross a
     // review boundary.
-    let opposite = read_agent_git_diff_runtime(
-        &repo_id, Some(&checkout_id), !staged, Some(&paths)
-    ).await?;
     if opposite.get("truncated").and_then(Value::as_bool) != Some(false)
         || opposite.get("head").and_then(Value::as_str) != Some(expected_head.as_str())
         || opposite.get("branch").and_then(Value::as_str) != Some(expected_branch.as_str())
@@ -5085,29 +5264,51 @@ fn resolve_codex_executable() -> Result<String, String> {
             return Ok(trimmed);
         }
     }
+    static CODEX_BIN_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(String, std::time::Instant)>>> =
+        std::sync::OnceLock::new();
+    let cache = CODEX_BIN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ref path, cached_at)) = *guard {
+            if cached_at.elapsed() < std::time::Duration::from_secs(30) && Path::new(path).is_file()
+            {
+                return Ok(path.clone());
+            }
+        }
+    }
+    let mut resolved: Option<String> = None;
     if let Ok(path_var) = env::var("PATH") {
         for dir in env::split_paths(&path_var) {
             let candidate = dir.join("codex");
             if candidate.is_file() {
-                return Ok(candidate.to_string_lossy().to_string());
+                resolved = Some(candidate.to_string_lossy().to_string());
+                break;
             }
         }
     }
-    let home = env::var("HOME").ok().map(PathBuf::from);
-    let mut fallbacks = vec![
-        PathBuf::from("/opt/homebrew/bin/codex"),
-        PathBuf::from("/usr/local/bin/codex"),
-        PathBuf::from("/usr/bin/codex"),
-    ];
-    if let Some(home_dir) = home {
-        fallbacks.push(home_dir.join(".npm-global/bin/codex"));
-        fallbacks.push(home_dir.join(".local/bin/codex"));
-        fallbacks.push(home_dir.join(".bun/bin/codex"));
-    }
-    for candidate in fallbacks {
-        if candidate.is_file() {
-            return Ok(candidate.to_string_lossy().to_string());
+    if resolved.is_none() {
+        let home = env::var("HOME").ok().map(PathBuf::from);
+        let mut fallbacks = vec![
+            PathBuf::from("/opt/homebrew/bin/codex"),
+            PathBuf::from("/usr/local/bin/codex"),
+            PathBuf::from("/usr/bin/codex"),
+        ];
+        if let Some(home_dir) = home {
+            fallbacks.push(home_dir.join(".npm-global/bin/codex"));
+            fallbacks.push(home_dir.join(".local/bin/codex"));
+            fallbacks.push(home_dir.join(".bun/bin/codex"));
         }
+        for candidate in fallbacks {
+            if candidate.is_file() {
+                resolved = Some(candidate.to_string_lossy().to_string());
+                break;
+            }
+        }
+    }
+    if let Some(path) = resolved {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((path.clone(), std::time::Instant::now()));
+        }
+        return Ok(path);
     }
     Err("FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())
 }
@@ -8103,7 +8304,37 @@ mod tests {
         assert_eq!(parse_mcp_payload(&encoded, "application/json", "TEST").unwrap(), reply);
         let event = format!("event: message\ndata: {}\n\n", encoded);
         assert_eq!(parse_mcp_payload(&event, "text/event-stream", "TEST").unwrap(), reply);
+        // Multi-event SSE with progress notification before final result + mixed-case Content-Type
+        let multi = format!(
+            "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{{}}}}\n\nevent: message\ndata: {}\n\n",
+            encoded
+        );
+        assert_eq!(parse_mcp_payload(&multi, "Text/Event-Stream; charset=utf-8", "TEST").unwrap(), reply);
         assert!(parse_mcp_payload("event: heartbeat\n\n", "text/event-stream", "TEST").is_err());
+
+        // Concurrent request_ids within the same millisecond must remain unique
+        let a = request_id("unit");
+        let b = request_id("unit");
+        assert_ne!(a, b);
+
+        // Idempotency classifier protects mutating MCP calls from blind session-retry replay
+        assert!(mcp_client::is_idempotent_mcp_call("repository_list", &json!({})));
+        assert!(mcp_client::is_idempotent_mcp_call(
+            "capability_execute",
+            &json!({"capability_id": "controller.project_semantics", "action": "requirement_list"})
+        ));
+        assert!(!mcp_client::is_idempotent_mcp_call(
+            "capability_execute",
+            &json!({"capability_id": "controller.project_semantics", "action": "requirement_create"})
+        ));
+        assert!(!mcp_client::is_idempotent_mcp_call(
+            "rh_inbox",
+            &json!({"operation": "resolve"})
+        ));
+        assert!(mcp_client::is_idempotent_mcp_call(
+            "rh_inbox",
+            &json!({"operation": "list"})
+        ));
     }
 
 
