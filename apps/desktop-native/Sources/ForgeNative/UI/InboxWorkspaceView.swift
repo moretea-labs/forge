@@ -386,7 +386,8 @@ struct InboxWorkspaceView: View {
         }
 
         if !req.actionRequired.isEmpty {
-          let actionKey = req.actionRequired.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+          let actionKey = req.actionRequired.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
           HStack(alignment: .center, spacing: 8) {
             ForgeIcon(.arrowRight, size: 13).foregroundStyle(accentColor)
             Text(localizedActionRequired(req.actionRequired))
@@ -394,14 +395,18 @@ struct InboxWorkspaceView: View {
               .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if actionKey == "login" {
-              Button("前往登录") { ForgeWindowRouter.shared.openSettings(.credentials) }.buttonStyle(.forgeSecondary(size: .sm))
+              Button("前往登录") { ForgeWindowRouter.shared.openSettings(.credentials) }.buttonStyle(
+                .forgeSecondary(size: .sm))
             } else if actionKey == "grant_permission" {
-              Button("前往授权") { ForgeWindowRouter.shared.openSettings(.security) }.buttonStyle(.forgeSecondary(size: .sm))
+              Button("前往授权") { ForgeWindowRouter.shared.openSettings(.security) }.buttonStyle(
+                .forgeSecondary(size: .sm))
             }
           }
           .padding(.horizontal, 14).padding(.vertical, 10)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(accentColor.opacity(theme.isDark ? 0.14 : 0.085), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .background(
+            accentColor.opacity(theme.isDark ? 0.14 : 0.085),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
 
         HStack(spacing: 8) {

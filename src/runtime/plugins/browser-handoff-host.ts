@@ -44,11 +44,13 @@ function presentForeground(channel?: string): boolean {
 async function runNativeHandoff(specPath: string, spec: BrowserHandoffLaunchSpec): Promise<void> {
   const native = spec.nativeBrowser;
   if (!native) throw new Error('native browser handoff metadata is required');
-  let terminalOutcome: {
-    status: 'completed' | 'closed' | 'failed';
-    error?: { code: string; message: string };
-    result?: { url?: string; title?: string };
-  } | undefined;
+  let terminalOutcome:
+    | {
+        status: 'completed' | 'closed' | 'failed';
+        error?: { code: string; message: string };
+        result?: { url?: string; title?: string };
+      }
+    | undefined;
   const terminate = (status: 'closed' | 'failed', code: string, message: string): void => {
     if (terminalOutcome) return;
     terminalOutcome = { status, ...(status === 'failed' ? { error: { code, message } } : {}) };
@@ -118,7 +120,11 @@ async function runNativeHandoff(specPath: string, spec: BrowserHandoffLaunchSpec
       rmSync(interactionCommandPath(spec.repoRoot, 'browser', spec.interactionId, kind), { force: true });
     }
     if (!terminalOutcome) {
-      terminate('failed', 'HANDOFF_HOST_EXITED', `Browser handoff host ${basename(specPath)} exited without a terminal result.`);
+      terminate(
+        'failed',
+        'HANDOFF_HOST_EXITED',
+        `Browser handoff host ${basename(specPath)} exited without a terminal result.`,
+      );
     }
     if (terminalOutcome) patchInteractionSession(spec.repoRoot, 'browser', spec.interactionId, terminalOutcome);
   }
@@ -135,7 +141,10 @@ async function main(): Promise<void> {
   }
   const playwright = createRequire(import.meta.url)('playwright') as {
     chromium: {
-      launchPersistentContext(userDataDir: string, options: Record<string, unknown>): Promise<{
+      launchPersistentContext(
+        userDataDir: string,
+        options: Record<string, unknown>,
+      ): Promise<{
         pages(): Array<{
           goto(url: string, options?: Record<string, unknown>): Promise<unknown>;
           url(): string;
@@ -167,11 +176,13 @@ async function main(): Promise<void> {
     args: handoffArgs,
   };
   let context: Awaited<ReturnType<typeof playwright.chromium.launchPersistentContext>> | undefined;
-  let terminalOutcome: {
-    status: 'completed' | 'closed' | 'failed';
-    error?: { code: string; message: string };
-    result?: { url?: string; title?: string };
-  } | undefined;
+  let terminalOutcome:
+    | {
+        status: 'completed' | 'closed' | 'failed';
+        error?: { code: string; message: string };
+        result?: { url?: string; title?: string };
+      }
+    | undefined;
   const terminate = (status: 'closed' | 'failed', code: string, message: string): void => {
     if (terminalOutcome) return;
     terminalOutcome = { status, ...(status === 'failed' ? { error: { code, message } } : {}) };
@@ -187,7 +198,7 @@ async function main(): Promise<void> {
   try {
     if (!spec.profileDir) throw new Error('managed browser handoff requires a profile directory');
     context = await playwright.chromium.launchPersistentContext(spec.profileDir, launchOptions);
-    let page = context.pages()[0] ?? await context.newPage();
+    let page = context.pages()[0] ?? (await context.newPage());
     await page.goto(spec.url, { waitUntil: 'domcontentloaded', timeout: spec.defaultTimeoutMs });
     if (page.bringToFront) await page.bringToFront();
     const foregroundPresented = presentForeground(spec.browserChannel);
@@ -249,7 +260,11 @@ async function main(): Promise<void> {
       rmSync(interactionCommandPath(spec.repoRoot, 'browser', spec.interactionId, kind), { force: true });
     }
     if (!terminalOutcome) {
-      terminate('failed', 'HANDOFF_HOST_EXITED', `Browser handoff host ${basename(specPath)} exited without a terminal result.`);
+      terminate(
+        'failed',
+        'HANDOFF_HOST_EXITED',
+        `Browser handoff host ${basename(specPath)} exited without a terminal result.`,
+      );
     }
     if (terminalOutcome) patchInteractionSession(spec.repoRoot, 'browser', spec.interactionId, terminalOutcome);
   }

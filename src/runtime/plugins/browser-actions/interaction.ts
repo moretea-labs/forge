@@ -182,7 +182,8 @@ export async function handleInteractionAction(ctx: BrowserActionContext): Promis
               await scope.click(selector, { timeout: timeoutMs });
             } else if (input.actionId === 'double_click') {
               if (scope.dblclick) await scope.dblclick(selector, { timeout: timeoutMs });
-              else if (scope.click) await scope.click(selector, { timeout: timeoutMs, clickCount: 2 } as Record<string, unknown>);
+              else if (scope.click)
+                await scope.click(selector, { timeout: timeoutMs, clickCount: 2 } as Record<string, unknown>);
             } else if (input.actionId === 'hover') {
               if (scope.hover) await scope.hover(selector, { timeout: timeoutMs });
             } else if (input.actionId === 'focus') {

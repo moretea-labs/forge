@@ -331,12 +331,15 @@ private struct BotStarterFlowLayout: Layout {
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let maxWidth = proposal.width ?? .infinity
     let rows = arrangeRows(maxWidth: maxWidth, subviews: subviews)
-    let height = rows.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * spacing
+    let height =
+      rows.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * spacing
     let width = rows.map(\.width).max() ?? 0
     return CGSize(width: min(width, maxWidth), height: height)
   }
 
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
     let rows = arrangeRows(maxWidth: bounds.width, subviews: subviews)
     var y = bounds.minY
     for row in rows {

@@ -189,27 +189,17 @@ function assertPointInViewport(
   }
 }
 
-export async function handleCaptchaAction(
-  ctx: BrowserActionContext,
-): Promise<Record<string, unknown> | undefined> {
+export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Record<string, unknown> | undefined> {
   const { input, current } = ctx;
   if (input.actionId !== 'solve_captcha') return undefined;
 
-  const {
-    delay,
-    finalizeInteractiveAction,
-    resolveActionTarget,
-    screenshotFilePath,
-    withPage,
-  } = ctx.deps;
+  const { delay, finalizeInteractiveAction, resolveActionTarget, screenshotFilePath, withPage } = ctx.deps;
 
   const target = resolveActionTarget(input.repoRoot, input.args);
   if (!stringValue(input.args.session_id) || !target.existingSession) {
-    throw new AssistantPluginError(
-      'PLUGIN_ACTION_ARGUMENT_INVALID',
-      'solve_captcha requires an existing session_id.',
-      { retryable: false },
-    );
+    throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'solve_captcha requires an existing session_id.', {
+      retryable: false,
+    });
   }
 
   const execute = input.args.execute !== false;
@@ -294,7 +284,12 @@ export async function handleCaptchaAction(
             await delay(110);
             await page.mouse!.click(click.x, click.y, { button: 'left', clickCount: 1 });
           }
-          completedActions.push({ kind: 'click', x: click.x, y: click.y, ...(click.label ? { label: click.label } : {}) });
+          completedActions.push({
+            kind: 'click',
+            x: click.x,
+            y: click.y,
+            ...(click.label ? { label: click.label } : {}),
+          });
           await delay(220);
         }
 

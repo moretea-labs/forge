@@ -16,10 +16,13 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function createContext(args: Record<string, unknown>, options?: {
-  provider?: 'macos-apple-events' | 'playwright';
-  viewport?: { width: number; height: number };
-}) {
+function createContext(
+  args: Record<string, unknown>,
+  options?: {
+    provider?: 'macos-apple-events' | 'playwright';
+    viewport?: { width: number; height: number };
+  },
+) {
   const repoRoot = mkdtempSync(join(tmpdir(), 'forge-captcha-test-'));
   dirs.push(repoRoot);
   const trustedCalls: Array<Record<string, unknown>> = [];
@@ -30,7 +33,7 @@ function createContext(args: Record<string, unknown>, options?: {
     goto: async () => undefined,
     title: async () => 'QQ登录',
     url: () => 'https://graph.qq.com/connect/',
-    evaluate: async <T,>(): Promise<T> => ({ viewportMetricsVersion: 1, viewport }) as T,
+    evaluate: async <T>(): Promise<T> => ({ viewportMetricsVersion: 1, viewport }) as T,
     screenshot: async () => Buffer.from('png'),
     click: async () => undefined,
     fill: async () => undefined,
@@ -77,8 +80,7 @@ function createContext(args: Record<string, unknown>, options?: {
           provider,
         },
       }),
-      screenshotFilePath: (root: string, prefix: string, sessionId: string) =>
-        join(root, `${prefix}-${sessionId}.png`),
+      screenshotFilePath: (root: string, prefix: string, sessionId: string) => join(root, `${prefix}-${sessionId}.png`),
       withPage: (async (
         _actionId: string,
         _repoRoot: string,
@@ -87,18 +89,14 @@ function createContext(args: Record<string, unknown>, options?: {
         _args: Record<string, unknown>,
         fn: (page: PageLike, diagnostics: never, connection: unknown) => Promise<Record<string, unknown>>,
       ) =>
-        await fn(
-          page,
-          {} as never,
-          {
-            provider,
-            mode: 'attach_preferred',
-            profileMode: 'custom',
-            profileDir: null,
-            effectiveUrl: 'https://graph.qq.com/connect/',
-            attempts: [],
-          },
-        )) as BrowserActionContext['deps']['withPage'],
+        await fn(page, {} as never, {
+          provider,
+          mode: 'attach_preferred',
+          profileMode: 'custom',
+          profileDir: null,
+          effectiveUrl: 'https://graph.qq.com/connect/',
+          attempts: [],
+        })) as BrowserActionContext['deps']['withPage'],
     } as unknown as BrowserActionContext['deps'],
   };
 
