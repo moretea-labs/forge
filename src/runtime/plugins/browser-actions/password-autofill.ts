@@ -63,6 +63,7 @@ export async function handlePasswordAutofillAction(
       }
       const selector = requiredString(input.args.selector, 'selector');
       const usernameSelector = stringValue(input.args.username_selector);
+      const replaceExisting = input.args.replace_existing === true;
       const credentialRef = requiredString(input.args.credential_ref, 'credential_ref');
       // Canonical credential grants are never cloned into external plugins.
       // Validate before reattaching the browser or reading Keychain.
@@ -132,6 +133,7 @@ export async function handlePasswordAutofillAction(
               selector,
               ...(usernameSelector ? { usernameSelector } : {}),
               ...(selection.frame ? { allowExplicitFrame: true } : {}),
+              ...(replaceExisting ? { replaceExisting: true } : {}),
               page: vaultPage,
               browserProvider: browserResultProvider(connection.provider),
             });

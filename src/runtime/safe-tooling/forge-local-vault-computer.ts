@@ -24,6 +24,7 @@ type VaultFillInput = {
   selector: string;
   usernameSelector?: string;
   allowExplicitFrame?: boolean;
+  replaceExisting?: boolean;
   page: VaultBrowserPage;
   browserProvider: string;
 };
@@ -56,6 +57,7 @@ export interface ForgeLocalVaultNativeOwner {
     selector: string;
     usernameSelector?: string;
     allowExplicitFrame?: boolean;
+    replaceExisting?: boolean;
     page: VaultBrowserPage;
     verifyCanonicalGrant(request: VaultGrantRequest): VaultGrantRequest & { authorized: true };
   }): Promise<{
@@ -156,6 +158,7 @@ export async function fillForgeVaultPasswordInComputer(input: VaultFillInput): P
       selector: input.selector,
       ...(input.usernameSelector ? { usernameSelector: input.usernameSelector } : {}),
       ...(input.allowExplicitFrame === true ? { allowExplicitFrame: true } : {}),
+      ...(input.replaceExisting === true ? { replaceExisting: true } : {}),
       page: input.page,
       verifyCanonicalGrant: (request) => {
         if (

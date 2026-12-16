@@ -10,7 +10,10 @@ import { startLocalBridgeServer } from './server';
 import type { RuntimeLocalBridgeHandle } from '../../runtime/root/runtime';
 
 export function attachLocalVaultOwner(home: string): () => void {
-  return attachForgeLocalVaultNativeOwner(home, createForgeLocalVaultNativeOwner());
+  return attachForgeLocalVaultNativeOwner(
+    home,
+    createForgeLocalVaultNativeOwner({ autoRenewFromKeychain: true }),
+  );
 }
 
 /**

@@ -280,4 +280,117 @@ describe('ForgeLocalVaultNativeOwner (#288)', () => {
     expect(JSON.stringify(outcome)).not.toContain(vercelToken);
     owner.lock();
   });
+
+  test('autoRenewFromKeychain recovers unlock across startup and TTL expiry while honoring manual lock and Keychain lock', async () => {
+    const vaultDir = tempDir('forge-vault-autorenew-dir-');
+    const masterKey = randomBytes(32);
+    let clock = 1_700_000_000_000;
+    let keychainLocked = false;
+    let keyReads = 0;
+
+    const owner = createForgeLocalVaultNativeOwner({
+      vaultDirectory: vaultDir,
+      keyProvider: () => {
+        keyReads++;
+        if (keychainLocked) throw new ForgeLocalVaultOwnerError('VAULT_KEYCHAIN_LOCKED');
+        return Buffer.from(masterKey);
+      },
+      now: () => clock,
+      defaultTtlMs: 60_000,
+      autoRenewFromKeychain: true,
+    });
+
+    // Initial check auto-unlocks from macOS Keychain when unlocked
+    expect(owner.isUnlocked()).toBe(true);
+    expect(keyReads).toBe(1);
+
+    // TTL expiry auto-renews seamlessly from Keychain
+    clock += 61_000;
+    expect(owner.isUnlocked()).toBe(true);
+    expect(keyReads).toBe(2);
+
+    // If Keychain locks (e.g. screen lock), auto-renew fails closed
+    keychainLocked = true;
+    clock += 61_000;
+    expect(owner.isUnlocked()).toBe(false);
+
+    // Once Keychain unlocks again, auto-renew resumes
+    keychainLocked = false;
+    expect(owner.isUnlocked()).toBe(true);
+
+    // Explicit manual lock prevents auto-renew until explicit unlock()
+    owner.lock();
+    expect(owner.isUnlocked()).toBe(false);
+    owner.unlock({ ttlMs: 60_000 });
+    expect(owner.isUnlocked()).toBe(true);
+    owner.lock();
+  });
+
+  test('replaceExisting allows overwriting an already-filled password field while default remains fail-closed', async () => {
+    if (process.platform !== 'darwin') return;
+    const controllerHome = tempDir('forge-vault-replace-ctrl-');
+    const vaultDir = tempDir('forge-vault-replace-dir-');
+    const masterKey = randomBytes(32);
+    const origin = 'https://graph.qq.com';
+    const account = 'user@qq.test';
+    const updatedValue = 'new-valid-secret-999';
+    writeEncryptedVaultRecord(vaultDir, masterKey, {
+      kind: 'password',
+      origin,
+      account,
+      secret: updatedValue,
+    });
+
+    const owner = createForgeLocalVaultNativeOwner({
+      vaultDirectory: vaultDir,
+      keyProvider: () => Buffer.from(masterKey),
+      autoRenewFromKeychain: true,
+    });
+    const detach = attachForgeLocalVaultNativeOwner(controllerHome, owner);
+    const ref = 'vault_replace_test';
+    authorizeCredentialUse({
+      controllerHome,
+      credentialRef: ref,
+      endpoint: origin,
+      provider: 'forge_local_vault',
+      account,
+      confirmAuthorization: true,
+      expiresInMinutes: 30,
+    });
+
+    const mock = makeMockPage(origin, account);
+    mock.values['#password'] = 'stale-wrong-password';
+
+    await expect(
+      fillForgeVaultPasswordInComputer({
+        controllerHome,
+        credentialRef: ref,
+        origin,
+        account,
+        selector: '#password',
+        usernameSelector: '#account',
+        page: mock.page,
+        browserProvider: 'macos-apple-events',
+      }),
+    ).rejects.toMatchObject({ code: 'FORGE_VAULT_FILL_REJECTED_OR_UNKNOWN' });
+
+    const receipt = await fillForgeVaultPasswordInComputer({
+      controllerHome,
+      credentialRef: ref,
+      origin,
+      account,
+      selector: '#password',
+      usernameSelector: '#account',
+      replaceExisting: true,
+      page: mock.page,
+      browserProvider: 'macos-apple-events',
+    });
+    expect(receipt).toMatchObject({
+      fillDispatched: true,
+      passwordFieldFilled: true,
+      formSubmitted: false,
+    });
+    expect(mock.values['#password']).toBe(updatedValue);
+    detach();
+  });
 });

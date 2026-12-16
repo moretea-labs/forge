@@ -815,7 +815,7 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
       actionId: 'autofill_forge_vault_password',
       title: 'Fill exact authorized Forge-owned local vault password',
       description:
-        'Requires an independently unlocked, release-owned local vault service, an existing Playwright browser session and an exact-origin/account rh_credential grant. Website grants never unlock the local vault. Fill one verified password field. No passwords or tokens may appear in action arguments, receipts or logs. Never submits login; native Apple Events is forbidden.',
+        'Requires a release-owned local vault service unlocked via macOS Keychain, an existing Playwright/CDP or native macOS Chrome/Vivaldi browser session, and an exact-origin/account rh_credential grant. Website grants never unlock a manually locked vault. Fill one verified password field (pass replace_existing=true to overwrite a pre-filled field). No passwords or tokens may appear in action arguments, receipts or logs. Never submits login.',
       readOnly: false,
       risk: 'remote_write',
       confirmation: 'authorization',
@@ -844,6 +844,11 @@ export function browserActions(): AssistantPluginActionDescriptor[] {
             type: 'string',
             description:
               'Optional exact iframe name on Playwright/CDP sessions (frame origin must match expected_origin).',
+          },
+          replace_existing: {
+            type: 'boolean',
+            description:
+              'When true, overwrite an already-populated password or mismatched username field on the verified origin instead of failing closed.',
           },
         },
         ['session_id', 'expected_origin', 'selector', 'credential_ref'],

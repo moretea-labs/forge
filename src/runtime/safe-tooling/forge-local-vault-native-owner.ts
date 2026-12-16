@@ -339,16 +339,19 @@ export function createForgeLocalVaultNativeOwner(options?: {
   keyProvider?: () => Buffer;
   now?: () => number;
   defaultTtlMs?: number;
+  autoRenewFromKeychain?: boolean;
 }): ManagedForgeLocalVaultOwner {
   const vaultDirectory = resolve(options?.vaultDirectory ?? defaultForgeLocalVaultDirectory());
   const keyProvider = options?.keyProvider ?? (() => readForgeVaultKeychainMasterKey());
   const now = options?.now ?? (() => Date.now());
   const defaultTtlMs = Math.min(Math.max(1000, options?.defaultTtlMs ?? DEFAULT_UNLOCK_TTL_MS), MAX_UNLOCK_TTL_MS);
+  const autoRenewFromKeychain = options?.autoRenewFromKeychain === true;
 
   let sessionKey: Buffer | null = null;
   let expiresAtMs = 0;
+  let manuallyLocked = false;
 
-  const lock = (): void => {
+  const clearSessionKey = (): void => {
     if (sessionKey) {
       sessionKey.fill(0);
       sessionKey = null;
@@ -356,13 +359,30 @@ export function createForgeLocalVaultNativeOwner(options?: {
     expiresAtMs = 0;
   };
 
-  const isUnlocked = (): boolean => {
-    if (!sessionKey) return false;
-    if (now() >= expiresAtMs) {
-      lock();
+  const lock = (): void => {
+    manuallyLocked = true;
+    clearSessionKey();
+  };
+
+  const tryAutoRenewFromKeychain = (): boolean => {
+    if (!autoRenewFromKeychain || manuallyLocked || !existsSync(vaultDirectory)) return false;
+    try {
+      const loaded = keyProvider();
+      if (!Buffer.isBuffer(loaded) || loaded.length !== 32) return false;
+      clearSessionKey();
+      sessionKey = Buffer.from(loaded);
+      loaded.fill(0);
+      expiresAtMs = now() + defaultTtlMs;
+      return true;
+    } catch {
       return false;
     }
-    return true;
+  };
+
+  const isUnlocked = (): boolean => {
+    if (sessionKey && now() < expiresAtMs) return true;
+    if (sessionKey) clearSessionKey();
+    return tryAutoRenewFromKeychain();
   };
 
   const requireSessionKey = (): Buffer => {
@@ -405,7 +425,8 @@ export function createForgeLocalVaultNativeOwner(options?: {
       const ttlMs = Math.min(Math.max(1000, unlockOptions?.ttlMs ?? defaultTtlMs), MAX_UNLOCK_TTL_MS);
       const loaded = keyProvider();
       if (!Buffer.isBuffer(loaded) || loaded.length !== 32) fail('VAULT_KEY_UNAVAILABLE');
-      lock();
+      clearSessionKey();
+      manuallyLocked = false;
       sessionKey = Buffer.from(loaded);
       loaded.fill(0);
       expiresAtMs = now() + ttlMs;
@@ -474,19 +495,20 @@ export function createForgeLocalVaultNativeOwner(options?: {
           fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
         }
       }
+      const replaceExisting = input.replaceExisting === true;
       const passwordBefore = await inspect('password', input.selector);
       if (
         passwordBefore.count !== 1 ||
         !passwordBefore.kindValid ||
         !passwordBefore.actionable ||
-        passwordBefore.filled
+        (passwordBefore.filled && !replaceExisting)
       ) {
         fail('VAULT_BROWSER_PASSWORD_NOT_ACTIONABLE');
       }
 
       let accountFieldFilled = false;
       if (usernameSelector && accountBefore && !accountBefore.matches) {
-        if (accountBefore.filled) fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
+        if (accountBefore.filled && !replaceExisting) fail('VAULT_BROWSER_ACCOUNT_MISMATCH');
         await input.page.fill(usernameSelector, input.account);
         accountFieldFilled = true;
         if (new URL(input.page.url()).origin !== input.origin) fail('FORGE_VAULT_BROWSER_ORIGIN_MISMATCH');
