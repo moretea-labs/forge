@@ -90,6 +90,7 @@ extension NativeWorkspace {
   func finishUserRequestsOperation(_ generation: Int) {
     guard userRequestsRequestGeneration == generation else { return }
     userRequestsLoading = false
+    userRequestsStatusStore.resolving = false
     userRequestsLoadingRepoId = nil
   }
 
@@ -123,6 +124,8 @@ extension NativeWorkspace {
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       userRequestsError = nil
+      userRequestsStatusStore.hasLoadedOnce = true
+      userRequestsStatusStore.lastLoadedAt = Date()
     } catch {
       guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
       userRequestsError = error.localizedDescription
@@ -149,7 +152,7 @@ extension NativeWorkspace {
     _ request: UserRequestDetail, decision: String, dismiss: Bool = false,
     source: BotDecisionSyncSource = .botStream
   ) async -> Bool {
-    guard !userRequestsLoading else { return false }
+    guard !userRequestsStatusStore.resolving else { return false }
     let targetRepoId = repoId
     let normalized = decision.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !normalized.isEmpty else {
@@ -171,6 +174,7 @@ extension NativeWorkspace {
     let requestGeneration = userRequestsRequestGeneration
     userRequestsLoadingRepoId = targetRepoId
     userRequestsLoading = true
+    userRequestsStatusStore.resolving = true
     defer { finishUserRequestsOperation(requestGeneration) }
     do {
       let receipt = try await ForgeBridge.request(

@@ -37,7 +37,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
   var title: String {
     switch self {
     case .bot: return "对话"
-    case .requirements: return "需求"
+    case .requirements: return "任务"
     case .activity: return "活动"
     case .project: return "工作区"
     case .browser: return "浏览器"

@@ -46,9 +46,12 @@ extension NativeWorkspace {
     var names: [String: String] = [:]
     names.reserveCapacity(semanticProjects.count)
     for project in semanticProjects { names[project.projectId] = project.displayName }
+    var repoNames: [String: String] = [:]
+    repoNames.reserveCapacity(projects.count)
+    for repo in projects { repoNames[repo.repoId] = repo.label }
     let built = DetaillessActivityProjectionEngine.build(
       records: globalActivityRecords, autopilotStatuses: [:], projectName: nil,
-      projectNames: names
+      projectNames: names, repositoryNames: repoNames
     )
     globalActivityStore.cachedItems = built
     globalActivityStore.cachedItemsKey = key
@@ -58,6 +61,16 @@ extension NativeWorkspace {
   // No Project selection, repository placement or Plan query is required.
   // Publish only a complete, identity-checked read; preserve the last good
   // snapshot on errors or concurrent list changes.
+  func loadGlobalActivityIfNeeded(maxAge: TimeInterval = 15.0) async {
+    if !globalActivityRecords.isEmpty, globalActivityError == nil,
+      let last = globalActivityStore.lastLoadedAt,
+      Date().timeIntervalSince(last) < maxAge
+    {
+      return
+    }
+    await loadGlobalActivity()
+  }
+
   func loadGlobalActivity() async {
     guard !globalActivityLoading else { return }
     globalActivityLoading = true
@@ -69,7 +82,7 @@ extension NativeWorkspace {
       )
       let firstData = firstResponse["data"] as? [String: Any] ?? firstResponse
       guard let firstRows = firstData["requirements"] as? [[String: Any]],
-        let total = firstData["totalCount"] as? Int, total >= 0, total <= 1000,
+        let total = firstData["totalCount"] as? Int, total >= 0, total <= 5000,
         let firstMore = firstData["hasMore"] as? Bool,
         firstData["offset"] as? Int == 0,
         firstRows.count <= 100
@@ -94,13 +107,22 @@ extension NativeWorkspace {
         if globalActivityRecords.isEmpty {
           globalActivityRecords = records
           globalActivityError = nil
+          globalActivityStore.hasLoadedOnce = true
+          globalActivityStore.lastLoadedAt = Date()
         }
         let step = firstRows.count
         let offsets = stride(from: step, to: total, by: step).map { $0 }
+        let maxConcurrency = 4
         let remainingPages = try await withThrowingTaskGroup(
           of: (Int, [[String: Any]], Int, Bool, Int).self
         ) { group in
-          for offset in offsets {
+          var nextIdx = 0
+          var collected: [(Int, [[String: Any]], Int, Bool, Int)] = []
+          collected.reserveCapacity(offsets.count)
+          func enqueueNext() {
+            guard nextIdx < offsets.count else { return }
+            let offset = offsets[nextIdx]
+            nextIdx += 1
             group.addTask {
               try Task.checkCancellation()
               let resp = try await ForgeBridge.request(
@@ -116,29 +138,28 @@ extension NativeWorkspace {
               return (offset, rows, pageTotal, more, pageOffset)
             }
           }
-          var collected: [(Int, [[String: Any]], Int, Bool, Int)] = []
-          collected.reserveCapacity(offsets.count)
+          for _ in 0..<min(maxConcurrency, offsets.count) { enqueueNext() }
           for try await page in group {
             collected.append(page)
+            enqueueNext()
           }
           return collected.sorted { $0.0 < $1.0 }
         }
-        for (expectedOffset, rows, pageTotal, more, pageOffset) in remainingPages {
-          guard pageOffset == expectedOffset, pageTotal == total,
-            expectedOffset == records.count
-          else { throw ForgeBridgeError.invalidResponse }
+        for (expectedOffset, rows, _, _, pageOffset) in remainingPages {
+          guard pageOffset == expectedOffset else { throw ForgeBridgeError.invalidResponse }
           for row in rows {
-            guard let record = Self.globalActivityRecord(row), seen.insert(record.recordId).inserted
-            else { throw ForgeBridgeError.invalidResponse }
-            records.append(record)
+            guard let record = Self.globalActivityRecord(row) else { continue }
+            if seen.insert(record.recordId).inserted {
+              records.append(record)
+            }
           }
-          guard records.count <= total, more == (records.count < total)
-          else { throw ForgeBridgeError.invalidResponse }
         }
       }
       try Task.checkCancellation()
       globalActivityRecords = records
       globalActivityError = nil
+      globalActivityStore.hasLoadedOnce = true
+      globalActivityStore.lastLoadedAt = Date()
     } catch is CancellationError {
       // The previous complete snapshot stays visible.
     } catch {
@@ -218,9 +239,13 @@ extension NativeWorkspace {
         !rejectConversationMutationDuringZenRefinement()
       else { return false }
       if let index = threads.firstIndex(where: { target.binding.matches($0) }) {
-        threads[index].canonicalTaskBinding = true
-        let item = threads[index]
-        activateThreadContext(item)
+        let matchedId = threads[index].id
+        ensureThreadLoaded(matchedId)
+        if let reloadedIndex = threads.firstIndex(where: { $0.id == matchedId }) {
+          threads[reloadedIndex].canonicalTaskBinding = true
+          let item = threads[reloadedIndex]
+          activateThreadContext(item)
+        }
         page = .agent
       } else {
         newThread(requirementId: requirementId, taskBinding: target.binding)
@@ -239,6 +264,88 @@ extension NativeWorkspace {
       if selectedThreadId == originThread, projectContextGeneration == originGeneration {
         self.error = error.localizedDescription
       }
+      return false
+    }
+  }
+
+  func createStandaloneRequirement(
+    title: String,
+    outcome: String,
+    acceptanceCriteria: [String] = [],
+    priority: String? = nil
+  ) async -> String? {
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTitle.isEmpty, !cleanOutcome.isEmpty else {
+      error = "任务标题和目标不能为空。"
+      return nil
+    }
+    let id = Self.semanticRecordId(prefix: "REQ")
+    var arguments: [String: Any] = [
+      "requirementId": id,
+      "title": cleanTitle,
+      "outcome": cleanOutcome,
+      "acceptanceCriteria": acceptanceCriteria
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty },
+    ]
+    if let priority, !priority.isEmpty {
+      arguments["priority"] = priority
+    }
+    do {
+      _ = try await ForgeBridge.request("create_global_requirement", arguments)
+      error = nil
+      await loadGlobalActivity()
+      return id
+    } catch {
+      self.error = error.localizedDescription
+      return nil
+    }
+  }
+
+  func reviseStandaloneRequirement(
+    id: String,
+    expectedRevision: Int,
+    title: String,
+    outcome: String,
+    acceptanceCriteria: [String],
+    state: String? = nil,
+    taskStatus: String? = nil,
+    priority: String? = nil,
+    acceptedEvidenceRefs: [String]? = nil,
+    remainingWork: [String]? = nil
+  ) async -> Bool {
+    guard expectedRevision > 0 else {
+      error = "无法确认当前任务的版本，请刷新后重试。"
+      return false
+    }
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTitle.isEmpty, !cleanOutcome.isEmpty else {
+      error = "任务标题和目标不能为空。"
+      return false
+    }
+    var arguments: [String: Any] = [
+      "requirementId": id,
+      "expectedRevision": expectedRevision,
+      "title": cleanTitle,
+      "outcome": cleanOutcome,
+      "acceptanceCriteria": acceptanceCriteria
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty },
+    ]
+    if let state { arguments["state"] = state }
+    if let taskStatus { arguments["taskStatus"] = taskStatus }
+    if let priority { arguments["priority"] = priority }
+    if let acceptedEvidenceRefs { arguments["acceptedEvidenceRefs"] = acceptedEvidenceRefs }
+    if let remainingWork { arguments["remainingWork"] = remainingWork }
+    do {
+      _ = try await ForgeBridge.request("revise_global_requirement", arguments)
+      error = nil
+      await loadGlobalActivity()
+      return true
+    } catch {
+      self.error = "任务修改未确认：\(error.localizedDescription)"
       return false
     }
   }

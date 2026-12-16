@@ -17,6 +17,7 @@ final class WorkflowGovernanceStore: ObservableObject {
   @Published var securityScanReport: LocalSecurityScanReport?
   @Published var securityScanLoading = false
   @Published var securityScanError: String?
+  var requestGeneration = 0
 }
 
 @MainActor
@@ -36,6 +37,9 @@ final class ExtensionsWorkspaceStore: ObservableObject {
   @Published var pluginAuthorizationLoading = false
   @Published var pluginAuthorizationError: String?
   @Published var agentProfileConsultingId: String?
+  var agentExtensionsGeneration = 0
+  var toolSurfaceGeneration = 0
+  var pluginAuthorizationGeneration = 0
 }
 
 @MainActor
@@ -85,6 +89,8 @@ final class GlobalActivityStore: ObservableObject {
   @Published var records: [ForgeRecord] = [] { didSet { revision &+= 1 } }
   @Published var loading = false
   @Published var error: String?
+  @Published var hasLoadedOnce = false
+  @Published var lastLoadedAt: Date?
   var revision: UInt64 = 0
   var cachedItemsKey: (UInt64, UInt64)?
   var cachedItems: [DetaillessActivityItem] = []
@@ -92,11 +98,17 @@ final class GlobalActivityStore: ObservableObject {
 
 @MainActor
 final class GitContextStore: ObservableObject {
-  @Published var checkoutRoot: URL?
+  @Published var checkoutRoot: URL? {
+    didSet {
+      checkoutRootIsGitWorktree = NativeWorkspace.checkoutPathIsGitWorktree(checkoutRoot)
+    }
+  }
+  var checkoutRootIsGitWorktree = false
   @Published var checkoutBranch: String?
   @Published var checkoutContextLoading = false
   @Published var agentChanges: AgentGitDiff?
   @Published var changesLoading = false
+  var changesLoadingStaged: Bool?
 }
 
 @MainActor
@@ -129,7 +141,10 @@ final class ProjectCatalogStore: ObservableObject {
 @MainActor
 final class UserRequestsStatusStore: ObservableObject {
   @Published var loading = false
+  @Published var resolving = false
   @Published var error: String?
+  @Published var hasLoadedOnce = false
+  @Published var lastLoadedAt: Date?
   @Published var possiblyTruncated = false
   @Published var totalCount: Int?
 }

@@ -8,6 +8,7 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
   let taskRef: String
   let requirementId: String
   let title: String
+  let projectId: String?
   let projectName: String?
   let status: ForgeTaskStatus
   let requirementActive: Bool
@@ -21,6 +22,58 @@ struct DetaillessActivityItem: Identifiable, Equatable, Sendable {
   let model: String?
   let turns: Int
   let evidenceCount: Int
+
+  init(
+    id: String,
+    taskRef: String,
+    requirementId: String,
+    title: String,
+    projectId: String? = nil,
+    projectName: String?,
+    status: ForgeTaskStatus,
+    requirementActive: Bool,
+    actuallyRunning: Bool,
+    stageSummary: String,
+    blocker: String?,
+    updatedAt: String?,
+    currentPlanId: String?,
+    runId: String?,
+    model: String?,
+    turns: Int,
+    evidenceCount: Int
+  ) {
+    self.id = id
+    self.taskRef = taskRef
+    self.requirementId = requirementId
+    self.title = title
+    self.projectId = projectId
+    self.projectName = projectName
+    self.status = status
+    self.requirementActive = requirementActive
+    self.actuallyRunning = actuallyRunning
+    self.stageSummary = stageSummary
+    self.blocker = blocker
+    self.updatedAt = updatedAt
+    self.currentPlanId = currentPlanId
+    self.runId = runId
+    self.model = model
+    self.turns = turns
+    self.evidenceCount = evidenceCount
+  }
+
+  var isStandalone: Bool {
+    let trimmed = projectId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty
+  }
+
+  var dimensions: TaskSemanticDimensions {
+    TaskSemanticDimensions.derive(
+      status: status,
+      hasEvidence: evidenceCount > 0,
+      hasUnfinishedCriteria: false,
+      stopReason: blocker
+    )
+  }
 }
 
 enum DetaillessInboxCategory: String, CaseIterable, Equatable, Sendable {
@@ -135,7 +188,8 @@ enum DetaillessActivityProjectionEngine {
     records: [ForgeRecord],
     autopilotStatuses: [String: AutopilotStatusDetail],
     projectName: String?,
-    projectNames: [String: String]? = nil
+    projectNames: [String: String]? = nil,
+    repositoryNames: [String: String] = [:]
   ) -> [DetaillessActivityItem] {
     let requirements = records.filter { $0.kind == .requirement }
     let items: [DetaillessActivityItem] = requirements.map { record in
@@ -146,21 +200,22 @@ enum DetaillessActivityProjectionEngine {
         !last.isEmpty
       {
         stageSummary = last
-      } else if projectNames != nil, let summary = record.progressSummary, !summary.isEmpty {
+      } else if let summary = record.progressSummary?.trimmingCharacters(
+        in: .whitespacesAndNewlines), !summary.isEmpty
+      {
         stageSummary = summary
       } else {
         switch derived.status {
-        case .queued: stageSummary = "已排队，等待调度执行"
-        case .running: stageSummary = "正在执行已授权任务"
-        case .paused: stageSummary = "已暂停，可随时恢复执行"
-        case .waitingDecision: stageSummary = "等待人工确认、验收或重新授权"
-        case .blocked: stageSummary = "存在阻塞依赖或前置条件未满足"
-        case .failed: stageSummary = autopilot?.stopReason ?? "执行失败，需排查或重试"
-        case .delivered: stageSummary = "结果已交付"
-        case .cancelled: stageSummary = "已取消（未交付）"
-        case .unknown: stageSummary = "状态未知或缺少交付证据"
-        case .idleRequirement:
-          stageSummary = projectNames == nil ? "活跃需求（当前未在后台运行）" : "已登记；实时执行尚未核对"
+        case .queued: stageSummary = "等待调度执行"
+        case .running: stageSummary = "正在执行"
+        case .paused: stageSummary = "已暂停"
+        case .waitingDecision: stageSummary = "需要你确认后继续"
+        case .blocked: stageSummary = autopilot?.stopReason ?? "存在阻塞依赖"
+        case .failed: stageSummary = autopilot?.stopReason ?? "执行失败，可查看原因或重试"
+        case .delivered: stageSummary = ""
+        case .cancelled: stageSummary = ""
+        case .unknown: stageSummary = "实时执行状态尚未核实"
+        case .idleRequirement: stageSummary = ""
         }
       }
       let blocker: String? =
@@ -168,16 +223,41 @@ enum DetaillessActivityProjectionEngine {
         ? autopilot?.stopReason
         : nil
 
+      let resolvedProjectName: String?
+      if let projectNames {
+        if let pid = record.projectId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !pid.isEmpty
+        {
+          resolvedProjectName = TaskProjectNameSanitizer.displayName(
+            rawProjectId: pid,
+            semanticProjectNames: projectNames,
+            repositoryNames: repositoryNames
+          )
+        } else if let repoId = record.repositoryId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !repoId.isEmpty
+        {
+          let repoDisplay = repositoryNames[repoId]?.trimmingCharacters(in: .whitespacesAndNewlines)
+          if let repoDisplay, !repoDisplay.isEmpty,
+            !TaskProjectNameSanitizer.looksLikeInternalId(repoDisplay)
+          {
+            resolvedProjectName = repoDisplay
+          } else {
+            resolvedProjectName = "项目归属待核对"
+          }
+        } else {
+          resolvedProjectName = nil
+        }
+      } else {
+        resolvedProjectName = projectName
+      }
+
       return DetaillessActivityItem(
         id: record.recordId,
         taskRef: "req:\(record.recordId)",
         requirementId: record.recordId,
         title: record.title,
-        projectName: projectNames == nil
-          ? projectName
-          : (record.projectId.map { projectNames?[$0] ?? $0 }
-            ?? (record.repositoryId != nil && record.projectAssociation != "unassigned"
-              ? "项目归属待核对" : nil)),
+        projectId: record.projectId,
+        projectName: resolvedProjectName,
         status: derived.status,
         requirementActive: derived.requirementActive,
         actuallyRunning: derived.actuallyRunning,

@@ -1,0 +1,135 @@
+import XCTest
+
+@testable import ForgeNative
+
+final class TaskStatusSemanticsTests: XCTestCase {
+  func testThreeDimensionalStatusSeparatesExecutionFromUserResponsibility() {
+    let running = TaskSemanticDimensions.derive(status: .running)
+    XCTAssertEqual(running.goalLifecycle, .active)
+    XCTAssertEqual(running.executionState, .running)
+    XCTAssertEqual(running.userResponsibility, .none)
+    XCTAssertEqual(running.primaryStatusLabel, "执行中")
+
+    let waitingDecision = TaskSemanticDimensions.derive(status: .waitingDecision)
+    XCTAssertEqual(waitingDecision.goalLifecycle, .active)
+    XCTAssertEqual(waitingDecision.executionState, .paused)
+    XCTAssertEqual(waitingDecision.userResponsibility, .needsDecision)
+    XCTAssertEqual(waitingDecision.primaryStatusLabel, "需要确认")
+
+    let paused = TaskSemanticDimensions.derive(status: .paused)
+    XCTAssertEqual(paused.executionState, .paused)
+    XCTAssertEqual(paused.userResponsibility, .none)
+
+    let failed = TaskSemanticDimensions.derive(status: .failed)
+    XCTAssertEqual(failed.executionState, .failed)
+    XCTAssertEqual(failed.userResponsibility, .none)
+
+    let waitingAcceptance = TaskSemanticDimensions.derive(
+      status: .idleRequirement, hasEvidence: true, hasUnfinishedCriteria: false
+    )
+    XCTAssertEqual(waitingAcceptance.goalLifecycle, .active)
+    XCTAssertEqual(waitingAcceptance.userResponsibility, .waitingAcceptance)
+    XCTAssertEqual(waitingAcceptance.primaryStatusLabel, "等待验收")
+  }
+
+  func testFiltersDoNotConflatePausedFailedOrQueuedWithDecisionOrPlanning() {
+    let decision = TaskSemanticDimensions.derive(status: .waitingDecision)
+    let paused = TaskSemanticDimensions.derive(status: .paused)
+    let failed = TaskSemanticDimensions.derive(status: .failed)
+    let queued = TaskSemanticDimensions.derive(status: .queued)
+    let running = TaskSemanticDimensions.derive(status: .running)
+    let completed = TaskSemanticDimensions.derive(status: .delivered)
+
+    XCTAssertTrue(TaskWorkspaceFilter.needsMe.matches(decision))
+    XCTAssertFalse(TaskWorkspaceFilter.needsMe.matches(paused))
+    XCTAssertFalse(TaskWorkspaceFilter.needsMe.matches(failed))
+
+    XCTAssertTrue(TaskWorkspaceFilter.waiting.matches(queued))
+    XCTAssertFalse(TaskWorkspaceFilter.waiting.matches(failed))
+
+    XCTAssertTrue(TaskWorkspaceFilter.attentionOther.matches(paused))
+    XCTAssertTrue(TaskWorkspaceFilter.attentionOther.matches(failed))
+    XCTAssertFalse(TaskWorkspaceFilter.attentionOther.matches(decision))
+
+    XCTAssertTrue(TaskWorkspaceFilter.running.matches(running))
+    XCTAssertTrue(TaskWorkspaceFilter.completed.matches(completed))
+  }
+
+  func testStateDrivenActionPlanAdaptsToTaskState() {
+    let idlePlan = TaskActionPlan.forDimensions(TaskSemanticDimensions.derive(status: .idleRequirement))
+    XCTAssertEqual(idlePlan.primary.kind, .startExecution)
+    XCTAssertEqual(idlePlan.secondary.kind, .editGoal)
+
+    let runningPlan = TaskActionPlan.forDimensions(TaskSemanticDimensions.derive(status: .running))
+    XCTAssertEqual(runningPlan.primary.kind, .viewProgress)
+    XCTAssertEqual(runningPlan.secondary.kind, .pauseExecution)
+
+    let decisionPlan = TaskActionPlan.forDimensions(TaskSemanticDimensions.derive(status: .waitingDecision))
+    XCTAssertEqual(decisionPlan.primary.kind, .handleDecision)
+    XCTAssertEqual(decisionPlan.secondary.kind, .viewContext)
+
+    let failedPlan = TaskActionPlan.forDimensions(TaskSemanticDimensions.derive(status: .failed))
+    XCTAssertEqual(failedPlan.primary.kind, .retryExecution)
+    XCTAssertEqual(failedPlan.secondary.kind, .viewFailureReason)
+
+    let acceptancePlan = TaskActionPlan.forDimensions(
+      TaskSemanticDimensions.derive(status: .idleRequirement, hasEvidence: true, hasUnfinishedCriteria: false)
+    )
+    XCTAssertEqual(acceptancePlan.primary.kind, .reviewDeliverables)
+    XCTAssertEqual(acceptancePlan.secondary.kind, .requestChanges)
+  }
+
+  func testProjectIdSanitizerBlocksInternalHexIdsAndResolvesNames() {
+    XCTAssertTrue(TaskProjectNameSanitizer.looksLikeInternalId("project_270bd126164592acfdc96bca"))
+    XCTAssertTrue(TaskProjectNameSanitizer.looksLikeInternalId("repo_123b7cf58b6b17b5cbe46a56"))
+    XCTAssertFalse(TaskProjectNameSanitizer.looksLikeInternalId("Forge"))
+
+    let hidden = TaskProjectNameSanitizer.displayName(
+      rawProjectId: "project_270bd126164592acfdc96bca",
+      semanticProjectNames: [:]
+    )
+    XCTAssertNil(hidden)
+
+    let resolved = TaskProjectNameSanitizer.displayName(
+      rawProjectId: "project_270bd126164592acfdc96bca",
+      semanticProjectNames: ["project_270bd126164592acfdc96bca": "Forge"]
+    )
+    XCTAssertEqual(resolved, "Forge")
+  }
+
+  func testGlobalProjectionOmitsNoisyFallbackCopyAndSupportsStandaloneTasks() {
+    let standalone = ForgeRecord(
+      recordId: "req-standalone",
+      title: "整理每周同步清单",
+      state: "open",
+      kind: .requirement,
+      depth: 0,
+      requirementId: "req-standalone",
+      parentPlanId: nil,
+      projectId: nil
+    )
+    let rawProjectRec = ForgeRecord(
+      recordId: "req-hex-project",
+      title: "测试项目名防泄露",
+      state: "open",
+      kind: .requirement,
+      depth: 0,
+      requirementId: "req-hex-project",
+      parentPlanId: nil,
+      projectId: "project_270bd126164592acfdc96bca"
+    )
+
+    let items = DetaillessActivityProjectionEngine.build(
+      records: [standalone, rawProjectRec],
+      autopilotStatuses: [:],
+      projectName: nil,
+      projectNames: [:]
+    )
+    let byId = Dictionary(uniqueKeysWithValues: items.map { ($0.requirementId, $0) })
+
+    XCTAssertEqual(byId["req-standalone"]?.isStandalone, true)
+    XCTAssertEqual(byId["req-standalone"]?.stageSummary, "")
+    XCTAssertNil(byId["req-hex-project"]?.projectName)
+    XCTAssertEqual(byId["req-hex-project"]?.isStandalone, false)
+  }
+}
