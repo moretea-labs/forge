@@ -1,20 +1,17 @@
 import { statSync } from 'node:fs';
-import type { Requirement } from './requirement-types';
+import type { Requirement, RequirementStoreOptions } from './requirement-types';
 import {
   controlPlaneDatabasePath,
   deleteControlPlaneRecordWithinTransaction,
   listControlPlaneRecords,
   readControlPlaneRecordWithinTransaction,
   withControlPlaneTransaction,
-  writeControlPlaneRecordWithinTransaction,
 } from './sqlite-store';
-import type { RequirementStoreOptions } from './requirement-store';
 
 const NAMESPACE = 'requirement';
 const REVISION_NAMESPACE = 'requirement_revision';
 const CHANGE_NAMESPACE = 'requirement_change';
 const SCOPE = 'controller';
-const SCHEMA_VERSION = 1;
 
 export const PRUNABLE_RUNTIME_HISTORY_NAMESPACES = [
   'process_handle_index',
@@ -33,73 +30,43 @@ function nowIso(options: RequirementStoreOptions): string {
   return options.now?.() ?? new Date().toISOString();
 }
 
-function normalizeId(value: string): string {
+export function normalizeLifecycleRequirementId(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) throw new Error('REQUIREMENT_ID_REQUIRED');
   return trimmed;
 }
 
-function isTerminalState(state: string): boolean {
+export function isTerminalRequirementState(state: string): boolean {
   const s = state.toLowerCase();
   return s === 'done' || s === 'completed' || s === 'cancelled' || s === 'canceled';
 }
 
-export function archiveRequirement(
-  options: RequirementStoreOptions,
-  requirementId: string,
+export function prepareArchivedRequirement(
+  current: Requirement,
+  timestamp: string,
   reason?: string,
-): Requirement {
-  const reqId = normalizeId(requirementId);
-  return withControlPlaneTransaction(options.controllerHome, (database) => {
-    const current = readControlPlaneRecordWithinTransaction<Requirement>(database, NAMESPACE, SCOPE, reqId);
-    if (!current) throw new Error(`REQUIREMENT_NOT_FOUND: ${reqId}`);
-    if (!isTerminalState(current.value.state)) {
-      throw new Error(`REQUIREMENT_ARCHIVE_REQUIRES_TERMINAL_STATE:${reqId}:${current.value.state}`);
-    }
-    if (current.value.archivedAt) return current.value;
-    const timestamp = nowIso(options);
-    const updated: Requirement = {
-      ...current.value,
-      archivedAt: timestamp,
-      archivedReason: reason?.trim() || undefined,
-      revision: current.value.revision + 1,
-      updatedAt: current.value.updatedAt,
-    };
-    return writeControlPlaneRecordWithinTransaction(database, {
-      namespace: NAMESPACE,
-      scope: SCOPE,
-      key: reqId,
-      schemaVersion: SCHEMA_VERSION,
-      value: updated,
-      action: 'requirement_archived',
-      expectedRevision: current.revision,
-    }).value;
-  });
+): Requirement | undefined {
+  if (!isTerminalRequirementState(current.state)) {
+    throw new Error(`REQUIREMENT_ARCHIVE_REQUIRES_TERMINAL_STATE:${current.requirementId}:${current.state}`);
+  }
+  if (current.archivedAt) return undefined;
+  return {
+    ...current,
+    archivedAt: timestamp,
+    archivedReason: reason?.trim() || undefined,
+    revision: current.revision + 1,
+    updatedAt: current.updatedAt,
+  };
 }
 
-export function unarchiveRequirement(options: RequirementStoreOptions, requirementId: string): Requirement {
-  const reqId = normalizeId(requirementId);
-  return withControlPlaneTransaction(options.controllerHome, (database) => {
-    const current = readControlPlaneRecordWithinTransaction<Requirement>(database, NAMESPACE, SCOPE, reqId);
-    if (!current) throw new Error(`REQUIREMENT_NOT_FOUND: ${reqId}`);
-    if (!current.value.archivedAt) return current.value;
-    const timestamp = nowIso(options);
-    const { archivedAt: _a, archivedReason: _r, ...rest } = current.value;
-    const updated: Requirement = {
-      ...rest,
-      revision: current.value.revision + 1,
-      updatedAt: timestamp,
-    };
-    return writeControlPlaneRecordWithinTransaction(database, {
-      namespace: NAMESPACE,
-      scope: SCOPE,
-      key: reqId,
-      schemaVersion: SCHEMA_VERSION,
-      value: updated,
-      action: 'requirement_unarchived',
-      expectedRevision: current.revision,
-    }).value;
-  });
+export function prepareUnarchivedRequirement(current: Requirement, timestamp: string): Requirement | undefined {
+  if (!current.archivedAt) return undefined;
+  const { archivedAt: _a, archivedReason: _r, ...rest } = current;
+  return {
+    ...rest,
+    revision: current.revision + 1,
+    updatedAt: timestamp,
+  };
 }
 
 export interface DeleteRequirementResult {
@@ -110,13 +77,13 @@ export interface DeleteRequirementResult {
 }
 
 export function deleteRequirement(options: RequirementStoreOptions, requirementId: string): DeleteRequirementResult {
-  const reqId = normalizeId(requirementId);
+  const reqId = normalizeLifecycleRequirementId(requirementId);
   return withControlPlaneTransaction(options.controllerHome, (database) => {
     const current = readControlPlaneRecordWithinTransaction<Requirement>(database, NAMESPACE, SCOPE, reqId);
     if (!current) {
       return { requirementId: reqId, deleted: false, deletedRevisionCount: 0, deletedChangeCount: 0 };
     }
-    if (!isTerminalState(current.value.state)) {
+    if (!isTerminalRequirementState(current.value.state)) {
       throw new Error(`REQUIREMENT_DELETE_REQUIRES_TERMINAL_STATE:${reqId}:${current.value.state}`);
     }
     deleteControlPlaneRecordWithinTransaction(database, {
@@ -160,10 +127,10 @@ export interface PruneCompletedRequirementsResult {
   requirementIds: string[];
 }
 
-export function pruneCompletedRequirements(
+export function selectPrunableCompletedRequirements(
   options: RequirementStoreOptions,
   input: PruneCompletedRequirementsInput,
-): PruneCompletedRequirementsResult {
+): { days: number; cutoffIso: string; requirementIds: string[] } {
   const days = Math.max(0, Math.trunc(input.olderThanDays));
   const nowMs = Date.parse(nowIso(options));
   const cutoffIso = new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) - days * 86_400_000).toISOString();
@@ -174,42 +141,12 @@ export function pruneCompletedRequirements(
   });
   const candidates = all.filter((record) => {
     const req = record.value;
-    if (!isTerminalState(req.state)) return false;
+    if (!isTerminalRequirementState(req.state)) return false;
     if (input.mode === 'archive' && req.archivedAt) return false;
     const ts = req.updatedAt || record.updatedAt;
     return ts <= cutoffIso;
   });
-  const ids = candidates.map((r) => r.value.requirementId);
-  if (input.dryRun) {
-    return {
-      olderThanDays: days,
-      cutoffIso,
-      mode: input.mode,
-      dryRun: true,
-      matchedCount: ids.length,
-      affectedCount: 0,
-      requirementIds: ids,
-    };
-  }
-  let affected = 0;
-  for (const reqId of ids) {
-    if (input.mode === 'archive') {
-      archiveRequirement(options, reqId, `Auto-archived completed requirement older than ${days} days`);
-      affected += 1;
-    } else {
-      const res = deleteRequirement(options, reqId);
-      if (res.deleted) affected += 1;
-    }
-  }
-  return {
-    olderThanDays: days,
-    cutoffIso,
-    mode: input.mode,
-    dryRun: false,
-    matchedCount: ids.length,
-    affectedCount: affected,
-    requirementIds: ids,
-  };
+  return { days, cutoffIso, requirementIds: candidates.map((r) => r.value.requirementId) };
 }
 
 export interface PruneHistoricalRuntimeResult {
@@ -258,7 +195,6 @@ export function pruneHistoricalRuntimeRecords(
   });
 
   if (!input.dryRun && input.vacuum && counts.deletedRows > 0) {
-    // Checkpoint WAL and reclaim disk space outside transaction
     const { openRawDatabase } = require('./sqlite-errors');
     const db = openRawDatabase(dbPath);
     try {

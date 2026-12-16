@@ -9,7 +9,6 @@ import { join } from 'path';
 import { resolveControllerHome } from '../../effects/controller-home';
 import { readJsonFile } from '../shared/json-files';
 import { inferLocalControllerProcess } from './performance';
-import type { LocalBridgeMode } from '../health/evaluator';
 
 interface LocalBridgeMcpLocalConfig {
   localController?: {
@@ -41,7 +40,7 @@ function loadMcpServiceRuntimeState(controllerHome: string): McpRuntimeState | n
   return readJsonFile<McpRuntimeState>(join(resolveControllerHome(controllerHome), 'mcp', 'mcp.runtime.json'));
 }
 
-export type LocalBridgeSurfaceMode = LocalBridgeMode;
+export type LocalBridgeSurfaceMode = 'standalone' | 'embedded' | 'remote' | 'disabled' | 'unknown';
 
 export interface LocalBridgeSurface {
   mode: LocalBridgeSurfaceMode;

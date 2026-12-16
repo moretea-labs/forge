@@ -9,7 +9,7 @@ import {
 import type { ProcessHandle } from '../execution/process-runtime/types';
 import { readAutopilotRun, updateAutopilotRun } from './store';
 import type { AutopilotDecision, AutopilotModelUsage, AutopilotRun } from './types';
-import { collectAutopilotGitDeliveryRefs } from './delivery-evidence';
+import { appendRecentToolName, collectAutopilotGitDeliveryRefs, normalizeAutopilotCommand } from './delivery-evidence';
 import { readAutopilotProviderApiKey } from './provider-config';
 
 const ALLOWED_REPOSITORY_TOOLS = new Set([
@@ -24,7 +24,6 @@ const RISK_RANK = { readonly: 0, workspace_write: 1, remote_write: 2, destructiv
 const TOOL_RESULT_MAX_CHARS = 6_000;
 const RECENT_ASSISTANT_ROUNDS = 2;
 const MAX_INSPECTION_STREAK = 6;
-const RECENT_TOOL_TRACE_LIMIT = 12;
 
 type ModelToolCall = {
   id: string;
@@ -371,30 +370,6 @@ async function requestModel(
   return dependencies.modelRound
     ? requestInjectedModelRound(run, messages, signal, dependencies)
     : requestApi(run, messages, signal, dependencies);
-}
-
-function normalizeAutopilotCommand(value: unknown): string | string[] | undefined {
-  if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')) {
-    return value as string[];
-  }
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((item) => typeof item === 'string')) {
-        return parsed as string[];
-      }
-    } catch {
-      // Preserve ordinary shell strings even when they begin with '['.
-    }
-  }
-  return value;
-}
-
-function appendRecentToolName(current: string[] | undefined, name: string): string[] {
-  return [...(current ?? []), name].slice(-RECENT_TOOL_TRACE_LIMIT);
 }
 
 // A Process acceptance receipt is not evidence that a command has finished.
