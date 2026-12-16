@@ -116,7 +116,11 @@ struct ForgeNativeApp: App {
       CommandGroup(replacing: .newItem) {
         Button("新对话") {
           ForgeWindowRouter.shared.navigate(to: .bot)
-          workspace.newThread()
+          if workspace.thread?.hasMessages == true
+            || !workspace.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          {
+            workspace.newThread()
+          }
         }
         .keyboardShortcut("n")
       }
@@ -142,7 +146,7 @@ struct ForgeNativeApp: App {
         Button("自动化") {
           ForgeWindowRouter.shared.navigate(to: .workflows)
         }.keyboardShortcut("3")
-        Button("待我确认") {
+        Button("收件箱") {
           ForgeWindowRouter.shared.navigate(to: .inbox)
         }.keyboardShortcut("4")
         Divider()
@@ -152,14 +156,14 @@ struct ForgeNativeApp: App {
         Button("右侧浏览器栏") {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }.keyboardShortcut("b", modifiers: [.command, .shift])
-        Button("记忆库") {
+        Button("知识") {
           ForgeWindowRouter.shared.navigate(to: .knowledge)
         }.keyboardShortcut("6")
-        Button("扩展与能力") {
+        Button("扩展") {
           ForgeWindowRouter.shared.navigate(to: .plugins)
         }.keyboardShortcut("7")
-        Button("消耗统计") {
-          ForgeWindowRouter.shared.navigate(to: .usage)
+        Button("用量与预算") {
+          ForgeWindowRouter.shared.openSettings(.usage)
         }.keyboardShortcut("8")
         Button("设置") {
           ForgeWindowRouter.shared.navigate(to: .settings)
@@ -170,7 +174,7 @@ struct ForgeNativeApp: App {
         }.keyboardShortcut("\\")
         Button("切换检查栏") {
           ForgeWindowRouter.shared.send(.toggleInspector)
-        }.keyboardShortcut("]")
+        }.keyboardShortcut("i", modifiers: [.command, .option])
         Button("全屏浏览器") {
           ForgeWindowRouter.shared.navigate(to: .browser)
         }.keyboardShortcut("b", modifiers: [.command, .option])
@@ -183,7 +187,7 @@ struct ForgeNativeApp: App {
         Divider()
         Button("刷新工作区") {
           Task { await workspace.refresh() }
-        }.keyboardShortcut("r")
+        }.keyboardShortcut("r", modifiers: [.command, .option])
       }
     }
   }

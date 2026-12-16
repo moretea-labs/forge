@@ -40,17 +40,18 @@ private struct BrowserBookmarksPopoverContent: View {
   @FocusState private var queryFocused: Bool
   @State private var query: String = ""
 
-  private var filteredBookmarks: [ForgeBrowserBookmark] {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  private func computeFilteredBookmarks() -> [ForgeBrowserBookmark] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return bookmarkStore.bookmarks }
     return bookmarkStore.bookmarks.filter {
-      $0.title.lowercased().contains(trimmed)
-        || $0.url.lowercased().contains(trimmed)
-        || $0.profile.lowercased().contains(trimmed)
+      $0.title.localizedCaseInsensitiveContains(trimmed)
+        || $0.url.localizedCaseInsensitiveContains(trimmed)
+        || $0.profile.localizedCaseInsensitiveContains(trimmed)
     }
   }
 
   var body: some View {
+    let currentFiltered = computeFilteredBookmarks()
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text("常用工作台与书签（\(bookmarkStore.bookmarks.count)）")
@@ -88,7 +89,7 @@ private struct BrowserBookmarksPopoverContent: View {
             .foregroundStyle(theme.ink.primary.color)
             .focused($queryFocused)
             .onSubmit {
-              if let first = filteredBookmarks.first {
+              if let first = currentFiltered.first {
                 openBookmark(first)
               }
             }
@@ -108,7 +109,7 @@ private struct BrowserBookmarksPopoverContent: View {
           theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
       }
 
-      if filteredBookmarks.isEmpty {
+      if currentFiltered.isEmpty {
         Text(
           bookmarkStore.bookmarks.isEmpty
             ? "暂无书签，点击右上角可收藏当前页面。" : "未找到匹配的书签。"
@@ -119,7 +120,7 @@ private struct BrowserBookmarksPopoverContent: View {
       } else {
         ForgeScrollView {
           LazyVStack(alignment: .leading, spacing: 6) {
-            ForEach(filteredBookmarks) { item in
+            ForEach(currentFiltered) { item in
               HStack(spacing: 8) {
                 Button {
                   openBookmark(item)

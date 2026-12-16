@@ -207,7 +207,7 @@ struct UsageWorkspaceView: View {
         }
       }
 
-      ScrollView(.horizontal, showsIndicators: false) {
+      ForgeScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
           ForgeFlatMenuTrigger(
             systemName: "sparkles",

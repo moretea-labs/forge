@@ -30,7 +30,7 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
 
   static let primaryCases: [DetaillessDestination] = [.bot, .requirements, .activity, .workflows, .inbox]
   static let libraryCases: [DetaillessDestination] = [
-    .project, .browser, .knowledge, .plugins, .usage,
+    .project, .browser, .knowledge, .plugins,
   ]
   static let utilityCases: [DetaillessDestination] = [.settings]
 

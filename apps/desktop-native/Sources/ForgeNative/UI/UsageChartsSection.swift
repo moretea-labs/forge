@@ -155,7 +155,7 @@ struct UsageChartsSection: View {
         .padding(.vertical, 6)
 
         // Compact legend
-        ScrollView(.horizontal, showsIndicators: false) {
+        ForgeScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 14) {
             ForEach(seriesLabels, id: \.self) { label in
               HStack(spacing: 5) {

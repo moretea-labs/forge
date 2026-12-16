@@ -194,9 +194,12 @@ final class NativeWorkspace: ObservableObject {
       store
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("ForgeNative/conversations.json")
-    executionRegistrySyncCancellable = executionRegistry.objectWillChange.sink { [weak self] _ in
-      self?.objectWillChange.send()
-    }
+    executionRegistrySyncCancellable = executionRegistry.$runningThreadIds
+      .removeDuplicates()
+      .dropFirst()
+      .sink { [weak self] _ in
+        self?.objectWillChange.send()
+      }
     if let loaded = ThreadStorageEngine.loadInitial(from: self.store) {
       let savedThreads = Array(loaded.threads.prefix(100))
       let interrupted = savedThreads.contains { $0.pendingClientTurn != nil }

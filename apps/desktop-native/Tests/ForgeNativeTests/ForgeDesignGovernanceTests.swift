@@ -140,7 +140,6 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     // Agent mode owns all engineering details without repoId mode contamination.
     XCTAssertFalse(agentSessionSource.contains("isAgentDetailMode"))
     XCTAssertTrue(agentSessionSource.contains("inlineActivityStrip"))
-    XCTAssertTrue(agentSessionSource.contains("BotParallelActivityBarView"))
     XCTAssertTrue(agentSessionSource.contains("BotMessageActivityLinkView"))
     XCTAssertTrue(agentSessionSource.contains("BotInspectorPanel"))
 
@@ -154,6 +153,13 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       encoding: .utf8
     )
     for destination in DetaillessDestination.allCases {
+      if destination == .usage {
+        XCTAssertTrue(
+          appSource.contains("ForgeWindowRouter.shared.openSettings(.usage)"),
+          "ForgeNativeApp.swift should route usage to Settings(.usage)"
+        )
+        continue
+      }
       XCTAssertTrue(
         (appSource.contains("DetaillessDestination.\(destination.rawValue)")
           || appSource.contains("ForgeWindowRouter.shared.navigate(to: .\(destination.rawValue))")),
@@ -293,12 +299,12 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertFalse(settingsPermissionsSource.contains("allowAutoLogin"))
     XCTAssertFalse(settingsPermissionsSource.contains("requireApprovalBeforeExternalWrite"))
 
-    let projectSource = try String(
-      contentsOf: sourceRoot.appendingPathComponent("UI/ProjectWorkspaceView.swift"),
+    let requirementsSource = try String(
+      contentsOf: sourceRoot.appendingPathComponent("UI/RequirementsWorkspaceView.swift"),
       encoding: .utf8
     )
     XCTAssertTrue(
-      projectSource.contains("openActivityItem(") || projectSource.contains("forgeOpenActivityItem")
+      requirementsSource.contains("openActivityItem(") || requirementsSource.contains("forgeOpenActivityItem")
     )
 
     let inboxSource = try String(

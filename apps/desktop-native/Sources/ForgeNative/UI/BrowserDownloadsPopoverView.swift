@@ -7,8 +7,8 @@ struct BrowserDownloadsToolbarButton: View {
   @Environment(\.forgeTheme) private var theme
   @State private var shown = false
 
-  private var activeCount: Int {
-    manager.downloads.filter { $0.status == .inProgress }.count
+  private var hasActiveDownload: Bool {
+    manager.downloads.contains { $0.status == .inProgress }
   }
 
   var body: some View {
@@ -22,7 +22,7 @@ struct BrowserDownloadsToolbarButton: View {
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
         }
       }
-      .foregroundStyle(activeCount > 0 ? theme.semantic.running.color : theme.ink.secondary.color)
+      .foregroundStyle(hasActiveDownload ? theme.semantic.running.color : theme.ink.secondary.color)
       .padding(.horizontal, 8)
       .frame(height: 28)
       .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())

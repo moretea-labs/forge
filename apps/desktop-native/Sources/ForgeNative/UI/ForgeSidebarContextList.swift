@@ -412,7 +412,11 @@ struct ForgeSidebarContextList: View {
     let safeTitle = thread.title.trimmingCharacters(in: .whitespacesAndNewlines)
     panel.nameFieldStringValue = (safeTitle.isEmpty ? "forge-conversation" : safeTitle) + ".md"
     if panel.runModal() == .OK, let url = panel.url {
-      try? thread.markdownTranscript.write(to: url, atomically: true, encoding: .utf8)
+      do {
+        try thread.markdownTranscript.write(to: url, atomically: true, encoding: .utf8)
+      } catch {
+        model.error = "导出对话失败：\(error.localizedDescription)"
+      }
     }
   }
 }

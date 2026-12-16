@@ -44,6 +44,7 @@ struct RequirementsWorkspaceView: View {
   @SceneStorage("forge.v4.requirementsViewMode") private var viewModeRaw: String =
     RequirementViewMode.tree.rawValue
   @State private var inspectingRequirement: RequirementDisplayItem?
+  @State private var collapsedNodeIds: Set<String> = []
   @State private var createSheetShown = false
   @State private var loadingProjectScope = false
   @Environment(\.forgeTheme) private var theme
@@ -52,7 +53,6 @@ struct RequirementsWorkspaceView: View {
     get { RequirementViewMode(rawValue: viewModeRaw) ?? .tree }
     nonmutating set { viewModeRaw = newValue.rawValue }
   }
-
   private var viewModeBinding: Binding<RequirementViewMode> {
     Binding(get: { viewMode }, set: { viewModeRaw = $0.rawValue })
   }
@@ -164,9 +164,21 @@ struct RequirementsWorkspaceView: View {
           } else {
             switch viewMode {
             case .tree:
-              LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(currentItems) { item in
-                  requirementRow(item)
+              if case .project = scope {
+                RequirementsProjectTreeView(
+                  records: model.records,
+                  scopedActivities: model.cachedScopedActivityItems,
+                  matchingIds: Set(currentItems.map(\.id)),
+                  collapsedNodeIds: $collapsedNodeIds,
+                  statusResolver: statusFromRecord,
+                  onInspect: { inspectingRequirement = $0 },
+                  onContinueInBot: onContinueInBot
+                )
+              } else {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                  ForEach(currentItems) { item in
+                    requirementRow(item)
+                  }
                 }
               }
             case .board:
@@ -203,16 +215,16 @@ struct RequirementsWorkspaceView: View {
                   }
                 )
               } else {
-                RequirementKanbanBoardView(
-                  items: currentItems,
-                  onInspect: { inspectingRequirement = $0 },
-                  onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
-                  onContinueInBot: { item in
-                    onContinueInBot(
-                      "继续推进需求：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
-                    )
+                RequirementsCanvasProjectPickerView(projects: model.projects) { repoId in
+                  scope = .project(repoId: repoId)
+                  loadingProjectScope = true
+                  model.openProject(repoId)
+                  Task {
+                    await model.loadPage()
+                    await model.refreshPlanningAutopilotStatuses()
+                    loadingProjectScope = false
                   }
-                )
+                }
               }
             }
           }
@@ -438,18 +450,15 @@ struct RequirementsWorkspaceView: View {
     }
     .buttonStyle(.plain)
   }
-
   private var defaultCreateRepoId: String {
     if case .project(let repoId) = scope {
       return repoId
     }
     return model.repoId ?? model.projects.first?.repoId ?? ""
   }
-
   private func prepareCreateSheet() {
     createSheetShown = true
   }
-
   private func ensureProjectContext(for item: RequirementDisplayItem) async {
     let targetRepoId: String? = {
       if let rid = item.record.repositoryId, !rid.isEmpty { return rid }
@@ -464,7 +473,6 @@ struct RequirementsWorkspaceView: View {
       await model.loadPage()
     }
   }
-
   private func refreshCurrentScope() {
     Task {
       switch scope {
@@ -476,7 +484,6 @@ struct RequirementsWorkspaceView: View {
       }
     }
   }
-
   private func statusFromRecord(_ rec: ForgeRecord) -> ForgeTaskStatus {
     switch (rec.observedRunStatus ?? rec.taskStatus ?? rec.state).lowercased() {
     case "running", "active_run": return .running

@@ -82,9 +82,12 @@ final class AutomationWorkspaceStore: ObservableObject {
 
 @MainActor
 final class GlobalActivityStore: ObservableObject {
-  @Published var records: [ForgeRecord] = []
+  @Published var records: [ForgeRecord] = [] { didSet { revision &+= 1 } }
   @Published var loading = false
   @Published var error: String?
+  var revision: UInt64 = 0
+  var cachedItemsKey: (UInt64, UInt64)?
+  var cachedItems: [DetaillessActivityItem] = []
 }
 
 @MainActor

@@ -3,7 +3,7 @@ import ForgeBrowserHost
 import SwiftUI
 
 struct BrowserStorageInspectorButton: View {
-  @ObservedObject var store: ForgeBrowserStore
+  let store: ForgeBrowserStore
   @Environment(\.forgeTheme) private var theme
   @State private var shown = false
 
@@ -40,20 +40,20 @@ private struct BrowserStorageInspectorContent: View {
   }
 
   private var filteredCookies: [ForgeBrowserCookieRecord] {
-    let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return cookies }
     return cookies.filter {
-      $0.name.lowercased().contains(q)
-        || $0.value.lowercased().contains(q)
-        || $0.domain.lowercased().contains(q)
+      $0.name.localizedCaseInsensitiveContains(q)
+        || $0.value.localizedCaseInsensitiveContains(q)
+        || $0.domain.localizedCaseInsensitiveContains(q)
     }
   }
 
   private var filteredStorageEntries: [(key: String, value: String)] {
-    let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return storageEntries }
     return storageEntries.filter {
-      $0.key.lowercased().contains(q) || $0.value.lowercased().contains(q)
+      $0.key.localizedCaseInsensitiveContains(q) || $0.value.localizedCaseInsensitiveContains(q)
     }
   }
 
@@ -141,7 +141,8 @@ private struct BrowserStorageInspectorContent: View {
 
   @ViewBuilder
   private var cookiesList: some View {
-    if filteredCookies.isEmpty {
+    let matched = filteredCookies
+    if matched.isEmpty {
       Text(cookies.isEmpty ? "当前域名下暂无 Cookie。" : "未找到匹配的 Cookie。")
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
@@ -150,7 +151,7 @@ private struct BrowserStorageInspectorContent: View {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
           ForEach(
-            filteredCookies,
+            matched,
             id: \.storageInspectorKey
           ) { cookie in
             HStack(spacing: 8) {
@@ -213,7 +214,8 @@ private struct BrowserStorageInspectorContent: View {
 
   @ViewBuilder
   private var storageList: some View {
-    if filteredStorageEntries.isEmpty {
+    let matched = filteredStorageEntries
+    if matched.isEmpty {
       Text(storageEntries.isEmpty ? "当前页面暂无 LocalStorage 键值。" : "未找到匹配的键值。")
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
@@ -221,7 +223,7 @@ private struct BrowserStorageInspectorContent: View {
     } else {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
-          ForEach(filteredStorageEntries, id: \.key) { entry in
+          ForEach(matched, id: \.key) { entry in
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
                 Text(entry.key)

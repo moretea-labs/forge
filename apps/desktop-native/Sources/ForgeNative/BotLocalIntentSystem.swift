@@ -218,7 +218,7 @@ extension NativeWorkspace {
     )
   }
 
-  func sendOrAppendInBot() async {
+  func sendOrAppendInBot(modelOverride: String? = nil) async {
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty || !pendingImageURLs.isEmpty else { return }
     let threadBusy = isSelectedThreadBusy
@@ -248,7 +248,7 @@ extension NativeWorkspace {
         )
         return
       }
-      await send()
+      await send(modelOverride: modelOverride)
       return
     }
     guard !trimmed.isEmpty, let activeThreadId = selectedThreadId else {
@@ -256,6 +256,47 @@ extension NativeWorkspace {
     }
     let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? selectedBotId
     draft = ""
+    pendingBotFollowUps.append(
+      BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: trimmed))
+  }
+
+  /// Sends or appends a prompt directly into a Bot without overwriting the main composer draft.
+  func sendPromptInBot(_ rawPrompt: String, botId: String? = nil) async {
+    let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    if let botId, botId != selectedBotId {
+      selectBot(botId)
+    }
+    if selectedThreadId == nil {
+      newThread(botId: botId ?? selectedBotId, switchToAgentPage: false)
+    }
+    let threadBusy = isSelectedThreadBusy
+    if handleBrowserSlashCommand(trimmed) { return }
+    if !threadBusy, handleSubsSlashCommand(trimmed) { return }
+    if !threadBusy {
+      if let localMatch = BotLocalIntentRouter.match(trimmed),
+        let id = selectedThreadId,
+        let index = threads.firstIndex(where: { $0.id == id })
+      {
+        let userMessage = ChatMessage(role: "user", text: trimmed)
+        threads[index].messages.append(userMessage)
+        if threads[index].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          threads[index].title = String(trimmed.prefix(32))
+        }
+        persist()
+        BotStreamStore.shared.appendLocalCard(
+          threadId: id,
+          afterMessageId: userMessage.id,
+          userPrompt: trimmed,
+          match: localMatch
+        )
+        return
+      }
+      await send(promptOverride: trimmed)
+      return
+    }
+    guard let activeThreadId = selectedThreadId else { return }
+    let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? selectedBotId
     pendingBotFollowUps.append(
       BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: trimmed))
   }

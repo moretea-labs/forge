@@ -174,8 +174,13 @@ struct BotChatView: View {
                         model: model,
                         extensionHost: extensionHost,
                         message: message,
+                        botName: model.activeBot.name,
+                        mascotStyle: model.activeBotMascotStyle,
+                        threadID: model.selectedThreadId,
                         showAvatar: showAvatar,
                         isLatestAssistant: isLastMsg,
+                        isBusy: model.busy,
+                        isLastMessageInThread: currentMessages.last?.id == message.id,
                         hasPendingDecision: isLastMsg && !currentPendingDecisionCards.isEmpty,
                         onPreviewComponent: { previewingComponent = $0 }
                       )
@@ -185,7 +190,7 @@ struct BotChatView: View {
                     if let anchoredCards = anchoredByMessageId[message.id] {
                       ForEach(anchoredCards) { card in
                         BotInlineSystemCardView(
-                          item: card, showAvatar: true, context: inlineCardContext(for: card)
+                          item: card, showAvatar: true, context: model.inlineCardContext(for: card)
                         )
                         .id(card.id)
                       }
@@ -194,7 +199,7 @@ struct BotChatView: View {
 
                   ForEach(trailingCards) { card in
                     BotInlineSystemCardView(
-                      item: card, showAvatar: true, context: inlineCardContext(for: card)
+                      item: card, showAvatar: true, context: model.inlineCardContext(for: card)
                     )
                     .id(card.id)
                   }
@@ -441,47 +446,6 @@ struct BotChatView: View {
     let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
     return HStack(spacing: 6) {
       BrowserPaneHeaderToggleButton()
-      if !historyThreads.isEmpty {
-        ForgeFlatIconButton(
-          systemName: "clock",
-          helpText: "切换当前 Bot 历史对话"
-        ) {
-          showThreadHistory.toggle()
-        }
-        .accessibilityIdentifier("bot.header.threadHistory")
-        .popover(isPresented: $showThreadHistory, arrowEdge: .bottom) {
-          BotThreadHistoryPopover(
-            botName: model.activeBot.name,
-            threads: historyThreads.map { t in
-              BotThreadHistoryPopover.ThreadRow(
-                id: t.id,
-                title: t.title,
-                messageCount: t.messages.count,
-                isCurrent: t.id == model.selectedThreadId,
-                isPinned: t.isPinned == true
-              )
-            },
-            onSelectThread: { id in
-              showThreadHistory = false
-              model.selectThread(id)
-            },
-            onNewThread: {
-              showThreadHistory = false
-              model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
-            }
-          )
-        }
-      }
-
-      if hasMessages || !model.draft.isEmpty {
-        ForgeFlatIconButton(
-          systemName: "square.and.pencil",
-          helpText: "当前 Bot 新对话 (⌘N)"
-        ) {
-          model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
-        }
-        .accessibilityIdentifier("bot.header.newThread")
-      }
 
       Button {
         showBotSwitcher.toggle()
@@ -530,22 +494,55 @@ struct BotChatView: View {
       .accessibilityLabel("切换 Bot 或工作台")
       .accessibilityIdentifier("bot.header.botSwitcher")
       .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
-        botSwitcherPopover
+        botSwitcherPopover(hasMessages: hasMessages, hasHistory: !historyThreads.isEmpty)
+      }
+      .popover(isPresented: $showThreadHistory, arrowEdge: .bottom) {
+        BotThreadHistoryPopover(
+          botName: model.activeBot.name,
+          threads: historyThreads.map { t in
+            BotThreadHistoryPopover.ThreadRow(
+              id: t.id,
+              title: t.title,
+              messageCount: t.messages.count,
+              isCurrent: t.id == model.selectedThreadId,
+              isPinned: t.isPinned == true
+            )
+          },
+          onSelectThread: { id in
+            showThreadHistory = false
+            model.selectThread(id)
+          },
+          onNewThread: {
+            showThreadHistory = false
+            model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
+          }
+        )
       }
     }
   }
 
-  private var botSwitcherPopover: some View {
-    BotSwitcherPopoverView(
+  private func botSwitcherPopover(hasMessages: Bool, hasHistory: Bool) -> some View {
+    let threadCounts = model.threadCountsByBot()
+    return BotSwitcherPopoverView(
       rows: model.bots.map { bot in
         BotSwitcherPopoverView.BotRow(
           bot: bot,
           isCurrent: bot.id == model.selectedBotId,
           pendingCount: model.pendingDecisionCount(forBot: bot.id),
-          threadCount: model.threadCount(forBot: bot.id)
+          threadCount: threadCounts[bot.id] ?? 0
         )
       },
       totalInboxPending: model.cachedPendingDecisionCards.count,
+      canStartNewThread: hasMessages || !model.draft.isEmpty,
+      hasThreadHistory: hasHistory,
+      onNewThread: {
+        showBotSwitcher = false
+        model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
+      },
+      onOpenThreadHistory: {
+        showBotSwitcher = false
+        showThreadHistory = true
+      },
       onSelectBot: { id in
         model.selectBot(id)
         showBotSwitcher = false

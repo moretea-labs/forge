@@ -135,17 +135,15 @@ struct ActivityCornerPanelView: View {
     return scoped + globalExtra
   }
 
-  private var filteredItems: [DetaillessActivityItem] {
+  private func filteredItems(from all: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
       switch filter {
       case .all:
-        return allItems
+        return all
       case .running:
-        return allItems.filter { $0.actuallyRunning }
+        return all.filter { $0.actuallyRunning }
       case .delivered:
-        return allItems.filter { $0.status == .delivered }
-      case .decision:
-        return allItems.filter { $0.status == .waitingDecision }
+        return all.filter { $0.status == .delivered }
       }
     }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -158,14 +156,15 @@ struct ActivityCornerPanelView: View {
     }
   }
 
-  private var selectedItem: DetaillessActivityItem? {
-    if let selectedItemId, let match = allItems.first(where: { $0.id == selectedItemId }) {
-      return match
-    }
-    return filteredItems.first
-  }
-
   var body: some View {
+    let all = allItems
+    let filtered = filteredItems(from: all)
+    let resolvedSelectedId: String? = {
+      if let selectedItemId, all.contains(where: { $0.id == selectedItemId }) {
+        return selectedItemId
+      }
+      return filtered.first?.id
+    }()
     VStack(spacing: 0) {
       HStack(spacing: 6) {
         Text("活动")
@@ -277,15 +276,15 @@ struct ActivityCornerPanelView: View {
             )
           }
 
-          if filteredItems.isEmpty {
+          if filtered.isEmpty {
             Text("当前筛选下暂无任务记录")
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(.vertical, 16)
           } else {
-            VStack(alignment: .leading, spacing: 6) {
-              ForEach(filteredItems) { item in
-                let isSelected = selectedItem?.id == item.id
+            LazyVStack(alignment: .leading, spacing: 6) {
+              ForEach(filtered) { item in
+                let isSelected = resolvedSelectedId == item.id
                 Button {
                   selectedItemId = item.id
                 } label: {

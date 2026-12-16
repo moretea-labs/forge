@@ -112,10 +112,18 @@ struct SettingsBotSection: View {
           .accessibilityIdentifier("settings.bot.create")
         }
 
+        let threadCounts = model.threadCountsByBot()
+        let projectNameByRepoId: [String: String] = {
+          var map: [String: String] = [:]
+          for project in model.projects where map[project.repoId] == nil {
+            map[project.repoId] = project.displayName
+          }
+          return map
+        }()
         ForgeListContainer {
           ForEach(Array(model.bots.enumerated()), id: \.element.id) { index, bot in
             let isSelected = bot.id == model.selectedBotId
-            let threadCount = model.threadCount(forBot: bot.id)
+            let threadCount = threadCounts[bot.id] ?? 0
             let pendingCount = model.pendingDecisionCount(forBot: bot.id)
 
             ForgeListRow(showDivider: index < model.bots.count - 1) {
@@ -156,9 +164,9 @@ struct SettingsBotSection: View {
                         .lineLimit(1)
                     }
                     if let repoId = bot.defaultRepoId,
-                      let project = model.projects.first(where: { $0.repoId == repoId })
+                      let projectName = projectNameByRepoId[repoId]
                     {
-                      Text("· \(project.displayName)")
+                      Text("· \(projectName)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.ink.tertiary.color)
                         .lineLimit(1)

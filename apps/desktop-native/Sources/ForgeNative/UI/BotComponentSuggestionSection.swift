@@ -35,18 +35,22 @@ struct BotComponentSuggestionSection: View {
   }
 
   private var candidates: [CandidateBlock] {
-    guard message.role == "assistant", message.incomplete != true else { return [] }
+    guard message.role == "assistant", message.incomplete != true,
+      message.text.range(of: "forge-component", options: .caseInsensitive) != nil
+    else { return [] }
     return Self.candidateBlocks(in: message.text, resolvedComponentIds: resolvedComponentIds)
   }
 
-  private var taskIdentity: String {
-    let candidateKey = candidates.map { "\($0.blockIndex):\($0.componentId)" }.joined(
+  private func taskIdentity(for currentCandidates: [CandidateBlock]) -> String {
+    guard !currentCandidates.isEmpty else { return "\(threadID ?? "")|\(message.id)|none" }
+    let candidateKey = currentCandidates.map { "\($0.blockIndex):\($0.componentId)" }.joined(
       separator: ",")
     return "\(threadID ?? "")|\(message.id)|\(candidateKey)|\(extensionHost.componentsByID.count)"
   }
 
   var body: some View {
-    let activeSuggestions = candidates.compactMap {
+    let currentCandidates = candidates
+    let activeSuggestions = currentCandidates.compactMap {
       candidate -> NativePrivateComponentSuggestion? in
       let key = Self.dismissKey(messageId: message.id, blockIndex: candidate.blockIndex)
       guard !dismissedKeys.contains(key) else { return nil }
@@ -66,8 +70,8 @@ struct BotComponentSuggestionSection: View {
           .accessibilityHidden(true)
       }
     }
-    .task(id: taskIdentity) {
-      await loadSuggestions()
+    .task(id: taskIdentity(for: currentCandidates)) {
+      await loadSuggestions(for: currentCandidates)
     }
     .sheet(item: previewSheetBinding) { item in
       syntheticPreviewSheet(item.suggestion)
@@ -229,15 +233,15 @@ struct BotComponentSuggestionSection: View {
     .background(theme.surfaces.warmCanvas.color)
   }
 
-  private func loadSuggestions() async {
-    guard let threadID, !candidates.isEmpty else {
+  private func loadSuggestions(for currentCandidates: [CandidateBlock]) async {
+    guard let threadID, !currentCandidates.isEmpty else {
       suggestionsByBlock = [:]
       return
     }
-    let validIndices = Set(candidates.map(\.blockIndex))
+    let validIndices = Set(currentCandidates.map(\.blockIndex))
     suggestionsByBlock = suggestionsByBlock.filter { validIndices.contains($0.key) }
 
-    for candidate in candidates {
+    for candidate in currentCandidates {
       let key = Self.dismissKey(messageId: message.id, blockIndex: candidate.blockIndex)
       if dismissedKeys.contains(key) || suggestionsByBlock[candidate.blockIndex] != nil {
         continue
@@ -260,6 +264,7 @@ struct BotComponentSuggestionSection: View {
     in text: String,
     resolvedComponentIds: Set<String>
   ) -> [CandidateBlock] {
+    guard text.range(of: "forge-component", options: .caseInsensitive) != nil else { return [] }
     let blocks = ForgeContentBlock.parse(text)
     var results: [CandidateBlock] = []
     for (index, block) in blocks.enumerated() {

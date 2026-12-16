@@ -61,7 +61,8 @@ struct AgentSessionView: View {
 
   var body: some View {
     let currentMessages = model.thread?.messages ?? []
-    let currentPendingDecisionCards = model.cachedPendingDecisionCards
+    let currentPendingDecisionCards = model.cachedPendingDecisionCards(forBot: model.selectedBotId)
+    let currentInlineSystemItems = botStreamStore.items(for: model.selectedThreadId)
     let currentActivityItems = model.cachedScopedActivityItems
     let currentActiveAutopilotItems = currentActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
@@ -88,22 +89,10 @@ struct AgentSessionView: View {
       },
       trailing: {
         HStack(spacing: 6) {
-          if model.busy {
-            Button {
-              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                inspectorVisible.toggle()
-              }
-            } label: {
-              ForgeMetaBadge(text: "会话执行中", tone: .caution, showDot: true)
-            }
-            .buttonStyle(.plain)
-            .help("切换当前会话检查器")
-          }
-
           BrowserPaneHeaderToggleButton()
           ForgeFlatIconButton(
             systemName: "sidebar.right",
-            helpText: inspectorVisible ? "收起检查器 (⌘])" : "展开检查器 (⌘])"
+            helpText: inspectorVisible ? "收起检查器 (⌘⌥I)" : "展开检查器 (⌘⌥I)"
           ) {
             withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
               inspectorVisible.toggle()
@@ -116,6 +105,7 @@ struct AgentSessionView: View {
         HStack(spacing: 0) {
           conversationColumn(
             messages: currentMessages, pendingDecisionCards: currentPendingDecisionCards,
+            inlineSystemItems: currentInlineSystemItems,
             activityItems: currentActivityItems, activeAutopilotItems: currentActiveAutopilotItems
           ).frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -147,12 +137,15 @@ struct AgentSessionView: View {
 
   private func conversationColumn(
     messages: [ChatMessage], pendingDecisionCards: [DetaillessInboxDedupeItem],
+    inlineSystemItems: [BotInlineSystemItem],
     activityItems: [DetaillessActivityItem], activeAutopilotItems: [DetaillessActivityItem]
   ) -> some View {
     VStack(spacing: 0) {
-      if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty {
+      if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
+        && inlineSystemItems.isEmpty && model.activePendingBotFollowUps.isEmpty
+      {
         VStack(spacing: 0) {
-          if model.liveActivity != nil || !activeAutopilotItems.isEmpty {
+          if !activeAutopilotItems.isEmpty {
             inlineActivityStrip(activeAutopilotItems: activeAutopilotItems)
               .frame(maxWidth: 740)
               .padding(.horizontal, 24)
@@ -166,7 +159,7 @@ struct AgentSessionView: View {
             Text("Agent 工作台已就绪")
               .font(.system(size: 15, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
-            Text("完整展示工具调用轨迹、Git 改动与模型元数据，按 ⌘] 展开右侧检查器。")
+            Text("完整展示工具调用轨迹、Git 改动与模型元数据，按 ⌘⌥I 展开右侧检查器。")
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
           }
@@ -190,12 +183,27 @@ struct AgentSessionView: View {
             }
           ) {
             LazyVStack(alignment: .leading, spacing: 24) {
-              if model.busy || model.liveActivity != nil || !activeAutopilotItems.isEmpty {
+              if !activeAutopilotItems.isEmpty {
                 inlineActivityStrip(activeAutopilotItems: activeAutopilotItems)
               }
               let visibleMessages = Array(windowModel.visibleSlice(from: messages))
               let hiddenBefore = windowModel.loadedRange.lowerBound
               let hiddenAfter = max(0, messages.count - windowModel.loadedRange.upperBound)
+              let visibleIds = Set(visibleMessages.map(\.id))
+              let (anchoredByMessageId, trailingCards): (
+                [String: [BotInlineSystemItem]], [BotInlineSystemItem]
+              ) = {
+                var anchored: [String: [BotInlineSystemItem]] = [:]
+                var trailing: [BotInlineSystemItem] = []
+                for item in inlineSystemItems {
+                  if let afterId = item.afterMessageId, visibleIds.contains(afterId) {
+                    anchored[afterId, default: []].append(item)
+                  } else {
+                    trailing.append(item)
+                  }
+                }
+                return (anchored, trailing)
+              }()
               ConversationSegmentTopPill(hiddenBefore: hiddenBefore) {
                 windowModel.loadOlderSegment(
                   totalCount: messages.count, messages: messages, scrollProxy: proxy)
@@ -211,6 +219,20 @@ struct AgentSessionView: View {
               ForEach(visibleMessages, id: \.id) { message in
                 messageRow(message, activityItems: activityItems, activityByKey: activityByKey)
                   .id(message.id)
+                if let anchoredCards = anchoredByMessageId[message.id] {
+                  ForEach(anchoredCards) { card in
+                    BotInlineSystemCardView(
+                      item: card, showAvatar: true, context: model.inlineCardContext(for: card)
+                    )
+                    .id(card.id)
+                  }
+                }
+              }
+              ForEach(trailingCards) { card in
+                BotInlineSystemCardView(
+                  item: card, showAvatar: true, context: model.inlineCardContext(for: card)
+                )
+                .id(card.id)
               }
               ConversationSegmentBottomBar(
                 hiddenAfter: hiddenAfter,
@@ -236,6 +258,32 @@ struct AgentSessionView: View {
                   streamingRow
                     .id("streaming")
                 }
+              }
+              ForEach(model.activePendingBotFollowUps) { queued in
+                VStack(alignment: .trailing, spacing: 4) {
+                  HStack {
+                    Spacer(minLength: 48)
+                    Text(queued.text)
+                      .font(.system(size: 13.5))
+                      .foregroundStyle(theme.ink.primary.color.opacity(0.85))
+                      .padding(.horizontal, 15)
+                      .padding(.vertical, 10)
+                      .background(
+                        theme.surfaces.userBubble.color.opacity(0.75),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                      )
+                  }
+                  HStack(spacing: 4) {
+                    Spacer()
+                    Circle()
+                      .fill(theme.semantic.accent.color.opacity(0.75))
+                      .frame(width: 5, height: 5)
+                    Text("已追加 · 紧随当前回复送达")
+                      .font(.system(size: 10.5, weight: .medium))
+                      .foregroundStyle(theme.ink.tertiary.color)
+                  }
+                }
+                .id("queued-\(queued.id)")
               }
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -290,21 +338,17 @@ struct AgentSessionView: View {
             guard count > 0 else { return }
             proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
           }
-          .onChange(of: model.busy) {
-            if $0 { proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom) }
+          .onChange(of: model.isSelectedThreadBusy) { isRunning in
+            if isRunning {
+              proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
+            } else if !model.activePendingBotFollowUps.isEmpty {
+              Task { await model.drainNextBotFollowUpIfReady() }
+            }
           }
           .onChange(of: model.liveActivity?.events?.count ?? 0) { _ in
             if model.busy { proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom) }
           }
         }
-      }
-
-      if !activeAutopilotItems.isEmpty {
-        BotParallelActivityBarView(activeItems: activeAutopilotItems)
-          .frame(maxWidth: 740)
-          .padding(.horizontal, 24)
-          .padding(.top, 6)
-          .frame(maxWidth: .infinity)
       }
 
       BotComposerPanel(
@@ -549,9 +593,16 @@ struct AgentSessionView: View {
 
   private var streamingRow: some View {
     AgentSessionStreamingRow(
-      model: model,
+      requirementId: model.thread?.requirementId,
       extensionHost: extensionHost,
-      streamState: model.streamState(for: model.selectedThreadId)
+      streamState: model.streamState(for: model.selectedThreadId),
+      onReplySelection: { model.draft = $0 },
+      onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
+      onComponentInvoke: { try await model.invokeExtensionHostBridge(actionName: $0, params: $1) },
+      onComponentRepair: { componentId, payloadJSON in
+        model.draft = "组件 `\(componentId)` 渲染降级，请检查并修复其声明式模板以兼容当前数据结构，保存新版本并刷新组件目录：\n```json\n\(String(payloadJSON.prefix(600)))\n```"
+        Task { await model.send() }
+      }
     )
   }
 
@@ -566,84 +617,3 @@ struct AgentSessionView: View {
   }
 }
 
-private struct AgentSessionStreamingRow: View {
-  @ObservedObject var model: NativeWorkspace
-  @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
-  @ObservedObject var streamState: AgentStreamState
-  @Environment(\.forgeTheme) private var theme
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        ProgressView().controlSize(.small)
-        Text(streamState.liveActivity?.lastActivity ?? streamState.liveActivity?.phase ?? "处理中…")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-          .lineLimit(1)
-        Button("查看活动") {
-          ForgeWindowRouter.shared.openActivityPanel(itemId: model.thread?.requirementId)
-        }
-        .buttonStyle(.forgeGhost)
-      }
-
-      if let events = streamState.liveActivity?.events, !events.isEmpty {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(events.suffix(4)) { ev in
-            HStack(spacing: 6) {
-              Circle()
-                .fill(
-                  ev.status == "completed"
-                    ? theme.semantic.delivered.color
-                    : (ev.status == "failed"
-                      ? theme.semantic.decision.color : theme.semantic.accent.color)
-                )
-                .frame(width: 5, height: 5)
-              Text(ev.label)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(theme.ink.secondary.color)
-                .lineLimit(1)
-            }
-          }
-        }
-        .padding(.leading, 2)
-      }
-
-      if !streamState.streamedReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        Text(streamState.streamedReasoning)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.ink.tertiary.color)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 8)
-          .background(
-            theme.surfaces.canvasRecessed.color,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-          )
-      }
-
-      if !streamState.streamedAnswer.isEmpty {
-        ForgeContentRenderView(
-          text: streamState.streamedAnswer,
-          style: .from(theme),
-          componentResolver: { componentId in
-            extensionHost.resolveActiveComponent(id: componentId)
-          },
-          onReplySelection: { reply in
-            model.draft = reply
-          },
-          onComponentAction: { action, payload in
-            model.handleExtensionAction(action: action, payload: payload)
-          },
-          onComponentInvoke: { action, payload in
-            try await model.invokeExtensionHostBridge(actionName: action, params: payload)
-          },
-          onComponentRepair: { componentId, payloadJSON in
-            model.draft =
-              "组件 `\(componentId)` 渲染降级，请检查并修复其声明式模板以兼容当前数据结构，保存新版本并刷新组件目录：\n```json\n\(String(payloadJSON.prefix(600)))\n```"
-            Task { await model.send() }
-          }
-        )
-      }
-    }
-  }
-}

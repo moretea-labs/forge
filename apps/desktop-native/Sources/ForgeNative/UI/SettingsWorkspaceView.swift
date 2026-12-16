@@ -47,21 +47,21 @@ extension SettingsTab {
   fileprivate var subtitle: String {
     switch self {
     case .general:
-      return "外观主题与基础视觉显示偏好。"
+      return "外观主题与界面显示偏好。"
     case .bot:
-      return "默认工作模式、全局 Spotlight 快捷入口与委托交互边界。"
+      return "Bot 默认模式、快捷唤起与协作边界。"
     case .models:
-      return "模型编排路由、服务配置、连通性测试与受管 API Key。"
+      return "模型选择、服务连接与 API 密钥。"
     case .credentials:
-      return "统一管理外部服务的代理凭据、身份连接、会话绑定与作用域。"
+      return "外部服务账号连接与会话凭据。"
     case .security:
-      return "当前工作区权威授权策略、工作流权限边界与本地安全扫描。"
+      return "工作区授权规则与本地安全检查。"
     case .usage:
-      return "真实可观测 Token 回执与 Autopilot 预算消耗，未上报费用与额度均标注未知。"
+      return "Token 消耗统计与自动化预算上限。"
     case .backup:
-      return "全局配置与隔离数据的灾备导出、校验及恢复预览。"
+      return "配置与对话数据的导出、校验与恢复。"
     case .runtime:
-      return "本地运行环境健康度、MCP 连接状态与磁盘缓存清理。"
+      return "本地服务状态、MCP 连接与缓存清理。"
     }
   }
 

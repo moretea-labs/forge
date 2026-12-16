@@ -143,6 +143,7 @@ final class ForgeMenuBarController: NSObject {
 
   private func refreshStatusAppearance() {
     let state = computeRunningAndPending()
+    let changed = state.running != isRunning || state.pendingCount != pendingDecisionCount
     isRunning = state.running
     pendingDecisionCount = state.pendingCount
 
@@ -151,7 +152,9 @@ final class ForgeMenuBarController: NSObject {
     } else {
       stopAnimation()
     }
-    updateStatusIcon()
+    if changed || statusItem.button?.image == nil {
+      updateStatusIcon()
+    }
   }
 
   private func startAnimationIfNeeded() {
@@ -251,7 +254,7 @@ final class ForgeMenuBarController: NSObject {
 }
 
 private struct ForgeMenuBarPopoverHostView: View {
-  @ObservedObject var workspace: NativeWorkspace
+  let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
   @Environment(\.colorScheme) private var systemColorScheme
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
@@ -263,7 +266,7 @@ private struct ForgeMenuBarPopoverHostView: View {
     onOpenMainWindow: @escaping (DetaillessDestination, String?) -> Void,
     onOpenSpotlight: @escaping () -> Void
   ) {
-    self._workspace = ObservedObject(wrappedValue: workspace)
+    self.workspace = workspace
     self._appearanceStore = ObservedObject(wrappedValue: appearanceStore)
     self.onOpenMainWindow = onOpenMainWindow
     self.onOpenSpotlight = onOpenSpotlight
@@ -291,24 +294,19 @@ private struct ForgeMenuBarPopoverView: View {
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
   let onOpenSpotlight: () -> Void
 
-  private var activeTasks: [DetaillessActivityItem] {
-    workspace.cachedScopedActivityItems.filter {
+  var body: some View {
+    let activeTasks = workspace.cachedScopedActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
-  }
-
-  private var pendingDecisions: [DetaillessInboxDedupeItem] {
-    workspace.cachedPendingDecisionCards
-  }
-
-  var body: some View {
+    let pendingDecisions = workspace.cachedPendingDecisionCards
+    let hasRunningExecution = workspace.hasAnyRunningExecution
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Text("Forge 状态")
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
-        if workspace.hasAnyRunningExecution || activeTasks.contains(where: { $0.actuallyRunning }) {
+        if hasRunningExecution || activeTasks.contains(where: { $0.actuallyRunning }) {
           ForgeMetaBadge(text: "执行中", tone: .caution, showDot: true)
         } else if !pendingDecisions.isEmpty {
           ForgeMetaBadge(text: "待确认 \(pendingDecisions.count)", tone: .caution, showDot: true)
@@ -343,7 +341,7 @@ private struct ForgeMenuBarPopoverView: View {
 
       ForgeScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          if workspace.hasAnyRunningExecution {
+          if hasRunningExecution {
             let runningThreadId =
               workspace.selectedThreadId.flatMap { workspace.isThreadRunning($0) ? $0 : nil }
               ?? workspace.runningThreadIds.first

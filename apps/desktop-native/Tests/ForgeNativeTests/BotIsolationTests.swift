@@ -45,7 +45,7 @@ final class BotIsolationTests: XCTestCase {
   }
 
   func testActivityIncludesDecisionsAndInboxUsesUnifiedTitle() {
-    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .decision, .delivered])
+    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .delivered])
     XCTAssertEqual(DetaillessDestination.inbox.title, "收件箱")
   }
 }

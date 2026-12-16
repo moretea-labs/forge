@@ -55,7 +55,7 @@ struct BrowserDiagnosticsToolbarButton: View {
 }
 
 private struct BrowserDiagnosticsPopoverContent: View {
-  @ObservedObject var store: ForgeBrowserStore
+  let store: ForgeBrowserStore
   let entries: [ForgeBrowserDiagnosticEntry]
   let dialogs: [ForgeBrowserDialogRecord]
   var onContinueInBot: ((String) -> Void)?

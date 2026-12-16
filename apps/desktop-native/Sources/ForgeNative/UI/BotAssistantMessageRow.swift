@@ -3,11 +3,16 @@ import ForgeExtensionHost
 import SwiftUI
 
 struct BotAssistantMessageRow: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   let message: ChatMessage
+  let botName: String
+  let mascotStyle: ForgeBotMascotStyle
+  let threadID: String?
   var showAvatar: Bool = true
   var isLatestAssistant: Bool = false
+  var isBusy: Bool = false
+  var isLastMessageInThread: Bool = false
   var hasPendingDecision: Bool = false
   let onPreviewComponent: (ForgeExtensionRegistryEntry) -> Void
 
@@ -23,7 +28,7 @@ struct BotAssistantMessageRow: View {
   }
 
   private var updatedComponentEntries: [ForgeExtensionRegistryEntry] {
-    let ids = BotLiveFeedbackProjection.updatedComponentIds(for: message)
+    let ids = Set(BotLiveFeedbackProjection.updatedComponentIds(for: message))
     guard !ids.isEmpty else { return [] }
     return extensionHost.entries.filter { $0.kind == .component && ids.contains($0.id) }
   }
@@ -32,7 +37,7 @@ struct BotAssistantMessageRow: View {
     HStack(alignment: .top, spacing: 12) {
       if showAvatar {
         ForgeBotMascotView(
-          state: mascotState, overrideStyle: model.activeBotMascotStyle, scale: 0.35
+          state: mascotState, overrideStyle: mascotStyle, scale: 0.35
         )
         .frame(width: 34, height: 34)
         .padding(.top, 2)
@@ -41,7 +46,7 @@ struct BotAssistantMessageRow: View {
       }
       VStack(alignment: .leading, spacing: 10) {
         if showAvatar {
-          Text(model.activeBot.name)
+          Text(botName)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -64,7 +69,7 @@ struct BotAssistantMessageRow: View {
 
         if message.incomplete != true {
           BotComponentSuggestionSection(
-            model: model, threadID: model.thread?.id, message: message, extensionHost: extensionHost
+            model: model, threadID: threadID, message: message, extensionHost: extensionHost
           )
           BotUpdatedComponentsStrip(
             entries: updatedComponentEntries,
@@ -107,7 +112,7 @@ struct BotAssistantMessageRow: View {
               _ = model.prepareInterruptedTurnReview(message)
             }
             .buttonStyle(.forgeSecondary)
-            .disabled(model.busy || model.thread?.messages.last?.id != message.id)
+            .disabled(isBusy || !isLastMessageInThread)
             if message.effectOutcomeUnknown != true {
               Button("切换模型") {
                 model.openInlineModelSwitcher(
@@ -115,7 +120,7 @@ struct BotAssistantMessageRow: View {
                   retryPrompt: NativeWorkspace.incompleteTurnContinuationPrompt
                 )
               }
-              .buttonStyle(.forgeSecondary).disabled(model.busy)
+              .buttonStyle(.forgeSecondary).disabled(isBusy)
             }
           }
 

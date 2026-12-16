@@ -39,6 +39,7 @@ struct BotInspectorPanel: View {
   }
 
   @State private var progressDisplayMode: BotProgressDisplayMode = .timeline
+  @State private var existingSentPaths: Set<String> = []
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
@@ -155,6 +156,46 @@ struct BotInspectorPanel: View {
   }
 
   @ViewBuilder
+  private func activityEventRow(_ ev: AgentLiveActivityEvent, showDivider: Bool) -> some View {
+    ForgeListRow(showDivider: showDivider, verticalPadding: 7) {
+      HStack(alignment: .top, spacing: 8) {
+        Circle()
+          .fill(
+            ev.status == "completed"
+              ? theme.semantic.delivered.color
+              : (ev.status == "failed" ? theme.semantic.decision.color : theme.semantic.accent.color)
+          )
+          .frame(width: 6, height: 6)
+          .padding(.top, 5)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(ev.displayTitle)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.primary.color)
+          if let detail = ev.correlationLabel, !detail.isEmpty {
+            Text(detail)
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+        }
+        Spacer()
+        VStack(alignment: .trailing, spacing: 2) {
+          Text(ev.statusLabel)
+            .font(.system(size: 10.5))
+            .foregroundStyle(
+              ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color)
+          if let duration = ev.durationLabel {
+            Text(duration)
+              .font(.system(size: 10, design: .monospaced))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
   private var inspectorProgressTimelineView: some View {
     let turnEvents = model.liveActivity == nil ? latestTurnActivityEvents : []
     if let live = model.liveActivity {
@@ -171,47 +212,10 @@ struct BotInspectorPanel: View {
             .foregroundStyle(theme.ink.primary.color)
         }
         if let events = live.events, !events.isEmpty {
+          let recent = Array(events.suffix(12))
           ForgeListContainer {
-            ForEach(Array(events.suffix(12).enumerated()), id: \.element.id) { idx, ev in
-              ForgeListRow(showDivider: idx < min(events.count, 12) - 1, verticalPadding: 7) {
-                HStack(alignment: .top, spacing: 8) {
-                  Circle()
-                    .fill(
-                      ev.status == "completed"
-                        ? theme.semantic.delivered.color
-                        : (ev.status == "failed"
-                          ? theme.semantic.decision.color : theme.semantic.accent.color)
-                    )
-                    .frame(width: 6, height: 6)
-                    .padding(.top, 5)
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(ev.displayTitle)
-                      .font(.system(size: 11.5, weight: .medium))
-                      .foregroundStyle(theme.ink.primary.color)
-                    if let detail = ev.correlationLabel, !detail.isEmpty {
-                      Text(detail)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    }
-                  }
-                  Spacer()
-                  VStack(alignment: .trailing, spacing: 2) {
-                    Text(ev.statusLabel)
-                      .font(.system(size: 10.5))
-                      .foregroundStyle(
-                        ev.status == "failed"
-                          ? theme.semantic.decision.color : theme.ink.secondary.color
-                      )
-                    if let duration = ev.durationLabel {
-                      Text(duration)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                    }
-                  }
-                }
-              }
+            ForEach(Array(recent.enumerated()), id: \.element.id) { idx, ev in
+              activityEventRow(ev, showDivider: idx < recent.count - 1)
             }
           }
         }
@@ -249,48 +253,8 @@ struct BotInspectorPanel: View {
       let recentEvents = Array(turnEvents.suffix(12))
       ForgeSectionHeader("上一轮执行记录", count: turnEvents.count)
       ForgeListContainer {
-        ForEach(Array(recentEvents.enumerated()), id: \.element.id) {
-          idx, ev in
-          ForgeListRow(
-            showDivider: idx < recentEvents.count - 1, verticalPadding: 7
-          ) {
-            HStack(alignment: .top, spacing: 8) {
-              Circle()
-                .fill(
-                  ev.status == "completed"
-                    ? theme.semantic.delivered.color
-                    : (ev.status == "failed"
-                      ? theme.semantic.decision.color : theme.semantic.accent.color)
-                )
-                .frame(width: 6, height: 6)
-                .padding(.top, 5)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(ev.displayTitle)
-                  .font(.system(size: 11.5, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                if let detail = ev.correlationLabel, !detail.isEmpty {
-                  Text(detail)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-              }
-              Spacer()
-              VStack(alignment: .trailing, spacing: 2) {
-                Text(ev.statusLabel)
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(
-                    ev.status == "failed"
-                      ? theme.semantic.decision.color : theme.ink.secondary.color)
-                if let duration = ev.durationLabel {
-                  Text(duration)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(theme.ink.tertiary.color)
-                }
-              }
-            }
-          }
+        ForEach(Array(recentEvents.enumerated()), id: \.element.id) { idx, ev in
+          activityEventRow(ev, showDivider: idx < recentEvents.count - 1)
         }
       }
     }
@@ -479,7 +443,7 @@ struct BotInspectorPanel: View {
         ForgeSectionHeader("本对话已引用文件", count: sentPaths.count)
         ForgeListContainer {
           ForEach(Array(sentPaths.enumerated()), id: \.offset) { idx, path in
-            let exists = FileManager.default.fileExists(atPath: path)
+            let exists = existingSentPaths.contains(path)
             ForgeListRow(showDivider: idx < sentPaths.count - 1, verticalPadding: 7) {
               HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -520,6 +484,20 @@ struct BotInspectorPanel: View {
         }
       }
     }
+    .task(id: sentPaths) {
+      let paths = sentPaths
+      guard !paths.isEmpty else {
+        existingSentPaths = []
+        return
+      }
+      let checked = await Task.detached(priority: .utility) {
+        var existing = Set<String>()
+        let fm = FileManager.default
+        for p in paths where fm.fileExists(atPath: p) { existing.insert(p) }
+        return existing
+      }.value
+      if !Task.isCancelled { existingSentPaths = checked }
+    }
   }
 
   @ViewBuilder
@@ -551,8 +529,8 @@ struct BotInspectorPanel: View {
             .foregroundStyle(theme.ink.secondary.color)
         } detail: {
           let lines = String(patch.prefix(3500)).components(separatedBy: .newlines)
-          ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 1) {
+          ForgeScrollView(.horizontal, showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 1) {
               ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line.isEmpty ? " " : line)
                   .font(.system(size: 10.5, design: .monospaced))

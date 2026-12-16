@@ -221,7 +221,7 @@ struct BrowserSplitDrawerView: View {
   }
 
   private var compactTabStrip: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
+    ForgeScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 5) {
         ForEach(store.tabs) { tab in
           let selected = store.activeTab?.id == tab.id
@@ -348,13 +348,10 @@ struct BrowserSplitDrawerView: View {
 
   private func openNewTab() {
     errorNotice = nil
-    let target = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    let resolved =
-      target.isEmpty
-      ? "https://github.com"
-      : (ForgeBrowserURLPolicy.resolveOmniboxInput(target)?.absoluteString ?? "https://github.com")
     do {
-      _ = try store.openTab(urlString: resolved, background: false)
+      _ = try store.openTab(urlString: "about:blank", background: false)
+      store.addressInput = ""
+      addressFocused = true
     } catch {
       errorNotice = error.localizedDescription
     }

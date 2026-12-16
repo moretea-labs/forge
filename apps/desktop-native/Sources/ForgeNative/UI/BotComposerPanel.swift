@@ -45,12 +45,13 @@ struct BotComposerPanel: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func computeSuggestions() -> ([BotSlashCommandSpec], [AgentCommandExtensionItem]) {
-    guard !slashPopupDismissed else { return ([], []) }
-    let builtIn = BotLocalIntentRouter.matchingSlashCommands(for: composerState.text).filter {
+    let text = composerState.text
+    guard !slashPopupDismissed, text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+    else { return ([], []) }
+    let builtIn = BotLocalIntentRouter.matchingSlashCommands(for: text).filter {
       clientMode == .bot || $0.command == "/browser"
     }
-    let custom = NativeWorkspace.commandSuggestions(
-      draft: composerState.text, commands: model.currentAgentCommands)
+    let custom = NativeWorkspace.commandSuggestions(draft: text, commands: model.currentAgentCommands)
     return (builtIn, custom)
   }
 
@@ -102,13 +103,6 @@ struct BotComposerPanel: View {
           highlightedSlashIndex = 0
           slashPopupDismissed = false
         }
-        .overlay(alignment: .bottomLeading) {
-          if showRoutingPopover {
-            routingPopoverCard
-              .offset(x: 34, y: -48)
-              .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomLeading)))
-          }
-        }
     }
   }
 
@@ -117,42 +111,30 @@ struct BotComposerPanel: View {
   ) -> some View {
     let totalSuggestions = builtInSpecs.count + customCommands.count
     let showsSuggestions = totalSuggestions > 0
+    let pendingImages = model.pendingImageURLs, pendingContexts = model.pendingContextPaths, selectedSkills = model.selectedSkillIds
     return VStack(alignment: .leading, spacing: 8) {
-      if !model.pendingContextPaths.isEmpty || !model.pendingImageURLs.isEmpty
-        || !model.selectedSkillIds.isEmpty
-      {
-        ScrollView(.horizontal, showsIndicators: false) {
+      if !pendingContexts.isEmpty || !pendingImages.isEmpty || !selectedSkills.isEmpty {
+        ForgeScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 6) {
-            ForEach(model.pendingImageURLs, id: \.self) { url in
+            ForEach(pendingImages, id: \.self) { url in
               HStack(spacing: 4) {
                 Text(url.lastPathComponent).font(.system(size: 11)).lineLimit(1)
-                Button {
-                  model.removePendingImage(url)
-                } label: {
-                  ForgeIcon(.x, size: 11)
-                }.buttonStyle(.plain)
+                Button { model.removePendingImage(url) } label: { ForgeIcon(.x, size: 11) }
+                  .buttonStyle(.plain)
               }
-              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
-                .vertical, 3
-              )
+              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(.vertical, 3)
               .background(theme.surfaces.card.color, in: Capsule())
             }
-            ForEach(model.pendingContextPaths, id: \.self) { path in
+            ForEach(pendingContexts, id: \.self) { path in
               HStack(spacing: 4) {
-                Text(URL(fileURLWithPath: path).lastPathComponent).font(.system(size: 11))
-                  .lineLimit(1)
-                Button {
-                  model.removePendingContextPath(path)
-                } label: {
-                  ForgeIcon(.x, size: 11)
-                }.buttonStyle(.plain)
+                Text(URL(fileURLWithPath: path).lastPathComponent).font(.system(size: 11)).lineLimit(1)
+                Button { model.removePendingContextPath(path) } label: { ForgeIcon(.x, size: 11) }
+                  .buttonStyle(.plain)
               }
-              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(
-                .vertical, 3
-              )
+              .foregroundStyle(theme.ink.secondary.color).padding(.horizontal, 8).padding(.vertical, 3)
               .background(theme.surfaces.card.color, in: Capsule())
             }
-            ForEach(model.selectedSkillIds, id: \.self) { skillId in
+            ForEach(selectedSkills, id: \.self) { skillId in
               HStack(spacing: 4) {
                 Text(skillId)
                   .font(.system(size: 11))
@@ -209,25 +191,32 @@ struct BotComposerPanel: View {
           return
         }
         let trimmed = composerState.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !model.pendingImageURLs.isEmpty else { return }
+        guard !trimmed.isEmpty || !pendingImages.isEmpty else { return }
+        let turnOverride = oneOffModelOverride
         if clientMode == .bot {
-          Task { await model.sendOrAppendInBot() }
+          oneOffModelOverride = nil
+          Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
         } else {
           guard !model.busy else { return }
-          Task { await model.send() }
+          oneOffModelOverride = nil
+          Task { await model.send(modelOverride: turnOverride) }
         }
       }
 
       HStack(spacing: 6) {
         ForgeFlatMenuTrigger(
           systemName: "plus",
-          helpText: clientMode == .bot ? "附加文件、图片或切换工作区" : "附加文件或图片"
+          helpText: clientMode == .bot
+            ? (model.selectedProviderSupportsImages ? "附加文件、图片或切换工作区" : "附加文件或切换工作区")
+            : (model.selectedProviderSupportsImages ? "附加文件或图片" : "附加工作区文件")
         ) {
           Button("附加工作区文件…") {
             onChooseContextFiles()
           }
-          Button("附加图片（最多 4 张）…") {
-            onChooseImages()
+          if model.selectedProviderSupportsImages {
+            Button("附加图片（最多 4 张）…") {
+              onChooseImages()
+            }
           }
           if clientMode == .bot {
             Divider()
@@ -272,6 +261,9 @@ struct BotComposerPanel: View {
           .onHover { routingTriggerHover = $0 }
           .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: routingTriggerHover)
           .help("模型路由、权限与模式设置")
+          .popover(isPresented: $showRoutingPopover, arrowEdge: .top) {
+            routingPopoverCard
+          }
         }
 
         if clientMode == .agent {
@@ -305,7 +297,12 @@ struct BotComposerPanel: View {
         .accessibilityIdentifier("agent.voice.toggle")
 
         let actionButtonSize: CGFloat = clientMode == .bot ? 30 : 28
-        if clientMode == .agent && model.busy {
+        let canSend =
+          !voiceDictation.blocksSend
+          && (!composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !pendingImages.isEmpty)
+        let isStreaming = clientMode == .bot ? model.isActiveThreadBusy : model.busy
+        if isStreaming {
           Button {
             Task { await model.cancel() }
           } label: {
@@ -318,16 +315,15 @@ struct BotComposerPanel: View {
           .help("停止生成")
           .accessibilityLabel("停止")
           .accessibilityIdentifier("agent.stop")
-        } else {
-          let canSend =
-            !voiceDictation.blocksSend
-            && (!composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              || !model.pendingImageURLs.isEmpty)
+        }
+        if !isStreaming || (clientMode == .bot && canSend) {
           Button {
+            let turnOverride = oneOffModelOverride
+            oneOffModelOverride = nil
             if clientMode == .bot {
-              Task { await model.sendOrAppendInBot() }
+              Task { await model.sendOrAppendInBot(modelOverride: turnOverride) }
             } else {
-              Task { await model.send() }
+              Task { await model.send(modelOverride: turnOverride) }
             }
           } label: {
             ForgeIcon(.arrowUp, size: ForgeRhythm.toolbarIconSize)
@@ -346,8 +342,8 @@ struct BotComposerPanel: View {
           }
           .buttonStyle(.plain)
           .disabled(!canSend)
-          .help(clientMode == .bot && model.busy ? "追加消息 (Return)" : "发送 (Return)")
-          .accessibilityLabel(clientMode == .bot && model.busy ? "追加消息" : "发送")
+          .help(clientMode == .bot && isStreaming ? "追加消息 (Return)" : "发送 (Return)")
+          .accessibilityLabel(clientMode == .bot && isStreaming ? "追加消息" : "发送")
           .accessibilityValue(canSend ? "可发送" : "不可发送")
           .accessibilityIdentifier("agent.send")
         }
@@ -362,9 +358,12 @@ struct BotComposerPanel: View {
     )
     .overlay(alignment: .topTrailing) {
       if isDropTargeted {
-        ForgeMetaBadge(text: "松开以添加图片或文件上下文", tone: .accent)
-          .padding(8)
-          .allowsHitTesting(false)
+        ForgeMetaBadge(
+          text: model.selectedProviderSupportsImages ? "松开以添加图片或文件上下文" : "松开以添加文件上下文",
+          tone: .accent
+        )
+        .padding(8)
+        .allowsHitTesting(false)
       }
     }
     .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in

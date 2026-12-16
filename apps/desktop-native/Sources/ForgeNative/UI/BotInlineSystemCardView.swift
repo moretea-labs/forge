@@ -220,8 +220,10 @@ struct BotInlineSystemCardView: View {
   }
 }
 
-extension BotChatView {
+@MainActor
+extension NativeWorkspace {
   func inlineCardContext(for item: BotInlineSystemItem) -> BotInlineCardContext {
+    let model = self
     let profiles = model.localApiSettings?.profiles ?? []
     var options: [BotModelRouteOption] = profiles.map { profile in
       BotModelRouteOption(
@@ -376,7 +378,7 @@ extension BotChatView {
         ForgeWindowRouter.shared.navigate(to: DetaillessDestination.plugins)
       },
       onOpenUsage: {
-        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.usage)
+        ForgeWindowRouter.shared.openSettings(.usage)
       },
       onBypassToLLM: {
         Task { await model.bypassLocalIntentAndSend(item) }

@@ -60,7 +60,7 @@ struct RequirementKanbanBoardView: View {
   }
 
   var body: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
+    ForgeScrollView(.horizontal, showsIndicators: false) {
       HStack(alignment: .top, spacing: 14) {
         ForEach(RequirementBoardColumn.allCases) { column in
           let colItems = grouped[column] ?? []

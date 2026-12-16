@@ -75,8 +75,6 @@ struct ForgeShellView: View {
         if clientMode == .bot && nextMode == .agent { captureBotReturnAnchor() }
         if nextMode == .bot { navigationStore.botReturnAnchor = nil }
         clientModeRaw = nextMode.rawValue
-        let nextCollapsed = (nextMode == .bot)
-        if sidebarCollapsed != nextCollapsed { sidebarCollapsed = nextCollapsed }
         if nextMode == .bot { inspectorVisible = false }
         activityPanelOpen = false
       }
@@ -207,10 +205,7 @@ struct ForgeShellView: View {
     .toolbarBackground(.hidden, for: .windowToolbar)
     .toolbar(.hidden, for: .windowToolbar)
     .onAppear {
-      let shouldCollapse = (clientMode == .bot)
-      if sidebarCollapsed != shouldCollapse {
-        sidebarCollapsed = shouldCollapse
-      }
+      // Sidebar visibility is independent from Bot/Agent mode.
     }
     .task {
       await model.refreshExtensionCatalog()
@@ -285,10 +280,8 @@ struct ForgeShellView: View {
       }
     case .openActivityPanel(let req):
       activityReturnClientMode = clientMode
-      if clientMode == .bot {
-        captureBotReturnAnchor(messageId: req.sourceMessageId, sourceLabel: req.itemId)
-        clientModeRaw = ForgeClientMode.agent.rawValue
-        sidebarCollapsed = false
+      if clientMode == .bot, let sourceMessageId = req.sourceMessageId {
+        captureBotReturnAnchor(messageId: sourceMessageId, sourceLabel: req.itemId)
       }
       if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
       activityReturnMessageId = req.sourceMessageId
@@ -333,14 +326,7 @@ struct ForgeShellView: View {
               ? 368 : (inspectorVisible && destination == .bot ? 340 : 0)),
           request: req,
           onSend: { botId, trimmed in
-            if botId != model.selectedBotId {
-              model.selectBot(botId)
-            }
-            if model.selectedThreadId == nil {
-              model.newThread(botId: botId, switchToAgentPage: false)
-            }
-            model.draft = trimmed
-            Task { await model.sendOrAppendInBot() }
+            Task { await model.sendPromptInBot(trimmed, botId: botId) }
           },
           onOpenConversation: {
             summonBotRequest = nil
@@ -486,7 +472,8 @@ struct ForgeShellView: View {
         await model.refreshExtensionCatalog()
       }
     case .usage:
-      if model.page != .usage { model.page = .usage }
+      settingsTab = .usage
+      if destination != .settings { destinationRaw = DetaillessDestination.settings.rawValue }
     case .settings:
       if model.page != .settings { model.page = .settings }
     }
@@ -579,9 +566,12 @@ struct ForgeShellView: View {
           tab: $extensionsTab
         )
       case .usage:
-        UsageWorkspaceView(
-          threads: model.threads, bots: model.bots, projects: model.projects,
-          sidebarCollapsed: $sidebarCollapsed)
+        SettingsWorkspaceView(
+          model: model,
+          sidebarCollapsed: $sidebarCollapsed,
+          tab: .constant(.usage),
+          onBackToApp: returnFromSettings
+        )
       case .settings:
         SettingsWorkspaceView(
           model: model,
@@ -599,19 +589,7 @@ struct ForgeShellView: View {
       return
     }
     withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
-      let isConversationSurface = (destination == .bot && activeSubsystemId == nil)
-      if isConversationSurface && clientMode == .bot && sidebarCollapsed {
-        captureBotReturnAnchor()
-      }
       sidebarCollapsed.toggle()
-      if isConversationSurface {
-        clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue
-      }
-      if sidebarCollapsed {
-        navigationStore.botReturnAnchor = nil
-        inspectorVisible = false
-        activityPanelOpen = false
-      }
     }
   }
 

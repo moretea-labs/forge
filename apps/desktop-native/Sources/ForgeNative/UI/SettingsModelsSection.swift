@@ -20,6 +20,7 @@ struct SettingsModelsSection: View {
 
   var body: some View {
     let profiles = model.localApiSettings?.profiles ?? []
+    let selectedProviderId = model.selectedProvider
     let currentModelId = model.selectedApiModel.trimmingCharacters(in: .whitespacesAndNewlines)
     let profileModelIds = profiles.map(\.model).filter {
       !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -193,7 +194,7 @@ struct SettingsModelsSection: View {
           .foregroundStyle(theme.ink.primary.color)
 
         ForgeListContainer {
-          let isCodexSelected = model.selectedProvider == "codex_chatgpt"
+          let isCodexSelected = selectedProviderId == "codex_chatgpt"
           let codexStatus = model.codexChatgptStatus
           let codexBadge: (text: String, tone: ForgeNeutralTone) = {
             if model.codexChatgptChecking { return ("检测中", .neutral) }
@@ -282,7 +283,7 @@ struct SettingsModelsSection: View {
         } else {
           ForgeListContainer {
             ForEach(Array(profiles.enumerated()), id: \.element.id) { idx, profile in
-              let isSelected = model.selectedProvider == profile.providerId
+              let isSelected = selectedProviderId == profile.providerId
               ForgeListRow(
                 showDivider: idx < profiles.count - 1, selected: isSelected, verticalPadding: 10
               ) {

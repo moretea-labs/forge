@@ -243,7 +243,7 @@ struct BrowserWorkspaceView: View {
   }
 
   private var tabStrip: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
+    ForgeScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
         ForEach(store.tabs) { tab in
           let selected = store.activeTab?.id == tab.id
@@ -390,10 +390,10 @@ struct BrowserWorkspaceView: View {
 
   private func openBlankOrDefaultTab() {
     errorNotice = nil
-    let target = store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    let url = target.isEmpty ? "https://github.com" : target
     do {
-      _ = try store.openTab(urlString: url, background: false)
+      _ = try store.openTab(urlString: "about:blank", background: false)
+      store.addressInput = ""
+      addressFocused = true
     } catch {
       errorNotice = error.localizedDescription
     }

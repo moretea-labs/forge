@@ -4,7 +4,6 @@ import SwiftUI
 enum ActivityFilterTab: String, CaseIterable, Identifiable {
   case all = "全部"
   case running = "推进中"
-  case decision = "待确认"
   case delivered = "已交付"
   var id: String { rawValue }
 }
@@ -61,8 +60,6 @@ struct ActivityWorkspaceView: View {
         return allItems.filter { $0.actuallyRunning }
       case .delivered:
         return allItems.filter { $0.status == .delivered }
-      case .decision:
-        return allItems.filter { $0.status == .waitingDecision }
       }
     }()
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -135,7 +132,12 @@ struct ActivityWorkspaceView: View {
           GeometryReader { geo in
             let isNarrow = geo.size.width < 720
             if isNarrow, narrowDetailPresented, let detail = selectedItem {
-              activityDetailStage(detail, showBackToList: true, allItems: allItems)
+              activityDetailStage(
+                detail,
+                showBackToList: true,
+                allItems: allItems,
+                detailViewportWidth: geo.size.width
+              )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
               HStack(spacing: 0) {
@@ -146,7 +148,12 @@ struct ActivityWorkspaceView: View {
                   Rectangle()
                     .fill(theme.strokes.hairline.color.opacity(0.6))
                     .frame(width: 0.5)
-                  activityDetailStage(detail, showBackToList: false, allItems: allItems)
+                  activityDetailStage(
+                    detail,
+                    showBackToList: false,
+                    allItems: allItems,
+                    detailViewportWidth: max(360, geo.size.width - 371)
+                  )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
               }
@@ -253,7 +260,8 @@ struct ActivityWorkspaceView: View {
   private func activityDetailStage(
     _ item: DetaillessActivityItem,
     showBackToList: Bool,
-    allItems: [DetaillessActivityItem]
+    allItems: [DetaillessActivityItem],
+    detailViewportWidth: CGFloat
   ) -> some View {
     let allRecords = model.globalActivityRecords
     var recordById: [String: ForgeRecord] = [:]
@@ -273,7 +281,10 @@ struct ActivityWorkspaceView: View {
             Button {
               narrowDetailPresented = false
             } label: {
-              Label("返回活动流", systemImage: "chevron.left")
+              HStack(spacing: 5) {
+                ForgeIcon(.chevronLeft, size: 12)
+                Text("返回活动流")
+              }
             }
             .buttonStyle(.forgeGhost)
           }
@@ -354,34 +365,25 @@ struct ActivityWorkspaceView: View {
             $0.status == "pending" && $0.targetRequirementId == item.requirementId
           }
           if !taskPendingRequests.isEmpty {
-            ForEach(taskPendingRequests) { req in
-              ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                  HStack(spacing: 8) {
-                    ForgeStatusDot(status: .waitingDecision, size: 7)
-                    Text(req.title)
-                      .font(.system(size: 13.5, weight: .semibold))
-                      .foregroundStyle(theme.ink.primary.color)
-                    Spacer()
-                    ForgeMetaBadge(text: model.bot(for: req).name, tone: .neutral)
-                  }
-                  if !req.summary.isEmpty {
-                    Text(req.summary)
-                      .font(.system(size: 12.5))
+            ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14) {
+              HStack(spacing: 10) {
+                ForgeStatusDot(status: .waitingDecision, size: 7)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text("有 \(taskPendingRequests.count) 项待确认决策")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.ink.primary.color)
+                  if let first = taskPendingRequests.first {
+                    Text(first.title)
+                      .font(.system(size: 12))
                       .foregroundStyle(theme.ink.secondary.color)
-                      .fixedSize(horizontal: false, vertical: true)
-                  }
-                  HStack(spacing: 8) {
-                    UserRequestDecisionActions(
-                      request: req, isBusy: model.userRequestsLoading
-                    ) { decision in
-                      Task {
-                        await model.resolveUserRequest(req, decision: decision, source: .activity)
-                      }
-                    }
-                    Spacer()
+                      .lineLimit(1)
                   }
                 }
+                Spacer()
+                Button("前往收件箱处理") {
+                  ForgeWindowRouter.shared.navigate(to: .inbox)
+                }
+                .buttonStyle(.forgeSecondary)
               }
             }
           }
@@ -392,7 +394,7 @@ struct ActivityWorkspaceView: View {
             ActivityExecutionTopologyView(
               snapshot: topologySnapshot,
               selectedBranchId: item.id,
-              availableWidth: 520,
+              availableWidth: max(320, detailViewportWidth - 88),
               onSelectBranch: { branchId in
                 selectedItemId = branchId
               }

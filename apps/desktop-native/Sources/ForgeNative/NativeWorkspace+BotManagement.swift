@@ -243,6 +243,22 @@ extension NativeWorkspace {
   }
 
   func threadCount(forBot botId: String) -> Int {
-    threads(forBot: botId).filter { !$0.messages.isEmpty || $0.hasUnsentContent }.count
+    var count = 0
+    for thread in threads {
+      if (thread.botId ?? ForgeBotProfile.defaultId) == botId,
+        !thread.messages.isEmpty || thread.hasUnsentContent
+      {
+        count += 1
+      }
+    }
+    return count
+  }
+
+  func threadCountsByBot() -> [String: Int] {
+    var counts: [String: Int] = [:]
+    for thread in threads where !thread.messages.isEmpty || thread.hasUnsentContent {
+      counts[thread.botId ?? ForgeBotProfile.defaultId, default: 0] += 1
+    }
+    return counts
   }
 }

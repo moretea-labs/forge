@@ -181,9 +181,13 @@ extension NativeWorkspace {
   }
 
   func send(
-    expectedThreadId: String? = nil, zenRefinementContinuation: Bool = false
+    expectedThreadId: String? = nil,
+    zenRefinementContinuation: Bool = false,
+    modelOverride: String? = nil,
+    promptOverride: String? = nil
   ) async {
-    let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let usingPromptOverride = promptOverride != nil
+    let prompt = (promptOverride ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !prompt.isEmpty, let id = selectedThreadId,
       !executionRegistry.isRunning(threadId: id),
       expectedThreadId == nil || expectedThreadId == id,
@@ -204,12 +208,13 @@ extension NativeWorkspace {
       let generation = projectContextGeneration
       do {
         let target = try await resolveGlobalTaskConversation(taskId)
+        let currentPrompt = (promptOverride ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !Task.isCancelled, !executionRegistry.isRunning(threadId: id),
           selectedThreadId == id,
           projectContextGeneration == generation,
           threads.indices.contains(index), threads[index].id == id,
           target.binding.matches(threads[index]),
-          draft.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
+          currentPrompt == prompt
         else {
           if selectedThreadId == id {
             self.error = "任务归属、checkout 或输入已改变，请从任务列表重新核对。"
@@ -223,9 +228,10 @@ extension NativeWorkspace {
     } else {
       await autoResolveProjectContextIfNeeded(prompt: prompt, threadId: id)
     }
+    let currentPromptAfterResolve = (promptOverride ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !executionRegistry.isRunning(threadId: id), selectedThreadId == id,
       threads.indices.contains(index), threads[index].id == id,
-      draft.trimmingCharacters(in: .whitespacesAndNewlines) == prompt
+      currentPromptAfterResolve == prompt
     else { return }
     let turnProvider = selectedProvider
     if let reason = agentSendBlockReason {
@@ -275,8 +281,8 @@ extension NativeWorkspace {
     else {
       return
     }
-    let imageURLs = pendingImageURLs
-    let contextPaths = pendingContextPaths
+    let imageURLs = usingPromptOverride ? [] : pendingImageURLs
+    let contextPaths = usingPromptOverride ? [] : pendingContextPaths
     let turnId = UUID().uuidString
     let previousThread = threads[index]
     guard previousThread.pendingClientTurn == nil else {
@@ -285,9 +291,11 @@ extension NativeWorkspace {
     }
     draftSaveTask?.cancel()
     threads[index].pendingClientTurn = PendingClientTurn(id: turnId, thread: previousThread)
-    threads[index].pendingDraft = nil
-    threads[index].pendingImagePaths = nil
-    threads[index].pendingContextPaths = nil
+    if !usingPromptOverride {
+      threads[index].pendingDraft = nil
+      threads[index].pendingImagePaths = nil
+      threads[index].pendingContextPaths = nil
+    }
     threads[index].provider = turnProvider
     threads[index].messages.append(
       ChatMessage(
@@ -369,7 +377,8 @@ extension NativeWorkspace {
         advisoryKnowledge: advisoryKnowledge,
         selectedSkills: selectedSkills,
         invokedCommand: invokedCommand,
-        requestedProvider: turnProvider
+        requestedProvider: turnProvider,
+        modelOverride: modelOverride
       )
       let response = turnResult.response
       let executedProvider = turnResult.executedProvider
@@ -463,7 +472,7 @@ extension NativeWorkspace {
         threads[current].updatedAt = Date()
         guard await persistDurable() else { return }
       }
-      let restored = restoreFailedComposer(
+      let restored = usingPromptOverride ? false : restoreFailedComposer(
         conversationId: id, prompt: prompt, imageURLs: imageURLs,
         contextPaths: contextPaths, requiresReview: requiresReview
       )

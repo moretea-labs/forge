@@ -127,7 +127,13 @@ final class ExecutionSessionRegistry: ObservableObject {
   }
 
   private func recomputeRunningSets() {
-    runningThreadIds = Set(sessionsByThreadId.keys)
-    runningBotIds = Set(sessionsByThreadId.values.map(\.botId))
+    let nextThreadIds = Set(sessionsByThreadId.keys)
+    let nextBotIds = Set(sessionsByThreadId.values.map(\.botId))
+    if runningThreadIds != nextThreadIds {
+      runningThreadIds = nextThreadIds
+    }
+    if runningBotIds != nextBotIds {
+      runningBotIds = nextBotIds
+    }
   }
 }

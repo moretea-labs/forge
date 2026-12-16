@@ -38,6 +38,10 @@ struct BotSwitcherPopoverView: View {
 
   let rows: [BotRow]
   let totalInboxPending: Int
+  let canStartNewThread: Bool
+  let hasThreadHistory: Bool
+  let onNewThread: () -> Void
+  let onOpenThreadHistory: () -> Void
   let onSelectBot: (String) -> Void
   let onEditBot: (ForgeBotProfile) -> Void
   let onCreateBot: () -> Void
@@ -118,9 +122,19 @@ struct BotSwitcherPopoverView: View {
         }
       }
 
-      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
-        .horizontal, 8
-      ).padding(.vertical, 4)
+      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(.horizontal, 8).padding(.vertical, 4)
+
+      if canStartNewThread {
+        popoverActionRow(icon: .squarePen, tint: theme.ink.secondary.color, title: "新对话 (⌘N)", action: onNewThread)
+          .accessibilityIdentifier("bot.header.newThread")
+      }
+      if hasThreadHistory {
+        popoverActionRow(icon: .clock, tint: theme.ink.secondary.color, title: "历史对话", action: onOpenThreadHistory)
+          .accessibilityIdentifier("bot.header.threadHistory")
+      }
+      if canStartNewThread || hasThreadHistory {
+        Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(.horizontal, 8).padding(.vertical, 4)
+      }
 
       popoverActionRow(
         icon: .plus, tint: theme.semantic.accent.color, title: "新建 Bot", weight: .medium,
@@ -133,9 +147,7 @@ struct BotSwitcherPopoverView: View {
       )
       .accessibilityIdentifier("bot.header.manageBots")
 
-      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
-        .horizontal, 8
-      ).padding(.vertical, 4)
+      Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(.horizontal, 8).padding(.vertical, 4)
 
       if totalInboxPending > 0 {
         Button(action: onOpenInbox) {

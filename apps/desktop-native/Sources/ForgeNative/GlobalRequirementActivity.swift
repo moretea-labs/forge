@@ -39,12 +39,20 @@ extension NativeWorkspace {
   }
 
   var globalActivityItems: [DetaillessActivityItem] {
+    let key = (globalActivityStore.revision, projectionRevision)
+    if let cachedKey = globalActivityStore.cachedItemsKey, cachedKey == key {
+      return globalActivityStore.cachedItems
+    }
     var names: [String: String] = [:]
+    names.reserveCapacity(semanticProjects.count)
     for project in semanticProjects { names[project.projectId] = project.displayName }
-    return DetaillessActivityProjectionEngine.build(
+    let built = DetaillessActivityProjectionEngine.build(
       records: globalActivityRecords, autopilotStatuses: [:], projectName: nil,
       projectNames: names
     )
+    globalActivityStore.cachedItems = built
+    globalActivityStore.cachedItemsKey = key
+    return built
   }
 
   // No Project selection, repository placement or Plan query is required.

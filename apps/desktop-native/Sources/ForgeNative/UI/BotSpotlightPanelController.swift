@@ -197,7 +197,7 @@ final class BotSpotlightPanelController: NSObject {
 }
 
 private struct BotSpotlightHostView: View {
-  @ObservedObject var workspace: NativeWorkspace
+  let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
   @Environment(\.colorScheme) private var systemColorScheme
   let onClose: () -> Void
@@ -222,7 +222,6 @@ private struct BotSpotlightHostView: View {
 struct BotSpotlightView: View {
   @ObservedObject var workspace: NativeWorkspace
   @ObservedObject private var composerState: ForgeComposerState
-  @ObservedObject private var mascotStore = ForgeMascotStore.shared
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var inputFocused: Bool
@@ -248,17 +247,6 @@ struct BotSpotlightView: View {
 
   private var canSend: Bool {
     !composerState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-  }
-
-  private var humanizedStatus: String {
-    if !workspace.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return "正在回复…"
-    }
-    switch workspace.liveActivity?.phase {
-    case "tool": return "正在核对…"
-    case "thinking", "model": return "正在整理…"
-    default: return "正在思考…"
-    }
   }
 
   var body: some View {
@@ -459,7 +447,7 @@ struct BotSpotlightView: View {
 }
 
 private struct BotSpotlightStreamingRow: View {
-  @ObservedObject var workspace: NativeWorkspace
+  let workspace: NativeWorkspace
   @ObservedObject var streamState: AgentStreamState
   @Environment(\.forgeTheme) private var theme
 

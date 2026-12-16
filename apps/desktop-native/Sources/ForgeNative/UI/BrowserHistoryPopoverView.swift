@@ -2,8 +2,8 @@ import ForgeBrowserHost
 import SwiftUI
 
 struct BrowserHistoryToolbarButton: View {
-  @ObservedObject var store: ForgeBrowserStore
-  @ObservedObject var historyStore: ForgeBrowserHistoryStore
+  let store: ForgeBrowserStore
+  let historyStore: ForgeBrowserHistoryStore
   @Environment(\.forgeTheme) private var theme
   @State private var shown = false
 
@@ -26,18 +26,15 @@ struct BrowserHistoryToolbarButton: View {
 }
 
 private struct BrowserHistoryPopoverContent: View {
-  @ObservedObject var store: ForgeBrowserStore
+  let store: ForgeBrowserStore
   @ObservedObject var historyStore: ForgeBrowserHistoryStore
   var onDismiss: () -> Void
   @Environment(\.forgeTheme) private var theme
   @FocusState private var queryFocused: Bool
   @State private var query: String = ""
 
-  private var filtered: [ForgeBrowserHistoryEntry] {
-    historyStore.search(query: query, limit: 60)
-  }
-
   var body: some View {
+    let currentFiltered = historyStore.search(query: query, limit: 60)
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
         Text("浏览历史（\(historyStore.entries.count)）")
@@ -63,7 +60,7 @@ private struct BrowserHistoryPopoverContent: View {
           .foregroundStyle(theme.ink.primary.color)
           .focused($queryFocused)
           .onSubmit {
-            if let first = filtered.first {
+            if let first = currentFiltered.first {
               openHistoryItem(first)
             }
           }
@@ -82,7 +79,7 @@ private struct BrowserHistoryPopoverContent: View {
       .background(
         theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
 
-      if filtered.isEmpty {
+      if currentFiltered.isEmpty {
         Text(query.isEmpty ? "暂无浏览历史记录。" : "未找到匹配的历史记录。")
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
@@ -90,7 +87,7 @@ private struct BrowserHistoryPopoverContent: View {
       } else {
         ForgeScrollView {
           LazyVStack(alignment: .leading, spacing: 5) {
-            ForEach(filtered) { item in
+            ForEach(currentFiltered) { item in
               HStack(spacing: 8) {
                 Button {
                   openHistoryItem(item)

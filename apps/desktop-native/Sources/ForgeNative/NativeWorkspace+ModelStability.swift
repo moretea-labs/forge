@@ -11,7 +11,8 @@ extension NativeWorkspace {
     advisoryKnowledge: String?,
     selectedSkills: [AgentSelectedSkillContext],
     invokedCommand: AgentInvokedCommandContext?,
-    requestedProvider: String
+    requestedProvider: String,
+    modelOverride: String? = nil
   ) async throws -> (
     response: [String: Any],
     executedProvider: String,
@@ -19,12 +20,15 @@ extension NativeWorkspace {
     failoverFromProvider: String?,
     failoverNote: String?
   ) {
+    let trimmedOverride = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effectiveOverride = (trimmedOverride?.isEmpty == false) ? trimmedOverride : nil
     let route = ModelStabilityRouter.shared.resolveExecutionRoute(
       selectedProvider: requestedProvider,
-      threadModel: item.model,
+      threadModel: effectiveOverride ?? item.model,
       profiles: localApiSettings?.profiles ?? [],
       codexSignedIn: codexChatgptStatus?.signedIn == true,
-      policy: DetaillessRoutingPolicyStore.shared.policy
+      policy: DetaillessRoutingPolicyStore.shared.policy,
+      hasExplicitOneOffOverride: effectiveOverride != nil
     )
 
     if let note = route.routeNote {

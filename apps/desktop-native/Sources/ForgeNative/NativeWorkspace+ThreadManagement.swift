@@ -432,11 +432,15 @@ extension NativeWorkspace {
     dirtyThreadIds.remove(id)
     deletedThreadIds.insert(id)
     if threads.isEmpty {
-      newThread()
-    } else {
-      if removedSelectedThread, let nextThreadId = threads.first?.id {
-        selectThread(nextThreadId)
+      newThread(botId: selectedBotId, switchToAgentPage: false)
+    } else if removedSelectedThread {
+      if let nextBotThreadId = activeBotThreads.first?.id {
+        selectThread(nextBotThreadId)
+        persist()
+      } else {
+        newThread(botId: selectedBotId, switchToAgentPage: false)
       }
+    } else {
       persist()
     }
   }

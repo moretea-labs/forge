@@ -221,7 +221,7 @@ struct WorkflowFlowCanvasPane: View {
             .foregroundStyle(theme.ink.secondary.color)
         }
       } else {
-        ScrollView([.horizontal, .vertical], showsIndicators: false) {
+        ForgeScrollView([.horizontal, .vertical], showsIndicators: false) {
           ZStack(alignment: .topLeading) {
             // Directed Bezier edges
             Canvas { context, _ in

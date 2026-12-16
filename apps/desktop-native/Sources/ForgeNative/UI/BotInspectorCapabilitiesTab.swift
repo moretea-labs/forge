@@ -46,15 +46,17 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if let skills = model.agentExtensions?.skills, !skills.isEmpty {
+        let selectedSkillSet = Set(model.selectedSkillIds)
+        let visibleSkills = Array(skills.prefix(12))
         ForgeSectionHeader("Skills（最多启用 4 项）", count: skills.count)
         ForgeListContainer {
-          ForEach(Array(skills.prefix(12).enumerated()), id: \.element.id) { idx, skill in
-            let isSelected = model.selectedSkillIds.contains(skill.id)
+          ForEach(Array(visibleSkills.enumerated()), id: \.element.id) { idx, skill in
+            let isSelected = selectedSkillSet.contains(skill.id)
             Button {
               model.toggleSelectedSkill(skill.id)
             } label: {
               ForgeListRow(
-                showDivider: idx < min(skills.count, 12) - 1, selected: isSelected,
+                showDivider: idx < visibleSkills.count - 1, selected: isSelected,
                 verticalPadding: 7
               ) {
                 HStack(spacing: 8) {
@@ -87,17 +89,19 @@ struct BotInspectorCapabilitiesTab: View {
         }
       }
 
-      if !model.currentAgentProfiles.isEmpty {
-        ForgeSectionHeader("Agents（自定义角色）", count: model.currentAgentProfiles.count)
+      let profiles = model.currentAgentProfiles
+      if !profiles.isEmpty {
+        let visibleProfiles = Array(profiles.prefix(8))
+        ForgeSectionHeader("Agents（自定义角色）", count: profiles.count)
         ForgeListContainer {
-          ForEach(Array(model.currentAgentProfiles.prefix(8).enumerated()), id: \.element.id) {
+          ForEach(Array(visibleProfiles.enumerated()), id: \.element.id) {
             idx, profile in
             let consulting = model.agentProfileConsultingId == profile.id
             Button {
               Task { await model.consultAgentProfile(profile) }
             } label: {
               ForgeListRow(
-                showDivider: idx < min(model.currentAgentProfiles.count, 8) - 1, verticalPadding: 7
+                showDivider: idx < visibleProfiles.count - 1, verticalPadding: 7
               ) {
                 HStack(spacing: 8) {
                   VStack(alignment: .leading, spacing: 2) {
@@ -138,16 +142,18 @@ struct BotInspectorCapabilitiesTab: View {
         }
       }
 
-      if !model.currentAgentCommands.isEmpty {
-        ForgeSectionHeader("快捷命令", count: model.currentAgentCommands.count)
+      let commands = model.currentAgentCommands
+      if !commands.isEmpty {
+        let visibleCommands = Array(commands.prefix(8))
+        ForgeSectionHeader("快捷命令", count: commands.count)
         ForgeListContainer {
-          ForEach(Array(model.currentAgentCommands.prefix(8).enumerated()), id: \.element.id) {
+          ForEach(Array(visibleCommands.enumerated()), id: \.element.id) {
             idx, cmd in
             Button {
               model.prepareCommand(cmd)
             } label: {
               ForgeListRow(
-                showDivider: idx < min(model.currentAgentCommands.count, 8) - 1, verticalPadding: 6
+                showDivider: idx < visibleCommands.count - 1, verticalPadding: 6
               ) {
                 HStack(spacing: 8) {
                   VStack(alignment: .leading, spacing: 2) {
@@ -242,15 +248,24 @@ struct BotInspectorCapabilitiesTab: View {
         }
       }
 
-      let components = extensionHost.entries.filter { $0.kind == .component }
+      let (components, subsystems): ([ForgeExtensionRegistryEntry], [ForgeExtensionRegistryEntry]) = {
+        var comps: [ForgeExtensionRegistryEntry] = []
+        var subs: [ForgeExtensionRegistryEntry] = []
+        for entry in extensionHost.entries {
+          if entry.kind == .component { comps.append(entry) }
+          else if entry.kind == .subsystem { subs.append(entry) }
+        }
+        return (comps, subs)
+      }()
       if !components.isEmpty {
+        let visibleComponents = Array(components.prefix(8))
         ForgeSectionHeader("组件库（Components）", count: components.count)
         ForgeListContainer {
-          ForEach(Array(components.prefix(8).enumerated()), id: \.element.id) { idx, entry in
+          ForEach(Array(visibleComponents.enumerated()), id: \.element.id) { idx, entry in
             Button {
               ForgeWindowRouter.shared.openExtensions(ExtensionsHubTab.components)
             } label: {
-              ForgeListRow(showDivider: idx < min(components.count, 8) - 1, verticalPadding: 6) {
+              ForgeListRow(showDivider: idx < visibleComponents.count - 1, verticalPadding: 6) {
                 HStack(spacing: 8) {
                   ForgeIcon(systemName: "square.grid.2x2", size: 11)
                     .foregroundStyle(
@@ -278,7 +293,6 @@ struct BotInspectorCapabilitiesTab: View {
         }
       }
 
-      let subsystems = extensionHost.entries.filter { $0.kind == .subsystem }
       if !subsystems.isEmpty {
         ForgeSectionHeader("内嵌子系统（Subsystems）", count: subsystems.count)
         ForgeListContainer {

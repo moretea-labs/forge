@@ -53,7 +53,7 @@ struct WorkflowCanvasScheduleStrip: View {
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           ForgeMetaBadge(text: "\(linked.count)", tone: .accent)
-          ScrollView(.horizontal, showsIndicators: false) {
+          ForgeScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
               ForEach(linked.prefix(3)) { item in
                 scheduleChip(item)

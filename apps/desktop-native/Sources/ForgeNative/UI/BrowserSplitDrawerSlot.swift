@@ -139,7 +139,8 @@ struct BrowserSplitDrawerSlot: View {
         }
       }
     } else if req.newTab {
-      _ = try? browserStore.openTab(urlString: "https://github.com", background: false)
+      _ = try? browserStore.openTab(urlString: "about:blank", background: false)
+      browserStore.addressInput = ""
     }
   }
 }

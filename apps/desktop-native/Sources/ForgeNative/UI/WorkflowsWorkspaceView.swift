@@ -1,6 +1,5 @@
 import ForgeExtensionHost
 import SwiftUI
-
 /// Open-canvas Spatial Workflow Directory (Figure-4 ChatGPT/Codex aesthetic):
 /// zero prose clutter, zero card walls, single monochrome action menu, 2-column open grid.
 struct WorkflowsWorkspaceView: View {
@@ -11,7 +10,6 @@ struct WorkflowsWorkspaceView: View {
   @Binding var tab: AutomationTab
   @Binding var sidebarCollapsed: Bool
   let onContinueInBot: (String) -> Void
-
   init(
     model: NativeWorkspace,
     tab: Binding<AutomationTab>,
@@ -26,12 +24,12 @@ struct WorkflowsWorkspaceView: View {
     self._sidebarCollapsed = sidebarCollapsed
     self.onContinueInBot = onContinueInBot
   }
-
   @State private var filter: WorkflowFilterTab = .all
   @State private var searchQuery = ""
   @State private var togglingWorkflowId: String?
   @State private var configuringWorkflow: WorkflowCatalogItem?
   @State private var runningWorkflow: WorkflowCatalogItem?
+  @State private var pendingUninstallWorkflow: WorkflowCatalogItem?
   @State private var showInstallSheet = false
   @State private var showAddPopover = false
   @SceneStorage("forge.v4.workflowViewMode") private var viewModeRaw: String = WorkflowViewMode.list.rawValue
@@ -47,7 +45,6 @@ struct WorkflowsWorkspaceView: View {
   }
   @State private var canvasWorkflowId: String?
   @Environment(\.forgeTheme) private var theme
-
   private func computeFilteredWorkflows(from catalog: [WorkflowCatalogItem]) -> [WorkflowCatalogItem] {
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     return catalog.filter { wf in
@@ -66,7 +63,6 @@ struct WorkflowsWorkspaceView: View {
         || wf.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) })
     }
   }
-
   private func resolveCanvasWorkflow(
     filtered: [WorkflowCatalogItem],
     catalog: [WorkflowCatalogItem]
@@ -79,7 +75,6 @@ struct WorkflowsWorkspaceView: View {
     }
     return filtered.first ?? catalog.first
   }
-
   var body: some View {
     let catalog = model.workflowCatalog
     let activeCount = catalog.reduce(0) { $0 + ($1.isActive ? 1 : 0) }
@@ -116,12 +111,9 @@ struct WorkflowsWorkspaceView: View {
               Text("工作流")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(theme.ink.primary.color)
-
               Spacer()
-
               ForgeSearchField(placeholder: "搜索工作流", text: $searchQuery)
                 .frame(width: 200)
-
               Button {
                 showAddPopover.toggle()
               } label: {
@@ -153,7 +145,6 @@ struct WorkflowsWorkspaceView: View {
                 .frame(width: 210)
               }
             }
-
             // Quiet tab pills + List/Canvas switcher
             HStack(spacing: 12) {
               ForgeInlineTabBar(
@@ -173,7 +164,6 @@ struct WorkflowsWorkspaceView: View {
                 title: { $0.rawValue }
               )
             }
-
             if let err = model.workflowGovernanceError, !err.isEmpty {
               HStack(spacing: 8) {
                 ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(theme.semantic.decision.color)
@@ -183,7 +173,6 @@ struct WorkflowsWorkspaceView: View {
               }
               .padding(.horizontal, 12).padding(.vertical, 8).background(theme.surfaces.canvasRecessed.color, in: Capsule())
             }
-
             if !activeAutopilotItems.isEmpty {
               VStack(alignment: .leading, spacing: 10) {
                 Text("运行中")
@@ -218,7 +207,6 @@ struct WorkflowsWorkspaceView: View {
                 }
               }
             }
-
             // Open 2-column Workflow Grid
             if filteredWorkflows.isEmpty && model.workflowGovernanceLoading {
               HStack(spacing: 8) {
@@ -250,7 +238,7 @@ struct WorkflowsWorkspaceView: View {
             } else {
               if viewMode == .canvas {
                 VStack(alignment: .leading, spacing: 12) {
-                  ScrollView(.horizontal, showsIndicators: false) {
+                  ForgeScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                       ForEach(filteredWorkflows) { wf in
                         let isSelected = selectedCanvasId == wf.workflowId
@@ -273,7 +261,6 @@ struct WorkflowsWorkspaceView: View {
                       }
                     }
                   }
-
                   if let activeWf = selectedCanvasWorkflow {
                     WorkflowCanvasFlowView(
                       workflow: activeWf,
@@ -301,7 +288,6 @@ struct WorkflowsWorkspaceView: View {
                   Text("已安装")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(theme.ink.primary.color)
-
                   LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 340, maximum: 540), spacing: 20)],
                     spacing: 6
@@ -313,7 +299,6 @@ struct WorkflowsWorkspaceView: View {
                 }
               }
             }
-
             if !model.eventRules.isEmpty {
               VStack(alignment: .leading, spacing: 10) {
                 Text("事件触发")
@@ -378,9 +363,34 @@ struct WorkflowsWorkspaceView: View {
     .sheet(isPresented: $showInstallSheet) {
       InstallWorkflowPackageSheet(model: model)
     }
+    .confirmationDialog(
+      "确认卸载工作流「\(pendingUninstallWorkflow?.displayTitle ?? "")」？",
+      isPresented: Binding(
+        get: { pendingUninstallWorkflow != nil },
+        set: { if !$0 { pendingUninstallWorkflow = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      Button("确认卸载", role: .destructive) {
+        guard let wf = pendingUninstallWorkflow else { return }
+        pendingUninstallWorkflow = nil
+        togglingWorkflowId = wf.workflowId
+        Task {
+          _ = await model.uninstallWorkflow(
+            workflowId: wf.workflowId,
+            expectedRevision: wf.revision
+          )
+          togglingWorkflowId = nil
+        }
+      }
+      Button("取消", role: .cancel) {
+        pendingUninstallWorkflow = nil
+      }
+    } message: {
+      Text("卸载后将移除该工作流包配置，相关定时任务需单独处理。")
+    }
     .accessibilityIdentifier("forge.unified.workflows.hub")
   }
-
   private func reload() async {
     if tab == .schedules {
       model.page = .schedule
@@ -393,7 +403,6 @@ struct WorkflowsWorkspaceView: View {
       applyPendingCanvasDeepLink()
     }
   }
-
   private func workflowOpenRow(_ wf: WorkflowCatalogItem) -> some View {
     let isBusy = togglingWorkflowId == wf.workflowId || model.workflowGovernanceLoading
     let subtitleText: String = {
@@ -405,7 +414,6 @@ struct WorkflowsWorkspaceView: View {
       if let desc = wf.description, !desc.isEmpty { return desc }
       return wf.scopeLabel
     }()
-
     return ForgeOpenGridItem(
       title: wf.displayTitle,
       subtitle: subtitleText,
@@ -446,14 +454,7 @@ struct WorkflowsWorkspaceView: View {
           if !wf.isActive {
             Divider()
             Button("卸载", role: .destructive) {
-              togglingWorkflowId = wf.workflowId
-              Task {
-                _ = await model.uninstallWorkflow(
-                  workflowId: wf.workflowId,
-                  expectedRevision: wf.revision
-                )
-                togglingWorkflowId = nil
-              }
+              pendingUninstallWorkflow = wf
             }
             .disabled(isBusy)
           }
@@ -464,7 +465,6 @@ struct WorkflowsWorkspaceView: View {
       configuringWorkflow = wf
     }
   }
-
   private func applyPendingCanvasDeepLink() {
     guard let pendingId = navigationStore.pendingCanvasWorkflowId, !pendingId.isEmpty else {
       return

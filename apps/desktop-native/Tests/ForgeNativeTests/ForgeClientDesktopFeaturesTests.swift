@@ -25,21 +25,21 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertNotNil(controller)
   }
 
-  func testShellSyncsClientModeOnSidebarToggleAndCollapse() throws {
+  func testShellDecouplesSidebarToggleFromClientMode() throws {
     let shellPath = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .appendingPathComponent("Sources/ForgeNative/UI/ForgeShellView.swift")
     let source = try String(contentsOf: shellPath, encoding: .utf8)
-    XCTAssertTrue(
+    XCTAssertFalse(
       source.contains(
         "clientModeRaw = (sidebarCollapsed ? ForgeClientMode.bot : ForgeClientMode.agent).rawValue"),
-      "ForgeShellView must sync clientModeRaw when toggling sidebar via ⌘\\"
+      "ForgeShellView must keep sidebar visibility independent from clientModeRaw"
     )
     XCTAssertTrue(
-      source.contains("clientModeRaw = ForgeClientMode.bot.rawValue"),
-      "ForgeShellView must sync clientModeRaw to .bot when collapsing sidebar"
+      source.contains("sidebarCollapsed.toggle()"),
+      "ForgeShellView must still toggle sidebar visibility via ⌘\\"
     )
   }
 

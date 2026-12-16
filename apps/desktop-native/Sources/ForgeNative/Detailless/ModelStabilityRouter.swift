@@ -87,6 +87,7 @@ final class ModelStabilityRouter: ObservableObject {
     profiles: [ApiProviderProfileDetail],
     codexSignedIn: Bool,
     policy: DetaillessRoutingPolicy,
+    hasExplicitOneOffOverride: Bool = false,
     now: Date = Date()
   ) -> ResolvedExecutionRoute {
     // Build ordered candidate pool of ready providers.
@@ -105,12 +106,19 @@ final class ModelStabilityRouter: ObservableObject {
       availableModelIds: availableModelIds
     )
 
-    // Determine primary candidate: honor explicit selection or policy preferred model.
+    // Determine primary candidate: honor explicit one-off override or policy preferred model.
     var primaryProvider = selectedProvider
     var primaryModel = threadModel?.trimmingCharacters(in: .whitespacesAndNewlines)
     if primaryModel?.isEmpty == true { primaryModel = nil }
 
-    if let policyModel = policyResolution.modelId,
+    if hasExplicitOneOffOverride, let explicitModel = primaryModel {
+      if let matched = candidates.first(where: {
+        $0.providerId == selectedProvider && $0.model == explicitModel
+      }) ?? candidates.first(where: { $0.model == explicitModel }) {
+        primaryProvider = matched.providerId
+        primaryModel = matched.model
+      }
+    } else if let policyModel = policyResolution.modelId,
       let matched = candidates.first(where: { $0.model == policyModel }),
       policy.selectionMode != .auto
     {
