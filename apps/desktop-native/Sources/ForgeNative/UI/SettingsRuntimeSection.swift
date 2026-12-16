@@ -131,6 +131,11 @@ struct SettingsRuntimeSection: View {
 
       runtimeCleanupSection
     }
+    .task {
+      if model.runtimeStatus == nil && !model.runtimeLoading {
+        await model.loadRuntimePage()
+      }
+    }
   }
 
   private var runtimeCleanupSection: some View {
@@ -171,9 +176,17 @@ struct SettingsRuntimeSection: View {
       }
 
       if let cleanupError, !cleanupError.isEmpty {
-        Text(cleanupError)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.semantic.decision.color)
+        HStack(spacing: 8) {
+          Text(cleanupError)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.semantic.decision.color)
+          Spacer()
+          Button("重试") {
+            Task { await previewRuntimeCleanup() }
+          }
+          .buttonStyle(.forgeGhost)
+          .disabled(cleanupLoading || model.repoId == nil)
+        }
       }
 
       if !cleanupCandidates.isEmpty {

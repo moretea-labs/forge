@@ -10,6 +10,7 @@ struct BrowserWorkspaceView: View {
   var onContinueInBot: ((String) -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @State private var errorNotice: String?
+  @State private var infoNotice: String?
   @State private var sendingToBot = false
   @State private var findBarShown = false
   @FocusState private var addressFocused: Bool
@@ -112,16 +113,20 @@ struct BrowserWorkspaceView: View {
             .frame(height: 0.5)
         }
 
-        if let errorNotice {
+        if let notice = errorNotice ?? infoNotice {
+          let isError = errorNotice != nil
           HStack(spacing: 8) {
-            Text(errorNotice)
+            Text(notice)
               .font(.system(size: 12))
-              .foregroundStyle(theme.semantic.failed.color)
+              .foregroundStyle(isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
             Spacer()
-            Button("关闭") { self.errorNotice = nil }
-              .buttonStyle(.plain)
-              .font(.system(size: 11.5, weight: .medium))
-              .foregroundStyle(theme.ink.secondary.color)
+            Button("关闭") {
+              self.errorNotice = nil
+              self.infoNotice = nil
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
           }
           .padding(.horizontal, 14)
           .padding(.vertical, 6)
@@ -160,7 +165,8 @@ struct BrowserWorkspaceView: View {
       Button("清除当前环境缓存与 Cookie") {
         Task {
           let cleared = await store.clearProfileData(store.activeProfile)
-          errorNotice = "已清除「\(cleared)」环境的缓存与 Cookie"
+          errorNotice = nil
+          infoNotice = "已清除「\(cleared)」环境的缓存与 Cookie"
         }
       }
     } label: {
@@ -269,8 +275,11 @@ struct BrowserWorkspaceView: View {
             } label: {
               ForgeIcon(systemName: "xmark", size: 9.5)
                 .foregroundStyle(theme.ink.tertiary.color)
+                .frame(width: 18, height: 18)
+                .forgeHoverFill(cornerRadius: 4)
             }
             .buttonStyle(.plain)
+            .help("关闭标签页")
           }
           .padding(.horizontal, 10)
           .frame(height: 28)

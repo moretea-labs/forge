@@ -27,11 +27,7 @@ struct KnowledgeWorkspaceView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var items: [KnowledgeItemDetail] {
-    model.knowledgeResult?.items ?? []
-  }
-
-  private var selectedItem: KnowledgeItemDetail? {
+  private func resolveSelectedItem(in items: [KnowledgeItemDetail]) -> KnowledgeItemDetail? {
     if let selectedMemoryId, let match = items.first(where: { $0.memory.id == selectedMemoryId }) {
       return match
     }
@@ -39,6 +35,9 @@ struct KnowledgeWorkspaceView: View {
   }
 
   var body: some View {
+    let items = model.knowledgeResult?.items ?? []
+    let selectedItem = resolveSelectedItem(in: items)
+    let selectedId = selectedItem?.memory.id
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -110,7 +109,7 @@ struct KnowledgeWorkspaceView: View {
               ForgeScrollView {
                 LazyVStack(spacing: 4) {
                   ForEach(items, id: \.memory.id) { item in
-                    let isSelected = selectedItem?.memory.id == item.memory.id
+                    let isSelected = selectedId == item.memory.id
                     Button {
                       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                         selectedMemoryId = item.memory.id

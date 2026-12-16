@@ -52,11 +52,7 @@ struct ActivityWorkspaceView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var allItems: [DetaillessActivityItem] {
-    model.globalActivityItems
-  }
-
-  private var filteredItems: [DetaillessActivityItem] {
+  private func filterActivityItems(from allItems: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
       switch filter {
       case .all:
@@ -79,16 +75,21 @@ struct ActivityWorkspaceView: View {
     }
   }
 
-  private var selectedItem: DetaillessActivityItem? {
-    if let selectedItemId, let match = filteredItems.first(where: { $0.id == selectedItemId }) {
+  private func resolveSelectedActivityItem(
+    in items: [DetaillessActivityItem]
+  ) -> DetaillessActivityItem? {
+    if let selectedItemId, let match = items.first(where: { $0.id == selectedItemId }) {
       return match
     }
-    return filteredItems.first
+    return items.first
   }
 
-  private var runningCount: Int { allItems.filter(\.actuallyRunning).count }
-
   var body: some View {
+    let allItems = model.globalActivityItems
+    let runningCount = allItems.reduce(0) { $0 + ($1.actuallyRunning ? 1 : 0) }
+    let filteredItems = filterActivityItems(from: allItems)
+    let selectedItem = resolveSelectedActivityItem(in: filteredItems)
+    let selectedId = selectedItem?.id
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -134,18 +135,18 @@ struct ActivityWorkspaceView: View {
           GeometryReader { geo in
             let isNarrow = geo.size.width < 720
             if isNarrow, narrowDetailPresented, let detail = selectedItem {
-              activityDetailStage(detail, showBackToList: true)
+              activityDetailStage(detail, showBackToList: true, allItems: allItems)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
               HStack(spacing: 0) {
-                activitySpatialFeed(isNarrow: isNarrow)
+                activitySpatialFeed(isNarrow: isNarrow, filteredItems: filteredItems, selectedId: selectedId)
                   .frame(maxWidth: isNarrow ? .infinity : 370, maxHeight: .infinity)
 
                 if !isNarrow, let detail = selectedItem {
                   Rectangle()
                     .fill(theme.strokes.hairline.color.opacity(0.6))
                     .frame(width: 0.5)
-                  activityDetailStage(detail, showBackToList: false)
+                  activityDetailStage(detail, showBackToList: false, allItems: allItems)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
               }
@@ -159,7 +160,11 @@ struct ActivityWorkspaceView: View {
 
   // MARK: - Left Open Activity Feed
 
-  private func activitySpatialFeed(isNarrow: Bool) -> some View {
+  private func activitySpatialFeed(
+    isNarrow: Bool,
+    filteredItems: [DetaillessActivityItem],
+    selectedId: String?
+  ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if let message = model.globalActivityError {
         HStack(spacing: 8) {
@@ -191,7 +196,7 @@ struct ActivityWorkspaceView: View {
         ForgeScrollView {
           LazyVStack(spacing: 4) {
             ForEach(filteredItems) { item in
-              let isSelected = selectedItem?.id == item.id
+              let isSelected = selectedId == item.id
               let childCount = childCountsByParent[item.requirementId] ?? 0
 
               Button {
@@ -247,7 +252,8 @@ struct ActivityWorkspaceView: View {
 
   private func activityDetailStage(
     _ item: DetaillessActivityItem,
-    showBackToList: Bool
+    showBackToList: Bool,
+    allItems: [DetaillessActivityItem]
   ) -> some View {
     let record = model.globalActivityRecords.first(where: { $0.recordId == item.requirementId })
     let parentRecord = record?.parentRequirementId.flatMap { pid in
@@ -378,7 +384,7 @@ struct ActivityWorkspaceView: View {
           }
 
           // 2. Execution Topology Swimlane / Rail
-          let topologySnapshot = ActivityTopologySnapshot.build(primary: item, allItems: allItems)
+          let topologySnapshot = ActivityTopologySnapshot.build(primary: item, allItems: model.globalActivityItems)
           ForgeSpatialTile(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 16) {
             ActivityExecutionTopologyView(
               snapshot: topologySnapshot,
@@ -408,8 +414,7 @@ struct ActivityWorkspaceView: View {
                       .font(.system(size: 11, weight: .medium))
                       .foregroundStyle(theme.ink.tertiary.color)
                     Button(parent.title) {
-                      if let match = allItems.first(where: { $0.requirementId == parent.recordId })
-                      {
+                      if let match = model.globalActivityItems.first(where: { $0.requirementId == parent.recordId }) {
                         selectedItemId = match.id
                       }
                     }
@@ -428,9 +433,7 @@ struct ActivityWorkspaceView: View {
                     ) {
                       ForEach(childRecords) { child in
                         Button {
-                          if let match = allItems.first(where: {
-                            $0.requirementId == child.recordId
-                          }) {
+                          if let match = model.globalActivityItems.first(where: { $0.requirementId == child.recordId }) {
                             selectedItemId = match.id
                           }
                         } label: {

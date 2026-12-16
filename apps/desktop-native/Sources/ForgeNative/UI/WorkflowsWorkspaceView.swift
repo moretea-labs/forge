@@ -48,28 +48,9 @@ struct WorkflowsWorkspaceView: View {
   @State private var canvasWorkflowId: String?
   @Environment(\.forgeTheme) private var theme
 
-  private var selectedCanvasWorkflow: WorkflowCatalogItem? {
-    if let canvasWorkflowId,
-      let match = filteredWorkflows.first(where: { $0.workflowId == canvasWorkflowId })
-        ?? model.workflowCatalog.first(where: { $0.workflowId == canvasWorkflowId })
-    {
-      return match
-    }
-    return filteredWorkflows.first ?? model.workflowCatalog.first
-  }
-
-  private var activeCount: Int {
-    model.workflowCatalog.filter(\.isActive).count
-  }
-
-  private var activeAutopilotItems: [DetaillessActivityItem] {
-    model.cachedScopedActivityItems
-      .filter { $0.actuallyRunning || $0.status == .waitingDecision }
-  }
-
-  private var filteredWorkflows: [WorkflowCatalogItem] {
+  private func computeFilteredWorkflows(from catalog: [WorkflowCatalogItem]) -> [WorkflowCatalogItem] {
     let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    return model.workflowCatalog.filter { wf in
+    return catalog.filter { wf in
       let matchesFilter: Bool = {
         switch filter {
         case .all: return true
@@ -86,7 +67,28 @@ struct WorkflowsWorkspaceView: View {
     }
   }
 
+  private func resolveCanvasWorkflow(
+    filtered: [WorkflowCatalogItem],
+    catalog: [WorkflowCatalogItem]
+  ) -> WorkflowCatalogItem? {
+    if let canvasWorkflowId,
+      let match = filtered.first(where: { $0.workflowId == canvasWorkflowId })
+        ?? catalog.first(where: { $0.workflowId == canvasWorkflowId })
+    {
+      return match
+    }
+    return filtered.first ?? catalog.first
+  }
+
   var body: some View {
+    let catalog = model.workflowCatalog
+    let activeCount = catalog.reduce(0) { $0 + ($1.isActive ? 1 : 0) }
+    let filteredWorkflows = computeFilteredWorkflows(from: catalog)
+    let activeAutopilotItems = model.cachedScopedActivityItems.filter {
+      $0.actuallyRunning || $0.status == .waitingDecision
+    }
+    let selectedCanvasWorkflow = resolveCanvasWorkflow(filtered: filteredWorkflows, catalog: catalog)
+    let selectedCanvasId = selectedCanvasWorkflow?.workflowId
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -251,7 +253,7 @@ struct WorkflowsWorkspaceView: View {
                   ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                       ForEach(filteredWorkflows) { wf in
-                        let isSelected = selectedCanvasWorkflow?.workflowId == wf.workflowId
+                        let isSelected = selectedCanvasId == wf.workflowId
                         Button {
                           canvasWorkflowId = wf.workflowId
                         } label: {

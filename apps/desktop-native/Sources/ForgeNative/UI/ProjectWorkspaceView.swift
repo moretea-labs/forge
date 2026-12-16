@@ -72,22 +72,33 @@ struct ProjectWorkspaceView: View {
     Dictionary(projectItems.map { ($0.requirementId, $0) }, uniquingKeysWith: { first, _ in first })
   }
 
-  private var requirementTreeRoots: [RequirementTreeNode] {
-    let requirements = model.records.filter { $0.kind == .requirement }
-    let plans = model.records.filter { $0.kind == .plan }
+  private func buildRequirementTree(
+    activityMap: [String: DetaillessActivityItem]
+  ) -> [RequirementTreeNode] {
+    var requirements: [ForgeRecord] = []
+    var plans: [ForgeRecord] = []
+    for rec in model.records {
+      if rec.kind == .requirement {
+        requirements.append(rec)
+      } else if rec.kind == .plan {
+        plans.append(rec)
+      }
+    }
     let reqById = Dictionary(requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
+    let childrenByParent = Dictionary(grouping: requirements) { $0.parentRequirementId ?? "" }
+    let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
 
     func buildNode(_ rec: ForgeRecord, visited: Set<String>) -> RequirementTreeNode {
       let nextVisited = visited.union([rec.recordId])
       let children =
-        requirements
-        .filter { $0.parentRequirementId == rec.recordId && !nextVisited.contains($0.recordId) }
+        (childrenByParent[rec.recordId] ?? [])
+        .filter { !nextVisited.contains($0.recordId) }
         .map { buildNode($0, visited: nextVisited) }
-      let directPlans = plans.filter { $0.requirementId == rec.recordId }
+      let directPlans = plansByReq[rec.recordId] ?? []
       return RequirementTreeNode(
         id: rec.recordId,
         record: rec,
-        activity: activityByRequirementId[rec.recordId],
+        activity: activityMap[rec.recordId],
         childRequirements: children,
         linkedPlans: directPlans
       )
@@ -100,8 +111,8 @@ struct ProjectWorkspaceView: View {
     return roots.map { buildNode($0, visited: []) }
   }
 
-  private var filteredRoots: [RequirementTreeNode] {
-    guard treeFilter != .all else { return requirementTreeRoots }
+  private func filterRoots(_ roots: [RequirementTreeNode]) -> [RequirementTreeNode] {
+    guard treeFilter != .all else { return roots }
 
     func matches(_ node: RequirementTreeNode) -> Bool {
       let status = node.activity?.status ?? statusFromRecord(node.record)
@@ -117,10 +128,13 @@ struct ProjectWorkspaceView: View {
       return selfMatches || node.childRequirements.contains(where: matches)
     }
 
-    return requirementTreeRoots.filter(matches)
+    return roots.filter(matches)
   }
 
   var body: some View {
+    let activityMap = activityByRequirementId
+    let treeRoots = buildRequirementTree(activityMap: activityMap)
+    let visibleRoots = filterRoots(treeRoots)
     ForgePageShell(
       title: "",
       showHeaderDivider: false,
@@ -163,7 +177,7 @@ struct ProjectWorkspaceView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(theme.ink.primary.color)
 
-              if !requirementTreeRoots.isEmpty {
+              if !treeRoots.isEmpty {
                 ForgeInlineTabBar(
                   options: RequirementTreeFilter.allCases,
                   selection: $treeFilter,
@@ -185,9 +199,9 @@ struct ProjectWorkspaceView: View {
               .buttonStyle(.forgeGhost)
             }
 
-            if filteredRoots.isEmpty {
+            if visibleRoots.isEmpty {
               HStack(spacing: 10) {
-                if let loadError = model.error, !loadError.isEmpty, requirementTreeRoots.isEmpty {
+                if let loadError = model.error, !loadError.isEmpty, treeRoots.isEmpty {
                   Text("需求加载失败：\(loadError)")
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.semantic.decision.color)
@@ -198,7 +212,7 @@ struct ProjectWorkspaceView: View {
                   }
                   .buttonStyle(.forgeSecondary)
                 } else {
-                  Text(requirementTreeRoots.isEmpty ? "暂无需求" : "当前筛选下无需求")
+                  Text(treeRoots.isEmpty ? "暂无需求" : "当前筛选下无需求")
                     .font(.system(size: 13))
                     .foregroundStyle(theme.ink.tertiary.color)
                   Spacer()
@@ -209,7 +223,7 @@ struct ProjectWorkspaceView: View {
               switch viewMode {
               case .tree:
                 VStack(alignment: .leading, spacing: 4) {
-                  ForEach(filteredRoots) { root in
+                  ForEach(visibleRoots) { root in
                     requirementTreeBranch(node: root, depth: 0)
                   }
                 }
@@ -229,7 +243,7 @@ struct ProjectWorkspaceView: View {
               case .canvas:
                 RequirementSpatialCanvasView(
                   records: filteredRequirementRecords,
-                  activityByRequirementId: activityByRequirementId,
+                  activityByRequirementId: activityMap,
                   statusResolver: statusFromRecord,
                   onInspect: { inspectingRequirement = $0 },
                   onOpenActivity: { id in

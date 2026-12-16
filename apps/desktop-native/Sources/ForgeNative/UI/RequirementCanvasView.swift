@@ -25,14 +25,39 @@ struct RequirementSpatialCanvasView: View {
 
   @State private var selectedId: String?
   @State private var zoomScale: CGFloat = 1.0
+  @GestureState private var pinchScale: CGFloat = 1.0
   @State private var panOffset: CGSize = .zero
   @GestureState private var dragDelta: CGSize = .zero
+  @State private var cachedNodes: [CanvasLayoutNode]?
   @Environment(\.forgeTheme) private var theme
 
-  private var layoutNodes: [CanvasLayoutNode] {
+  private var effectiveZoom: CGFloat {
+    min(max(0.55, zoomScale * pinchScale), 1.6)
+  }
+
+  private var layoutFingerprint: Int {
+    var hasher = Hasher()
+    hasher.combine(records.count)
+    for rec in records {
+      hasher.combine(rec.recordId)
+      hasher.combine(rec.state)
+      hasher.combine(rec.parentRequirementId)
+      hasher.combine(rec.observedUpdatedAt)
+    }
+    hasher.combine(activityByRequirementId.count)
+    for (k, v) in activityByRequirementId {
+      hasher.combine(k)
+      hasher.combine(v.status.rawValue)
+      hasher.combine(v.updatedAt)
+    }
+    return hasher.finalize()
+  }
+
+  private func computeLayoutNodes() -> [CanvasLayoutNode] {
     let requirements = records.filter { $0.kind == .requirement }
     let plans = records.filter { $0.kind == .plan }
     let reqById = Dictionary(requirements.map { ($0.recordId, $0) }, uniquingKeysWith: { first, _ in first })
+    let plansByReq = Dictionary(grouping: plans) { $0.requirementId ?? "" }
 
     let childrenMap = Dictionary(grouping: requirements) { rec -> String in
       if let p = rec.parentRequirementId, !p.isEmpty, reqById[p] != nil {
@@ -50,7 +75,7 @@ struct RequirementSpatialCanvasView: View {
       visited.insert(rec.recordId)
 
       let children = childrenMap[rec.recordId] ?? []
-      let directPlans = plans.filter { $0.requirementId == rec.recordId }
+      let directPlans = plansByReq[rec.recordId] ?? []
       let activity = activityByRequirementId[rec.recordId]
       let item = RequirementDisplayItem(
         id: rec.recordId,
@@ -80,7 +105,12 @@ struct RequirementSpatialCanvasView: View {
         for child in children {
           childRows.append(visit(child, depth: depth + 1, parentId: rec.recordId))
         }
-        let midRow = (childRows.first! + childRows.last!) / 2
+        let midRow: Int
+        if let first = childRows.first, let last = childRows.last {
+          midRow = (first + last) / 2
+        } else {
+          midRow = startRow
+        }
         result.append(
           CanvasLayoutNode(
             id: rec.recordId,
@@ -101,13 +131,8 @@ struct RequirementSpatialCanvasView: View {
     return result
   }
 
-  private var selectedNode: CanvasLayoutNode? {
-    guard let selectedId else { return nil }
-    return layoutNodes.first(where: { $0.id == selectedId })
-  }
-
   var body: some View {
-    let nodes = layoutNodes
+    let nodes = cachedNodes ?? computeLayoutNodes()
     let nodeById = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let maxCol = max(1, (nodes.map(\.column).max() ?? 0) + 1)
     let maxRow = max(1, (nodes.map(\.row).max() ?? 0) + 1)
@@ -166,14 +191,14 @@ struct RequirementSpatialCanvasView: View {
         }
       }
       .frame(width: canvasWidth, height: canvasHeight)
-      .scaleEffect(zoomScale, anchor: .topLeading)
+      .scaleEffect(effectiveZoom, anchor: .topLeading)
       .offset(x: panOffset.width + dragDelta.width, y: panOffset.height + dragDelta.height)
 
       HStack(spacing: 4) {
         ForgeFlatIconButton(systemName: "minus", helpText: "缩小") {
           zoomScale = max(0.55, zoomScale - 0.15)
         }
-        Text("\(Int(round(zoomScale * 100)))%")
+        Text("\(Int(round(effectiveZoom * 100)))%")
           .font(.system(size: 11, design: .monospaced))
           .foregroundStyle(theme.ink.secondary.color)
           .frame(width: 40)
@@ -193,7 +218,7 @@ struct RequirementSpatialCanvasView: View {
       .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
       .padding(12)
 
-      if let active = selectedNode {
+      if let selectedId, let active = nodeById[selectedId] {
         VStack {
           Spacer()
           HStack(spacing: 10) {
@@ -244,10 +269,19 @@ struct RequirementSpatialCanvasView: View {
     )
     .simultaneousGesture(
       MagnificationGesture()
-        .onChanged { value in
-          zoomScale = min(max(0.55, value), 1.6)
+        .updating($pinchScale) { value, state, _ in
+          state = value
+        }
+        .onEnded { value in
+          zoomScale = min(max(0.55, zoomScale * value), 1.6)
         }
     )
+    .onAppear {
+      if cachedNodes == nil { cachedNodes = computeLayoutNodes() }
+    }
+    .onChange(of: layoutFingerprint) { _ in
+      cachedNodes = computeLayoutNodes()
+    }
   }
 
   private func canvasNodeCard(_ node: CanvasLayoutNode, isSelected: Bool) -> some View {
@@ -302,6 +336,10 @@ struct RequirementSpatialCanvasView: View {
         )
     )
     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .onTapGesture(count: 2) {
+      selectedId = node.id
+      onInspect(node.item)
+    }
     .onTapGesture {
       withAnimation(ForgeTheme.interactiveSpring) {
         selectedId = (selectedId == node.id) ? nil : node.id
