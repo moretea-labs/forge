@@ -4,15 +4,21 @@ import SwiftUI
 /// Capabilities tab inside `BotInspectorPanel`:
 /// surfaces MCP tool surface, skills, custom agent profiles, slash commands, hooks, executors, components, and subsystems.
 struct BotInspectorCapabilitiesTab: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var extensionsStore: ExtensionsWorkspaceStore
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
+  let selectedSkillIds: [String]
   @Environment(\.forgeTheme) private var theme
 
-  init(model: NativeWorkspace, extensionHost: ForgeExtensionHostCoordinator) {
-    self._model = ObservedObject(wrappedValue: model)
+  init(
+    model: NativeWorkspace,
+    extensionHost: ForgeExtensionHostCoordinator,
+    selectedSkillIds: [String]
+  ) {
+    self.model = model
     self._extensionsStore = ObservedObject(wrappedValue: model.extensionsStore)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)
+    self.selectedSkillIds = selectedSkillIds
   }
 
   var body: some View {
@@ -46,7 +52,7 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if let skills = model.agentExtensions?.skills, !skills.isEmpty {
-        let selectedSkillSet = Set(model.selectedSkillIds)
+        let selectedSkillSet = Set(selectedSkillIds)
         let visibleSkills = Array(skills.prefix(12))
         ForgeSectionHeader("Skills（最多启用 4 项）", count: skills.count)
         ForgeListContainer {

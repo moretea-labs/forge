@@ -93,7 +93,11 @@ struct BotInspectorPanel: View {
           case .knowledge:
             inspectorKnowledgeBody
           case .capabilities:
-            BotInspectorCapabilitiesTab(model: model, extensionHost: extensionHost)
+            BotInspectorCapabilitiesTab(
+              model: model,
+              extensionHost: extensionHost,
+              selectedSkillIds: model.selectedSkillIds
+            )
           }
         }
         .padding(16)

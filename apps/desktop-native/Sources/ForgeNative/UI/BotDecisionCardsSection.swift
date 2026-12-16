@@ -3,8 +3,11 @@ import SwiftUI
 /// Inline human-in-the-loop decision cards and bidirectionally synced resolution receipts
 /// inside `BotChatView` / `AgentSessionView`.
 struct BotDecisionCardsSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
+  let botId: String
+  let botName: String
+  let botMascotStyle: ForgeBotMascotStyle
   let pendingDecisionCards: [DetaillessInboxDedupeItem]
   var isBotMode: Bool = true
 
@@ -15,19 +18,25 @@ struct BotDecisionCardsSection: View {
 
   init(
     model: NativeWorkspace,
+    botId: String,
+    botName: String,
+    botMascotStyle: ForgeBotMascotStyle,
     pendingDecisionCards: [DetaillessInboxDedupeItem],
     isBotMode: Bool = true
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+    self.botId = botId
+    self.botName = botName
+    self.botMascotStyle = botMascotStyle
     self.pendingDecisionCards = pendingDecisionCards
     self.isBotMode = isBotMode
   }
 
   var body: some View {
-    let receipts = botStreamStore.decisionReceipts(forBot: model.selectedBotId)
-    let activeBotName = model.activeBot.name
-    let activeBotMascot = model.activeBotMascotStyle
+    let receipts = botStreamStore.decisionReceipts(forBot: botId)
+    let activeBotName = botName
+    let activeBotMascot = botMascotStyle
     VStack(alignment: .leading, spacing: 10) {
       if !pendingDecisionCards.isEmpty {
         if !isBotMode {
@@ -53,7 +62,7 @@ struct BotDecisionCardsSection: View {
             )
         }
       }
-      if let error = model.userRequestsError, !error.isEmpty, !pendingDecisionCards.isEmpty {
+      if let error = userRequestsStatusStore.error, !error.isEmpty, !pendingDecisionCards.isEmpty {
         Text(error)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.semantic.decision.color)
@@ -170,7 +179,7 @@ struct BotDecisionCardsSection: View {
       let isResolving = resolvingDecisionIds.contains(req.requestId)
       HStack(spacing: 8) {
         UserRequestDecisionActions(
-          request: req, isBusy: isResolving || model.userRequestsLoading
+          request: req, isBusy: isResolving || userRequestsStatusStore.loading
         ) { decision in
           resolveDecision(
             req, decision: decision, dismiss: false,

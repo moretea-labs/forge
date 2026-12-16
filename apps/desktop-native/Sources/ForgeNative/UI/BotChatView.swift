@@ -225,6 +225,9 @@ struct BotChatView: View {
                     {
                       BotDecisionCardsSection(
                         model: model,
+                        botId: model.selectedBotId,
+                        botName: model.activeBot.name,
+                        botMascotStyle: model.activeBotMascotStyle,
                         pendingDecisionCards: currentPendingDecisionCards,
                         isBotMode: true
                       )
