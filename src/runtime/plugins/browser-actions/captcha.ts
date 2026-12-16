@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { AssistantPluginError } from '../errors';
 import { browserExplicitPostActionWaitMs } from '../browser-runtime';
@@ -98,6 +98,25 @@ function resolveCodexBinary(): string {
   return 'codex';
 }
 
+export function buildCodexExecEnv(
+  codexBin: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  execPath: string = process.execPath,
+): NodeJS.ProcessEnv {
+  const extraDirs = [
+    dirname(execPath),
+    dirname(codexBin),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ].filter((dir) => Boolean(dir) && dir !== '.');
+  const existingParts = (baseEnv.PATH ?? '').split(':').filter(Boolean);
+  const mergedPath = [...new Set([...extraDirs, ...existingParts])].join(':');
+  return {
+    ...baseEnv,
+    PATH: mergedPath,
+  };
+}
+
 async function analyzeCaptchaWithCodex(input: {
   screenshotPath: string;
   viewport: { width: number; height: number };
@@ -126,8 +145,9 @@ async function analyzeCaptchaWithCodex(input: {
     .join('\n');
 
   try {
+    const codexBin = resolveCodexBinary();
     await execFileAsync(
-      resolveCodexBinary(),
+      codexBin,
       [
         'exec',
         '--ephemeral',
@@ -146,6 +166,7 @@ async function analyzeCaptchaWithCodex(input: {
       ],
       {
         cwd: workDir,
+        env: buildCodexExecEnv(codexBin),
         timeout: Math.min(Math.max(input.timeoutMs, 10_000), 50_000),
         maxBuffer: 1024 * 1024,
       },

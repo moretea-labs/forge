@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  buildCodexExecEnv,
   handleCaptchaAction,
   setCaptchaVisionAnalyzerForTests,
 } from '../../src/runtime/plugins/browser-actions/captcha';
@@ -192,5 +193,16 @@ describe('solve_captcha browser action', () => {
       code: 'PLUGIN_BROWSER_CAPTCHA_COORDINATE_INVALID',
     });
     expect(trustedCalls).toHaveLength(0);
+  });
+
+  test('buildCodexExecEnv prepends node and Homebrew bin directories to PATH without duplicates', () => {
+    const env = buildCodexExecEnv(
+      '/opt/homebrew/bin/codex',
+      { PATH: '/usr/bin:/bin:/opt/homebrew/bin' },
+      '/opt/homebrew/Cellar/node/22.0.0/bin/node',
+    );
+    expect(env.PATH).toBe(
+      '/opt/homebrew/Cellar/node/22.0.0/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+    );
   });
 });
