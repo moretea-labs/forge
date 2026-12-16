@@ -326,6 +326,55 @@ function assertPointInViewport(
   }
 }
 
+function readPngDimensions(filePath: string): { width: number; height: number } | null {
+  try {
+    if (!existsSync(filePath)) return null;
+    const header = readFileSync(filePath);
+    if (header.length < 24) return null;
+    if (
+      header[0] !== 0x89 ||
+      header[1] !== 0x50 ||
+      header[2] !== 0x4e ||
+      header[3] !== 0x47 ||
+      header[4] !== 0x0d ||
+      header[5] !== 0x0a ||
+      header[6] !== 0x1a ||
+      header[7] !== 0x0a
+    ) {
+      return null;
+    }
+    const width = header.readUInt32BE(16);
+    const height = header.readUInt32BE(20);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+    return { width, height };
+  } catch {
+    return null;
+  }
+}
+
+export function resolveScreenshotCoordinateSpace(
+  screenshotPath: string,
+  viewport: { width: number; height: number },
+): { imageViewport: { width: number; height: number }; topChromeOffset: number } {
+  const dims = readPngDimensions(screenshotPath);
+  if (!dims || viewport.width <= 0 || viewport.height <= 0) {
+    return { imageViewport: viewport, topChromeOffset: 0 };
+  }
+  const scale = dims.width / viewport.width;
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return { imageViewport: viewport, topChromeOffset: 0 };
+  }
+  const logicalHeight = Math.round((dims.height / scale) * 10) / 10;
+  const topChromeOffset = Math.max(0, Math.round((logicalHeight - viewport.height) * 10) / 10);
+  return {
+    imageViewport: {
+      width: viewport.width,
+      height: Math.max(viewport.height, logicalHeight),
+    },
+    topChromeOffset,
+  };
+}
+
 export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Record<string, unknown> | undefined> {
   const { input, current } = ctx;
   if (input.actionId !== 'solve_captcha') return undefined;
@@ -389,26 +438,50 @@ export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Re
       const screenshotPath = screenshotFilePath(input.repoRoot, 'captcha', target.sessionId, target.url);
       await page.screenshot({ path: screenshotPath, fullPage: false });
 
+      const { imageViewport, topChromeOffset } = resolveScreenshotCoordinateSpace(screenshotPath, viewport);
+
       const analyzer = testCaptchaVisionAnalyzer ?? analyzeCaptchaWithVision;
       const analysis = await analyzer({
         screenshotPath,
-        viewport,
+        viewport: imageViewport,
         url: page.url(),
         ...(hint ? { hint } : {}),
         timeoutMs: input.timeoutMs ?? 60_000,
       });
 
-      const plannedClicks = Array.isArray(analysis.clicks) ? analysis.clicks.slice(0, maxClicks) : [];
+      const plannedClicks = (Array.isArray(analysis.clicks) ? analysis.clicks.slice(0, maxClicks) : []).map((click) => ({
+        ...click,
+        y: Math.round((click.y - topChromeOffset) * 10) / 10,
+      }));
       for (const [index, click] of plannedClicks.entries()) {
         assertPointInViewport(click, viewport, `click[${index}]`);
       }
-      if (analysis.drag) {
-        assertPointInViewport({ x: analysis.drag.from_x, y: analysis.drag.from_y }, viewport, 'drag.from');
-        assertPointInViewport({ x: analysis.drag.to_x, y: analysis.drag.to_y }, viewport, 'drag.to');
+      const plannedDrag = analysis.drag
+        ? {
+            ...analysis.drag,
+            from_y: Math.round((analysis.drag.from_y - topChromeOffset) * 10) / 10,
+            to_y: Math.round((analysis.drag.to_y - topChromeOffset) * 10) / 10,
+          }
+        : null;
+      if (plannedDrag) {
+        assertPointInViewport({ x: plannedDrag.from_x, y: plannedDrag.from_y }, viewport, 'drag.from');
+        assertPointInViewport({ x: plannedDrag.to_x, y: plannedDrag.to_y }, viewport, 'drag.to');
       }
 
       const completedActions: Array<Record<string, unknown>> = [];
       if (execute && analysis.detected) {
+        if (nativeTrustedInput) {
+          const nativePage = page as PageLike & {
+            foregroundState?: () => Promise<{ frontmost: boolean; active: boolean }>;
+            bringToFront?: () => Promise<unknown>;
+          };
+          if (typeof nativePage.foregroundState === 'function' && typeof nativePage.bringToFront === 'function') {
+            const fg = await nativePage.foregroundState();
+            if (!fg.frontmost || !fg.active) {
+              await nativePage.bringToFront();
+            }
+          }
+        }
         for (const click of plannedClicks) {
           const preX = clampCoord(click.x - 14, viewport.width);
           const preY = clampCoord(click.y - 9, viewport.height);
@@ -430,8 +503,8 @@ export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Re
           await delay(220);
         }
 
-        if (analysis.kind === 'slider' && analysis.drag) {
-          const { from_x, from_y, to_x, to_y } = analysis.drag;
+        if (analysis.kind === 'slider' && plannedDrag) {
+          const { from_x, from_y, to_x, to_y } = plannedDrag;
           if (nativeTrustedInput) {
             await page.trustedInput!({
               kind: 'drag',
@@ -475,10 +548,11 @@ export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Re
           instruction: analysis.instruction ?? '',
           executed: execute && Boolean(analysis.detected),
           plannedClicks,
-          plannedDrag: analysis.drag ?? null,
+          plannedDrag,
           completedActions,
           screenshotRelativePath: relative(input.repoRoot, screenshotPath),
           viewport,
+          topChromeOffset,
         },
       );
     },
