@@ -892,4 +892,79 @@ describe('Forge Context Continuity (#750)', () => {
       ),
     ).toBe(true);
   });
+
+  test('surfaces standing explicit human principles in resolveIntentFirstContext and bare rh_context without query', async () => {
+    const { controllerHome, ctx, repos } = setupContinuityFixture();
+    const authRepos = repos.map((r) => ({ repositoryId: r.repoId, displayName: r.displayName, enabled: true }));
+    const store = cognitionMemoryStore(controllerHome);
+    const authority: CognitiveWriteAuthorityPort = {
+      assertMemoryWrite() {},
+      assertEdgeWrite() {},
+      evidenceAvailable() {
+        return true;
+      },
+    };
+    const recordedAt = '2026-12-14T10:00:00.000Z';
+
+    // Add a portable explicit human principle in workspace scope with unrelated wording
+    recordCognitiveMemory(store, authority, {
+      id: 'standing-ui-self-explanatory',
+      scope: { schemaVersion: 1, kind: 'workspace', id: 'workspace-personal' },
+      tier: 'hot',
+      validFrom: recordedAt,
+      canonicalText: 'UI must be self-explanatory with minimal copy and no redundant counts.',
+      concepts: ['ui-design', 'user-execution-preference'],
+      facets: ['learning', 'admission.advisory', 'principle', 'source.explicit_human', 'portability.portable'],
+      confidence: 1,
+      utility: 0.9,
+      counterEvidenceRefs: [],
+      provenance: { sourceKind: 'experience', sourceId: 'user-direct', recordedAt, evidenceRefs: ['user:explicit:2026-12-14'] },
+    });
+
+    // Add a low-confidence memory that must NOT be promoted
+    recordCognitiveMemory(store, authority, {
+      id: 'standing-low-conf-ignored',
+      scope: { schemaVersion: 1, kind: 'workspace', id: 'workspace-personal' },
+      tier: 'hot',
+      validFrom: recordedAt,
+      canonicalText: 'Low confidence preference should not be promoted.',
+      concepts: ['user-execution-preference'],
+      facets: ['principle', 'source.explicit_human'],
+      confidence: 0.5,
+      utility: 0.5,
+      counterEvidenceRefs: [],
+      provenance: { sourceKind: 'experience', sourceId: 'user-direct', recordedAt, evidenceRefs: ['user:low'] },
+    });
+
+    // 1. Query with completely different wording still surfaces standingConstraints
+    const resolved = resolveIntentFirstContext({
+      controllerHome,
+      query: 'Avela 服药提醒',
+      authorizedRepositories: authRepos,
+    });
+    expect(resolved.standingConstraints.some((item) => item.memoryId.includes('standing-ui-self-explanatory'))).toBe(true);
+    expect(resolved.standingConstraints.some((item) => item.memoryId.includes('standing-low-conf-ignored'))).toBe(false);
+
+    // 2. Unauthorized / empty authorizedRepositories leaks zero standingConstraints
+    const unauth = resolveIntentFirstContext({
+      controllerHome,
+      query: 'Avela 服药提醒',
+      authorizedRepositories: [],
+    });
+    expect(unauth.standingConstraints).toHaveLength(0);
+
+    // 3. Bare rh_context(operation="get", repo_id=...) without query automatically pushes standingConstraints
+    const bare = parseMcpData(
+      await callContextAdapter(ctx, 'rh_context', {
+        operation: 'get',
+        repo_id: 'repo_avela',
+      }),
+    );
+    const bareData = bare.data as Record<string, unknown>;
+    const pushed = bareData.standingConstraints as Array<{ memoryId: string }> | undefined;
+    expect(Array.isArray(pushed)).toBe(true);
+    expect(pushed?.some((item) => item.memoryId.includes('standing-ui-self-explanatory'))).toBe(true);
+    expect(pushed?.some((item) => item.memoryId.includes('standing-low-conf-ignored'))).toBe(false);
+    expect(typeof bareData.standingConstraintNotice).toBe('string');
+  });
 });

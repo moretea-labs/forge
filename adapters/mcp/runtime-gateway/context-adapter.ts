@@ -62,6 +62,7 @@ import { activateContextualKnowledgeForRepository, rhContextContinuationProject 
 import { cognitiveUsageFeedbackForContext } from '../../../src/runtime/context/cognitive-attention';
 import {
   classifyMemoryLayer,
+  collectStandingConstraints,
   resolveIntentFirstContextWithPks,
   type ContextMemoryLayer,
   type IntentFirstContextWithPksResolution,
@@ -249,6 +250,13 @@ function formatLearningRecallProjection(
     entityResolution: resolution.entityResolution,
     scopes: resolution.scopes,
     items: resolution.items,
+    standingConstraints: resolution.standingConstraints,
+    ...(resolution.standingConstraints.length > 0
+      ? {
+          standingConstraintNotice:
+            'Standing explicit human rules/constraints apply across tasks in reachable scopes; verify compliance before editing or executing.',
+        }
+      : {}),
     layered: resolution.layered,
     gaps: resolution.gaps,
     suppressedPromptInjectionCount: resolution.suppressedPromptInjectionCount,
@@ -940,6 +948,13 @@ export async function callContextAdapter(
       ? selectedChecks
       : checks.map((check) => ({ id: check.id, description: check.description, source: check.source }));
   const checkSummaries = isSummary ? selectedChecks : detailCheckCandidates.slice(0, 24);
+  const standingScopes = rhContextKnowledgeScopes(ctx, repository).scopes;
+  const standingConstraints = collectStandingConstraints({
+    controllerHome: ctx.controllerHome,
+    scopes: standingScopes,
+    maxItems: 6,
+    maxBytes: 3 * 1024,
+  });
   const summaryData = {
     operation,
     repoId: repository.repoId,
@@ -994,6 +1009,13 @@ export async function callContextAdapter(
       omittedCurrentAttention: Math.max(0, currentAttentionScan.length - attention.length),
       omittedPendingAttention: Math.max(0, pendingAttention.length - attention.length),
     },
+    ...(standingConstraints.length > 0
+      ? {
+          standingConstraints,
+          standingConstraintNotice:
+            'Standing explicit human rules/constraints apply across tasks in reachable scopes; verify compliance before editing or executing.',
+        }
+      : {}),
     historicalExecutionJobsIncluded: false,
     bounded: true,
   };
@@ -1089,6 +1111,13 @@ export async function callContextAdapter(
       domainSchemaLoading: 'static_stable_surface',
       dynamicDomainSchemaLoadingSupported: false,
     },
+    ...(standingConstraints.length > 0
+      ? {
+          standingConstraints,
+          standingConstraintNotice:
+            'Standing explicit human rules/constraints apply across tasks in reachable scopes; verify compliance before editing or executing.',
+        }
+      : {}),
     activeProcesses: activeProcesses.slice(0, 10),
     recentProcesses: relevantProcesses.slice(0, 20),
     recentExecutionJobs: recentJobs.map((job) => summarizeExecutionJob(job, repository.canonicalRoot)),

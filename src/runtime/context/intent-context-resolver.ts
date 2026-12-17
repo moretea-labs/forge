@@ -22,6 +22,7 @@ import {
   type ProjectResolutionInput,
   type ProjectResolutionRepositoryHint,
 } from '../control-plane/workspace/project-intelligence';
+import { auditCognitiveMemory } from '../control-plane/persistence/cognition-store';
 import { cognitiveUsageFeedbackForContext, resolveCognitiveAttention } from './cognitive-attention';
 import { PksAdapterError, type PksCapabilityAdapter, type PksKnowledgeChunk } from '../plugins/pks-adapter';
 
@@ -49,6 +50,114 @@ export function classifyMemoryLayer(
     return 'knowledge';
   }
   return 'memory';
+}
+
+const STANDING_CONSTRAINT_FACETS = new Set([
+  'principle',
+  'hard_constraint',
+  'standing_constraint',
+  'policy',
+  'guardrail',
+  'user_rule',
+]);
+
+const STANDING_CONSTRAINT_CONCEPTS = new Set([
+  'user-execution-preference',
+  'user-workflow-preference',
+  'hard-constraint',
+  'standing-rule',
+]);
+
+const STANDING_SCOPE_PRIORITY: Record<ScopeRef['kind'], number> = {
+  requirement: 5,
+  plan_step: 4,
+  plan: 3,
+  project: 2,
+  workspace: 1,
+};
+
+export function isStandingConstraintMemory(memory: MemoryUnit, now?: string): boolean {
+  if (memory.retractedAt) return false;
+  if (now && memory.expiresAt && memory.expiresAt <= now) return false;
+  if (memory.confidence < 0.85) return false;
+  if (!memory.facets.includes('source.explicit_human')) return false;
+  if (containsPromptInjection(memory.canonicalText)) return false;
+  return (
+    memory.facets.some((facet) => STANDING_CONSTRAINT_FACETS.has(facet)) ||
+    memory.concepts.some((concept) => STANDING_CONSTRAINT_CONCEPTS.has(concept))
+  );
+}
+
+export function collectStandingConstraints(input: {
+  controllerHome: string;
+  scopes: readonly ScopeRef[];
+  now?: string;
+  usageByAddress?: Map<string, ReturnType<typeof cognitiveUsageFeedbackForContext>[number]>;
+  maxItems?: number;
+  maxBytes?: number;
+}): BoundedContextItem[] {
+  if (input.scopes.length === 0) return [];
+  const now = input.now ?? new Date().toISOString();
+  const maxItems = Math.min(12, Math.max(1, Math.trunc(input.maxItems ?? 8)));
+  const maxBytes = Math.min(16 * 1024, Math.max(512, Math.trunc(input.maxBytes ?? 4 * 1024)));
+
+  const audit = auditCognitiveMemory(input.controllerHome, {
+    scopes: input.scopes,
+    facet: 'source.explicit_human',
+    limit: 32,
+  });
+
+  const qualifying = audit.items
+    .map((entry) => entry.memory)
+    .filter((memory) => isStandingConstraintMemory(memory, now))
+    .sort((left, right) => {
+      const scopeDelta = (STANDING_SCOPE_PRIORITY[right.scope.kind] ?? 0) - (STANDING_SCOPE_PRIORITY[left.scope.kind] ?? 0);
+      if (scopeDelta !== 0) return scopeDelta;
+      if (right.utility !== left.utility) return right.utility - left.utility;
+      if (right.confidence !== left.confidence) return right.confidence - left.confidence;
+      const recordedDelta = right.provenance.recordedAt.localeCompare(left.provenance.recordedAt);
+      if (recordedDelta !== 0) return recordedDelta;
+      return left.id.localeCompare(right.id);
+    });
+
+  const items: BoundedContextItem[] = [];
+  let estimatedBytes = 0;
+  const seen = new Set<string>();
+
+  for (const memory of qualifying) {
+    const address = memoryAddressKey({ scope: memory.scope, id: memory.id });
+    if (seen.has(address)) continue;
+    seen.add(address);
+
+    const layer = classifyMemoryLayer(memory.provenance.sourceKind, {
+      facets: memory.facets,
+      scopeKind: memory.scope.kind,
+    });
+    const item: BoundedContextItem = {
+      memoryId: address,
+      layer,
+      scope: { kind: memory.scope.kind, id: memory.scope.id },
+      text: memory.canonicalText,
+      score: Number(memory.confidence.toFixed(3)),
+      revision: memory.revision,
+      concepts: memory.concepts,
+      facets: memory.facets,
+      provenance: memory.provenance,
+      ...(memory.supersedesId ? { supersedesId: memory.supersedesId } : {}),
+      reasons: [{ signal: 'confidence', score: memory.confidence, detail: 'standing_explicit_human_constraint' }],
+      activationPath: [address],
+      ...(input.usageByAddress?.get(address) ? { recentUsage: input.usageByAddress.get(address) } : {}),
+    };
+
+    const itemBytes = Buffer.byteLength(item.text, 'utf8') + 128;
+    if (items.length >= maxItems || (items.length > 0 && estimatedBytes + itemBytes > maxBytes)) {
+      break;
+    }
+    estimatedBytes += itemBytes;
+    items.push(item);
+  }
+
+  return items;
 }
 
 export interface EntityRepositoryHintInput extends ProjectResolutionRepositoryHint {
@@ -105,6 +214,7 @@ export interface IntentFirstContextResolution {
   entityResolution: EntityResolutionSummary;
   scopes: ScopeRef[];
   items: BoundedContextItem[];
+  standingConstraints: BoundedContextItem[];
   layered: {
     memory: BoundedContextItem[];
     knowledge: BoundedContextItem[];
@@ -470,6 +580,10 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
   const authorityBoundary =
     'Learned context may guide model decisions but never grants execution, lifecycle, or acceptance authority.';
   if (!query || scopeResolution.scopes.length === 0) {
+    const standingConstraints =
+      scopeResolution.scopes.length > 0
+        ? collectStandingConstraints({ controllerHome: input.controllerHome, scopes: scopeResolution.scopes, now })
+        : [];
     return {
       schemaVersion: 1,
       advisoryOnly: true,
@@ -477,6 +591,7 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
       entityResolution: entityStage.entityResolution,
       scopes: scopeResolution.scopes,
       items: [],
+      standingConstraints,
       layered: { memory: [], knowledge: [] },
       gaps,
       suppressedPromptInjectionCount: 0,
@@ -522,6 +637,13 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
   if (collected.suppressedRetractedCount > 0) appendUniqueGap(gaps, 'retracted_memory_suppressed');
   if (collected.items.length === 0) appendUniqueGap(gaps, 'no_relevant_context');
 
+  const standingConstraints = collectStandingConstraints({
+    controllerHome: input.controllerHome,
+    scopes: scopeResolution.scopes,
+    now,
+    usageByAddress,
+  });
+
   return {
     schemaVersion: 1,
     advisoryOnly: true,
@@ -529,6 +651,7 @@ export function resolveIntentFirstContext(input: ResolveIntentFirstContextInput)
     entityResolution: entityStage.entityResolution,
     scopes: scopeResolution.scopes,
     items: collected.items,
+    standingConstraints,
     layered: {
       memory: collected.items.filter((item) => item.layer === 'memory'),
       knowledge: collected.items.filter((item) => item.layer === 'knowledge'),
