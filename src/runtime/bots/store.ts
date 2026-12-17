@@ -6,6 +6,7 @@ import type {
   BotCadencePolicy,
   BotExecutionProfile,
   BotFocusPathRule,
+  BotPhaseAdaptiveBudget,
   BotPhaseExitGate,
   BotPhaseWritePolicy,
   BotProfilesStoreFile,
@@ -130,6 +131,35 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
         };
       }
     }
+    let adaptiveBudget: BotPhaseAdaptiveBudget | undefined;
+    if (phase.adaptiveBudget && typeof phase.adaptiveBudget === 'object') {
+      const hardMaxTurns = positiveInt(phase.adaptiveBudget.hardMaxTurns, 'hard_max_turns', 100);
+      const hardMaxMinutes = positiveInt(phase.adaptiveBudget.hardMaxMinutes, 'hard_max_minutes', 1440);
+      const extendTurnsOnProgress = positiveInt(phase.adaptiveBudget.extendTurnsOnProgress, 'extend_turns', 10);
+      const extendMinutesOnProgress = positiveInt(phase.adaptiveBudget.extendMinutesOnProgress, 'extend_minutes', 240);
+      const penaltyTurnsOnSpin = positiveInt(phase.adaptiveBudget.penaltyTurnsOnSpin, 'penalty_turns', 10);
+      const scopeScaleByAllowedPaths =
+        typeof phase.adaptiveBudget.scopeScaleByAllowedPaths === 'boolean'
+          ? phase.adaptiveBudget.scopeScaleByAllowedPaths
+          : undefined;
+      if (
+        hardMaxTurns !== undefined ||
+        hardMaxMinutes !== undefined ||
+        extendTurnsOnProgress !== undefined ||
+        extendMinutesOnProgress !== undefined ||
+        penaltyTurnsOnSpin !== undefined ||
+        scopeScaleByAllowedPaths !== undefined
+      ) {
+        adaptiveBudget = {
+          ...(hardMaxTurns !== undefined ? { hardMaxTurns } : {}),
+          ...(hardMaxMinutes !== undefined ? { hardMaxMinutes } : {}),
+          ...(extendTurnsOnProgress !== undefined ? { extendTurnsOnProgress } : {}),
+          ...(extendMinutesOnProgress !== undefined ? { extendMinutesOnProgress } : {}),
+          ...(penaltyTurnsOnSpin !== undefined ? { penaltyTurnsOnSpin } : {}),
+          ...(scopeScaleByAllowedPaths !== undefined ? { scopeScaleByAllowedPaths } : {}),
+        };
+      }
+    }
     const maxTurns = positiveInt(phase.maxTurns, 'max_turns', 100);
     const maxMinutes = positiveInt(phase.maxMinutes, 'max_minutes', 1440);
     return {
@@ -140,6 +170,7 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
       ...(allowedFocus ? { allowedFocus } : {}),
       ...(writePolicy ? { writePolicy } : {}),
       ...(exitGate ? { exitGate } : {}),
+      ...(adaptiveBudget ? { adaptiveBudget } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       ...(maxMinutes !== undefined ? { maxMinutes } : {}),
     };

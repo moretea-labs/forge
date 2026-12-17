@@ -17,6 +17,11 @@ import {
   sampleGitDirtyMtimes,
   verifyEvidenceRefs,
 } from './gate-telemetry';
+import {
+  applyTurnAdaptiveBudget,
+  computePhaseEntryAdaptiveBonus,
+  resolveEffectivePhaseBudget,
+} from './adaptive-budget';
 import type {
   BotCadencePhase,
   BotCadencePolicy,
@@ -116,14 +121,20 @@ export function computeDirectiveForRun(
   const elapsedMinutes = minutesBetween(run.phaseStartedAt, now);
   const sinceLastShiftMinutes = minutesBetween(run.lastShiftAt, now);
 
+  const budget = resolveEffectivePhaseBudget(phase, run);
+  const effectiveCadenceMinutes =
+    policy.cadenceIntervalMinutes !== undefined
+      ? Math.max(policy.cadenceIntervalMinutes, budget.effectiveMaxMinutes ?? policy.cadenceIntervalMinutes)
+      : undefined;
+
   let shiftReason: BotShiftReason | null = null;
-  if (phase.maxTurns !== undefined && run.phaseTurns >= phase.maxTurns) {
+  if (budget.effectiveMaxTurns !== null && run.phaseTurns >= budget.effectiveMaxTurns) {
     shiftReason = 'turn_budget_exhausted';
-  } else if (phase.maxMinutes !== undefined && elapsedMinutes >= phase.maxMinutes) {
+  } else if (budget.effectiveMaxMinutes !== null && elapsedMinutes >= budget.effectiveMaxMinutes) {
     shiftReason = 'time_budget_exhausted';
   } else if (
-    policy.cadenceIntervalMinutes !== undefined &&
-    sinceLastShiftMinutes >= policy.cadenceIntervalMinutes
+    effectiveCadenceMinutes !== undefined &&
+    sinceLastShiftMinutes >= effectiveCadenceMinutes
   ) {
     shiftReason = 'cadence_interval_elapsed';
   } else if (
@@ -137,12 +148,13 @@ export function computeDirectiveForRun(
     shiftReason = 'anti_spin_triggered';
   }
 
-  const remainingTurns = phase.maxTurns !== undefined ? Math.max(0, phase.maxTurns - run.phaseTurns) : null;
+  const remainingTurns =
+    budget.effectiveMaxTurns !== null ? Math.max(0, budget.effectiveMaxTurns - run.phaseTurns) : null;
   const remainingPhaseMinutes =
-    phase.maxMinutes !== undefined ? Math.max(0, phase.maxMinutes - elapsedMinutes) : null;
+    budget.effectiveMaxMinutes !== null ? Math.max(0, budget.effectiveMaxMinutes - elapsedMinutes) : null;
   const remainingCadenceMinutes =
-    policy.cadenceIntervalMinutes !== undefined
-      ? Math.max(0, policy.cadenceIntervalMinutes - sinceLastShiftMinutes)
+    effectiveCadenceMinutes !== undefined
+      ? Math.max(0, effectiveCadenceMinutes - sinceLastShiftMinutes)
       : null;
   const remainingMinutes =
     remainingPhaseMinutes !== null && remainingCadenceMinutes !== null
@@ -170,11 +182,15 @@ export function computeDirectiveForRun(
     missingArtifactKeys,
     phaseTurns: run.phaseTurns,
     maxTurns: phase.maxTurns ?? null,
+    effectiveMaxTurns: budget.effectiveMaxTurns,
     remainingTurns,
     elapsedMinutes,
     maxMinutes: phase.maxMinutes ?? null,
+    effectiveMaxMinutes: budget.effectiveMaxMinutes,
     cadenceIntervalMinutes: policy.cadenceIntervalMinutes ?? null,
     remainingMinutes,
+    adaptiveBudgetDelta: budget.adaptiveBudgetDelta,
+    adaptiveReason: run.adaptiveReason ?? null,
     consecutiveSameTargetTurns: run.consecutiveSameTargetTurns,
     consecutiveSameFocusTurns: run.consecutiveSameFocusTurns ?? 0,
     consecutiveNoProgressTurns: run.consecutiveNoProgressTurns ?? 0,
@@ -275,18 +291,43 @@ export function openBotSession(
   if (resumed && run.status === 'active' && bot.cadencePolicy && bot.cadencePolicy.phases.length > 0) {
     const preDirective = computeDirectiveForRun(bot, run, now);
     if (preDirective?.shiftRequired && preDirective.shiftReason) {
-      const transition = applyPhaseTransition(
-        bot,
-        run,
-        preDirective.shiftReason,
-        now,
-        undefined,
-        `Auto-shifted on session_open (${preDirective.shiftReason})`,
-      );
-      writeBotSessionRun(controllerHome, run);
-      autoShifted = true;
-      shiftReason = preDirective.shiftReason;
-      previousPhaseId = transition.previousPhaseId;
+      const currentPhase = resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase;
+      const isTimeOnlyShift =
+        preDirective.shiftReason === 'time_budget_exhausted' ||
+        preDirective.shiftReason === 'cadence_interval_elapsed';
+      const readonlyGateBlocked =
+        isTimeOnlyShift &&
+        currentPhase.writePolicy === 'readonly' &&
+        Boolean(currentPhase.exitGate) &&
+        !evaluatePhaseExitGate({
+          phase: currentPhase,
+          run,
+          mergedArtifacts: run.phaseArtifacts?.[currentPhase.id] ?? {},
+          effectiveTargets: [],
+          newlyModifiedGitTargets: [],
+          phaseEvidenceRefs: [],
+          verifiedEvidenceRefs: [],
+        }).passed;
+      if (readonlyGateBlocked) {
+        // Never skip past an unfinished readonly planning/audit gate due to idle time; refresh clock instead.
+        run.phaseStartedAt = nowIso;
+        run.lastShiftAt = nowIso;
+        run.updatedAt = nowIso;
+        writeBotSessionRun(controllerHome, run);
+      } else {
+        const transition = applyPhaseTransition(
+          bot,
+          run,
+          preDirective.shiftReason,
+          now,
+          undefined,
+          `Auto-shifted on session_open (${preDirective.shiftReason})`,
+        );
+        writeBotSessionRun(controllerHome, run);
+        autoShifted = true;
+        shiftReason = preDirective.shiftReason;
+        previousPhaseId = transition.previousPhaseId;
+      }
     }
   }
 
@@ -348,12 +389,28 @@ function applyPhaseTransition(
   const nowIso = now.toISOString();
 
   run.activePhaseIndex = nextIndex;
+  const prevPhase = policy.phases[run.activePhaseIndex];
+  if (prevPhase?.writePolicy === 'scoped' || nextIndex === 0) {
+    const stats = run.cycleStats ?? { completedCycles: 0, cleanCycles: 0, spinCycles: 0 };
+    if (nextIndex === 0) stats.completedCycles += 1;
+    if (reason === 'anti_spin_triggered') {
+      stats.spinCycles += 1;
+    } else if (reason === 'manual' && prevPhase?.writePolicy === 'scoped') {
+      stats.cleanCycles += 1;
+    }
+    run.cycleStats = stats;
+  }
   run.activePhaseId = nextPhase.id;
   if (nextIndex === 0) {
     run.activeRequirementId = null;
     run.allowedPaths = [];
     run.phaseArtifacts = {};
   }
+  const entryAdaptive = computePhaseEntryAdaptiveBonus(nextPhase, run.allowedPaths, run.cycleStats);
+  run.adaptiveBonusTurns = entryAdaptive.bonusTurns;
+  run.adaptiveBonusMinutes = entryAdaptive.bonusMinutes;
+  run.adaptivePenaltyTurns = 0;
+  run.adaptiveReason = entryAdaptive.reason;
   run.phaseStartedAt = nowIso;
   run.lastShiftAt = nowIso;
   run.phaseTurns = 0;
@@ -520,7 +577,7 @@ export function checkpointBotSessionTurn(
   run.phaseTurns += 1;
 
   const requireProgress = bot.cadencePolicy?.antiSpin?.requireRequirementProgress ?? true;
-  const madeRequirementProgress = closedRequirementIds.length > 0;
+  const madeRequirementProgress = closedRequirementIds.length > 0 || verifiedEvidenceRefs.length > 0;
   run.consecutiveNoProgressTurns = madeRequirementProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
 
   if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
@@ -549,6 +606,27 @@ export function checkpointBotSessionTurn(
     run.lastFocusTag = effectiveFocusTag;
   } else if (madeRequirementProgress) {
     run.consecutiveSameFocusTurns = 0;
+  }
+
+  if (currentPhase && !wantsManualExit) {
+    const hasHardViolation = gateEval.reasons.some(
+      (r) =>
+        r.startsWith('READONLY_PHASE_MUTATION') ||
+        r.startsWith('SCOPED_PHASE_OUT_OF_BOUNDS') ||
+        r.startsWith('DENIED_PATH_MUTATION'),
+    );
+    const isSpinning =
+      (bot.cadencePolicy?.antiSpin?.maxConsecutiveSameTargetTurns !== undefined &&
+        run.consecutiveSameTargetTurns >= bot.cadencePolicy.antiSpin.maxConsecutiveSameTargetTurns) ||
+      (bot.cadencePolicy?.antiSpin?.maxConsecutiveSameFocusTurns !== undefined &&
+        (run.consecutiveSameFocusTurns ?? 0) >= bot.cadencePolicy.antiSpin.maxConsecutiveSameFocusTurns);
+    applyTurnAdaptiveBudget({
+      phase: currentPhase,
+      run,
+      madeVerifiedProgress: madeRequirementProgress,
+      hasHardViolation,
+      isSpinning,
+    });
   }
 
   const preShiftDirective = computeDirectiveForRun(bot, run, now);
@@ -633,6 +711,28 @@ export function shiftBotSessionPhase(
 
   const now = input.now ?? new Date();
   const reason: BotShiftReason = input.reason ?? 'manual';
+  if (reason === 'manual') {
+    const currentPhase = resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase;
+    const phaseKey = currentPhase.id;
+    const phaseEvidenceRefs = run.turns
+      .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
+      .flatMap((t) => t.evidenceRefs ?? []);
+    const phaseVerifiedRefs = run.turns
+      .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
+      .flatMap((t) => t.verifiedEvidenceRefs ?? []);
+    const gateEval = evaluatePhaseExitGate({
+      phase: currentPhase,
+      run,
+      mergedArtifacts: run.phaseArtifacts?.[phaseKey] ?? {},
+      effectiveTargets: [],
+      newlyModifiedGitTargets: [],
+      phaseEvidenceRefs,
+      verifiedEvidenceRefs: phaseVerifiedRefs,
+    });
+    if (!gateEval.passed) {
+      throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
+    }
+  }
   const transition = applyPhaseTransition(bot, run, reason, now, input.targetPhaseId, input.note);
   writeBotSessionRun(controllerHome, run);
 

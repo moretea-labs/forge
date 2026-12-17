@@ -13,6 +13,21 @@ export interface BotFocusPathRule {
   pathPatterns: string[];
 }
 
+export interface BotPhaseAdaptiveBudget {
+  hardMaxTurns?: number;
+  hardMaxMinutes?: number;
+  extendTurnsOnProgress?: number;
+  extendMinutesOnProgress?: number;
+  penaltyTurnsOnSpin?: number;
+  scopeScaleByAllowedPaths?: boolean;
+}
+
+export interface BotCycleStats {
+  completedCycles: number;
+  cleanCycles: number;
+  spinCycles: number;
+}
+
 export interface BotCadencePhase {
   id: string;
   title: string;
@@ -21,6 +36,7 @@ export interface BotCadencePhase {
   allowedFocus?: string[];
   writePolicy?: BotPhaseWritePolicy;
   exitGate?: BotPhaseExitGate;
+  adaptiveBudget?: BotPhaseAdaptiveBudget;
   maxTurns?: number;
   maxMinutes?: number;
 }
@@ -115,6 +131,11 @@ export interface BotSessionRun {
   lastShiftAt: string;
   phaseTurns: number;
   totalTurns: number;
+  adaptiveBonusTurns?: number;
+  adaptiveBonusMinutes?: number;
+  adaptivePenaltyTurns?: number;
+  adaptiveReason?: string | null;
+  cycleStats?: BotCycleStats;
   consecutiveSameTargetTurns: number;
   consecutiveSameFocusTurns: number;
   consecutiveNoProgressTurns: number;
@@ -144,11 +165,15 @@ export interface BotSessionDirective {
   missingArtifactKeys: string[];
   phaseTurns: number;
   maxTurns: number | null;
+  effectiveMaxTurns: number | null;
   remainingTurns: number | null;
   elapsedMinutes: number;
   maxMinutes: number | null;
+  effectiveMaxMinutes: number | null;
   cadenceIntervalMinutes: number | null;
   remainingMinutes: number | null;
+  adaptiveBudgetDelta: number;
+  adaptiveReason: string | null;
   consecutiveSameTargetTurns: number;
   consecutiveSameFocusTurns: number;
   consecutiveNoProgressTurns: number;

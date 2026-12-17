@@ -832,4 +832,138 @@ describe('bot.control opt-in capability', () => {
     expect(inactive.allowed).toBe(false);
     expect(inactive.reasons.join('|')).toContain('BOT_WRITE_GUARD_RUN_INACTIVE');
   });
+
+  test('adaptive budget extends on verified progress, scales by allowedPaths, penalizes violations, blocks manual session_shift bypass, and preserves readonly gate on idle resume', async () => {
+    const h = tempHome();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'ab-upsert',
+      arguments: {
+        bot_id: 'adaptive-dev',
+        name: 'Adaptive Dev Bot',
+        cadence_policy: {
+          schemaVersion: 1,
+          cadenceIntervalMinutes: 30,
+          antiSpin: {
+            maxConsecutiveSameTargetTurns: 3,
+            maxConsecutiveNoProgressTurns: 3,
+            requireRequirementProgress: true,
+          },
+          phases: [
+            {
+              id: 'design_slice',
+              title: 'Design',
+              objective: 'Design slice',
+              writePolicy: 'readonly',
+              exitGate: { requireSelectedRequirement: true, requiredArtifactKeys: ['userGoal'] },
+              maxTurns: 2,
+              maxMinutes: 20,
+            },
+            {
+              id: 'core_implementation',
+              title: 'Implement',
+              objective: 'Ship slice',
+              writePolicy: 'scoped',
+              exitGate: { requireVerifiedEvidence: true, denyPathPatterns: ['**/ROADMAP*.md'] },
+              adaptiveBudget: {
+                hardMaxTurns: 6,
+                hardMaxMinutes: 90,
+                extendTurnsOnProgress: 1,
+                extendMinutesOnProgress: 15,
+                penaltyTurnsOnSpin: 1,
+                scopeScaleByAllowedPaths: true,
+              },
+              maxTurns: 2,
+              maxMinutes: 30,
+            },
+          ],
+        },
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'ab-open-1',
+      arguments: { bot_id: 'adaptive-dev', run_id: 'ab-run-1', now: '2026-12-17T10:00:00.000Z' },
+    });
+
+    // Gap 5: Resuming after 2 hours idle in unfinished readonly design_slice must NOT skip into core_implementation
+    const idleResume = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'ab-open-idle',
+        arguments: { bot_id: 'adaptive-dev', run_id: 'ab-run-1', now: '2026-12-17T12:00:00.000Z' },
+      }),
+    );
+    expect(idleResume.autoShifted).toBe(false);
+    expect((idleResume.directive as { phaseId: string }).phaseId).toBe('design_slice');
+
+    // Gap 2: Manual session_shift cannot bypass design_slice exitGate
+    const blockedManualShift = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_shift',
+      request_id: 'ab-shift-bypass',
+      arguments: { run_id: 'ab-run-1', reason: 'manual' },
+    });
+    expect(blockedManualShift?.isError).toBe(true);
+    expect(JSON.stringify(blockedManualShift)).toContain('BOT_PHASE_EXIT_GATE_BLOCKED');
+
+    // Complete design_slice with 2 allowed_paths -> enters core_implementation with scope_scale +1 (base 2 -> effective 3)
+    const enteredImpl = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'ab-enter-impl',
+        arguments: {
+          run_id: 'ab-run-1',
+          summary: 'Design ready across Home and Tests',
+          selected_requirement_id: 'REQ-1',
+          artifacts: { userGoal: 'Fast medication check-in' },
+          allowed_paths: ['Features/Home/**', 'Tests/Home/**'],
+          force_shift: true,
+          now: '2026-12-17T12:05:00.000Z',
+        },
+      }),
+    );
+    expect((enteredImpl.directive as { phaseId: string; effectiveMaxTurns: number }).phaseId).toBe('core_implementation');
+    expect((enteredImpl.directive as { effectiveMaxTurns: number }).effectiveMaxTurns).toBe(3);
+
+    // Verified progress turn (check:unit-tests) extends budget +1 (effective 3 -> 4) AND resets consecutiveNoProgressTurns to 0
+    const prog1 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'ab-prog-1',
+        arguments: {
+          run_id: 'ab-run-1',
+          summary: 'Implemented card and passed unit tests',
+          touched_targets: ['Features/Home/HomeCard.swift'],
+          evidence_refs: ['check:unit-tests-pass'],
+          now: '2026-12-17T12:15:00.000Z',
+        },
+      }),
+    );
+    expect(prog1.shifted).toBe(false);
+    expect((prog1.directive as { effectiveMaxTurns: number; consecutiveNoProgressTurns: number }).effectiveMaxTurns).toBe(4);
+    expect((prog1.directive as { consecutiveNoProgressTurns: number }).consecutiveNoProgressTurns).toBe(0);
+
+    // Out-of-bounds violation penalizes budget -1 (effective 4 -> 3)
+    const viol1 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'ab-viol-1',
+        arguments: {
+          run_id: 'ab-run-1',
+          summary: 'Accidentally touched settings',
+          touched_targets: ['Features/Settings/Other.swift'],
+          now: '2026-12-17T12:20:00.000Z',
+        },
+      }),
+    );
+    expect((viol1.directive as { effectiveMaxTurns: number }).effectiveMaxTurns).toBe(3);
+  });
 });

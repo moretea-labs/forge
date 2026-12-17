@@ -2,8 +2,10 @@ export type {
   BotAntiSpinPolicy,
   BotCadencePhase,
   BotCadencePolicy,
+  BotCycleStats,
   BotExecutionProfile,
   BotFocusPathRule,
+  BotPhaseAdaptiveBudget,
   BotPhaseExitGate,
   BotPhaseWritePolicy,
   BotProfilesStoreFile,
@@ -49,3 +51,10 @@ export {
   type BotWriteGuardInput,
   type BotWriteGuardResult,
 } from './write-guard';
+
+export {
+  applyTurnAdaptiveBudget,
+  computePhaseEntryAdaptiveBonus,
+  resolveEffectivePhaseBudget,
+  type EffectivePhaseBudget,
+} from './adaptive-budget';
