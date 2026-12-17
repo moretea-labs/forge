@@ -1,5 +1,12 @@
 import SwiftUI
 
+enum ActivityFilterTab: String, CaseIterable, Identifiable {
+  case all = "全部"
+  case running = "推进中"
+  case delivered = "已交付"
+  var id: String { rawValue }
+}
+
 /// Compact floating task list shown on hovering the global top-right Activity icon.
 struct ActivityHoverTaskPopover: View {
   let items: [DetaillessActivityItem]
@@ -104,21 +111,39 @@ struct ActivityHoverTaskPopover: View {
 /// Global slide-over Activity panel opened by clicking the top-right Activity icon,
 /// clicking a task in the hover list, or clicking activity inside a Bot message.
 struct ActivityCornerPanelView: View {
-  @ObservedObject var model: NativeWorkspace
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
+  let scopedActivityItems: [DetaillessActivityItem]
+  let globalActivityItems: [DetaillessActivityItem]
+  let liveActivity: AgentLiveActivity?
+  let isBusy: Bool
   @Binding var selectedItemId: String?
+  let onRefreshAutopilot: () async -> Void
   let onClose: () -> Void
   var onReturnToMessage: (() -> Void)? = nil
   let onContinueInBot: (String) -> Void
 
   init(
-    model: NativeWorkspace,
+    globalActivityStore: GlobalActivityStore,
+    automationStore: AutomationWorkspaceStore,
+    scopedActivityItems: [DetaillessActivityItem],
+    globalActivityItems: [DetaillessActivityItem],
+    liveActivity: AgentLiveActivity?,
+    isBusy: Bool,
     selectedItemId: Binding<String?>,
+    onRefreshAutopilot: @escaping () async -> Void,
     onClose: @escaping () -> Void,
     onReturnToMessage: (() -> Void)? = nil,
     onContinueInBot: @escaping (String) -> Void
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self._globalActivityStore = ObservedObject(wrappedValue: globalActivityStore)
+    self._automationStore = ObservedObject(wrappedValue: automationStore)
+    self.scopedActivityItems = scopedActivityItems
+    self.globalActivityItems = globalActivityItems
+    self.liveActivity = liveActivity
+    self.isBusy = isBusy
     self._selectedItemId = selectedItemId
+    self.onRefreshAutopilot = onRefreshAutopilot
     self.onClose = onClose
     self.onReturnToMessage = onReturnToMessage
     self.onContinueInBot = onContinueInBot
@@ -130,8 +155,8 @@ struct ActivityCornerPanelView: View {
   @Environment(\.forgeTheme) private var theme
 
   private var allItems: [DetaillessActivityItem] {
-    let scoped = model.cachedScopedActivityItems
-    let global = model.globalActivityItems
+    let scoped = scopedActivityItems
+    let global = globalActivityItems
     if global.isEmpty { return scoped }
     if scoped.isEmpty { return global }
     let scopedIds = Set(scoped.map(\.id))
@@ -181,9 +206,9 @@ struct ActivityCornerPanelView: View {
           }
           .buttonStyle(.forgeGhost)
         }
-        Button("全部视图") {
+        Button("全部任务") {
           onClose()
-          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.activity)
+          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
         }
         .buttonStyle(.forgeGhost)
         ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切换到检查栏 (⌘⌥I)") {
@@ -237,10 +262,10 @@ struct ActivityCornerPanelView: View {
 
       ForgeScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          if let live = model.liveActivity {
+          if let live = liveActivity {
             VStack(alignment: .leading, spacing: 6) {
               HStack(spacing: 6) {
-                if model.busy {
+                if isBusy {
                   ProgressView().controlSize(.small)
                 } else {
                   ForgeStatusDot(status: .delivered)
@@ -363,7 +388,7 @@ struct ActivityCornerPanelView: View {
       debouncedSearchQuery = trimmed
     }
     .task {
-      await model.refreshPlanningAutopilotStatuses()
+      await onRefreshAutopilot()
     }
   }
 }

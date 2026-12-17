@@ -1,5 +1,6 @@
 import { RepositorySelfProtectedError } from '../../runtime/repositories/registry';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { BoundedTtlCache } from '../../runtime/shared/bounded-ttl-cache';
 import { createServer, type Server } from 'http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { describeFailure } from '../../../packages/protocols/failure';
@@ -236,17 +237,16 @@ function controllerStateSignature(repoRoot: string): string {
 }
 
 const SNAPSHOT_CACHE_TTL_MS = 2_000;
-const localSnapshotCache = new Map<
-  string,
-  { createdAt: number; value: ReturnType<typeof buildLocalControllerSnapshot> }
->();
+const localSnapshotCache = new BoundedTtlCache<string, ReturnType<typeof buildLocalControllerSnapshot>>({
+  maxEntries: 64,
+  defaultTtlMs: SNAPSHOT_CACHE_TTL_MS,
+});
 
 function cachedLocalControllerSnapshot(repoRoot: string): ReturnType<typeof buildLocalControllerSnapshot> {
-  const now = Date.now();
   const cached = localSnapshotCache.get(repoRoot);
-  if (cached && now - cached.createdAt <= SNAPSHOT_CACHE_TTL_MS) return cached.value;
+  if (cached) return cached;
   const value = buildLocalControllerSnapshot(repoRoot);
-  localSnapshotCache.set(repoRoot, { createdAt: now, value });
+  localSnapshotCache.set(repoRoot, value);
   return value;
 }
 
@@ -928,9 +928,16 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
     }),
   );
 
+  const constantTimeTokenMatch = (supplied: string | undefined, expected: string): boolean => {
+    if (!supplied) return false;
+    const suppliedDigest = createHash('sha256').update(supplied, 'utf8').digest();
+    const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
+    return timingSafeEqual(suppliedDigest, expectedDigest);
+  };
+
   const requireToken = (request: Request, response: Response, next: NextFunction): void => {
     const supplied = request.header('x-forge-local-token') ?? cookieValue(request, cookieName);
-    if (supplied !== token) {
+    if (!constantTimeTokenMatch(supplied, token)) {
       response.status(403).json({ error: 'invalid local controller token' });
       return;
     }

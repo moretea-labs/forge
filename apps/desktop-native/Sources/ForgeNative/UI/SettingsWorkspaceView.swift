@@ -44,27 +44,6 @@ extension SettingsTab {
     }
   }
 
-  fileprivate var subtitle: String {
-    switch self {
-    case .general:
-      return "外观主题与界面显示偏好。"
-    case .bot:
-      return "Bot 默认模式、快捷唤起与协作边界。"
-    case .models:
-      return "模型选择、服务连接与 API 密钥。"
-    case .credentials:
-      return "外部服务账号连接与会话凭据。"
-    case .security:
-      return "工作区授权规则与本地安全检查。"
-    case .usage:
-      return "Token 消耗统计与自动化预算上限。"
-    case .backup:
-      return "配置与对话数据的导出、校验与恢复。"
-    case .runtime:
-      return "本地服务状态、MCP 连接与缓存清理。"
-    }
-  }
-
   fileprivate var searchKeywords: String {
     switch self {
     case .general:
@@ -90,7 +69,6 @@ extension SettingsTab {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return true }
     return rawValue.localizedCaseInsensitiveContains(q)
-      || subtitle.localizedCaseInsensitiveContains(q)
       || searchKeywords.localizedCaseInsensitiveContains(q)
       || navGroup.rawValue.localizedCaseInsensitiveContains(q)
   }
@@ -100,14 +78,15 @@ extension SettingsTab {
 /// replaces the main app sidebar with a single translucent Settings sidebar
 /// (`← 返回应用`, search, active Bot profile, and grouped navigation) alongside a clean matte detail canvas.
 struct SettingsWorkspaceView: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var runtimeStore: RuntimeConnectionStore
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var governanceStore: WorkflowGovernanceStore
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @Binding var sidebarCollapsed: Bool
   @Binding var tab: SettingsTab
   let onBackToApp: () -> Void
-  @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
 
   init(
@@ -116,10 +95,12 @@ struct SettingsWorkspaceView: View {
     tab: Binding<SettingsTab>,
     onBackToApp: @escaping () -> Void = {}
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._runtimeStore = ObservedObject(wrappedValue: model.runtimeStore)
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
     self._governanceStore = ObservedObject(wrappedValue: model.governanceStore)
+    self._automationStore = ObservedObject(wrappedValue: model.automationStore)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self._sidebarCollapsed = sidebarCollapsed
     self._tab = tab
     self.onBackToApp = onBackToApp
@@ -131,18 +112,12 @@ struct SettingsWorkspaceView: View {
 
   private var isCurrentTabLoading: Bool {
     switch tab {
-    case .general, .bot, .usage:
-      return false
-    case .models:
-      return model.settingsLoading
-    case .credentials:
-      return model.brokeredCredentialsLoading
-    case .security:
-      return model.workflowGovernanceLoading || model.securityScanLoading
-    case .backup:
-      return backupLoading
-    case .runtime:
-      return model.runtimeLoading || model.connectionLoading
+    case .general, .bot, .usage: return false
+    case .models: return settingsStore.loading
+    case .credentials: return settingsStore.brokeredCredentialsLoading || settingsStore.localVaultLoading
+    case .security: return governanceStore.loading || governanceStore.securityScanLoading
+    case .backup: return backupLoading
+    case .runtime: return runtimeStore.runtimeLoading || runtimeStore.connectionLoading
     }
   }
 
@@ -158,8 +133,8 @@ struct SettingsWorkspaceView: View {
         .forgeSidebarGlass(theme: theme)
 
       ForgePageShell(
-        title: "",
-        showHeaderDivider: false,
+        title: tab.rawValue,
+        showHeaderDivider: true,
         reserveActivityCornerSpace: false,
         trailing: {
           if tab != .general && tab != .bot && tab != .usage {
@@ -175,21 +150,32 @@ struct SettingsWorkspaceView: View {
       ) {
         ForgeScrollView {
           VStack(alignment: .leading, spacing: 26) {
-            settingsDetailHeader
-
             switch tab {
             case .general:
-              generalSection
+              SettingsGeneralSection()
             case .bot:
-              SettingsBotSection(model: model)
+              SettingsBotSection(
+                model: model,
+                bots: model.bots,
+                selectedBotId: model.selectedBotId,
+                projects: model.projects,
+                runningBotIds: model.runningBotIds
+              )
             case .models:
-              SettingsModelsSection(model: model)
+              SettingsModelsSection(
+                model: model,
+                selectedProviderId: model.selectedProvider,
+                selectedApiModel: model.selectedApiModel
+              )
             case .credentials:
               SettingsConnectionsSection(model: model)
             case .security:
               SettingsPermissionsSection(model: model)
             case .usage:
-              SettingsUsageSection(model: model)
+              SettingsUsageSection(
+                threads: model.threads,
+                autopilotStatuses: automationStore.planningAutopilotStatuses
+              )
             case .backup:
               SettingsBackupSection(
                 model: model,
@@ -318,7 +304,9 @@ struct SettingsWorkspaceView: View {
                       item: item,
                       isSelected: tab == item,
                       providerReady: model.selectedProviderReady,
-                      credentialCount: model.brokeredCredentials.count
+                      credentialCount:
+                        settingsStore.localVaultEntries.count
+                        + settingsStore.brokeredCredentials.count
                     ) {
                       tab = item
                     }
@@ -335,18 +323,6 @@ struct SettingsWorkspaceView: View {
     }
   }
 
-  private var settingsDetailHeader: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(tab.rawValue)
-        .font(.system(size: 22, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-      Text(tab.subtitle)
-        .font(.system(size: 12.5))
-        .foregroundStyle(theme.ink.secondary.color)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-  }
-
   private func loadDataForTab(_ current: SettingsTab) async {
     switch current {
     case .general, .bot, .usage:
@@ -354,7 +330,9 @@ struct SettingsWorkspaceView: View {
     case .models:
       await model.loadSettingsPage()
     case .credentials:
-      await model.loadBrokeredCredentials()
+      async let vaultTask: Void = model.loadLocalVaultState()
+      async let brokeredTask: Void = model.loadBrokeredCredentials()
+      _ = await (vaultTask, brokeredTask)
     case .security:
       await model.loadWorkflowGovernance()
     case .backup:
@@ -364,94 +342,6 @@ struct SettingsWorkspaceView: View {
     }
   }
 
-  // MARK: - General
-
-  private var generalSection: some View {
-    VStack(alignment: .leading, spacing: 24) {
-      HStack(spacing: 16) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("外观")
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          Text("选择浅色、深色或跟随系统外观。")
-            .font(.system(size: 11.5))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-        Spacer()
-        ForgeSegmentedControl(
-          options: ForgeAppearanceMode.allCases,
-          selection: $appearanceStore.mode,
-          title: { $0.title }
-        )
-      }
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color.opacity(0.6))
-        .frame(height: 0.5)
-
-      HStack(spacing: 16) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("主按钮颜色")
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-          Text("自定义应用内主要操作按钮的强调色。")
-            .font(.system(size: 11.5))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-        Spacer()
-        HStack(spacing: 8) {
-          ForEach(ForgeButtonColorPreset.allCases.filter { $0 != .custom }) { preset in
-            let isSelected = appearanceStore.buttonColorPreset == preset
-            let spec = preset.swatchSpec(
-              isDark: theme.isDark, customHex: appearanceStore.customButtonColorHex)
-            Button {
-              appearanceStore.buttonColorPreset = preset
-            } label: {
-              Circle()
-                .fill(spec.color)
-                .frame(width: 20, height: 20)
-                .overlay(
-                  Circle()
-                    .strokeBorder(
-                      isSelected ? theme.strokes.focusRing.color : theme.strokes.hairline.color,
-                      lineWidth: isSelected ? 2 : 0.75
-                    )
-                    .padding(-3)
-                )
-                .overlay {
-                  if isSelected {
-                    ForgeIcon(.check, size: 10)
-                      .foregroundStyle(
-                        spec.relativeLuminance > 0.56
-                          ? ForgeColorSpec(hex: 0x151821).color
-                          : .white
-                      )
-                  }
-                }
-            }
-            .buttonStyle(.plain)
-            .help(preset.title)
-          }
-
-          ColorPicker("", selection: $appearanceStore.customSwiftUIColor, supportsOpacity: false)
-            .labelsHidden()
-            .frame(width: 24, height: 22)
-            .help("自定义主按钮颜色")
-
-          Button("示例") {}
-            .buttonStyle(.forgePrimary)
-            .allowsHitTesting(false)
-        }
-      }
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color.opacity(0.6))
-        .frame(height: 0.5)
-
-      ForgeMascotPickerGallery()
-      SettingsSidebarPreferencesRow()
-    }
-  }
 }
 
 private struct SettingsNavRow: View {

@@ -117,7 +117,7 @@ public enum ForgeSandboxedWebPolicy {
                 reject(new Error('FORGE_EXTENSION_INVOKE_TIMEOUT'));
               }, 30000);
               pending[requestId] = { resolve: resolve, reject: reject, timer: timer };
-              handler.postMessage({ requestId: requestId, action: String(action || ''), payload: payload === undefined ? [] : payload });
+              handler.postMessage({ requestId: requestId, action: String(action || ''), payload: payload === undefined ? {} : payload });
             });
           }
           window.forge = {
@@ -265,12 +265,14 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       isDark: isDark
     )
     if context.coordinator.lastLoadedHTML != html {
+      context.coordinator.cancelAllInvokeTasks()
       context.coordinator.lastLoadedHTML = html
       webView.loadHTMLString(html, baseURL: nil)
     }
   }
 
   public static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+    coordinator.cancelAllInvokeTasks()
     nsView.configuration.userContentController.removeScriptMessageHandler(forName: "forgeExtension")
     nsView.navigationDelegate = nil
     nsView.uiDelegate = nil
@@ -285,6 +287,7 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     private var lastStyleTokens: [String: String]?
     private var lastPayloadJSON: String?
     private var lastIsDark: Bool?
+    private var activeInvokeTasks: [String: Task<Void, Never>] = [:]
 
     func matchesInputs(
       htmlBody: String, styleTokens: [String: String], payloadJSON: String?, isDark: Bool
@@ -300,6 +303,14 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       lastStyleTokens = styleTokens
       lastPayloadJSON = payloadJSON
       lastIsDark = isDark
+    }
+
+    func cancelAllInvokeTasks() {
+      let tasks = activeInvokeTasks.values
+      activeInvokeTasks.removeAll()
+      for task in tasks {
+        task.cancel()
+      }
     }
     weak var webView: WKWebView?
     var onAction: ((String, Any?) -> Void)?
@@ -345,8 +356,19 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+      cancelAllInvokeTasks()
+      let reloadHTML = lastLoadedHTML
       lastLoadedHTML = nil
+      lastHTMLBody = nil
+      lastStyleTokens = nil
+      lastPayloadJSON = nil
+      lastIsDark = nil
       onRenderError?("WebContent process terminated")
+      if let reloadHTML {
+        webView.loadHTMLString(reloadHTML, baseURL: nil)
+      } else {
+        webView.reload()
+      }
     }
 
     public func userContentController(
@@ -365,16 +387,23 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
 
       let payload = dict["payload"]
       if let requestId = dict["requestId"] as? String, let onInvoke {
-        Task { @MainActor [weak self] in
-          guard let self else { return }
+        activeInvokeTasks[requestId]?.cancel()
+        let task = Task { @MainActor [weak self] in
+          defer {
+            self?.activeInvokeTasks.removeValue(forKey: requestId)
+          }
+          guard let self, !Task.isCancelled else { return }
           do {
             let result = try await onInvoke(action, payload)
+            guard !Task.isCancelled else { return }
             self.dispatchResponse(requestId: requestId, ok: true, value: result ?? NSNull())
           } catch {
+            guard !Task.isCancelled else { return }
             self.dispatchResponse(
               requestId: requestId, ok: false, value: error.localizedDescription)
           }
         }
+        activeInvokeTasks[requestId] = task
         return
       }
 

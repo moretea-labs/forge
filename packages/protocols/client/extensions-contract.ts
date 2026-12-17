@@ -7,6 +7,8 @@
 
 export type ExtensionKind = 'component' | 'subsystem' | 'plugin';
 
+export * from './external-mcp-contract';
+
 export type ExtensionTier = 'tier1_hot' | 'tier2_restart';
 
 export type ComponentRendererKind = 'declarative_json' | 'mermaid' | 'sandboxed_web';

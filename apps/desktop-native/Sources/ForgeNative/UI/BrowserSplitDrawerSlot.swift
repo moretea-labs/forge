@@ -47,6 +47,7 @@ struct BrowserSplitDrawerSlot: View {
   let reduceMotion: Bool
   var maxAvailableWidth: CGFloat? = nil
   let onSelectDestination: (DetaillessDestination) -> Void
+  var onRestorePreviousDestination: (() -> Void)? = nil
   let onContinueInBot: (String) -> Void
   @State private var lastPendingHandoffCount = 0
 
@@ -98,20 +99,32 @@ struct BrowserSplitDrawerSlot: View {
     if let profile = req.profile, !profile.isEmpty {
       browserStore.activeProfile = profile
     }
+    let restorePrevious: () -> Void = {
+      if let onRestorePreviousDestination {
+        onRestorePreviousDestination()
+      } else {
+        onSelectDestination(.bot)
+      }
+    }
     switch req.action {
     case .close:
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         isOpen = false
       }
       if destination == .browser {
-        onSelectDestination(.bot)
+        restorePrevious()
       }
     case .expandFull:
       isOpen = false
       onSelectDestination(.browser)
     case .toggle:
-      if destination == .browser || isSettingsSurface {
-        onSelectDestination(.bot)
+      if destination == .browser {
+        restorePrevious()
+        withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+          isOpen = true
+        }
+      } else if isSettingsSurface {
+        restorePrevious()
         withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
           isOpen = true
         }
@@ -121,8 +134,12 @@ struct BrowserSplitDrawerSlot: View {
         }
       }
     case .open:
-      if destination == .browser || isSettingsSurface {
-        onSelectDestination(.bot)
+      if destination == .browser {
+        applyNavigationIfNeeded(req)
+        return
+      }
+      if isSettingsSurface {
+        restorePrevious()
       }
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         isOpen = true

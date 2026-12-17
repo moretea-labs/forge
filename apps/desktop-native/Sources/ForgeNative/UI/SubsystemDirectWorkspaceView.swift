@@ -67,8 +67,7 @@ struct SubsystemDirectWorkspaceView: View {
     ForgePageShell(
       title: manifest?.title ?? subsystemId,
       metaBadge: manifest.map { (.positive, "子系统 v\($0.version)") } ?? (.neutral, "未加载"),
-      headerHeight: 40,
-      reserveActivityCornerSpace: true,
+      headerHeight: 44,
       leadingExtra: {
       },
       trailing: {
@@ -93,7 +92,10 @@ struct SubsystemDirectWorkspaceView: View {
             Task { await reloadUI(force: true) }
           }
           if let manifest {
-            Menu {
+            ForgeFlatMenuTrigger(
+              systemName: "ellipsis.circle",
+              helpText: "更多子系统操作"
+            ) {
               Button {
                 showInfoPopover.toggle()
               } label: {
@@ -109,16 +111,7 @@ struct SubsystemDirectWorkspaceView: View {
               } label: {
                 Label("导出设计蓝图备份", systemImage: "square.and.arrow.up")
               }
-            } label: {
-              ForgeIcon(systemName: "ellipsis.circle", size: 13)
-                .foregroundStyle(theme.ink.secondary.color)
-                .frame(width: 26, height: 26)
-                .forgeHoverFill(cornerRadius: 6)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("更多子系统操作")
             .popover(isPresented: $showInfoPopover, arrowEdge: .bottom) {
               VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {

@@ -640,21 +640,31 @@ function readPortForDatabase(database: SqliteDatabase): CognitiveReadPort {
         database,
         `
         WITH seeds(scope_kind, scope_id, memory_id) AS (VALUES ${seedValues})
-        SELECT e.*, s.memory_id AS seed_memory_id,
-          CASE WHEN e.from_memory_id = s.memory_id THEN e.to_memory_id ELSE e.from_memory_id END AS target_memory_id
-        FROM seeds s
-        JOIN cognition_memory_edges e
-          ON e.scope_kind = s.scope_kind AND e.scope_id = s.scope_id
-          AND (e.from_memory_id = s.memory_id OR e.to_memory_id = s.memory_id)
-        JOIN cognition_memory_units m
-          ON m.scope_kind = e.scope_kind AND m.scope_id = e.scope_id
-          AND m.memory_id = CASE WHEN e.from_memory_id = s.memory_id THEN e.to_memory_id ELSE e.from_memory_id END
-        WHERE e.retracted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?)
-          AND m.retracted_at IS NULL AND m.valid_from <= ? AND (m.expires_at IS NULL OR m.expires_at > ?)
-        ORDER BY e.weight DESC, e.recorded_at DESC, e.scope_kind ASC, e.scope_id ASC, e.edge_id ASC, s.memory_id ASC
+        SELECT * FROM (
+          SELECT e.*, s.memory_id AS seed_memory_id, e.to_memory_id AS target_memory_id
+          FROM seeds s
+          JOIN cognition_memory_edges e
+            ON e.scope_kind = s.scope_kind AND e.scope_id = s.scope_id AND e.from_memory_id = s.memory_id
+          JOIN cognition_memory_units m
+            ON m.scope_kind = e.scope_kind AND m.scope_id = e.scope_id AND m.memory_id = e.to_memory_id
+          WHERE e.retracted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?)
+            AND m.retracted_at IS NULL AND m.valid_from <= ? AND (m.expires_at IS NULL OR m.expires_at > ?)
+          UNION ALL
+          SELECT e.*, s.memory_id AS seed_memory_id, e.from_memory_id AS target_memory_id
+          FROM seeds s
+          JOIN cognition_memory_edges e
+            ON e.scope_kind = s.scope_kind AND e.scope_id = s.scope_id AND e.to_memory_id = s.memory_id
+          JOIN cognition_memory_units m
+            ON m.scope_kind = e.scope_kind AND m.scope_id = e.scope_id AND m.memory_id = e.from_memory_id
+          WHERE e.retracted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?)
+            AND m.retracted_at IS NULL AND m.valid_from <= ? AND (m.expires_at IS NULL OR m.expires_at > ?)
+        ) AS combined
+        ORDER BY weight DESC, recorded_at DESC, scope_kind ASC, scope_id ASC, edge_id ASC, seed_memory_id ASC
         LIMIT ?`,
         (prepared) =>
-          prepared.all(...seedParams, activeAt, activeAt, activeAt, limit) as Array<Record<string, unknown>>,
+          prepared.all(...seedParams, activeAt, activeAt, activeAt, activeAt, activeAt, activeAt, limit) as Array<
+            Record<string, unknown>
+          >,
       );
       const seedKeys = new Map(uniqueSeeds.map((seed) => [memoryAddressKey(seed), seed]));
       const expansions: Array<{ edge: MemoryEdge; from: MemoryAddress; target: MemoryAddress }> = [];

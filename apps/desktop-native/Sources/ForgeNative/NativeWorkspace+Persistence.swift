@@ -9,8 +9,12 @@ extension NativeWorkspace {
       $0.pendingClientTurn != nil || $0.id == selectedThreadId || $0.isPinned == true
     }
     let essentialIDs = Set(essential.map(\.id))
-    var retained = Array(
-      (essential + threads.filter { !essentialIDs.contains($0.id) }).prefix(100))
+    let ordered = essential + threads.filter { !essentialIDs.contains($0.id) }
+    var retained = Array(ordered.prefix(ThreadStorageEngine.maxRetainedThreads))
+    let overflowIds = Set(ordered.dropFirst(ThreadStorageEngine.maxRetainedThreads).map(\.id))
+    if !overflowIds.isEmpty {
+      deletedThreadIds.formUnion(overflowIds)
+    }
 
     if let currentId = selectedThreadId,
       let idx = retained.firstIndex(where: { $0.id == currentId })
@@ -31,11 +35,13 @@ extension NativeWorkspace {
           idsToWrite.insert(item.id)
         }
       }
+      idsToWrite.subtract(overflowIds)
       idsToDelete = deletedThreadIds
       for idx in threads.indices where idsToWrite.contains(threads[idx].id) {
         threads[idx].cachedMessageCount = threads[idx].messages.count
       }
       dirtyThreadIds.subtract(idsToWrite)
+      dirtyThreadIds.subtract(overflowIds)
       deletedThreadIds.subtract(idsToDelete)
     }
 
@@ -55,6 +61,12 @@ extension NativeWorkspace {
     )
   }
 
+  func restoreDirtyState(from snapshot: ThreadPersistenceSnapshot) {
+    let failedDirtyIds = Set(snapshot.dirtyPayloads.map(\.threadId))
+    dirtyThreadIds.formUnion(failedDirtyIds.intersection(loadedThreadIds))
+    deletedThreadIds.formUnion(snapshot.deletedThreadIds)
+  }
+
   func enqueuePersistenceSnapshot(
     _ snapshot: ThreadPersistenceSnapshot,
     surfaceErrors: Bool
@@ -65,12 +77,9 @@ extension NativeWorkspace {
       do {
         try await ThreadPersistenceActor.shared.persistSnapshot(snapshot)
       } catch {
-        let failedDirtyIds = Set(snapshot.dirtyPayloads.map(\.threadId))
-        let failedDeletedIds = snapshot.deletedThreadIds
         await MainActor.run { [weak self] in
           guard let self else { return }
-          self.dirtyThreadIds.formUnion(failedDirtyIds.intersection(self.loadedThreadIds))
-          self.deletedThreadIds.formUnion(failedDeletedIds)
+          self.restoreDirtyState(from: snapshot)
           if surfaceErrors {
             self.error = "无法保存会话：\(error.localizedDescription)"
           }
@@ -82,6 +91,7 @@ extension NativeWorkspace {
   @discardableResult
   func persist() -> Bool {
     draftSaveTask?.cancel()
+    draftSaveTask = nil
     syncActiveComposerDraftToSelectedThread()
     let snapshot = makePersistenceSnapshot(includeDirtyMessages: true)
     enqueuePersistenceSnapshot(snapshot, surfaceErrors: true)
@@ -91,6 +101,7 @@ extension NativeWorkspace {
   @discardableResult
   func persistDurable() async -> Bool {
     draftSaveTask?.cancel()
+    draftSaveTask = nil
     syncActiveComposerDraftToSelectedThread()
     let snapshot = makePersistenceSnapshot(includeDirtyMessages: true)
     let previousTask = lastPersistenceTask
@@ -105,6 +116,7 @@ extension NativeWorkspace {
     }
     lastPersistenceTask = Task { _ = await durableTask.value }
     if let message = await durableTask.value {
+      restoreDirtyState(from: snapshot)
       self.error = "无法保存会话：\(message)"
       return false
     }
@@ -112,7 +124,13 @@ extension NativeWorkspace {
   }
 
   func flushPersistence() async {
-    draftSaveTask?.cancel()
+    if let pendingDraftSave = draftSaveTask {
+      pendingDraftSave.cancel()
+      draftSaveTask = nil
+      syncActiveComposerDraftToSelectedThread()
+      let snapshot = makePersistenceSnapshot(includeDirtyMessages: false)
+      enqueuePersistenceSnapshot(snapshot, surfaceErrors: false)
+    }
     if let task = lastPersistenceTask {
       await task.value
     }

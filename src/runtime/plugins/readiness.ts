@@ -1,3 +1,4 @@
+import { BoundedTtlCache } from '../shared/bounded-ttl-cache';
 import type {
   AssistantPluginAuthorizationReadiness,
   AssistantPluginHealthState,
@@ -75,8 +76,8 @@ type ActionReadinessEntry = {
   targetId?: string;
 };
 
-const readinessCache = new Map<string, CachedReadinessEntry>();
-const circuitStateMap = new Map<string, CircuitRecord>();
+const readinessCache = new BoundedTtlCache<string, CachedReadinessEntry>({ maxEntries: 512 });
+const circuitStateMap = new BoundedTtlCache<string, CircuitRecord>({ maxEntries: 512 });
 const transitionListeners = new Set<(event: PluginReadinessTransitionEvent) => void>();
 
 export function onPluginReadinessTransition(listener: (event: PluginReadinessTransitionEvent) => void): () => void {

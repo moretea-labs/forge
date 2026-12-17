@@ -6,6 +6,7 @@ import { runtimeToolDefinitions } from './runtime-tool-definitions';
 import { executionToolDefinitions } from './execution-tools';
 import { processToolDefinitions } from './process-tools';
 import { executeGatewayRoutedOperation } from './gateway-execution-adapter';
+import { result } from './result-adapter';
 import { classifyGatewayExecutionPath } from './routing-policy';
 export {
   classifyGatewayExecutionPath,
@@ -20,14 +21,6 @@ export {
   wantsWaitForResult,
 } from './routing-policy';
 export type { GatewayRouteBehaviorSnapshot } from './routing-policy';
-
-function result(value: Record<string, unknown>, isError = false): CallToolResult {
-  return {
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    structuredContent: value,
-    ...(isError ? { isError: true } : {}),
-  };
-}
 
 function toolNotFoundResult(name: string, routingReasons?: string[]): CallToolResult {
   return result(

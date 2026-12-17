@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ForgeExtensionHost
 import SwiftUI
 
@@ -6,26 +7,48 @@ import SwiftUI
 /// Borderless 40pt header, centered 680pt warm canvas, Dot-style greeting & starter pills,
 /// hover-only message micro-actions, embedded decision cards, and zero engineering clutter.
 struct BotChatView: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
   @Binding var sidebarCollapsed: Bool
   @Binding var clientMode: ForgeClientMode
   let onChooseContextFiles: () -> Void
   let onChooseImages: () -> Void
 
+  init(
+    model: NativeWorkspace,
+    extensionHost: ForgeExtensionHostCoordinator,
+    sidebarCollapsed: Binding<Bool>,
+    clientMode: Binding<ForgeClientMode>,
+    onChooseContextFiles: @escaping () -> Void,
+    onChooseImages: @escaping () -> Void
+  ) {
+    self.model = model
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
+    self._extensionHost = ObservedObject(wrappedValue: extensionHost)
+    self._sidebarCollapsed = sidebarCollapsed
+    self._clientMode = clientMode
+    self.onChooseContextFiles = onChooseContextFiles
+    self.onChooseImages = onChooseImages
+  }
+
+  @State private var scopeRevision: UInt64 = 0
+
   @State private var showRoutingPopover = false
   @State private var showProjectPopover = false
-  @State private var showBotSwitcher = false
-  @State private var showThreadHistory = false
-  @State private var creatingBotSheet = false
-  @State private var editingBotSheet: ForgeBotProfile? = nil
+  @State var showBotSwitcher = false
+  @State var showThreadHistory = false
+  @State var creatingBotSheet = false
+  @State var editingBotSheet: ForgeBotProfile? = nil
   @State private var previewingComponent: ForgeExtensionRegistryEntry? = nil
   @StateObject private var windowModel = ConversationWindowModel()
-  @State private var botSwitcherHovering = false
+  @State var botSwitcherHovering = false
   @ObservedObject private var botStreamStore = BotStreamStore.shared
   @Namespace private var botStageNamespace
-  @Environment(\.forgeTheme) private var theme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.forgeTheme) var theme
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
 
   private let contentMaxWidth: CGFloat = 680
 
@@ -49,6 +72,7 @@ struct BotChatView: View {
       currentMessages.isEmpty && !model.isActiveThreadBusy
       && model.activePendingBotFollowUps.isEmpty
       && currentInlineSystemItems.isEmpty
+    let _ = scopeRevision
     let title: String = {
       guard !emptyHero else { return "" }
       let raw = model.thread?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -59,11 +83,7 @@ struct BotChatView: View {
       title: title,
       metaBadge: nil,
       showHeaderDivider: false,
-      headerHeight: 40,
-      reserveActivityCornerSpace: model.busy
-        || model.globalActivityItems.contains {
-          $0.actuallyRunning || $0.status == .waitingDecision
-        },
+      headerHeight: 44,
       backgroundColor: theme.surfaces.warmCanvas.color,
       leadingExtra: {
       },
@@ -332,10 +352,10 @@ struct BotChatView: View {
                 guard count > 0 else { return }
                 proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
               }
-              .onChange(of: model.busy) { busy in
-                if busy && model.isActiveThreadBusy {
+              .onChange(of: model.isActiveThreadBusy) { activeBusy in
+                if activeBusy {
                   proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
-                } else if !busy && !model.activePendingBotFollowUps.isEmpty {
+                } else if !model.activePendingBotFollowUps.isEmpty {
                   Task { await model.drainNextBotFollowUpIfReady() }
                 }
               }
@@ -383,15 +403,7 @@ struct BotChatView: View {
               projects: model.projects
             ),
             editingBot: nil,
-            onSave: {
-              name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
-              _ = model.createBot(
-                name: name, mascotStyle: style, roleSummary: role,
-                systemInstructions: instructions, defaultProvider: provider,
-                defaultModel: defaultModel, defaultRepoId: repoId,
-                boundWorkspaceIds: workspaceIds.isEmpty ? nil : workspaceIds
-              )
-            },
+            onSave: { _ = model.createBot(from: $0) },
             onDismiss: { creatingBotSheet = false }
           )
         }
@@ -406,6 +418,22 @@ struct BotChatView: View {
             }
           )
         }
+        .onReceive(
+          Publishers.MergeMany([
+            model.$threads.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$selectedThreadId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$bots.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$selectedBotId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$projects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$semanticProjects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$selectedProjectId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$repoId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$records.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.composerState.$text
+              .map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+              .removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          ]).receive(on: RunLoop.main)
+        ) { _ in scopeRevision &+= 1 }
         .sheet(item: $editingBotSheet) { bot in
           BotEditorSheet(
             input: BotEditorInput(
@@ -415,15 +443,7 @@ struct BotChatView: View {
               projects: model.projects
             ),
             editingBot: bot,
-            onSave: {
-              name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
-              model.updateBot(
-                bot.id, name: name, mascotStyle: style, roleSummary: .some(role),
-                systemInstructions: .some(instructions), defaultProvider: .some(provider),
-                defaultModel: .some(defaultModel), defaultRepoId: .some(repoId),
-                boundWorkspaceIds: .some(workspaceIds.isEmpty ? nil : workspaceIds)
-              )
-            },
+            onSave: { model.updateBot(bot.id, from: $0) },
             onDelete: { model.deleteBot(bot.id) },
             onDismiss: { editingBotSheet = nil }
           )
@@ -440,135 +460,6 @@ struct BotChatView: View {
       showProjectPopover: $showProjectPopover,
       onChooseContextFiles: onChooseContextFiles,
       onChooseImages: onChooseImages
-    )
-  }
-
-  // MARK: - Quiet Header Controls
-
-  private func botHeaderControls(
-    hasMessages: Bool,
-    hasPendingDecisionCards: Bool
-  ) -> some View {
-    let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
-    return HStack(spacing: 6) {
-      BrowserPaneHeaderToggleButton()
-
-      Button {
-        showBotSwitcher.toggle()
-      } label: {
-        HStack(alignment: .center, spacing: 6) {
-          ForgeBotMascotView(
-            isTyping: model.busy,
-            overrideStyle: model.activeBotMascotStyle,
-            scale: 0.21
-          )
-          .frame(width: 20, height: 20)
-
-          Text(model.activeBot.name)
-            .font(.system(size: 12.5, weight: .medium))
-            .lineLimit(1)
-
-          let totalInboxPending = model.cachedPendingDecisionCards.count
-          if hasPendingDecisionCards || totalInboxPending > 0 {
-            Circle()
-              .fill(theme.semantic.decision.color)
-              .frame(width: 6, height: 6)
-          }
-
-          ForgeIcon(.chevronDown, size: 10)
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-        .foregroundStyle(
-          botSwitcherHovering || showBotSwitcher
-            ? theme.ink.primary.color : theme.ink.secondary.color
-        )
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .frame(height: 30)
-        .background(
-          botSwitcherHovering || showBotSwitcher
-            ? theme.surfaces.controlSecondary.color
-            : theme.surfaces.controlSecondary.color.opacity(0.55),
-          in: Capsule()
-        )
-        .contentShape(Capsule())
-      }
-      .buttonStyle(.plain)
-      .onHover { botSwitcherHovering = $0 }
-      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering)
-      .help("切换 Bot 实例、历史对话或管理 Bot")
-      .accessibilityLabel("切换 Bot")
-      .accessibilityIdentifier("bot.header.botSwitcher")
-      .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
-        botSwitcherPopover(hasMessages: hasMessages, hasHistory: !historyThreads.isEmpty)
-      }
-      .popover(isPresented: $showThreadHistory, arrowEdge: .bottom) {
-        BotThreadHistoryPopover(
-          botName: model.activeBot.name,
-          threads: historyThreads.map { t in
-            BotThreadHistoryPopover.ThreadRow(
-              id: t.id,
-              title: t.title,
-              messageCount: t.messages.count,
-              isCurrent: t.id == model.selectedThreadId,
-              isPinned: t.isPinned == true
-            )
-          },
-          onSelectThread: { id in
-            showThreadHistory = false
-            model.selectThread(id)
-          },
-          onNewThread: {
-            showThreadHistory = false
-            model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
-          }
-        )
-      }
-    }
-  }
-
-  private func botSwitcherPopover(hasMessages: Bool, hasHistory: Bool) -> some View {
-    let threadCounts = model.threadCountsByBot()
-    return BotSwitcherPopoverView(
-      rows: model.bots.map { bot in
-        BotSwitcherPopoverView.BotRow(
-          bot: bot,
-          isCurrent: bot.id == model.selectedBotId,
-          pendingCount: model.pendingDecisionCount(forBot: bot.id),
-          threadCount: threadCounts[bot.id] ?? 0
-        )
-      },
-      totalInboxPending: model.cachedPendingDecisionCards.count,
-      canStartNewThread: hasMessages || !model.draft.isEmpty,
-      hasThreadHistory: hasHistory,
-      onNewThread: {
-        showBotSwitcher = false
-        model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
-      },
-      onOpenThreadHistory: {
-        showBotSwitcher = false
-        showThreadHistory = true
-      },
-      onSelectBot: { id in
-        model.selectBot(id)
-        showBotSwitcher = false
-      },
-      onEditBot: { bot in
-        showBotSwitcher = false
-        editingBotSheet = bot
-      },
-      onCreateBot: {
-        showBotSwitcher = false
-        creatingBotSheet = true
-      },
-      onManageBots: {
-        showBotSwitcher = false
-        ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
-      },
-      onOpenInbox: {
-        showBotSwitcher = false
-        ForgeWindowRouter.shared.navigate(to: DetaillessDestination.inbox)
-      }
     )
   }
 }

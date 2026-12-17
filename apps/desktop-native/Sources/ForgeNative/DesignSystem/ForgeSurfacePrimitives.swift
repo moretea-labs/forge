@@ -150,10 +150,19 @@ private struct ForgeSidebarCollapsedKey: EnvironmentKey {
   static let defaultValue = false
 }
 
+private struct ForgeReserveActivityCornerSpaceKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 extension EnvironmentValues {
   var forgeSidebarCollapsed: Bool {
     get { self[ForgeSidebarCollapsedKey.self] }
     set { self[ForgeSidebarCollapsedKey.self] = newValue }
+  }
+
+  var forgeReserveActivityCornerSpace: Bool {
+    get { self[ForgeReserveActivityCornerSpaceKey.self] }
+    set { self[ForgeReserveActivityCornerSpaceKey.self] = newValue }
   }
 }
 
@@ -163,13 +172,14 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
   var metaBadge: (tone: ForgeNeutralTone, text: String)? = nil
   var showHeaderDivider: Bool = true
   var headerHeight: CGFloat? = nil
-  var reserveActivityCornerSpace: Bool = true
+  var reserveActivityCornerSpace: Bool? = nil
   var backgroundColor: Color? = nil
   @ViewBuilder let leadingExtra: LeadingExtra
   @ViewBuilder let trailing: Trailing
   @ViewBuilder let content: Content
   @Environment(\.forgeTheme) private var theme
   @Environment(\.forgeSidebarCollapsed) private var sidebarCollapsed
+  @Environment(\.forgeReserveActivityCornerSpace) private var envReserveActivityCornerSpace
 
   init(
     title: String,
@@ -177,7 +187,7 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
     metaBadge: (tone: ForgeNeutralTone, text: String)? = nil,
     showHeaderDivider: Bool = true,
     headerHeight: CGFloat? = nil,
-    reserveActivityCornerSpace: Bool = true,
+    reserveActivityCornerSpace: Bool? = nil,
     backgroundColor: Color? = nil,
     @ViewBuilder leadingExtra: () -> LeadingExtra = { EmptyView() },
     @ViewBuilder trailing: () -> Trailing = { EmptyView() },
@@ -216,7 +226,7 @@ struct ForgePageShell<LeadingExtra: View, Trailing: View, Content: View>: View {
         }
         Spacer(minLength: 12)
         trailing
-        if reserveActivityCornerSpace {
+        if reserveActivityCornerSpace ?? envReserveActivityCornerSpace {
           Spacer().frame(width: 34)
         }
       }

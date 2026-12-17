@@ -52,6 +52,7 @@ extension NativeWorkspace {
         }
         threads[idx].messages = []
         loadedThreadIds.remove(candidateId)
+        executionRegistry.removeIdleStreamState(for: candidateId)
       }
     }
   }
@@ -150,7 +151,7 @@ extension NativeWorkspace {
     requirementId: String?, planId: String?, projectId: String? = nil, repoId: String? = nil
   ) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
-    guard !busy else {
+    guard !isActiveThreadBusy else {
       self.error = "请先停止正在运行的会话，再更改规划上下文。"
       return
     }
@@ -183,7 +184,7 @@ extension NativeWorkspace {
       return
     }
     guard !rejectConversationMutationDuringZenRefinement() else { return }
-    guard !busy else {
+    guard !isActiveThreadBusy else {
       self.error = "请先停止正在运行的会话，再添加记忆上下文。"
       return
     }
@@ -341,7 +342,7 @@ extension NativeWorkspace {
 
   func selectThreadProvider(_ value: String) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
-    guard !busy, matchesProvider(value),
+    guard !isActiveThreadBusy, matchesProvider(value),
       let index = threads.firstIndex(where: { $0.id == selectedThreadId })
     else { return }
     if threads[index].readOnly == true && !Self.matchesExternalProvider(value) {
@@ -452,7 +453,7 @@ extension NativeWorkspace {
 
   func reeditMessage(_ message: ChatMessage) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
-    guard !busy else {
+    guard !isActiveThreadBusy else {
       self.error = "请先停止正在运行的会话。"
       return
     }

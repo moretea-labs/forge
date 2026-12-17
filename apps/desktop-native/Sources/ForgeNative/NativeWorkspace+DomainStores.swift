@@ -142,6 +142,42 @@ extension NativeWorkspace {
     get { settingsStore.loading }
     set { settingsStore.loading = newValue }
   }
+  var brokeredCredentials: [BrokeredCredentialConnectionItem] {
+    get { settingsStore.brokeredCredentials }
+    set { settingsStore.brokeredCredentials = newValue }
+  }
+  var brokeredCredentialsLoading: Bool {
+    get { settingsStore.brokeredCredentialsLoading }
+    set { settingsStore.brokeredCredentialsLoading = newValue }
+  }
+  var brokeredCredentialsError: String? {
+    get { settingsStore.brokeredCredentialsError }
+    set { settingsStore.brokeredCredentialsError = newValue }
+  }
+  var localVaultStatus: LocalVaultStatusSnapshot? {
+    get { settingsStore.localVaultStatus }
+    set { settingsStore.localVaultStatus = newValue }
+  }
+  var localVaultEntries: [LocalVaultEntryItem] {
+    get { settingsStore.localVaultEntries }
+    set { settingsStore.localVaultEntries = newValue }
+  }
+  var localVaultLoading: Bool {
+    get { settingsStore.localVaultLoading }
+    set { settingsStore.localVaultLoading = newValue }
+  }
+  var localVaultError: String? {
+    get { settingsStore.localVaultError }
+    set { settingsStore.localVaultError = newValue }
+  }
+  var localVaultNotice: String? {
+    get { settingsStore.localVaultNotice }
+    set { settingsStore.localVaultNotice = newValue }
+  }
+  var managedApiCredentials: [ManagedApiCredentialDetail] {
+    get { settingsStore.managedApiCredentials }
+    set { settingsStore.managedApiCredentials = newValue }
+  }
 
   var liveActivity: AgentLiveActivity? {
     get { streamState.liveActivity }
@@ -154,6 +190,10 @@ extension NativeWorkspace {
   var streamedReasoning: String {
     get { streamState.streamedReasoning }
     set { streamState.streamedReasoning = newValue }
+  }
+  var pendingBotFollowUps: [BotFollowUpItem] {
+    get { executionRegistry.pendingBotFollowUps }
+    set { executionRegistry.pendingBotFollowUps = newValue }
   }
   var agentProfileConsultingId: String? {
     get {
@@ -232,6 +272,13 @@ extension NativeWorkspace {
   var autopilotStatus: AutopilotStatusDetail? {
     get { automationStore.autopilotStatus }
     set { automationStore.autopilotStatus = newValue }
+  }
+  var planningAutopilotStatuses: [String: AutopilotStatusDetail] {
+    get { automationStore.planningAutopilotStatuses }
+    set {
+      automationStore.planningAutopilotStatuses = newValue
+      projectionRevision &+= 1
+    }
   }
   var planningAutopilotStatusError: String? {
     get { automationStore.planningAutopilotStatusError }
@@ -324,6 +371,13 @@ extension NativeWorkspace {
     set { projectCatalogStore.initialRefreshCompleted = newValue }
   }
 
+  var userRequests: [UserRequestDetail] {
+    get { userRequestsStatusStore.userRequests }
+    set {
+      userRequestsStatusStore.userRequests = newValue
+      projectionRevision &+= 1
+    }
+  }
   var userRequestsLoading: Bool {
     get { userRequestsStatusStore.loading }
     set { userRequestsStatusStore.loading = newValue }
@@ -341,6 +395,10 @@ extension NativeWorkspace {
     set { userRequestsStatusStore.totalCount = newValue }
   }
 
+  var page: NativePage {
+    get { navigationStore.page }
+    set { navigationStore.page = newValue }
+  }
   var navigationBackStack: [NativeNavigationEntry] {
     get { navigationStore.navigationBackStack }
     set { navigationStore.navigationBackStack = newValue }
@@ -348,6 +406,10 @@ extension NativeWorkspace {
   var projectDetailReturnContext: NativeProjectDetailReturnContext? {
     get { navigationStore.projectDetailReturnContext }
     set { navigationStore.projectDetailReturnContext = newValue }
+  }
+  var conversationScrollRequest: ConversationScrollRequest? {
+    get { navigationStore.conversationScrollRequest }
+    set { navigationStore.conversationScrollRequest = newValue }
   }
   var search: String {
     get { navigationStore.search }

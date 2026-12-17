@@ -4,21 +4,37 @@ import SwiftUI
 /// Open-canvas Workspace & Project Directory manager:
 /// focuses on local project registration, active workspace summary, and quick entry into Requirements or Bot.
 struct ProjectWorkspaceView: View {
-  @ObservedObject var model: NativeWorkspace
   @ObservedObject private var projectCatalogStore: ProjectCatalogStore
+  let projects: [ForgeProject]
+  let activeProject: ForgeProject?
+  let activeProjectDisplayName: String?
   @Binding var sidebarCollapsed: Bool
+  let onRefresh: () async -> Void
+  let onOpenProject: (String) -> Void
+  let onRemoveProject: (String) -> Void
   let onAddLocalProject: () -> Void
   let onContinueInBot: (String) -> Void
 
   init(
-    model: NativeWorkspace,
+    projectCatalogStore: ProjectCatalogStore,
+    projects: [ForgeProject],
+    activeProject: ForgeProject?,
+    activeProjectDisplayName: String?,
     sidebarCollapsed: Binding<Bool>,
+    onRefresh: @escaping () async -> Void,
+    onOpenProject: @escaping (String) -> Void,
+    onRemoveProject: @escaping (String) -> Void,
     onAddLocalProject: @escaping () -> Void,
     onContinueInBot: @escaping (String) -> Void
   ) {
-    self._model = ObservedObject(wrappedValue: model)
-    self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+    self._projectCatalogStore = ObservedObject(wrappedValue: projectCatalogStore)
+    self.projects = projects
+    self.activeProject = activeProject
+    self.activeProjectDisplayName = activeProjectDisplayName
     self._sidebarCollapsed = sidebarCollapsed
+    self.onRefresh = onRefresh
+    self.onOpenProject = onOpenProject
+    self.onRemoveProject = onRemoveProject
     self.onAddLocalProject = onAddLocalProject
     self.onContinueInBot = onContinueInBot
   }
@@ -29,48 +45,36 @@ struct ProjectWorkspaceView: View {
 
   var body: some View {
     ForgePageShell(
-      title: "",
-      showHeaderDivider: false,
+      title: "工作区",
+      metaBadge: (.neutral, "\(projects.count)"),
+      showHeaderDivider: true,
       leadingExtra: {},
       trailing: {
-        ForgeFlatIconButton(
-          systemName: "arrow.clockwise",
-          helpText: "刷新工作区",
-          isLoading: model.projectsLoading
-        ) {
-          Task { await model.refresh() }
+        HStack(spacing: 8) {
+          if projects.count > 2 {
+            ForgeSearchField(placeholder: "搜索工作区、项目或标签", text: $searchQuery)
+              .frame(width: 190)
+          }
+          Button("查看任务") {
+            ForgeWindowRouter.shared.navigate(to: .requirements)
+          }
+          .buttonStyle(.forgeGhost)
+          Button("添加工作区", action: onAddLocalProject)
+            .buttonStyle(.forgePrimary(size: .sm))
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise",
+            helpText: "刷新工作区",
+            isLoading: projectCatalogStore.projectsLoading
+          ) {
+            Task { await onRefresh() }
+          }
         }
       },
       content: {
         ForgeScrollView {
           VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 12) {
-              Text("工作区")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(theme.ink.primary.color)
-                .lineLimit(1)
 
-              Text("\(model.projects.count)")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(theme.ink.tertiary.color)
-
-              Spacer()
-
-              if model.projects.count > 2 {
-                ForgeSearchField(placeholder: "搜索工作区、项目或标签", text: $searchQuery)
-                  .frame(width: 210)
-              }
-
-              Button("查看任务") {
-                ForgeWindowRouter.shared.navigate(to: .requirements)
-              }
-              .buttonStyle(.forgeGhost)
-
-              Button("添加工作区", action: onAddLocalProject)
-                .buttonStyle(.forgePrimary)
-            }
-
-            if let activeProject = model.project {
+            if let activeProject {
               ForgeSpatialTile(
                 recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
               ) {
@@ -79,7 +83,7 @@ struct ProjectWorkspaceView: View {
                     .foregroundStyle(theme.semantic.accent.color)
                   VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                      Text(model.semanticProject?.displayName ?? activeProject.displayName)
+                      Text(activeProjectDisplayName ?? activeProject.displayName)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(theme.ink.primary.color)
                       ForgeMetaBadge(text: "当前工作区", tone: .neutral)
@@ -102,10 +106,10 @@ struct ProjectWorkspaceView: View {
             }
 
             WorkspaceGroupsSection(
-              projects: model.projects,
+              projects: projects,
               searchQuery: debouncedSearchQuery,
-              onOpenProject: { repoId in model.openProject(repoId) },
-              onRemoveProject: { repoId in model.removeProjectFromList(repoId) }
+              onOpenProject: onOpenProject,
+              onRemoveProject: onRemoveProject
             )
           }
           .frame(maxWidth: 960, alignment: .leading)

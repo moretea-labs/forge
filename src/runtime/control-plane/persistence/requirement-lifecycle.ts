@@ -1,5 +1,7 @@
 import { statSync } from 'node:fs';
+import { deleteRequirementIndexesWithinTransaction } from './requirement-indexes';
 import type { Requirement, RequirementStoreOptions } from './requirement-types';
+import { vacuumControlPlaneDatabase } from './sqlite-maintenance';
 import {
   controlPlaneDatabasePath,
   deleteControlPlaneRecordWithinTransaction,
@@ -92,6 +94,7 @@ export function deleteRequirement(options: RequirementStoreOptions, requirementI
       key: reqId,
       action: 'requirement_deleted',
     });
+    deleteRequirementIndexesWithinTransaction(database, reqId);
     const revStmt = database.prepare(
       'DELETE FROM control_plane_records WHERE namespace = ? AND scope = ? AND record_key LIKE ?',
     );
@@ -195,13 +198,7 @@ export function pruneHistoricalRuntimeRecords(
   });
 
   if (!input.dryRun && input.vacuum && counts.deletedRows > 0) {
-    const { openRawDatabase } = require('./sqlite-errors');
-    const db = openRawDatabase(dbPath);
-    try {
-      db.exec('PRAGMA busy_timeout = 5000; PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
-    } finally {
-      db.close();
-    }
+    vacuumControlPlaneDatabase(controllerHome);
   }
 
   const sizeAfterBytes = (() => {

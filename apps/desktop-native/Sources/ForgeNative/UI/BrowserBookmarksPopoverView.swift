@@ -32,7 +32,7 @@ struct BrowserBookmarksToolbarButton: View {
   }
 }
 
-private struct BrowserBookmarksPopoverContent: View {
+struct BrowserBookmarksPopoverContent: View {
   @ObservedObject var store: ForgeBrowserStore
   @ObservedObject var bookmarkStore: ForgeBrowserBookmarkStore
   let onDismiss: () -> Void

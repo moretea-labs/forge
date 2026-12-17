@@ -31,6 +31,7 @@ enum ForgeBridge {
     "read_workflow_policies", "save_workflow_policy",
     "read_brokered_credentials", "enroll_brokered_credential",
     "refresh_brokered_credential", "revoke_brokered_credential",
+    "read_local_vault_state", "local_vault_control",
     "run_local_security_scan",
     "ext_catalog", "ext_subsystem_ui", "ext_invoke", "ext_mutate_def", "ext_backup",
     "global_backup",
@@ -292,7 +293,10 @@ enum ForgeBridge {
     return (label: label, path: dir.appendingPathComponent(file).path)
   }
 
-  private static func runLaunchctl(_ args: [String]) -> (exitCode: Int32, stdout: String) {
+  private static func runLaunchctl(
+    _ args: [String],
+    timeoutSeconds: TimeInterval = 5.0
+  ) -> (exitCode: Int32, stdout: String) {
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
     proc.arguments = args
@@ -300,15 +304,66 @@ enum ForgeBridge {
     let errPipe = Pipe()
     proc.standardOutput = outPipe
     proc.standardError = errPipe
+
+    let exitSemaphore = DispatchSemaphore(value: 0)
+    proc.terminationHandler = { _ in
+      exitSemaphore.signal()
+    }
+
     do {
       try proc.run()
-      proc.waitUntilExit()
-      let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-      let text = String(data: data, encoding: .utf8) ?? ""
-      return (proc.terminationStatus, text)
     } catch {
+      proc.terminationHandler = nil
       return (-1, "")
     }
+
+    let ioGroup = DispatchGroup()
+    let outLock = NSLock()
+    var outData = Data()
+
+    ioGroup.enter()
+    DispatchQueue.global(qos: .utility).async {
+      let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+      outLock.lock()
+      outData = data
+      outLock.unlock()
+      ioGroup.leave()
+    }
+
+    ioGroup.enter()
+    DispatchQueue.global(qos: .utility).async {
+      _ = errPipe.fileHandleForReading.readDataToEndOfFile()
+      ioGroup.leave()
+    }
+
+    let waitResult = exitSemaphore.wait(timeout: .now() + timeoutSeconds)
+    var timedOut = false
+    if waitResult == .timedOut {
+      timedOut = true
+      if proc.isRunning {
+        proc.terminate()
+      }
+      _ = exitSemaphore.wait(timeout: .now() + 1.0)
+      if proc.isRunning {
+        kill(proc.processIdentifier, SIGKILL)
+        _ = exitSemaphore.wait(timeout: .now() + 0.5)
+      }
+    } else {
+      proc.waitUntilExit()
+    }
+
+    _ = ioGroup.wait(timeout: .now() + 1.0)
+    try? outPipe.fileHandleForReading.close()
+    try? errPipe.fileHandleForReading.close()
+
+    if timedOut {
+      return (-1, "")
+    }
+    outLock.lock()
+    let captured = outData
+    outLock.unlock()
+    let text = String(data: captured, encoding: .utf8) ?? ""
+    return (proc.terminationStatus, text)
   }
 
   private static func formatLoopbackEndpoint(host: String, port: Int) -> String {
@@ -398,7 +453,7 @@ enum ForgeBridge {
       .appendingPathComponent(".forge/client-mcp-mode.json")
     let prefObj: [String: Any] = [
       "mcpServiceEnabled": enabled,
-      "updatedAt": ISO8601DateFormatter().string(from: Date()),
+      "updatedAt": ForgeISO8601.nowString(),
     ]
     if let data = try? JSONSerialization.data(withJSONObject: prefObj, options: [.prettyPrinted]) {
       try? data.write(to: prefURL, options: .atomic)

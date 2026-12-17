@@ -141,7 +141,7 @@ export function buildClaudeControllerInvocation(
             '--disable-slash-commands',
           ]
         : []),
-      ...claudeMcpConfigArgs(request.mcpBootstrap),
+      ...claudeMcpConfigArgs(request.mcpBootstrap, { includeExternalMcpServers: !forgeOnly }),
       ...userArgs,
       request.prompt,
     ],

@@ -476,7 +476,7 @@ export function createForgeLocalVaultNativeOwner(options?: {
         account: input.account,
         provider: 'forge_local_vault',
       });
-      if (!grant || grant.authorized !== true) fail('FORGE_VAULT_CREDENTIAL_NOT_AUTHORIZED');
+      if (grant?.authorized !== true) fail('FORGE_VAULT_CREDENTIAL_NOT_AUTHORIZED');
       if (new URL(input.page.url()).origin !== input.origin) fail('FORGE_VAULT_BROWSER_ORIGIN_MISMATCH');
 
       const inspect = (kind: 'account' | 'password', selector: string) =>
@@ -545,7 +545,7 @@ export function createForgeLocalVaultNativeOwner(options?: {
         account: input.account,
         provider: 'forge_local_vault',
       });
-      if (!grant || grant.authorized !== true) fail('FORGE_VAULT_CREDENTIAL_NOT_AUTHORIZED');
+      if (grant?.authorized !== true) fail('FORGE_VAULT_CREDENTIAL_NOT_AUTHORIZED');
       if (new URL(input.page.url()).origin !== input.origin) fail('FORGE_VAULT_BROWSER_ORIGIN_MISMATCH');
 
       const otpBefore = await input.page.evaluate<InspectedFormField>(inspectTopLevelField, {

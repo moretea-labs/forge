@@ -68,13 +68,29 @@ final class ForgeBridgeStderrBuffer: @unchecked Sendable {
 }
 
 final class ForgeApiTurn: @unchecked Sendable {
+  static let maxLineBufferBytes = 4 * 1024 * 1024
+  static let defaultIdleTimeoutSeconds: TimeInterval = 300
+  static let defaultOverallTimeoutSeconds: TimeInterval = 1800
+
+  private enum StreamEvent: Sendable {
+    case line(Data)
+    case lineOverflow
+    case readError(String)
+    case eof(exitCode: Int32)
+  }
+
   private let child: Process
   private let input: FileHandle
   private let output: FileHandle
   private let stderrBuffer: ForgeBridgeStderrBuffer?
   private let writeLock = NSLock()
+  private let ioQueue = DispatchQueue(
+    label: "com.forge.native.api-turn.io",
+    qos: .userInitiated
+  )
   private var cancelSent = false
   private var inputClosed = false
+  private var finalized = false
 
   init(
     child: Process,
@@ -90,11 +106,29 @@ final class ForgeApiTurn: @unchecked Sendable {
 
   func cancel() {
     writeLock.lock()
-    defer { writeLock.unlock() }
-    guard !cancelSent, !inputClosed, child.isRunning else { return }
-    cancelSent = true
-    guard let data = "{\"action\":\"cancel\"}\n".data(using: .utf8) else { return }
-    try? input.write(contentsOf: data)
+    let shouldCancel = !cancelSent && child.isRunning
+    let canWriteCancelFrame = shouldCancel && !inputClosed
+    if shouldCancel {
+      cancelSent = true
+    }
+    writeLock.unlock()
+
+    guard shouldCancel else { return }
+
+    if canWriteCancelFrame, let data = "{\"action\":\"cancel\"}\n".data(using: .utf8) {
+      try? input.write(contentsOf: data)
+    }
+
+    let process = child
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) { [weak self] in
+      guard process.isRunning else { return }
+      process.terminate()
+      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) { [weak self] in
+        _ = self
+        guard process.isRunning else { return }
+        kill(process.processIdentifier, SIGKILL)
+      }
+    }
   }
 
   private func closeInputSafely() {
@@ -105,6 +139,24 @@ final class ForgeApiTurn: @unchecked Sendable {
     if shouldClose { try? input.close() }
   }
 
+  private func finalizeChildProcess(forceTerminate: Bool) -> Int32 {
+    writeLock.lock()
+    let alreadyFinalized = finalized
+    finalized = true
+    writeLock.unlock()
+    guard !alreadyFinalized else {
+      return child.isRunning ? -1 : child.terminationStatus
+    }
+    closeInputSafely()
+    try? output.close()
+    if forceTerminate && child.isRunning {
+      child.terminate()
+    }
+    child.waitUntilExit()
+    stderrBuffer?.detach()
+    return child.terminationStatus
+  }
+
   static func decodeEvent(_ data: Data) -> [String: Any]? {
     guard !data.isEmpty,
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -113,23 +165,92 @@ final class ForgeApiTurn: @unchecked Sendable {
     return value
   }
 
-  func wait(onProgress: @escaping ([String: Any]) async -> Void) async throws -> [String: Any] {
-    try await withTaskCancellationHandler {
-      try await Task.detached(priority: .userInitiated) { [self] in
-        defer {
-          self.closeInputSafely()
-          if self.child.isRunning { self.child.terminate() }
-          self.child.waitUntilExit()
-          self.stderrBuffer?.detach()
-        }
-        var buffer = Data()
-        var result: [String: Any]?
-        var remoteError: String?
-        let newline = Data([0x0A])
+  func wait(
+    idleTimeoutSeconds: TimeInterval = ForgeApiTurn.defaultIdleTimeoutSeconds,
+    overallTimeoutSeconds: TimeInterval = ForgeApiTurn.defaultOverallTimeoutSeconds,
+    onProgress: @escaping ([String: Any]) async -> Void
+  ) async throws -> [String: Any] {
+    let activityLock = NSLock()
+    let startedAt = Date()
+    var lastActivityAt = startedAt
+    var watchdogTimedOut = false
 
-        func consume(_ line: Data) async {
+    let stream = AsyncStream<StreamEvent> { continuation in
+      self.ioQueue.async { [self] in
+        var buffer = Data()
+        let newline = Data([0x0A])
+        var forceTerminate = false
+
+        while true {
+          let chunk: Data
+          do {
+            chunk = try self.output.read(upToCount: 16_384) ?? Data()
+          } catch {
+            forceTerminate = true
+            continuation.yield(.readError(error.localizedDescription))
+            break
+          }
+          if chunk.isEmpty { break }
+          activityLock.withLock { lastActivityAt = Date() }
+          buffer.append(chunk)
+          while let range = buffer.range(of: newline) {
+            let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
+            buffer.removeSubrange(buffer.startIndex..<range.upperBound)
+            if !line.isEmpty {
+              continuation.yield(.line(line))
+            }
+          }
+          if buffer.count > Self.maxLineBufferBytes {
+            forceTerminate = true
+            continuation.yield(.lineOverflow)
+            break
+          }
+        }
+
+        if !forceTerminate && !buffer.isEmpty {
+          continuation.yield(.line(buffer))
+        }
+        let exitCode = self.finalizeChildProcess(forceTerminate: forceTerminate)
+        continuation.yield(.eof(exitCode: exitCode))
+        continuation.finish()
+      }
+    }
+
+    let watchdogTask = Task.detached(priority: .utility) { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { break }
+        let now = Date()
+        let expired = activityLock.withLock {
+          let idleElapsed = now.timeIntervalSince(lastActivityAt)
+          let overallElapsed = now.timeIntervalSince(startedAt)
+          let didExpire = idleElapsed >= idleTimeoutSeconds || overallElapsed >= overallTimeoutSeconds
+          if didExpire {
+            watchdogTimedOut = true
+          }
+          return didExpire
+        }
+        if expired {
+          self?.cancel()
+          break
+        }
+      }
+    }
+
+    defer {
+      watchdogTask.cancel()
+    }
+
+    return try await withTaskCancellationHandler {
+      var result: [String: Any]?
+      var remoteError: String?
+      var exitCode: Int32 = -1
+
+      for await event in stream {
+        switch event {
+        case .line(let line):
           guard let event = Self.decodeEvent(line), let type = event["type"] as? String else {
-            return
+            continue
           }
           if type == "progress", let payload = event["data"] as? [String: Any] {
             await onProgress(payload)
@@ -140,32 +261,30 @@ final class ForgeApiTurn: @unchecked Sendable {
               remoteError = event["error"] as? String ?? "FORGE_NATIVE_API_ERROR"
             }
           }
+        case .lineOverflow:
+          self.cancel()
+          throw ForgeBridgeError.remote("FORGE_NATIVE_API_LINE_TOO_LONG")
+        case .readError(let message):
+          self.cancel()
+          throw ForgeBridgeError.remote(message)
+        case .eof(let code):
+          exitCode = code
         }
+      }
 
-        while true {
-          let chunk = try self.output.read(upToCount: 16_384) ?? Data()
-          if chunk.isEmpty { break }
-          buffer.append(chunk)
-          while let range = buffer.range(of: newline) {
-            let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-            buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-            await consume(line)
-          }
+      let timedOut = activityLock.withLock { watchdogTimedOut }
+      if timedOut {
+        throw ForgeBridgeError.remote("FORGE_NATIVE_API_TIMEOUT")
+      }
+      guard exitCode == 0 else {
+        if let stderrTail = self.stderrBuffer?.snapshotText(), !stderrTail.isEmpty {
+          throw ForgeBridgeError.remote(String(stderrTail.suffix(600)))
         }
-        if !buffer.isEmpty { await consume(buffer) }
-        self.closeInputSafely()
-        self.child.waitUntilExit()
-        self.stderrBuffer?.detach()
-        guard self.child.terminationStatus == 0 else {
-          if let stderrTail = self.stderrBuffer?.snapshotText(), !stderrTail.isEmpty {
-            throw ForgeBridgeError.remote(String(stderrTail.suffix(600)))
-          }
-          throw ForgeBridgeError.invalidResponse
-        }
-        if let remoteError { throw ForgeBridgeError.remote(remoteError) }
-        guard let result else { throw ForgeBridgeError.invalidResponse }
-        return result
-      }.value
+        throw ForgeBridgeError.invalidResponse
+      }
+      if let remoteError { throw ForgeBridgeError.remote(remoteError) }
+      guard let result else { throw ForgeBridgeError.invalidResponse }
+      return result
     } onCancel: {
       self.cancel()
     }

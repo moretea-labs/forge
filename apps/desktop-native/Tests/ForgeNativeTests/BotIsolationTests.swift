@@ -44,8 +44,8 @@ final class BotIsolationTests: XCTestCase {
     XCTAssertTrue(reloaded.bots.contains(where: { $0.id == lifeBotId && $0.name == "生活" }))
   }
 
-  func testActivityIncludesDecisionsAndInboxUsesUnifiedTitle() {
+  func testActivityAndPrimaryNavigationExcludeStandaloneInbox() {
     XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .delivered])
-    XCTAssertEqual(DetaillessDestination.inbox.title, "收件箱")
+    XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .requirements, .workflows])
   }
 }

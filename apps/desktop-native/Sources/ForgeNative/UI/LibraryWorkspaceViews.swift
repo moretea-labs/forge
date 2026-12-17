@@ -53,20 +53,31 @@ struct ExtensionsWorkspaceView: View {
 
   var body: some View {
     ForgePageShell(
-      title: "",
-      showHeaderDivider: false,
+      title: "扩展",
+      showHeaderDivider: true,
       leadingExtra: {
+        ForgeInlineTabBar(
+          options: ExtensionsHubTab.allCases,
+          selection: $tab,
+          title: { $0.rawValue }
+        )
       },
       trailing: {
-        ForgeFlatIconButton(
-          systemName: "arrow.clockwise",
-          helpText: "刷新",
-          isLoading: model.pluginManagementLoading || model.pluginsLoading
-            || model.extensionCatalogLoading
-        ) {
-          Task {
-            await model.loadPluginsPage()
-            await model.refreshExtensionCatalog()
+        HStack(spacing: 8) {
+          if tab == .plugins {
+            ForgeSearchField(placeholder: "搜索插件", text: $pluginSearchQuery)
+              .frame(width: 190)
+          }
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise",
+            helpText: "刷新",
+            isLoading: model.pluginManagementLoading || model.pluginsLoading
+              || model.extensionCatalogLoading
+          ) {
+            Task {
+              await model.loadPluginsPage()
+              await model.refreshExtensionCatalog()
+            }
           }
         }
       }
@@ -76,21 +87,9 @@ struct ExtensionsWorkspaceView: View {
         case .plugins:
           pluginsCatalogBody
         case .components:
-          VStack(spacing: 0) {
-            extensionsHeroHeader
-              .padding(.horizontal, 36)
-              .padding(.top, 18)
-              .padding(.bottom, 10)
-            ForgeExtensionsGalleryView(model: model, filterKind: .component)
-          }
+          ForgeExtensionsGalleryView(model: model, filterKind: .component)
         case .subsystems:
-          VStack(spacing: 0) {
-            extensionsHeroHeader
-              .padding(.horizontal, 36)
-              .padding(.top, 18)
-              .padding(.bottom, 10)
-            ForgeExtensionsGalleryView(model: model, filterKind: .subsystem)
-          }
+          ForgeExtensionsGalleryView(model: model, filterKind: .subsystem)
         }
       }
     }
@@ -120,32 +119,6 @@ struct ExtensionsWorkspaceView: View {
     }
   }
 
-  private var extensionsHeroHeader: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 12) {
-        Text("扩展")
-          .font(.system(size: 22, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        if tab == .plugins {
-          ForgeSearchField(placeholder: "搜索插件", text: $pluginSearchQuery)
-            .frame(width: 220)
-        }
-      }
-
-      HStack {
-        ForgeInlineTabBar(
-          options: ExtensionsHubTab.allCases,
-          selection: $tab,
-          title: { $0.rawValue }
-        )
-        Spacer()
-      }
-    }
-    .frame(maxWidth: 960, alignment: .leading)
-    .frame(maxWidth: .infinity, alignment: .center)
-  }
-
   private var pluginsCatalogBody: some View {
     let groups = PluginServiceDirectory.grouped(filteredPlugins)
     let officialItems = filteredOfficialPlugins
@@ -153,7 +126,6 @@ struct ExtensionsWorkspaceView: View {
 
     return ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 26) {
-        extensionsHeroHeader
 
         if !groups.isEmpty {
           ForEach(groups) { group in

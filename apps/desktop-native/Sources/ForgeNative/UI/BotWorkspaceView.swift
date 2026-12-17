@@ -7,8 +7,7 @@ import UniformTypeIdentifiers
 /// - `.bot`: pure Dot/Grok Detailless companion (`BotChatView`).
 /// - `.agent`: full engineering workbench (`AgentSessionView`) with Inspector & execution traces.
 struct BotWorkspaceView: View {
-  @ObservedObject var model: NativeWorkspace
-  @ObservedObject private var extensionHost: ForgeExtensionHostCoordinator
+  let model: NativeWorkspace
   @Binding var sidebarCollapsed: Bool
   @Binding var inspectorVisible: Bool
   @Binding var clientMode: ForgeClientMode
@@ -20,8 +19,7 @@ struct BotWorkspaceView: View {
     inspectorVisible: Binding<Bool>,
     clientMode: Binding<ForgeClientMode> = .constant(.bot)
   ) {
-    self._model = ObservedObject(wrappedValue: model)
-    self._extensionHost = ObservedObject(wrappedValue: model.extensionHost)
+    self.model = model
     self._sidebarCollapsed = sidebarCollapsed
     self._inspectorVisible = inspectorVisible
     self._clientMode = clientMode
@@ -32,7 +30,7 @@ struct BotWorkspaceView: View {
       if clientMode == .bot {
         BotChatView(
           model: model,
-          extensionHost: extensionHost,
+          extensionHost: model.extensionHost,
           sidebarCollapsed: $sidebarCollapsed,
           clientMode: $clientMode,
           onChooseContextFiles: chooseContextFiles,
@@ -42,7 +40,7 @@ struct BotWorkspaceView: View {
       } else {
         AgentSessionView(
           model: model,
-          extensionHost: extensionHost,
+          extensionHost: model.extensionHost,
           sidebarCollapsed: $sidebarCollapsed,
           inspectorVisible: $inspectorVisible,
           clientMode: $clientMode,

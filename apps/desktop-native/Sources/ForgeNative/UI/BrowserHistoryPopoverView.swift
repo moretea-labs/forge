@@ -25,7 +25,7 @@ struct BrowserHistoryToolbarButton: View {
   }
 }
 
-private struct BrowserHistoryPopoverContent: View {
+struct BrowserHistoryPopoverContent: View {
   let store: ForgeBrowserStore
   @ObservedObject var historyStore: ForgeBrowserHistoryStore
   var onDismiss: () -> Void

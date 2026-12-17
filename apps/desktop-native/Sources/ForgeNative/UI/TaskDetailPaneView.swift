@@ -15,8 +15,13 @@ struct TaskDetailPaneView: View {
   var onOpenTreeCanvas: (() -> Void)? = nil
   let onOpenActivity: () -> Void
   let onContinueInChat: () -> Void
-  let onOpenInbox: () -> Void
   var onResolvePendingRequest: ((UserRequestDetail, String) -> Void)? = nil
+  var topologySnapshot: ActivityTopologySnapshot? = nil
+  var autopilotStatus: AutopilotStatusDetail? = nil
+  var autopilotOutcomeUnknown: Bool = false
+  var loadRuntimeObservation: (() async throws -> GlobalTaskRuntimeObservation)? = nil
+  var onControlAutopilot: ((String) async -> Void)? = nil
+  var onSelectBranch: ((String) -> Void)? = nil
   let onEditGoal: () -> Void
   let onPauseOrResume: () -> Void
   let onCompleteWithEvidence: (_ evidenceRefs: [String], _ clearRemaining: Bool) -> Void
@@ -26,7 +31,7 @@ struct TaskDetailPaneView: View {
   var onUnarchive: (() -> Void)? = nil
   var onDelete: (() -> Void)? = nil
 
-  @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeTheme) var theme
   @State private var showGoalSection = false
   @State private var showTechInfo = false
   @State private var copiedId = false
@@ -77,6 +82,18 @@ struct TaskDetailPaneView: View {
             onCompleteWithEvidence: onCompleteWithEvidence
           )
           executionRecordSection
+          if let topologySnapshot, let loadRuntimeObservation {
+            TaskRuntimeObservationSection(
+              item: item,
+              topologySnapshot: topologySnapshot,
+              autopilotStatus: autopilotStatus,
+              autopilotOutcomeUnknown: autopilotOutcomeUnknown,
+              isBusy: loading,
+              loadObservation: loadRuntimeObservation,
+              onControlAutopilot: { op in await onControlAutopilot?(op) },
+              onSelectBranch: { branchId in onSelectBranch?(branchId) }
+            )
+          }
           collapsibleGoalSection
           collapsibleTechnicalSection
         }
@@ -228,7 +245,7 @@ struct TaskDetailPaneView: View {
           }
         }
         Spacer(minLength: 8)
-        Button("收件箱", action: onOpenInbox)
+        Button("前往对话", action: onContinueInChat)
           .buttonStyle(.forgeGhost)
       }
       if let first = pendingRequests.first, let onResolvePendingRequest {
@@ -410,77 +427,11 @@ struct TaskDetailPaneView: View {
     case .pauseExecution:
       onPauseOrResume()
     case .handleDecision:
-      onOpenInbox()
+      onContinueInChat()
     case .reopenTask:
       onReopen()
     case .verifyStatus:
       onRefresh()
     }
-  }
-
-  private func metricPill(label: String, value: String) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(label)
-        .font(.system(size: 11))
-        .foregroundStyle(theme.ink.tertiary.color)
-      Text(value)
-        .font(.system(size: 12.5, weight: .medium))
-        .foregroundStyle(theme.ink.primary.color)
-    }
-  }
-
-  private func sectionCard<Content: View>(
-    title: String,
-    @ViewBuilder content: () -> Content
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(title)
-        .font(.system(size: 12.5, weight: .semibold))
-        .foregroundStyle(theme.ink.secondary.color)
-      content()
-    }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      theme.surfaces.controlSecondary.color.opacity(0.32),
-      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 1)
-    )
-  }
-
-  private func disclosureSection<Content: View>(
-    title: String,
-    isExpanded: Binding<Bool>,
-    @ViewBuilder content: () -> Content
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Button {
-        withAnimation(.easeOut(duration: 0.14)) { isExpanded.wrappedValue.toggle() }
-      } label: {
-        HStack(spacing: 6) {
-          ForgeIcon(isExpanded.wrappedValue ? .chevronDown : .chevronRight, size: 12)
-            .foregroundStyle(theme.ink.tertiary.color)
-          Text(title)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-          Spacer(minLength: 0)
-        }
-      }
-      .buttonStyle(.plain)
-
-      if isExpanded.wrappedValue {
-        content()
-          .padding(.leading, 18)
-      }
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .background(
-      theme.surfaces.controlSecondary.color.opacity(0.22),
-      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
-    )
   }
 }

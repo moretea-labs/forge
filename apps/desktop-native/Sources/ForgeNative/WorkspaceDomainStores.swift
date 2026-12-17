@@ -6,6 +6,7 @@ final class KnowledgeWorkspaceStore: ObservableObject {
   @Published var query = ""
   @Published var result: KnowledgeAuditDetail?
   @Published var loading = false
+  var searchRequestGeneration = 0
 }
 
 @MainActor
@@ -82,6 +83,15 @@ final class SettingsWorkspaceStore: ObservableObject {
   @Published var codexChatgptChecking = false
   @Published var codexChatgptLoggingIn = false
   @Published var loading = false
+  @Published var brokeredCredentials: [BrokeredCredentialConnectionItem] = []
+  @Published var brokeredCredentialsLoading = false
+  @Published var brokeredCredentialsError: String?
+  @Published var localVaultStatus: LocalVaultStatusSnapshot?
+  @Published var localVaultEntries: [LocalVaultEntryItem] = []
+  @Published var localVaultLoading = false
+  @Published var localVaultError: String?
+  @Published var localVaultNotice: String?
+  @Published var managedApiCredentials: [ManagedApiCredentialDetail] = []
 }
 
 @MainActor
@@ -100,9 +110,12 @@ final class AutomationWorkspaceStore: ObservableObject {
   @Published var schedulesError: String?
   @Published var schedulesReadLoading = false
   @Published var schedulesActionLoading = false
+  var scheduleActionRepoId: String?
+  var scheduleRequestGeneration = 0
   @Published var plugins: [ProjectPluginDetail] = []
   @Published var pluginsLoading = false
   @Published var autopilotStatus: AutopilotStatusDetail?
+  @Published var planningAutopilotStatuses: [String: AutopilotStatusDetail] = [:]
   @Published var planningAutopilotStatusError: String?
   @Published var unresolvedAutopilotOutcomes: Set<AutopilotOutcomeContext> = []
   @Published var autopilotLoading = false
@@ -171,15 +184,54 @@ final class GlobalActivityStore: ObservableObject {
 final class GitContextStore: ObservableObject {
   @Published var checkoutRoot: URL? {
     didSet {
-      checkoutRootIsGitWorktree = NativeWorkspace.checkoutPathIsGitWorktree(checkoutRoot)
+      guard checkoutRoot != oldValue else { return }
+      worktreeCheckGeneration &+= 1
+      worktreeCheckTask?.cancel()
+      worktreeCheckTask = nil
+      guard let root = checkoutRoot else {
+        checkoutRootIsGitWorktree = false
+        return
+      }
+      checkoutRootIsGitWorktree = false
+      let generation = worktreeCheckGeneration
+      worktreeCheckTask = Task.detached(priority: .utility) { [weak self] in
+        let isWorktree = NativeWorkspace.checkoutPathIsGitWorktree(root)
+        guard !Task.isCancelled else { return }
+        await MainActor.run { [weak self] in
+          guard let self, self.worktreeCheckGeneration == generation else { return }
+          self.checkoutRootIsGitWorktree = isWorktree
+        }
+      }
     }
   }
-  var checkoutRootIsGitWorktree = false
+  @Published private(set) var checkoutRootIsGitWorktree = false
+  private var worktreeCheckGeneration: UInt64 = 0
+  private var worktreeCheckTask: Task<Void, Never>?
+
+  func updateCheckoutRoot(_ root: URL?) async {
+    worktreeCheckGeneration &+= 1
+    worktreeCheckTask?.cancel()
+    worktreeCheckTask = nil
+    checkoutRoot = root
+    worktreeCheckTask?.cancel()
+    worktreeCheckTask = nil
+    guard let root else {
+      checkoutRootIsGitWorktree = false
+      return
+    }
+    let generation = worktreeCheckGeneration
+    let isWorktree = await Task.detached(priority: .utility) {
+      NativeWorkspace.checkoutPathIsGitWorktree(root)
+    }.value
+    guard worktreeCheckGeneration == generation else { return }
+    checkoutRootIsGitWorktree = isWorktree
+  }
   @Published var checkoutBranch: String?
   @Published var checkoutContextLoading = false
   @Published var agentChanges: AgentGitDiff?
   @Published var changesLoading = false
   var changesLoadingStaged: Bool?
+  var agentChangesRequestGeneration = 0
 }
 
 @MainActor
@@ -211,6 +263,7 @@ final class ProjectCatalogStore: ObservableObject {
 
 @MainActor
 final class UserRequestsStatusStore: ObservableObject {
+  @Published var userRequests: [UserRequestDetail] = []
   @Published var loading = false
   @Published var resolving = false
   @Published var error: String?
@@ -224,10 +277,12 @@ final class UserRequestsStatusStore: ObservableObject {
 
 @MainActor
 final class NavigationAndSearchStore: ObservableObject {
+  @Published var page: NativePage = .agent
   @Published var navigationBackStack: [NativeNavigationEntry] = []
   @Published var projectDetailReturnContext: NativeProjectDetailReturnContext?
   @Published var botReturnAnchor: BotReturnAnchor?
   @Published var pendingCanvasWorkflowId: String?
+  @Published var conversationScrollRequest: ConversationScrollRequest?
   @Published var search = ""
   @Published var showSearch = false
 }
@@ -253,6 +308,12 @@ enum ForgeISO8601 {
     lock.lock()
     defer { lock.unlock() }
     return standard.string(from: date)
+  }
+
+  static func fractionalString(from date: Date = Date()) -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    return fractional.string(from: date)
   }
 
   static func parse(_ value: String) -> Date? {

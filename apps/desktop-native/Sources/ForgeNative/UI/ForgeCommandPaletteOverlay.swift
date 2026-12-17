@@ -25,14 +25,29 @@ struct CommandPaletteEntry: Identifiable {
 /// quick actions with shortcut caps, recent/matching chats, active Bots, workspaces,
 /// keyboard ↑/↓ navigation, and bottom category filter tabs.
 struct ForgeCommandPaletteOverlay: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   let enabledSubsystems: [ForgeExtensionRegistryEntry]
   @Binding var isPresented: Bool
   @Binding var activeSubsystemId: String?
   @Binding var settingsTab: SettingsTab
-  @Binding var activityFilter: ActivityFilterTab
   @Binding var extensionsTab: ExtensionsHubTab
   let onSelectDestination: (DetaillessDestination) -> Void
+
+  init(
+    model: NativeWorkspace, enabledSubsystems: [ForgeExtensionRegistryEntry],
+    isPresented: Binding<Bool>, activeSubsystemId: Binding<String?>,
+    settingsTab: Binding<SettingsTab>,
+    extensionsTab: Binding<ExtensionsHubTab>, onSelectDestination: @escaping (DetaillessDestination) -> Void
+  ) {
+    self.model = model; self.enabledSubsystems = enabledSubsystems
+    self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
+    self._isPresented = isPresented; self._activeSubsystemId = activeSubsystemId
+    self._settingsTab = settingsTab
+    self._extensionsTab = extensionsTab; self.onSelectDestination = onSelectDestination
+  }
 
   @EnvironmentObject var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme

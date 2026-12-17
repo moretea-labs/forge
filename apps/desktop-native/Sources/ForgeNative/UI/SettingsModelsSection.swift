@@ -2,14 +2,22 @@ import SwiftUI
 
 /// Model routing policy, provider profiles, connectivity tests, and managed API keys (#649 C06).
 struct SettingsModelsSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
+  let selectedProviderId: String
+  let selectedApiModel: String
   @Environment(\.forgeTheme) private var theme
 
-  init(model: NativeWorkspace) {
-    self._model = ObservedObject(wrappedValue: model)
+  init(
+    model: NativeWorkspace,
+    selectedProviderId: String,
+    selectedApiModel: String
+  ) {
+    self.model = model
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+    self.selectedProviderId = selectedProviderId
+    self.selectedApiModel = selectedApiModel
   }
 
   @State private var testingProviderId: String?
@@ -19,9 +27,8 @@ struct SettingsModelsSection: View {
   @State private var showNewKeyForm = false
 
   var body: some View {
-    let profiles = model.localApiSettings?.profiles ?? []
-    let selectedProviderId = model.selectedProvider
-    let currentModelId = model.selectedApiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    let profiles = settingsStore.localApiSettings?.profiles ?? []
+    let currentModelId = selectedApiModel.trimmingCharacters(in: .whitespacesAndNewlines)
     let profileModelIds = profiles.map(\.model).filter {
       !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -195,9 +202,9 @@ struct SettingsModelsSection: View {
 
         ForgeListContainer {
           let isCodexSelected = selectedProviderId == "codex_chatgpt"
-          let codexStatus = model.codexChatgptStatus
+          let codexStatus = settingsStore.codexChatgptStatus
           let codexBadge: (text: String, tone: ForgeNeutralTone) = {
-            if model.codexChatgptChecking { return ("检测中", .neutral) }
+            if settingsStore.codexChatgptChecking { return ("检测中", .neutral) }
             guard let codexStatus else { return ("未检测", .neutral) }
             if codexStatus.signedIn {
               if let plan = codexStatus.planType, !plan.isEmpty {
@@ -227,18 +234,18 @@ struct SettingsModelsSection: View {
               }
               Spacer(minLength: 8)
               ForgeMetaBadge(text: codexBadge.text, tone: codexBadge.tone, showDot: true)
-              Button(model.codexChatgptChecking ? "检查中" : "检查") {
+              Button(settingsStore.codexChatgptChecking ? "检查中" : "检查") {
                 Task { await model.refreshCodexChatgptStatus() }
               }
               .buttonStyle(.forgeGhost)
-              .disabled(model.codexChatgptChecking || model.codexChatgptLoggingIn)
+              .disabled(settingsStore.codexChatgptChecking || settingsStore.codexChatgptLoggingIn)
 
               if codexStatus?.installed == true && codexStatus?.signedIn != true {
-                Button(model.codexChatgptLoggingIn ? "登录中" : "登录") {
+                Button(settingsStore.codexChatgptLoggingIn ? "登录中" : "登录") {
                   Task {
                     do {
                       try await model.loginCodexChatgpt()
-                      if model.codexChatgptStatus?.signedIn == true {
+                      if settingsStore.codexChatgptStatus?.signedIn == true {
                         modelStatusNotice = ("ChatGPT · Codex 已登录就绪。", false)
                       } else {
                         modelStatusNotice = ("未能确认登录态，请重试。", true)
@@ -249,7 +256,7 @@ struct SettingsModelsSection: View {
                   }
                 }
                 .buttonStyle(.forgePrimary)
-                .disabled(model.codexChatgptLoggingIn || model.codexChatgptChecking)
+                .disabled(settingsStore.codexChatgptLoggingIn || settingsStore.codexChatgptChecking)
               }
 
               if codexStatus?.signedIn == true {
@@ -384,7 +391,7 @@ struct SettingsModelsSection: View {
               .buttonStyle(.forgePrimary)
               .disabled(
                 newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                  || model.settingsLoading)
+                  || settingsStore.loading)
             }
           }
           .padding(12)
@@ -394,14 +401,16 @@ struct SettingsModelsSection: View {
           )
         }
 
-        if model.managedApiCredentials.isEmpty {
+        if settingsStore.managedApiCredentials.isEmpty {
           ForgeInlineEmptyNotice("暂无受管 API 密钥。")
         } else {
           ForgeListContainer {
-            ForEach(Array(model.managedApiCredentials.enumerated()), id: \.element.credentialRef) {
+            ForEach(
+              Array(settingsStore.managedApiCredentials.enumerated()), id: \.element.credentialRef
+            ) {
               idx, cred in
               ForgeListRow(
-                showDivider: idx < model.managedApiCredentials.count - 1, verticalPadding: 9
+                showDivider: idx < settingsStore.managedApiCredentials.count - 1, verticalPadding: 9
               ) {
                 HStack(spacing: 10) {
                   VStack(alignment: .leading, spacing: 2) {

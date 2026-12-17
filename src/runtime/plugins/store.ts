@@ -8,6 +8,7 @@ import { redactSensitiveText, redactSensitiveValue } from '../evidence/sensitive
 import type { ExecutionJob } from '../execution/jobs/types';
 import { markControllerContextProjectionDirty } from '../projections/controller-context';
 import { listRepositories } from '../repositories/registry';
+import { BoundedTtlCache } from '../shared/bounded-ttl-cache';
 import { readJsonFile, sanitizeFileComponent, writeJsonAtomic } from '../shared/json-files';
 import {
   CONTROLLER_PLUGIN_CACHE_SCOPE,
@@ -137,9 +138,16 @@ interface PluginManifestCacheEntry<T> {
   value: T;
 }
 
-const pluginManifestListCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>();
-const pluginManifestDiscoveryListCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>();
-const pluginManifestItemCache = new Map<string, PluginManifestCacheEntry<AssistantPluginManifest>>();
+const pluginManifestListCache = new BoundedTtlCache<string, PluginManifestCacheEntry<AssistantPluginManifest[]>>({
+  maxEntries: 256,
+});
+const pluginManifestDiscoveryListCache = new BoundedTtlCache<
+  string,
+  PluginManifestCacheEntry<AssistantPluginManifest[]>
+>({ maxEntries: 256 });
+const pluginManifestItemCache = new BoundedTtlCache<string, PluginManifestCacheEntry<AssistantPluginManifest>>({
+  maxEntries: 512,
+});
 
 function now(): string {
   return new Date().toISOString();
@@ -203,7 +211,7 @@ function repositoryComputerPhysicalAction(
   );
 }
 
-const controllerPluginStateMigrationFingerprints = new Map<string, string>();
+const controllerPluginStateMigrationFingerprints = new BoundedTtlCache<string, string>({ maxEntries: 128 });
 
 /** Retire obsolete per-repository manifest projections for plugins now owned by Controller. */
 function retireRepositoryPluginManifestProjections(controllerHome: string, pluginIds: readonly string[]): string[] {
@@ -554,7 +562,7 @@ function discoveryListCacheKey(controllerHome: string, repoId: string): string {
 }
 
 function readPluginManifestCache<T>(
-  cache: Map<string, PluginManifestCacheEntry<T>>,
+  cache: BoundedTtlCache<string, PluginManifestCacheEntry<T>>,
   key: string,
   maxAgeMs = PLUGIN_MANIFEST_LIVE_CACHE_TTL_MS,
 ): T | undefined {
@@ -567,7 +575,11 @@ function readPluginManifestCache<T>(
   return cloneCacheValue(cached.value);
 }
 
-function writePluginManifestCache<T>(cache: Map<string, PluginManifestCacheEntry<T>>, key: string, value: T): T {
+function writePluginManifestCache<T>(
+  cache: BoundedTtlCache<string, PluginManifestCacheEntry<T>>,
+  key: string,
+  value: T,
+): T {
   cache.set(key, {
     createdAt: Date.now(),
     value: cloneCacheValue(value),

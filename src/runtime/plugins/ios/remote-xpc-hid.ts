@@ -806,13 +806,45 @@ export function remoteXpcHidDaemonSocketPathForTest(controllerHome: string, devi
   return daemonSocketPath(controllerHome, deviceIdentifier);
 }
 
+function errorCodeOf(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code;
+}
+
+function ignoreUnlinkIfMissing(path: string, context: string): void {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if (errorCodeOf(error) !== 'ENOENT') {
+      console.warn(
+        `[remote-xpc-hid] ${context}: failed to remove ${path}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+}
+
+function ignoreSignalIfExited(pid: number, signal: NodeJS.Signals, context: string): boolean {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    if (errorCodeOf(error) !== 'ESRCH') {
+      console.warn(
+        `[remote-xpc-hid] ${context}: failed to signal pid ${pid}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    return false;
+  }
+}
+
 function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException | undefined)?.code === 'EPERM';
+    return errorCodeOf(error) === 'EPERM';
   }
 }
 
@@ -831,9 +863,7 @@ function readDaemonRecord(controllerHome: string, deviceIdentifier: string): Dae
       typeof raw.socketPath !== 'string' ||
       typeof raw.startedAt !== 'number'
     ) {
-      try {
-        unlinkSync(metaPath);
-      } catch {}
+      ignoreUnlinkIfMissing(metaPath, 'readDaemonRecord.invalid');
       return undefined;
     }
     const record: DaemonRecord = {
@@ -850,10 +880,14 @@ function readDaemonRecord(controllerHome: string, deviceIdentifier: string): Dae
       return undefined;
     }
     return record;
-  } catch {
-    try {
-      unlinkSync(metaPath);
-    } catch {}
+  } catch (error) {
+    if (errorCodeOf(error) !== 'ENOENT') {
+      console.warn(
+        '[remote-xpc-hid] readDaemonRecord: corrupt or unreadable metadata:',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    ignoreUnlinkIfMissing(metaPath, 'readDaemonRecord.cleanup');
     return undefined;
   }
 }
@@ -864,30 +898,22 @@ function writeDaemonRecord(controllerHome: string, deviceIdentifier: string, rec
   try {
     writeFileSync(tmp, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
     renameSync(tmp, metaPath);
-  } catch {
-    try {
-      unlinkSync(tmp);
-    } catch {}
+  } catch (error) {
+    console.warn('[remote-xpc-hid] writeDaemonRecord failed:', error instanceof Error ? error.message : String(error));
+    ignoreUnlinkIfMissing(tmp, 'writeDaemonRecord.rollback');
   }
 }
 
 function cleanupDaemonRecord(controllerHome: string, deviceIdentifier: string, record?: DaemonRecord): boolean {
   let stopped = false;
   if (record && isProcessAlive(record.pid)) {
-    try {
-      process.kill(record.pid, 'SIGTERM');
-      stopped = true;
-    } catch {}
+    stopped = ignoreSignalIfExited(record.pid, 'SIGTERM', 'cleanupDaemonRecord');
   }
   const metaPath = daemonMetadataPath(controllerHome, deviceIdentifier);
-  try {
-    unlinkSync(metaPath);
-  } catch {}
+  ignoreUnlinkIfMissing(metaPath, 'cleanupDaemonRecord.meta');
   const sockPath = record?.socketPath ?? daemonSocketPath(controllerHome, deviceIdentifier);
   if (existsSync(sockPath)) {
-    try {
-      unlinkSync(sockPath);
-    } catch {}
+    ignoreUnlinkIfMissing(sockPath, 'cleanupDaemonRecord.socket');
   }
   return stopped;
 }
@@ -920,16 +946,18 @@ function readPersistentEndpoint(controllerHome: string, udid: string, now = Date
     const ageMs = now - observedAt;
     const endpoint = record.schemaVersion === 1 ? validEndpoint(record.endpoint) : undefined;
     if (!endpoint || !Number.isFinite(ageMs) || ageMs < -5_000 || ageMs > RSD_ENDPOINT_PERSISTED_TTL_MS) {
-      try {
-        unlinkSync(path);
-      } catch {}
+      ignoreUnlinkIfMissing(path, 'readPersistentEndpoint.expired');
       return undefined;
     }
     return endpoint;
-  } catch {
-    try {
-      unlinkSync(path);
-    } catch {}
+  } catch (error) {
+    if (errorCodeOf(error) !== 'ENOENT') {
+      console.warn(
+        '[remote-xpc-hid] readPersistentEndpoint: corrupt or unreadable cache:',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    ignoreUnlinkIfMissing(path, 'readPersistentEndpoint.cleanup');
     return undefined;
   }
 }
@@ -945,10 +973,12 @@ function rememberPersistentEndpoint(
   try {
     writeFileSync(tmp, JSON.stringify({ schemaVersion: 1, observedAt, endpoint }), { encoding: 'utf8', mode: 0o600 });
     renameSync(tmp, path);
-  } catch {
-    try {
-      unlinkSync(tmp);
-    } catch {}
+  } catch (error) {
+    console.warn(
+      '[remote-xpc-hid] rememberPersistentEndpoint failed:',
+      error instanceof Error ? error.message : String(error),
+    );
+    ignoreUnlinkIfMissing(tmp, 'rememberPersistentEndpoint.rollback');
   }
 }
 
@@ -1023,9 +1053,7 @@ export function remoteXpcHidPersistedEndpointActiveInInterfacesForTest(
 }
 
 function invalidatePersistentEndpoint(controllerHome: string, udid: string): void {
-  try {
-    unlinkSync(persistentEndpointPath(controllerHome, udid));
-  } catch {}
+  ignoreUnlinkIfMissing(persistentEndpointPath(controllerHome, udid), 'invalidatePersistentEndpoint');
 }
 
 export function remoteXpcHidPersistedEndpointActiveForTest(host: string, ifconfigOutput: string): boolean | undefined {
@@ -1805,9 +1833,7 @@ async function spawnDaemon(
   const socketPath = daemonSocketPath(input.controllerHome, input.deviceIdentifier);
   const readyFile = join(deviceInputRoot(input.controllerHome), `hid-ready-${randomUUID()}.json`);
   if (existsSync(socketPath)) {
-    try {
-      unlinkSync(socketPath);
-    } catch {}
+    ignoreUnlinkIfMissing(socketPath, 'spawnDaemon.staleSocket');
   }
   const workerPath = dirname(python);
   const child = spawn(
@@ -1892,14 +1918,10 @@ async function spawnDaemon(
       }
       await new Promise((resolve) => setTimeout(resolve, DAEMON_READY_POLL_MS));
     }
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {}
+    ignoreSignalIfExited(pid, 'SIGTERM', 'spawnDaemon.timeout');
     throw new Error(`RemoteXPC HID daemon startup timed out after ${WORKER_STARTUP_MS}ms.`);
   } finally {
-    try {
-      unlinkSync(readyFile);
-    } catch {}
+    ignoreUnlinkIfMissing(readyFile, 'spawnDaemon.readyFile');
   }
 }
 

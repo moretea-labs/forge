@@ -2818,7 +2818,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.draft, "Second conversation, unsent")
 
     // The existing atomic conversation store also preserves drafts after restart.
-    try await Task.sleep(for: .milliseconds(650))
+    await model.flushPersistence()
     let restored = NativeWorkspace(store: store)
     restored.selectThread(first)
     XCTAssertEqual(restored.draft, "First conversation, unsent")
@@ -2826,7 +2826,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(restored.draft, "Second conversation, unsent")
 
     restored.draft = ""
-    try await Task.sleep(for: .milliseconds(650))
+    await restored.flushPersistence()
     let afterClearing = NativeWorkspace(store: store)
     afterClearing.selectThread(second)
     XCTAssertEqual(afterClearing.draft, "")
@@ -2863,7 +2863,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.pendingImageURLs, [secondImage])
     XCTAssertEqual(model.pendingContextPaths, ["Sources/Second.swift"])
 
-    try await Task.sleep(for: .milliseconds(650))
+    await model.flushPersistence()
     let restored = NativeWorkspace(store: store)
     restored.selectThread(first)
     XCTAssertEqual(restored.draft, "First task")
@@ -2876,7 +2876,7 @@ final class NativeWorkspaceTests: XCTestCase {
 
     restored.pendingImageURLs = []
     restored.pendingContextPaths = []
-    try await Task.sleep(for: .milliseconds(650))
+    await restored.flushPersistence()
     let cleared = NativeWorkspace(store: store)
     cleared.selectThread(second)
     XCTAssertEqual(cleared.draft, "Second task")
@@ -2901,7 +2901,7 @@ final class NativeWorkspaceTests: XCTestCase {
 
     model.search = "MEDICATION SCHEDULE"
     XCTAssertEqual(model.visibleThreads.map(\.id), [first])
-    try await Task.sleep(for: .milliseconds(650))
+    await model.flushPersistence()
     let restored = NativeWorkspace(store: store)
     restored.search = "medication schedule"
     XCTAssertEqual(restored.visibleThreads.map(\.id), [first])

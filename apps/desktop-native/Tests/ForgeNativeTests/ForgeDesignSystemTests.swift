@@ -87,7 +87,7 @@ final class ForgeDesignSystemTests: XCTestCase {
 
   func testDetaillessNavigationPromotesLibraryOutOfSettings() {
     XCTAssertEqual(
-      DetaillessDestination.primaryCases, [.bot, .requirements, .workflows, .inbox])
+      DetaillessDestination.primaryCases, [.bot, .requirements, .workflows])
     XCTAssertEqual(
       DetaillessDestination.libraryCases, [.project, .browser, .knowledge, .plugins])
     XCTAssertEqual(DetaillessDestination.utilityCases, [.settings])

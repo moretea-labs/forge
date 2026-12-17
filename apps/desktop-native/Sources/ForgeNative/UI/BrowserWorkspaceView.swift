@@ -47,27 +47,26 @@ struct BrowserWorkspaceView: View {
             .fixedSize()
             .disabled(sendingToBot)
           }
-          if store.activeTab != nil {
-            ForgeFlatIconButton(systemName: "magnifyingglass", helpText: "页内查找 (⌘F)") {
-              findBarShown.toggle()
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            BrowserPageToolsMenu(store: store, notice: $errorNotice, infoNotice: $infoNotice)
-          }
-          BrowserBookmarksToolbarButton(store: store, bookmarkStore: store.bookmarkStore)
-          BrowserHistoryToolbarButton(store: store, historyStore: store.historyStore)
-          BrowserDownloadsToolbarButton(manager: store.downloadManager)
-          profilePicker
           ForgeFlatIconButton(systemName: "plus", helpText: "新建标签页 (⌘T)") {
             openBlankOrDefaultTab()
           }
           .keyboardShortcut("t", modifiers: .command)
+          BrowserPageToolsMenu(
+            store: store,
+            notice: $errorNotice,
+            infoNotice: $infoNotice,
+            onToggleFindBar: { findBarShown.toggle() }
+          )
           ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切回右侧浏览器栏 (⌘⇧B)") {
             ForgeWindowRouter.shared.send(.toggleBrowserSplit)
           }
         }
         .background {
           Group {
+            Button("") {
+              if store.activeTab != nil { findBarShown.toggle() }
+            }
+            .keyboardShortcut("f", modifiers: .command)
             Button("") { _ = try? store.reopenLastClosedTab() }
               .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("") { addressFocused = true }
@@ -147,46 +146,6 @@ struct BrowserWorkspaceView: View {
         store.addressInput = active.url
       }
     }
-  }
-
-  private var profilePicker: some View {
-    Menu {
-      ForEach(ForgeBrowserProfileStore.builtInProfiles, id: \.id) { item in
-        Button {
-          store.activeProfile = item.id
-        } label: {
-          if store.activeProfile == item.id {
-            Text("✓ \(item.label) (\(item.id))")
-          } else {
-            Text("\(item.label) (\(item.id))")
-          }
-        }
-      }
-      Divider()
-      Button("清除当前环境缓存与 Cookie") {
-        Task {
-          let cleared = await store.clearProfileData(store.activeProfile)
-          errorNotice = nil
-          infoNotice = "已清除「\(cleared)」环境的缓存与 Cookie"
-        }
-      }
-    } label: {
-      HStack(spacing: 4) {
-        ForgeIcon(systemName: "person.crop.circle", size: 11.5)
-        Text(
-          ForgeBrowserProfileStore.builtInProfiles.first(where: { $0.id == store.activeProfile })?
-            .label
-            ?? store.activeProfile
-        )
-        .font(.system(size: 11.5, weight: .medium))
-      }
-      .foregroundStyle(theme.ink.secondary.color)
-      .padding(.horizontal, 8)
-      .frame(height: 28)
-      .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())
-    }
-    .menuStyle(.borderlessButton)
-    .fixedSize()
   }
 
   private var navigationControls: some View {

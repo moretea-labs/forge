@@ -14,18 +14,20 @@ final class ForgeWindowRouterTests: XCTestCase {
     let initialCount = router.dispatchCount
     router.navigate(to: .workflows)
     router.openSettings(.credentials)
-    router.openActivityItem("req_123")
+    router.openTaskItem("req_123")
+    router.openActivityPanel(itemId: "req_123")
     router.openBrowserPane(
       ForgeBrowserPaneRequest(action: .open, url: "https://example.com", newTab: true))
     router.summonBot(ForgeBotSummonRequest(prompt: "hello", contextTitle: "Test"))
 
-    XCTAssertEqual(router.dispatchCount, initialCount + 5)
+    XCTAssertEqual(router.dispatchCount, initialCount + 6)
     XCTAssertEqual(
       received,
       [
         .navigateDestination(.workflows),
         .openSettingsTab(.credentials),
-        .openActivityItem("req_123"),
+        .openTaskItem("req_123"),
+        .openActivityPanel(ForgeActivityOpenRequest(itemId: "req_123", sourceMessageId: nil)),
         .openBrowserPane(
           ForgeBrowserPaneRequest(action: .open, url: "https://example.com", newTab: true)),
         .summonBot(ForgeBotSummonRequest(prompt: "hello", contextTitle: "Test")),

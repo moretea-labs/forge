@@ -1,10 +1,28 @@
 import Foundation
 
-enum ForgeExpertise: String, CaseIterable, Sendable {
+enum ForgeExpertise: String, CaseIterable, Identifiable, Sendable {
   case product, design, architecture
 
-  enum Preference: String, Codable, Sendable {
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .product: return "产品"
+    case .design: return "设计"
+    case .architecture: return "架构"
+    }
+  }
+
+  enum Preference: String, Codable, CaseIterable, Hashable, Sendable {
     case automatic, preferred, manual
+
+    var title: String {
+      switch self {
+      case .automatic: return "自动"
+      case .preferred: return "优先"
+      case .manual: return "仅手动"
+      }
+    }
   }
 
   var guidance: String {
@@ -27,11 +45,59 @@ extension ForgeBotProfile {
     return copy
   }
 
+  func effectiveExpertisePreference(for method: ForgeExpertise) -> ForgeExpertise.Preference {
+    expertise?[method.rawValue] ?? (isDefault ? .automatic : .manual)
+  }
+
+  static func normalizedExpertise(
+    _ preferences: [String: ForgeExpertise.Preference],
+    isDefault: Bool
+  ) -> [String: ForgeExpertise.Preference]? {
+    let baseline: ForgeExpertise.Preference = isDefault ? .automatic : .manual
+    var overrides: [String: ForgeExpertise.Preference] = [:]
+    for method in ForgeExpertise.allCases {
+      let pref = preferences[method.rawValue] ?? baseline
+      if pref != baseline {
+        overrides[method.rawValue] = pref
+      }
+    }
+    return overrides.isEmpty ? nil : overrides
+  }
+
+  static func effectiveExpertiseSummary(
+    preferences: [String: ForgeExpertise.Preference],
+    isDefault: Bool,
+    hasCustomInstructions: Bool,
+    boundWorkspaceCount: Int
+  ) -> String {
+    let baseline: ForgeExpertise.Preference = isDefault ? .automatic : .manual
+    let activeMethods = ForgeExpertise.allCases.compactMap { method -> String? in
+      let pref = preferences[method.rawValue] ?? baseline
+      switch pref {
+      case .automatic: return "\(method.title)(\(pref.title))"
+      case .preferred: return "\(method.title)(\(pref.title))"
+      case .manual: return nil
+      }
+    }
+    var parts: [String] = []
+    if activeMethods.isEmpty {
+      parts.append("共享方法：仅手动")
+    } else {
+      parts.append("共享方法：\(activeMethods.joined(separator: " · "))")
+    }
+    if hasCustomInstructions {
+      parts.append("专属提示词")
+    }
+    parts.append(boundWorkspaceCount > 0 ? "限定 \(boundWorkspaceCount) 个空间" : "跟随当前项目")
+    parts.append("权限归控制层")
+    return parts.joined(separator: " · ")
+  }
+
   // A missing thread owner must never inherit the currently selected bot's instructions.
   static func instructions(for botId: String?, in bots: [Self]) -> String? {
     guard let bot = bots.first(where: { $0.id == (botId ?? defaultId) }) else { return nil }
     let methods = ForgeExpertise.allCases.compactMap { method -> String? in
-      let preference = bot.expertise?[method.rawValue] ?? (bot.isDefault ? .automatic : .manual)
+      let preference = bot.effectiveExpertisePreference(for: method)
       switch preference {
       case .automatic: return method.guidance
       case .preferred: return "优先考虑" + method.guidance

@@ -30,6 +30,12 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
         uninstall_extension: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
         export_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
         import_backup: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+        list_mcp_servers: { readOnly: true, risk: 'readonly', argumentsSchema: ANY_OBJECT },
+        upsert_mcp_server: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+        set_mcp_server_enabled: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+        remove_mcp_server: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+        list_mcp_tools: { readOnly: true, risk: 'readonly', argumentsSchema: ANY_OBJECT },
+        call_mcp_tool: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
       },
     };
   }

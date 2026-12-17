@@ -10,6 +10,8 @@ struct RequirementsWorkspaceView: View {
   @ObservedObject var projectCatalogStore: ProjectCatalogStore
   @ObservedObject private var zenStore: ZenAndRecordsStore
   @ObservedObject var globalActivityStore: GlobalActivityStore
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @Binding var sidebarCollapsed: Bool
   @Binding var selectedTaskId: String?
   let onContinueInBot: (String) -> Void
@@ -24,6 +26,8 @@ struct RequirementsWorkspaceView: View {
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
     self._zenStore = ObservedObject(wrappedValue: model.zenStore)
     self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
+    self._automationStore = ObservedObject(wrappedValue: model.automationStore)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
     self._sidebarCollapsed = sidebarCollapsed
     self._selectedTaskId = selectedTaskId
     self.onContinueInBot = onContinueInBot
@@ -71,16 +75,33 @@ struct RequirementsWorkspaceView: View {
   var body: some View {
     let snapshot = computeWorkspaceSnapshot(query: debouncedSearchQuery)
     let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
+    let totalCount = max(snapshot.currentItems.count, globalActivityStore.totalCount)
     ForgePageShell(
-      title: "",
-      showHeaderDivider: false,
+      title: "任务",
+      metaBadge: !firstLoad ? (.neutral, "\(totalCount)") : nil,
+      showHeaderDivider: true,
+      leadingExtra: {
+        scopePickerMenu
+      },
       trailing: {
-        ForgeFlatIconButton(
-          systemName: "arrow.clockwise",
-          helpText: "刷新任务列表",
-          isLoading: globalActivityStore.loading || loadingProjectScope
-        ) {
-          refreshCurrentScope()
+        HStack(spacing: 8) {
+          ForgeSearchField(placeholder: "搜索任务", text: $searchQuery)
+            .frame(width: 180)
+          Button("清理历史") {
+            cleanupSheetShown = true
+          }
+          .buttonStyle(.forgeSecondary(size: .sm))
+          Button("新建任务") {
+            createSheetShown = true
+          }
+          .buttonStyle(.forgePrimary(size: .sm))
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise",
+            helpText: "刷新任务列表",
+            isLoading: globalActivityStore.loading || loadingProjectScope
+          ) {
+            refreshCurrentScope()
+          }
         }
       }
     ) {
@@ -140,7 +161,7 @@ struct RequirementsWorkspaceView: View {
     .sheet(item: $editingRequirement) { item in
       RequirementDetailSheet(
         item: item,
-        onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
+        onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: $0) },
         onContinueInBot: { target in
           onContinueInBot(
             "继续处理任务：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))"
@@ -191,9 +212,6 @@ struct RequirementsWorkspaceView: View {
   ) -> some View {
     ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
-        headerRow(
-          totalCount: max(snapshot.currentItems.count, globalActivityStore.totalCount),
-          showCount: !isInitialLoading)
         filterRow(counts: snapshot.filterCounts)
         DataLoadStatusBanner(
           isLoading: globalActivityStore.loading || loadingProjectScope,
@@ -234,7 +252,7 @@ struct RequirementsWorkspaceView: View {
             isSelected: selectedTaskId == item.id,
             showProjectLabel: scope == .allTasks,
             onSelect: { selectedTaskId = item.id },
-            onOpenActivity: { ForgeWindowRouter.shared.openActivityItem(activity.id) },
+            onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: activity.id) },
             onTriggerPrimary: { triggerRowPrimaryAction(item: item, activity: activity) }
           )
           .equatable()
@@ -301,7 +319,7 @@ struct RequirementsWorkspaceView: View {
           selectedTaskId = $0.id
           viewModeRaw = RequirementViewMode.tree.rawValue
         },
-        onOpenActivity: { ForgeWindowRouter.shared.openActivityItem($0) },
+        onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: $0) },
         onContinueInBot: { item in
           onContinueInBot(
             "继续处理任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
@@ -326,13 +344,24 @@ struct RequirementsWorkspaceView: View {
       onBack: { selectedTaskId = nil },
       onRefresh: { loadDetailForSelection(item.id) },
       onOpenTreeCanvas: { canvasFocusItem = item },
-      onOpenActivity: { ForgeWindowRouter.shared.openActivityItem(activity.id) },
+      onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: activity.id) },
       onContinueInChat: {
         onContinueInBot("继续处理任务：\(item.record.title) (\(activity.taskRef))")
       },
-      onOpenInbox: { ForgeWindowRouter.shared.send(.navigateDestination(.inbox)) },
       onResolvePendingRequest: { request, decision in
-        Task { await model.resolveUserRequest(request, decision: decision, source: .inbox) }
+        Task { await model.resolveUserRequest(request, decision: decision, source: .taskDetail) }
+      },
+      topologySnapshot: model.cachedActivityTopology(for: activity),
+      autopilotStatus: model.planningAutopilotStatuses[activity.requirementId],
+      autopilotOutcomeUnknown: model.autopilotOutcomeUnknown(for: activity.requirementId),
+      loadRuntimeObservation: {
+        try await model.readGlobalTaskRuntimeObservation(activity.requirementId)
+      },
+      onControlAutopilot: { op in
+        _ = await model.controlAutopilot(requirementId: activity.requirementId, operation: op)
+      },
+      onSelectBranch: { branchId in
+        selectedTaskId = branchId
       },
       onEditGoal: { editingRequirement = item },
       onPauseOrResume: {

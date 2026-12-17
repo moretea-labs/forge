@@ -218,6 +218,48 @@ function skillFiles(root: string, directOnly = false): string[] {
   return files;
 }
 
+function listChildDirectoryNames(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+function installedPluginSkillRoots(home: string): SkillRoot[] {
+  const roots: SkillRoot[] = [];
+  const providers: Array<{ base: string; label: string }> = [
+    { base: join(home, '.claude', 'plugins', 'cache'), label: 'personal:claude-plugin' },
+    { base: join(home, '.codex', 'plugins', 'cache'), label: 'personal:codex-plugin' },
+  ];
+  for (const provider of providers) {
+    if (!existsSync(provider.base)) continue;
+    for (const marketplace of listChildDirectoryNames(provider.base)) {
+      const marketplaceDir = join(provider.base, marketplace);
+      for (const plugin of listChildDirectoryNames(marketplaceDir)) {
+        const pluginDir = join(marketplaceDir, plugin);
+        const versions = listChildDirectoryNames(pluginDir).sort((a, b) =>
+          b.localeCompare(a, undefined, { numeric: true }),
+        );
+        for (const version of versions) {
+          const skillsDir = join(pluginDir, version, 'skills');
+          if (existsSync(skillsDir)) {
+            roots.push({
+              root: skillsDir,
+              scope: 'personal',
+              source: `${provider.label}:${plugin}`,
+            });
+            break;
+          }
+        }
+      }
+    }
+  }
+  return roots;
+}
+
 export function discoverAgentSkills(input: {
   home?: string;
   repositoryRoot: string;
@@ -232,6 +274,7 @@ export function discoverAgentSkills(input: {
     { root: join(home, '.codex', 'skills'), scope: 'personal', source: 'personal:codex' },
     { root: join(home, '.claude', 'skills'), scope: 'personal', source: 'personal:claude' },
     { root: join(home, '.agents', 'skills'), scope: 'personal', source: 'personal:agents' },
+    ...installedPluginSkillRoots(home),
   ];
   const seen = new Set<string>();
   const items: AgentSkillExtension[] = [];

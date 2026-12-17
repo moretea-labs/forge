@@ -1,4 +1,6 @@
 import { readFileSync } from 'fs';
+import type { ExternalMcpServerConfig } from '../../../../packages/protocols/client/external-mcp-contract';
+import { listExternalMcpServers } from '../../extensions/external-mcp-store';
 import { forgeRuntimeServicePaths, readForgeRuntimeServiceConfig } from '../../root/service';
 import { observeRuntimeStatus, readRuntimeStatusSnapshot } from '../../root/status';
 
@@ -10,6 +12,12 @@ export interface ProviderMcpBootstrap {
   principalId: string;
   sessionId: string;
   env: NodeJS.ProcessEnv;
+  externalMcpServers?: ExternalMcpServerConfig[];
+}
+
+export interface ProviderMcpBootstrapArgsOptions {
+  /** Inject enabled Forge-registered external MCP servers (default true; set false for forge-mcp-only). */
+  includeExternalMcpServers?: boolean;
 }
 
 export interface ProviderMcpReservationIdentity {
@@ -42,6 +50,14 @@ function runtimeMcpUrl(controllerHome: string): string {
   return `http://${renderedHost}:${config.port}/mcp`;
 }
 
+function loadEnabledExternalMcpServers(controllerHome: string): ExternalMcpServerConfig[] {
+  try {
+    return listExternalMcpServers(controllerHome, { enabledOnly: true });
+  } catch {
+    return [];
+  }
+}
+
 export function resolveProviderMcpBootstrap(
   controllerHome: string,
   provider: 'codex' | 'claude',
@@ -51,6 +67,7 @@ export function resolveProviderMcpBootstrap(
   const token = readFileSync(config.authTokenFile, 'utf8').trim();
   if (!token) throw new Error('LAUNCHER_RUNTIME_MCP_TOKEN_EMPTY');
   const identity = providerMcpReservationIdentity(provider, reservationId);
+  const externalMcpServers = loadEnabledExternalMcpServers(controllerHome);
   return {
     url: runtimeMcpUrl(controllerHome),
     bearerTokenEnvVar: FORGE_RUNTIME_MCP_TOKEN_ENV,
@@ -60,18 +77,55 @@ export function resolveProviderMcpBootstrap(
       ...process.env,
       [FORGE_RUNTIME_MCP_TOKEN_ENV]: token,
     },
+    ...(externalMcpServers.length > 0 ? { externalMcpServers } : {}),
   };
 }
 
-export function codexMcpConfigArgs(bootstrap: ProviderMcpBootstrap): string[] {
+function formatTomlStringTable(record: Record<string, string>): string {
+  return `{${Object.entries(record)
+    .map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)
+    .join(',')}}`;
+}
+
+function codexExternalMcpConfigArgs(servers: readonly ExternalMcpServerConfig[] | undefined): string[] {
+  if (!servers || servers.length === 0) return [];
+  const args: string[] = [];
+  for (const server of servers) {
+    if (!server.enabled || server.id === 'forge') continue;
+    if (server.transport === 'http' && server.url) {
+      const fields = [`url=${JSON.stringify(server.url)}`];
+      if (server.bearerTokenEnvVar) {
+        fields.push(`bearer_token_env_var=${JSON.stringify(server.bearerTokenEnvVar)}`);
+      }
+      if (server.headers && Object.keys(server.headers).length > 0) {
+        fields.push(`http_headers=${formatTomlStringTable(server.headers)}`);
+      }
+      args.push('-c', `mcp_servers.${server.id}={${fields.join(', ')}}`);
+    } else if (server.transport === 'stdio' && server.command) {
+      const fields = [`command=${JSON.stringify(server.command)}`];
+      if (server.args && server.args.length > 0) {
+        fields.push(`args=[${server.args.map((arg) => JSON.stringify(arg)).join(', ')}]`);
+      }
+      args.push('-c', `mcp_servers.${server.id}={${fields.join(', ')}}`);
+    }
+  }
+  return args;
+}
+
+export function codexMcpConfigArgs(
+  bootstrap: ProviderMcpBootstrap,
+  options?: ProviderMcpBootstrapArgsOptions,
+): string[] {
   const headers = {
     'X-Forge-Forwarded-Principal-Id': bootstrap.principalId,
     'X-Forge-Forwarded-Session-Id': bootstrap.sessionId,
     'X-Forge-Forwarded-Controller-Type': 'codex',
   };
-  const headerTable = `{${Object.entries(headers)
-    .map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)
-    .join(',')}}`;
+  const headerTable = formatTomlStringTable(headers);
+  const externalArgs =
+    options?.includeExternalMcpServers === false
+      ? []
+      : codexExternalMcpConfigArgs(bootstrap.externalMcpServers);
   return [
     // Replace the entire table: Codex rejects a merged URL + persisted stdio
     // transport even when command/args are overridden separately.
@@ -79,10 +133,14 @@ export function codexMcpConfigArgs(bootstrap: ProviderMcpBootstrap): string[] {
     // Keep the explicit URL override visible for diagnostics; the complete
     // table above has already removed the persisted stdio transport.
     '-c', `mcp_servers.forge.url=${JSON.stringify(bootstrap.url)}`,
+    ...externalArgs,
   ];
 }
 
-export function claudeMcpConfigArgs(bootstrap: ProviderMcpBootstrap): string[] {
+export function claudeMcpConfigArgs(
+  bootstrap: ProviderMcpBootstrap,
+  options?: ProviderMcpBootstrapArgsOptions,
+): string[] {
   // Claude expands env references in HTTP MCP headers. Never put a secret in
   // argv, persisted config, or diagnostics; the child receives it in env.
   const headers = {
@@ -91,10 +149,33 @@ export function claudeMcpConfigArgs(bootstrap: ProviderMcpBootstrap): string[] {
     'X-Forge-Forwarded-Session-Id': bootstrap.sessionId,
     'X-Forge-Forwarded-Controller-Type': 'claude',
   };
+  const mcpServers: Record<string, unknown> = {};
+  if (options?.includeExternalMcpServers !== false && bootstrap.externalMcpServers) {
+    for (const server of bootstrap.externalMcpServers) {
+      if (!server.enabled || server.id === 'forge') continue;
+      if (server.transport === 'http' && server.url) {
+        const serverHeaders: Record<string, string> = { ...(server.headers ?? {}) };
+        if (server.bearerTokenEnvVar && !serverHeaders.Authorization) {
+          serverHeaders.Authorization = `Bearer \${${server.bearerTokenEnvVar}}`;
+        }
+        mcpServers[server.id] = {
+          type: 'http',
+          url: server.url,
+          ...(Object.keys(serverHeaders).length > 0 ? { headers: serverHeaders } : {}),
+        };
+      } else if (server.transport === 'stdio' && server.command) {
+        mcpServers[server.id] = {
+          type: 'stdio',
+          command: server.command,
+          ...(server.args && server.args.length > 0 ? { args: server.args } : {}),
+        };
+      }
+    }
+  }
+  // Canonical Forge runtime MCP is always written last so external entries can never shadow it.
+  mcpServers.forge = { type: 'http', url: bootstrap.url, headers };
   return [
     '--strict-mcp-config',
-    '--mcp-config', JSON.stringify({
-      mcpServers: { forge: { type: 'http', url: bootstrap.url, headers } },
-    }),
+    '--mcp-config', JSON.stringify({ mcpServers }),
   ];
 }

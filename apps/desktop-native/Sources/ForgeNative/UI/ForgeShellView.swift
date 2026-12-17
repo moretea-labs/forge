@@ -1,10 +1,11 @@
 import AppKit
+import Combine
 import ForgeBrowserHost
 import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum ForgeRightRailPane: Equatable {
+enum ForgeRightRailPane: Equatable {
   case none
   case inspector
   case activity
@@ -15,48 +16,52 @@ private enum ForgeRightRailPane: Equatable {
 /// One navigation state (`destination`), optional direct Subsystem host (`activeSubsystemId`),
 /// one unified scrollable translucent sidebar (hidden on dedicated Settings), and one 44pt canvas surface.
 struct ForgeShellView: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   @ObservedObject private var extensionHost: ForgeExtensionHostCoordinator
-  @ObservedObject private var navigationStore: NavigationAndSearchStore
+  @ObservedObject var navigationStore: NavigationAndSearchStore
   @ObservedObject private var globalActivityStore: GlobalActivityStore
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
+  @State private var scopeRevision: UInt64 = 0
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @SceneStorage("forge.v3.destination") private var destinationRaw = DetaillessDestination.bot
+  @SceneStorage("forge.v3.destination") var destinationRaw = DetaillessDestination.bot
     .rawValue
-  @AppStorage("forge.v3.clientMode") private var clientModeRaw = ForgeClientMode.bot.rawValue
+  @AppStorage("forge.v3.clientMode") var clientModeRaw = ForgeClientMode.bot.rawValue
   @SceneStorage("forge.v3.libraryExpanded") private var libraryExpanded = false
-  @State private var activeSubsystemId: String?
-  @State private var settingsTab: SettingsTab = .general
-  @State private var lastNonSettingsDestination: DetaillessDestination = .bot
-  @State private var lastNonSettingsSubsystemId: String?
-  @State private var sidebarCollapsedBeforeSettings: Bool?
-  @State private var backHistory: [ForgeShellHistoryEntry] = []
-  @State private var forwardHistory: [ForgeShellHistoryEntry] = []
-  @State private var isReplayingHistory = false
-  @State private var automationTab: AutomationTab = .workflows
-  @State private var activityFilter: ActivityFilterTab = .all
-  @State private var selectedActivityItemId: String?
-  @State private var selectedTaskItemId: String?
-  @State private var extensionsTab: ExtensionsHubTab = .plugins
+  @State var activeSubsystemId: String?
+  @State var settingsTab: SettingsTab = .general
+  @State var lastNonSettingsDestination: DetaillessDestination = .bot
+  @State var lastNonSettingsSubsystemId: String?
+  @State var lastNonBrowserDestination: DetaillessDestination = .bot
+  @State var sidebarCollapsedBeforeSettings: Bool?
+  @State var backHistory: [ForgeShellHistoryEntry] = []
+  @State var forwardHistory: [ForgeShellHistoryEntry] = []
+  @State var isReplayingHistory = false
+  @State var automationTab: AutomationTab = .workflows
+  @State var selectedTaskItemId: String?
+  @State var extensionsTab: ExtensionsHubTab = .plugins
   @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 236
-  @State private var sidebarCollapsed = true
-  @State private var rightRailPane: ForgeRightRailPane = .none
+  @SceneStorage("forge.v4.sidebarCollapsed") var sidebarCollapsed = true
+  @State var rightRailPane: ForgeRightRailPane = .none
   @State private var activityPanelSelectedId: String?
   @State private var activityReturnMessageId: String?
   @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
-  @State private var summonBotRequest: ForgeBotSummonRequest? = nil
+  @State var summonBotRequest: ForgeBotSummonRequest? = nil
 
   init(model: NativeWorkspace) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._extensionHost = ObservedObject(wrappedValue: model.extensionHost)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
     self._globalActivityStore = ObservedObject(wrappedValue: model.globalActivityStore)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
   }
 
-  private var destination: DetaillessDestination {
+  var destination: DetaillessDestination {
     DetaillessDestination(rawValue: destinationRaw) ?? .bot
   }
 
@@ -64,7 +69,7 @@ struct ForgeShellView: View {
     ForgeClientMode(rawValue: clientModeRaw) ?? .bot
   }
 
-  private var isSettingsSurface: Bool {
+  var isSettingsSurface: Bool {
     activeSubsystemId == nil && destination == .settings
   }
 
@@ -75,7 +80,7 @@ struct ForgeShellView: View {
     )
   }
 
-  private var inspectorVisibleBinding: Binding<Bool> {
+  var inspectorVisibleBinding: Binding<Bool> {
     Binding(
       get: { rightRailPane == .inspector },
       set: { open in
@@ -103,7 +108,7 @@ struct ForgeShellView: View {
 
   private var isActivityPanelOpen: Bool { rightRailPane == .activity }
 
-  private var clientModeBinding: Binding<ForgeClientMode> {
+  var clientModeBinding: Binding<ForgeClientMode> {
     Binding(
       get: { clientMode },
       set: { nextMode in
@@ -117,7 +122,7 @@ struct ForgeShellView: View {
   }
 
   private var showsGlobalActivityCorner: Bool {
-    guard destination != .activity && !isSettingsSurface else { return false }
+    guard !isSettingsSurface else { return false }
     if clientMode == .agent || activeSubsystemId != nil { return true }
     return model.busy || model.cachedGlobalHasActiveOrWaiting
   }
@@ -126,7 +131,7 @@ struct ForgeShellView: View {
     extensionHost.entries.filter { $0.kind == .subsystem && $0.enabled }
   }
 
-  private var currentHistoryEntry: ForgeShellHistoryEntry {
+  var currentHistoryEntry: ForgeShellHistoryEntry {
     ForgeShellHistoryEntry(
       destination: destination,
       threadId: destination == .bot ? model.selectedThreadId : nil,
@@ -151,6 +156,10 @@ struct ForgeShellView: View {
         }
         destinationSurface
           .environment(\.forgeSidebarCollapsed, isSettingsSurface ? false : sidebarCollapsed)
+          .environment(
+            \.forgeReserveActivityCornerSpace,
+            !isActivityPanelOpen && showsGlobalActivityCorner
+          )
           .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
           .layoutPriority(1)
         BrowserSplitDrawerSlot(
@@ -158,6 +167,10 @@ struct ForgeShellView: View {
           isSettingsSurface: isSettingsSurface,
           reduceMotion: reduceMotion, maxAvailableWidth: maxBrowserWidth,
           onSelectDestination: selectDestination,
+          onRestorePreviousDestination: {
+            let target = lastNonBrowserDestination == .browser ? .bot : lastNonBrowserDestination
+            selectDestination(target)
+          },
           onContinueInBot: {
             summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器")
           }
@@ -168,8 +181,14 @@ struct ForgeShellView: View {
             .fill(theme.strokes.hairline.color)
             .frame(width: 0.5)
           ActivityCornerPanelView(
-            model: model,
+            globalActivityStore: model.globalActivityStore,
+            automationStore: model.automationStore,
+            scopedActivityItems: model.cachedScopedActivityItems,
+            globalActivityItems: model.globalActivityItems,
+            liveActivity: model.liveActivity,
+            isBusy: model.busy,
             selectedItemId: $activityPanelSelectedId,
+            onRefreshAutopilot: { await model.refreshPlanningAutopilotStatuses() },
             onClose: {
               rightRailPane = .none
               activityReturnMessageId = nil
@@ -255,15 +274,6 @@ struct ForgeShellView: View {
     case .openSettingsTab(let target):
       settingsTab = target
       selectDestination(.settings)
-    case .openActivityMode(let target):
-      activityFilter = target
-      selectDestination(.activity)
-    case .openActivityItem(let itemId):
-      if !itemId.isEmpty {
-        activityFilter = .all
-        selectedActivityItemId = itemId
-      }
-      selectDestination(.activity)
     case .openTaskItem(let itemId):
       if !itemId.isEmpty {
         selectedTaskItemId = itemId
@@ -333,6 +343,7 @@ struct ForgeShellView: View {
   }
 
   var body: some View {
+    let _ = scopeRevision
     navigationSurface
       .overlay(alignment: .topTrailing) {
         if !isActivityPanelOpen && showsGlobalActivityCorner {
@@ -349,6 +360,18 @@ struct ForgeShellView: View {
       }
       .ignoresSafeArea(.container, edges: .top)
       .overlay { shellOverlays }
+      .onReceive(
+        Publishers.MergeMany([
+          model.$projects.map { _ in () }.eraseToAnyPublisher(),
+          model.$semanticProjects.map { _ in () }.eraseToAnyPublisher(),
+          model.$selectedProjectId.map { _ in () }.eraseToAnyPublisher(),
+          model.$repoId.map { _ in () }.eraseToAnyPublisher(),
+          model.$bots.map { _ in () }.eraseToAnyPublisher(),
+          model.$selectedBotId.map { _ in () }.eraseToAnyPublisher(),
+          model.$selectedThreadId.map { _ in () }.eraseToAnyPublisher(),
+          model.$error.map { _ in () }.eraseToAnyPublisher(),
+        ])
+      ) { _ in scopeRevision &+= 1 }
   }
 
   private var shellOverlays: some View {
@@ -377,167 +400,12 @@ struct ForgeShellView: View {
           isPresented: $commandPaletteShown,
           activeSubsystemId: $activeSubsystemId,
           settingsTab: $settingsTab,
-          activityFilter: $activityFilter,
           extensionsTab: $extensionsTab,
           onSelectDestination: selectDestination
         )
       }
     }
 
-  }
-
-  private func pushHistoryIfNeeded() {
-    guard !isReplayingHistory else { return }
-    let snapshot = currentHistoryEntry
-    guard snapshot.destination != .settings else { return }
-    if backHistory.last != snapshot {
-      backHistory.append(snapshot)
-      if backHistory.count > 30 {
-        backHistory.removeFirst(backHistory.count - 30)
-      }
-    }
-    forwardHistory.removeAll()
-  }
-
-  private func openSubsystem(_ id: String) {
-    if activeSubsystemId != id {
-      pushHistoryIfNeeded()
-    }
-    activeSubsystemId = id
-  }
-
-  private func navigateBack() {
-    guard let previous = backHistory.popLast() else { return }
-    let current = currentHistoryEntry
-    if current.destination != .settings {
-      forwardHistory.append(current)
-    }
-    applyHistoryEntry(previous)
-  }
-
-  private func navigateForward() {
-    guard let next = forwardHistory.popLast() else { return }
-    let current = currentHistoryEntry
-    if current.destination != .settings {
-      backHistory.append(current)
-    }
-    applyHistoryEntry(next)
-  }
-
-  private func applyHistoryEntry(_ entry: ForgeShellHistoryEntry) {
-    isReplayingHistory = true
-    defer { isReplayingHistory = false }
-    if let sub = entry.subsystemId {
-      activeSubsystemId = sub
-      return
-    }
-    selectDestination(entry.destination)
-    if entry.destination == .bot, let threadId = entry.threadId,
-      model.threads.contains(where: { $0.id == threadId })
-    {
-      model.selectThread(threadId)
-    }
-  }
-
-  private func returnFromSettings() {
-    let targetDestination =
-      lastNonSettingsDestination == .settings ? .bot : lastNonSettingsDestination
-    let targetSubsystem = lastNonSettingsSubsystemId
-    if let prevCollapsed = sidebarCollapsedBeforeSettings {
-      sidebarCollapsed = prevCollapsed
-      sidebarCollapsedBeforeSettings = nil
-    }
-    if let sub = targetSubsystem {
-      activeSubsystemId = sub
-      destinationRaw = targetDestination.rawValue
-    } else {
-      selectDestination(targetDestination)
-    }
-  }
-
-  private func selectDestination(_ next: DetaillessDestination) {
-    if next == .settings {
-      if !isSettingsSurface {
-        lastNonSettingsDestination = destination == .settings ? .bot : destination
-        lastNonSettingsSubsystemId = activeSubsystemId
-        sidebarCollapsedBeforeSettings = sidebarCollapsed
-      }
-      if rightRailPane == .activity { rightRailPane = .none }
-    } else {
-      if destination != next || activeSubsystemId != nil {
-        pushHistoryIfNeeded()
-      }
-      lastNonSettingsDestination = next
-      lastNonSettingsSubsystemId = nil
-      if next != .bot {
-        navigationStore.botReturnAnchor = nil
-      }
-    }
-    activeSubsystemId = nil
-    destinationRaw = next.rawValue
-    switch next {
-    case .bot:
-      if model.page != .agent { model.page = .agent }
-    case .requirements:
-      if model.page != .requirement { model.page = .requirement }
-      Task {
-        await model.loadGlobalActivityIfNeeded()
-        if model.repoId != nil { await model.loadPage() }
-      }
-    case .activity:
-      if rightRailPane == .activity { rightRailPane = .none }
-      Task { await model.loadGlobalActivityIfNeeded() }
-    case .project:
-      if model.page != .requirement { model.page = .requirement }
-      Task {
-        await model.loadPage()
-        await model.refreshPlanningAutopilotStatuses()
-      }
-    case .browser:
-      break
-    case .inbox:
-      Task { await model.loadUserRequests() }
-    case .workflows:
-      break
-    case .knowledge:
-      if model.page != .knowledge { model.page = .knowledge }
-      Task { await model.searchKnowledge() }
-    case .plugins:
-      if model.page != .plugins { model.page = .plugins }
-      Task {
-        async let pluginsTask: Void = model.loadPluginsPage()
-        async let catalogTask: Bool? = model.refreshExtensionCatalog()
-        _ = await (pluginsTask, catalogTask)
-      }
-    case .usage:
-      settingsTab = .usage
-      if destination != .settings { destinationRaw = DetaillessDestination.settings.rawValue }
-    case .settings:
-      if model.page != .settings { model.page = .settings }
-    }
-  }
-
-  private var destinationSurface: some View {
-    ForgeShellDestinationSurface(
-      model: model,
-      destination: destination,
-      activeSubsystemId: $activeSubsystemId,
-      backHistory: $backHistory,
-      sidebarCollapsed: $sidebarCollapsed,
-      inspectorVisible: inspectorVisibleBinding,
-      clientMode: clientModeBinding,
-      clientModeRaw: $clientModeRaw,
-      selectedTaskItemId: $selectedTaskItemId,
-      activityFilter: $activityFilter,
-      selectedActivityItemId: $selectedActivityItemId,
-      automationTab: $automationTab,
-      extensionsTab: $extensionsTab,
-      settingsTab: $settingsTab,
-      summonBotRequest: $summonBotRequest,
-      onSelectDestination: selectDestination,
-      onAddLocalProject: chooseLocalProjectFolder,
-      onReturnFromSettings: returnFromSettings
-    )
   }
 
   private func toggleSidebarMode() {
@@ -584,9 +452,10 @@ struct ForgeShellView: View {
       ForgeSidebarContextList(
         model: model,
         destination: destination,
+        isBrowserOpen: rightRailPane == .browser || destination == .browser,
         activeSubsystemId: activeSubsystemId,
         enabledSubsystems: enabledSubsystems,
-        pendingInboxCount: model.cachedPendingDecisionCards.count,
+        pendingDecisionCount: model.cachedPendingDecisionCards.count,
         runningCount: model.cachedGlobalRunningCount,
         libraryExpanded: $libraryExpanded,
         onSelectDestination: selectDestination,
@@ -608,20 +477,9 @@ struct ForgeShellView: View {
       // Pinned slim Settings footer + optional error dot
       ShellSidebarSettingsFooter(
         isSettingsSurface: isSettingsSurface,
-        error: $model.error,
+        error: Binding(get: { model.error }, set: { model.error = $0 }),
         onSelectSettings: { selectDestination(.settings) }
       )
-    }
-  }
-
-  private func chooseLocalProjectFolder() {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.allowsMultipleSelection = false
-    panel.prompt = "添加项目"
-    if panel.runModal() == .OK, let url = panel.url {
-      Task { await model.registerProject(path: url.path, openConversation: false) }
     }
   }
 }

@@ -2,8 +2,14 @@ import SwiftUI
 
 /// Connections & brokered identity vault (#649 C06, #288).
 struct SettingsConnectionsSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace) {
+    self.model = model
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+  }
 
   @State private var showEnrollForm = false
   @State private var enrollOrigin = ""
@@ -36,7 +42,9 @@ struct SettingsConnectionsSection: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 20) {
+    VStack(alignment: .leading, spacing: 24) {
+      SettingsLocalVaultSection(model: model)
+
       ForgeOpenSection(
         "代理凭据库（Brokered Credential Vault）",
         subtitle: "统一管理外部服务的身份连接与会话绑定；明文密码与会话 Cookie 隔离在本地代理层，模型与工作流无法读取。"
@@ -51,12 +59,12 @@ struct SettingsConnectionsSection: View {
             Task { await model.loadBrokeredCredentials() }
           }
           .buttonStyle(.forgeSecondary)
-          .disabled(model.brokeredCredentialsLoading)
+          .disabled(settingsStore.brokeredCredentialsLoading)
 
           Spacer()
         }
 
-        if let err = model.brokeredCredentialsError, !err.isEmpty {
+        if let err = settingsStore.brokeredCredentialsError, !err.isEmpty {
           Text(err)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
@@ -66,7 +74,7 @@ struct SettingsConnectionsSection: View {
           enrollCredentialForm
         }
 
-        if model.brokeredCredentialsLoading && model.brokeredCredentials.isEmpty {
+        if settingsStore.brokeredCredentialsLoading && settingsStore.brokeredCredentials.isEmpty {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
             Text("正在加载凭据列表…")
@@ -74,13 +82,14 @@ struct SettingsConnectionsSection: View {
               .foregroundStyle(theme.ink.secondary.color)
           }
           .padding(.vertical, 8)
-        } else if model.brokeredCredentials.isEmpty {
+        } else if settingsStore.brokeredCredentials.isEmpty {
           ForgeInlineEmptyNotice("尚未登记代理凭据连接。点击上方「登记新凭据连接」添加 OAuth、浏览器会话或邮箱连接。")
         } else {
           ForgeListContainer {
-            ForEach(Array(model.brokeredCredentials.enumerated()), id: \.element.id) { idx, item in
+            ForEach(Array(settingsStore.brokeredCredentials.enumerated()), id: \.element.id) {
+              idx, item in
               ForgeListRow(
-                showDivider: idx < model.brokeredCredentials.count - 1, verticalPadding: 10
+                showDivider: idx < settingsStore.brokeredCredentials.count - 1, verticalPadding: 10
               ) {
                 HStack(alignment: .top, spacing: 12) {
                   VStack(alignment: .leading, spacing: 4) {
@@ -121,7 +130,7 @@ struct SettingsConnectionsSection: View {
                         }
                       }
                       .buttonStyle(.forgeSecondary)
-                      .disabled(model.brokeredCredentialsLoading)
+                      .disabled(settingsStore.brokeredCredentialsLoading)
 
                       Button("吊销") {
                         Task {
@@ -130,7 +139,7 @@ struct SettingsConnectionsSection: View {
                         }
                       }
                       .buttonStyle(.forgeDestructive)
-                      .disabled(model.brokeredCredentialsLoading)
+                      .disabled(settingsStore.brokeredCredentialsLoading)
                     }
                   }
                 }
@@ -237,7 +246,7 @@ struct SettingsConnectionsSection: View {
         .disabled(
           enrollOrigin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || enrollProvider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || model.brokeredCredentialsLoading
+            || settingsStore.brokeredCredentialsLoading
         )
       }
     }
@@ -252,9 +261,15 @@ struct SettingsConnectionsSection: View {
 /// Reusable modal sheet so Credential Vault can be opened directly from Workflows,
 /// Extensions, Command Palette, or any contextual surface—not only inside Settings.
 struct CredentialVaultSheet: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @Environment(\.dismiss) private var dismiss
   @Environment(\.forgeTheme) private var theme
+
+  init(model: NativeWorkspace) {
+    self.model = model
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -264,8 +279,10 @@ struct CredentialVaultSheet: View {
         Text("凭据管理")
           .font(.system(size: 16, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-        if !model.brokeredCredentials.isEmpty {
-          ForgeMetaBadge(text: "\(model.brokeredCredentials.count) 项", tone: .neutral)
+        let totalCredentials =
+          settingsStore.localVaultEntries.count + settingsStore.brokeredCredentials.count
+        if totalCredentials > 0 {
+          ForgeMetaBadge(text: "\(totalCredentials) 项", tone: .neutral)
         }
         Spacer()
         Button("前往设置页") {
@@ -290,7 +307,9 @@ struct CredentialVaultSheet: View {
     .padding(20)
     .frame(width: 660)
     .task {
-      await model.loadBrokeredCredentials()
+      async let vaultTask: Void = model.loadLocalVaultState()
+      async let brokeredTask: Void = model.loadBrokeredCredentials()
+      _ = await (vaultTask, brokeredTask)
     }
   }
 }

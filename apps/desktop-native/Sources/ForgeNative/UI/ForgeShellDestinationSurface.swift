@@ -1,9 +1,10 @@
+import ForgeBrowserHost
 import ForgeExtensionHost
 import SwiftUI
 
 /// Routes the active destination or direct Subsystem host inside `ForgeShellView`.
 struct ForgeShellDestinationSurface: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
   let destination: DetaillessDestination
   @Binding var activeSubsystemId: String?
   @Binding var backHistory: [ForgeShellHistoryEntry]
@@ -12,8 +13,6 @@ struct ForgeShellDestinationSurface: View {
   let clientMode: Binding<ForgeClientMode>
   @Binding var clientModeRaw: String
   @Binding var selectedTaskItemId: String?
-  @Binding var activityFilter: ActivityFilterTab
-  @Binding var selectedActivityItemId: String?
   @Binding var automationTab: AutomationTab
   @Binding var extensionsTab: ExtensionsHubTab
   @Binding var settingsTab: SettingsTab
@@ -49,26 +48,16 @@ struct ForgeShellDestinationSurface: View {
           onContinueInBot: {
             summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务")
           })
-      case .activity:
-        ActivityWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          filter: $activityFilter,
-          selectedItemId: $selectedActivityItemId,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "活动")
-          },
-          onContinueTask: { requirementId in
-            guard await model.prepareGlobalTaskConversation(requirementId) else { return false }
-            clientModeRaw = ForgeClientMode.bot.rawValue
-            onSelectDestination(.bot)
-            return true
-          }
-        )
       case .project:
         ProjectWorkspaceView(
-          model: model,
+          projectCatalogStore: model.projectCatalogStore,
+          projects: model.projects,
+          activeProject: model.project,
+          activeProjectDisplayName: model.semanticProject?.displayName,
           sidebarCollapsed: $sidebarCollapsed,
+          onRefresh: { await model.refresh() },
+          onOpenProject: { repoId in model.openProject(repoId) },
+          onRemoveProject: { repoId in model.removeProjectFromList(repoId) },
           onAddLocalProject: onAddLocalProject,
           onContinueInBot: { prompt in
             summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "项目")
@@ -82,17 +71,14 @@ struct ForgeShellDestinationSurface: View {
             summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "浏览器")
           }
         )
-      case .inbox:
-        InboxWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "收件箱")
-          }
-        )
       case .workflows:
         WorkflowsWorkspaceView(
-          model: model, tab: $automationTab,
+          model: model,
+          repoId: model.repoId,
+          activeAutopilotItems: model.cachedScopedActivityItems.filter {
+            $0.actuallyRunning || $0.status == .waitingDecision
+          },
+          tab: $automationTab,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in
             summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "工作流")
@@ -112,13 +98,6 @@ struct ForgeShellDestinationSurface: View {
           model: model,
           sidebarCollapsed: $sidebarCollapsed,
           tab: $extensionsTab
-        )
-      case .usage:
-        SettingsWorkspaceView(
-          model: model,
-          sidebarCollapsed: $sidebarCollapsed,
-          tab: .constant(.usage),
-          onBackToApp: onReturnFromSettings
         )
       case .settings:
         SettingsWorkspaceView(

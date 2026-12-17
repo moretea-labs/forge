@@ -53,14 +53,14 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
   }
 
   /// Rule 1a: Prevent further `@Published` bloat on monolithic `NativeWorkspace`.
-  /// Baseline on 2026-12-13: 23 `@Published` properties (down from 107 via AgentStreamState + 13 domain stores).
+  /// Tightened from 23 -> 16 -> 15 -> 14 -> 13 -> 11 after migrating `page` and `conversationScrollRequest` into `NavigationAndSearchStore`.
   func testNativeWorkspacePublishedPropertyRatchet() throws {
     let file = forgeNativeRoot.appendingPathComponent("NativeWorkspace.swift")
     let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
     let count = code.components(separatedBy: "@Published").count - 1
     XCTAssertLessThanOrEqual(
-      count, 23,
-      "Do not add new @Published properties to monolithic NativeWorkspace (found \(count), ratchet 23). Put new state in a domain store."
+      count, 11,
+      "Do not add new @Published properties to monolithic NativeWorkspace (found \(count), ratchet 11). Put new state in a domain store."
     )
     XCTAssertFalse(code.contains("@Published var streamedAnswer"))
     XCTAssertFalse(code.contains("@Published var streamedReasoning"))
@@ -68,7 +68,7 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
   }
 
   /// Rule 1b: Prevent new UI files from subscribing directly to monolithic `NativeWorkspace`.
-  /// Baseline tightened from 34 (naive substring) to 22 exact `@ObservedObject ...: NativeWorkspace` files.
+  /// Tightened from 34 -> 22 -> 17 -> 16 -> 15 -> 11 -> 10 -> 9 -> 8 -> 7 -> 6 -> 5 -> 4 -> 3 -> 2 -> 1 -> 0 exact `@ObservedObject ...: NativeWorkspace` files.
   func testNativeWorkspaceObserverSpreadRatchet() throws {
     let regexPattern =
       #"@ObservedObject\s+(?:private\s+|fileprivate\s+|internal\s+)?"#
@@ -83,8 +83,8 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       }
     }
     XCTAssertLessThanOrEqual(
-      observingFiles.count, 22,
-      "Do not bind new views directly to monolithic NativeWorkspace (found \(observingFiles.count) files, ratchet 22)."
+      observingFiles.count, 0,
+      "Do not bind new views directly to monolithic NativeWorkspace (found \(observingFiles.count) files, ratchet 0)."
     )
   }
 
@@ -181,44 +181,15 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       }
     }
     XCTAssertLessThanOrEqual(
-      count, 21,
-      "HL-02: Do not add new global `busy` guards (found \(count), ratchet 21). Scope execution state by threadId/botId."
+      count, 10,
+      "HL-02: Do not add new global `busy` guards (found \(count), ratchet 10). Scope execution state by threadId/botId."
     )
   }
 
   /// Rule 5: File-size & god-object budget.
   /// Any new file must be <= 500 lines; existing large files are capped by a shrink-only ratchet.
   func testFileLineCountBudgets() throws {
-    let legacyRatchets: [String: Int] = [
-      "ForgeNative/DesignSystem/ForgeIcon.swift": 1030,
-      "ForgeNative/DesignSystem/ForgeSurfacePrimitives.swift": 805,
-      "ForgeNative/UI/ForgeShellView.swift": 745,
-      "ForgeNative/UI/BotChatView.swift": 755,
-      "ForgeNative/UI/ActivityWorkspaceView.swift": 755,
-      "ForgeNative/NativeWorkspace+SemanticRecords.swift": 680,
-      "ForgeNative/NativeWorkspace+InboxAndRefresh.swift": 680,
-      "ForgeNative/UI/ExtensionsHubSection.swift": 670,
-      "ForgeNative/NativeWorkspace+AgentProfilesAndPlugins.swift": 675,
-      "ForgeNative/NativeWorkspace.swift": 710,
-      "ForgeNative/NativeWorkspace+Execution.swift": 665,
-      "ForgeNative/NativeWorkspace+ThreadManagement.swift": 575,
-      "ForgeNative/UI/BotComposerPanel.swift": 660,
-      "ForgeNative/UI/AgentSessionView.swift": 655,
-      "ForgeNative/UI/BotInspectorPanel.swift": 640,
-      "ForgeNative/UI/LibraryWorkspaceViews.swift": 600,
-      "ForgeNative/DesignSystem/ForgeTheme.swift": 600,
-      "ForgeNative/WorkspaceModels.swift": 580,
-      "ForgeNative/NativeWorkspace+Autopilot.swift": 570,
-      "ForgeExtensionHost/ForgeContentParser.swift": 535,
-      "ForgeNative/WorkflowGovernanceModels.swift": 525,
-      "ForgeNative/RuntimeAndExtensionModels.swift": 545,
-      "ForgeNative/DesignSystem/ForgeMascotIconRenderer.swift": 790,
-      "ForgeNative/UI/ForgeBotMascotView.swift": 905,
-      "ForgeNative/UI/ForgeShellMicroViews.swift": 510,
-      "ForgeNative/UI/InboxWorkspaceView.swift": 505,
-      "ForgeNative/UI/RequirementDetailSheet.swift": 535,
-      "ForgeNative/UI/WorkflowsWorkspaceView.swift": 515,
-    ]
+    let legacyRatchets: [String: Int] = [:]
     let defaultCap = 500
     let allSources = try swiftFiles(under: forgeNativeRoot) + swiftFiles(under: extensionHostRoot)
     for file in allSources {

@@ -79,23 +79,31 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(fcrSource.contains("ForgeRenderedImageBlock"))
     XCTAssertTrue(fcrSource.contains("NSSavePanel"))
 
-    let inspectorPath = URL(fileURLWithPath: #filePath)
+    let uiDir = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("Sources/ForgeNative/UI/BotInspectorPanel.swift")
-    let inspectorSource = try String(contentsOf: inspectorPath, encoding: .utf8)
+      .appendingPathComponent("Sources/ForgeNative/UI")
+    let inspectorSource =
+      try String(
+        contentsOf: uiDir.appendingPathComponent("BotInspectorPanel.swift"), encoding: .utf8)
+      + "\n"
+      + (try String(
+        contentsOf: uiDir.appendingPathComponent("BotInspectorPanel+Attachments.swift"),
+        encoding: .utf8))
     XCTAssertTrue(inspectorSource.contains("已失效"))
     XCTAssertTrue(inspectorSource.contains("NSSavePanel"))
   }
 
   func testActivityDetailSurfacesAutopilotObservabilityFields() throws {
-    let actPath = URL(fileURLWithPath: #filePath)
+    let uiRoot = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("Sources/ForgeNative/UI/ActivityWorkspaceView.swift")
-    let actSource = try String(contentsOf: actPath, encoding: .utf8)
+      .appendingPathComponent("Sources/ForgeNative/UI")
+    let actSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("TaskRuntimeObservationSection.swift"),
+      encoding: .utf8)
     XCTAssertTrue(actSource.contains("Forge Autopilot"))
     XCTAssertTrue(actSource.contains("未知 (Stale)"))
     XCTAssertTrue(actSource.contains("pendingProcessId"))
@@ -302,9 +310,14 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
         encoding: .utf8
       ))
 
+    let destinationSurfaceSource = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeShellDestinationSurface.swift"),
+      encoding: .utf8)
     // 1. Settings hides main sidebar and provides dedicated full-takeover Settings sidebar with Back to app
     XCTAssertTrue(shellSource.contains("if !sidebarCollapsed && !isSettingsSurface"))
-    XCTAssertTrue(shellSource.contains("onBackToApp: returnFromSettings"))
+    XCTAssertTrue(
+      shellSource.contains("onBackToApp: returnFromSettings")
+        || destinationSurfaceSource.contains("onBackToApp: onReturnFromSettings"))
     let microViewsSource = try String(
       contentsOf: uiRoot.appendingPathComponent("ForgeShellMicroViews.swift"), encoding: .utf8)
     XCTAssertTrue(
@@ -350,5 +363,56 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
 
     workspace.togglePinThread(initialId)
     XCTAssertNil(workspace.threads.first(where: { $0.id == initialId })?.isPinned)
+  }
+
+  func testBotHeaderModeToggleNewThreadAndSingleAnchorPopovers() throws {
+    let uiRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    let botHeader = try String(
+      contentsOf: uiRoot.appendingPathComponent("BotChatView+Header.swift"), encoding: .utf8)
+    let routing = try String(
+      contentsOf: uiRoot.appendingPathComponent("BotComposerPanel+Routing.swift"), encoding: .utf8)
+    let agentView = try String(
+      contentsOf: uiRoot.appendingPathComponent("AgentSessionView.swift"), encoding: .utf8)
+    let shell = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeShellView.swift"), encoding: .utf8)
+
+    XCTAssertTrue(botHeader.contains("bot.header.modeToggle"))
+    XCTAssertTrue(botHeader.contains("bot.header.newThread"))
+    XCTAssertTrue(botHeader.contains("bot.header.threadHistory"))
+    XCTAssertFalse(routing.contains("切换到 Agent 工作台"))
+    XCTAssertTrue(agentView.contains("AgentReturnToBotPill(botName: anchor?.botName ?? model.activeBot.name)"))
+    XCTAssertTrue(shell.contains(#"@SceneStorage("forge.v4.sidebarCollapsed")"#))
+  }
+
+  func testBrowserWorkbenchUnificationAndOverflowMenu() throws {
+    let uiRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ForgeNative/UI")
+
+    let sidebarNav = try String(
+      contentsOf: uiRoot.appendingPathComponent("ForgeSidebarNavigationSections.swift"),
+      encoding: .utf8)
+    let browserSlot = try String(
+      contentsOf: uiRoot.appendingPathComponent("BrowserSplitDrawerSlot.swift"), encoding: .utf8)
+    let browserView = try String(
+      contentsOf: uiRoot.appendingPathComponent("BrowserWorkspaceView.swift"), encoding: .utf8)
+    let browserTools = try String(
+      contentsOf: uiRoot.appendingPathComponent("BrowserPageToolsMenu.swift"), encoding: .utf8)
+
+    XCTAssertTrue(sidebarNav.contains("isBrowserOpen"))
+    XCTAssertTrue(sidebarNav.contains("onToggleHidden: onToggleHidden"))
+    XCTAssertTrue(sidebarNav.contains("onRemove: onRemove"))
+    XCTAssertTrue(browserSlot.contains("onRestorePreviousDestination"))
+    XCTAssertFalse(browserView.contains("BrowserBookmarksToolbarButton("))
+    XCTAssertFalse(browserView.contains("BrowserHistoryToolbarButton("))
+    XCTAssertFalse(browserView.contains("BrowserDownloadsToolbarButton("))
+    XCTAssertTrue(browserTools.contains("browser.header.overflowMenu"))
   }
 }

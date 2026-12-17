@@ -83,12 +83,36 @@ struct ForgeMascotPickerGallery: View {
 
 /// Clean zero-prose Bot management & defaults (#649 C06).
 struct SettingsBotSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
+  let bots: [ForgeBotProfile]
+  let selectedBotId: String
+  let projects: [ForgeProject]
+  let runningBotIds: Set<String>
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
+  @ObservedObject private var projectCatalogStore: ProjectCatalogStore
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @AppStorage("forge.v3.clientMode") private var clientModeRaw = ForgeClientMode.bot.rawValue
   @State private var editingBot: ForgeBotProfile?
   @State private var creatingBot = false
   @State private var pendingDeleteBotId: String?
   @Environment(\.forgeTheme) private var theme
+
+  init(
+    model: NativeWorkspace,
+    bots: [ForgeBotProfile],
+    selectedBotId: String,
+    projects: [ForgeProject],
+    runningBotIds: Set<String>
+  ) {
+    self.model = model
+    self.bots = bots
+    self.selectedBotId = selectedBotId
+    self.projects = projects
+    self.runningBotIds = runningBotIds
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+    self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+  }
 
   private var clientModeBinding: Binding<ForgeClientMode> {
     Binding(
@@ -104,7 +128,7 @@ struct SettingsBotSection: View {
           Text("Bot 实例管理")
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
-          ForgeMetaBadge(text: "\(model.bots.count)", tone: .neutral)
+          ForgeMetaBadge(text: "\(bots.count)", tone: .neutral)
           Spacer()
           Button {
             creatingBot = true
@@ -121,21 +145,23 @@ struct SettingsBotSection: View {
         let threadCounts = model.threadCountsByBot()
         let projectNameByRepoId: [String: String] = {
           var map: [String: String] = [:]
-          for project in model.projects where map[project.repoId] == nil {
+          for project in projects where map[project.repoId] == nil {
             map[project.repoId] = project.displayName
           }
           return map
         }()
         ForgeListContainer {
-          ForEach(Array(model.bots.enumerated()), id: \.element.id) { index, bot in
-            let isSelected = bot.id == model.selectedBotId
+          ForEach(Array(bots.enumerated()), id: \.element.id) { index, bot in
+            let isSelected = bot.id == selectedBotId
+            let isRunning = runningBotIds.contains(bot.id)
             let threadCount = threadCounts[bot.id] ?? 0
             let pendingCount = model.pendingDecisionCount(forBot: bot.id)
+            let expertiseBadge = botExpertiseBadgeText(for: bot)
 
-            ForgeListRow(showDivider: index < model.bots.count - 1) {
+            ForgeListRow(showDivider: index < bots.count - 1) {
               HStack(spacing: 12) {
                 ForgeBotMascotView(
-                  isTyping: isSelected && model.busy,
+                  isTyping: isRunning,
                   overrideStyle: bot.mascotStyle,
                   scale: 0.32
                 )
@@ -156,6 +182,10 @@ struct SettingsBotSection: View {
                     }
                     if let role = bot.roleSummary, !role.isEmpty {
                       ForgeMetaBadge(text: role, tone: .neutral)
+                    }
+                    if let expertiseBadge {
+                      ForgeMetaBadge(text: expertiseBadge, tone: .neutral)
+                        .help(botExpertiseTooltip(for: bot))
                     }
                   }
 
@@ -204,13 +234,17 @@ struct SettingsBotSection: View {
                 .help("配置 Bot 形象、提示词与默认模型")
                 .accessibilityIdentifier("settings.bot.edit.\(bot.id)")
 
-                if !bot.isDefault && model.bots.count > 1 {
+                if !bot.isDefault && bots.count > 1 {
                   if pendingDeleteBotId == bot.id {
                     Button("确认删除") {
                       _ = model.deleteBot(bot.id)
                       pendingDeleteBotId = nil
                     }
-                    .buttonStyle(.forgeSecondary)
+                    .buttonStyle(.forgeDestructive)
+                    Button("取消") {
+                      pendingDeleteBotId = nil
+                    }
+                    .buttonStyle(.forgeGhost)
                   } else {
                     Button {
                       pendingDeleteBotId = bot.id
@@ -274,51 +308,65 @@ struct SettingsBotSection: View {
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         ForgeMetaBadge(
-          text: model.repositoryAccessMode == "full_access" ? "完全访问" : "请求确认",
-          tone: model.repositoryAccessMode == "full_access" ? .caution : .positive
+          text: projectCatalogStore.repositoryAccessMode == "full_access" ? "完全访问" : "请求确认",
+          tone: projectCatalogStore.repositoryAccessMode == "full_access" ? .caution : .positive
         )
       }
     }
     .sheet(isPresented: $creatingBot) {
       BotEditorSheet(
         input: BotEditorInput(
-          bots: model.bots,
-          apiProfiles: model.localApiSettings?.profiles ?? [],
-          codexSignedIn: model.codexChatgptStatus?.signedIn == true,
-          projects: model.projects
+          bots: bots,
+          apiProfiles: settingsStore.localApiSettings?.profiles ?? [],
+          codexSignedIn: settingsStore.codexChatgptStatus?.signedIn == true,
+          projects: projects
         ),
         editingBot: nil,
-        onSave: { name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
-          _ = model.createBot(
-            name: name, mascotStyle: style, roleSummary: role,
-            systemInstructions: instructions, defaultProvider: provider,
-            defaultModel: defaultModel, defaultRepoId: repoId,
-            boundWorkspaceIds: workspaceIds.isEmpty ? nil : workspaceIds
-          )
-        },
+        onSave: { _ = model.createBot(from: $0) },
         onDismiss: { creatingBot = false }
       )
     }
     .sheet(item: $editingBot) { bot in
       BotEditorSheet(
         input: BotEditorInput(
-          bots: model.bots,
-          apiProfiles: model.localApiSettings?.profiles ?? [],
-          codexSignedIn: model.codexChatgptStatus?.signedIn == true,
-          projects: model.projects
+          bots: bots,
+          apiProfiles: settingsStore.localApiSettings?.profiles ?? [],
+          codexSignedIn: settingsStore.codexChatgptStatus?.signedIn == true,
+          projects: projects
         ),
         editingBot: bot,
-        onSave: { name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
-          model.updateBot(
-            bot.id, name: name, mascotStyle: style, roleSummary: .some(role),
-            systemInstructions: .some(instructions), defaultProvider: .some(provider),
-            defaultModel: .some(defaultModel), defaultRepoId: .some(repoId),
-            boundWorkspaceIds: .some(workspaceIds.isEmpty ? nil : workspaceIds)
-          )
-        },
+        onSave: { model.updateBot(bot.id, from: $0) },
         onDelete: { model.deleteBot(bot.id) },
         onDismiss: { editingBot = nil }
       )
     }
+  }
+
+  private func botExpertiseBadgeText(for bot: ForgeBotProfile) -> String? {
+    guard let overrides = bot.expertise, !overrides.isEmpty else { return nil }
+    let preferred = ForgeExpertise.allCases.filter { overrides[$0.rawValue] == .preferred }
+    if !preferred.isEmpty {
+      return "优先：\(preferred.map(\.title).joined(separator: "·"))"
+    }
+    let activeCount = ForgeExpertise.allCases.filter {
+      bot.effectiveExpertisePreference(for: $0) != .manual
+    }.count
+    return activeCount == 0 ? "专业方法：仅手动" : "专业方法：\(activeCount) 项"
+  }
+
+  private func botExpertiseTooltip(for bot: ForgeBotProfile) -> String {
+    let prefs = Dictionary(
+      uniqueKeysWithValues: ForgeExpertise.allCases.map {
+        ($0.rawValue, bot.effectiveExpertisePreference(for: $0))
+      }
+    )
+    return ForgeBotProfile.effectiveExpertiseSummary(
+      preferences: prefs,
+      isDefault: bot.isDefault,
+      hasCustomInstructions: !(bot.systemInstructions ?? "").trimmingCharacters(
+        in: .whitespacesAndNewlines
+      ).isEmpty,
+      boundWorkspaceCount: bot.boundWorkspaceIds?.count ?? 0
+    )
   }
 }

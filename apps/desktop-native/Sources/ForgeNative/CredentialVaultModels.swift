@@ -268,6 +268,207 @@ extension NativeWorkspace {
       brokeredCredentialsError = "吊销凭据连接失败：\(error.localizedDescription)"
     }
   }
+}
+
+struct LocalVaultStatusSnapshot: Equatable {
+  let nativeOwnerAttached: Bool
+  let unlocked: Bool
+  let expiresAt: String?
+  let keychainStatus: String
+  let entryCount: Int
+
+  var expiresSummary: String? {
+    guard unlocked, let expiresAt, !expiresAt.isEmpty else { return nil }
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let date = parser.date(from: expiresAt) ?? ISO8601DateFormatter().date(from: expiresAt)
+    guard let date else { return nil }
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm"
+    return "有效至 \(f.string(from: date))"
+  }
+
+  var keychainLabel: String {
+    switch keychainStatus.lowercased() {
+    case "ready": return "Keychain 就绪"
+    case "locked": return "Keychain 已锁定"
+    case "not_initialized": return "Keychain 未初始化"
+    case "access_denied": return "Keychain 访问受限"
+    default: return keychainStatus
+    }
+  }
+}
+
+struct LocalVaultEntryItem: Identifiable, Equatable {
+  let id: String
+  let origin: String
+  let account: String
+  let kind: String
+  let createdAt: String?
+  let updatedAt: String?
+
+  var kindLabel: String {
+    switch kind {
+    case "password": return "密码"
+    case "totp_seed": return "TOTP 密钥"
+    case "api_token": return "API Token"
+    default: return kind
+    }
+  }
+
+  var updatedSummary: String? {
+    guard let updatedAt, !updatedAt.isEmpty else { return nil }
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let date = parser.date(from: updatedAt) ?? ISO8601DateFormatter().date(from: updatedAt)
+    guard let date else { return nil }
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd HH:mm"
+    return "更新于 \(f.string(from: date))"
+  }
+}
+
+extension NativeWorkspace {
+  nonisolated static func localVaultState(_ raw: [String: Any]) -> (
+    status: LocalVaultStatusSnapshot,
+    entries: [LocalVaultEntryItem]
+  ) {
+    let vault = (raw["localVault"] as? [String: Any]) ?? [:]
+    let entryCount = (raw["entryCount"] as? NSNumber)?.intValue ?? 0
+    let status = LocalVaultStatusSnapshot(
+      nativeOwnerAttached: (vault["nativeOwnerAttached"] as? Bool) ?? false,
+      unlocked: (vault["unlocked"] as? Bool) ?? false,
+      expiresAt: vault["expiresAt"] as? String,
+      keychainStatus: (raw["keychainStatus"] as? String) ?? "unknown",
+      entryCount: entryCount
+    )
+    let rows = (raw["entries"] as? [[String: Any]]) ?? []
+    let entries = rows.compactMap { row -> LocalVaultEntryItem? in
+      guard let id = row["id"] as? String, !id.isEmpty,
+        let origin = row["origin"] as? String, !origin.isEmpty,
+        let account = row["account"] as? String, !account.isEmpty
+      else { return nil }
+      return LocalVaultEntryItem(
+        id: id,
+        origin: origin,
+        account: account,
+        kind: (row["kind"] as? String) ?? "password",
+        createdAt: row["createdAt"] as? String,
+        updatedAt: row["updatedAt"] as? String
+      )
+    }
+    return (status, entries)
+  }
+
+  @MainActor
+  func loadLocalVaultState() async {
+    localVaultLoading = true
+    defer { localVaultLoading = false }
+    do {
+      let dict = try await ForgeBridge.request("read_local_vault_state", [:])
+      let parsed = Self.localVaultState(dict)
+      localVaultStatus = parsed.status
+      localVaultEntries = parsed.entries
+      localVaultError = nil
+    } catch {
+      localVaultError = "读取本地凭据库状态失败：\(error.localizedDescription)"
+    }
+  }
+
+  @MainActor
+  func unlockLocalVault(ttlMinutes: Int = 60) async {
+    localVaultLoading = true
+    defer { localVaultLoading = false }
+    do {
+      let dict = try await ForgeBridge.request(
+        "local_vault_control",
+        ["operation": "unlock", "ttlMinutes": ttlMinutes]
+      )
+      let parsed = Self.localVaultState(dict)
+      localVaultStatus = parsed.status
+      localVaultEntries = parsed.entries
+      localVaultError = nil
+      localVaultNotice = "本地凭据库已解锁"
+    } catch {
+      localVaultError = "解锁本地凭据库失败：\(error.localizedDescription)"
+    }
+  }
+
+  @MainActor
+  func lockLocalVault() async {
+    localVaultLoading = true
+    defer { localVaultLoading = false }
+    do {
+      let dict = try await ForgeBridge.request(
+        "local_vault_control",
+        ["operation": "lock"]
+      )
+      let parsed = Self.localVaultState(dict)
+      localVaultStatus = parsed.status
+      localVaultEntries = parsed.entries
+      localVaultError = nil
+      localVaultNotice = "本地凭据库已手动锁定"
+    } catch {
+      localVaultError = "锁定本地凭据库失败：\(error.localizedDescription)"
+    }
+  }
+
+  @MainActor
+  func upsertLocalVaultEntry(
+    origin: String,
+    account: String,
+    kind: String = "password",
+    secret: String,
+    authorize: Bool = true
+  ) async -> Bool {
+    localVaultLoading = true
+    defer { localVaultLoading = false }
+    do {
+      let dict = try await ForgeBridge.request(
+        "local_vault_control",
+        [
+          "operation": "upsert",
+          "origin": origin.trimmingCharacters(in: .whitespacesAndNewlines),
+          "account": account.trimmingCharacters(in: .whitespacesAndNewlines),
+          "kind": kind,
+          "secret": secret,
+          "authorize": authorize,
+        ]
+      )
+      let parsed = Self.localVaultState(dict)
+      localVaultStatus = parsed.status
+      localVaultEntries = parsed.entries
+      localVaultError = nil
+      let wasUpdated = (dict["updated"] as? Bool) ?? false
+      localVaultNotice = wasUpdated ? "已覆盖更新本地凭据" : "已保存至本地凭据库"
+      if authorize {
+        await loadBrokeredCredentials()
+      }
+      return true
+    } catch {
+      localVaultError = "保存本地凭据失败：\(error.localizedDescription)"
+      return false
+    }
+  }
+
+  @MainActor
+  func deleteLocalVaultEntry(id: String) async {
+    localVaultLoading = true
+    defer { localVaultLoading = false }
+    do {
+      let dict = try await ForgeBridge.request(
+        "local_vault_control",
+        ["operation": "delete", "id": id]
+      )
+      let parsed = Self.localVaultState(dict)
+      localVaultStatus = parsed.status
+      localVaultEntries = parsed.entries
+      localVaultError = nil
+      localVaultNotice = "已删除本地凭据条目"
+    } catch {
+      localVaultError = "删除本地凭据失败：\(error.localizedDescription)"
+    }
+  }
 
   @MainActor
   func runLocalSecurityScan() async {

@@ -229,9 +229,9 @@ extension RequirementsWorkspaceView {
     let plan = TaskActionPlan.forDimensions(activity.dimensions)
     switch plan.primary.kind {
     case .handleDecision:
-      ForgeWindowRouter.shared.send(.navigateDestination(.inbox))
+      selectedTaskId = item.id
     case .viewProgress, .reviewDeliverables:
-      ForgeWindowRouter.shared.openActivityItem(activity.id)
+      selectedTaskId = item.id
     case .verifyStatus:
       refreshCurrentScope()
     default:

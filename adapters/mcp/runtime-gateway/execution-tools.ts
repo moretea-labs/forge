@@ -15,6 +15,7 @@ import { readControllerResult, searchControllerResult } from '../../../src/runti
 import { resumeExecutionJobAfterApproval } from '../../../src/runtime/execution/jobs/store';
 import { principalFor, requireSession } from '../../../src/runtime/control-plane/execution/session-execution-support';
 import { resolveRepositorySelection } from '../../../src/runtime/repositories/registry';
+import { result } from './result-adapter';
 
 function definition(
   name: string,
@@ -85,14 +86,6 @@ export const executionToolDefinitions: McpToolDefinition[] = [
 ];
 
 const executionToolNames = new Set(executionToolDefinitions.map((tool) => tool.name));
-
-function result(value: Record<string, unknown>, isError = false): CallToolResult {
-  return {
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    structuredContent: value,
-    ...(isError ? { isError: true } : {}),
-  };
-}
 
 function failure(error: unknown): CallToolResult {
   const message = error instanceof Error ? error.message : String(error);

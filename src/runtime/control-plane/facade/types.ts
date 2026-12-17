@@ -3,13 +3,13 @@ import type {
   FacadeDetailLevel,
   EvidenceRef,
   SuggestedNextAction,
-} from '../../../../packages/kernel/engineering/domain/types';
+} from '../../../../packages/kernel/engineering/api/index';
 export type {
   FacadeDetailLevel,
   EvidenceRef,
   SuggestedNextAction,
   PolicyDecision,
-} from '../../../../packages/kernel/engineering/domain/types';
+} from '../../../../packages/kernel/engineering/api/index';
 import {
   TERMINAL_PLAN_CONTRACT_STATUSES,
   type PlanContractStatus,
@@ -96,11 +96,11 @@ export {
 import type { HandoffStatus } from '../../../../packages/protocols/handoff/index';
 
 // Shared Facade/check types.
-export { VERIFICATION_OUTCOMES } from '../../../../packages/kernel/engineering/domain/types';
+export { VERIFICATION_OUTCOMES } from '../../../../packages/kernel/engineering/api/index';
 export type {
   VerificationOutcome,
   VerificationRecord,
-} from '../../../../packages/kernel/engineering/domain/types';
+} from '../../../../packages/kernel/engineering/api/index';
 
 export const HANDOFF_CREATION_REASONS = [
   'policy_approval_required',

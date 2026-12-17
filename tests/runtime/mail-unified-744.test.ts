@@ -1,9 +1,12 @@
+import { workflowGraphEventSignalFromEnvelope } from '../../src/runtime/workflows/event-wake';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enrollBrokeredCredentialConnection } from '../../src/runtime/safe-tooling/brokered-connection-authorization';
 import {
+  appleSupportCaseKey,
+  unifiedMailWatchEventAdapter,
   classifyMailMessage,
   executeAuthorizedMailSend,
   ingestUnifiedMailWatchBatch,
@@ -207,4 +210,22 @@ describe('#744 P1-11: Unified mail capability (QQ IMAP/SMTP + AgentMail/Gmail/Re
     expect(replay.skippedUnchanged).toBe(true);
     expect(replay.requiresModelWakeup).toBe(false);
   });
+});
+
+test('verified Apple Support mail maps to an account-specific workflow signal without trusting From', () => {
+  const receivedAt = '2026-12-17T01:00:00.000Z';
+  const message = {
+    provider: 'qq_imap_smtp' as const, account: 'dev@qq.com', providerMessageId: '501',
+    senderEmail: 'support@apple.com', subject: 'Re: Case ID: 123456789', occurredAt: receivedAt,
+  };
+  const events = unifiedMailWatchEventAdapter.normalize({ messages: [
+    message,
+    { ...message, verifiedAppleOrigin: true },
+    { ...message, verifiedAppleOrigin: true, snippet: '案例编号：987654321' },
+  ] }, { receivedAt });
+  expect(events[0]!.correlationId).toBeUndefined();
+  expect(events[2]!.correlationId).toBeUndefined();
+  const signal = workflowGraphEventSignalFromEnvelope(events[1]!);
+  expect(signal.correlationKey).toBe(appleSupportCaseKey(message.provider, message.account, '123456789'));
+  expect(signal.correlationKey).not.toBe(appleSupportCaseKey(message.provider, 'other@qq.com', '123456789'));
 });

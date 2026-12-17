@@ -11,9 +11,9 @@ This document is the **sole** UI & visual contract for `apps/desktop-native`.
 
 ## 2. Shell & Navigation Invariants
 - **Single router (`DetaillessDestination`)**:
-  - 核心工作区：`对话` (`bot`)、`活动` (`activity`)、`自动化` (`workflows`)、`收件箱` (`inbox`)
-  - 活动按全部、推进中、待确认、已交付筛选。自动化包含工作流和定时任务，命令面板与 Bot 卡片直接打开对应分栏。
-  - 更多资源：`工作区` (`project`)、`知识` (`knowledge`)、`扩展` (`plugins`)、`用量` (`usage`)
+  - 核心工作区：`对话` (`bot`)、`任务` (`requirements`)、`自动化` (`workflows`)（待处理决策直接内嵌于 Bot 对话流与任务详情）
+  - 任务作为统一进展主视图（支持树形/看板双视图与右侧详情分栏，内置运行时观测与 Autopilot 状态），实时活动流作为右侧滑出面板（`ActivityCornerPanelView`）。自动化包含工作流和定时任务，命令面板与 Bot 卡片直接打开对应分栏。
+  - 更多资源：`工作区` (`project`)、`浏览器` (`browser`)、`知识` (`knowledge`)、`扩展` (`plugins`)（用量统计已收敛至 `设置 -> 用量`）
   - 底部固定：`设置` (`settings`)
 - **Unified 44pt single-row top bar (`ForgePageShell`)** across **every** destination including `对话` — left page/thread title + optional single neutral badge or task pill, right compact actions. Zero two-row breadcrumb headers.
 - **On-demand Inspector (`⌘]`)** on `对话`: closed by default, trailing split only when opened (`进度` / `附件` / `改动` / `记忆` / `能力`).

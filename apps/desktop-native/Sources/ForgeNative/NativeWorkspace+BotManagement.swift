@@ -8,6 +8,7 @@ extension NativeWorkspace {
     mascotStyle: ForgeBotMascotStyle,
     roleSummary: String? = nil,
     systemInstructions: String? = nil,
+    expertise: [String: ForgeExpertise.Preference]? = nil,
     defaultProvider: String? = nil,
     defaultModel: String? = nil,
     defaultRepoId: String? = nil,
@@ -27,6 +28,9 @@ extension NativeWorkspace {
       mascotStyleRaw: mascotStyle.rawValue,
       roleSummary: cleanRole?.isEmpty == false ? cleanRole : nil,
       systemInstructions: cleanInstructions?.isEmpty == false ? cleanInstructions : nil,
+      expertise: expertise.flatMap {
+        ForgeBotProfile.normalizedExpertise($0, isDefault: false)
+      },
       defaultProvider: cleanProvider?.isEmpty == false ? cleanProvider : nil,
       defaultModel: cleanModel?.isEmpty == false ? cleanModel : nil,
       defaultRepoId: cleanRepo?.isEmpty == false ? cleanRepo : nil,
@@ -46,12 +50,43 @@ extension NativeWorkspace {
     return newBot
   }
 
+  @discardableResult
+  func createBot(from draft: BotEditorDraft) -> ForgeBotProfile? {
+    createBot(
+      name: draft.name,
+      mascotStyle: draft.mascotStyle,
+      roleSummary: draft.roleSummary,
+      systemInstructions: draft.systemInstructions,
+      expertise: draft.expertise,
+      defaultProvider: draft.defaultProvider,
+      defaultModel: draft.defaultModel,
+      defaultRepoId: draft.defaultRepoId,
+      boundWorkspaceIds: draft.boundWorkspaceIds.isEmpty ? nil : draft.boundWorkspaceIds
+    )
+  }
+
+  func updateBot(_ botId: String, from draft: BotEditorDraft) {
+    updateBot(
+      botId,
+      name: draft.name,
+      mascotStyle: draft.mascotStyle,
+      roleSummary: .some(draft.roleSummary),
+      systemInstructions: .some(draft.systemInstructions),
+      expertise: .some(draft.expertise),
+      defaultProvider: .some(draft.defaultProvider),
+      defaultModel: .some(draft.defaultModel),
+      defaultRepoId: .some(draft.defaultRepoId),
+      boundWorkspaceIds: .some(draft.boundWorkspaceIds.isEmpty ? nil : draft.boundWorkspaceIds)
+    )
+  }
+
   func updateBot(
     _ botId: String,
     name: String? = nil,
     mascotStyle: ForgeBotMascotStyle? = nil,
     roleSummary: String?? = nil,
     systemInstructions: String?? = nil,
+    expertise: [String: ForgeExpertise.Preference]?? = nil,
     defaultProvider: String?? = nil,
     defaultModel: String?? = nil,
     defaultRepoId: String?? = nil,
@@ -75,6 +110,11 @@ extension NativeWorkspace {
     if let systemInstructions {
       let clean = systemInstructions?.trimmingCharacters(in: .whitespacesAndNewlines)
       bots[idx].systemInstructions = clean?.isEmpty == false ? clean : nil
+    }
+    if let expertise {
+      bots[idx].expertise = expertise.flatMap {
+        ForgeBotProfile.normalizedExpertise($0, isDefault: bots[idx].isDefault)
+      }
     }
     if let defaultProvider {
       let clean = defaultProvider?.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,6 +1,13 @@
 import Combine
 import Foundation
 
+struct ForgeBotFollowUpItem: Identifiable, Equatable {
+  let id = UUID()
+  let botId: String
+  let threadId: String
+  let text: String
+}
+
 /// Per-thread execution slot isolated from other concurrent Bot/Agent threads (HL-02 / P0-1).
 /// Each running thread owns its own `AgentStreamState`, `ForgeApiTurn`, knowledge recall task,
 /// and cancellation flag so background turns never block or leak into the foreground thread.
@@ -9,6 +16,7 @@ final class BotExecutionSession {
   let threadId: String
   let botId: String
   let streamState: AgentStreamState
+  var activeTurnTask: Task<Void, Never>?
   var apiTurn: ForgeApiTurn?
   var knowledgeRecallTask: Task<KnowledgeRecallDetail, Error>?
   var knowledgeRecallPending = false
@@ -34,6 +42,7 @@ final class BotExecutionSession {
 final class ExecutionSessionRegistry: ObservableObject {
   @Published private(set) var runningThreadIds: Set<String> = []
   @Published private(set) var runningBotIds: Set<String> = []
+  @Published var pendingBotFollowUps: [ForgeBotFollowUpItem] = []
 
   private var sessionsByThreadId: [String: BotExecutionSession] = [:]
   private var streamStatesByThreadId: [String: AgentStreamState] = [:]
@@ -90,6 +99,7 @@ final class ExecutionSessionRegistry: ObservableObject {
 
   func endSession(threadId: String) {
     guard let session = sessionsByThreadId.removeValue(forKey: threadId) else { return }
+    session.activeTurnTask = nil
     session.knowledgeRecallTask?.cancel()
     session.knowledgeRecallTask = nil
     session.apiTurn = nil
@@ -107,12 +117,16 @@ final class ExecutionSessionRegistry: ObservableObject {
 
   func cancelSession(threadId: String) {
     guard let session = sessionsByThreadId[threadId] else { return }
-    if session.knowledgeRecallPending {
-      session.cancelRequestedBeforeTurn = true
-      session.knowledgeRecallTask?.cancel()
-      return
-    }
+    session.cancelRequestedBeforeTurn = true
+    session.knowledgeRecallTask?.cancel()
     session.apiTurn?.cancel()
+    session.activeTurnTask?.cancel()
+  }
+
+  func cancelAllSessions() {
+    for threadId in Array(sessionsByThreadId.keys) {
+      cancelSession(threadId: threadId)
+    }
   }
 
   func updateLiveActivityText(_ text: String, threadId: String) {

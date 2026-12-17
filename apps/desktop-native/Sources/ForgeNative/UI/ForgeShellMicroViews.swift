@@ -37,7 +37,7 @@ struct BotSwitcherPopoverView: View {
   }
 
   let rows: [BotRow]
-  let totalInboxPending: Int
+  let totalPendingDecisions: Int
   let canStartNewThread: Bool
   let hasThreadHistory: Bool
   let onNewThread: () -> Void
@@ -46,7 +46,7 @@ struct BotSwitcherPopoverView: View {
   let onEditBot: (ForgeBotProfile) -> Void
   let onCreateBot: () -> Void
   let onManageBots: () -> Void
-  let onOpenInbox: () -> Void
+  let onOpenDecisions: () -> Void
 
   @Environment(\.forgeTheme) private var theme
 
@@ -154,20 +154,20 @@ struct BotSwitcherPopoverView: View {
       )
       .accessibilityIdentifier("bot.header.manageBots")
 
-      if totalInboxPending > 0 {
+      if totalPendingDecisions > 0 {
         Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
           .horizontal, 8
         ).padding(.vertical, 4)
-        Button(action: onOpenInbox) {
+        Button(action: onOpenDecisions) {
           HStack(spacing: 8) {
             ForgeIcon(.inbox, size: ForgeRhythm.compactIconSize)
               .foregroundStyle(theme.semantic.decision.color)
               .frame(width: 20, height: 20)
-            Text("收件箱 · 待处理")
+            Text("待处理决策")
               .font(.system(size: 12.5, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
             Spacer()
-            ForgeMetaBadge(text: "\(totalInboxPending)", tone: .caution)
+            ForgeMetaBadge(text: "\(totalPendingDecisions)", tone: .caution)
           }
           .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
         }
@@ -459,8 +459,7 @@ struct ShellSidebarHeaderBar: View {
       .accessibilityIdentifier("forge.shell.newThread")
     }
     .padding(.horizontal, 10)
-    .frame(height: 40)
-    .padding(.top, 2)
+    .frame(height: 44)
   }
 }
 

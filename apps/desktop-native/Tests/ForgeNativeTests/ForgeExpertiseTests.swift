@@ -50,4 +50,66 @@ final class ForgeExpertiseTests: XCTestCase {
     XCTAssertFalse(prompt.contains(ForgeExpertise.product.guidance))
     XCTAssertFalse(prompt.contains(ForgeExpertise.architecture.guidance))
   }
+
+  func testNormalizedExpertiseAndEffectiveSummary() {
+    XCTAssertNil(
+      ForgeBotProfile.normalizedExpertise(
+        ["product": .automatic, "design": .automatic, "architecture": .automatic],
+        isDefault: true
+      )
+    )
+    XCTAssertNil(
+      ForgeBotProfile.normalizedExpertise(
+        ["product": .manual, "design": .manual, "architecture": .manual],
+        isDefault: false
+      )
+    )
+    XCTAssertEqual(
+      ForgeBotProfile.normalizedExpertise(
+        ["product": .manual, "design": .preferred, "architecture": .automatic],
+        isDefault: true
+      ),
+      ["product": .manual, "design": .preferred]
+    )
+    let summary = ForgeBotProfile.effectiveExpertiseSummary(
+      preferences: ["product": .manual, "design": .preferred, "architecture": .automatic],
+      isDefault: false,
+      hasCustomInstructions: true,
+      boundWorkspaceCount: 2
+    )
+    XCTAssertTrue(summary.contains("设计(优先)"))
+    XCTAssertTrue(summary.contains("架构(自动)"))
+    XCTAssertFalse(summary.contains("产品("))
+    XCTAssertTrue(summary.contains("专属提示词"))
+    XCTAssertTrue(summary.contains("限定 2 个空间"))
+    XCTAssertTrue(summary.contains("权限归控制层"))
+  }
+
+  @MainActor
+  func testCreateAndUpdateBotPersistExpertisePreferences() throws {
+    let workspace = NativeWorkspace()
+    let custom = try XCTUnwrap(
+      workspace.createBot(
+        name: "架构师",
+        mascotStyle: .prismStar,
+        expertise: ["architecture": .preferred, "design": .automatic, "product": .manual]
+      )
+    )
+    XCTAssertEqual(custom.expertise, ["architecture": .preferred, "design": .automatic])
+    workspace.updateBot(
+      custom.id,
+      expertise: .some(["architecture": .manual, "design": .manual, "product": .manual])
+    )
+    let updated = try XCTUnwrap(workspace.bots.first(where: { $0.id == custom.id }))
+    XCTAssertNil(updated.expertise)
+
+    workspace.updateBot(
+      ForgeBotProfile.defaultId,
+      expertise: .some(["design": .manual, "product": .automatic, "architecture": .preferred])
+    )
+    let defaultBot = try XCTUnwrap(
+      workspace.bots.first(where: { $0.id == ForgeBotProfile.defaultId })
+    )
+    XCTAssertEqual(defaultBot.expertise, ["design": .manual, "architecture": .preferred])
+  }
 }

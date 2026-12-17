@@ -35,6 +35,10 @@ import {
   resolveProjectIdForRequirementWithinTransaction,
   resolveRequirementParentHierarchyWithinTransaction,
 } from './requirement-hierarchy';
+import {
+  findRequirementIdByAuditRefWithinTransaction,
+  syncRequirementIndexesWithinTransaction,
+} from './requirement-indexes';
 import { RequirementAlreadyExistsError } from './requirement-errors';
 export { RequirementAlreadyExistsError };
 export {
@@ -404,7 +408,7 @@ function writeRequirementSemanticRevisionWithinTransaction(
       expectedRevision: null,
     });
   }
-  return writeControlPlaneRecordWithinTransaction(database, {
+  const written = writeControlPlaneRecordWithinTransaction(database, {
     namespace: NAMESPACE,
     scope: SCOPE,
     key: updated.requirementId,
@@ -413,6 +417,8 @@ function writeRequirementSemanticRevisionWithinTransaction(
     action: 'requirement_semantic_revised',
     expectedRevision: current.revision,
   });
+  syncRequirementIndexesWithinTransaction(database, written.value);
+  return written;
 }
 
 export function reviseRequirementSemantic(
@@ -528,15 +534,22 @@ export function reviseRequirementSemantic(
           nextRootRequirementId,
           at,
           (child, nextRoot, updatedAt) => {
+            const propagated = {
+              ...child.value,
+              rootRequirementId: nextRoot,
+              revision: child.value.revision + 1,
+              updatedAt,
+            } as Requirement;
             writeControlPlaneRecordWithinTransaction(database, {
               namespace: NAMESPACE,
               scope: SCOPE,
               key: child.value.requirementId,
               schemaVersion: SCHEMA_VERSION,
-              value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
+              value: propagated,
               action: 'requirement_hierarchy_root_propagated',
               expectedRevision: child.revision,
             });
+            syncRequirementIndexesWithinTransaction(database, propagated);
           },
         );
       }
@@ -661,15 +674,22 @@ export function reviseRequirementSemantic(
         nextRootRequirementId,
         at,
         (child, nextRoot, updatedAt) => {
+          const propagated = {
+            ...child.value,
+            rootRequirementId: nextRoot,
+            revision: child.value.revision + 1,
+            updatedAt,
+          } as Requirement;
           writeControlPlaneRecordWithinTransaction(database, {
             namespace: NAMESPACE,
             scope: SCOPE,
             key: child.value.requirementId,
             schemaVersion: SCHEMA_VERSION,
-            value: { ...child.value, rootRequirementId: nextRoot, revision: child.value.revision + 1, updatedAt },
+            value: propagated,
             action: 'requirement_hierarchy_root_propagated',
             expectedRevision: child.revision,
           });
+          syncRequirementIndexesWithinTransaction(database, propagated);
         },
       );
     }
@@ -758,17 +778,9 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
     const exclusiveCandidateRefs = requirement.auditRefs.filter((ref) =>
       ref.startsWith('cognitive-requirement-candidate:'),
     );
-    if (exclusiveCandidateRefs.length > 0) {
-      const existing = listControlPlaneRecordsWithinTransaction<Requirement>(database, {
-        namespace: NAMESPACE,
-        scope: SCOPE,
-        limit: 1000,
-      });
-      if (existing.length >= 1000) throw new Error('REQUIREMENT_CANDIDATE_BINDING_LOOKUP_LIMIT');
-      const alreadyBound = existing.find((record) =>
-        exclusiveCandidateRefs.some((ref) => record.value.auditRefs.includes(ref)),
-      );
-      if (alreadyBound) throw new Error('REQUIREMENT_CANDIDATE_ALREADY_PROMOTED');
+    for (const ref of exclusiveCandidateRefs) {
+      const existingOwner = findRequirementIdByAuditRefWithinTransaction(database, ref);
+      if (existingOwner) throw new Error('REQUIREMENT_CANDIDATE_ALREADY_PROMOTED');
     }
     writeControlPlaneRecordWithinTransaction(database, {
       namespace: NAMESPACE,
@@ -779,6 +791,7 @@ export function createRequirement(options: RequirementStoreOptions, input: Creat
       action: 'requirement_created',
       expectedRevision: null,
     });
+    syncRequirementIndexesWithinTransaction(database, createdRequirement);
     if (input.isProjectRoot && resolvedProjectId) {
       bindProjectRootRequirementWithinTransaction(database, resolvedProjectId, requirementId, at);
     }
@@ -882,14 +895,8 @@ export function bindRequirementCandidateAuditRef(
     throw new Error('REQUIREMENT_CANDIDATE_AUDIT_REF_INVALID');
   }
   return withControlPlaneTransaction(options.controllerHome, (database) => {
-    const records = listControlPlaneRecordsWithinTransaction<Requirement>(database, {
-      namespace: NAMESPACE,
-      scope: SCOPE,
-      limit: 1000,
-    });
-    if (records.length >= 1000) throw new Error('REQUIREMENT_CANDIDATE_BINDING_LOOKUP_LIMIT');
-    const bound = records.find((record) => record.value.auditRefs.includes(candidateAuditRef));
-    if (bound && bound.value.requirementId !== requirementId) {
+    const boundRequirementId = findRequirementIdByAuditRefWithinTransaction(database, candidateAuditRef);
+    if (boundRequirementId && boundRequirementId !== requirementId) {
       throw new Error('REQUIREMENT_CANDIDATE_ALREADY_PROMOTED');
     }
     const current = readWithin(database, requirementId);
@@ -901,7 +908,7 @@ export function bindRequirementCandidateAuditRef(
       revision: current.value.revision + 1,
       updatedAt: nowIso(options),
     };
-    return writeControlPlaneRecordWithinTransaction(database, {
+    const written = writeControlPlaneRecordWithinTransaction(database, {
       namespace: NAMESPACE,
       scope: SCOPE,
       key: requirementId,
@@ -909,7 +916,9 @@ export function bindRequirementCandidateAuditRef(
       value: updated,
       action: 'requirement_candidate_promoted',
       expectedRevision: current.revision,
-    }).value;
+    });
+    syncRequirementIndexesWithinTransaction(database, written.value);
+    return written.value;
   });
 }
 
@@ -950,7 +959,7 @@ export function updateRequirement(
       revision: current.value.revision + 1,
       updatedAt: nowIso(options),
     };
-    return writeControlPlaneRecordWithinTransaction(database, {
+    const written = writeControlPlaneRecordWithinTransaction(database, {
       namespace: NAMESPACE,
       scope: SCOPE,
       key: requirementId,
@@ -958,7 +967,9 @@ export function updateRequirement(
       value: updated,
       action: input.action,
       expectedRevision: current.revision,
-    }).value;
+    });
+    syncRequirementIndexesWithinTransaction(database, written.value);
+    return written.value;
   });
 }
 
@@ -970,7 +981,7 @@ export function writeMigratedRequirementWithinTransaction(
     expectedRevision: number | null;
   },
 ) {
-  return writeControlPlaneRecordWithinTransaction(database, {
+  const written = writeControlPlaneRecordWithinTransaction(database, {
     namespace: NAMESPACE,
     scope: SCOPE,
     key: input.requirement.requirementId,
@@ -979,6 +990,8 @@ export function writeMigratedRequirementWithinTransaction(
     action: input.action,
     expectedRevision: input.expectedRevision,
   });
+  syncRequirementIndexesWithinTransaction(database, written.value);
+  return written;
 }
 
 export function archiveRequirement(

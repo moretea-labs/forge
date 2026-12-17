@@ -28,6 +28,7 @@ mod macos {
     const GENERIC_PASSWORD_ITEM_CLASS: u32 = u32::from_be_bytes(*b"genp");
     const ACCOUNT_ITEM_ATTR: u32 = u32::from_be_bytes(*b"acct");
     const SERVICE_ITEM_ATTR: u32 = u32::from_be_bytes(*b"svce");
+    static KEYCHAIN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn is_untrusted_access(status: OSStatus) -> bool {
         status == ERR_SEC_INTERACTION_NOT_ALLOWED || status == errSecAuthFailed
@@ -110,9 +111,14 @@ mod macos {
                 return Some(path.clone());
             }
         }
-        dirs::home_dir()
+        if let Some(user_app) = dirs::home_dir()
             .map(|home| home.join("Applications/Forge.app/Contents/MacOS/forge-desktop"))
             .filter(|path| path.is_file())
+        {
+            return Some(user_app);
+        }
+        let system_app = PathBuf::from("/Applications/Forge.app/Contents/MacOS/forge-desktop");
+        system_app.is_file().then_some(system_app)
     }
 
     fn trusted_helper_path() -> Result<PathBuf, String> {
@@ -186,6 +192,9 @@ mod macos {
     }
 
     pub fn read(account: &str) -> Result<Option<String>, String> {
+        let _lock = KEYCHAIN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _interaction = SecKeychain::disable_user_interaction()
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_INTERACTION_CONTROL_FAILED")?;
         match generic_password(PasswordOptions::new_generic_password(SERVICE, account)) {
@@ -202,6 +211,9 @@ mod macos {
 
     pub fn write(account: &str, secret: &str) -> Result<(), String> {
         let helper = trusted_helper_path()?;
+        let _lock = KEYCHAIN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _interaction = SecKeychain::disable_user_interaction()
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_INTERACTION_CONTROL_FAILED")?;
 
@@ -265,6 +277,9 @@ mod macos {
     }
 
     pub fn delete(account: &str) -> Result<(), String> {
+        let _lock = KEYCHAIN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _interaction = SecKeychain::disable_user_interaction()
             .map_err(|_| "FORGE_DESKTOP_CREDENTIAL_KEYCHAIN_INTERACTION_CONTROL_FAILED")?;
         unsafe {

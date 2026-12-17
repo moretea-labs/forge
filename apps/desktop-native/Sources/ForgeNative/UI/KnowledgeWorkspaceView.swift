@@ -28,6 +28,17 @@ struct KnowledgeWorkspaceView: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  private func localizedScopeLabel(_ kind: String) -> String {
+    switch kind.lowercased() {
+    case "project": return "项目"
+    case "workspace": return "工作区"
+    case "requirement": return "任务"
+    case "global", "controller": return "全局"
+    case "unknown", "": return "归属未知"
+    default: return kind
+    }
+  }
+
   private func resolveSelectedItem(in items: [KnowledgeItemDetail]) -> KnowledgeItemDetail? {
     if let selectedMemoryId, let match = items.first(where: { $0.memory.id == selectedMemoryId }) {
       return match
@@ -40,59 +51,47 @@ struct KnowledgeWorkspaceView: View {
     let selectedItem = resolveSelectedItem(in: items)
     let selectedId = selectedItem?.memory.id
     ForgePageShell(
-      title: "",
-      showHeaderDivider: false,
+      title: "知识",
+      metaBadge: items.isEmpty ? nil : (.neutral, "\(items.count)"),
+      showHeaderDivider: true,
       leadingExtra: {
       },
       trailing: {
-        ForgeFlatIconButton(
-          systemName: "arrow.clockwise",
-          helpText: "刷新",
-          isLoading: model.knowledgeLoading
-        ) {
-          Task { await model.searchKnowledge() }
+        HStack(spacing: 8) {
+          ForgeSearchField(placeholder: "搜索知识", text: $knowledgeStore.query)
+            .frame(width: 200)
+            .onSubmit { Task { await model.searchKnowledge() } }
+          ForgeFlatIconButton(
+            systemName: "arrow.clockwise",
+            helpText: "刷新知识",
+            isLoading: model.knowledgeLoading
+          ) {
+            Task { await model.searchKnowledge() }
+          }
         }
       },
       content: {
         VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: 12) {
-            Text("记忆库")
-              .font(.system(size: 22, weight: .semibold))
-              .foregroundStyle(theme.ink.primary.color)
-            if !items.isEmpty {
-              Text("\(items.count)")
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(theme.ink.tertiary.color)
-            }
-            Spacer()
-            ForgeSearchField(placeholder: "搜索记忆", text: $knowledgeStore.query)
-              .frame(width: 220)
-              .onSubmit { Task { await model.searchKnowledge() } }
-          }
-          .padding(.horizontal, 36)
-          .padding(.top, 16)
-          .padding(.bottom, 12)
-
           if items.isEmpty && model.knowledgeLoading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text("正在加载记忆…")
+              Text("正在加载知识…")
                 .font(.system(size: 13))
                 .foregroundStyle(theme.ink.tertiary.color)
               Spacer()
             }
             .padding(.horizontal, 36)
-            .padding(.top, 12)
+            .padding(.top, 16)
             Spacer()
           } else if items.isEmpty {
             HStack(spacing: 12) {
               if let err = model.error, !err.isEmpty {
-                Text("记忆读取失败：\(err)")
+                Text("知识读取失败：\(err)")
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.semantic.decision.color)
                   .lineLimit(2)
               } else {
-                Text("暂无匹配记忆")
+                Text("暂无匹配知识")
                   .font(.system(size: 13))
                   .foregroundStyle(theme.ink.tertiary.color)
               }
@@ -132,9 +131,7 @@ struct KnowledgeWorkspaceView: View {
                           .multilineTextAlignment(.leading)
 
                         HStack(spacing: 6) {
-                          Text(
-                            item.memory.scope.kind == "unknown" ? "归属未知" : item.memory.scope.kind
-                          )
+                          Text(localizedScopeLabel(item.memory.scope.kind))
                           .font(.system(size: 10.5, design: .monospaced))
                           .foregroundStyle(theme.ink.tertiary.color)
                           if let firstConcept = item.memory.concepts.first {
@@ -265,10 +262,17 @@ struct KnowledgeWorkspaceView: View {
         }
       }
     )
-    .task {
-      if model.knowledgeResult == nil && !model.knowledgeLoading {
-        await model.searchKnowledge()
+    .task(id: knowledgeStore.query) {
+      let trimmed = knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty && model.knowledgeResult == nil {
+        if !model.knowledgeLoading {
+          await model.searchKnowledge()
+        }
+        return
       }
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+      await model.searchKnowledge()
     }
   }
 }

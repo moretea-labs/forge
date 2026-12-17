@@ -63,14 +63,14 @@ fn read_bounded_line_sync<R: BufRead>(
 /// Tokio workers), bounds concurrency, supports read-only cancel frames, and
 /// guarantees panic-safe error envelopes.
 pub fn run_worker() -> i32 {
-    let (in_tx, mut in_rx) = mpsc::unbounded_channel::<Result<String, ()>>();
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let (in_tx, mut in_rx) = mpsc::channel::<Result<String, ()>>(64);
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(64);
 
     let reader_thread = std::thread::spawn(move || {
         let stdin = std::io::stdin();
         let mut reader = std::io::BufReader::new(stdin.lock());
         while let Ok(Some(line_res)) = read_bounded_line_sync(&mut reader, WORKER_MAX_LINE_BYTES) {
-            if in_tx.send(line_res).is_err() {
+            if in_tx.blocking_send(line_res).is_err() {
                 break;
             }
         }
@@ -101,7 +101,7 @@ pub fn run_worker() -> i32 {
                 Ok(l) => l,
                 Err(()) => {
                     let err = json!({ "id": "", "ok": false, "error": "FORGE_NATIVE_BRIDGE_REQUEST_TOO_LARGE" });
-                    let _ = out_tx.send(err.to_string());
+                    let _ = out_tx.send(err.to_string()).await;
                     continue;
                 }
             };
@@ -113,7 +113,7 @@ pub fn run_worker() -> i32 {
                 Ok(v) => v,
                 Err(_) => {
                     let err = json!({ "id": "", "ok": false, "error": "FORGE_NATIVE_BRIDGE_JSON_INVALID" });
-                    let _ = out_tx.send(err.to_string());
+                    let _ = out_tx.send(err.to_string()).await;
                     continue;
                 }
             };
@@ -187,7 +187,7 @@ pub fn run_worker() -> i32 {
                         "error": "FORGE_NATIVE_BRIDGE_WORKER_PANIC"
                     }),
                 };
-                let _ = tx_clone.send(envelope.to_string());
+                let _ = tx_clone.send(envelope.to_string()).await;
             });
             handles.push(monitor);
             if handles.len() > 64 {
@@ -197,6 +197,7 @@ pub fn run_worker() -> i32 {
         for h in handles {
             let _ = h.await;
         }
+        crate::codex_turn::shutdown_warm_codex_app_server().await;
         drop(out_tx);
     });
     let _ = reader_thread.join();

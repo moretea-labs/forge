@@ -38,6 +38,8 @@ export interface UnifiedMailMessageSummary {
   senderEmail: string;
   subject: string;
   snippet?: string;
+  /** Set by the connector only after origin verification, never from the From header alone. */
+  verifiedAppleOrigin?: boolean;
   occurredAt: string;
 }
 
@@ -265,6 +267,21 @@ export async function executeAuthorizedMailSend<TResult>(input: {
   });
 }
 
+export function appleSupportCaseKey(provider: UnifiedMailProvider, account: string, caseId: string): string {
+  if (!account.trim() || !/^\d{6,24}$/.test(caseId)) throw new Error('INVALID_APPLE_SUPPORT_CASE');
+  const mailbox = createHash('sha256').update(JSON.stringify([provider, account.trim()])).digest('hex');
+  return `apple-support:${mailbox}:${caseId}`;
+}
+
+function appleSupportCorrelation(message: UnifiedMailMessageSummary): string | undefined {
+  if (!message.verifiedAppleOrigin) return;
+  const text = [message.subject, message.snippet].join('\n');
+  const pattern = /(?:\bcase(?:\s+(?:id|number))?\b|案例编号|案件编号)\s*[:：#]?\s*(\d{6,24})(?![\w-])/gi;
+  const ids = new Set(Array.from(text.matchAll(pattern), match => match[1]));
+  if (ids.size !== 1) return;
+  return appleSupportCaseKey(message.provider, message.account, [...ids][0]!);
+}
+
 export interface UnifiedMailWatchObservation {
   messages: readonly UnifiedMailMessageSummary[];
 }
@@ -285,6 +302,7 @@ export const unifiedMailWatchEventAdapter: EventSourceAdapter<UnifiedMailWatchOb
         subject: msg.subject,
         snippet: msg.snippet,
       });
+      const correlationId = appleSupportCorrelation(msg);
       const isAscEvent = classification.category.startsWith('asc_');
       const eventType = isAscEvent ? 'mail.asc.review_update' : 'mail.message.received';
       const stableIdentity = `${msg.provider}|${msg.account}|${msg.providerMessageId}`;
@@ -305,6 +323,7 @@ export const unifiedMailWatchEventAdapter: EventSourceAdapter<UnifiedMailWatchOb
       envelopes.push(
         createEventEnvelope({
           eventId,
+          ...(correlationId ? { correlationId } : {}),
           source: mailWatchDescriptor.source,
           provider: msg.provider,
           eventType,

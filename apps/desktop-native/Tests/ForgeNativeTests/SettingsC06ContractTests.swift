@@ -88,4 +88,38 @@ final class SettingsC06ContractTests: XCTestCase {
     XCTAssertEqual(summary.autopilotRows.first?.needsBudgetRenewal, true)
     XCTAssertEqual(summary.autopilotRows.first?.maxTotalTokens, 1000)
   }
+
+  func testLocalVaultStateParsingAndBridgeContract() {
+    XCTAssertTrue(ForgeBridge.allowed.contains("read_local_vault_state"))
+    XCTAssertTrue(ForgeBridge.allowed.contains("local_vault_control"))
+    XCTAssertTrue(ForgeBridgeReadCoalescer.isCoalesceable("read_local_vault_state"))
+    XCTAssertTrue(ForgeBridgeReadCoalescer.shouldInvalidateReadCache("local_vault_control"))
+
+    let parsed = NativeWorkspace.localVaultState([
+      "localVault": [
+        "nativeOwnerAttached": true,
+        "unlocked": true,
+        "expiresAt": "2026-12-16T13:12:48.818Z",
+      ],
+      "keychainStatus": "ready",
+      "entryCount": 1,
+      "entries": [
+        [
+          "id": "49b472bc-ac2b-4153-b54d-dd5c594f2d7b",
+          "origin": "https://accounts.example.com",
+          "account": "user@example.com",
+          "kind": "password",
+          "createdAt": "2026-12-16T11:10:48.871Z",
+          "updatedAt": "2026-12-16T11:10:48.871Z",
+        ]
+      ],
+    ])
+    XCTAssertTrue(parsed.status.nativeOwnerAttached)
+    XCTAssertTrue(parsed.status.unlocked)
+    XCTAssertEqual(parsed.status.keychainLabel, "Keychain 就绪")
+    XCTAssertNotNil(parsed.status.expiresSummary)
+    XCTAssertEqual(parsed.entries.count, 1)
+    XCTAssertEqual(parsed.entries.first?.origin, "https://accounts.example.com")
+    XCTAssertEqual(parsed.entries.first?.kindLabel, "密码")
+  }
 }

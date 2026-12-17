@@ -6,7 +6,7 @@ import { AssistantPluginError } from '../errors';
 import { browserExplicitPostActionWaitMs } from '../browser-runtime';
 import { VIEWPORT_METRICS_SCRIPT } from '../browser-dom-scripts';
 import { positiveNumber, stringValue } from '../browser-config-policy';
-import type { BrowserActionContext } from './types';
+import type { BrowserActionContext, PageLike } from './types';
 
 function execFileAsync(
   file: string,
@@ -254,15 +254,7 @@ async function analyzeCaptchaWithCodex(input: {
 
   const runCodex = async (modelOverride?: string): Promise<CaptchaVisionAnalysis> => {
     const codexBin = resolveCodexBinary();
-    const args = [
-      'exec',
-      '--ephemeral',
-      '--skip-git-repo-check',
-      '--sandbox',
-      'read-only',
-      '--color',
-      'never',
-    ];
+    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never'];
     if (modelOverride) {
       args.push('-m', modelOverride);
     }
@@ -275,7 +267,9 @@ async function analyzeCaptchaWithCodex(input: {
     });
     if (!existsSync(outputPath)) {
       const combined = `${stdout ?? ''}\n${stderr ?? ''}`.trim();
-      throw new Error(combined ? `Codex did not produce result.json: ${combined.slice(-400)}` : 'Codex did not produce result.json');
+      throw new Error(
+        combined ? `Codex did not produce result.json: ${combined.slice(-400)}` : 'Codex did not produce result.json',
+      );
     }
     const raw = readFileSync(outputPath, 'utf8');
     return JSON.parse(raw) as CaptchaVisionAnalysis;
@@ -493,10 +487,12 @@ export async function handleCaptchaAction(ctx: BrowserActionContext): Promise<Re
         timeoutMs: input.timeoutMs ?? 60_000,
       });
 
-      const plannedClicks = (Array.isArray(analysis.clicks) ? analysis.clicks.slice(0, maxClicks) : []).map((click) => ({
-        ...click,
-        y: Math.round((click.y - topChromeOffset) * 10) / 10,
-      }));
+      const plannedClicks = (Array.isArray(analysis.clicks) ? analysis.clicks.slice(0, maxClicks) : []).map(
+        (click) => ({
+          ...click,
+          y: Math.round((click.y - topChromeOffset) * 10) / 10,
+        }),
+      );
       for (const [index, click] of plannedClicks.entries()) {
         assertPointInViewport(click, viewport, `click[${index}]`);
       }

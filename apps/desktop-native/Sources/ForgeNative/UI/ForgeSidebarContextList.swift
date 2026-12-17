@@ -8,11 +8,14 @@ import UniformTypeIdentifiers
 /// Bot switcher, Pinned threads, Projects quick-access, and Recent threads
 /// all scroll together in one continuous ForgeScrollView.
 struct ForgeSidebarContextList: View {
-  @ObservedObject var model: NativeWorkspace
+  let model: NativeWorkspace
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   let destination: DetaillessDestination
+  let isBrowserOpen: Bool
   let activeSubsystemId: String?
   let enabledSubsystems: [ForgeExtensionRegistryEntry]
-  let pendingInboxCount: Int
+  let pendingDecisionCount: Int
   let runningCount: Int
   @Binding var libraryExpanded: Bool
   let onSelectDestination: (DetaillessDestination) -> Void
@@ -20,6 +23,38 @@ struct ForgeSidebarContextList: View {
   let onOpenSubsystemsCatalog: () -> Void
   let onOpenCommandPalette: () -> Void
   let onAddLocalProject: () -> Void
+
+  init(
+    model: NativeWorkspace,
+    destination: DetaillessDestination,
+    isBrowserOpen: Bool = false,
+    activeSubsystemId: String?,
+    enabledSubsystems: [ForgeExtensionRegistryEntry],
+    pendingDecisionCount: Int,
+    runningCount: Int,
+    libraryExpanded: Binding<Bool>,
+    onSelectDestination: @escaping (DetaillessDestination) -> Void,
+    onSelectSubsystem: @escaping (String) -> Void,
+    onOpenSubsystemsCatalog: @escaping () -> Void,
+    onOpenCommandPalette: @escaping () -> Void,
+    onAddLocalProject: @escaping () -> Void
+  ) {
+    self.model = model
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
+    self.destination = destination
+    self.isBrowserOpen = isBrowserOpen
+    self.activeSubsystemId = activeSubsystemId
+    self.enabledSubsystems = enabledSubsystems
+    self.pendingDecisionCount = pendingDecisionCount
+    self.runningCount = runningCount
+    self._libraryExpanded = libraryExpanded
+    self.onSelectDestination = onSelectDestination
+    self.onSelectSubsystem = onSelectSubsystem
+    self.onOpenSubsystemsCatalog = onOpenSubsystemsCatalog
+    self.onOpenCommandPalette = onOpenCommandPalette
+    self.onAddLocalProject = onAddLocalProject
+  }
 
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,9 +94,10 @@ struct ForgeSidebarContextList: View {
           .padding(.vertical, 4)
         ForgeSidebarToolsSection(
           destination: destination,
+          isBrowserOpen: isBrowserOpen,
           activeSubsystemId: activeSubsystemId,
           enabledSubsystems: enabledSubsystems,
-          pendingInboxCount: pendingInboxCount,
+          pendingDecisionCount: pendingDecisionCount,
           runningCount: runningCount,
           libraryExpanded: $libraryExpanded,
           onSelectDestination: onSelectDestination,
@@ -84,6 +120,9 @@ struct ForgeSidebarContextList: View {
               }
               model.openProject(repoId)
             },
+            onRemoveProject: { repoId in
+              model.removeProjectFromList(repoId)
+            },
             onAddLocalProject: onAddLocalProject
           )
         }
@@ -102,14 +141,7 @@ struct ForgeSidebarContextList: View {
           projects: model.projects
         ),
         editingBot: nil,
-        onSave: { name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
-          _ = model.createBot(
-            name: name, mascotStyle: style, roleSummary: role,
-            systemInstructions: instructions, defaultProvider: provider,
-            defaultModel: defaultModel, defaultRepoId: repoId,
-            boundWorkspaceIds: workspaceIds.isEmpty ? nil : workspaceIds
-          )
-        },
+        onSave: { _ = model.createBot(from: $0) },
         onDismiss: { creatingBotSheet = false }
       )
     }
@@ -122,14 +154,7 @@ struct ForgeSidebarContextList: View {
           projects: model.projects
         ),
         editingBot: bot,
-        onSave: { name, style, role, instructions, provider, defaultModel, repoId, workspaceIds in
-          model.updateBot(
-            bot.id, name: name, mascotStyle: style, roleSummary: .some(role),
-            systemInstructions: .some(instructions), defaultProvider: .some(provider),
-            defaultModel: .some(defaultModel), defaultRepoId: .some(repoId),
-            boundWorkspaceIds: .some(workspaceIds.isEmpty ? nil : workspaceIds)
-          )
-        },
+        onSave: { model.updateBot(bot.id, from: $0) },
         onDelete: { model.deleteBot(bot.id) },
         onDismiss: { editingBotSheet = nil }
       )

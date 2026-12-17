@@ -72,12 +72,14 @@ final class ProductDesignUpgradeTests: XCTestCase {
       botId: "bot-work",
       title: "发布版本确认",
       outcomeLabel: "已同意",
-      source: .inbox
+      source: .taskDetail
     )
 
     let workReceipts = store.decisionReceipts(forBot: "bot-work")
     XCTAssertEqual(workReceipts.count, 1)
-    XCTAssertEqual(workReceipts.first?.displayText, "已在收件箱处理 · 已同意 · 发布版本确认")
+    XCTAssertEqual(workReceipts.first?.displayText, "已在任务详情处理 · 已同意 · 发布版本确认")
+    XCTAssertEqual(BotDecisionSyncSource.inbox.badgePrefix, "已在任务详情处理")
+    XCTAssertEqual(BotDecisionSyncSource.activity.badgePrefix, "已在活动面板处理")
     XCTAssertTrue(store.decisionReceipts(forBot: "bot-personal").isEmpty)
 
     if let receiptId = workReceipts.first?.id {

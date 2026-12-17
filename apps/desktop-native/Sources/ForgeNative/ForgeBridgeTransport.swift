@@ -101,6 +101,8 @@ actor ForgeBridgeReadCoalescer {
   func invalidateAll() {
     invalidationEpoch &+= 1
     recentCache.removeAll()
+    // Drop in-flight coalescing keys so new reads start fresh, while letting existing callers
+    // finish cleanly without poisoning recentCache (guarded by `invalidationEpoch == entry.epoch`).
     inFlight.removeAll()
   }
 
@@ -181,6 +183,8 @@ actor ForgeBridgeReadCoalescer {
 actor ForgeBridgePersistentWorker {
   static let shared = ForgeBridgePersistentWorker()
   static let defaultTimeoutSeconds: TimeInterval = 95
+  static let maxStdoutLineBufferBytes = 4 * 1024 * 1024
+  static let consecutiveTimeoutCircuitBreakerThreshold = 2
 
   private enum StreamEvent: Sendable {
     case line(Data)
@@ -197,6 +201,9 @@ actor ForgeBridgePersistentWorker {
   private var pending: [String: CheckedContinuation<Data, Error>] = [:]
   private var timeoutTasks: [String: Task<Void, Never>] = [:]
   private var nextId: UInt64 = 1
+  private var consecutiveTimeouts: Int = 0
+  private var consecutiveRestarts: Int = 0
+  private var nextRestartAllowedAt: Date?
 
   init(arguments: [String] = ["--native-bridge-worker"]) {
     self.arguments = arguments
@@ -210,7 +217,7 @@ actor ForgeBridgePersistentWorker {
     cancellable: Bool = false
   ) async throws -> Data {
     try Task.checkCancellation()
-    try ensureRunning(executable: executable)
+    try await ensureRunning(executable: executable)
     let reqId = "w-\(nextId)"
     nextId &+= 1
     let activeGeneration = generation
@@ -241,9 +248,9 @@ actor ForgeBridgePersistentWorker {
         timeoutTasks[reqId] = Task { [weak self] in
           try? await Task.sleep(nanoseconds: timeoutNs)
           guard !Task.isCancelled else { return }
-          await self?.failPending(
+          await self?.handleRequestTimeout(
             reqId: reqId,
-            error: ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_TIMEOUT"),
+            generation: activeGeneration,
             sendCancelFrame: cancellable
           )
         }
@@ -271,12 +278,33 @@ actor ForgeBridgePersistentWorker {
   }
 
   func shutdown() {
-    handleWorkerTermination(generation: nil)
+    consecutiveTimeouts = 0
+    consecutiveRestarts = 0
+    nextRestartAllowedAt = nil
+    handleWorkerTermination(generation: nil, applyRestartBackoff: false)
+  }
+
+  private func handleRequestTimeout(
+    reqId: String,
+    generation expectedGen: UInt64,
+    sendCancelFrame: Bool
+  ) {
+    failPending(
+      reqId: reqId,
+      error: ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_TIMEOUT"),
+      sendCancelFrame: sendCancelFrame
+    )
+    guard expectedGen == generation else { return }
+    consecutiveTimeouts += 1
+    if consecutiveTimeouts >= Self.consecutiveTimeoutCircuitBreakerThreshold {
+      consecutiveTimeouts = 0
+      handleWorkerTermination(generation: expectedGen, applyRestartBackoff: true)
+    }
   }
 
   private func handleWriteFailure(reqId: String, generation expectedGen: UInt64) {
     failPending(reqId: reqId, error: ForgeBridgeError.invalidResponse)
-    handleWorkerTermination(generation: expectedGen)
+    handleWorkerTermination(generation: expectedGen, applyRestartBackoff: true)
   }
 
   private func failPending(reqId: String, error: Error, sendCancelFrame: Bool = false) {
@@ -289,9 +317,17 @@ actor ForgeBridgePersistentWorker {
     continuation.resume(throwing: error)
   }
 
-  private func ensureRunning(executable: URL) throws {
+  private func ensureRunning(executable: URL) async throws {
     if let process, process.isRunning, stdinHandle != nil { return }
-    handleWorkerTermination(generation: nil)
+    if let allowedAt = nextRestartAllowedAt {
+      let delay = allowedAt.timeIntervalSinceNow
+      if delay > 0 {
+        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+      }
+      nextRestartAllowedAt = nil
+    }
+    if let process, process.isRunning, stdinHandle != nil { return }
+    handleWorkerTermination(generation: nil, applyRestartBackoff: false)
 
     let child = Process()
     child.executableURL = executable
@@ -334,6 +370,7 @@ actor ForgeBridgePersistentWorker {
         }
         var buffer = Data()
         let newline = Data([0x0A])
+        var overflowed = false
         while true {
           let chunk = (try? stdoutReader.read(upToCount: 65_536)) ?? Data()
           if chunk.isEmpty { break }
@@ -343,8 +380,12 @@ actor ForgeBridgePersistentWorker {
             buffer.removeSubrange(buffer.startIndex..<range.upperBound)
             if !line.isEmpty { continuation.yield(.line(line)) }
           }
+          if buffer.count > Self.maxStdoutLineBufferBytes {
+            overflowed = true
+            break
+          }
         }
-        if !buffer.isEmpty { continuation.yield(.line(buffer)) }
+        if !overflowed && !buffer.isEmpty { continuation.yield(.line(buffer)) }
       }
     }
 
@@ -366,14 +407,26 @@ actor ForgeBridgePersistentWorker {
       let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let reqId = obj["id"] as? String
     else { return }
+    consecutiveTimeouts = 0
+    consecutiveRestarts = 0
+    nextRestartAllowedAt = nil
     timeoutTasks.removeValue(forKey: reqId)?.cancel()
     guard let continuation = pending.removeValue(forKey: reqId) else { return }
     continuation.resume(returning: line)
   }
 
-  private func handleWorkerTermination(generation expectedGen: UInt64?) {
+  private func handleWorkerTermination(
+    generation expectedGen: UInt64?,
+    applyRestartBackoff: Bool = true
+  ) {
     if let expectedGen, expectedGen != generation { return }
+    let hadProcess = process != nil
     generation &+= 1
+    if applyRestartBackoff && hadProcess {
+      consecutiveRestarts = min(consecutiveRestarts + 1, 5)
+      let backoffSeconds = min(5.0, 0.25 * pow(2.0, Double(consecutiveRestarts - 1)))
+      nextRestartAllowedAt = Date().addingTimeInterval(backoffSeconds)
+    }
     consumerTask?.cancel()
     consumerTask = nil
     let oldStdin = stdinHandle

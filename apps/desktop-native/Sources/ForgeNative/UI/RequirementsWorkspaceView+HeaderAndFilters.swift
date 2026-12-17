@@ -1,39 +1,12 @@
 import SwiftUI
 
 extension RequirementsWorkspaceView {
-  func headerRow(totalCount: Int, showCount: Bool) -> some View {
-    HStack(spacing: 10) {
-      Text("任务")
-        .font(.system(size: 22, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-
-      scopePickerMenu
-
-      if showCount {
-        Text("\(totalCount)")
-          .font(.system(size: 12, design: .monospaced))
-          .foregroundStyle(theme.ink.tertiary.color)
-      }
-
-      Spacer(minLength: 8)
-
-      ForgeSearchField(placeholder: "搜索任务", text: $searchQuery)
-        .frame(width: 190)
-
-      Button("清理历史") {
-        cleanupSheetShown = true
-      }
-      .buttonStyle(.forgeSecondary)
-
-      Button("新建任务") {
-        createSheetShown = true
-      }
-      .buttonStyle(.forgePrimary)
-    }
-  }
-
   var scopePickerMenu: some View {
-    Menu {
+    ForgeFlatMenuTrigger(
+      systemName: "folder",
+      helpText: "切换任务范围",
+      title: scopeLabel
+    ) {
       Button {
         scope = .allTasks
         Task { await model.loadGlobalActivityIfNeeded() }
@@ -60,22 +33,7 @@ extension RequirementsWorkspaceView {
           }
         }
       }
-    } label: {
-      HStack(spacing: 5) {
-        ForgeIcon(.folder, size: 12)
-          .foregroundStyle(theme.ink.secondary.color)
-        Text(scopeLabel)
-          .font(.system(size: 12.5, weight: .medium))
-          .foregroundStyle(theme.ink.primary.color)
-        ForgeIcon(.chevronDown, size: 9)
-          .foregroundStyle(theme.ink.tertiary.color)
-      }
-      .padding(.horizontal, 10)
-      .frame(height: 28)
-      .background(theme.surfaces.controlSecondary.color, in: Capsule())
     }
-    .menuStyle(.borderlessButton)
-    .fixedSize()
   }
 
   func filterRow(counts: [TaskWorkspaceFilter: Int]) -> some View {
@@ -194,7 +152,7 @@ extension RequirementsWorkspaceView {
         },
         onOpenActivity: { activityId in
           canvasFocusItem = nil
-          ForgeWindowRouter.shared.openActivityItem(activityId)
+          ForgeWindowRouter.shared.openActivityPanel(itemId: activityId)
         },
         onContinueInBot: { picked in
           canvasFocusItem = nil

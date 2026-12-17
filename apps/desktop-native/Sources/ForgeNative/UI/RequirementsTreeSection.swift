@@ -153,7 +153,8 @@ struct RequirementsProjectTreeView: View {
             ForgeStatusPill(status: status)
 
             ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
-              ForgeWindowRouter.shared.openActivityItem(node.activity?.id ?? node.record.recordId)
+              ForgeWindowRouter.shared.openActivityPanel(
+                itemId: node.activity?.id ?? node.record.recordId)
             }
             ForgeFlatIconButton(systemName: "arrow.up.right", helpText: "在对话中推进") {
               onContinueInBot(

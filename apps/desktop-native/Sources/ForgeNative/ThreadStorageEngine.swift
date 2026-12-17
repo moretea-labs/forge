@@ -189,14 +189,56 @@ actor ThreadPersistenceActor {
 }
 
 enum ThreadStorageEngine {
+  static let maxRetainedThreads = 200
+
   static func threadsDirectory(for storeURL: URL) -> URL {
     let base = storeURL.deletingPathExtension().lastPathComponent
     return storeURL.deletingLastPathComponent().appendingPathComponent(
       "\(base).threads", isDirectory: true)
   }
 
+  static func sanitizedThreadFilenameComponent(_ id: String) -> String {
+    var sanitized = id
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "\\", with: "_")
+      .replacingOccurrences(of: "\0", with: "_")
+    while sanitized.contains("..") {
+      sanitized = sanitized.replacingOccurrences(of: "..", with: "_")
+    }
+    sanitized = sanitized.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    return sanitized.isEmpty ? "thread-invalid" : sanitized
+  }
+
   static func threadFileURL(id: String, storeURL: URL) -> URL {
-    threadsDirectory(for: storeURL).appendingPathComponent("\(id).json")
+    let safeId = sanitizedThreadFilenameComponent(id)
+    return threadsDirectory(for: storeURL).appendingPathComponent(
+      "\(safeId).json", isDirectory: false)
+  }
+
+  private static func quarantineCorruptStore(at storeURL: URL) -> URL? {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: storeURL.path) else { return nil }
+    let dir = storeURL.deletingLastPathComponent()
+    let base = storeURL.deletingPathExtension().lastPathComponent
+    let ext = storeURL.pathExtension.isEmpty ? "json" : storeURL.pathExtension
+    let stamp = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+    var candidate = dir.appendingPathComponent("\(base).corrupt-\(stamp).\(ext)")
+    var suffix = 1
+    while fm.fileExists(atPath: candidate.path) {
+      candidate = dir.appendingPathComponent("\(base).corrupt-\(stamp)-\(suffix).\(ext)")
+      suffix += 1
+    }
+    do {
+      try fm.moveItem(at: storeURL, to: candidate)
+      return candidate
+    } catch {
+      do {
+        try fm.copyItem(at: storeURL, to: candidate)
+        return candidate
+      } catch {
+        return nil
+      }
+    }
   }
 
   struct LoadResult {
@@ -209,17 +251,44 @@ enum ThreadStorageEngine {
     var bots: [ForgeBotProfile] = []
     var selectedBotId: String? = nil
     var migratedFromLegacy: Bool
+    var prunedOverflowThreadIds: Set<String> = []
+    var quarantinedCorruptStoreURL: URL? = nil
+    var recoveryErrorMessage: String? = nil
   }
 
   static func loadInitial(from storeURL: URL) -> LoadResult? {
-    guard let data = try? Data(contentsOf: storeURL) else { return nil }
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: storeURL.path) else { return nil }
+    guard let data = try? Data(contentsOf: storeURL) else {
+      let quarantined = quarantineCorruptStore(at: storeURL)
+      let note: String
+      if let quarantined {
+        note = "会话索引文件无法读取，已隔离备份至 \(quarantined.lastPathComponent)，避免覆盖历史记录。"
+      } else {
+        note = "会话索引文件无法读取，请检查磁盘权限与历史文件完整性。"
+      }
+      return LoadResult(
+        threads: [],
+        loadedThreadIds: [],
+        selectedThreadId: nil,
+        selectedProjectId: nil,
+        repoId: nil,
+        checkoutId: nil,
+        bots: [],
+        selectedBotId: nil,
+        migratedFromLegacy: false,
+        quarantinedCorruptStoreURL: quarantined,
+        recoveryErrorMessage: note
+      )
+    }
     let decoder = JSONDecoder()
 
     // 1. Try v2 indexed storage
     if let index = try? decoder.decode(ThreadStorageIndex.self, from: data),
       index.schemaVersion == ThreadStorageIndex.currentSchemaVersion
     {
-      let entries = Array(index.entries.prefix(100))
+      let entries = Array(index.entries.prefix(maxRetainedThreads))
+      let overflowIds = Set(index.entries.dropFirst(maxRetainedThreads).map(\.id))
       var threads = entries.map { $0.makeStubThread() }
       let resolvedSelectedId = resolveSelectedThreadId(
         savedThreadId: index.selectedThreadId,
@@ -255,27 +324,53 @@ enum ThreadStorageEngine {
         checkoutId: index.checkoutId,
         bots: index.bots ?? [],
         selectedBotId: index.selectedBotId,
-        migratedFromLegacy: false
+        migratedFromLegacy: false,
+        prunedOverflowThreadIds: overflowIds
       )
     }
 
     // 2. Fallback: migrate v1 monolithic NativeWorkspaceStore or legacy [ChatThread]
-    guard let legacy = try? NativeWorkspaceStore.decode(data) else { return nil }
-    let savedThreads = Array(legacy.threads.prefix(100))
-    let resolvedSelectedId = resolveSelectedThreadId(
-      savedThreadId: legacy.selectedThreadId,
-      repoId: legacy.repoId,
-      threads: savedThreads
-    )
-    let loadedIds = Set(savedThreads.map(\.id))
+    if let legacy = try? NativeWorkspaceStore.decode(data) {
+      let savedThreads = Array(legacy.threads.prefix(maxRetainedThreads))
+      let overflowIds = Set(legacy.threads.dropFirst(maxRetainedThreads).map(\.id))
+      let resolvedSelectedId = resolveSelectedThreadId(
+        savedThreadId: legacy.selectedThreadId,
+        repoId: legacy.repoId,
+        threads: savedThreads
+      )
+      let loadedIds = Set(savedThreads.map(\.id))
+      return LoadResult(
+        threads: savedThreads,
+        loadedThreadIds: loadedIds,
+        selectedThreadId: resolvedSelectedId,
+        selectedProjectId: legacy.selectedProjectId,
+        repoId: legacy.repoId,
+        checkoutId: legacy.checkoutId,
+        migratedFromLegacy: true,
+        prunedOverflowThreadIds: overflowIds
+      )
+    }
+
+    // 3. Corrupt file exists on disk: quarantine instead of silently overwriting
+    let quarantined = quarantineCorruptStore(at: storeURL)
+    let note: String
+    if let quarantined {
+      note = "检测到会话索引文件已损坏，已隔离备份至 \(quarantined.lastPathComponent)，避免静默清空历史记录。"
+    } else {
+      note = "检测到会话索引文件已损坏且无法自动隔离，请检查应用数据目录。"
+    }
     return LoadResult(
-      threads: savedThreads,
-      loadedThreadIds: loadedIds,
-      selectedThreadId: resolvedSelectedId,
-      selectedProjectId: legacy.selectedProjectId,
-      repoId: legacy.repoId,
-      checkoutId: legacy.checkoutId,
-      migratedFromLegacy: true
+      threads: [],
+      loadedThreadIds: [],
+      selectedThreadId: nil,
+      selectedProjectId: nil,
+      repoId: nil,
+      checkoutId: nil,
+      bots: [],
+      selectedBotId: nil,
+      migratedFromLegacy: false,
+      quarantinedCorruptStoreURL: quarantined,
+      recoveryErrorMessage: note
     )
   }
 

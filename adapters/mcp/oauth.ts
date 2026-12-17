@@ -12,9 +12,18 @@ import {
   writeFileSync,
 } from 'fs';
 import { dirname } from 'path';
-import type { AuthInfo, OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthTokens } from "@modelcontextprotocol/server";
-import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/server-legacy/auth";
-import type { OAuthRegisteredClientsStore, AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
+import type {
+  AuthInfo,
+  OAuthClientInformationFull,
+  OAuthTokenRevocationRequest,
+  OAuthTokens,
+} from '@modelcontextprotocol/server';
+import { InvalidGrantError, InvalidTokenError } from '@modelcontextprotocol/server-legacy/auth';
+import type {
+  OAuthRegisteredClientsStore,
+  AuthorizationParams,
+  OAuthServerProvider,
+} from '@modelcontextprotocol/server-legacy/auth';
 
 interface TokenData {
   accessTokens?: Record<string, AuthInfo>;
@@ -45,13 +54,21 @@ function issueToken(): string {
 
 function fsyncFile(path: string): void {
   const fd = openSync(path, 'r');
-  try { fsyncSync(fd); } finally { closeSync(fd); }
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function fsyncDirectory(path: string): void {
   try {
     const fd = openSync(path, 'r');
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     // Directory fsync is unavailable on some supported platforms/filesystems.
   }
@@ -90,7 +107,37 @@ export class McpOAuthTokenStore implements OAuthRegisteredClientsStore {
     }
   }
 
+  private pruneExpiredAndOrphanState(): void {
+    const now = nowSeconds();
+    const refreshTargets = new Set(this.refreshTokens.values());
+    for (const [token, info] of this.accessTokens) {
+      if (info.expiresAt && info.expiresAt <= now && !refreshTargets.has(token)) {
+        this.accessTokens.delete(token);
+      }
+    }
+    for (const [refreshToken, accessToken] of this.refreshTokens) {
+      if (!this.accessTokens.has(accessToken)) {
+        this.refreshTokens.delete(refreshToken);
+      }
+    }
+    const maxClients = 256;
+    if (this.clients.size > maxClients) {
+      const activeClientIds = new Set<string>();
+      for (const info of this.accessTokens.values()) {
+        if (info.clientId) activeClientIds.add(info.clientId);
+      }
+      const evictable = [...this.clients.entries()]
+        .filter(([clientId]) => !activeClientIds.has(clientId))
+        .sort((a, b) => (a[1].client_id_issued_at ?? 0) - (b[1].client_id_issued_at ?? 0));
+      for (const [clientId] of evictable) {
+        if (this.clients.size <= maxClients) break;
+        this.clients.delete(clientId);
+      }
+    }
+  }
+
   flush(): void {
+    this.pruneExpiredAndOrphanState();
     const directory = dirname(this.path);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     chmodSync(directory, 0o700);
@@ -116,7 +163,9 @@ export class McpOAuthTokenStore implements OAuthRegisteredClientsStore {
     return this.clients.get(clientId);
   }
 
-  registerClient(client: Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'>): OAuthClientInformationFull {
+  registerClient(
+    client: Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'>,
+  ): OAuthClientInformationFull {
     const candidate = client as Partial<OAuthClientInformationFull>;
     const full: OAuthClientInformationFull = {
       ...client,
@@ -156,10 +205,8 @@ export class McpOAuthTokenStore implements OAuthRegisteredClientsStore {
       if (this.accessTokens.delete(token)) accessTokensRevoked += 1;
     }
     const clientRemoved = this.clients.delete(normalizedClientId);
-    const changed = clientRemoved
-      || accessTokensRevoked > 0
-      || refreshTokensRevoked > 0
-      || orphanRefreshTokensPruned > 0;
+    const changed =
+      clientRemoved || accessTokensRevoked > 0 || refreshTokensRevoked > 0 || orphanRefreshTokensPruned > 0;
     if (changed) this.flush();
 
     return {
@@ -282,11 +329,21 @@ export function createMcpOAuthProvider(
   let expiredAuthorizationCodes = 0;
   let evictedAuthorizationCodes = 0;
   const currentTime = options.now ?? nowSeconds;
-  const ttlSeconds = Math.max(30, Math.trunc(options.authorizationCodeTtlSeconds ?? DEFAULT_AUTHORIZATION_CODE_TTL_SECONDS));
-  const globalLimit = Math.max(8, Math.trunc(options.maxPendingAuthorizationCodes ?? DEFAULT_MAX_PENDING_AUTHORIZATION_CODES));
-  const clientLimit = Math.max(2, Math.min(globalLimit, Math.trunc(
-    options.maxPendingAuthorizationCodesPerClient ?? DEFAULT_MAX_PENDING_AUTHORIZATION_CODES_PER_CLIENT,
-  )));
+  const ttlSeconds = Math.max(
+    30,
+    Math.trunc(options.authorizationCodeTtlSeconds ?? DEFAULT_AUTHORIZATION_CODE_TTL_SECONDS),
+  );
+  const globalLimit = Math.max(
+    8,
+    Math.trunc(options.maxPendingAuthorizationCodes ?? DEFAULT_MAX_PENDING_AUTHORIZATION_CODES),
+  );
+  const clientLimit = Math.max(
+    2,
+    Math.min(
+      globalLimit,
+      Math.trunc(options.maxPendingAuthorizationCodesPerClient ?? DEFAULT_MAX_PENDING_AUTHORIZATION_CODES_PER_CLIENT),
+    ),
+  );
 
   const purgeExpiredCodes = (now = currentTime()): void => {
     for (const [code, pending] of authCodes) {
@@ -375,7 +432,10 @@ export function createMcpOAuthProvider(
       res.redirect(302, redirectUrl.toString());
     },
 
-    async challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string> {
+    async challengeForAuthorizationCode(
+      client: OAuthClientInformationFull,
+      authorizationCode: string,
+    ): Promise<string> {
       return pendingAuthorizationCode(client, authorizationCode).challenge;
     },
 
@@ -393,12 +453,16 @@ export function createMcpOAuthProvider(
       const refreshToken = issueToken();
       const expiresIn = 30 * 24 * 60 * 60;
       const expiresAt = nowSeconds() + expiresIn;
-      store.setTokenPair(accessToken, {
-        token: accessToken,
-        clientId: client.client_id,
-        scopes: ['forge'],
-        expiresAt,
-      }, refreshToken);
+      store.setTokenPair(
+        accessToken,
+        {
+          token: accessToken,
+          clientId: client.client_id,
+          scopes: ['forge'],
+          expiresAt,
+        },
+        refreshToken,
+      );
       return {
         access_token: accessToken,
         token_type: 'Bearer',
@@ -416,12 +480,10 @@ export function createMcpOAuthProvider(
       }
       const nextRefreshToken = issueToken();
       const expiresIn = 30 * 24 * 60 * 60;
-      store.rotateRefreshToken(
-        refreshToken,
-        nextRefreshToken,
-        accessToken,
-        { ...existing, expiresAt: nowSeconds() + expiresIn },
-      );
+      store.rotateRefreshToken(refreshToken, nextRefreshToken, accessToken, {
+        ...existing,
+        expiresAt: nowSeconds() + expiresIn,
+      });
       return {
         access_token: accessToken,
         token_type: 'Bearer',

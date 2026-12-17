@@ -113,7 +113,7 @@ struct SubsystemFloatingBotDock: View {
               submitQuestion()
             } label: {
               ForgeIcon(systemName: "paperplane.fill", size: 11.5)
-                .foregroundStyle(.white)
+                .foregroundStyle(theme.semantic.primaryButtonForeground.color)
                 .frame(width: 26, height: 26)
                 .background(
                   promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -134,15 +134,10 @@ struct SubsystemFloatingBotDock: View {
         }
         .padding(12)
         .frame(width: 340)
-        .background(
-          theme.surfaces.canvasOpaque.color,
-          in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .forgeElevatedSurface(
+          cornerRadius: 14,
+          surfaceColor: theme.surfaces.canvasOpaque.color
         )
-        .overlay(
-          RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(theme.strokes.hairline.color.opacity(0.9), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.14), radius: 16, x: 0, y: 6)
         .transition(.move(edge: .bottom).combined(with: .opacity))
       } else {
         Button {
@@ -171,7 +166,12 @@ struct SubsystemFloatingBotDock: View {
             Capsule()
               .stroke(theme.strokes.hairline.color.opacity(0.9), lineWidth: 1)
           )
-          .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 4)
+          .shadow(
+            color: theme.elevatedShadow.key.color.color,
+            radius: theme.elevatedShadow.key.radius,
+            x: 0,
+            y: theme.elevatedShadow.key.y
+          )
         }
         .buttonStyle(.plain)
       }

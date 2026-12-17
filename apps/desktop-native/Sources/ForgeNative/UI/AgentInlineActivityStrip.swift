@@ -53,8 +53,8 @@ struct AgentInlineActivityStrip: View {
         Spacer()
 
         if let firstTask = activeAutopilotItems.first {
-          Button("前往活动") {
-            ForgeWindowRouter.shared.openActivityItem(firstTask.id)
+          Button("查看任务") {
+            ForgeWindowRouter.shared.openTaskItem(firstTask.requirementId)
           }
           .buttonStyle(.forgeGhost)
         }

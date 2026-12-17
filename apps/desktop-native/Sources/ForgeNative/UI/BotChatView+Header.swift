@@ -1,0 +1,174 @@
+import SwiftUI
+
+extension BotChatView {
+  // MARK: - Quiet Header Controls
+
+  func botHeaderControls(
+    hasMessages: Bool,
+    hasPendingDecisionCards: Bool
+  ) -> some View {
+    let historyThreads = model.activeBotThreads.filter { $0.hasMessages }
+    let canStartNewThread = hasMessages || !model.draft.isEmpty
+    return HStack(spacing: 6) {
+      ForgeSegmentedControl(
+        options: ForgeClientMode.allCases,
+        selection: $clientMode,
+        title: { $0.rawValue }
+      )
+      .help("切换 Bot / Agent 模式 (⌘⇧M)")
+      .accessibilityIdentifier("bot.header.modeToggle")
+
+      if canStartNewThread {
+        ForgeFlatIconButton(
+          systemName: "square.and.pencil",
+          helpText: "新对话 (⌘N)"
+        ) {
+          model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
+        }
+        .accessibilityIdentifier("bot.header.newThread")
+      }
+
+      if !historyThreads.isEmpty {
+        ForgeFlatIconButton(
+          systemName: "clock",
+          helpText: "历史对话"
+        ) {
+          showThreadHistory.toggle()
+        }
+        .accessibilityIdentifier("bot.header.threadHistory")
+        .popover(isPresented: $showThreadHistory, arrowEdge: .bottom) {
+          BotThreadHistoryPopover(
+            botName: model.activeBot.name,
+            threads: historyThreads.map { t in
+              BotThreadHistoryPopover.ThreadRow(
+                id: t.id,
+                title: t.title,
+                messageCount: t.messages.count,
+                isCurrent: t.id == model.selectedThreadId,
+                isPinned: t.isPinned == true
+              )
+            },
+            onSelectThread: { id in
+              showThreadHistory = false
+              model.selectThread(id)
+            },
+            onNewThread: {
+              showThreadHistory = false
+              model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
+            }
+          )
+        }
+      }
+
+      BrowserPaneHeaderToggleButton()
+
+      Button {
+        showBotSwitcher.toggle()
+      } label: {
+        HStack(alignment: .center, spacing: 6) {
+          ForgeBotMascotView(
+            isTyping: model.busy,
+            overrideStyle: model.activeBotMascotStyle,
+            scale: 0.21
+          )
+          .frame(width: 20, height: 20)
+
+          Text(model.activeBot.name)
+            .font(.system(size: 12.5, weight: .medium))
+            .lineLimit(1)
+
+          let totalPending = model.cachedPendingDecisionCards.count
+          if hasPendingDecisionCards {
+            Circle()
+              .fill(theme.semantic.decision.color)
+              .frame(width: 6, height: 6)
+          } else if totalPending > 0 {
+            Circle()
+              .fill(theme.semantic.decision.color.opacity(0.65))
+              .frame(width: 5.5, height: 5.5)
+          }
+
+          ForgeIcon(.chevronDown, size: 10)
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        .foregroundStyle(
+          botSwitcherHovering || showBotSwitcher
+            ? theme.ink.primary.color : theme.ink.secondary.color
+        )
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .frame(height: 30)
+        .background(
+          botSwitcherHovering || showBotSwitcher
+            ? theme.surfaces.controlSecondary.color
+            : theme.surfaces.controlSecondary.color.opacity(0.55),
+          in: Capsule()
+        )
+        .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .onHover { botSwitcherHovering = $0 }
+      .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering)
+      .help(
+        hasPendingDecisionCards
+          ? "当前 Bot 有待确认决策（点击切换或管理 Bot）"
+          : (model.cachedPendingDecisionCards.isEmpty
+            ? "切换或管理 Bot 实例"
+            : "其他 Bot 有待确认决策（点击切换查看）")
+      )
+      .accessibilityLabel("切换 Bot")
+      .accessibilityIdentifier("bot.header.botSwitcher")
+      .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
+        botSwitcherPopover()
+      }
+    }
+  }
+
+  private func botSwitcherPopover() -> some View {
+    let threadCounts = model.threadCountsByBot()
+    return BotSwitcherPopoverView(
+      rows: model.bots.map { bot in
+        BotSwitcherPopoverView.BotRow(
+          bot: bot,
+          isCurrent: bot.id == model.selectedBotId,
+          pendingCount: model.pendingDecisionCount(forBot: bot.id),
+          threadCount: threadCounts[bot.id] ?? 0
+        )
+      },
+      totalPendingDecisions: model.cachedPendingDecisionCards.count,
+      canStartNewThread: false,
+      hasThreadHistory: false,
+      onNewThread: {
+        showBotSwitcher = false
+        model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
+      },
+      onOpenThreadHistory: {
+        showBotSwitcher = false
+      },
+      onSelectBot: { id in
+        model.selectBot(id)
+        showBotSwitcher = false
+      },
+      onEditBot: { bot in
+        showBotSwitcher = false
+        editingBotSheet = bot
+      },
+      onCreateBot: {
+        showBotSwitcher = false
+        creatingBotSheet = true
+      },
+      onManageBots: {
+        showBotSwitcher = false
+        ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
+      },
+      onOpenDecisions: {
+        showBotSwitcher = false
+        if let targetBot = model.bots.first(where: { model.pendingDecisionCount(forBot: $0.id) > 0 }) {
+          model.selectBot(targetBot.id)
+        } else {
+          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
+        }
+      }
+    )
+  }
+}

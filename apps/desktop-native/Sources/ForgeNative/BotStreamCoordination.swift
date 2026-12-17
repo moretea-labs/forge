@@ -14,14 +14,17 @@ struct BotReturnAnchor: Equatable, Sendable {
 /// state sync receipts inside the owning Bot conversation stream.
 enum BotDecisionSyncSource: String, Codable, Equatable, Sendable {
   case botStream
+  case taskDetail
+  case activityPanel
+  /// Legacy raw values preserved for decoding older persisted receipts.
   case inbox
   case activity
 
   var badgePrefix: String? {
     switch self {
     case .botStream: return nil
-    case .inbox: return "已在收件箱处理"
-    case .activity: return "已在活动页处理"
+    case .taskDetail, .inbox: return "已在任务详情处理"
+    case .activityPanel, .activity: return "已在活动面板处理"
     }
   }
 }

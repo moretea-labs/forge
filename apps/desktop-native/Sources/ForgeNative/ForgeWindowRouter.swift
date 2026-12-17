@@ -12,8 +12,6 @@ enum ForgeWindowRoute: Equatable, Sendable {
   case openBrowserPane(ForgeBrowserPaneRequest)
   case openSettingsTab(SettingsTab)
   case toggleSettings
-  case openActivityMode(ActivityFilterTab)
-  case openActivityItem(String)
   case openTaskItem(String)
   case openActivityPanel(ForgeActivityOpenRequest)
   case returnToMessage(String)
@@ -50,14 +48,6 @@ final class ForgeWindowRouter: ObservableObject {
 
   func openSettings(_ tab: SettingsTab = .general) {
     send(.openSettingsTab(tab))
-  }
-
-  func openActivity(mode: ActivityFilterTab) {
-    send(.openActivityMode(mode))
-  }
-
-  func openActivityItem(_ id: String) {
-    send(.openActivityItem(id))
   }
 
   func openTaskItem(_ id: String) {

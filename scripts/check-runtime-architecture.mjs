@@ -1461,8 +1461,8 @@ forbid(
 requireImportBoundary(
   'runtime-no-legacy-schedule-store',
   'src/',
-  /workflow\/schedules\/(?:store|types|settlement)(?:\.[^/]+)?$/,
-  /^src\/runtime\/workflow\/schedules\/(?:store|types|settlement)\.(?:ts|tsx|mts|cts)$/,
+  /workflows\/schedules\/(?:store|types|settlement)(?:\.[^/]+)?$/,
+  /^src\/runtime\/workflows\/schedules\/(?:store|types|settlement)\.(?:ts|tsx|mts|cts)$/,
   'production source must consume packages/kernel/scheduler instead of retired Schedule store/types/settlement authority',
   sourceRecords(sourceFiles('src')),
 );
@@ -2515,7 +2515,7 @@ forbid(
 requireMissing('src/runtime/control-plane/persistence/retired-work-purge.ts');
 requireMissing('tests/runtime/retired-work-purge.test.ts');
 forbidBetween(
-  'src/runtime/control-plane/persistence/sqlite-store.ts',
+  'src/runtime/control-plane/persistence/sqlite-maintenance.ts',
   'export const REBUILDABLE_RECORD_AUDIT_NAMESPACES = [',
   '] as const;',
   /'execution_work_validation_index'/,

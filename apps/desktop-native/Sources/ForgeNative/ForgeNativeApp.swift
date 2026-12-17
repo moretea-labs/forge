@@ -37,15 +37,17 @@ private final class ForgeDesktopServices: ObservableObject {
       ) { [weak workspace] _ in
         MainActor.assumeIsolated {
           server.stop()
-          if let workspace {
-            let snapshot = workspace.makePersistenceSnapshot(includeDirtyMessages: true)
-            let semaphore = DispatchSemaphore(value: 0)
-            Task.detached(priority: .userInitiated) {
+          workspace?.executionRegistry.cancelAllSessions()
+          let snapshot = workspace?.makePersistenceSnapshot(includeDirtyMessages: true)
+          let semaphore = DispatchSemaphore(value: 0)
+          Task.detached(priority: .userInitiated) {
+            await ForgeBridgePersistentWorker.shared.shutdown()
+            if let snapshot {
               try? await ThreadPersistenceActor.shared.persistSnapshot(snapshot)
-              semaphore.signal()
             }
-            _ = semaphore.wait(timeout: .now() + 1.5)
+            semaphore.signal()
           }
+          _ = semaphore.wait(timeout: .now() + 1.5)
         }
       }
     }
@@ -143,31 +145,22 @@ struct ForgeNativeApp: App {
         Button("自动化") {
           ForgeWindowRouter.shared.navigate(to: .workflows)
         }.keyboardShortcut("3")
-        Button("收件箱") {
-          ForgeWindowRouter.shared.navigate(to: .inbox)
-        }.keyboardShortcut("4")
-        Button("实时活动") {
-          ForgeWindowRouter.shared.navigate(to: .activity)
-        }.keyboardShortcut("a", modifiers: [.command, .shift])
-        Divider()
         Button("工作区") {
           ForgeWindowRouter.shared.navigate(to: .project)
+        }.keyboardShortcut("4")
+        Button("知识") {
+          ForgeWindowRouter.shared.navigate(to: .knowledge)
         }.keyboardShortcut("5")
+        Button("扩展") {
+          ForgeWindowRouter.shared.navigate(to: .plugins)
+        }.keyboardShortcut("6")
+        Divider()
+        Button("实时活动") {
+          ForgeWindowRouter.shared.openActivityPanel()
+        }.keyboardShortcut("a", modifiers: [.command, .shift])
         Button("右侧浏览器栏") {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }.keyboardShortcut("b", modifiers: [.command, .shift])
-        Button("知识") {
-          ForgeWindowRouter.shared.navigate(to: .knowledge)
-        }.keyboardShortcut("6")
-        Button("扩展") {
-          ForgeWindowRouter.shared.navigate(to: .plugins)
-        }.keyboardShortcut("7")
-        Button("用量与预算") {
-          ForgeWindowRouter.shared.openSettings(.usage)
-        }.keyboardShortcut("8")
-        Button("设置") {
-          ForgeWindowRouter.shared.navigate(to: .settings)
-        }.keyboardShortcut("9")
         Divider()
         Button("切换侧栏") {
           ForgeWindowRouter.shared.send(.toggleSidebar)
@@ -181,6 +174,12 @@ struct ForgeNativeApp: App {
         Button("全屏浏览器") {
           ForgeWindowRouter.shared.navigate(to: .browser)
         }.keyboardShortcut("b", modifiers: [.command, .option])
+        Button("用量") {
+          ForgeWindowRouter.shared.openSettings(.usage)
+        }
+        Button("设置") {
+          ForgeWindowRouter.shared.navigate(to: .settings)
+        }.keyboardShortcut(",", modifiers: [.command])
         Divider()
         Menu("外观") {
           Button("跟随系统") { appearanceStore.mode = .system }

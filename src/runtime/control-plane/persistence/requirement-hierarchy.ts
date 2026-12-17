@@ -1,3 +1,4 @@
+import { listDescendantRequirementIdsWithinTransaction } from './requirement-indexes';
 import {
   listAllControlPlaneRecordsWithinTransaction,
   readControlPlaneRecordWithinTransaction,
@@ -6,10 +7,7 @@ import {
   type SqliteDatabase,
 } from './sqlite-store';
 import type { ProjectIdentity, ProjectPlacement } from '../../../../packages/kernel/identity/api/index';
-import {
-  PROJECT_PLACEMENT_NAMESPACE,
-  PROJECT_SEMANTIC_NAMESPACE,
-} from '../workspace/workspace-store';
+import { PROJECT_PLACEMENT_NAMESPACE, PROJECT_SEMANTIC_NAMESPACE } from '../workspace/workspace-store';
 
 const NAMESPACE = 'requirement';
 const SCOPE = 'controller';
@@ -55,7 +53,9 @@ export function resolveProjectIdForRequirementWithinTransaction(
   requirement: Pick<RequirementHierarchyNode, 'projectId' | 'repoId'>,
 ): string | undefined {
   if (requirement.projectId) return requirement.projectId;
-  const repoId = String(requirement.repoId ?? '').trim().slice(0, 256);
+  const repoId = String(requirement.repoId ?? '')
+    .trim()
+    .slice(0, 256);
   if (!repoId) return undefined;
   const placements = listAllControlPlaneRecordsWithinTransaction<ProjectPlacement>(database, {
     namespace: PROJECT_PLACEMENT_NAMESPACE,
@@ -144,36 +144,27 @@ export function collectDescendantRootUpdatesWithinTransaction(
   movedRequirementId: string,
   newRootRequirementId: string,
   at: string,
-  applyUpdate: (record: ControlPlaneRecord<RequirementHierarchyNode>, nextRootRequirementId: string, at: string) => void,
+  applyUpdate: (
+    record: ControlPlaneRecord<RequirementHierarchyNode>,
+    nextRootRequirementId: string,
+    at: string,
+  ) => void,
 ): number {
-  const all = listAllControlPlaneRecordsWithinTransaction<RequirementHierarchyNode>(database, {
-    namespace: NAMESPACE,
-    scope: SCOPE,
-  });
-  const childrenByParent = new Map<string, ControlPlaneRecord<RequirementHierarchyNode>[]>();
-  for (const record of all) {
-    const parentId = record.value.parentRequirementId;
-    if (!parentId) continue;
-    const list = childrenByParent.get(parentId) ?? [];
-    list.push(record);
-    childrenByParent.set(parentId, list);
-  }
-
-  const queue: string[] = [movedRequirementId];
-  const visited = new Set<string>([movedRequirementId]);
+  const descendantIds = listDescendantRequirementIdsWithinTransaction(database, movedRequirementId);
   let updatedCount = 0;
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    for (const child of childrenByParent.get(currentId) ?? []) {
-      const childId = child.value.requirementId;
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      queue.push(childId);
-      if (child.value.rootRequirementId === newRootRequirementId) continue;
-      applyUpdate(child, newRootRequirementId, at);
-      updatedCount += 1;
-    }
+  for (const childId of descendantIds) {
+    if (childId === movedRequirementId) continue;
+    const child = readControlPlaneRecordWithinTransaction<RequirementHierarchyNode>(
+      database,
+      NAMESPACE,
+      SCOPE,
+      childId,
+    );
+    if (!child) continue;
+    if (child.value.rootRequirementId === newRootRequirementId) continue;
+    applyUpdate(child, newRootRequirementId, at);
+    updatedCount += 1;
   }
   return updatedCount;
 }
@@ -267,7 +258,8 @@ export function listActiveRootRequirements(
       matches.push(value);
     }
     matches.sort((a, b) => {
-      const priorityScore = (p?: string) => (p === 'urgent' ? 4 : p === 'high' ? 3 : p === 'medium' ? 2 : p === 'low' ? 1 : 0);
+      const priorityScore = (p?: string) =>
+        p === 'urgent' ? 4 : p === 'high' ? 3 : p === 'medium' ? 2 : p === 'low' ? 1 : 0;
       return (
         priorityScore(b.priority) - priorityScore(a.priority) ||
         (b.semanticUpdatedAt ?? b.updatedAt).localeCompare(a.semanticUpdatedAt ?? a.updatedAt) ||

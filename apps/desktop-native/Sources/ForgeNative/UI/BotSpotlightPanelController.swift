@@ -220,8 +220,10 @@ private struct BotSpotlightHostView: View {
 }
 
 struct BotSpotlightView: View {
-  @ObservedObject var workspace: NativeWorkspace
+  let workspace: NativeWorkspace
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject private var composerState: ForgeComposerState
+  @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var inputFocused: Bool
@@ -235,7 +237,8 @@ struct BotSpotlightView: View {
     onClose: @escaping () -> Void,
     onExpandToMain: @escaping () -> Void
   ) {
-    self._workspace = ObservedObject(wrappedValue: workspace)
+    self.workspace = workspace
+    self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
     self._composerState = ObservedObject(wrappedValue: workspace.composerState)
     self.onClose = onClose
     self.onExpandToMain = onExpandToMain
@@ -250,6 +253,7 @@ struct BotSpotlightView: View {
   }
 
   var body: some View {
+    let _ = scopeRevision
     VStack(spacing: 0) {
       HStack(spacing: 10) {
         ForgeBotMascotView(
@@ -357,8 +361,9 @@ struct BotSpotlightView: View {
               proxy.scrollTo(lastId, anchor: .bottom)
             }
           }
-          .onChange(of: workspace.streamedAnswer) { _ in
-            if workspace.isActiveThreadBusy {
+          .onReceive(workspace.streamState(for: workspace.selectedThreadId).$streamedAnswer) {
+            _ in
+            if executionRegistry.isRunning(threadId: workspace.selectedThreadId) {
               proxy.scrollTo("spotlight-streaming", anchor: .bottom)
             }
           }
@@ -436,6 +441,14 @@ struct BotSpotlightView: View {
     .onAppear {
       inputFocused = true
     }
+    .onReceive(
+      Publishers.Merge4(
+        workspace.$threads.dropFirst().map { _ in () },
+        workspace.$selectedThreadId.dropFirst().map { _ in () },
+        workspace.$bots.dropFirst().map { _ in () },
+        workspace.$selectedBotId.dropFirst().map { _ in () }
+      ).receive(on: RunLoop.main)
+    ) { _ in scopeRevision &+= 1 }
   }
 
   private func submitDraft() {

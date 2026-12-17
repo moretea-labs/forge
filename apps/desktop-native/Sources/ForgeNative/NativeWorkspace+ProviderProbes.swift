@@ -1,0 +1,182 @@
+import Foundation
+
+@MainActor
+extension NativeWorkspace {
+  nonisolated static func apiProfileProbeArguments(profile: ApiProviderProfileDetail) -> [String:
+    Any]
+  {
+    [
+      "conversationId": "profile-check-\(UUID().uuidString)",
+      "provider": profile.providerId,
+      "model": profile.model,
+      "allowEffects": false,
+      "messages": [["role": "user", "content": "Reply with OK."]],
+    ]
+  }
+
+  nonisolated static func apiProfileProbeSucceeded(_ response: [String: Any]) -> Bool {
+    guard response["incomplete"] as? Bool != true,
+      let output = response["output"] as? String,
+      !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      (response["toolActivityCount"] as? Int ?? 0) == 0
+    else { return false }
+    return true
+  }
+
+  func testSavedApiProfile(providerId: String) async throws {
+    guard let profile = localApiSettings?.profile(providerId: providerId),
+      profile.endpointReady,
+      !profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_API_PROFILE_NOT_READY")
+    }
+    // No repository binding, tool authority or persisted conversation.
+    let turn = try ForgeBridge.startApiTurn(Self.apiProfileProbeArguments(profile: profile))
+    let response = try await turn.wait(onProgress: { _ in })
+    guard Self.apiProfileProbeSucceeded(response) else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_API_RESPONSE_MISSING")
+    }
+  }
+
+  static func parseCodexChatgptStatus(_ raw: [String: Any]) -> CodexChatgptStatus {
+    CodexChatgptStatus(
+      installed: raw["installed"] as? Bool == true,
+      signedIn: raw["signedIn"] as? Bool == true,
+      accountType: raw["accountType"] as? String,
+      email: raw["email"] as? String,
+      planType: raw["planType"] as? String,
+      executable: raw["executable"] as? String
+    )
+  }
+
+  func refreshCodexChatgptStatus() async {
+    guard !codexChatgptChecking else { return }
+    codexChatgptChecking = true
+    defer { codexChatgptChecking = false }
+    do {
+      let raw = try await ForgeBridge.request("read_codex_chatgpt_status")
+      codexChatgptStatus = Self.parseCodexChatgptStatus(raw)
+    } catch {
+      codexChatgptStatus = CodexChatgptStatus(
+        installed: false, signedIn: false, accountType: nil, email: nil, planType: nil,
+        executable: nil
+      )
+    }
+  }
+
+  func loginCodexChatgpt() async throws {
+    guard !codexChatgptLoggingIn else { return }
+    codexChatgptLoggingIn = true
+    defer { codexChatgptLoggingIn = false }
+    let raw = try await ForgeBridge.request("login_codex_chatgpt")
+    codexChatgptStatus = Self.parseCodexChatgptStatus(raw)
+  }
+
+  func testCodexChatgpt() async throws {
+    let args: [String: Any] = [
+      "conversationId": "codex-check-\(UUID().uuidString)",
+      "provider": "codex_chatgpt",
+      "model": "codex-chatgpt",
+      "allowEffects": false,
+      "messages": [["role": "user", "content": "Reply with OK."]],
+    ]
+    let turn = try ForgeBridge.startApiTurn(args)
+    let response = try await turn.wait(onProgress: { _ in })
+    guard Self.apiProfileProbeSucceeded(response) else {
+      throw ForgeBridgeError.remote("FORGE_DESKTOP_API_RESPONSE_MISSING")
+    }
+  }
+
+  func consultAgentProfile(_ profile: AgentProfileExtensionItem) async {
+    let task = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !task.isEmpty, !isSelectedThreadBusy, !zenRefinementActive,
+      let id = selectedThreadId,
+      let thread = threads.first(where: { $0.id == id })
+    else {
+      if task.isEmpty { self.error = "先在输入框写下要交给 Agent Profile 分析的任务。" }
+      return
+    }
+    guard currentAgentProfiles.contains(where: { $0.id == profile.id }) else {
+      self.error = "这个 Agent Profile 已不在当前项目上下文，请刷新后重试。"
+      return
+    }
+    let provider = selectedProvider
+    let model = selectedApiModel
+    guard Self.matchesExternalProvider(provider), selectedProviderReady, !model.isEmpty else {
+      self.error = "Agent Profile 咨询需要当前已配置并可用的 API Provider。"
+      return
+    }
+
+    let targetBotId = thread.botId ?? selectedBotId
+    guard
+      let session = executionRegistry.beginSession(
+        threadId: id,
+        botId: targetBotId,
+        consultingProfileId: profile.id
+      )
+    else { return }
+    extensionsStore.agentProfileConsultingId = profile.id
+    session.streamState.liveActivity = AgentLiveActivity(
+      conversationId: id,
+      status: "running",
+      phase: "thinking",
+      toolActivityCount: 0,
+      lastActivity: "Agent \(profile.name) 正在独立分析（无工具）",
+      startedAt: nil,
+      updatedAt: nil,
+      events: []
+    )
+    defer {
+      executionRegistry.endSession(threadId: id)
+      if selectedThreadId == id {
+        extensionsStore.agentProfileConsultingId = nil
+      }
+    }
+
+    do {
+      let context = try await loadAgentProfileConsultation(for: profile, thread: thread)
+      guard selectedThreadId == id,
+        currentAgentProfiles.contains(where: { $0.id == profile.id })
+      else { return }
+      let frozenContext = try await loadAgentProfileFrozenContext(
+        for: thread,
+        contextPaths: pendingContextPaths
+      )
+      guard selectedThreadId == id,
+        currentAgentProfiles.contains(where: { $0.id == profile.id })
+      else { return }
+      let childConversationId = "profile-\(UUID().uuidString.lowercased())"
+      let arguments = Self.agentProfileConsultationApiArguments(
+        profile: context,
+        task: task,
+        conversationId: childConversationId,
+        provider: provider,
+        model: model,
+        frozenContext: frozenContext
+      )
+      let turn = try ForgeBridge.startApiTurn(arguments)
+      session.apiTurn = turn
+      let response = try await turn.wait { [weak self] payload in
+        if payload["kind"] is String {
+          self?.applyApiModelProgress(payload, conversationId: id)
+        }
+      }
+      let output = (response["output"] as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !output.isEmpty else {
+        throw ForgeBridgeError.remote("FORGE_DESKTOP_AGENT_PROFILE_RESPONSE_MISSING")
+      }
+      if selectedThreadId == id {
+        draft = Self.draftWithAgentProfileReport(
+          profileName: context.name, report: output, currentDraft: draft)
+      } else if let idx = threads.firstIndex(where: { $0.id == id }) {
+        threads[idx].pendingDraft = Self.draftWithAgentProfileReport(
+          profileName: context.name, report: output, currentDraft: threads[idx].pendingDraft ?? "")
+        persist()
+      }
+      self.error = nil
+    } catch {
+      self.error = "Agent Profile 咨询失败：\(error.localizedDescription)"
+    }
+  }
+}

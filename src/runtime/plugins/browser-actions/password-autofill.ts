@@ -211,7 +211,7 @@ export async function handlePasswordAutofillAction(
       }
       let expectedUsername: string | undefined;
       if (usernameSelector && credentialRef) {
-        let grant;
+        let grant: ReturnType<typeof assertCredentialUseAuthorized>;
         try {
           grant = assertCredentialUseAuthorized({
             controllerHome: input.controllerHome,

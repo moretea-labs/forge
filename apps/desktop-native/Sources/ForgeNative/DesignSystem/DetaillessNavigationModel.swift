@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Single authoritative navigation model for Forge Desktop (#743).
-/// - 个人助手核心 (4): 对话 · 任务 · 自动化 · 收件箱（实时活动收束为全局抽屉与任务详情内的执行观测）
+/// - 个人助手核心 (3): 对话 · 任务 · 自动化（待处理决策直接内嵌于 Bot 对话流与任务详情；实时活动收束为全局抽屉与任务详情内的执行观测）
 /// - 更多资源 (4): 工作区 · 浏览器 · 知识 · 扩展
 /// - 系统 (1): 设置
 /// Primary client interaction mode (#649):
@@ -16,20 +16,17 @@ enum ForgeClientMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Sendable {
   case bot
   case requirements
-  case activity
   case project
   case browser
-  case inbox
   case workflows
   case knowledge
   case plugins
-  case usage
   case settings
 
   var id: String { rawValue }
 
   static let primaryCases: [DetaillessDestination] = [
-    .bot, .requirements, .workflows, .inbox,
+    .bot, .requirements, .workflows,
   ]
   static let libraryCases: [DetaillessDestination] = [
     .project, .browser, .knowledge, .plugins,
@@ -40,14 +37,11 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     switch self {
     case .bot: return "对话"
     case .requirements: return "任务"
-    case .activity: return "活动"
     case .project: return "工作区"
     case .browser: return "浏览器"
-    case .inbox: return "收件箱"
     case .workflows: return "自动化"
     case .knowledge: return "知识"
     case .plugins: return "扩展"
-    case .usage: return "用量"
     case .settings: return "设置"
     }
   }
@@ -58,14 +52,11 @@ enum DetaillessDestination: String, CaseIterable, Identifiable, Equatable, Senda
     switch self {
     case .bot: return "sparkles"
     case .requirements: return "square.stack.3d.up"
-    case .activity: return "waveform.path.ecg"
     case .project: return "folder"
     case .browser: return "globe"
-    case .inbox: return "tray"
     case .workflows: return "point.3.connected.trianglepath.dotted"
     case .knowledge: return "books.vertical"
     case .plugins: return "puzzlepiece.extension"
-    case .usage: return "chart.bar"
     case .settings: return "gearshape"
     }
   }

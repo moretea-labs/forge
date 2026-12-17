@@ -11,6 +11,7 @@ import {
 import {
   assertSubsystemCapabilityAllowed,
   assertSubsystemNetworkAllowed,
+  callExternalMcpTool,
   exportExtensionBackup,
   getBotToolDescriptors,
   getComponent,
@@ -22,7 +23,10 @@ import {
   invokeSubsystemAction,
   invokeUserPluginAction,
   listExtensions,
+  listExternalMcpServers,
+  listExternalMcpTools,
   listUnifiedExtensionServiceStatuses,
+  removeExternalMcpServer,
   revokeSubsystemCapabilities,
   rollbackComponentVersion,
   rollbackSubsystemVersion,
@@ -30,9 +34,11 @@ import {
   saveComponent,
   saveSubsystem,
   saveUserPlugin,
+  setExternalMcpServerEnabled,
   suggestPrivateComponent,
   setExtensionEnabled,
   uninstallExtension,
+  upsertExternalMcpServer,
   verifyAndIngestUserPluginWebhook,
 } from '../../../src/runtime/extensions';
 import type { HttpConnectorFetch } from '../../../src/runtime/plugins/http-api-connector';
@@ -140,6 +146,7 @@ export function executeControllerExtensionsAction(
         subsystems,
         userPlugins,
         installedPlugins,
+        externalMcpServers: listExternalMcpServers(controllerHome),
         extensionStatuses: listUnifiedExtensionServiceStatuses(controllerHome),
         serviceGroups: projectClientSettingsServiceGroups(controllerHome),
         botTools: getBotToolDescriptors(controllerHome),
@@ -329,6 +336,56 @@ export function executeControllerExtensionsAction(
       const bundleDir = String(input.bundleDir ?? '').trim();
       return result(importExtensionBackup({ bundleDir, controllerHome }));
     }
+    case 'list_mcp_servers': {
+      const enabledOnly = input.enabledOnly === true;
+      return result({ servers: listExternalMcpServers(controllerHome, { enabledOnly }) });
+    }
+    case 'upsert_mcp_server': {
+      const raw = input.server && typeof input.server === 'object' && !Array.isArray(input.server)
+        ? (input.server as Record<string, unknown>)
+        : input;
+      const transport = raw.transport === 'stdio' ? 'stdio' : 'http';
+      const server = upsertExternalMcpServer(
+        {
+          id: String(raw.id ?? ''),
+          title: String(raw.title ?? raw.id ?? ''),
+          description: typeof raw.description === 'string' ? raw.description : undefined,
+          enabled: raw.enabled !== false,
+          transport,
+          url: typeof raw.url === 'string' ? raw.url : undefined,
+          bearerTokenEnvVar: typeof raw.bearerTokenEnvVar === 'string' ? raw.bearerTokenEnvVar : undefined,
+          bearerTokenFile:
+            raw.bearerTokenFile && typeof raw.bearerTokenFile === 'object' && !Array.isArray(raw.bearerTokenFile)
+              ? {
+                  path: String((raw.bearerTokenFile as Record<string, unknown>).path ?? ''),
+                  jsonKey:
+                    typeof (raw.bearerTokenFile as Record<string, unknown>).jsonKey === 'string'
+                      ? ((raw.bearerTokenFile as Record<string, unknown>).jsonKey as string)
+                      : undefined,
+                }
+              : undefined,
+          headers: asStringRecord(raw.headers),
+          oauthSupported: typeof raw.oauthSupported === 'boolean' ? raw.oauthSupported : undefined,
+          command: typeof raw.command === 'string' ? raw.command : undefined,
+          args: Array.isArray(raw.args) ? raw.args.filter((item): item is string => typeof item === 'string') : undefined,
+          envKeys: Array.isArray(raw.envKeys)
+            ? raw.envKeys.filter((item): item is string => typeof item === 'string')
+            : undefined,
+          requireHumanConfirmationForMutations: raw.requireHumanConfirmationForMutations !== false,
+        },
+        controllerHome,
+      );
+      return result({ server });
+    }
+    case 'set_mcp_server_enabled': {
+      const id = String(input.id ?? '').trim();
+      const enabled = Boolean(input.enabled);
+      return result({ server: setExternalMcpServerEnabled(id, enabled, controllerHome) });
+    }
+    case 'remove_mcp_server': {
+      const id = String(input.id ?? '').trim();
+      return result(removeExternalMcpServer(id, controllerHome));
+    }
     default:
       return result(
         {
@@ -368,6 +425,26 @@ export async function executeControllerExtensionsActionAsync(
   input: Record<string, unknown>,
   deps?: ControllerExtensionsRuntimeDeps,
 ): Promise<CallToolResult> {
+  if (action === 'list_mcp_tools') {
+    const id = String(input.id ?? input.serverId ?? '').trim();
+    const filter = typeof input.filter === 'string' ? input.filter : undefined;
+    const limit = typeof input.limit === 'number' ? input.limit : undefined;
+    const outcome = await listExternalMcpTools(id, controllerHome, { filter, limit });
+    return result(outcome as unknown as Record<string, unknown>);
+  }
+  if (action === 'call_mcp_tool') {
+    const id = String(input.id ?? input.serverId ?? '').trim();
+    const toolName = String(input.toolName ?? input.tool ?? '').trim();
+    const toolArgs = asObject(input.arguments ?? input.params);
+    const outcome = await callExternalMcpTool({
+      id,
+      toolName,
+      arguments: toolArgs,
+      humanApprovalConfirmed: input.humanApprovalConfirmed === true,
+      controllerHome,
+    });
+    return result(outcome as unknown as Record<string, unknown>, outcome.isError);
+  }
   if (action === 'ingest_plugin_webhook') {
     const id = String(input.id ?? input.extensionId ?? '').trim();
     const eventType = String(input.eventType ?? '').trim();

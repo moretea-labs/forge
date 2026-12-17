@@ -8,26 +8,29 @@ struct BotEditorInput {
   let projects: [ForgeProject]
 }
 
+struct BotEditorDraft: Sendable {
+  let name: String
+  let mascotStyle: ForgeBotMascotStyle
+  let roleSummary: String
+  let systemInstructions: String
+  let expertise: [String: ForgeExpertise.Preference]?
+  let defaultProvider: String
+  let defaultModel: String
+  let defaultRepoId: String
+  let boundWorkspaceIds: [String]
+}
+
 struct BotEditorSheet: View {
   let input: BotEditorInput
   let editingBot: ForgeBotProfile?
-  let onSave:
-    (
-      _ name: String,
-      _ mascotStyle: ForgeBotMascotStyle,
-      _ roleSummary: String,
-      _ systemInstructions: String,
-      _ defaultProvider: String,
-      _ defaultModel: String,
-      _ defaultRepoId: String,
-      _ boundWorkspaceIds: [String]
-    ) -> Void
+  let onSave: (BotEditorDraft) -> Void
   let onDelete: (() -> Bool)?
   let onDismiss: () -> Void
 
   @State private var name: String
   @State private var roleSummary: String
   @State private var systemInstructions: String
+  @State private var expertisePreferences: [String: ForgeExpertise.Preference]
   @State private var mascotStyle: ForgeBotMascotStyle
   @State private var defaultProvider: String
   @State private var defaultModel: String
@@ -42,17 +45,7 @@ struct BotEditorSheet: View {
   init(
     input: BotEditorInput,
     editingBot: ForgeBotProfile?,
-    onSave:
-      @escaping (
-        _ name: String,
-        _ mascotStyle: ForgeBotMascotStyle,
-        _ roleSummary: String,
-        _ systemInstructions: String,
-        _ defaultProvider: String,
-        _ defaultModel: String,
-        _ defaultRepoId: String,
-        _ boundWorkspaceIds: [String]
-      ) -> Void,
+    onSave: @escaping (BotEditorDraft) -> Void,
     onDelete: (() -> Bool)? = nil,
     onDismiss: @escaping () -> Void
   ) {
@@ -65,6 +58,11 @@ struct BotEditorSheet: View {
       _name = State(initialValue: editingBot.name)
       _roleSummary = State(initialValue: editingBot.roleSummary ?? "")
       _systemInstructions = State(initialValue: editingBot.systemInstructions ?? "")
+      var initialExpertise: [String: ForgeExpertise.Preference] = [:]
+      for method in ForgeExpertise.allCases {
+        initialExpertise[method.rawValue] = editingBot.effectiveExpertisePreference(for: method)
+      }
+      _expertisePreferences = State(initialValue: initialExpertise)
       _mascotStyle = State(initialValue: editingBot.mascotStyle)
       _defaultProvider = State(initialValue: editingBot.defaultProvider ?? "")
       _defaultModel = State(initialValue: editingBot.defaultModel ?? "")
@@ -76,6 +74,11 @@ struct BotEditorSheet: View {
       _name = State(initialValue: "")
       _roleSummary = State(initialValue: "")
       _systemInstructions = State(initialValue: "")
+      var initialExpertise: [String: ForgeExpertise.Preference] = [:]
+      for method in ForgeExpertise.allCases {
+        initialExpertise[method.rawValue] = .manual
+      }
+      _expertisePreferences = State(initialValue: initialExpertise)
       _mascotStyle = State(initialValue: nextStyle)
       _defaultProvider = State(initialValue: "")
       _defaultModel = State(initialValue: "")
@@ -279,6 +282,16 @@ struct BotEditorSheet: View {
             )
           }
 
+          BotExpertisePreferencesSection(
+            preferences: $expertisePreferences,
+            isDefaultBot: editingBot?.isDefault == true,
+            hasCustomInstructions: !systemInstructions.trimmingCharacters(
+              in: .whitespacesAndNewlines
+            )
+            .isEmpty,
+            boundWorkspaceCount: boundWorkspaceIds.count
+          )
+
           HStack(spacing: 16) {
             HStack(spacing: 8) {
               Text("默认模型")
@@ -399,7 +412,7 @@ struct BotEditorSheet: View {
         .frame(height: 44)
       }
     }
-    .frame(width: 492, height: 536)
+    .frame(width: 492, height: 584)
     .background(theme.surfaces.canvasOpaque.color)
     .onAppear {
       if !isEditing { nameFocused = true }
@@ -407,15 +420,22 @@ struct BotEditorSheet: View {
   }
 
   private func saveAndClose() {
+    let normalized = ForgeBotProfile.normalizedExpertise(
+      expertisePreferences,
+      isDefault: editingBot?.isDefault == true
+    )
     onSave(
-      name,
-      mascotStyle,
-      roleSummary,
-      systemInstructions,
-      defaultProvider,
-      defaultModel,
-      defaultRepoId,
-      Array(boundWorkspaceIds).sorted()
+      BotEditorDraft(
+        name: name,
+        mascotStyle: mascotStyle,
+        roleSummary: roleSummary,
+        systemInstructions: systemInstructions,
+        expertise: normalized,
+        defaultProvider: defaultProvider,
+        defaultModel: defaultModel,
+        defaultRepoId: defaultRepoId,
+        boundWorkspaceIds: Array(boundWorkspaceIds).sorted()
+      )
     )
     onDismiss()
   }

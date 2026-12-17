@@ -35,7 +35,7 @@ struct BrowserDownloadsToolbarButton: View {
   }
 }
 
-private struct BrowserDownloadsPopoverContent: View {
+struct BrowserDownloadsPopoverContent: View {
   @ObservedObject var manager: ForgeBrowserDownloadManager
   @Environment(\.forgeTheme) private var theme
 

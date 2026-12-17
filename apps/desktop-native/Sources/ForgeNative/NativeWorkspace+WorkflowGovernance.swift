@@ -2,317 +2,70 @@ import Foundation
 
 extension NativeWorkspace {
   nonisolated static func parseConfigSchema(_ raw: Any?) -> [WorkflowConfigFieldSpec] {
-    guard let dict = raw as? [String: Any] else { return [] }
-    return dict.keys.sorted().compactMap { key in
-      guard let spec = dict[key] as? [String: Any] else { return nil }
-      let type = (spec["type"] as? String) ?? "string"
-      let title = (spec["title"] as? String) ?? key
-      let description = spec["description"] as? String
-      let required = (spec["required"] as? Bool) ?? false
-      let defaultValue = spec["default"].map { WorkflowConfigValue.fromAny($0) }
-      let enumOptions = (spec["enum"] as? [Any])?.map { String(describing: $0) } ?? []
-      let secret = (spec["secret"] as? Bool) ?? false
-      return WorkflowConfigFieldSpec(
-        key: key,
-        type: type,
-        title: title,
-        description: description,
-        required: required,
-        defaultValue: defaultValue,
-        enumOptions: enumOptions,
-        secret: secret
-      )
-    }
+    WorkflowGovernanceStore.parseConfigSchema(raw)
   }
 
   nonisolated static func parseBindingsContract(_ raw: Any?) -> [WorkflowBindingSpec] {
-    guard let dict = raw as? [String: Any] else { return [] }
-    return dict.keys.sorted().compactMap { key in
-      guard let spec = dict[key] as? [String: Any] else { return nil }
-      let kind = (spec["kind"] as? String) ?? "capability"
-      let title = (spec["title"] as? String) ?? key
-      let description = spec["description"] as? String
-      let required = (spec["required"] as? Bool) ?? false
-      let capability = spec["capability"] as? String
-      let scopes = (spec["scopes"] as? [String]) ?? []
-      return WorkflowBindingSpec(
-        key: key,
-        kind: kind,
-        title: title,
-        description: description,
-        required: required,
-        capability: capability,
-        scopes: scopes
-      )
-    }
+    WorkflowGovernanceStore.parseBindingsContract(raw)
   }
 
   nonisolated static func parseConfigUiJSON(_ raw: Any?) -> String? {
-    guard let raw, !(raw is NSNull) else { return nil }
-    if let str = raw as? String {
-      return str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : str
-    }
-    guard JSONSerialization.isValidJSONObject(raw),
-      let data = try? JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys]),
-      let str = String(data: data, encoding: .utf8)
-    else {
-      return nil
-    }
-    return str
+    WorkflowGovernanceStore.parseConfigUiJSON(raw)
   }
 
   nonisolated static func parseConfigState(_ raw: Any?) -> WorkflowConfigState? {
-    guard let dict = raw as? [String: Any] else { return nil }
-    let rawValues = (dict["values"] as? [String: Any]) ?? [:]
-    var values: [String: WorkflowConfigValue] = [:]
-    for (k, v) in rawValues {
-      values[k] = WorkflowConfigValue.fromAny(v)
-    }
-    let rawBindings = (dict["bindings"] as? [String: Any]) ?? [:]
-    var bindings: [String: String] = [:]
-    for (k, v) in rawBindings {
-      bindings[k] = String(describing: v)
-    }
-    let updatedAt = dict["updatedAt"] as? String
-    return WorkflowConfigState(values: values, bindings: bindings, updatedAt: updatedAt)
+    WorkflowGovernanceStore.parseConfigState(raw)
   }
 
   nonisolated static func workflowCatalogItems(_ raw: [String: Any]) -> [WorkflowCatalogItem] {
-    let entries = (raw["workflows"] as? [[String: Any]]) ?? []
-    return entries.compactMap { entry -> WorkflowCatalogItem? in
-      let descriptor = (entry["descriptor"] as? [String: Any]) ?? [:]
-      guard
-        let workflowId = (descriptor["workflowId"] as? String ?? entry["workflowId"] as? String)?
-          .trimmingCharacters(in: .whitespacesAndNewlines),
-        !workflowId.isEmpty
-      else {
-        return nil
-      }
-      let version = (descriptor["version"] as? String) ?? "1.0"
-      let engine = (descriptor["engine"] as? String) ?? "forge"
-      let title = descriptor["title"] as? String
-      let description = descriptor["description"] as? String
-      let scope = (entry["scope"] as? [String: Any]) ?? [:]
-      let scopeKind = (scope["kind"] as? String) ?? "controller"
-      let scopeProjectId = scope["projectId"] as? String
-      let status = (entry["status"] as? String) ?? "inactive"
-      let packageStatus = entry["packageStatus"] as? String
-      let packageMeta = (entry["package"] as? [String: Any]) ?? [:]
-      let tags = (packageMeta["tags"] as? [String]) ?? []
-      let publisher = packageMeta["publisher"] as? [String: Any]
-      let publisherKind = publisher?["kind"] as? String
-      let risk = packageMeta["risk"] as? [String: Any]
-      let riskLevel = risk?["level"] as? String
-      let requiresApproval = (risk?["requiresApproval"] as? Bool) ?? false
-      let capabilityDependencies = (descriptor["capabilityDependencies"] as? [String]) ?? []
-      let childWorkflowDependencies = (descriptor["childWorkflowDependencies"] as? [String]) ?? []
-      let missingCapabilityBindings = (entry["missingCapabilityBindings"] as? [String]) ?? []
-      let missingChildWorkflows = (entry["missingChildWorkflows"] as? [String]) ?? []
-      let revision = (entry["revision"] as? NSNumber)?.intValue
-      let inputContract = parseConfigSchema(descriptor["inputContract"])
-      let configSchema = parseConfigSchema(descriptor["configSchema"])
-      let configUiJSON = parseConfigUiJSON(descriptor["configUi"])
-      let bindingsContract = parseBindingsContract(descriptor["bindings"])
-      let permissions = (descriptor["permissions"] as? [String]) ?? []
-      let config = parseConfigState(entry["config"])
-      let graph = parseGraphSpec(entry["graph"])
-      return WorkflowCatalogItem(
-        workflowId: workflowId, version: version, engine: engine, title: title,
-        description: description, scopeKind: scopeKind, scopeProjectId: scopeProjectId,
-        status: status, packageStatus: packageStatus, tags: tags, publisherKind: publisherKind,
-        riskLevel: riskLevel, requiresApproval: requiresApproval,
-        capabilityDependencies: capabilityDependencies,
-        childWorkflowDependencies: childWorkflowDependencies,
-        missingCapabilityBindings: missingCapabilityBindings,
-        missingChildWorkflows: missingChildWorkflows, revision: revision,
-        inputContract: inputContract, configSchema: configSchema, configUiJSON: configUiJSON,
-        bindingsContract: bindingsContract, permissions: permissions, config: config, graph: graph
-      )
-    }
+    WorkflowGovernanceStore.workflowCatalogItems(raw)
   }
 
   nonisolated static func eventAutomationRules(_ raw: [String: Any]) -> [EventAutomationRuleItem] {
-    let entries = (raw["rules"] as? [[String: Any]]) ?? []
-    return entries.enumerated().map { idx, entry in
-      let id =
-        (entry["ruleId"] as? String)
-        ?? (entry["id"] as? String)
-        ?? "rule-\(idx)"
-      let name =
-        (entry["name"] as? String)
-        ?? (entry["title"] as? String)
-        ?? id
-      let eventType =
-        (entry["eventType"] as? String)
-        ?? (entry["trigger"] as? String)
-        ?? "event"
-      let enabled =
-        (entry["enabled"] as? Bool)
-        ?? ((entry["status"] as? String)?.lowercased() != "disabled")
-      let targetSummary =
-        (entry["targetWorkflowId"] as? String)
-        ?? (entry["action"] as? String)
-        ?? (entry["description"] as? String)
-      return EventAutomationRuleItem(
-        id: id,
-        name: name,
-        eventType: eventType,
-        enabled: enabled,
-        targetSummary: targetSummary
-      )
-    }
+    WorkflowGovernanceStore.eventAutomationRules(raw)
   }
 
   nonisolated static func mergeWorkflowCatalogs(
     controller: [WorkflowCatalogItem],
     project: [WorkflowCatalogItem]
   ) -> [WorkflowCatalogItem] {
-    var byId: [String: WorkflowCatalogItem] = [:]
-    var order: [String] = []
-    for item in controller + project {
-      if byId[item.workflowId] == nil { order.append(item.workflowId) }
-      byId[item.workflowId] = item
-    }
-    return order.compactMap { byId[$0] }
-  }
-
-  private func scopeProjectIdForWorkflow(_ workflowId: String) -> String? {
-    if let item = workflowCatalog.first(where: { $0.workflowId == workflowId }) {
-      return item.scopeKind == "project" ? item.scopeProjectId : nil
-    }
-    return nil
+    WorkflowGovernanceStore.mergeWorkflowCatalogs(controller: controller, project: project)
   }
 
   @MainActor
   func loadWorkflowGovernance() async {
-    governanceStore.requestGeneration &+= 1
-    let generation = governanceStore.requestGeneration
-    workflowGovernanceLoading = true
-    defer {
-      if governanceStore.requestGeneration == generation {
-        workflowGovernanceLoading = false
-      }
-    }
-    let projectId = project?.id
-    async let controllerResult: Result<[String: Any], Error> = {
-      do { return .success(try await ForgeBridge.request("read_workflow_catalog", [:])) } catch {
-        return .failure(error)
-      }
-    }()
-    async let projectResult: [String: Any]? = {
-      guard let projectId, !projectId.isEmpty else { return nil }
-      return try? await ForgeBridge.request("read_workflow_catalog", ["projectId": projectId])
-    }()
-    async let rulesResult: Result<[String: Any], Error> = {
-      do { return .success(try await ForgeBridge.request("read_event_rules", ["limit": 50])) } catch
-      { return .failure(error) }
-    }()
-    let (controllerOutcome, projDict, rulesOutcome) = await (
-      controllerResult, projectResult, rulesResult
-    )
-    guard governanceStore.requestGeneration == generation else { return }
-
-    var errors: [String] = []
-    switch controllerOutcome {
-    case .success(let controllerDict):
-      let controllerItems = Self.workflowCatalogItems(controllerDict)
-      let projectItems = projDict.map(Self.workflowCatalogItems) ?? []
-      workflowCatalog = Self.mergeWorkflowCatalogs(
-        controller: controllerItems, project: projectItems)
-    case .failure(let error):
-      errors.append("Workflow 目录暂不可用：\(error.localizedDescription)")
-    }
-
-    switch rulesOutcome {
-    case .success(let dict):
-      eventRules = Self.eventAutomationRules(dict)
-    case .failure(let error):
-      if errors.isEmpty { errors.append("事件规则暂不可用：\(error.localizedDescription)") }
-    }
-
-    workflowGovernanceError = errors.isEmpty ? nil : errors.joined(separator: " · ")
+    await governanceStore.loadWorkflowGovernance(projectId: project?.id)
   }
 
   @MainActor
   func setWorkflowLifecycle(workflowId: String, action: String, expectedRevision: Int? = nil) async
   {
-    workflowGovernanceLoading = true
-    defer { workflowGovernanceLoading = false }
-    var args: [String: Any] = ["workflowId": workflowId, "action": action]
-    if let scopePid = scopeProjectIdForWorkflow(workflowId), !scopePid.isEmpty {
-      args["projectId"] = scopePid
-    }
-    if let expectedRevision { args["expectedRevision"] = expectedRevision }
-    do {
-      _ = try await ForgeBridge.request("set_workflow_lifecycle", args)
-      workflowGovernanceError = nil
-      await loadWorkflowGovernance()
-    } catch {
-      workflowGovernanceError = "切换 Workflow 状态失败：\(error.localizedDescription)"
-    }
+    await governanceStore.setWorkflowLifecycle(
+      workflowId: workflowId,
+      action: action,
+      expectedRevision: expectedRevision,
+      projectId: project?.id
+    )
   }
 
   @MainActor
   func uninstallWorkflow(workflowId: String, expectedRevision: Int? = nil) async -> Bool {
-    workflowGovernanceLoading = true
-    defer { workflowGovernanceLoading = false }
-    var args: [String: Any] = ["workflowId": workflowId]
-    if let scopePid = scopeProjectIdForWorkflow(workflowId), !scopePid.isEmpty {
-      args["projectId"] = scopePid
-    }
-    if let expectedRevision { args["expectedRevision"] = expectedRevision }
-    do {
-      _ = try await ForgeBridge.request("uninstall_workflow", args)
-      workflowGovernanceError = nil
-      await loadWorkflowGovernance()
-      return true
-    } catch {
-      workflowGovernanceError = "卸载 Workflow 失败：\(error.localizedDescription)"
-      return false
-    }
+    await governanceStore.uninstallWorkflow(
+      workflowId: workflowId,
+      expectedRevision: expectedRevision,
+      projectId: project?.id
+    )
   }
 
   @MainActor
   @discardableResult
   func installWorkflowPackage(bundle: [String: Any]) async -> Bool {
-    workflowGovernanceLoading = true
-    defer { workflowGovernanceLoading = false }
-    let args: [String: Any] = ["bundle": bundle]
-    do {
-      _ = try await ForgeBridge.request("install_workflow_package", args)
-      workflowGovernanceError = nil
-      await loadWorkflowGovernance()
-      return true
-    } catch {
-      workflowGovernanceError = "安装 Workflow 包失败：\(error.localizedDescription)"
-      return false
-    }
+    await governanceStore.installWorkflowPackage(bundle: bundle, projectId: project?.id)
   }
 
   @MainActor
   func readWorkflowConfig(workflowId: String) async -> WorkflowConfigDetail? {
-    var args: [String: Any] = ["workflowId": workflowId]
-    if let scopePid = scopeProjectIdForWorkflow(workflowId), !scopePid.isEmpty {
-      args["projectId"] = scopePid
-    }
-    do {
-      let dict = try await ForgeBridge.request("read_workflow_config", args)
-      let config =
-        Self.parseConfigState(dict["config"])
-        ?? WorkflowConfigState(values: [:], bindings: [:], updatedAt: nil)
-      workflowGovernanceError = nil
-      return WorkflowConfigDetail(
-        workflowId: (dict["workflowId"] as? String) ?? workflowId,
-        configSchema: Self.parseConfigSchema(dict["configSchema"]),
-        configUiJSON: Self.parseConfigUiJSON(dict["configUi"]),
-        bindingsContract: Self.parseBindingsContract(dict["bindingsContract"]),
-        permissions: (dict["permissions"] as? [String]) ?? [],
-        config: config
-      )
-    } catch {
-      workflowGovernanceError = "读取 Workflow 配置失败：\(error.localizedDescription)"
-      return nil
-    }
+    await governanceStore.readWorkflowConfig(workflowId: workflowId)
   }
 
   @MainActor
@@ -320,43 +73,18 @@ extension NativeWorkspace {
     _ workflow: WorkflowCatalogItem,
     inputs: [String: Any]
   ) async -> (ok: Bool, summary: String) {
-    var args: [String: Any] = ["workflowId": workflow.workflowId]
-    if workflow.scopeKind == "project", let pid = workflow.scopeProjectId, !pid.isEmpty {
-      args["projectId"] = pid
-    }
-    if !inputs.isEmpty { args["inputs"] = inputs }
-    do {
-      let dict = try await ForgeBridge.request("execute_workflow", args)
-      let run = dict["run"] as? [String: Any]
-      let status = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
-      let runId = (run?["runId"] as? String) ?? (dict["runId"] as? String) ?? ""
-      let detail = runId.isEmpty ? "状态：\(status)" : "运行 \(runId) · 状态：\(status)"
-      return (true, detail)
-    } catch {
-      return (false, "执行失败：\(error.localizedDescription)")
-    }
+    await governanceStore.executeWorkflow(workflow, inputs: inputs)
   }
 
   @MainActor
   func saveWorkflowConfig(workflowId: String, values: [String: Any]?, bindings: [String: String]?)
     async -> Bool
   {
-    workflowGovernanceLoading = true
-    defer { workflowGovernanceLoading = false }
-    var args: [String: Any] = ["workflowId": workflowId]
-    if let values { args["values"] = values }
-    if let bindings { args["bindings"] = bindings }
-    if let scopePid = scopeProjectIdForWorkflow(workflowId), !scopePid.isEmpty {
-      args["projectId"] = scopePid
-    }
-    do {
-      _ = try await ForgeBridge.request("save_workflow_config", args)
-      workflowGovernanceError = nil
-      await loadWorkflowGovernance()
-      return true
-    } catch {
-      workflowGovernanceError = "保存 Workflow 配置失败：\(error.localizedDescription)"
-      return false
-    }
+    await governanceStore.saveWorkflowConfig(
+      workflowId: workflowId,
+      values: values,
+      bindings: bindings,
+      projectId: project?.id
+    )
   }
 }

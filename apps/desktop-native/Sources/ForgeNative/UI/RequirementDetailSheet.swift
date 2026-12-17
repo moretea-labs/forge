@@ -45,12 +45,6 @@ struct RequirementDetailSheet: View {
   @State private var evidenceInput = ""
   @State private var confirmClearRemaining = false
 
-  private let priorities: [(id: String, label: String)] = [
-    ("high", "高"),
-    ("normal", "中"),
-    ("low", "低"),
-  ]
-
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       topHeader
@@ -59,13 +53,29 @@ struct RequirementDetailSheet: View {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
           if isEditing {
-            editForm
+            RequirementDetailEditForm(
+              editTitle: $editTitle,
+              editOutcome: $editOutcome,
+              editCriteriaText: $editCriteriaText,
+              editRemainingText: $editRemainingText,
+              editPriority: $editPriority
+            )
           } else {
             readBody
           }
 
           if completingMode {
-            completeEvidenceBox
+            RequirementCompleteEvidenceBox(
+              hasRemaining: !(detail?.remainingWork.isEmpty ?? true),
+              saving: saving,
+              evidenceInput: $evidenceInput,
+              confirmClearRemaining: $confirmClearRemaining,
+              onCancel: {
+                completingMode = false
+                confirmClearRemaining = false
+              },
+              onConfirm: { submitStateTransition("completed") }
+            )
           }
 
           if let actionError, !actionError.isEmpty {
@@ -256,122 +266,6 @@ struct RequirementDetailSheet: View {
     }
   }
 
-  private var editForm: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      fieldBlock("需求标题") {
-        TextField("需求标题", text: $editTitle)
-          .textFieldStyle(.plain)
-          .font(.system(size: 13))
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background(RoundedRectangle(cornerRadius: 7).fill(theme.surfaces.input.color))
-          .overlay(
-            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
-      }
-
-      fieldBlock("预期结果 (Outcome)") {
-        TextEditor(text: $editOutcome)
-          .font(.system(size: 12.5))
-          .frame(height: 70)
-          .overlay(
-            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
-      }
-
-      fieldBlock("验收标准（每行一条）") {
-        TextEditor(text: $editCriteriaText)
-          .font(.system(size: 12))
-          .frame(height: 64)
-          .overlay(
-            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
-      }
-
-      fieldBlock("剩余工作（每行一条，完成前需清空）") {
-        TextEditor(text: $editRemainingText)
-          .font(.system(size: 12))
-          .frame(height: 54)
-          .overlay(
-            RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
-      }
-
-      HStack(spacing: 10) {
-        Text("优先级")
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-        HStack(spacing: 4) {
-          ForEach(priorities, id: \.id) { entry in
-            let selected = editPriority == entry.id
-            Button {
-              editPriority = entry.id
-            } label: {
-              Text(entry.label)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? theme.ink.primary.color : theme.ink.secondary.color)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(
-                  RoundedRectangle(cornerRadius: 6)
-                    .fill(selected ? theme.surfaces.sidebarSelection.color : Color.clear)
-                )
-            }
-            .buttonStyle(.plain)
-          }
-        }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 8).fill(theme.surfaces.input.color))
-        Spacer()
-      }
-    }
-  }
-
-  private var completeEvidenceBox: some View {
-    let hasRemaining = !(detail?.remainingWork.isEmpty ?? true)
-    let canConfirm =
-      !saving
-      && !evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && (!hasRemaining || confirmClearRemaining)
-    return VStack(alignment: .leading, spacing: 8) {
-      Text("标记完成 — 验收证据（每行一条，如 commit 或测试结果）")
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(theme.ink.secondary.color)
-      TextEditor(text: $evidenceInput)
-        .font(.system(size: 12, design: .monospaced))
-        .frame(height: 56)
-        .overlay(
-          RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
-      if hasRemaining {
-        Button {
-          confirmClearRemaining.toggle()
-        } label: {
-          HStack(spacing: 6) {
-            ForgeIcon(confirmClearRemaining ? .checkCircle : .circle, size: 13)
-              .foregroundStyle(
-                confirmClearRemaining
-                  ? theme.semantic.accent.color
-                  : theme.semantic.decision.color
-              )
-            Text("确认当前剩余工作均已处理，允许清空剩余工作并完成任务")
-              .font(.system(size: 11.5))
-              .foregroundStyle(theme.semantic.decision.color)
-          }
-        }
-        .buttonStyle(.plain)
-      }
-      HStack {
-        Spacer()
-        Button("取消") {
-          completingMode = false
-          confirmClearRemaining = false
-        }
-        .buttonStyle(.forgeGhost)
-        Button(saving ? "提交中…" : "确认完成") { submitStateTransition("completed") }
-          .buttonStyle(.forgePrimary)
-          .disabled(!canConfirm)
-      }
-    }
-    .padding(12)
-    .background(RoundedRectangle(cornerRadius: 10).fill(theme.surfaces.controlSecondary.color))
-  }
-
   private var footerBar: some View {
     HStack(spacing: 8) {
       if isEditing {
@@ -397,7 +291,11 @@ struct RequirementDetailSheet: View {
         .buttonStyle(.forgeSecondary)
 
         if onTransition != nil, let detail {
-          Menu {
+          ForgeFlatMenuTrigger(
+            systemName: nil,
+            helpText: "更改需求状态",
+            title: "状态"
+          ) {
             if detail.state != "completed" {
               Button("标记为已完成…") {
                 evidenceInput = detail.acceptedEvidenceRefs.joined(separator: "\n")
@@ -412,17 +310,7 @@ struct RequirementDetailSheet: View {
             if detail.state != "cancelled" {
               Button("取消该需求") { submitStateTransition("cancelled") }
             }
-          } label: {
-            Text("状态")
-              .font(.system(size: 12.5, weight: .medium))
-              .foregroundStyle(theme.ink.primary.color)
-              .padding(.horizontal, 10)
-              .frame(height: 28)
-              .background(
-                theme.surfaces.controlSecondary.color, in: RoundedRectangle(cornerRadius: 7))
           }
-          .menuStyle(.borderlessButton)
-          .fixedSize()
           .disabled(saving)
         }
 
@@ -443,17 +331,6 @@ struct RequirementDetailSheet: View {
       Text(title)
         .font(.system(size: 11.5, weight: .semibold))
         .foregroundStyle(theme.ink.tertiary.color)
-      content()
-    }
-  }
-
-  private func fieldBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content)
-    -> some View
-  {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(title)
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(theme.ink.secondary.color)
       content()
     }
   }

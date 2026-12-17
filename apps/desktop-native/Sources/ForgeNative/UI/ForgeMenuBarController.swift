@@ -116,8 +116,8 @@ final class ForgeMenuBarController: NSObject {
   private func bindWorkspace() {
     Publishers.CombineLatest4(
       workspace.executionRegistry.$runningThreadIds,
-      workspace.$planningAutopilotStatuses,
-      workspace.$userRequests,
+      workspace.automationStore.$planningAutopilotStatuses,
+      workspace.userRequestsStatusStore.$userRequests,
       workspace.$records
     )
     .receive(on: RunLoop.main)
@@ -289,17 +289,35 @@ private struct ForgeMenuBarPopoverHostView: View {
 }
 
 private struct ForgeMenuBarPopoverView: View {
-  @ObservedObject var workspace: NativeWorkspace
+  let workspace: NativeWorkspace
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
+  @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
+  @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
   let onOpenSpotlight: () -> Void
 
+  init(
+    workspace: NativeWorkspace,
+    onOpenMainWindow: @escaping (DetaillessDestination, String?) -> Void,
+    onOpenSpotlight: @escaping () -> Void
+  ) {
+    self.workspace = workspace
+    self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
+    self._automationStore = ObservedObject(wrappedValue: workspace.automationStore)
+    self._userRequestsStatusStore = ObservedObject(wrappedValue: workspace.userRequestsStatusStore)
+    self.onOpenMainWindow = onOpenMainWindow
+    self.onOpenSpotlight = onOpenSpotlight
+  }
+
   var body: some View {
+    let _ = scopeRevision
     let activeTasks = workspace.cachedScopedActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
     let pendingDecisions = workspace.cachedPendingDecisionCards
-    let hasRunningExecution = workspace.hasAnyRunningExecution
+    let hasRunningExecution = executionRegistry.hasAnyRunning
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Text("Forge 状态")
@@ -396,7 +414,7 @@ private struct ForgeMenuBarPopoverView: View {
 
             ForEach(activeTasks.prefix(6)) { item in
               Button {
-                onOpenMainWindow(.activity, item.id)
+                onOpenMainWindow(.requirements, item.id)
               } label: {
                 HStack(spacing: 8) {
                   ForgeStatusDot(status: item.status, size: 7)
@@ -430,7 +448,7 @@ private struct ForgeMenuBarPopoverView: View {
 
             ForEach(pendingDecisions.prefix(4)) { item in
               Button {
-                onOpenMainWindow(.inbox, nil)
+                onOpenMainWindow(.bot, nil)
               } label: {
                 HStack(spacing: 8) {
                   ForgeStatusDot(status: .waitingDecision, size: 7)
@@ -448,7 +466,7 @@ private struct ForgeMenuBarPopoverView: View {
             }
           }
 
-          if !workspace.busy && activeTasks.isEmpty && pendingDecisions.isEmpty {
+          if !hasRunningExecution && activeTasks.isEmpty && pendingDecisions.isEmpty {
             Text("当前没有运行中或待确认任务")
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.tertiary.color)
@@ -460,5 +478,16 @@ private struct ForgeMenuBarPopoverView: View {
       }
     }
     .background(theme.surfaces.warmCanvas.color)
+    .onReceive(
+      Publishers.Merge4(
+        workspace.$records.dropFirst().map { _ in () },
+        workspace.$repoId.dropFirst().map { _ in () },
+        workspace.$selectedProjectId.dropFirst().map { _ in () },
+        workspace.$semanticProjects.dropFirst().map { _ in () }
+      )
+      .receive(on: RunLoop.main)
+    ) { _ in
+      scopeRevision &+= 1
+    }
   }
 }

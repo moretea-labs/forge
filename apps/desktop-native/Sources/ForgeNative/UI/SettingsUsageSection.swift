@@ -140,13 +140,14 @@ struct ObservableUsageSummary: Equatable {
 
 /// Real observable usage, provider-reported token receipts, and Autopilot budgets (#649 C06).
 struct SettingsUsageSection: View {
-  @ObservedObject var model: NativeWorkspace
+  let threads: [ChatThread]
+  let autopilotStatuses: [String: AutopilotStatusDetail]
   @Environment(\.forgeTheme) private var theme
 
   private var summary: ObservableUsageSummary {
     ObservableUsageSummary.build(
-      threads: model.threads,
-      autopilotStatuses: model.planningAutopilotStatuses
+      threads: threads,
+      autopilotStatuses: autopilotStatuses
     )
   }
 

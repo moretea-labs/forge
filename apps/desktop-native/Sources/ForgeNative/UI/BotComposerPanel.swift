@@ -6,11 +6,12 @@ import UniformTypeIdentifiers
 /// project picker trigger, error banner, voice dictation strip, slash-command suggestions,
 /// file/image drop zone, model routing & access popover, and send/stop controls.
 struct BotComposerPanel: View {
-  @ObservedObject var model: NativeWorkspace
-  @ObservedObject private var composerState: ForgeComposerState
+  let model: NativeWorkspace
+  @ObservedObject var composerState: ForgeComposerState
   @ObservedObject private var settingsStore: SettingsWorkspaceStore
-  @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
-  @StateObject private var voiceDictation = AgentVoiceDictation()
+  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
+  @ObservedObject var routingStore: DetaillessRoutingPolicyStore = .shared
+  @StateObject var voiceDictation = AgentVoiceDictation()
   @Binding var clientMode: ForgeClientMode
   @Binding var showRoutingPopover: Bool
   @Binding var showProjectPopover: Bool
@@ -25,9 +26,10 @@ struct BotComposerPanel: View {
     onChooseContextFiles: @escaping () -> Void,
     onChooseImages: @escaping () -> Void
   ) {
-    self._model = ObservedObject(wrappedValue: model)
+    self.model = model
     self._composerState = ObservedObject(wrappedValue: model.composerState)
     self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
+    self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self._clientMode = clientMode
     self._showRoutingPopover = showRoutingPopover
     self._showProjectPopover = showProjectPopover
@@ -35,13 +37,13 @@ struct BotComposerPanel: View {
     self.onChooseImages = onChooseImages
   }
 
-  @State private var oneOffModelOverride: String?
+  @State var oneOffModelOverride: String?
   @State private var routingTriggerHover = false
   @State private var isDropTargeted = false
-  @State private var highlightedSlashIndex = 0
+  @State var highlightedSlashIndex = 0
   @State private var slashPopupDismissed = false
   @FocusState private var isComposerFocused: Bool
-  @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeTheme) var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func computeSuggestions() -> ([BotSlashCommandSpec], [AgentCommandExtensionItem]) {
@@ -406,248 +408,4 @@ struct BotComposerPanel: View {
     return true
   }
 
-  private var compactRoutingTitle: String {
-    if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
-      return "Codex"
-    }
-    let profiles = model.localApiSettings?.profiles ?? []
-    if let override = oneOffModelOverride, !override.isEmpty {
-      if let profile = profiles.first(where: { $0.model == override }) {
-        return profile.label
-      }
-      return override
-    }
-    switch routingStore.policy.selectionMode {
-    case .auto:
-      return "Auto"
-    case .preference, .strictPin:
-      let availableModelIds = profiles.map(\.model).filter { !$0.isEmpty }
-      let resolved = routingStore.policy.resolveEffectiveSelection(
-        oneOffOverrideModelId: nil,
-        availableModelIds: availableModelIds
-      )
-      return resolved.modelId ?? "Auto"
-    }
-  }
-
-  private var activeRoutingTitle: String {
-    if model.selectedProvider == "codex_chatgpt" || oneOffModelOverride == "codex-chatgpt" {
-      return "ChatGPT · Codex"
-    }
-    let profiles = model.localApiSettings?.profiles ?? []
-    let availableModelIds = profiles.map(\.model).filter { !$0.isEmpty }
-    let resolved = routingStore.policy.resolveEffectiveSelection(
-      oneOffOverrideModelId: oneOffModelOverride,
-      availableModelIds: availableModelIds
-    )
-    if let override = oneOffModelOverride, !override.isEmpty {
-      if let profile = profiles.first(where: { $0.model == override }) {
-        return "单次 · \(profile.label)"
-      }
-      return "单次 · \(override)"
-    }
-    switch routingStore.policy.selectionMode {
-    case .auto:
-      return "Auto · \(routingStore.policy.optimizeFor.label)"
-    case .preference:
-      if let chosen = resolved.modelId, !chosen.isEmpty {
-        return resolved.fellBack ? "降级 · \(chosen)" : "偏好 · \(chosen)"
-      }
-      return "Auto"
-    case .strictPin:
-      if let chosen = resolved.modelId, !chosen.isEmpty {
-        return "锁定 · \(chosen)"
-      }
-      return "锁定不可用"
-    }
-  }
-
-  private func composerErrorBanner(_ message: String) -> some View {
-    HStack(spacing: 8) {
-      Text(message)
-        .font(.system(size: 11.5))
-        .foregroundStyle(theme.ink.secondary.color)
-        .lineLimit(2)
-        .textSelection(.enabled)
-      Spacer()
-      if message.contains("额度") || message.contains("Provider") || message.contains("API") {
-        Button("切换模型") {
-          showRoutingPopover = true
-        }
-        .buttonStyle(.forgeGhost)
-      }
-      Button("关闭") {
-        if voiceDictation.error != nil {
-          voiceDictation.cancel()
-        }
-        model.error = nil
-      }
-      .buttonStyle(.forgeGhost)
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 5)
-  }
-
-  private var routingPopoverCard: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      let isAutoSelected = oneOffModelOverride == nil && model.selectedProvider != "codex_chatgpt"
-      routingMenuItem(
-        title: "Auto · \(routingStore.policy.optimizeFor.label)",
-        isSelected: isAutoSelected
-      ) {
-        oneOffModelOverride = nil
-        if model.selectedProvider == "codex_chatgpt",
-          let apiProvider = model.localApiSettings?.defaultApiProfile?.providerId
-        {
-          model.selectThreadProvider(apiProvider)
-        }
-        showRoutingPopover = false
-      }
-
-      routingMenuItem(
-        title: "ChatGPT · Codex",
-        isSelected: model.selectedProvider == "codex_chatgpt"
-      ) {
-        oneOffModelOverride = nil
-        model.selectThreadProvider("codex_chatgpt")
-        showRoutingPopover = false
-      }
-
-      if let profiles = model.localApiSettings?.profiles, !profiles.isEmpty {
-        ForEach(profiles) { profile in
-          let selected =
-            oneOffModelOverride == profile.model && model.selectedProvider == profile.providerId
-          routingMenuItem(title: profile.label, isSelected: selected) {
-            model.selectThreadProvider(profile.providerId)
-            oneOffModelOverride = profile.model
-            showRoutingPopover = false
-          }
-        }
-      }
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.vertical, 4)
-
-      routingMenuItem(title: "全局路由策略…", isSelected: false, muted: true) {
-        showRoutingPopover = false
-        ForgeWindowRouter.shared.openSettings(SettingsTab.models)
-      }
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.vertical, 4)
-
-      routingMenuItem(
-        title: "权限：请求确认",
-        isSelected: model.repositoryAccessMode == "request"
-      ) {
-        showRoutingPopover = false
-        Task { _ = await model.setRepositoryAccessMode("request") }
-      }
-
-      routingMenuItem(
-        title: "权限：完全访问",
-        isSelected: model.repositoryAccessMode == "full_access"
-      ) {
-        showRoutingPopover = false
-        Task { _ = await model.setRepositoryAccessMode("full_access") }
-      }
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-        .padding(.vertical, 4)
-
-      routingMenuItem(
-        title: clientMode == .bot ? "切换到 Agent 工作台 (⌘⇧M)" : "切换到 Bot 极简对话 (⌘⇧M)",
-        isSelected: false,
-        muted: true
-      ) {
-        showRoutingPopover = false
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-          clientMode = (clientMode == .bot ? .agent : .bot)
-        }
-      }
-    }
-    .padding(6)
-    .frame(width: 240)
-    .forgeGlassOverlay(cornerRadius: 14, material: .popover)
-  }
-
-  private func routingMenuItem(
-    title: String,
-    isSelected: Bool,
-    muted: Bool = false,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 8) {
-        Text(title)
-          .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-          .foregroundStyle(
-            isSelected
-              ? theme.ink.primary.color
-              : (muted ? theme.ink.secondary.color : theme.ink.primary.color)
-          )
-          .lineLimit(1)
-        Spacer()
-        if isSelected {
-          Text("当前")
-            .font(.system(size: 10.5))
-            .foregroundStyle(theme.ink.tertiary.color)
-        }
-      }
-      .padding(.horizontal, 9)
-      .padding(.vertical, 6)
-      .background(
-        isSelected ? theme.surfaces.controlSecondary.color.opacity(0.65) : .clear,
-        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-      )
-      .forgeHoverFill(cornerRadius: 7)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-  }
-
-  private func toggleVoiceDictation() {
-    if voiceDictation.isRecording {
-      finishVoiceDictation()
-    } else if voiceDictation.isStarting {
-      voiceDictation.cancel()
-    } else {
-      Task { await voiceDictation.start() }
-    }
-  }
-
-  private func applyHighlightedSuggestion(
-    _ builtInSpecs: [BotSlashCommandSpec], _ customCommands: [AgentCommandExtensionItem],
-    execute: Bool
-  ) -> Bool {
-    let total = builtInSpecs.count + customCommands.count
-    guard total > 0 else { return false }
-    let idx = min(highlightedSlashIndex, total - 1)
-    if idx < builtInSpecs.count {
-      let spec = builtInSpecs[idx]
-      composerState.text = spec.command
-      if execute {
-        Task { await model.sendOrAppendInBot() }
-      }
-      return true
-    }
-    let customIdx = idx - builtInSpecs.count
-    if customIdx >= 0 && customIdx < customCommands.count {
-      model.prepareCommand(customCommands[customIdx])
-      return true
-    }
-    return false
-  }
-
-  private func finishVoiceDictation() {
-    let captured = voiceDictation.transcript
-    voiceDictation.stop()
-    model.draft = AgentVoiceDictation.mergedDraft(model.draft, transcript: captured)
-  }
 }

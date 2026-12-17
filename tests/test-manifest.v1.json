@@ -392,6 +392,10 @@
       "module": "release",
       "resource": "temp-isolated"
     },
+    "tests/requirement-lifecycle.test.ts": {
+      "module": "workflow",
+      "resource": "controller-home-isolated"
+    },
     "tests/runtime/agent-extension-discovery.test.ts": {
       "module": "controller",
       "resource": "temp-isolated"
@@ -498,6 +502,10 @@
       "resource": "temp-isolated"
     },
     "tests/runtime/browser-auth-discovery-and-frame-autofill.test.ts": {
+      "module": "browser",
+      "resource": "temp-isolated"
+    },
+    "tests/runtime/browser-captcha-action.test.ts": {
       "module": "browser",
       "resource": "temp-isolated"
     },
@@ -809,6 +817,10 @@
       "module": "controller",
       "resource": "temp-isolated"
     },
+    "tests/runtime/external-mcp-support.test.ts": {
+      "module": "controller",
+      "resource": "temp-isolated"
+    },
     "tests/runtime/external-plugin-adapter.test.ts": {
       "module": "controller",
       "resource": "pure"
@@ -868,6 +880,10 @@
     "tests/runtime/git-executable-and-workspace.test.ts": {
       "module": "repository",
       "resource": "git-worktree"
+    },
+    "tests/runtime/git-delivery-closure.test.ts": {
+      "module": "repository",
+      "resource": "controller-home-isolated"
     },
     "tests/runtime/git-status-sampler.test.ts": {
       "module": "process-runtime",

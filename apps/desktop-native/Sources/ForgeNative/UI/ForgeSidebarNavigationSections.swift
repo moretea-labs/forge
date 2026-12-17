@@ -5,9 +5,10 @@ import SwiftUI
 /// rendered inside the unified sidebar ForgeScrollView.
 struct ForgeSidebarToolsSection: View {
   let destination: DetaillessDestination
+  var isBrowserOpen: Bool = false
   let activeSubsystemId: String?
   let enabledSubsystems: [ForgeExtensionRegistryEntry]
-  let pendingInboxCount: Int
+  let pendingDecisionCount: Int
   let runningCount: Int
   @Binding var libraryExpanded: Bool
   let onSelectDestination: (DetaillessDestination) -> Void
@@ -25,7 +26,7 @@ struct ForgeSidebarToolsSection: View {
       DetaillessSidebarRow(
         destination: item,
         selected: activeSubsystemId == nil && destination == item,
-        badgeCount: item == .inbox ? pendingInboxCount : 0,
+        badgeCount: item == .bot ? pendingDecisionCount : 0,
         activeDot: item == .requirements && runningCount > 0
       ) {
         onSelectDestination(item)
@@ -125,7 +126,8 @@ struct ForgeSidebarToolsSection: View {
       ForEach(DetaillessDestination.libraryCases) { item in
         DetaillessSidebarRow(
           destination: item,
-          selected: activeSubsystemId == nil && destination == item
+          selected: activeSubsystemId == nil
+            && (item == .browser ? (destination == .browser || isBrowserOpen) : destination == item)
         ) {
           if item == .browser {
             ForgeWindowRouter.shared.send(.toggleBrowserSplit)
@@ -146,6 +148,7 @@ struct ForgeSidebarProjectsSection: View {
   let destination: DetaillessDestination
   @Binding var projectsExpanded: Bool
   let onOpenProject: (String) -> Void
+  var onRemoveProject: ((String) -> Void)? = nil
   let onAddLocalProject: () -> Void
 
   @State private var collapsedGroupIds: Set<String> = []
@@ -156,8 +159,29 @@ struct ForgeSidebarProjectsSection: View {
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  private var hiddenProjectIds: Set<String> {
+    Set(hiddenProjectIdsRaw.split(separator: ",").map(String.init))
+  }
+
+  private func toggleHidden(_ repoId: String) {
+    var set = hiddenProjectIds
+    if set.contains(repoId) {
+      set.remove(repoId)
+    } else {
+      set.insert(repoId)
+    }
+    hiddenProjectIdsRaw = set.sorted().joined(separator: ",")
+  }
+
+  private func removeProject(_ repoId: String) {
+    var set = Set(removedProjectIdsRaw.split(separator: ",").map(String.init))
+    set.insert(repoId)
+    removedProjectIdsRaw = set.sorted().joined(separator: ",")
+    onRemoveProject?(repoId)
+  }
+
   private func computeVisibleProjects() -> [ForgeProject] {
-    let hidden = Set(hiddenProjectIdsRaw.split(separator: ",").map(String.init))
+    let hidden = hiddenProjectIds
     let removed = Set(removedProjectIdsRaw.split(separator: ",").map(String.init))
     return projects.filter { !removed.contains($0.repoId) && !hidden.contains($0.repoId) }
   }
@@ -273,7 +297,10 @@ struct ForgeSidebarProjectsSection: View {
                       }
                     }
                   ),
-                  onOpen: { onOpenProject(project.repoId) }
+                  isHidden: hiddenProjectIds.contains(project.repoId),
+                  onOpen: { onOpenProject(project.repoId) },
+                  onToggleHidden: { toggleHidden(project.repoId) },
+                  onRemove: { removeProject(project.repoId) }
                 )
               }
             }
@@ -291,7 +318,10 @@ private struct ForgeSidebarProjectRow: View {
   let hasRunningThread: Bool
   let showGroupHeaders: Bool
   @Binding var isActionOpen: Bool
+  let isHidden: Bool
   let onOpen: () -> Void
+  let onToggleHidden: () -> Void
+  let onRemove: () -> Void
 
   @Environment(\.forgeTheme) private var theme
   @State private var isHovered = false
@@ -340,9 +370,9 @@ private struct ForgeSidebarProjectRow: View {
         .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
           ForgeProjectActionPopover(
             project: project,
-            isHidden: false,
-            onToggleHidden: nil,
-            onRemove: nil,
+            isHidden: isHidden,
+            onToggleHidden: onToggleHidden,
+            onRemove: onRemove,
             onDismiss: { isActionOpen = false }
           )
         }

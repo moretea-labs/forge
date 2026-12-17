@@ -77,7 +77,7 @@ struct ForgeBotQuickComposerOverlay: View {
       let activePoint = sendPhase == .flyingToActivity ? activityTarget : resolvedCenter
 
       ZStack {
-        Color.black.opacity(sendPhase == .flyingToActivity ? 0.0 : 0.05)
+        theme.ink.primary.color.opacity(sendPhase == .flyingToActivity ? 0.0 : 0.04)
           .ignoresSafeArea()
           .onTapGesture {
             if sendPhase == .composing {
@@ -132,7 +132,7 @@ struct ForgeBotQuickComposerOverlay: View {
                     lineWidth: mascotHovering ? 1.25 : 0.75
                   )
               )
-              .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+              .shadow(color: theme.elevatedShadow.key.color.color, radius: theme.elevatedShadow.key.radius, x: 0, y: theme.elevatedShadow.key.y)
 
             ForgeBotMascotView(
               state: sendPhase != .composing ? .thinking : (isBusy ? .thinking : .idle),
@@ -186,20 +186,11 @@ struct ForgeBotQuickComposerOverlay: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(maxWidth: 344, alignment: .leading)
-        .background(
-          theme.surfaces.warmCanvas.color,
-          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .forgeElevatedSurface(
+          cornerRadius: 16,
+          surfaceColor: theme.surfaces.warmCanvas.color,
+          isFocused: sendPhase != .composing
         )
-        .overlay(
-          RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(
-              sendPhase == .composing
-                ? theme.strokes.hairline.color
-                : theme.semantic.accent.color.opacity(0.45),
-              lineWidth: sendPhase == .composing ? 0.75 : 1.0
-            )
-        )
-        .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .gesture(clusterDragGesture)
         .help("可拖动调整位置")
@@ -248,15 +239,11 @@ struct ForgeBotQuickComposerOverlay: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(width: 360)
-        .background(
-          theme.surfaces.card.color,
-          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .forgeElevatedSurface(
+          cornerRadius: 16,
+          surfaceColor: theme.surfaces.card.color,
+          isFocused: true
         )
-        .overlay(
-          RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(theme.semantic.accent.color.opacity(0.32), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.14), radius: 20, y: 8)
       } else {
         VStack(alignment: .trailing, spacing: 4) {
           Text(sentText)
@@ -284,15 +271,11 @@ struct ForgeBotQuickComposerOverlay: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-          theme.semantic.accentSoft.color,
-          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .forgeElevatedSurface(
+          cornerRadius: 16,
+          surfaceColor: theme.semantic.accentSoft.color,
+          isFocused: false
         )
-        .overlay(
-          RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(theme.semantic.accent.color.opacity(0.28), lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(0.10), radius: 14, y: 5)
         .gesture(clusterDragGesture)
       }
     }

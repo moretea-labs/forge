@@ -76,8 +76,7 @@ fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<
     let temp = unique_atomic_temp_path(path);
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .truncate(true)
-        .create(true)
+        .create_new(true)
         .mode(0o600)
         .open(&temp)
         .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
@@ -85,7 +84,10 @@ fn persist_workflow_policies_to_path(path: &Path, policies: &[Value]) -> Result<
         "schemaVersion": WORKFLOW_POLICIES_SCHEMA_VERSION,
         "policies": policies
     });
-    if file.write_all(payload.to_string().as_bytes()).is_err() || fs::rename(&temp, path).is_err() {
+    if file.write_all(payload.to_string().as_bytes()).is_err()
+        || file.sync_all().is_err()
+        || fs::rename(&temp, path).is_err()
+    {
         let _ = fs::remove_file(&temp);
         return Err("FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED".into());
     }
@@ -119,6 +121,8 @@ pub(super) fn save_workflow_policy_to_path(
     let _guard = WORKFLOW_POLICY_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
+        .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
+    let _file_lock = acquire_local_json_file_lock(path)
         .map_err(|_| "FORGE_DESKTOP_WORKFLOW_POLICIES_WRITE_FAILED")?;
     let mut rows = load_workflow_policies_from_path(path)?;
     let now_ms = SystemTime::now()

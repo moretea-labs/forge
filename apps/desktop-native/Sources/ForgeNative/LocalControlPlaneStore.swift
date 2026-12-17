@@ -106,9 +106,7 @@ enum LocalControlPlaneStore {
   }
 
   static func isoNow() -> String {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f.string(from: Date())
+    ForgeISO8601.fractionalString()
   }
 
   static func readLocalDatabaseHealth(dbPath: String? = nil) -> [String: Any] {
@@ -126,10 +124,11 @@ enum LocalControlPlaneStore {
       sql:
         "SELECT COUNT(*) FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller'"
     )
-    let placeholders = prunableRuntimeNamespaces.map { "'\($0)'" }.joined(separator: ", ")
+    let placeholders = prunableRuntimeNamespaces.map { _ in "?" }.joined(separator: ", ")
     let runtimeHistoryRows = scalarInt(
       db: db,
-      sql: "SELECT COUNT(*) FROM control_plane_records WHERE namespace IN (\(placeholders))"
+      sql: "SELECT COUNT(*) FROM control_plane_records WHERE namespace IN (\(placeholders))",
+      bindings: prunableRuntimeNamespaces
     )
     return [
       "available": true,
@@ -187,10 +186,13 @@ enum LocalControlPlaneStore {
     return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int64(stmt, 0)) : 0
   }
 
-  static func scalarInt(db: OpaquePointer, sql: String) -> Int {
+  static func scalarInt(db: OpaquePointer, sql: String, bindings: [String] = []) -> Int {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return 0 }
     defer { sqlite3_finalize(stmt) }
+    for (idx, value) in bindings.enumerated() {
+      bindText(stmt, Int32(idx + 1), value)
+    }
     return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int64(stmt, 0)) : 0
   }
 
@@ -230,9 +232,7 @@ enum LocalControlPlaneStore {
 
   static func cutoffIsoString(days: Int) -> String {
     let date = Date().addingTimeInterval(-TimeInterval(days) * 86_400)
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f.string(from: date)
+    return ForgeISO8601.fractionalString(from: date)
   }
 
   static func fileSizeBytes(_ url: URL) -> Int64 {

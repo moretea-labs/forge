@@ -73,7 +73,7 @@ extension NativeWorkspace {
 
   @discardableResult
   func prepareInterruptedTurnReview(_ message: ChatMessage) -> Bool {
-    guard !busy, message.incomplete == true, thread?.messages.last?.id == message.id,
+    guard !isActiveThreadBusy, message.incomplete == true, thread?.messages.last?.id == message.id,
       !rejectConversationMutationDuringZenRefinement()
     else { return false }
     guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
