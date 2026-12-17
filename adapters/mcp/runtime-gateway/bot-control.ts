@@ -116,6 +116,7 @@ export function executeBotControlAction(
         botId,
         runId: optionalString(input, 'run_id'),
         repoId: optionalString(input, 'repo_id'),
+        newRun: input.new_run === true,
         now: optionalDate(input.now),
       }),
     );
@@ -133,6 +134,8 @@ export function executeBotControlAction(
       checkpointBotSessionTurn(controllerHome, {
         runId,
         summary,
+        focusTag: optionalString(input, 'focus_tag'),
+        selectedRequirementId: optionalString(input, 'selected_requirement_id'),
         touchedTargets: optionalStringArray(input, 'touched_targets'),
         closedRequirementIds: optionalStringArray(input, 'closed_requirement_ids'),
         forceShift: input.force_shift === true,

@@ -243,4 +243,139 @@ describe('bot.control opt-in capability', () => {
     expect(shifted.shiftReason).toBe('schedule_tick');
     expect((shifted.directive as { phaseId: string }).phaseId).toBe('audit');
   });
+
+  test('auto-resumes stateless callers, auto-shifts after elapsed window, catches cross-file focus spin, and pins active requirement', async () => {
+    const h = tempHome();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'bot-upsert-hardened',
+      arguments: {
+        bot_id: 'product-dev',
+        name: 'Product Dev Bot',
+        cadence_policy: {
+          schemaVersion: 1,
+          cadenceIntervalMinutes: 45,
+          antiSpin: {
+            maxConsecutiveSameTargetTurns: 2,
+            maxConsecutiveSameFocusTurns: 2,
+            requireRequirementProgress: true,
+          },
+          phases: [
+            { id: 'requirement_audit', title: 'Audit', objective: 'Pick P0 requirement', maxTurns: 1 },
+            { id: 'design_slice', title: 'Design', objective: 'Frame root cause', maxTurns: 2 },
+            { id: 'core_implementation', title: 'Implement', objective: 'Ship requirement slice', maxTurns: 4 },
+          ],
+        },
+      },
+    });
+
+    // Stateless open creates a run for repo_demo
+    const opened1 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'bot-stateless-open-1',
+        arguments: { bot_id: 'product-dev', repo_id: 'repo_demo', now: '2026-12-17T10:00:00.000Z' },
+      }),
+    );
+    const runId = (opened1.run as { runId: string }).runId;
+    expect(opened1.resumed).toBe(false);
+    expect(opened1.autoShifted).toBe(false);
+
+    // Stateless second open without run_id automatically resumes the exact same run
+    const opened2 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'bot-stateless-open-2',
+        arguments: { bot_id: 'product-dev', repo_id: 'repo_demo', now: '2026-12-17T10:05:00.000Z' },
+      }),
+    );
+    expect(opened2.resumed).toBe(true);
+    expect((opened2.run as { runId: string }).runId).toBe(runId);
+
+    // Checkpoint pins REQ-DEMO-P0 and shifts requirement_audit -> design_slice
+    const cpAudit = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'bot-cp-audit',
+        arguments: {
+          run_id: runId,
+          summary: 'Audited backlog and selected P0 medication hero requirement',
+          selected_requirement_id: 'REQ-DEMO-P0',
+          now: '2026-12-17T10:10:00.000Z',
+        },
+      }),
+    );
+    expect(cpAudit.shifted).toBe(true);
+    expect((cpAudit.directive as { phaseId: string; activeRequirementId: string | null }).phaseId).toBe('design_slice');
+    expect((cpAudit.directive as { activeRequirementId: string | null }).activeRequirementId).toBe('REQ-DEMO-P0');
+
+    // Auto-shift on session_open after cadenceIntervalMinutes (45m) has elapsed: design_slice -> core_implementation
+    const openedAfterWindow = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'bot-stateless-open-elapsed',
+        arguments: { bot_id: 'product-dev', repo_id: 'repo_demo', now: '2026-12-17T11:00:00.000Z' },
+      }),
+    );
+    expect(openedAfterWindow.resumed).toBe(true);
+    expect(openedAfterWindow.autoShifted).toBe(true);
+    expect(openedAfterWindow.shiftReason).toBe('cadence_interval_elapsed');
+    expect((openedAfterWindow.directive as { phaseId: string; activeRequirementId: string | null }).phaseId).toBe(
+      'core_implementation',
+    );
+    expect((openedAfterWindow.directive as { activeRequirementId: string | null }).activeRequirementId).toBe(
+      'REQ-DEMO-P0',
+    );
+
+    // Cross-file same-focus_tag anti-spin (e.g. touching different files all for i18n polish) wraps back to requirement_audit and clears activeRequirementId
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'bot-cp-i18n-1',
+      arguments: {
+        run_id: runId,
+        summary: 'Polished i18n strings in HomeHDScene',
+        focus_tag: 'i18n',
+        touched_targets: ['Features/Home/HomeHDScene.swift'],
+        now: '2026-12-17T11:05:00.000Z',
+      },
+    });
+    const cpSpin = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'bot-cp-i18n-2',
+        arguments: {
+          run_id: runId,
+          summary: 'Polished i18n strings in HomePDScene',
+          focus_tag: 'I18N',
+          touched_targets: ['Features/Home/HomePDScene.swift'],
+          now: '2026-12-17T11:10:00.000Z',
+        },
+      }),
+    );
+    expect(cpSpin.shifted).toBe(true);
+    expect(cpSpin.shiftReason).toBe('anti_spin_triggered');
+    expect((cpSpin.directive as { phaseId: string; activeRequirementId: string | null }).phaseId).toBe(
+      'requirement_audit',
+    );
+    expect((cpSpin.directive as { activeRequirementId: string | null }).activeRequirementId).toBeNull();
+
+    // new_run=true explicitly creates a distinct run even when an active run exists
+    const openedNew = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'bot-stateless-open-new',
+        arguments: { bot_id: 'product-dev', repo_id: 'repo_demo', new_run: true, now: '2026-12-17T11:15:00.000Z' },
+      }),
+    );
+    expect(openedNew.resumed).toBe(false);
+    expect((openedNew.run as { runId: string }).runId).not.toBe(runId);
+  });
 });

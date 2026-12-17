@@ -217,6 +217,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
               bot_id: idField,
               run_id: runIdField,
               repo_id: { type: 'string', maxLength: 128 },
+              new_run: { type: 'boolean' },
               now: { type: 'string', maxLength: 64 },
             },
           },
@@ -244,6 +245,8 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             properties: {
               run_id: runIdField,
               summary: { type: 'string', minLength: 1, maxLength: 4000 },
+              focus_tag: { type: 'string', minLength: 1, maxLength: 128 },
+              selected_requirement_id: { type: 'string', minLength: 1, maxLength: 192 },
               touched_targets: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
               closed_requirement_ids: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 128 } },
               force_shift: { type: 'boolean' },

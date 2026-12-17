@@ -113,13 +113,23 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
       'anti_spin_turns',
       50,
     );
+    const maxConsecutiveSameFocusTurns = positiveInt(
+      raw.antiSpin.maxConsecutiveSameFocusTurns,
+      'anti_spin_focus_turns',
+      50,
+    );
     const requireRequirementProgress =
       typeof raw.antiSpin.requireRequirementProgress === 'boolean'
         ? raw.antiSpin.requireRequirementProgress
         : undefined;
-    if (maxConsecutiveSameTargetTurns !== undefined || requireRequirementProgress !== undefined) {
+    if (
+      maxConsecutiveSameTargetTurns !== undefined ||
+      maxConsecutiveSameFocusTurns !== undefined ||
+      requireRequirementProgress !== undefined
+    ) {
       antiSpin = {
         ...(maxConsecutiveSameTargetTurns !== undefined ? { maxConsecutiveSameTargetTurns } : {}),
+        ...(maxConsecutiveSameFocusTurns !== undefined ? { maxConsecutiveSameFocusTurns } : {}),
         ...(requireRequirementProgress !== undefined ? { requireRequirementProgress } : {}),
       };
     }
@@ -214,6 +224,27 @@ export function deleteBotProfile(controllerHome: string, botId: string, now: Dat
   return true;
 }
 
+function normalizeParsedRun(parsed: Partial<BotSessionRun>): BotSessionRun {
+  return {
+    ...(parsed as BotSessionRun),
+    activeRequirementId:
+      typeof parsed.activeRequirementId === 'string' && parsed.activeRequirementId.trim()
+        ? parsed.activeRequirementId.trim()
+        : null,
+    consecutiveSameTargetTurns:
+      typeof parsed.consecutiveSameTargetTurns === 'number' && Number.isFinite(parsed.consecutiveSameTargetTurns)
+        ? parsed.consecutiveSameTargetTurns
+        : 0,
+    consecutiveSameFocusTurns:
+      typeof parsed.consecutiveSameFocusTurns === 'number' && Number.isFinite(parsed.consecutiveSameFocusTurns)
+        ? parsed.consecutiveSameFocusTurns
+        : 0,
+    lastTargets: Array.isArray(parsed.lastTargets) ? parsed.lastTargets : [],
+    lastFocusTag:
+      typeof parsed.lastFocusTag === 'string' && parsed.lastFocusTag.trim() ? parsed.lastFocusTag.trim() : null,
+  };
+}
+
 export function readBotSessionRun(controllerHome: string, runId: string): BotSessionRun | null {
   const filePath = botRunPath(controllerHome, runId);
   if (!existsSync(filePath)) return null;
@@ -221,7 +252,7 @@ export function readBotSessionRun(controllerHome: string, runId: string): BotSes
   if (parsed?.schemaVersion !== 1 || typeof parsed.runId !== 'string' || typeof parsed.botId !== 'string') {
     throw new Error(`BOT_RUN_CORRUPT: ${runId}`);
   }
-  return parsed as BotSessionRun;
+  return normalizeParsedRun(parsed);
 }
 
 export function writeBotSessionRun(controllerHome: string, run: BotSessionRun): BotSessionRun {
@@ -231,7 +262,7 @@ export function writeBotSessionRun(controllerHome: string, run: BotSessionRun): 
 
 export function listBotSessionRuns(
   controllerHome: string,
-  filter?: { botId?: string; limit?: number },
+  filter?: { botId?: string; repoId?: string; status?: 'active' | 'completed'; limit?: number },
 ): BotSessionRun[] {
   const dir = botRunsDir(controllerHome);
   if (!existsSync(dir)) return [];
@@ -245,7 +276,9 @@ export function listBotSessionRuns(
         continue;
       }
       if (filter?.botId && parsed.botId !== filter.botId) continue;
-      runs.push(parsed as BotSessionRun);
+      if (filter?.repoId !== undefined && (parsed.repoId ?? '') !== filter.repoId) continue;
+      if (filter?.status && parsed.status !== filter.status) continue;
+      runs.push(normalizeParsedRun(parsed));
     } catch {
       continue;
     }

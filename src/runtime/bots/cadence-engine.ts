@@ -5,6 +5,7 @@ import {
   assertValidBotId,
   assertValidRunId,
   getBotProfile,
+  listBotSessionRuns,
   readBotSessionRun,
   writeBotSessionRun,
 } from './store';
@@ -72,6 +73,11 @@ function normalizeTargets(targets: string[] | undefined): string[] {
   return out;
 }
 
+function normalizeFocusTag(raw: string | undefined): string | null {
+  const clean = raw?.trim().toLowerCase() ?? '';
+  return clean ? clean.slice(0, 128) : null;
+}
+
 function hasTargetOverlap(prev: string[], next: string[]): boolean {
   if (prev.length === 0 || next.length === 0) return false;
   const prevSet = new Set(prev);
@@ -113,8 +119,10 @@ export function computeDirectiveForRun(
   ) {
     shiftReason = 'cadence_interval_elapsed';
   } else if (
-    policy.antiSpin?.maxConsecutiveSameTargetTurns !== undefined &&
-    run.consecutiveSameTargetTurns >= policy.antiSpin.maxConsecutiveSameTargetTurns
+    (policy.antiSpin?.maxConsecutiveSameTargetTurns !== undefined &&
+      run.consecutiveSameTargetTurns >= policy.antiSpin.maxConsecutiveSameTargetTurns) ||
+    (policy.antiSpin?.maxConsecutiveSameFocusTurns !== undefined &&
+      (run.consecutiveSameFocusTurns ?? 0) >= policy.antiSpin.maxConsecutiveSameFocusTurns)
   ) {
     shiftReason = 'anti_spin_triggered';
   }
@@ -123,6 +131,7 @@ export function computeDirectiveForRun(
     phaseId: phase.id,
     phaseIndex: index,
     phaseCount: policy.phases.length,
+    activeRequirementId: run.activeRequirementId ?? null,
     title: phase.title,
     objective: phase.objective,
     exitCriteria: phase.exitCriteria ?? [],
@@ -133,6 +142,8 @@ export function computeDirectiveForRun(
     maxMinutes: phase.maxMinutes ?? null,
     cadenceIntervalMinutes: policy.cadenceIntervalMinutes ?? null,
     consecutiveSameTargetTurns: run.consecutiveSameTargetTurns,
+    consecutiveSameFocusTurns: run.consecutiveSameFocusTurns ?? 0,
+    lastFocusTag: run.lastFocusTag ?? null,
     shiftRequired: shiftReason !== null,
     shiftReason,
     nextPhaseId: policy.phases.length > 1 ? next.phase.id : phase.id,
@@ -142,11 +153,15 @@ export function computeDirectiveForRun(
 
 export function openBotSession(
   controllerHome: string,
-  input: { botId: string; runId?: string; repoId?: string; now?: Date },
+  input: { botId: string; runId?: string; repoId?: string; newRun?: boolean; now?: Date },
 ): {
   bot: BotExecutionProfile;
   boundWorkflow: BoundWorkflowSummary | null;
   run: BotSessionRun;
+  resumed: boolean;
+  autoShifted: boolean;
+  shiftReason: BotShiftReason | null;
+  previousPhaseId: string | null;
   directive: BotSessionDirective | null;
 } {
   const botId = assertValidBotId(input.botId);
@@ -155,32 +170,54 @@ export function openBotSession(
 
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
-  const runId = input.runId ? assertValidRunId(input.runId) : `botrun-${botId}-${randomUUID().slice(0, 8)}`;
+  const effectiveRepoId = input.repoId?.trim() || bot.defaultRepoId;
 
-  let run = readBotSessionRun(controllerHome, runId);
-  if (run) {
-    if (run.botId !== bot.botId) {
-      throw new Error(`BOT_RUN_OWNER_MISMATCH: ${runId}`);
+  let run: BotSessionRun | null = null;
+  let resumed = false;
+
+  if (input.runId) {
+    const explicitRunId = assertValidRunId(input.runId);
+    run = readBotSessionRun(controllerHome, explicitRunId);
+    if (run) {
+      if (run.botId !== bot.botId) {
+        throw new Error(`BOT_RUN_OWNER_MISMATCH: ${explicitRunId}`);
+      }
+      resumed = true;
     }
-  } else {
+  } else if (input.newRun !== true) {
+    const existing = listBotSessionRuns(controllerHome, {
+      botId: bot.botId,
+      repoId: effectiveRepoId ?? '',
+      status: 'active',
+      limit: 1,
+    });
+    if (existing[0]) {
+      run = existing[0];
+      resumed = true;
+    }
+  }
+
+  if (!run) {
+    const runId = input.runId ? assertValidRunId(input.runId) : `botrun-${botId}-${randomUUID().slice(0, 8)}`;
     const firstPhase = bot.cadencePolicy?.phases[0];
     run = writeBotSessionRun(controllerHome, {
       schemaVersion: 1,
       runId,
       botId: bot.botId,
-      ...(input.repoId?.trim() || bot.defaultRepoId
-        ? { repoId: input.repoId?.trim() || bot.defaultRepoId }
-        : {}),
+      ...(effectiveRepoId ? { repoId: effectiveRepoId } : {}),
       ...(bot.workflowId ? { workflowId: bot.workflowId } : {}),
       status: 'active',
       activePhaseIndex: 0,
       activePhaseId: firstPhase?.id ?? null,
+      activeRequirementId: null,
       phaseStartedAt: nowIso,
       lastShiftAt: nowIso,
       phaseTurns: 0,
       totalTurns: 0,
       consecutiveSameTargetTurns: 0,
+      consecutiveSameFocusTurns: 0,
       lastTargets: [],
+      lastFocusTag: null,
       turns: [],
       shifts: [],
       createdAt: nowIso,
@@ -188,10 +225,40 @@ export function openBotSession(
     });
   }
 
+  let autoShifted = false;
+  let shiftReason: BotShiftReason | null = null;
+  let previousPhaseId: string | null = null;
+
+  if (resumed && bot.cadencePolicy && bot.cadencePolicy.phases.length > 0) {
+    const preDirective = computeDirectiveForRun(bot, run, now);
+    if (
+      preDirective?.shiftRequired &&
+      (preDirective.shiftReason === 'time_budget_exhausted' ||
+        preDirective.shiftReason === 'cadence_interval_elapsed')
+    ) {
+      const transition = applyPhaseTransition(
+        bot,
+        run,
+        preDirective.shiftReason,
+        now,
+        undefined,
+        'Auto-shifted on session_open after elapsed cadence window',
+      );
+      writeBotSessionRun(controllerHome, run);
+      autoShifted = true;
+      shiftReason = preDirective.shiftReason;
+      previousPhaseId = transition.previousPhaseId;
+    }
+  }
+
   return {
     bot,
     boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
     run,
+    resumed,
+    autoShifted,
+    shiftReason,
+    previousPhaseId,
     directive: computeDirectiveForRun(bot, run, now),
   };
 }
@@ -243,11 +310,16 @@ function applyPhaseTransition(
 
   run.activePhaseIndex = nextIndex;
   run.activePhaseId = nextPhase.id;
+  if (nextIndex === 0) {
+    run.activeRequirementId = null;
+  }
   run.phaseStartedAt = nowIso;
   run.lastShiftAt = nowIso;
   run.phaseTurns = 0;
   run.consecutiveSameTargetTurns = 0;
+  run.consecutiveSameFocusTurns = 0;
   run.lastTargets = [];
+  run.lastFocusTag = null;
   run.shifts.push({
     shiftedAt: nowIso,
     fromPhaseId: previousPhaseId,
@@ -267,6 +339,8 @@ export function checkpointBotSessionTurn(
   input: {
     runId: string;
     summary: string;
+    focusTag?: string;
+    selectedRequirementId?: string;
     touchedTargets?: string[];
     closedRequirementIds?: string[];
     forceShift?: boolean;
@@ -292,7 +366,13 @@ export function checkpointBotSessionTurn(
   const nowIso = now.toISOString();
   const touchedTargets = normalizeTargets(input.touchedTargets);
   const closedRequirementIds = normalizeTargets(input.closedRequirementIds);
+  const focusTag = normalizeFocusTag(input.focusTag);
+  const selectedRequirementId = input.selectedRequirementId?.trim() || undefined;
   const previousPhaseId = run.activePhaseId;
+
+  if (selectedRequirementId) {
+    run.activeRequirementId = selectedRequirementId;
+  }
 
   run.totalTurns += 1;
   run.phaseTurns += 1;
@@ -310,6 +390,21 @@ export function checkpointBotSessionTurn(
   }
   if (touchedTargets.length > 0) {
     run.lastTargets = touchedTargets;
+  }
+
+  if (focusTag) {
+    if (run.lastFocusTag && run.lastFocusTag === focusTag) {
+      if (!requireProgress || !madeRequirementProgress) {
+        run.consecutiveSameFocusTurns = (run.consecutiveSameFocusTurns ?? 0) + 1;
+      } else {
+        run.consecutiveSameFocusTurns = 0;
+      }
+    } else {
+      run.consecutiveSameFocusTurns = 1;
+    }
+    run.lastFocusTag = focusTag;
+  } else if (madeRequirementProgress) {
+    run.consecutiveSameFocusTurns = 0;
   }
 
   const preShiftDirective = computeDirectiveForRun(bot, run, now);
@@ -336,6 +431,8 @@ export function checkpointBotSessionTurn(
     recordedAt: nowIso,
     phaseId: previousPhaseId ?? 'unphased',
     summary,
+    ...(focusTag ? { focusTag } : {}),
+    ...(selectedRequirementId ? { selectedRequirementId } : {}),
     touchedTargets,
     closedRequirementIds,
     ...(shiftedToPhaseId ? { shiftedToPhaseId } : {}),

@@ -10,6 +10,7 @@ export interface BotCadencePhase {
 
 export interface BotAntiSpinPolicy {
   maxConsecutiveSameTargetTurns?: number;
+  maxConsecutiveSameFocusTurns?: number;
   requireRequirementProgress?: boolean;
 }
 
@@ -55,6 +56,8 @@ export interface BotSessionTurnRecord {
   recordedAt: string;
   phaseId: string;
   summary: string;
+  focusTag?: string;
+  selectedRequirementId?: string;
   touchedTargets: string[];
   closedRequirementIds: string[];
   shiftedToPhaseId?: string;
@@ -78,12 +81,15 @@ export interface BotSessionRun {
   status: 'active' | 'completed';
   activePhaseIndex: number;
   activePhaseId: string | null;
+  activeRequirementId?: string | null;
   phaseStartedAt: string;
   lastShiftAt: string;
   phaseTurns: number;
   totalTurns: number;
   consecutiveSameTargetTurns: number;
+  consecutiveSameFocusTurns: number;
   lastTargets: string[];
+  lastFocusTag?: string | null;
   turns: BotSessionTurnRecord[];
   shifts: BotSessionShiftRecord[];
   createdAt: string;
@@ -94,6 +100,7 @@ export interface BotSessionDirective {
   phaseId: string;
   phaseIndex: number;
   phaseCount: number;
+  activeRequirementId: string | null;
   title: string;
   objective: string;
   exitCriteria: string[];
@@ -104,6 +111,8 @@ export interface BotSessionDirective {
   maxMinutes: number | null;
   cadenceIntervalMinutes: number | null;
   consecutiveSameTargetTurns: number;
+  consecutiveSameFocusTurns: number;
+  lastFocusTag: string | null;
   shiftRequired: boolean;
   shiftReason: BotShiftReason | null;
   nextPhaseId: string | null;
