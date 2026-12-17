@@ -38,20 +38,10 @@ struct BrokeredCredentialConnectionItem: Identifiable, Equatable {
     }
   }
 
-  private static let expiryFormatterLock = NSLock()
-  private static let expiryDateFormatter: DateFormatter = {
-    let f = DateFormatter()
-    f.dateFormat = "yyyy-MM-dd"
-    return f
-  }()
-
   var expirySummary: String? {
     guard let expiresAtMs else { return nil }
     let date = Date(timeIntervalSince1970: Double(expiresAtMs) / 1000.0)
-    let formatted = Self.expiryFormatterLock.withLock {
-      Self.expiryDateFormatter.string(from: date)
-    }
-    return "有效期至 \(formatted)"
+    return "有效期至 \(LocalVaultDateFormat.string(date, pattern: "yyyy-MM-dd"))"
   }
 }
 
@@ -278,14 +268,9 @@ struct LocalVaultStatusSnapshot: Equatable {
   let entryCount: Int
 
   var expiresSummary: String? {
-    guard unlocked, let expiresAt, !expiresAt.isEmpty else { return nil }
-    let parser = ISO8601DateFormatter()
-    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let date = parser.date(from: expiresAt) ?? ISO8601DateFormatter().date(from: expiresAt)
-    guard let date else { return nil }
-    let f = DateFormatter()
-    f.dateFormat = "HH:mm"
-    return "有效至 \(f.string(from: date))"
+    guard unlocked, let expiresAt, !expiresAt.isEmpty, let date = ForgeISO8601.parse(expiresAt)
+    else { return nil }
+    return "有效至 \(LocalVaultDateFormat.string(date, pattern: "HH:mm"))"
   }
 
   var keychainLabel: String {
@@ -317,14 +302,25 @@ struct LocalVaultEntryItem: Identifiable, Equatable {
   }
 
   var updatedSummary: String? {
-    guard let updatedAt, !updatedAt.isEmpty else { return nil }
-    let parser = ISO8601DateFormatter()
-    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let date = parser.date(from: updatedAt) ?? ISO8601DateFormatter().date(from: updatedAt)
-    guard let date else { return nil }
-    let f = DateFormatter()
-    f.dateFormat = "yyyy-MM-dd HH:mm"
-    return "更新于 \(f.string(from: date))"
+    guard let updatedAt, !updatedAt.isEmpty, let date = ForgeISO8601.parse(updatedAt)
+    else { return nil }
+    return "更新于 \(LocalVaultDateFormat.string(date, pattern: "yyyy-MM-dd HH:mm"))"
+  }
+}
+
+private enum LocalVaultDateFormat {
+  private static let lock = NSLock()
+  private static var cache: [String: DateFormatter] = [:]
+  static func string(_ date: Date, pattern: String) -> String {
+    lock.withLock {
+      let formatter = cache[pattern] ?? {
+        let f = DateFormatter()
+        f.dateFormat = pattern
+        cache[pattern] = f
+        return f
+      }()
+      return formatter.string(from: date)
+    }
   }
 }
 

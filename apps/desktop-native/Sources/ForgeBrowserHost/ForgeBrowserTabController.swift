@@ -169,11 +169,12 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
   }
 
   func cleanup() {
+    webView.stopLoading()
     webView.configuration.userContentController.removeScriptMessageHandler(
       forName: "forgeBrowserDiag")
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
-    resumeLoadWaiters(with: .success(()))
+    resumeLoadWaiters(with: .failure(CancellationError()))
   }
 
   func syncMetadata(isLoadingOverride: Bool? = nil) {

@@ -167,12 +167,14 @@ extension ForgeBrowserStore {
       throw ForgeBrowserError.scriptFailed(
         "Element not found or empty bounds for screenshot: \(selector)")
     }
+    let elementRect = CGRect(x: x, y: y, width: w, height: h)
+    let visibleRect = elementRect.intersection(session.webView.bounds)
+    guard !visibleRect.isNull, visibleRect.width >= 1, visibleRect.height >= 1 else {
+      throw ForgeBrowserError.scriptFailed(
+        "Element is outside viewport bounds for screenshot: \(selector)")
+    }
     let config = WKSnapshotConfiguration()
-    let clampedX = max(0, x)
-    let clampedY = max(0, y)
-    let maxW = max(1, Double(session.webView.bounds.width) - clampedX)
-    let maxH = max(1, Double(session.webView.bounds.height) - clampedY)
-    config.rect = CGRect(x: clampedX, y: clampedY, width: min(w, maxW), height: min(h, maxH))
+    config.rect = visibleRect
     let image = try await session.webView.takeSnapshot(configuration: config)
     guard let tiff = image.tiffRepresentation else {
       throw ForgeBrowserError.scriptFailed("Failed to encode element PNG snapshot")
@@ -208,10 +210,13 @@ extension ForgeBrowserStore {
     guard sessions[tabId] != nil else { throw ForgeBrowserError.tabNotFound(tabId) }
     let payloadObj: [String: Any] = [
       "selector": selector ?? "",
-      "x": x ?? NSNull(),
-      "y": y ?? NSNull(),
+      "x": (x?.isFinite == true ? x : nil) ?? NSNull(),
+      "y": (y?.isFinite == true ? y : nil) ?? NSNull(),
       "position": (position ?? "").lowercased(),
     ]
+    guard JSONSerialization.isValidJSONObject(payloadObj) else {
+      throw ForgeBrowserError.scriptFailed("Scroll payload is not valid JSON")
+    }
     let payload =
       String(data: try JSONSerialization.data(withJSONObject: payloadObj), encoding: .utf8) ?? "{}"
     let script = """

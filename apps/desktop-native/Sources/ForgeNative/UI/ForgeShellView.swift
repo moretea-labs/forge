@@ -44,6 +44,7 @@ struct ForgeShellView: View {
   @State var selectedTaskItemId: String?
   @State var extensionsTab: ExtensionsHubTab = .plugins
   @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 236
+  @SceneStorage("forge.v3.browserSplitWidth") private var browserSplitWidth: Double = 440
   @SceneStorage("forge.v4.sidebarCollapsed") var sidebarCollapsed = true
   @State var rightRailPane: ForgeRightRailPane = .none
   @State private var activityPanelSelectedId: String?
@@ -51,6 +52,7 @@ struct ForgeShellView: View {
   @State private var activityReturnClientMode: ForgeClientMode?
   @State private var commandPaletteShown = false
   @State var summonBotRequest: ForgeBotSummonRequest? = nil
+  @State private var quickComposerTriggeredActivity = false
 
   init(model: NativeWorkspace) {
     self.model = model
@@ -123,7 +125,7 @@ struct ForgeShellView: View {
 
   private var showsGlobalActivityCorner: Bool {
     guard !isSettingsSurface else { return false }
-    if clientMode == .agent || activeSubsystemId != nil { return true }
+    if clientMode == .agent || activeSubsystemId != nil || quickComposerTriggeredActivity { return true }
     return model.busy || model.cachedGlobalHasActiveOrWaiting
   }
 
@@ -158,7 +160,7 @@ struct ForgeShellView: View {
           .environment(\.forgeSidebarCollapsed, isSettingsSurface ? false : sidebarCollapsed)
           .environment(
             \.forgeReserveActivityCornerSpace,
-            !isActivityPanelOpen && showsGlobalActivityCorner
+            rightRailPane == .none && showsGlobalActivityCorner
           )
           .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
           .layoutPriority(1)
@@ -176,7 +178,7 @@ struct ForgeShellView: View {
           }
         )
 
-        if isActivityPanelOpen && showsGlobalActivityCorner {
+        if isActivityPanelOpen && !isSettingsSurface {
           Rectangle()
             .fill(theme.strokes.hairline.color)
             .frame(width: 0.5)
@@ -332,11 +334,12 @@ struct ForgeShellView: View {
   private var rightRailReservedWidth: CGFloat {
     switch rightRailPane {
     case .browser:
-      return (destination != .browser && !isSettingsSurface) ? 460 : 0
+      return (destination != .browser && !isSettingsSurface)
+        ? CGFloat(min(max(browserSplitWidth, 340), 760)) : 0
     case .activity:
-      return showsGlobalActivityCorner ? 368 : 0
+      return !isSettingsSurface ? 368 : 0
     case .inspector:
-      return destination == .bot ? 340 : 0
+      return destination == .bot ? 360 : 0
     case .none:
       return 0
     }
@@ -346,7 +349,7 @@ struct ForgeShellView: View {
     let _ = scopeRevision
     navigationSurface
       .overlay(alignment: .topTrailing) {
-        if !isActivityPanelOpen && showsGlobalActivityCorner {
+        if rightRailPane == .none && showsGlobalActivityCorner {
           ForgeShellActivityCornerView(
             items: model.globalActivityItems,
             busy: model.busy,
@@ -384,6 +387,7 @@ struct ForgeShellView: View {
           rightRailReservedWidth: rightRailReservedWidth,
           request: req,
           onSend: { botId, trimmed in
+            quickComposerTriggeredActivity = true
             Task { await model.sendPromptInBot(trimmed, botId: botId) }
           },
           onOpenConversation: {

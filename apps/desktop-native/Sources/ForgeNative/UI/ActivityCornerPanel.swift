@@ -222,7 +222,7 @@ struct ActivityCornerPanelView: View {
         }
       }
       .padding(.horizontal, 14)
-      .frame(height: 40)
+      .frame(height: 44)
 
       Rectangle()
         .fill(theme.strokes.hairline.color)

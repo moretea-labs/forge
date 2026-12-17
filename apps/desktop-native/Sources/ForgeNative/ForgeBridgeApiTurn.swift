@@ -104,28 +104,31 @@ final class ForgeApiTurn: @unchecked Sendable {
     self.stderrBuffer = stderrBuffer
   }
 
+  private func isFinalized() -> Bool {
+    writeLock.lock()
+    defer { writeLock.unlock() }
+    return finalized
+  }
+
   func cancel() {
     writeLock.lock()
-    let shouldCancel = !cancelSent && child.isRunning
-    let canWriteCancelFrame = shouldCancel && !inputClosed
+    let shouldCancel = !cancelSent && !finalized && child.isRunning
     if shouldCancel {
       cancelSent = true
+      if !inputClosed, let data = "{\"action\":\"cancel\"}\n".data(using: .utf8) {
+        try? input.write(contentsOf: data)
+      }
     }
     writeLock.unlock()
 
     guard shouldCancel else { return }
 
-    if canWriteCancelFrame, let data = "{\"action\":\"cancel\"}\n".data(using: .utf8) {
-      try? input.write(contentsOf: data)
-    }
-
     let process = child
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) { [weak self] in
-      guard process.isRunning else { return }
+      guard let self, !self.isFinalized(), process.isRunning else { return }
       process.terminate()
       DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) { [weak self] in
-        _ = self
-        guard process.isRunning else { return }
+        guard let self, !self.isFinalized(), process.isRunning else { return }
         kill(process.processIdentifier, SIGKILL)
       }
     }

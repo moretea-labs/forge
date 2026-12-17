@@ -256,4 +256,13 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertEqual(extracted.count, 1)
     XCTAssertEqual(extracted[0]["keyword"] as? String, "肾宝保")
   }
+
+  func testSDUIEscapeJSONStringContentEscapesControlCharacters() {
+    let raw = "a\\b\"c\n\r\t\u{08}\u{0C}\u{00}\u{1F}"
+    let escaped = ForgeSDUIDocument.escapeJSONStringContent(raw)
+    XCTAssertEqual(escaped, "a\\\\b\\\"c\\n\\r\\t\\b\\f\\u0000\\u001f")
+    let json = "{\"v\":\"" + escaped + "\"}"
+    let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String]
+    XCTAssertEqual(obj?["v"], raw)
+  }
 }

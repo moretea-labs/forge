@@ -285,7 +285,7 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
     XCTAssertTrue(composer.contains("$composerState.text"))
 
     let spotlight = try String(
-      contentsOf: forgeNativeRoot.appendingPathComponent("UI/BotSpotlightPanelController.swift"),
+      contentsOf: forgeNativeRoot.appendingPathComponent("UI/BotSpotlightView.swift"),
       encoding: .utf8
     )
     XCTAssertTrue(spotlight.contains("$composerState.text"))

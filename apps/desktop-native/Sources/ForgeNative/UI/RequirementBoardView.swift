@@ -3,6 +3,7 @@ import SwiftUI
 enum RequirementViewMode: String, CaseIterable, Identifiable {
   case tree = "列表"
   case board = "看板"
+  case canvas = "画布"
   var id: String { rawValue }
 }
 

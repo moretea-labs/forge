@@ -331,11 +331,11 @@ struct ForgeSDUIFormView: View {
       if field.kind == "number" {
         if raw.isEmpty {
           params.append(NSNull())
-        } else if let n = Double(raw) {
+        } else if let n = Double(raw), n.isFinite {
           params.append(n)
         } else {
           isError = true
-          feedback = "\(field.label) 需为数字"
+          feedback = "\(field.label) 需为有效数字"
           return
         }
       } else {

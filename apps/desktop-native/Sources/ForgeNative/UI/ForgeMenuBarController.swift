@@ -34,7 +34,7 @@ private final class StatusItemHoverView: NSView {
 }
 
 @MainActor
-final class ForgeMenuBarController: NSObject {
+final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
   private let workspace: NativeWorkspace
   private let appearanceStore: ForgeAppearanceStore
   private let statusItem: NSStatusItem
@@ -44,6 +44,8 @@ final class ForgeMenuBarController: NSObject {
   private var animationFrame: Int = 0
   private var hoverOpenTask: Task<Void, Never>?
   private var hoverCloseTask: Task<Void, Never>?
+  private var openedByHover = false
+  private var isPinnedByClick = false
   private var isRunning = false
   private var pendingDecisionCount = 0
   private var statusImageCache: [String: NSImage] = [:]
@@ -88,6 +90,7 @@ final class ForgeMenuBarController: NSObject {
   private func setupPopover() {
     popover.behavior = .transient
     popover.animates = true
+    popover.delegate = self
     popover.contentSize = NSSize(width: 340, height: 360)
     popover.contentViewController = NSHostingController(
       rootView: ForgeMenuBarPopoverHostView(
@@ -97,6 +100,9 @@ final class ForgeMenuBarController: NSObject {
           self?.closePopover()
           NSApp.activate(ignoringOtherApps: true)
           if let mainWindow = NSApp.windows.first(where: { $0.canBecomeMain }) {
+            if mainWindow.isMiniaturized {
+              mainWindow.deminiaturize(nil)
+            }
             mainWindow.makeKeyAndOrderFront(nil)
           }
           if let itemId = activityItemId, !itemId.isEmpty {
@@ -122,6 +128,16 @@ final class ForgeMenuBarController: NSObject {
     )
     .receive(on: RunLoop.main)
     .sink { [weak self] _, _, _, _ in
+      self?.refreshStatusAppearance()
+    }
+    .store(in: &cancellables)
+
+    Publishers.Merge(
+      workspace.$repoId.dropFirst().map { _ in () },
+      workspace.$selectedProjectId.dropFirst().map { _ in () }
+    )
+    .receive(on: RunLoop.main)
+    .sink { [weak self] _ in
       self?.refreshStatusAppearance()
     }
     .store(in: &cancellables)
@@ -207,18 +223,29 @@ final class ForgeMenuBarController: NSObject {
     hoverOpenTask?.cancel()
     hoverCloseTask?.cancel()
     if popover.isShown {
-      closePopover()
+      if openedByHover {
+        openedByHover = false
+        isPinnedByClick = true
+      } else {
+        closePopover()
+      }
     } else {
-      showPopover()
+      showPopover(triggeredByHover: false)
     }
   }
 
-  private func showPopover() {
+  private func showPopover(triggeredByHover: Bool) {
     guard let button = statusItem.button, !popover.isShown else { return }
+    openedByHover = triggeredByHover
+    isPinnedByClick = !triggeredByHover
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
   }
 
   private func closePopover() {
+    hoverOpenTask?.cancel()
+    hoverCloseTask?.cancel()
+    openedByHover = false
+    isPinnedByClick = false
     if popover.isShown {
       popover.performClose(nil)
     }
@@ -226,29 +253,59 @@ final class ForgeMenuBarController: NSObject {
 
   private func scheduleHoverOpen() {
     hoverCloseTask?.cancel()
-    guard !popover.isShown else { return }
+    guard !popover.isShown, !isPinnedByClick else { return }
     hoverOpenTask?.cancel()
     hoverOpenTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(180))
-      guard !Task.isCancelled else { return }
-      self?.showPopover()
+      guard let self, !Task.isCancelled, !self.isPinnedByClick else { return }
+      self.showPopover(triggeredByHover: true)
     }
   }
 
   private func scheduleHoverClose() {
     hoverOpenTask?.cancel()
     hoverCloseTask?.cancel()
+    guard openedByHover && !isPinnedByClick else { return }
     hoverCloseTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(320))
-      guard let self, !Task.isCancelled, self.popover.isShown else { return }
-      let mouse = NSEvent.mouseLocation
-      if let popWin = self.popover.contentViewController?.view.window,
-        popWin.frame.insetBy(dx: -8, dy: -8).contains(mouse)
+      guard let self, !Task.isCancelled, self.popover.isShown,
+        self.openedByHover, !self.isPinnedByClick
+      else { return }
+      if let popWin = self.popover.contentViewController?.view.window {
+        if popWin.isKeyWindow {
+          self.openedByHover = false
+          self.isPinnedByClick = true
+          return
+        }
+        let mouse = NSEvent.mouseLocation
+        if popWin.frame.insetBy(dx: -8, dy: -8).contains(mouse) {
+          self.scheduleHoverClose()
+          return
+        }
+      }
+      if let button = self.statusItem.button,
+        let buttonWindow = button.window
       {
-        self.scheduleHoverClose()
-        return
+        let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        if buttonRect.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) {
+          self.scheduleHoverClose()
+          return
+        }
       }
       self.closePopover()
+    }
+  }
+
+  private func handlePopoverDidClose() {
+    hoverOpenTask?.cancel()
+    hoverCloseTask?.cancel()
+    openedByHover = false
+    isPinnedByClick = false
+  }
+
+  nonisolated func popoverDidClose(_ notification: Notification) {
+    Task { @MainActor [weak self] in
+      self?.handlePopoverDidClose()
     }
   }
 }
@@ -285,209 +342,5 @@ private struct ForgeMenuBarPopoverHostView: View {
     .environment(\.forgeTheme, activeTheme)
     .environmentObject(appearanceStore)
     .preferredColorScheme(appearanceStore.mode.colorScheme)
-  }
-}
-
-private struct ForgeMenuBarPopoverView: View {
-  let workspace: NativeWorkspace
-  @ObservedObject private var executionRegistry: ExecutionSessionRegistry
-  @ObservedObject private var automationStore: AutomationWorkspaceStore
-  @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
-  @State private var scopeRevision: UInt64 = 0
-  @Environment(\.forgeTheme) private var theme
-  let onOpenMainWindow: (DetaillessDestination, String?) -> Void
-  let onOpenSpotlight: () -> Void
-
-  init(
-    workspace: NativeWorkspace,
-    onOpenMainWindow: @escaping (DetaillessDestination, String?) -> Void,
-    onOpenSpotlight: @escaping () -> Void
-  ) {
-    self.workspace = workspace
-    self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
-    self._automationStore = ObservedObject(wrappedValue: workspace.automationStore)
-    self._userRequestsStatusStore = ObservedObject(wrappedValue: workspace.userRequestsStatusStore)
-    self.onOpenMainWindow = onOpenMainWindow
-    self.onOpenSpotlight = onOpenSpotlight
-  }
-
-  var body: some View {
-    let _ = scopeRevision
-    let activeTasks = workspace.cachedScopedActivityItems.filter {
-      $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
-    }
-    let pendingDecisions = workspace.cachedPendingDecisionCards
-    let hasRunningExecution = executionRegistry.hasAnyRunning
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
-        Text("Forge 状态")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-
-        if hasRunningExecution || activeTasks.contains(where: { $0.actuallyRunning }) {
-          ForgeMetaBadge(text: "执行中", tone: .caution, showDot: true)
-        } else if !pendingDecisions.isEmpty {
-          ForgeMetaBadge(text: "待确认 \(pendingDecisions.count)", tone: .caution, showDot: true)
-        } else {
-          ForgeMetaBadge(text: "空闲", tone: .neutral)
-        }
-
-        Spacer()
-
-        Button {
-          onOpenSpotlight()
-        } label: {
-          ForgeIcon(systemName: "magnifyingglass", size: 11.5)
-            .foregroundStyle(theme.ink.secondary.color)
-            .frame(width: 24, height: 24)
-            .forgeHoverFill(cornerRadius: 6)
-        }
-        .buttonStyle(.plain)
-        .help("唤醒 Bot Spotlight (⌥Space)")
-
-        Button("主窗口") {
-          onOpenMainWindow(.bot, nil)
-        }
-        .buttonStyle(.forgeSecondary)
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 10)
-
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
-
-      ForgeScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          if hasRunningExecution {
-            let runningThreadId =
-              workspace.selectedThreadId.flatMap { workspace.isThreadRunning($0) ? $0 : nil }
-              ?? workspace.runningThreadIds.first
-            let runningStream = workspace.streamState(for: runningThreadId)
-            Button {
-              onOpenMainWindow(.bot, nil)
-            } label: {
-              HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(
-                    workspace.runningThreadIds.count > 1
-                      ? "Bot 对话执行中 (\(workspace.runningThreadIds.count))"
-                      : "Bot 当前对话"
-                  )
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                  Text(
-                    BotLiveFeedbackProjection.liveStatusLine(
-                      busy: true,
-                      liveActivity: runningStream.liveActivity,
-                      admissionReceipt: nil,
-                      hasPendingDecision: !pendingDecisions.isEmpty,
-                      hasStreamedAnswer: !runningStream.streamedAnswer.trimmingCharacters(
-                        in: .whitespacesAndNewlines
-                      ).isEmpty
-                    ) ?? "正在处理中…"
-                  )
-                  .font(.system(size: 11))
-                  .foregroundStyle(theme.ink.secondary.color)
-                  .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-              }
-              .padding(9)
-              .background(
-                theme.surfaces.card.color,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                  .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-              )
-            }
-            .buttonStyle(.plain)
-          }
-
-          if !activeTasks.isEmpty {
-            Text("活跃任务 (\(activeTasks.count))")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-
-            ForEach(activeTasks.prefix(6)) { item in
-              Button {
-                onOpenMainWindow(.requirements, item.id)
-              } label: {
-                HStack(spacing: 8) {
-                  ForgeStatusDot(status: item.status, size: 7)
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                      .font(.system(size: 12, weight: .medium))
-                      .foregroundStyle(theme.ink.primary.color)
-                      .lineLimit(1)
-                    if !item.stageSummary.isEmpty {
-                      Text(item.stageSummary)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(theme.ink.secondary.color)
-                        .lineLimit(1)
-                    }
-                  }
-                  Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .forgeHoverFill(cornerRadius: 7)
-              }
-              .buttonStyle(.plain)
-            }
-          }
-
-          if !pendingDecisions.isEmpty {
-            Text("待我确认 (\(pendingDecisions.count))")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .padding(.top, 2)
-
-            ForEach(pendingDecisions.prefix(4)) { item in
-              Button {
-                onOpenMainWindow(.bot, nil)
-              } label: {
-                HStack(spacing: 8) {
-                  ForgeStatusDot(status: .waitingDecision, size: 7)
-                  Text(item.primaryRequest.title)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.ink.primary.color)
-                    .lineLimit(1)
-                  Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .forgeHoverFill(cornerRadius: 7)
-              }
-              .buttonStyle(.plain)
-            }
-          }
-
-          if !hasRunningExecution && activeTasks.isEmpty && pendingDecisions.isEmpty {
-            Text("当前没有运行中或待确认任务")
-              .font(.system(size: 12))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .frame(maxWidth: .infinity, alignment: .center)
-              .padding(.vertical, 28)
-          }
-        }
-        .padding(12)
-      }
-    }
-    .background(theme.surfaces.warmCanvas.color)
-    .onReceive(
-      Publishers.Merge4(
-        workspace.$records.dropFirst().map { _ in () },
-        workspace.$repoId.dropFirst().map { _ in () },
-        workspace.$selectedProjectId.dropFirst().map { _ in () },
-        workspace.$semanticProjects.dropFirst().map { _ in () }
-      )
-      .receive(on: RunLoop.main)
-    ) { _ in
-      scopeRevision &+= 1
-    }
   }
 }

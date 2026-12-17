@@ -56,8 +56,9 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
     let displayTitle =
       cleanTitle.isEmpty ? (URL(string: normalized)?.host ?? normalized) : cleanTitle
     let now = ForgeBrowserISO8601.nowString()
+    let normProfile = ForgeBrowserProfileStore.normalizeProfileId(profile)
 
-    if let idx = entries.firstIndex(where: { $0.url == normalized && $0.profile == profile }) {
+    if let idx = entries.firstIndex(where: { $0.url == normalized && $0.profile == normProfile }) {
       var item = entries.remove(at: idx)
       item.title = displayTitle
       item.visitCount += 1
@@ -67,7 +68,7 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
       let item = ForgeBrowserHistoryEntry(
         url: normalized,
         title: displayTitle,
-        profile: profile,
+        profile: normProfile,
         visitCount: 1,
         lastVisitedAt: now
       )
@@ -99,11 +100,15 @@ public final class ForgeBrowserHistoryStore: ObservableObject {
   }
 
   public func remove(id: String) {
+    let before = entries.count
     entries.removeAll { $0.id == id }
-    persistAsync()
+    if entries.count != before {
+      persistAsync()
+    }
   }
 
   public func clear() {
+    guard !entries.isEmpty else { return }
     entries.removeAll()
     persistAsync()
   }

@@ -179,7 +179,7 @@ struct ForgeNativeApp: App {
         }
         Button("设置") {
           ForgeWindowRouter.shared.navigate(to: .settings)
-        }.keyboardShortcut(",", modifiers: [.command])
+        }
         Divider()
         Menu("外观") {
           Button("跟随系统") { appearanceStore.mode = .system }

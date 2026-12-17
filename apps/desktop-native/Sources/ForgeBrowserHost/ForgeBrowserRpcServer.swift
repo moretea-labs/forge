@@ -214,7 +214,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
 
   private func routeHTTP(_ req: ParsedHTTPRequest) async -> (Int, [String: Any]) {
     let expectedAuth = "Bearer \(token)"
-    guard req.headers["authorization"] == expectedAuth else {
+    guard let auth = req.headers["authorization"], Self.constantTimeEqual(auth, expectedAuth) else {
       return (401, ["ok": false, "error": "UNAUTHORIZED"])
     }
 
@@ -571,7 +571,15 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
   private func sendHTTPResponse(connection: NWConnection, response: (Int, [String: Any])) {
     let (status, payload) = response
     let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-    let statusText = status == 200 ? "OK" : (status == 401 ? "Unauthorized" : "Error")
+    let statusText: String
+    switch status {
+    case 200: statusText = "OK"
+    case 400: statusText = "Bad Request"
+    case 401: statusText = "Unauthorized"
+    case 404: statusText = "Not Found"
+    case 413: statusText = "Payload Too Large"
+    default: statusText = "Internal Server Error"
+    }
     let header =
       "HTTP/1.1 \(status) \(statusText)\r\n" + "Content-Type: application/json; charset=utf-8\r\n"
       + "Content-Length: \(bodyData.count)\r\n" + "Connection: close\r\n\r\n"
@@ -582,6 +590,15 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       completion: .contentProcessed { _ in
         connection.cancel()
       })
+  }
+
+  static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
+    let a = Array(lhs.utf8)
+    let b = Array(rhs.utf8)
+    guard a.count == b.count else { return false }
+    var diff: UInt8 = 0
+    for i in 0..<a.count { diff |= a[i] ^ b[i] }
+    return diff == 0
   }
 
   private static func generateToken() -> String {

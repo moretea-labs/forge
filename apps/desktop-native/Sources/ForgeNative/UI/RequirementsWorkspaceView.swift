@@ -44,6 +44,7 @@ struct RequirementsWorkspaceView: View {
   @State var detailError: String?
   @State var editingRequirement: RequirementDisplayItem?
   @State var canvasFocusItem: RequirementDisplayItem?
+  @State var canvasFocusRequirementId: String?
   @State var collapsedNodeIds: Set<String> = []
   @State var createSheetShown = false
   @State var cleanupSheetShown = false
@@ -107,7 +108,36 @@ struct RequirementsWorkspaceView: View {
     ) {
       GeometryReader { proxy in
         let isWide = proxy.size.width >= 820
-        if let activeItem = snapshot.selectedItem, viewMode == .tree, !isWide {
+        if viewMode == .canvas {
+          VStack(alignment: .leading, spacing: 12) {
+            filterRow(counts: snapshot.filterCounts)
+              .padding(.horizontal, 24)
+              .padding(.top, 14)
+            DataLoadStatusBanner(
+              isLoading: globalActivityStore.loading || loadingProjectScope,
+              hasCachedData: !snapshot.allScopeItems.isEmpty,
+              errorMessage: activeErrorMessage,
+              lastLoadedAt: globalActivityStore.lastLoadedAt,
+              resourceLabel: "任务进度",
+              onRetry: { refreshCurrentScope() },
+              onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
+            )
+            .padding(.horizontal, 24)
+            if firstLoad {
+              ForgeTruthfulLoadingView(title: "正在加载任务…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if snapshot.currentItems.isEmpty {
+              emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+              fullSizeTaskCanvas(snapshot: snapshot)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let activeItem = snapshot.selectedItem, viewMode == .tree, !isWide {
           detailPane(for: activeItem, showBackButton: true)
         } else {
           HStack(spacing: 0) {
@@ -326,6 +356,8 @@ struct RequirementsWorkspaceView: View {
           )
         }
       )
+    case .canvas:
+      EmptyView()
     }
   }
 
@@ -343,7 +375,10 @@ struct RequirementsWorkspaceView: View {
       showBackButton: showBackButton,
       onBack: { selectedTaskId = nil },
       onRefresh: { loadDetailForSelection(item.id) },
-      onOpenTreeCanvas: { canvasFocusItem = item },
+      onOpenTreeCanvas: {
+        canvasFocusRequirementId = item.id
+        viewModeRaw = RequirementViewMode.canvas.rawValue
+      },
       onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: activity.id) },
       onContinueInChat: {
         onContinueInBot("继续处理任务：\(item.record.title) (\(activity.taskRef))")

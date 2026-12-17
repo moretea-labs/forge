@@ -113,7 +113,11 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
     )
     activeDownloads[ObjectIdentifier(download)] = id
     downloads.insert(record, at: 0)
-    if downloads.count > 50 { downloads.removeLast(downloads.count - 50) }
+    while downloads.count > 50,
+      let staleIdx = downloads.lastIndex(where: { $0.status != .inProgress })
+    {
+      downloads.remove(at: staleIdx)
+    }
     download.delegate = self
   }
 

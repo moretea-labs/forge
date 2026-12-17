@@ -74,7 +74,7 @@ struct BotInspectorPanel: View {
         }
       }
       .padding(.horizontal, 12)
-      .frame(height: 40)
+      .frame(height: 44)
       .onChange(of: inspectorTab) { next in
         loadInspectorData(for: next)
       }

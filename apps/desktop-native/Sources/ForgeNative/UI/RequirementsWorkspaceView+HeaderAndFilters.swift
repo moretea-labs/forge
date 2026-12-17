@@ -103,6 +103,58 @@ extension RequirementsWorkspaceView {
     }
   }
 
+  func fullSizeTaskCanvas(snapshot: TaskWorkspaceSnapshot) -> some View {
+    let sourceRecords: [ForgeRecord] = {
+      var byId: [String: ForgeRecord] = [:]
+      for item in snapshot.currentItems {
+        byId[item.record.recordId] = item.record
+      }
+      for rec in model.globalActivityRecords where rec.kind == .plan {
+        byId[rec.recordId] = rec
+      }
+      for rec in model.records where rec.kind == .plan {
+        byId[rec.recordId] = rec
+      }
+      if let focusId = canvasFocusRequirementId, byId[focusId] == nil {
+        for rec in model.globalActivityRecords where rec.recordId == focusId {
+          byId[rec.recordId] = rec
+        }
+        for rec in model.records where rec.recordId == focusId {
+          byId[rec.recordId] = rec
+        }
+      }
+      return Array(byId.values)
+    }()
+    let activityByReq: [String: DetaillessActivityItem] = {
+      var map: [String: DetaillessActivityItem] = [:]
+      for item in model.globalActivityItems { map[item.requirementId] = item }
+      for item in model.cachedScopedActivityItems { map[item.requirementId] = item }
+      for item in snapshot.currentItems {
+        if let act = item.activity { map[item.id] = act }
+      }
+      return map
+    }()
+    return RequirementSpatialCanvasView(
+      records: sourceRecords,
+      activityByRequirementId: activityByReq,
+      focusRequirementId: canvasFocusRequirementId,
+      onClearFocus: { canvasFocusRequirementId = nil },
+      statusResolver: statusFromRecord,
+      onInspect: { picked in
+        selectedTaskId = picked.id
+        viewModeRaw = RequirementViewMode.tree.rawValue
+      },
+      onOpenActivity: { activityId in
+        ForgeWindowRouter.shared.openActivityPanel(itemId: activityId)
+      },
+      onContinueInBot: { picked in
+        onContinueInBot(
+          "继续处理任务：\(picked.record.title) (\(picked.activity?.taskRef ?? picked.record.recordId))"
+        )
+      }
+    )
+  }
+
   func taskTreeCanvasSheet(for focusItem: RequirementDisplayItem) -> some View {
     let sourceRecords: [ForgeRecord] = {
       var byId: [String: ForgeRecord] = [:]

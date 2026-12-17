@@ -38,6 +38,16 @@ struct ObservableUsageSummary: Equatable {
     max(0, assistantMessages - receiptMessages)
   }
 
+  var hasObservedCost: Bool {
+    let trimmed = observedCostLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !trimmed.isEmpty && !trimmed.hasPrefix("未知")
+  }
+
+  var hasObservedQuota: Bool {
+    let trimmed = observedQuotaLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !trimmed.isEmpty && !trimmed.hasPrefix("未知")
+  }
+
   static func build(
     threads: [ChatThread],
     autopilotStatuses: [String: AutopilotStatusDetail]
@@ -156,7 +166,9 @@ struct SettingsUsageSection: View {
     VStack(alignment: .leading, spacing: 24) {
       ForgeOpenSection(
         "真实可观测用量与费用",
-        subtitle: "仅统计服务商明确上报的 Token 回执与 Autopilot 预算上限；未上报费用与账户额度均如实标注为未知。"
+        subtitle: data.hasObservedCost || data.hasObservedQuota
+          ? "仅统计服务商明确上报的 Token 回执、费用与 Autopilot 预算上限。"
+          : "仅统计服务商明确上报的 Token 回执与 Autopilot 预算上限；当前服务商暂未上报费用与剩余额度。"
       ) {
         ForgeListContainer {
           ForgeListRow(verticalPadding: 9) {
@@ -174,7 +186,9 @@ struct SettingsUsageSection: View {
               .foregroundStyle(theme.ink.primary.color)
             }
           }
-          ForgeListRow(verticalPadding: 9) {
+          ForgeListRow(
+            showDivider: data.hasObservedCost || data.hasObservedQuota, verticalPadding: 9
+          ) {
             HStack {
               Text("回执覆盖率")
                 .font(.system(size: 12))
@@ -188,22 +202,26 @@ struct SettingsUsageSection: View {
               )
             }
           }
-          ForgeListRow(verticalPadding: 9) {
-            HStack {
-              Text("累计费用（Cost）")
-                .font(.system(size: 12))
-                .foregroundStyle(theme.ink.secondary.color)
-              Spacer()
-              ForgeMetaBadge(text: data.observedCostLabel, tone: .neutral)
+          if data.hasObservedCost {
+            ForgeListRow(showDivider: data.hasObservedQuota, verticalPadding: 9) {
+              HStack {
+                Text("累计费用（Cost）")
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.secondary.color)
+                Spacer()
+                ForgeMetaBadge(text: data.observedCostLabel, tone: .neutral)
+              }
             }
           }
-          ForgeListRow(showDivider: false, verticalPadding: 9) {
-            HStack {
-              Text("服务商剩余额度（Quota）")
-                .font(.system(size: 12))
-                .foregroundStyle(theme.ink.secondary.color)
-              Spacer()
-              ForgeMetaBadge(text: data.observedQuotaLabel, tone: .neutral)
+          if data.hasObservedQuota {
+            ForgeListRow(showDivider: false, verticalPadding: 9) {
+              HStack {
+                Text("服务商剩余额度（Quota）")
+                  .font(.system(size: 12))
+                  .foregroundStyle(theme.ink.secondary.color)
+                Spacer()
+                ForgeMetaBadge(text: data.observedQuotaLabel, tone: .neutral)
+              }
             }
           }
         }

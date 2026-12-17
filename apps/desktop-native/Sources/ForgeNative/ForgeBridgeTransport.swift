@@ -289,11 +289,15 @@ actor ForgeBridgePersistentWorker {
     generation expectedGen: UInt64,
     sendCancelFrame: Bool
   ) {
-    failPending(
-      reqId: reqId,
-      error: ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_TIMEOUT"),
-      sendCancelFrame: sendCancelFrame
-    )
+    // Only count an actual timeout against the circuit breaker; raced completions/cancellations
+    // that already removed `pending[reqId]` must not trip worker termination.
+    guard
+      failPending(
+        reqId: reqId,
+        error: ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_TIMEOUT"),
+        sendCancelFrame: sendCancelFrame
+      )
+    else { return }
     guard expectedGen == generation else { return }
     consecutiveTimeouts += 1
     if consecutiveTimeouts >= Self.consecutiveTimeoutCircuitBreakerThreshold {
@@ -307,14 +311,16 @@ actor ForgeBridgePersistentWorker {
     handleWorkerTermination(generation: expectedGen, applyRestartBackoff: true)
   }
 
-  private func failPending(reqId: String, error: Error, sendCancelFrame: Bool = false) {
+  @discardableResult
+  private func failPending(reqId: String, error: Error, sendCancelFrame: Bool = false) -> Bool {
     timeoutTasks.removeValue(forKey: reqId)?.cancel()
-    guard let continuation = pending.removeValue(forKey: reqId) else { return }
+    guard let continuation = pending.removeValue(forKey: reqId) else { return false }
     if sendCancelFrame, let stdinHandle, let writeQueue {
       let frame = Data("{\"cancel\":\"\(reqId)\"}\n".utf8)
       writeQueue.async { try? stdinHandle.write(contentsOf: frame) }
     }
     continuation.resume(throwing: error)
+    return true
   }
 
   private func ensureRunning(executable: URL) async throws {

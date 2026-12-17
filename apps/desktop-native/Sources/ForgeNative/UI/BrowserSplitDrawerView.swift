@@ -219,7 +219,7 @@ struct BrowserSplitDrawerView: View {
       }
     }
     .padding(.horizontal, 8)
-    .frame(height: 40)
+    .frame(height: 44)
   }
 
   private var compactTabStrip: some View {

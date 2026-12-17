@@ -162,17 +162,22 @@ extension LocalControlPlaneStore {
         "DELETE FROM control_plane_records WHERE namespace = 'requirement' AND scope = 'controller' AND record_key = ?",
       param: requirementId
     )
+    let escapedId = requirementId
+      .replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "%", with: "\\%")
+      .replacingOccurrences(of: "_", with: "\\_")
+    let likePrefix = "\(escapedId):%"
     let deletedRevs = deleteWhere(
       db: db,
       sql:
-        "DELETE FROM control_plane_records WHERE namespace = 'requirement_revision' AND scope = 'controller' AND record_key LIKE ?",
-      param: "\(requirementId):%"
+        "DELETE FROM control_plane_records WHERE namespace = 'requirement_revision' AND scope = 'controller' AND record_key LIKE ? ESCAPE '\\'",
+      param: likePrefix
     )
     let deletedChanges = deleteWhere(
       db: db,
       sql:
-        "DELETE FROM control_plane_records WHERE namespace = 'requirement_change' AND scope = 'controller' AND record_key LIKE ?",
-      param: "\(requirementId):%"
+        "DELETE FROM control_plane_records WHERE namespace = 'requirement_change' AND scope = 'controller' AND record_key LIKE ? ESCAPE '\\'",
+      param: likePrefix
     )
 
     appendAuditEvent(

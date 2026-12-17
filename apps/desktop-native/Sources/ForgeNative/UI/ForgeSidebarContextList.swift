@@ -115,10 +115,8 @@ struct ForgeSidebarContextList: View {
             destination: destination,
             projectsExpanded: $projectsExpanded,
             onOpenProject: { repoId in
-              if destination != .project {
-                onSelectDestination(.bot)
-              }
               model.openProject(repoId)
+              onSelectDestination(.project)
             },
             onRemoveProject: { repoId in
               model.removeProjectFromList(repoId)

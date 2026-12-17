@@ -1,6 +1,12 @@
 import AppKit
+import Combine
 import ForgeExtensionHost
 import SwiftUI
+
+private struct KnowledgeReloadKey: Equatable {
+  let query: String
+  let scopeRevision: UInt64
+}
 
 /// Craft-inspired spatial Memory Canvas backed by canonical Cognitive memory store.
 /// Floating memory cards on the left + warm editorial reading canvas on the right.
@@ -25,6 +31,8 @@ struct KnowledgeWorkspaceView: View {
   @State private var copiedMemoryId: String?
   @State private var markingStaleId: String?
   @State private var markedStaleId: String?
+  @State private var knowledgeError: String?
+  @State private var workspaceScopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -46,8 +54,30 @@ struct KnowledgeWorkspaceView: View {
     return items.first
   }
 
+  private func runKnowledgeSearch() async {
+    let targetRepoId = model.repoId
+    let targetCheckoutId = model.checkoutId
+    let contextGeneration = model.projectContextGeneration
+    await knowledgeStore.searchKnowledge(
+      repoId: targetRepoId,
+      checkoutId: targetCheckoutId,
+      isCurrent: { generation, targetQuery in
+        model.knowledgeSearchRequestIsCurrent(
+          generation,
+          repoId: targetRepoId,
+          checkoutId: targetCheckoutId,
+          query: targetQuery,
+          contextGeneration: contextGeneration
+        )
+      },
+      onError: { message in
+        knowledgeError = message
+      }
+    )
+  }
+
   var body: some View {
-    let items = model.knowledgeResult?.items ?? []
+    let items = knowledgeStore.result?.items ?? []
     let selectedItem = resolveSelectedItem(in: items)
     let selectedId = selectedItem?.memory.id
     ForgePageShell(
@@ -60,19 +90,19 @@ struct KnowledgeWorkspaceView: View {
         HStack(spacing: 8) {
           ForgeSearchField(placeholder: "搜索知识", text: $knowledgeStore.query)
             .frame(width: 200)
-            .onSubmit { Task { await model.searchKnowledge() } }
+            .onSubmit { Task { await runKnowledgeSearch() } }
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
             helpText: "刷新知识",
-            isLoading: model.knowledgeLoading
+            isLoading: knowledgeStore.loading
           ) {
-            Task { await model.searchKnowledge() }
+            Task { await runKnowledgeSearch() }
           }
         }
       },
       content: {
         VStack(alignment: .leading, spacing: 0) {
-          if items.isEmpty && model.knowledgeLoading {
+          if items.isEmpty && knowledgeStore.loading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
               Text("正在加载知识…")
@@ -85,7 +115,7 @@ struct KnowledgeWorkspaceView: View {
             Spacer()
           } else if items.isEmpty {
             HStack(spacing: 12) {
-              if let err = model.error, !err.isEmpty {
+              if let err = knowledgeError, !err.isEmpty {
                 Text("知识读取失败：\(err)")
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.semantic.decision.color)
@@ -95,15 +125,15 @@ struct KnowledgeWorkspaceView: View {
                   .font(.system(size: 13))
                   .foregroundStyle(theme.ink.tertiary.color)
               }
-              if !model.knowledgeQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              if !knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button("清空搜索") {
-                  model.knowledgeQuery = ""
-                  Task { await model.searchKnowledge() }
+                  knowledgeStore.query = ""
+                  Task { await runKnowledgeSearch() }
                 }
                 .buttonStyle(.forgeSecondary)
               }
               Button("重试") {
-                Task { await model.searchKnowledge() }
+                Task { await runKnowledgeSearch() }
               }
               .buttonStyle(.forgeSecondary)
               Spacer()
@@ -112,6 +142,23 @@ struct KnowledgeWorkspaceView: View {
             .padding(.top, 12)
             Spacer()
           } else {
+            if let err = knowledgeError, !err.isEmpty {
+              HStack(spacing: 8) {
+                ForgeIcon(systemName: "exclamationmark.triangle", size: 11.5)
+                  .foregroundStyle(theme.semantic.decision.color)
+                Text(err)
+                  .font(.system(size: 11.5))
+                  .foregroundStyle(theme.ink.secondary.color)
+                  .lineLimit(2)
+                Spacer()
+                Button("关闭") { knowledgeError = nil }
+                  .buttonStyle(.forgeGhost)
+              }
+              .padding(.horizontal, 24)
+              .padding(.vertical, 8)
+              .background(theme.surfaces.canvasRecessed.color)
+            }
+
             HStack(spacing: 0) {
               ForgeScrollView {
                 LazyVStack(spacing: 4) {
@@ -132,8 +179,8 @@ struct KnowledgeWorkspaceView: View {
 
                         HStack(spacing: 6) {
                           Text(localizedScopeLabel(item.memory.scope.kind))
-                          .font(.system(size: 10.5, design: .monospaced))
-                          .foregroundStyle(theme.ink.tertiary.color)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.ink.tertiary.color)
                           if let firstConcept = item.memory.concepts.first {
                             Text("· \(firstConcept)")
                               .font(.system(size: 10.5))
@@ -169,9 +216,9 @@ struct KnowledgeWorkspaceView: View {
                   VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 8) {
                       ForgeMetaBadge(
-                        text: detail.memory.scope.kind == "unknown"
-                          ? "归属未知" : detail.memory.scope.kind,
-                        tone: .neutral)
+                        text: localizedScopeLabel(detail.memory.scope.kind),
+                        tone: .neutral
+                      )
                       if let recorded = detail.memory.provenance?.recordedAt, !recorded.isEmpty {
                         Text(String(recorded.prefix(10)))
                           .font(.system(size: 11, design: .monospaced))
@@ -233,13 +280,23 @@ struct KnowledgeWorkspaceView: View {
                           : (markedStaleId == detail.memory.id ? "✓ 已标记过时" : "反馈已过时")
                       ) {
                         markingStaleId = detail.memory.id
+                        knowledgeError = nil
                         Task {
-                          let ok = await model.markKnowledgeStale(detail)
+                          let outcome = await knowledgeStore.markKnowledgeStale(
+                            detail,
+                            repoId: model.repoId,
+                            checkoutId: model.checkoutId,
+                            refresh: {
+                              await runKnowledgeSearch()
+                            }
+                          )
                           markingStaleId = nil
-                          if ok {
+                          if outcome.ok {
                             markedStaleId = detail.memory.id
                             try? await Task.sleep(for: .seconds(2))
                             if markedStaleId == detail.memory.id { markedStaleId = nil }
+                          } else if let err = outcome.errorMessage, !err.isEmpty {
+                            knowledgeError = err
                           }
                         }
                       }
@@ -262,17 +319,33 @@ struct KnowledgeWorkspaceView: View {
         }
       }
     )
-    .task(id: knowledgeStore.query) {
+    .onReceive(
+      Publishers.Merge(
+        model.$repoId.dropFirst().map { _ in () },
+        model.$selectedProjectId.dropFirst().map { _ in () }
+      )
+      .receive(on: RunLoop.main)
+    ) { _ in
+      selectedMemoryId = nil
+      knowledgeError = nil
+      workspaceScopeRevision &+= 1
+    }
+    .task(
+      id: KnowledgeReloadKey(
+        query: knowledgeStore.query,
+        scopeRevision: workspaceScopeRevision
+      )
+    ) {
       let trimmed = knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines)
-      if trimmed.isEmpty && model.knowledgeResult == nil {
-        if !model.knowledgeLoading {
-          await model.searchKnowledge()
+      if trimmed.isEmpty && knowledgeStore.result == nil {
+        if !knowledgeStore.loading {
+          await runKnowledgeSearch()
         }
         return
       }
       try? await Task.sleep(for: .milliseconds(100))
       guard !Task.isCancelled else { return }
-      await model.searchKnowledge()
+      await runKnowledgeSearch()
     }
   }
 }

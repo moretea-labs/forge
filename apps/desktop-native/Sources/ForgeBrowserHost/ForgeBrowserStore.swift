@@ -48,7 +48,7 @@ public final class ForgeBrowserStore: ObservableObject {
     if let idx = tabs.firstIndex(where: { $0.id == snapshot.id }) {
       tabs[idx] = snapshot
     }
-    if selectedTabId == snapshot.id {
+    if selectedTabId == snapshot.id, addressInput != snapshot.url {
       addressInput = snapshot.url
     }
     if !snapshot.isLoading && !snapshot.background {
@@ -98,6 +98,7 @@ public final class ForgeBrowserStore: ObservableObject {
   }
 
   public func recordAction(tabId: String, action: String, target: String, ok: Bool = true) {
+    guard let session = sessions[tabId] else { return }
     let summary = target.isEmpty ? action : "\(action) \(target.prefix(64))"
     let entry = ForgeBrowserActionLogEntry(
       action: action,
@@ -109,10 +110,8 @@ public final class ForgeBrowserStore: ObservableObject {
     list.append(entry)
     if list.count > 30 { list.removeFirst(list.count - 30) }
     actionLogs[tabId] = list
-    if let session = sessions[tabId] {
-      session.snapshot.lastActionSummary = summary
-      if let idx = tabs.firstIndex(where: { $0.id == tabId }) { tabs[idx] = session.snapshot }
-    }
+    session.snapshot.lastActionSummary = summary
+    if let idx = tabs.firstIndex(where: { $0.id == tabId }) { tabs[idx] = session.snapshot }
   }
 
   public func actionLog(tabId: String) -> [ForgeBrowserActionLogEntry] {
@@ -281,7 +280,7 @@ public final class ForgeBrowserStore: ObservableObject {
       if Date() >= deadline {
         throw ForgeBrowserError.navigationTimeout("Selector not ready: \(selector)")
       }
-      try? await Task.sleep(nanoseconds: 150_000_000)
+      try await Task.sleep(nanoseconds: 150_000_000)
     }
   }
 

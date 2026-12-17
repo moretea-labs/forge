@@ -90,7 +90,7 @@ final class ForgeProjectMetadataStore: ObservableObject {
         let parentURL = URL(fileURLWithPath: rawRoot).deletingLastPathComponent()
         let parentPath = parentURL.path
         let abbreviated =
-          parentPath.hasPrefix(home)
+          (parentPath == home || parentPath.hasPrefix(home + "/"))
           ? "~" + String(parentPath.dropFirst(home.count))
           : parentPath
         let title = parentURL.lastPathComponent.isEmpty ? parentPath : parentURL.lastPathComponent

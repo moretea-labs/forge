@@ -84,21 +84,28 @@ struct AgentSessionView: View {
       showHeaderDivider: true,
       headerHeight: 44,
       leadingExtra: {
-        let anchor = navigationStore.botReturnAnchor
-        AgentReturnToBotPill(botName: anchor?.botName ?? model.activeBot.name) {
-          navigationStore.botReturnAnchor = nil
-          if let anchor {
+        if let anchor = navigationStore.botReturnAnchor {
+          AgentReturnToBotPill(botName: anchor.botName) {
+            navigationStore.botReturnAnchor = nil
             model.selectBot(anchor.botId)
             if let tid = anchor.threadId { model.selectThread(tid) }
-          }
-          withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) { clientMode = .bot }
-          if let mid = anchor?.messageId {
-            ForgeWindowRouter.shared.send(.returnToMessage(mid))
+            withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) { clientMode = .bot }
+            if let mid = anchor.messageId {
+              ForgeWindowRouter.shared.send(.returnToMessage(mid))
+            }
           }
         }
       },
       trailing: {
         HStack(spacing: 6) {
+          ForgeSegmentedControl(
+            options: ForgeClientMode.allCases,
+            selection: $clientMode,
+            title: { $0.rawValue }
+          )
+          .help("切换 Bot / Agent 模式 (⌘⇧M)")
+          .accessibilityIdentifier("agent.header.modeToggle")
+
           BrowserPaneHeaderToggleButton()
           ForgeFlatIconButton(
             systemName: "sidebar.right",

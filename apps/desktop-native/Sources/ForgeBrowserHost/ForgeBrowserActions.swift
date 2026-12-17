@@ -100,8 +100,15 @@ enum ForgeBrowserActions {
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
         __forgeHighlight(el, \(actJSON));
         el.focus();
-        const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (el.isContentEditable) {
+          el.textContent = \(valJSON);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          return { ok: true, tag: el.tagName, length: String(el.textContent || '').length };
+        }
+        const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype
+          : (el.tagName === 'INPUT' ? HTMLInputElement.prototype : null);
+        const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
         if (setter) setter.call(el, \(valJSON)); else el.value = \(valJSON);
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));

@@ -295,14 +295,6 @@ struct SettingsBotSection: View {
       }
 
       HStack(spacing: 16) {
-        Text("菜单栏")
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        ForgeMetaBadge(text: "已启用", tone: .positive, showDot: true)
-      }
-
-      HStack(spacing: 16) {
         Text("外部授权")
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)

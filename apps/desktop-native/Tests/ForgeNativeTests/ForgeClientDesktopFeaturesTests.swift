@@ -385,7 +385,9 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
     XCTAssertTrue(botHeader.contains("bot.header.newThread"))
     XCTAssertTrue(botHeader.contains("bot.header.threadHistory"))
     XCTAssertFalse(routing.contains("切换到 Agent 工作台"))
-    XCTAssertTrue(agentView.contains("AgentReturnToBotPill(botName: anchor?.botName ?? model.activeBot.name)"))
+    XCTAssertTrue(agentView.contains("agent.header.modeToggle"))
+    XCTAssertTrue(agentView.contains("if let anchor = navigationStore.botReturnAnchor"))
+    XCTAssertTrue(agentView.contains("AgentReturnToBotPill(botName: anchor.botName)"))
     XCTAssertTrue(shell.contains(#"@SceneStorage("forge.v4.sidebarCollapsed")"#))
   }
 

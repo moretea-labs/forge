@@ -382,60 +382,20 @@ struct ForgeBotQuickComposerOverlay: View {
   }
 
   private var botSwitcherPopover: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text("选择对话助手")
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(theme.ink.tertiary.color)
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
-
-      ForEach(bots) { bot in
-        let isCurrent = bot.id == selectedBot.id
-        Button {
-          selectedBotId = bot.id
-          botSwitcherPresented = false
-        } label: {
-          HStack(spacing: 9) {
-            ForgeBotMascotView(
-              state: isCurrent ? .listening : .idle,
-              overrideStyle: bot.mascotStyle,
-              scale: 0.24
-            )
-            .frame(width: 24, height: 24)
-
-            VStack(alignment: .leading, spacing: 1) {
-              Text(bot.name)
-                .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
-                .foregroundStyle(theme.ink.primary.color)
-              if let role = bot.roleSummary, !role.isEmpty {
-                Text(role)
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(theme.ink.tertiary.color)
-                  .lineLimit(1)
-              }
-            }
-
-            Spacer(minLength: 10)
-
-            if isCurrent {
-              Circle()
-                .fill(theme.semantic.accent.color)
-                .frame(width: 6, height: 6)
-            }
-          }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 6)
-          .background(
-            isCurrent ? theme.semantic.accentSoft.color : Color.clear,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-          )
-          .forgeHoverFill(cornerRadius: 8)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-      }
-    }
-    .padding(6)
-    .frame(minWidth: 210)
+    ForgeCompactBotMenuPopover(
+      bots: bots,
+      selectedBotId: selectedBot.id,
+      onSelectBot: { id in
+        selectedBotId = id
+        botSwitcherPresented = false
+      },
+      manageTitle: "管理 Bot…",
+      onManageBots: {
+        botSwitcherPresented = false
+        onDismiss()
+        ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
+      },
+      onDismiss: { botSwitcherPresented = false }
+    )
   }
 }

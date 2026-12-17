@@ -18,6 +18,7 @@ struct SettingsConnectionsSection: View {
   @State private var enrollAccount = ""
   @State private var enrollScopes: Set<String> = ["read"]
   @State private var enrollMfaRequired = true
+  @State private var pendingRevokeCredentialRef: String?
 
   private let availableProtocols: [(id: String, label: String)] = [
     ("browser_session", "浏览器会话"),
@@ -55,12 +56,6 @@ struct SettingsConnectionsSection: View {
           }
           .buttonStyle(.forgePrimary)
 
-          Button("刷新列表") {
-            Task { await model.loadBrokeredCredentials() }
-          }
-          .buttonStyle(.forgeSecondary)
-          .disabled(settingsStore.brokeredCredentialsLoading)
-
           Spacer()
         }
 
@@ -93,10 +88,11 @@ struct SettingsConnectionsSection: View {
               ) {
                 HStack(alignment: .top, spacing: 12) {
                   VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                       Text(item.provider)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(theme.ink.primary.color)
+                        .lineLimit(1)
                       ForgeMetaBadge(
                         text: item.isActive ? "生效中" : "已吊销",
                         tone: item.isActive ? .positive : .neutral,
@@ -114,17 +110,21 @@ struct SettingsConnectionsSection: View {
                     )
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(theme.ink.secondary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
                     if !item.allowedBusinessScopes.isEmpty {
                       Text("允许范围：\(item.allowedBusinessScopes.joined(separator: ", "))")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.ink.tertiary.color)
+                        .lineLimit(1)
                     }
                   }
-                  Spacer()
+                  Spacer(minLength: 8)
                   if item.isActive {
                     HStack(spacing: 6) {
                       Button("续期 90 天") {
+                        pendingRevokeCredentialRef = nil
                         Task {
                           await model.refreshBrokeredCredential(item.credentialRef, ttlDays: 90)
                         }
@@ -132,14 +132,28 @@ struct SettingsConnectionsSection: View {
                       .buttonStyle(.forgeSecondary)
                       .disabled(settingsStore.brokeredCredentialsLoading)
 
-                      Button("吊销") {
-                        Task {
-                          await model.revokeBrokeredCredential(
-                            item.credentialRef, reason: "Revoked in Settings")
+                      if pendingRevokeCredentialRef == item.credentialRef {
+                        Button("确认吊销") {
+                          pendingRevokeCredentialRef = nil
+                          Task {
+                            await model.revokeBrokeredCredential(
+                              item.credentialRef, reason: "Revoked in Settings")
+                          }
                         }
+                        .buttonStyle(.forgeDestructive)
+                        .disabled(settingsStore.brokeredCredentialsLoading)
+
+                        Button("取消") {
+                          pendingRevokeCredentialRef = nil
+                        }
+                        .buttonStyle(.forgeGhost)
+                      } else {
+                        Button("吊销") {
+                          pendingRevokeCredentialRef = item.credentialRef
+                        }
+                        .buttonStyle(.forgeGhost)
+                        .disabled(settingsStore.brokeredCredentialsLoading)
                       }
-                      .buttonStyle(.forgeDestructive)
-                      .disabled(settingsStore.brokeredCredentialsLoading)
                     }
                   }
                 }
@@ -162,59 +176,71 @@ struct SettingsConnectionsSection: View {
           .background(
             theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-        TextField("目标站点 Origin（如 https://github.com）", text: $enrollOrigin)
-          .textFieldStyle(.plain)
-          .font(.system(size: 12))
-          .padding(.horizontal, 10)
-          .frame(height: 30)
-          .background(
-            theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
         TextField("账号标识（可选）", text: $enrollAccount)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
-          .frame(width: 170, height: 30)
+          .frame(minWidth: 140, maxWidth: 190, minHeight: 30, maxHeight: 30)
           .background(
             theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       }
 
-      HStack(spacing: 8) {
+      TextField("目标站点 Origin（如 https://github.com）", text: $enrollOrigin)
+        .textFieldStyle(.plain)
+        .font(.system(size: 12))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(
+          theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+      VStack(alignment: .leading, spacing: 6) {
         Text("接入协议")
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
-        ForEach(availableProtocols, id: \.id) { proto in
-          Button(proto.label) {
-            enrollProtocol = proto.id
+        LazyVGrid(
+          columns: [GridItem(.adaptive(minimum: 100), spacing: 6, alignment: .leading)],
+          alignment: .leading,
+          spacing: 6
+        ) {
+          ForEach(availableProtocols, id: \.id) { proto in
+            Button(proto.label) {
+              enrollProtocol = proto.id
+            }
+            .buttonStyle(enrollProtocol == proto.id ? .forgePrimary : .forgeGhost)
           }
-          .buttonStyle(enrollProtocol == proto.id ? .forgePrimary : .forgeGhost)
         }
       }
 
-      HStack(spacing: 8) {
-        Text("业务范围")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-        ForEach(availableScopes, id: \.id) { scope in
-          let selected = enrollScopes.contains(scope.id)
-          Button(scope.label) {
-            if selected {
-              if enrollScopes.count > 1 { enrollScopes.remove(scope.id) }
-            } else {
-              enrollScopes.insert(scope.id)
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 8) {
+          Text("业务范围")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.secondary.color)
+          ForEach(availableScopes, id: \.id) { scope in
+            let selected = enrollScopes.contains(scope.id)
+            Button(scope.label) {
+              if selected {
+                if enrollScopes.count > 1 { enrollScopes.remove(scope.id) }
+              } else {
+                enrollScopes.insert(scope.id)
+              }
+              if enrollHasHighRisk { enrollMfaRequired = true }
             }
-            if enrollHasHighRisk { enrollMfaRequired = true }
+            .buttonStyle(selected ? .forgeSecondary : .forgeGhost)
           }
-          .buttonStyle(selected ? .forgeSecondary : .forgeGhost)
+          Spacer(minLength: 0)
         }
-        Spacer()
-        if enrollHasHighRisk {
-          ForgeMetaBadge(text: "含高危操作 · 已锁定人工确认门禁", tone: .caution)
-        } else {
-          Button(enrollMfaRequired ? "高危确认：开启" : "高危确认：关闭") {
-            enrollMfaRequired.toggle()
+
+        HStack(spacing: 8) {
+          if enrollHasHighRisk {
+            ForgeMetaBadge(text: "含高危操作 · 已锁定人工确认门禁", tone: .caution)
+          } else {
+            Button(enrollMfaRequired ? "高危确认：开启" : "高危确认：关闭") {
+              enrollMfaRequired.toggle()
+            }
+            .buttonStyle(.forgeGhost)
           }
-          .buttonStyle(.forgeGhost)
+          Spacer(minLength: 0)
         }
       }
 
@@ -285,6 +311,17 @@ struct CredentialVaultSheet: View {
           ForgeMetaBadge(text: "\(totalCredentials) 项", tone: .neutral)
         }
         Spacer()
+        ForgeFlatIconButton(
+          systemName: "arrow.clockwise",
+          helpText: "刷新凭据",
+          isLoading: settingsStore.localVaultLoading || settingsStore.brokeredCredentialsLoading
+        ) {
+          Task {
+            async let vaultTask: Void = model.loadLocalVaultState()
+            async let brokeredTask: Void = model.loadBrokeredCredentials()
+            _ = await (vaultTask, brokeredTask)
+          }
+        }
         Button("前往设置页") {
           dismiss()
           ForgeWindowRouter.shared.openSettings(SettingsTab.credentials)

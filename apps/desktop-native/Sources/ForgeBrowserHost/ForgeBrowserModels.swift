@@ -148,10 +148,11 @@ public enum ForgeBrowserURLPolicy {
         return nil
       }
     }
-    let candidate =
-      trimmed.hasPrefix("localhost") || trimmed.hasPrefix("127.0.0.1")
-      ? "http://\(trimmed)"
-      : "https://\(trimmed)"
+    let lower = trimmed.lowercased()
+    let isLocalHost =
+      lower == "localhost" || lower.hasPrefix("localhost:") || lower.hasPrefix("localhost/")
+      || lower == "127.0.0.1" || lower.hasPrefix("127.0.0.1:") || lower.hasPrefix("127.0.0.1/")
+    let candidate = isLocalHost ? "http://\(trimmed)" : "https://\(trimmed)"
     guard let url = URL(string: candidate),
       let scheme = url.scheme?.lowercased(),
       allowedSchemes.contains(scheme),

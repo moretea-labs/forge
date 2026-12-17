@@ -285,22 +285,6 @@ struct BotComposerPanel: View {
           }
         }
 
-        ForgeSegmentedControl(
-          options: ForgeClientMode.allCases,
-          selection: Binding(
-            get: { clientMode },
-            set: { nextMode in
-              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
-                clientMode = nextMode
-              }
-            }
-          )
-        ) { mode in
-          mode.rawValue
-        }
-        .accessibilityIdentifier("agent.mode.switcher")
-        .help("切换 Bot 模式（极简对话）与 Agent 模式（完整工作台，⌘⇧M）")
-
         Spacer()
 
         ForgeFlatIconButton(

@@ -126,6 +126,24 @@ struct ExtensionsWorkspaceView: View {
 
     return ForgeScrollView {
       LazyVStack(alignment: .leading, spacing: 26) {
+        if let err = model.pluginManagementError, !err.isEmpty {
+          HStack(spacing: 8) {
+            ForgeIcon(systemName: "exclamationmark.triangle.fill", size: 11.5)
+              .foregroundStyle(theme.semantic.decision.color)
+            Text(err)
+              .font(.system(size: 12))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(2)
+            Spacer()
+            Button("重试") {
+              Task { await model.loadPluginsPage() }
+            }
+            .buttonStyle(.forgeSecondary)
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(theme.surfaces.canvasRecessed.color, in: Capsule())
+        }
 
         if !groups.isEmpty {
           ForEach(groups) { group in
@@ -180,13 +198,6 @@ struct ExtensionsWorkspaceView: View {
               .foregroundStyle(theme.ink.primary.color)
               .padding(.horizontal, 12)
 
-            if let err = model.pluginManagementError, !err.isEmpty {
-              Text(err)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.semantic.decision.color)
-                .padding(.horizontal, 12)
-            }
-
             LazyVGrid(
               columns: [GridItem(.adaptive(minimum: 340, maximum: 520), spacing: 18)],
               spacing: 6
@@ -202,7 +213,13 @@ struct ExtensionsWorkspaceView: View {
                   tone: badge.tone
                 ) {
                   HStack(spacing: 4) {
-                    if needsInstallOrUpdate {
+                    if !item.compatible {
+                      ForgeMetaBadge(text: "不兼容", tone: .caution)
+                      ForgeFlatIconButton(systemName: "ellipsis", helpText: "查看详情") {
+                        selectedOfficialPlugin = item
+                        Task { await model.loadPluginAuthorizations(for: item.pluginId) }
+                      }
+                    } else if needsInstallOrUpdate {
                       Button {
                         Task { await model.installOfficialPlugin(item) }
                       } label: {
@@ -282,7 +299,8 @@ struct ExtensionsWorkspaceView: View {
   }
 
   @ViewBuilder
-  private func officialPluginDetailSheet(_ item: PluginManagementItem) -> some View {
+  private func officialPluginDetailSheet(_ initialItem: PluginManagementItem) -> some View {
+    let item = model.pluginManagement.first(where: { $0.pluginId == initialItem.pluginId }) ?? initialItem
     let needsInstallOrUpdate = item.compatible && item.installedVersion != item.version
     VStack(alignment: .leading, spacing: 16) {
       HStack(alignment: .top, spacing: 12) {
@@ -294,6 +312,11 @@ struct ExtensionsWorkspaceView: View {
               .font(.system(size: 16, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
             ForgeMetaBadge(text: "v\(item.version)", tone: .neutral)
+            if !item.compatible {
+              ForgeMetaBadge(text: "不兼容", tone: .caution)
+            } else if item.installedVersion == item.version {
+              ForgeMetaBadge(text: "已安装", tone: .positive)
+            }
           }
           Text(item.pluginId)
             .font(.system(size: 11, design: .monospaced))
@@ -331,7 +354,8 @@ struct ExtensionsWorkspaceView: View {
   }
 
   @ViewBuilder
-  private func connectedPluginDetailSheet(_ item: ProjectPluginDetail) -> some View {
+  private func connectedPluginDetailSheet(_ initialItem: ProjectPluginDetail) -> some View {
+    let item = model.plugins.first(where: { $0.pluginId == initialItem.pluginId }) ?? initialItem
     let status = PluginServiceDirectory.actionableStatus(for: item)
     let badge = pluginBadgeStyle(id: item.pluginId)
     VStack(alignment: .leading, spacing: 16) {

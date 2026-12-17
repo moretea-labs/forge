@@ -232,8 +232,8 @@ struct WorkflowsWorkspaceView: View {
             )
           }
         }
-        .frame(maxWidth: 960, alignment: .leading)
-        .padding(.horizontal, 36)
+        .frame(maxWidth: viewMode == .canvas && tab == .workflows ? .infinity : 960, alignment: .leading)
+        .padding(.horizontal, viewMode == .canvas && tab == .workflows ? 24 : 36)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .center)
       }

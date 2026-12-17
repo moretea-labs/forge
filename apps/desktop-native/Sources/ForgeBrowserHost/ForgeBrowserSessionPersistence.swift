@@ -54,8 +54,10 @@ public final class ForgeBrowserSessionStore {
 
   public func scheduleSave(_ session: ForgeBrowserPersistedSession, debounceMs: UInt64 = 600) {
     guard let url = fileURL else { return }
-    pendingSaveTask?.cancel()
+    let previous = pendingSaveTask
+    previous?.cancel()
     pendingSaveTask = Task.detached(priority: .utility) {
+      await previous?.value
       if debounceMs > 0 {
         try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
       }

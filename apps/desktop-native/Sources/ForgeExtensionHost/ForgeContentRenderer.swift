@@ -431,7 +431,16 @@ private struct ForgeRenderedImageBlock: View {
     Task {
       defer { downloading = false }
       do {
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let request = URLRequest(url: url, timeoutInterval: 20)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+          downloadStatus = "下载失败 (HTTP \(http.statusCode))"
+          return
+        }
+        guard !data.isEmpty else {
+          downloadStatus = "下载失败"
+          return
+        }
         try data.write(to: destination, options: .atomic)
         downloadStatus = "已保存"
       } catch {

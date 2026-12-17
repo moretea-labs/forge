@@ -144,7 +144,7 @@ public struct ForgeMermaidBlockView: View {
         ForgeSandboxedWebHostView(
           htmlBody: """
             <div style="border:1px solid rgba(255,255,255,0.10);border-radius:8px;padding:12px;background:rgba(255,255,255,0.025);">
-              <pre style="margin:0;font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;color:#cbd5e1;">\(escapeHTML(diagram))</pre>
+              <pre style="margin:0;font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;color:#cbd5e1;">\(ForgeSandboxedWebPolicy.escapeHTML(diagram))</pre>
             </div>
             """
         )
@@ -159,13 +159,6 @@ public struct ForgeMermaidBlockView: View {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
     }
-  }
-
-  private func escapeHTML(_ text: String) -> String {
-    text
-      .replacingOccurrences(of: "&", with: "&amp;")
-      .replacingOccurrences(of: "<", with: "&lt;")
-      .replacingOccurrences(of: ">", with: "&gt;")
   }
 }
 

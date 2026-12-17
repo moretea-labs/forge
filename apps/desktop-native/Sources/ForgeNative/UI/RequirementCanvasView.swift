@@ -7,10 +7,16 @@ private struct CanvasLayoutNode: Identifiable {
   let row: Int
   let parentId: String?
   let linkedPlans: [ForgeRecord]
+  let totalDescendantCount: Int
+  let isCollapsed: Bool
+
+  static let columnWidth: CGFloat = 304
+  static let rowHeight: CGFloat = 154
+  static let cardWidth: CGFloat = 244
 
   var center: CGPoint {
-    let x = CGFloat(column) * 280 + 145
-    let y = CGFloat(row) * 136 + 76
+    let x = CGFloat(column) * Self.columnWidth + 156
+    let y = CGFloat(row) * Self.rowHeight + 88
     return CGPoint(x: x, y: y)
   }
 }
@@ -19,36 +25,43 @@ struct RequirementSpatialCanvasView: View {
   let records: [ForgeRecord]
   let activityByRequirementId: [String: DetaillessActivityItem]
   var focusRequirementId: String? = nil
+  var onClearFocus: (() -> Void)? = nil
   let statusResolver: (ForgeRecord) -> ForgeTaskStatus
   let onInspect: (RequirementDisplayItem) -> Void
   let onOpenActivity: (String) -> Void
   let onContinueInBot: (RequirementDisplayItem) -> Void
 
+  @StateObject private var viewport = ForgeCanvasViewportController(minZoom: 0.35, maxZoom: 2.0)
   @State private var selectedId: String?
-  @State private var zoomScale: CGFloat = 1.0
-  @GestureState private var pinchScale: CGFloat = 1.0
-  @State private var panOffset: CGSize = .zero
-  @GestureState private var dragDelta: CGSize = .zero
+  @State private var collapsedNodeIds: Set<String> = []
   @State private var cachedNodes: [CanvasLayoutNode]?
+  @State private var didPerformInitialCamera = false
   @Environment(\.forgeTheme) private var theme
-
-  private var effectiveZoom: CGFloat {
-    min(max(0.55, zoomScale * pinchScale), 1.6)
-  }
 
   private var layoutFingerprint: Int {
     var hasher = Hasher()
+    hasher.combine(focusRequirementId)
+    hasher.combine(collapsedNodeIds.count)
+    for id in collapsedNodeIds.sorted() {
+      hasher.combine(id)
+    }
     hasher.combine(records.count)
     for rec in records {
       hasher.combine(rec.recordId)
+      hasher.combine(rec.kind.rawValue)
+      hasher.combine(rec.title)
+      hasher.combine(rec.progressSummary)
       hasher.combine(rec.state)
       hasher.combine(rec.parentRequirementId)
+      hasher.combine(rec.requirementId)
       hasher.combine(rec.observedUpdatedAt)
     }
     hasher.combine(activityByRequirementId.count)
-    for (k, v) in activityByRequirementId {
+    for (k, v) in activityByRequirementId.sorted(by: { $0.key < $1.key }) {
       hasher.combine(k)
       hasher.combine(v.status.rawValue)
+      hasher.combine(v.stageSummary)
+      hasher.combine(v.blocker)
       hasher.combine(v.updatedAt)
     }
     return hasher.finalize()
@@ -92,6 +105,14 @@ struct RequirementSpatialCanvasView: View {
       return "__root__"
     }
 
+    func countDescendants(of id: String, seen: inout Set<String>) -> Int {
+      var total = 0
+      for child in childrenMap[id] ?? [] where seen.insert(child.recordId).inserted {
+        total += 1 + countDescendants(of: child.recordId, seen: &seen)
+      }
+      return total
+    }
+
     var result: [CanvasLayoutNode] = []
     var visited: Set<String> = []
     var currentRow = 0
@@ -111,9 +132,12 @@ struct RequirementSpatialCanvasView: View {
         childCount: children.count,
         planCount: directPlans.count
       )
+      var seenDesc: Set<String> = [rec.recordId]
+      let totalDescendants = countDescendants(of: rec.recordId, seen: &seenDesc)
+      let isCollapsed = collapsedNodeIds.contains(rec.recordId) && !children.isEmpty
 
       let startRow = currentRow
-      if children.isEmpty {
+      if children.isEmpty || isCollapsed {
         result.append(
           CanvasLayoutNode(
             id: rec.recordId,
@@ -121,7 +145,9 @@ struct RequirementSpatialCanvasView: View {
             column: depth,
             row: currentRow,
             parentId: parentId,
-            linkedPlans: directPlans
+            linkedPlans: directPlans,
+            totalDescendantCount: totalDescendants,
+            isCollapsed: isCollapsed
           )
         )
         currentRow += 1
@@ -144,7 +170,9 @@ struct RequirementSpatialCanvasView: View {
             column: depth,
             row: midRow,
             parentId: parentId,
-            linkedPlans: directPlans
+            linkedPlans: directPlans,
+            totalDescendantCount: totalDescendants,
+            isCollapsed: false
           )
         )
         return midRow
@@ -162,145 +190,124 @@ struct RequirementSpatialCanvasView: View {
     let nodeById = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let maxCol = max(1, (nodes.map(\.column).max() ?? 0) + 1)
     let maxRow = max(1, (nodes.map(\.row).max() ?? 0) + 1)
-    let canvasWidth = max(680, CGFloat(maxCol) * 280 + 80)
-    let canvasHeight = max(440, CGFloat(maxRow) * 136 + 80)
+    let canvasSize = CGSize(
+      width: max(680, CGFloat(maxCol) * CanvasLayoutNode.columnWidth + 80),
+      height: max(440, CGFloat(maxRow) * CanvasLayoutNode.rowHeight + 80)
+    )
 
-    ZStack(alignment: .topLeading) {
-      theme.surfaces.canvasRecessed.color.opacity(0.42)
-
-      Canvas { ctx, size in
-        let step: CGFloat = 24
-        let dotColor = theme.ink.tertiary.color.opacity(0.18)
-        var x: CGFloat = 12
-        while x < size.width {
-          var y: CGFloat = 12
-          while y < size.height {
-            ctx.fill(
-              Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)), with: .color(dotColor))
-            y += step
+    ForgeInteractiveCanvasContainer(
+      controller: viewport,
+      contentSize: canvasSize,
+      onClearSelection: {
+        withAnimation(ForgeTheme.interactiveSpring) {
+          selectedId = nil
+        }
+      },
+      onViewportReady: { _ in
+        positionCamera(nodes: nodes, nodeById: nodeById, animated: false)
+      },
+      content: {
+        ZStack(alignment: .topLeading) {
+          Canvas { ctx, _ in
+            let halfW = CanvasLayoutNode.cardWidth * 0.5
+            for node in nodes {
+              guard let parentId = node.parentId, let parent = nodeById[parentId] else { continue }
+              let start = CGPoint(x: parent.center.x + halfW, y: parent.center.y)
+              let end = CGPoint(x: node.center.x - halfW, y: node.center.y)
+              let midX = (start.x + end.x) * 0.5
+              var path = Path()
+              path.move(to: start)
+              path.addCurve(
+                to: end,
+                control1: CGPoint(x: midX, y: start.y),
+                control2: CGPoint(x: midX, y: end.y)
+              )
+              let highlighted = selectedId == node.id || selectedId == parent.id
+              ctx.stroke(
+                path,
+                with: .color(
+                  highlighted
+                    ? theme.semantic.accent.color.opacity(0.85)
+                    : theme.strokes.hairline.color.opacity(0.9)
+                ),
+                lineWidth: highlighted ? 1.8 : 1.2
+              )
+            }
           }
-          x += step
-        }
-      }
+          .frame(width: canvasSize.width, height: canvasSize.height)
+          .allowsHitTesting(false)
 
-      ZStack(alignment: .topLeading) {
-        Canvas { ctx, _ in
-          for node in nodes {
-            guard let parentId = node.parentId, let parent = nodeById[parentId] else { continue }
-            let start = CGPoint(x: parent.center.x + 114, y: parent.center.y)
-            let end = CGPoint(x: node.center.x - 114, y: node.center.y)
-            let midX = (start.x + end.x) * 0.5
-            var path = Path()
-            path.move(to: start)
-            path.addCurve(
-              to: end,
-              control1: CGPoint(x: midX, y: start.y),
-              control2: CGPoint(x: midX, y: end.y)
-            )
-            let highlighted = selectedId == node.id || selectedId == parent.id
-            ctx.stroke(
-              path,
-              with: .color(
-                highlighted
-                  ? theme.semantic.accent.color.opacity(0.8)
-                  : theme.strokes.hairline.color.opacity(0.9)
-              ),
-              lineWidth: highlighted ? 1.8 : 1.2
-            )
-          }
-        }
-        .frame(width: canvasWidth, height: canvasHeight)
-
-        ForEach(nodes) { node in
-          canvasNodeCard(node, isSelected: selectedId == node.id)
-            .position(node.center)
-        }
-      }
-      .frame(width: canvasWidth, height: canvasHeight)
-      .scaleEffect(effectiveZoom, anchor: .topLeading)
-      .offset(x: panOffset.width + dragDelta.width, y: panOffset.height + dragDelta.height)
-
-      HStack(spacing: 4) {
-        ForgeFlatIconButton(systemName: "minus", helpText: "缩小") {
-          zoomScale = max(0.55, zoomScale - 0.15)
-        }
-        Text("\(Int(round(effectiveZoom * 100)))%")
-          .font(.system(size: 11, design: .monospaced))
-          .foregroundStyle(theme.ink.secondary.color)
-          .frame(width: 40)
-        ForgeFlatIconButton(systemName: "plus", helpText: "放大") {
-          zoomScale = min(1.6, zoomScale + 0.15)
-        }
-        ForgeFlatIconButton(systemName: "arrow.counterclockwise", helpText: "重置视图") {
-          withAnimation(ForgeTheme.interactiveSpring) {
-            zoomScale = 1.0
-            panOffset = .zero
+          ForEach(nodes) { node in
+            canvasNodeCard(node, isSelected: selectedId == node.id)
+              .position(node.center)
           }
         }
-      }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 4)
-      .background(theme.surfaces.card.color.opacity(0.92), in: Capsule())
-      .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
-      .padding(12)
-
-      if let selectedId, let active = nodeById[selectedId] {
-        VStack {
-          Spacer()
+      },
+      topLeadingOverlay: {
+        HStack(spacing: 8) {
+          if let focusId = focusRequirementId, let focused = nodeById[focusId] {
+            HStack(spacing: 6) {
+              ForgeIcon(systemName: "scope", size: 11.5)
+                .foregroundStyle(theme.semantic.accent.color)
+              Text("聚焦子树：\(focused.item.record.title)")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.ink.primary.color)
+                .lineLimit(1)
+              if let onClearFocus {
+                Button("显示全部") {
+                  onClearFocus()
+                }
+                .buttonStyle(.forgeGhost)
+              }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(theme.surfaces.cardElevated.color.opacity(0.94), in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
+          } else {
+            Text("\(nodes.count) 个任务节点 · 双指拖动平移 / ⌘滚轮或捏合缩放")
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(theme.surfaces.cardElevated.color.opacity(0.86), in: Capsule())
+              .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
+          }
+        }
+      },
+      bottomCenterOverlay: {
+        if let selectedId, let active = nodeById[selectedId] {
           HStack(spacing: 10) {
             ForgeStatusDot(status: active.item.status, size: 7)
             Text(active.item.record.title)
               .font(.system(size: 12.5, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)
-            Spacer(minLength: 8)
+            Button("居中") {
+              viewport.center(on: active.center, animated: true)
+            }
+            .buttonStyle(.forgeGhost)
             Button("详情") {
               onInspect(active.item)
             }
-            .buttonStyle(.forgeSecondary)
+            .buttonStyle(.forgeSecondary(size: .sm))
             Button("让 Bot 推进") {
               onContinueInBot(active.item)
             }
-            .buttonStyle(.forgePrimary)
+            .buttonStyle(.forgePrimary(size: .sm))
           }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 10)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 7)
           .background(
-            theme.surfaces.card.color.opacity(0.96),
+            theme.surfaces.cardElevated.color.opacity(0.96),
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
           )
           .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
               .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
           )
-          .padding(12)
         }
       }
-    }
-    .frame(minHeight: 460, maxHeight: 580)
-    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-    )
-    .gesture(
-      DragGesture()
-        .updating($dragDelta) { val, state, _ in
-          state = val.translation
-        }
-        .onEnded { val in
-          panOffset.width += val.translation.width
-          panOffset.height += val.translation.height
-        }
-    )
-    .simultaneousGesture(
-      MagnificationGesture()
-        .updating($pinchScale) { value, state, _ in
-          state = value
-        }
-        .onEnded { value in
-          zoomScale = min(max(0.55, zoomScale * value), 1.6)
-        }
     )
     .onAppear {
       if selectedId == nil, let focusRequirementId { selectedId = focusRequirementId }
@@ -309,10 +316,33 @@ struct RequirementSpatialCanvasView: View {
     .onChange(of: layoutFingerprint) { _ in
       cachedNodes = computeLayoutNodes()
     }
+    .onChange(of: focusRequirementId) { nextFocus in
+      selectedId = nextFocus
+      let updated = computeLayoutNodes()
+      cachedNodes = updated
+      let map = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      positionCamera(nodes: updated, nodeById: map, animated: true)
+    }
+  }
+
+  private func positionCamera(
+    nodes: [CanvasLayoutNode],
+    nodeById: [String: CanvasLayoutNode],
+    animated: Bool
+  ) {
+    if let focusId = focusRequirementId, let focused = nodeById[focusId] {
+      selectedId = focusId
+      viewport.center(on: focused.center, targetZoom: 1.0, animated: animated)
+      didPerformInitialCamera = true
+    } else if !didPerformInitialCamera || animated {
+      viewport.fitToContent(animated: animated)
+      didPerformInitialCamera = true
+    }
   }
 
   private func canvasNodeCard(_ node: CanvasLayoutNode, isSelected: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    let isFocused = focusRequirementId == node.id
+    return VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 6) {
         ForgeStatusDot(status: node.item.status, size: 7)
         Text(node.item.record.title)
@@ -340,33 +370,63 @@ struct RequirementSpatialCanvasView: View {
           .foregroundStyle(theme.ink.tertiary.color)
         }
         if node.item.childCount > 0 {
-          Text("\(node.item.childCount) 子任务")
-            .font(.system(size: 10.5))
-            .foregroundStyle(theme.ink.tertiary.color)
+          Button {
+            withAnimation(ForgeTheme.interactiveSpring) {
+              if collapsedNodeIds.contains(node.id) {
+                collapsedNodeIds.remove(node.id)
+              } else {
+                collapsedNodeIds.insert(node.id)
+              }
+            }
+          } label: {
+            HStack(spacing: 3) {
+              ForgeIcon(node.isCollapsed ? .chevronRight : .chevronDown, size: 9.5)
+              Text(
+                node.isCollapsed
+                  ? "展开 \(node.totalDescendantCount)"
+                  : "\(node.item.childCount) 子任务"
+              )
+              .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(
+              node.isCollapsed ? theme.semantic.accent.color : theme.ink.tertiary.color
+            )
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+              node.isCollapsed
+                ? theme.semantic.accentSoft.color
+                : theme.surfaces.canvasRecessed.color.opacity(0.65),
+              in: Capsule()
+            )
+          }
+          .buttonStyle(.plain)
+          .help(node.isCollapsed ? "展开子树" : "折叠子树")
         }
         Spacer()
         ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
           onOpenActivity(node.item.activity?.id ?? node.item.record.recordId)
         }
+        ForgeFlatIconButton(systemName: "arrow.up.right.square", helpText: "打开详情") {
+          selectedId = node.id
+          onInspect(node.item)
+        }
       }
     }
-    .padding(11)
-    .frame(width: 228, alignment: .leading)
+    .padding(12)
+    .frame(width: CanvasLayoutNode.cardWidth, alignment: .leading)
     .background(
-      theme.surfaces.card.color, in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+      isSelected ? theme.surfaces.cardElevated.color : theme.surfaces.card.color,
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
     )
     .overlay(
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(
-          isSelected ? theme.semantic.accent.color : theme.strokes.hairline.color,
-          lineWidth: isSelected ? 1.5 : 0.6
+          isSelected || isFocused ? theme.semantic.accent.color : theme.strokes.hairline.color,
+          lineWidth: isSelected ? 1.6 : (isFocused ? 1.2 : 0.6)
         )
     )
     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .onTapGesture(count: 2) {
-      selectedId = node.id
-      onInspect(node.item)
-    }
     .onTapGesture {
       withAnimation(ForgeTheme.interactiveSpring) {
         selectedId = (selectedId == node.id) ? nil : node.id

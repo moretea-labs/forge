@@ -79,6 +79,13 @@ public final class ForgeBrowserProfileStore {
     return profileId
   }
 
+  nonisolated static func domainMatches(cookieDomain rawCookieDomain: String, filter rawFilter: String) -> Bool {
+    let cookieDomain = rawCookieDomain.lowercased()
+    let filter = rawFilter.lowercased()
+    let bare = cookieDomain.hasPrefix(".") ? String(cookieDomain.dropFirst()) : cookieDomain
+    return bare == filter || bare.hasSuffix(".\(filter)") || filter.hasSuffix(".\(bare)")
+  }
+
   public func listCookies(for rawProfile: String?, domain: String? = nil) async -> (
     profileId: String, cookies: [ForgeBrowserCookieRecord]
   ) {
@@ -87,9 +94,7 @@ public final class ForgeBrowserProfileStore {
     let domainFilter = domain?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let filtered = all.filter { cookie in
       guard let filter = domainFilter, !filter.isEmpty else { return true }
-      let cookieDomain = cookie.domain.lowercased()
-      return cookieDomain == filter || cookieDomain == ".\(filter)"
-        || cookieDomain.hasSuffix(".\(filter)") || filter.hasSuffix(cookieDomain)
+      return Self.domainMatches(cookieDomain: cookie.domain, filter: filter)
     }
     let records = filtered.map { cookie in
       ForgeBrowserCookieRecord(
@@ -155,9 +160,7 @@ public final class ForgeBrowserProfileStore {
     var count = 0
     for cookie in all where cookie.name == name {
       if let filter = domainFilter, !filter.isEmpty {
-        let cookieDomain = cookie.domain.lowercased()
-        guard
-          cookieDomain == filter || cookieDomain == ".\(filter)" || filter.hasSuffix(cookieDomain)
+        guard Self.domainMatches(cookieDomain: cookie.domain, filter: filter)
         else { continue }
       }
       if let path, !path.isEmpty, cookie.path != path { continue }
@@ -214,16 +217,17 @@ extension ForgeBrowserStore {
   }
 
   public func storageGet(tabId: String, kind: String, key: String?) async throws -> Any {
-    let area = kind == "session" ? "sessionStorage" : "localStorage"
+    let normalizedKind = kind == "session" ? "session" : "local"
+    let area = normalizedKind == "session" ? "sessionStorage" : "localStorage"
     if let key {
       let keyJSON =
         String(data: try JSONSerialization.data(withJSONObject: [key]), encoding: .utf8) ?? "[]"
       let script =
-        "const k = (\(keyJSON))[0]; return { kind: '\(kind)', key: k, value: window.\(area).getItem(k) };"
+        "const k = (\(keyJSON))[0]; return { kind: '\(normalizedKind)', key: k, value: window.\(area).getItem(k) };"
       return try await evaluateScript(tabId: tabId, script: script)
     } else {
       let script =
-        "const s = window.\(area); const out = {}; for (let i = 0; i < s.length; i++) { const k = s.key(i); if (k !== null) out[k] = s.getItem(k); } return { kind: '\(kind)', entries: out };"
+        "const s = window.\(area); const out = {}; for (let i = 0; i < s.length; i++) { const k = s.key(i); if (k !== null) out[k] = s.getItem(k); } return { kind: '\(normalizedKind)', entries: out };"
       return try await evaluateScript(tabId: tabId, script: script)
     }
   }
@@ -231,17 +235,18 @@ extension ForgeBrowserStore {
   public func storageSet(tabId: String, kind: String, key: String, value: String?, remove: Bool)
     async throws -> Any
   {
-    let area = kind == "session" ? "sessionStorage" : "localStorage"
+    let normalizedKind = kind == "session" ? "session" : "local"
+    let area = normalizedKind == "session" ? "sessionStorage" : "localStorage"
     let payload: [Any] = [key, value ?? NSNull()]
     let payloadJSON =
       String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8) ?? "[]"
     if remove {
       let script =
-        "const [k] = \(payloadJSON); window.\(area).removeItem(k); return { ok: true, kind: '\(kind)', key: k, removed: true };"
+        "const [k] = \(payloadJSON); window.\(area).removeItem(k); return { ok: true, kind: '\(normalizedKind)', key: k, removed: true };"
       return try await evaluateScript(tabId: tabId, script: script)
     } else {
       let script =
-        "const [k, v] = \(payloadJSON); window.\(area).setItem(k, String(v ?? '')); return { ok: true, kind: '\(kind)', key: k };"
+        "const [k, v] = \(payloadJSON); window.\(area).setItem(k, String(v ?? '')); return { ok: true, kind: '\(normalizedKind)', key: k };"
       return try await evaluateScript(tabId: tabId, script: script)
     }
   }

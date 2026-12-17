@@ -81,10 +81,12 @@ struct BrowserSplitDrawerSlot: View {
         break
       }
     }
-    .onReceive(ForgeBrowserStore.shared.$tabs) { tabs in
+    .onReceive(ForgeBrowserStore.shared.$tabs.dropFirst()) { tabs in
       let nextCount = tabs.filter { $0.controlState == .awaitingHandoff }.count
       let prevCount = lastPendingHandoffCount
-      lastPendingHandoffCount = nextCount
+      if nextCount != prevCount {
+        lastPendingHandoffCount = nextCount
+      }
       guard nextCount > prevCount, destination != .browser, !isSettingsSurface else { return }
       if let handoffTab = tabs.first(where: { $0.controlState == .awaitingHandoff }) {
         browserStore.selectedTabId = handoffTab.id

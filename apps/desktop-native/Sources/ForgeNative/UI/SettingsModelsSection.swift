@@ -3,11 +3,11 @@ import SwiftUI
 /// Model routing policy, provider profiles, connectivity tests, and managed API keys (#649 C06).
 struct SettingsModelsSection: View {
   let model: NativeWorkspace
-  @ObservedObject private var settingsStore: SettingsWorkspaceStore
+  @ObservedObject var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var routingStore: DetaillessRoutingPolicyStore = .shared
   let selectedProviderId: String
   let selectedApiModel: String
-  @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeTheme) var theme
 
   init(
     model: NativeWorkspace,
@@ -22,9 +22,10 @@ struct SettingsModelsSection: View {
 
   @State private var testingProviderId: String?
   @State private var modelStatusNotice: (text: String, isError: Bool)?
-  @State private var newKeyEndpoint = ""
-  @State private var newKeyLabel = ""
-  @State private var showNewKeyForm = false
+  @State var managedKeyNotice: (text: String, isError: Bool)?
+  @State var newKeyEndpoint = ""
+  @State var newKeyLabel = ""
+  @State var showNewKeyForm = false
 
   var body: some View {
     let profiles = settingsStore.localApiSettings?.profiles ?? []
@@ -339,119 +340,7 @@ struct SettingsModelsSection: View {
         }
       }
 
-      ForgeOpenSection(
-        "受管 API 密钥",
-        subtitle: "由本地受管凭据存储安全保管的模型接口密钥，支持轮换、启停授权与删除。",
-        showTopDivider: true
-      ) {
-        HStack {
-          Button(showNewKeyForm ? "收起新建表单" : "新建受管密钥") {
-            showNewKeyForm.toggle()
-          }
-          .buttonStyle(.forgeSecondary)
-          Spacer()
-        }
-
-        if showNewKeyForm {
-          VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-              TextField("Endpoint URL（例如 https://api.openai.com/v1）", text: $newKeyEndpoint)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                  theme.surfaces.input.color,
-                  in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-              TextField("标签名称（可选）", text: $newKeyLabel)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .padding(.horizontal, 10)
-                .frame(width: 180, height: 30)
-                .background(
-                  theme.surfaces.input.color,
-                  in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-              Button("创建并授权") {
-                let ep = newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !ep.isEmpty else { return }
-                Task {
-                  if let ref = await model.createManagedApiCredential(
-                    endpoint: ep,
-                    label: newKeyLabel.isEmpty ? nil : newKeyLabel
-                  ) {
-                    modelStatusNotice = ("已创建受管密钥：\(ref)", false)
-                    newKeyEndpoint = ""
-                    newKeyLabel = ""
-                    showNewKeyForm = false
-                  }
-                }
-              }
-              .buttonStyle(.forgePrimary)
-              .disabled(
-                newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                  || settingsStore.loading)
-            }
-          }
-          .padding(12)
-          .background(
-            theme.surfaces.canvasRecessed.color,
-            in: RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
-          )
-        }
-
-        if settingsStore.managedApiCredentials.isEmpty {
-          ForgeInlineEmptyNotice("暂无受管 API 密钥。")
-        } else {
-          ForgeListContainer {
-            ForEach(
-              Array(settingsStore.managedApiCredentials.enumerated()), id: \.element.credentialRef
-            ) {
-              idx, cred in
-              ForgeListRow(
-                showDivider: idx < settingsStore.managedApiCredentials.count - 1, verticalPadding: 9
-              ) {
-                HStack(spacing: 10) {
-                  VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                      Text(cred.label)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.ink.primary.color)
-                      ForgeMetaBadge(
-                        text: cred.authorized ? "已授权" : "未授权",
-                        tone: cred.authorized ? .positive : .neutral,
-                        showDot: true
-                      )
-                    }
-                    Text("\(cred.endpoint) · \(cred.credentialRef)")
-                      .font(.system(size: 10.5, design: .monospaced))
-                      .foregroundStyle(theme.ink.tertiary.color)
-                      .lineLimit(1)
-                      .truncationMode(.middle)
-                  }
-                  Spacer()
-                  Button(cred.authorized ? "撤销授权" : "授权") {
-                    Task {
-                      _ = await model.setManagedApiCredentialAuthorization(
-                        cred.credentialRef, authorized: !cred.authorized)
-                    }
-                  }
-                  .buttonStyle(.forgeGhost)
-                  Button("轮换") {
-                    Task { _ = await model.rotateManagedApiCredential(cred.credentialRef) }
-                  }
-                  .buttonStyle(.forgeGhost)
-                  Button("删除") {
-                    Task { _ = await model.deleteManagedApiCredential(cred.credentialRef) }
-                  }
-                  .buttonStyle(.forgeDestructive)
-                }
-              }
-            }
-          }
-        }
-      }
+      managedApiKeysSection
     }
   }
 }

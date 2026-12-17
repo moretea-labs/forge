@@ -134,7 +134,10 @@ struct ForgeExtensionsGalleryView: View {
         }
         installedGallerySection
       }
-      .padding(theme.metrics.canvasPadding)
+      .frame(maxWidth: 960, alignment: .leading)
+      .padding(.horizontal, 36)
+      .padding(.vertical, 18)
+      .frame(maxWidth: .infinity, alignment: .center)
     }
     .task { await loadCatalog() }
     .sheet(item: $previewComponent) { entry in
@@ -187,11 +190,19 @@ struct ForgeExtensionsGalleryView: View {
       )
       .frame(width: 220)
 
-      ForgeInlineTabBar(
-        options: ExtensionGalleryFilter.allCases,
-        selection: $filter,
-        title: { $0.rawValue }
-      )
+      ForgeFlatMenuTrigger(
+        systemName: "line.3.horizontal.decrease.circle",
+        helpText: "按启用状态筛选",
+        title: filter.rawValue
+      ) {
+        ForEach(ExtensionGalleryFilter.allCases) { option in
+          Button {
+            filter = option
+          } label: {
+            Text(filter == option ? "✓ \(option.rawValue)" : option.rawValue)
+          }
+        }
+      }
 
       Button {
         showSortPopover.toggle()
@@ -371,14 +382,6 @@ struct ForgeExtensionsGalleryView: View {
           }
           .buttonStyle(.forgeGhost)
         } else {
-          Button {
-            detailEntry = entry
-          } label: {
-            ForgeIcon(systemName: "info.circle", size: 12)
-          }
-          .buttonStyle(.forgeGhost)
-          .help("查看详情与说明")
-
           ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: "更多扩展操作") {
             Button("详情与说明…") {
               detailEntry = entry

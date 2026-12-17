@@ -37,11 +37,11 @@ extension ForgeCommandPaletteOverlay {
         { onSelectDestination(.settings) }
       ),
       (
-        "任务 需求 管理 列表 看板 画布 tasks requirements req", "checklist", "打开任务管理", "⇧⌘R",
+        "任务 需求 管理 列表 看板 画布 tasks requirements req", "checklist", "打开任务管理", "⌘2",
         { onSelectDestination(.requirements) }
       ),
       (
-        "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录", "⌘5",
+        "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录", "⌘4",
         { onSelectDestination(.project) }
       ),
       (
@@ -80,8 +80,8 @@ extension ForgeCommandPaletteOverlay {
       (
         "新建 bot create bot", "plus", "新建独立 Bot 实例", nil,
         {
-          _ = model.createBot(name: "Bot \(model.bots.count + 1)", mascotStyle: .auraOrb)
-          onSelectDestination(.bot)
+          settingsTab = .bot
+          onSelectDestination(.settings)
         }
       ),
       (

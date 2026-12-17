@@ -41,6 +41,9 @@ enum ForgeBridge {
   ]
 
   static func startApiTurn(_ arguments: [String: Any]) throws -> ForgeApiTurn {
+    guard JSONSerialization.isValidJSONObject(arguments) else {
+      throw ForgeBridgeError.remote("FORGE_NATIVE_API_INVALID_ARGUMENTS")
+    }
     let data = try JSONSerialization.data(withJSONObject: arguments)
     guard data.count <= 1_048_575 else {
       throw ForgeBridgeError.remote("FORGE_NATIVE_API_REQUEST_TOO_LARGE")
@@ -89,6 +92,9 @@ enum ForgeBridge {
     }
     if let directResult = try await tryHandleLocalOperation(name, arguments: arguments) {
       return directResult
+    }
+    guard JSONSerialization.isValidJSONObject(arguments) else {
+      throw ForgeBridgeError.remote("FORGE_NATIVE_BRIDGE_INVALID_ARGUMENTS")
     }
     let argumentsJSON = try JSONSerialization.data(
       withJSONObject: arguments,

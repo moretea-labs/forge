@@ -424,4 +424,43 @@ final class ForgeBrowserHostTests: XCTestCase {
     let huge = Data("POST /rpc HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n{}".utf8)
     XCTAssertNil(ForgeBrowserRpcServer.parseHTTPRequest(huge))
   }
+
+  func testRpcServerConstantTimeEqual() {
+    XCTAssertTrue(ForgeBrowserRpcServer.constantTimeEqual("Bearer abc123", "Bearer abc123"))
+    XCTAssertTrue(ForgeBrowserRpcServer.constantTimeEqual("", ""))
+    XCTAssertFalse(ForgeBrowserRpcServer.constantTimeEqual("Bearer abc123", "Bearer abc124"))
+    XCTAssertFalse(ForgeBrowserRpcServer.constantTimeEqual("Bearer abc", "Bearer abc123"))
+    XCTAssertFalse(ForgeBrowserRpcServer.constantTimeEqual("Bearer 🔑", "Bearer 🔐"))
+    XCTAssertTrue(ForgeBrowserRpcServer.constantTimeEqual("Bearer 🔑", "Bearer 🔑"))
+  }
+
+  @MainActor
+  func testProfileStoreDomainMatchesEnforcesDotBoundary() {
+    XCTAssertTrue(ForgeBrowserProfileStore.domainMatches(cookieDomain: "example.com", filter: "example.com"))
+    XCTAssertTrue(ForgeBrowserProfileStore.domainMatches(cookieDomain: ".example.com", filter: "example.com"))
+    XCTAssertTrue(ForgeBrowserProfileStore.domainMatches(cookieDomain: "sub.example.com", filter: "example.com"))
+    XCTAssertTrue(ForgeBrowserProfileStore.domainMatches(cookieDomain: ".example.com", filter: "app.example.com"))
+    XCTAssertFalse(ForgeBrowserProfileStore.domainMatches(cookieDomain: "example.com", filter: "notexample.com"))
+    XCTAssertFalse(ForgeBrowserProfileStore.domainMatches(cookieDomain: ".example.com", filter: "evil-example.com"))
+    XCTAssertFalse(ForgeBrowserProfileStore.domainMatches(cookieDomain: "notexample.com", filter: "example.com"))
+  }
+
+  func testURLPolicyNormalizesLocalhostCaseInsensitivelyWithHostBoundary() {
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("LOCALHOST:3000")?.absoluteString,
+      "http://LOCALHOST:3000")
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("127.0.0.1:8080/api")?.absoluteString,
+      "http://127.0.0.1:8080/api")
+    XCTAssertEqual(
+      ForgeBrowserURLPolicy.normalizeAndValidate("localhost.evil.com")?.absoluteString,
+      "https://localhost.evil.com")
+  }
+
+  func testActionsFillSupportsContentEditableWithoutIllegalInvocation() throws {
+    let script = try ForgeBrowserActions.interactScript(
+      action: "fill", selector: "[contenteditable=true]", value: "hello")
+    XCTAssertTrue(script.contains("el.isContentEditable"))
+    XCTAssertTrue(script.contains("el.tagName === 'INPUT' ? HTMLInputElement.prototype : null"))
+  }
 }

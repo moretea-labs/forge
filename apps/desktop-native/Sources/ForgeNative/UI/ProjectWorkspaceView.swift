@@ -107,7 +107,7 @@ struct ProjectWorkspaceView: View {
 
             WorkspaceGroupsSection(
               projects: projects,
-              searchQuery: debouncedSearchQuery,
+              searchQuery: projects.count > 2 ? debouncedSearchQuery : "",
               onOpenProject: onOpenProject,
               onRemoveProject: onRemoveProject
             )
@@ -117,7 +117,17 @@ struct ProjectWorkspaceView: View {
           .padding(.vertical, 18)
           .frame(maxWidth: .infinity, alignment: .center)
         }
+        .onChange(of: projects.count) { newCount in
+          if newCount <= 2 && (!searchQuery.isEmpty || !debouncedSearchQuery.isEmpty) {
+            searchQuery = ""
+            debouncedSearchQuery = ""
+          }
+        }
         .task(id: searchQuery) {
+          guard projects.count > 2 else {
+            debouncedSearchQuery = ""
+            return
+          }
           let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
           if trimmed.isEmpty {
             debouncedSearchQuery = ""

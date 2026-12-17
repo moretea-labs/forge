@@ -66,11 +66,9 @@ struct SettingsLocalVaultSection: View {
     HStack(spacing: 8) {
       Button(showVaultForm ? "收起密码表单" : "新增 / 更新密码") {
         if showVaultForm {
-          showVaultForm = false
-          vaultSecret = ""
-          vaultEditingExisting = false
+          resetVaultForm()
         } else {
-          vaultEditingExisting = false
+          resetVaultForm()
           showVaultForm = true
         }
       }
@@ -194,6 +192,17 @@ struct SettingsLocalVaultSection: View {
     }
   }
 
+  private func resetVaultForm() {
+    showVaultForm = false
+    vaultOrigin = ""
+    vaultAccount = ""
+    vaultKind = "password"
+    vaultSecret = ""
+    vaultSecretVisible = false
+    vaultAuthorize = true
+    vaultEditingExisting = false
+  }
+
   private var localVaultUpsertForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
@@ -204,6 +213,8 @@ struct SettingsLocalVaultSection: View {
           .frame(height: 30)
           .background(
             theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          .disabled(vaultEditingExisting)
+          .opacity(vaultEditingExisting ? 0.68 : 1.0)
 
         TextField("登录账号（如 user@example.com）", text: $vaultAccount)
           .textFieldStyle(.plain)
@@ -212,6 +223,8 @@ struct SettingsLocalVaultSection: View {
           .frame(height: 30)
           .background(
             theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          .disabled(vaultEditingExisting)
+          .opacity(vaultEditingExisting ? 0.68 : 1.0)
       }
 
       HStack(spacing: 8) {
@@ -248,6 +261,7 @@ struct SettingsLocalVaultSection: View {
         ) { kindId, label in
           Button(label) { vaultKind = kindId }
             .buttonStyle(vaultKind == kindId ? .forgePrimary : .forgeGhost)
+            .disabled(vaultEditingExisting)
         }
 
         Spacer()
@@ -261,9 +275,7 @@ struct SettingsLocalVaultSection: View {
       HStack {
         Spacer()
         Button("取消") {
-          showVaultForm = false
-          vaultSecret = ""
-          vaultEditingExisting = false
+          resetVaultForm()
         }
         .buttonStyle(.forgeGhost)
 
@@ -282,9 +294,7 @@ struct SettingsLocalVaultSection: View {
               authorize: currentAuthorize
             )
             if ok {
-              vaultSecret = ""
-              vaultEditingExisting = false
-              showVaultForm = false
+              resetVaultForm()
             }
           }
         }

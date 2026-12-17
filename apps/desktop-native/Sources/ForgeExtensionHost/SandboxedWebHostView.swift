@@ -427,7 +427,8 @@ public struct ForgeSandboxedWebHostView: NSViewRepresentable {
       {
         return ForgeSandboxedWebPolicy.escapeJSONForInlineScript(str)
       }
-      if let data = try? JSONSerialization.data(withJSONObject: [value]),
+      if JSONSerialization.isValidJSONObject([value]),
+        let data = try? JSONSerialization.data(withJSONObject: [value]),
         let wrapped = String(data: data, encoding: .utf8),
         wrapped.count >= 2
       {
