@@ -6,6 +6,7 @@ import { runtimeToolDefinitions } from './runtime-tool-definitions';
 import { executionToolDefinitions } from './execution-tools';
 import { processToolDefinitions } from './process-tools';
 import { executeGatewayRoutedOperation } from './gateway-execution-adapter';
+import { guardBotExecuteCommand } from './bot-control';
 import { result } from './result-adapter';
 import { classifyGatewayExecutionPath } from './routing-policy';
 export {
@@ -233,6 +234,9 @@ export async function routeDurableMcpCall(
         'This operation needs external Controller or authorized domain capability; Forge does not create Work/Plans or prescribe a workflow to fulfill it.',
     });
   }
+
+  const botBlocked = name === 'execute_command' ? guardBotExecuteCommand(ctx, args) : undefined;
+  if (botBlocked) return botBlocked;
 
   const execution = await executeGatewayRoutedOperation(ctx, name, args, classification);
   if (execution) return execution;

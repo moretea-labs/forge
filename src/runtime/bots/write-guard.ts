@@ -1,0 +1,129 @@
+import { matchPathPattern } from './gate-telemetry';
+import { getBotProfile, readBotSessionRun } from './store';
+import type { BotPhaseWritePolicy } from './types';
+
+export interface BotWriteGuardInput {
+  controllerHome: string;
+  botRunId?: string;
+  repoId?: string;
+  targetPaths?: string[];
+  isMutating?: boolean;
+  operation: 'direct_edit' | 'execute_command';
+}
+
+export interface BotWriteGuardResult {
+  allowed: boolean;
+  phaseId?: string;
+  writePolicy?: BotPhaseWritePolicy;
+  reasons: string[];
+  violatedPaths: string[];
+}
+
+export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardResult {
+  const runId = typeof input.botRunId === 'string' ? input.botRunId.trim() : '';
+  if (!runId) {
+    return { allowed: true, reasons: [], violatedPaths: [] };
+  }
+
+  const run = readBotSessionRun(input.controllerHome, runId);
+  if (!run) {
+    return {
+      allowed: false,
+      reasons: [`BOT_WRITE_GUARD_RUN_NOT_FOUND: ${runId}`],
+      violatedPaths: [],
+    };
+  }
+  if (run.status !== 'active') {
+    return {
+      allowed: false,
+      reasons: [`BOT_WRITE_GUARD_RUN_INACTIVE: ${runId} (${run.status})`],
+      violatedPaths: [],
+    };
+  }
+  if (input.repoId && run.repoId && input.repoId !== run.repoId) {
+    return {
+      allowed: false,
+      reasons: [`BOT_WRITE_GUARD_REPO_MISMATCH: run ${runId} is bound to ${run.repoId}, not ${input.repoId}`],
+      violatedPaths: [],
+    };
+  }
+
+  const bot = getBotProfile(input.controllerHome, run.botId);
+  if (!bot) {
+    return {
+      allowed: false,
+      reasons: [`BOT_WRITE_GUARD_BOT_NOT_FOUND: ${run.botId}`],
+      violatedPaths: [],
+    };
+  }
+
+  const phases = bot.cadencePolicy?.phases ?? [];
+  const phase = phases[run.activePhaseIndex] ?? phases[0];
+  if (!phase) {
+    return { allowed: true, reasons: [], violatedPaths: [] };
+  }
+
+  if (input.isMutating === false) {
+    return {
+      allowed: true,
+      phaseId: phase.id,
+      writePolicy: phase.writePolicy,
+      reasons: [],
+      violatedPaths: [],
+    };
+  }
+
+  const targetPaths = Array.isArray(input.targetPaths)
+    ? Array.from(new Set(input.targetPaths.map((p) => p.trim()).filter(Boolean)))
+    : [];
+  const reasons: string[] = [];
+  const violatedPaths: string[] = [];
+
+  if (phase.writePolicy === 'readonly') {
+    reasons.push(`READONLY_PHASE (${phase.id}): ${input.operation} mutation blocked`);
+    for (const p of targetPaths) violatedPaths.push(p);
+  }
+
+  const denyPatterns = phase.exitGate?.denyPathPatterns;
+  if (Array.isArray(denyPatterns) && denyPatterns.length > 0 && targetPaths.length > 0) {
+    const denied = targetPaths.filter((target) =>
+      denyPatterns.some((pattern) => matchPathPattern(target, pattern)),
+    );
+    if (denied.length > 0) {
+      for (const p of denied) violatedPaths.push(p);
+      reasons.push(`DENIED_PATH_MUTATION (${phase.id}): ${denied.slice(0, 5).join(', ')}`);
+    }
+  }
+
+  if (
+    phase.writePolicy === 'scoped' &&
+    Array.isArray(run.allowedPaths) &&
+    run.allowedPaths.length > 0 &&
+    targetPaths.length > 0
+  ) {
+    const outOfBounds = targetPaths.filter(
+      (target) => !run.allowedPaths!.some((allowed) => matchPathPattern(target, allowed)),
+    );
+    if (outOfBounds.length > 0) {
+      for (const p of outOfBounds) violatedPaths.push(p);
+      reasons.push(
+        `SCOPED_PHASE_OUT_OF_BOUNDS (${phase.id}): ${outOfBounds.slice(0, 5).join(', ')} (allowed: ${run.allowedPaths.join(', ')})`,
+      );
+    }
+  }
+
+  return {
+    allowed: reasons.length === 0,
+    phaseId: phase.id,
+    writePolicy: phase.writePolicy,
+    reasons,
+    violatedPaths: Array.from(new Set(violatedPaths)),
+  };
+}
+
+export function enforceBotWriteGuard(input: BotWriteGuardInput): void {
+  const verdict = evaluateBotWriteGuard(input);
+  if (!verdict.allowed) {
+    throw new Error(`BOT_WRITE_GUARD_BLOCKED: ${verdict.reasons.join(' | ')}`);
+  }
+}

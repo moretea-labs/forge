@@ -23,7 +23,7 @@ import { installControllerOfficialPlugin, readControllerPluginManagement } from 
 import { executeControllerExtensionsActionAsync } from './controller-extensions';
 import { executeControllerBackupAction } from './controller-backup';
 import { executeControllerCredentialsAction } from './controller-credentials';
-import { executeBotControlAction } from './bot-control';
+import { executeBotControlAction, guardBotDirectEditApply } from './bot-control';
 import {
   getWorkflowCatalogEntry,
   listWorkflowCatalog,
@@ -589,9 +589,8 @@ export async function callCoreCapabilityAdapter(
           true,
         );
       }
-      // The canonical repository dispatcher owns the sessionless edit engine.
-      // Process validation is transport orchestration, so reuse the same composite
-      // as the compatibility top-level tool instead of silently dropping check_ids.
+      const botBlocked = action === 'apply' ? guardBotDirectEditApply(ctx, args, input) : undefined;
+      if (botBlocked) return botBlocked;
       const forwardedArgs = {
         ...input,
         ...(typeof args.repo_id === 'string' && args.repo_id.trim() ? { repo_id: args.repo_id.trim() } : {}),

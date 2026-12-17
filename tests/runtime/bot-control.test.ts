@@ -14,6 +14,7 @@ import {
 } from '../../src/runtime/control-plane/persistence/workflow-registry-store';
 import { botProfilesPath } from '../../src/runtime/bots';
 import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
+import { enforceBotWriteGuard, evaluateBotWriteGuard } from '../../src/runtime/bots';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -664,5 +665,171 @@ describe('bot.control opt-in capability', () => {
     expect(spin2.inferredFocusTag).toBe('i18n');
     expect(spin2.shifted).toBe(true);
     expect(spin2.shiftReason).toBe('anti_spin_triggered');
+  });
+
+  test('opt-in execution-layer write guard enforces readonly, scoped, denyPathPatterns, and zero-overhead no-op', async () => {
+    const h = tempHome();
+
+    // 1. No botRunId -> zero-overhead no-op
+    expect(
+      evaluateBotWriteGuard({
+        controllerHome: h,
+        targetPaths: ['ROADMAP.md'],
+        isMutating: true,
+        operation: 'direct_edit',
+      }).allowed,
+    ).toBe(true);
+
+    // 2. Create a bot with readonly design_slice and scoped core_implementation
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'wg-upsert',
+      arguments: {
+        bot_id: 'wg-dev',
+        name: 'Write Guard Dev',
+        cadence_policy: {
+          schemaVersion: 1,
+          cadenceIntervalMinutes: 30,
+          phases: [
+            {
+              id: 'design_slice',
+              title: 'Design',
+              objective: 'Design slice first',
+              writePolicy: 'readonly',
+              exitGate: { denyPathPatterns: ['**/ROADMAP*.md'] },
+              maxTurns: 2,
+            },
+            {
+              id: 'core_implementation',
+              title: 'Implement',
+              objective: 'Implement inside allowed paths',
+              writePolicy: 'scoped',
+              exitGate: { denyPathPatterns: ['**/ROADMAP*.md', '**/TODO*.md'] },
+              maxTurns: 3,
+            },
+          ],
+        },
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'wg-open',
+      arguments: { bot_id: 'wg-dev', run_id: 'wg-run-1', repo_id: 'repo_test_1' },
+    });
+
+    // Readonly phase blocks direct_edit and mutating execute_command, allows readonly execute_command
+    const roDirectEdit = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'wg-run-1',
+      repoId: 'repo_test_1',
+      targetPaths: ['Features/Home/HomeView.swift'],
+      isMutating: true,
+      operation: 'direct_edit',
+    });
+    expect(roDirectEdit.allowed).toBe(false);
+    expect(roDirectEdit.reasons.join('|')).toContain('READONLY_PHASE');
+
+    expect(() =>
+      enforceBotWriteGuard({
+        controllerHome: h,
+        botRunId: 'wg-run-1',
+        repoId: 'repo_test_1',
+        targetPaths: ['Features/Home/HomeView.swift'],
+        isMutating: true,
+        operation: 'direct_edit',
+      }),
+    ).toThrow('BOT_WRITE_GUARD_BLOCKED');
+
+    const roReadCommand = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'wg-run-1',
+      repoId: 'repo_test_1',
+      targetPaths: [],
+      isMutating: false,
+      operation: 'execute_command',
+    });
+    expect(roReadCommand.allowed).toBe(true);
+
+    // Repo mismatch fails closed
+    const repoMismatch = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'wg-run-1',
+      repoId: 'repo_other',
+      targetPaths: ['Features/Home/HomeView.swift'],
+      isMutating: true,
+      operation: 'direct_edit',
+    });
+    expect(repoMismatch.allowed).toBe(false);
+    expect(repoMismatch.reasons.join('|')).toContain('BOT_WRITE_GUARD_REPO_MISMATCH');
+
+    // Shift into core_implementation with allowed_paths
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'wg-shift',
+      arguments: {
+        run_id: 'wg-run-1',
+        summary: 'Ready to implement',
+        allowed_paths: ['Features/Home/**'],
+        force_shift: true,
+      },
+    });
+
+    // In-bounds write is allowed
+    expect(
+      evaluateBotWriteGuard({
+        controllerHome: h,
+        botRunId: 'wg-run-1',
+        repoId: 'repo_test_1',
+        targetPaths: ['Features/Home/HomeView.swift'],
+        isMutating: true,
+        operation: 'direct_edit',
+      }).allowed,
+    ).toBe(true);
+
+    // Out-of-bounds write is blocked
+    const oob = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'wg-run-1',
+      repoId: 'repo_test_1',
+      targetPaths: ['Features/Settings/ProfileView.swift'],
+      isMutating: true,
+      operation: 'direct_edit',
+    });
+    expect(oob.allowed).toBe(false);
+    expect(oob.reasons.join('|')).toContain('SCOPED_PHASE_OUT_OF_BOUNDS');
+
+    // Denied path even inside allowed_paths is blocked
+    const deniedInside = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'wg-run-1',
+      repoId: 'repo_test_1',
+      targetPaths: ['Features/Home/TODO.md'],
+      isMutating: true,
+      operation: 'execute_command',
+    });
+    expect(deniedInside.allowed).toBe(false);
+    expect(deniedInside.reasons.join('|')).toContain('DENIED_PATH_MUTATION');
+
+    // Completed run fails closed
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_complete',
+      request_id: 'wg-complete',
+      arguments: { run_id: 'wg-run-1', summary: 'Done' },
+    });
+    const inactive = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'wg-run-1',
+      repoId: 'repo_test_1',
+      targetPaths: ['Features/Home/HomeView.swift'],
+      isMutating: true,
+      operation: 'direct_edit',
+    });
+    expect(inactive.allowed).toBe(false);
+    expect(inactive.reasons.join('|')).toContain('BOT_WRITE_GUARD_RUN_INACTIVE');
   });
 });

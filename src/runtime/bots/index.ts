@@ -42,3 +42,10 @@ export {
   shiftBotSessionPhase,
   type BoundWorkflowSummary,
 } from './cadence-engine';
+
+export {
+  enforceBotWriteGuard,
+  evaluateBotWriteGuard,
+  type BotWriteGuardInput,
+  type BotWriteGuardResult,
+} from './write-guard';

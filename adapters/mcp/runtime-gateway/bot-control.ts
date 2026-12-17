@@ -1,3 +1,6 @@
+import type { MultiRepositoryMcpToolContext } from '../multi-repository';
+import { evaluateBotWriteGuard } from '../../../src/runtime/bots';
+import { classifyRepositoryCommand } from '../../../src/core/repository-command/classification';
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
   checkpointBotSessionTurn,
@@ -220,6 +223,86 @@ export function executeBotControlAction(
       error: {
         code: 'CORE_CAPABILITY_ACTION_UNSUPPORTED',
         message: `Unsupported bot.control action: ${action || '<empty>'}`,
+      },
+    },
+    true,
+  );
+}
+
+export function guardBotDirectEditApply(
+  ctx: MultiRepositoryMcpToolContext,
+  args: Record<string, unknown>,
+  input: Record<string, unknown>,
+): CallToolResult | undefined {
+  const botRunId = typeof input.bot_run_id === 'string' ? input.bot_run_id.trim() : '';
+  if (!botRunId) return undefined;
+  const opPaths = Array.isArray(input.operations)
+    ? input.operations
+        .map((op) =>
+          op && typeof op === 'object' && typeof (op as { path?: unknown }).path === 'string'
+            ? (op as { path: string }).path
+            : '',
+        )
+        .filter(Boolean)
+    : [];
+  const guard = evaluateBotWriteGuard({
+    controllerHome: ctx.controllerHome,
+    botRunId,
+    repoId: typeof args.repo_id === 'string' ? args.repo_id.trim() || undefined : undefined,
+    targetPaths: opPaths,
+    isMutating: true,
+    operation: 'direct_edit',
+  });
+  if (guard.allowed) return undefined;
+  return result(
+    {
+      error: {
+        code: 'BOT_WRITE_GUARD_BLOCKED',
+        message: `BOT_WRITE_GUARD_BLOCKED: ${guard.reasons.join(' | ')}`,
+        phaseId: guard.phaseId,
+        writePolicy: guard.writePolicy,
+        violatedPaths: guard.violatedPaths,
+      },
+    },
+    true,
+  );
+}
+
+export function guardBotExecuteCommand(
+  ctx: MultiRepositoryMcpToolContext,
+  args: Record<string, unknown>,
+): CallToolResult | undefined {
+  if (args.dry_run === true) return undefined;
+  const botRunId = typeof args.bot_run_id === 'string' ? args.bot_run_id.trim() : '';
+  if (!botRunId) return undefined;
+  const mutationPaths = Array.isArray(args.mutation_paths)
+    ? args.mutation_paths.map(String).map((p) => p.trim()).filter(Boolean)
+    : [];
+  const rawCmd =
+    args.command !== undefined
+      ? (args.command as string | string[])
+      : typeof args.shell_command === 'string'
+        ? args.shell_command
+        : '';
+  const cmdClass = rawCmd ? classifyRepositoryCommand(rawCmd) : { risk: 'local_write' as const };
+  const isMutating = cmdClass.risk !== 'readonly' || mutationPaths.length > 0;
+  const guard = evaluateBotWriteGuard({
+    controllerHome: ctx.controllerHome,
+    botRunId,
+    repoId: typeof args.repo_id === 'string' ? args.repo_id.trim() || undefined : undefined,
+    targetPaths: mutationPaths,
+    isMutating,
+    operation: 'execute_command',
+  });
+  if (guard.allowed) return undefined;
+  return result(
+    {
+      error: {
+        code: 'BOT_WRITE_GUARD_BLOCKED',
+        message: `BOT_WRITE_GUARD_BLOCKED: ${guard.reasons.join(' | ')}`,
+        phaseId: guard.phaseId,
+        writePolicy: guard.writePolicy,
+        violatedPaths: guard.violatedPaths,
       },
     },
     true,

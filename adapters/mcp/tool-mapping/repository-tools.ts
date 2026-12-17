@@ -302,6 +302,11 @@ export const repositoryToolDefinitions: McpToolDefinition[] = [
         description:
           'Optional model-declared repository-relative paths/directories this command may mutate. Forge converts these to mechanical source-write claims; this narrows concurrency scope but never grants command permission.',
       },
+      bot_run_id: {
+        type: 'string',
+        description:
+          'Optional active Bot session run id for opt-in phase write-policy enforcement. Omitted for ordinary calls with zero overhead.',
+      },
       workspace_root: {
         type: 'string',
         description:
