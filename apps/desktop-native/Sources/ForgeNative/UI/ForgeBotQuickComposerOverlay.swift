@@ -27,6 +27,7 @@ struct ForgeBotQuickComposerOverlay: View {
   @State private var botSwitcherPresented = false
   @State private var mascotHovering = false
   @State private var sendPhase: SendPhase = .composing
+  @State private var dismissTask: Task<Void, Never>?
   @State private var baseAnchorPoint: CGPoint? = nil
   @State private var manualOffset: CGSize = .zero
   @GestureState private var dragDelta: CGSize = .zero
@@ -108,6 +109,10 @@ struct ForgeBotQuickComposerOverlay: View {
         DispatchQueue.main.async {
           inputFocused = true
         }
+      }
+      .onDisappear {
+        dismissTask?.cancel()
+        dismissTask = nil
       }
     }
   }
@@ -301,12 +306,16 @@ struct ForgeBotQuickComposerOverlay: View {
     inputFocused = false
     onSend(selectedBot.id, trimmed)
     sendPhase = .botAcknowledged
-    Task { @MainActor in
-      try? await Task.sleep(nanoseconds: 1_350_000_000)
-      guard sendPhase == .botAcknowledged else { return }
-      sendPhase = .flyingToActivity
-      try? await Task.sleep(nanoseconds: 440_000_000)
-      onDismiss()
+    dismissTask?.cancel()
+    dismissTask = Task { @MainActor in
+      do {
+        try await Task.sleep(nanoseconds: 1_350_000_000)
+        guard !Task.isCancelled, sendPhase == .botAcknowledged else { return }
+        sendPhase = .flyingToActivity
+        try await Task.sleep(nanoseconds: 440_000_000)
+        guard !Task.isCancelled else { return }
+        onDismiss()
+      } catch {}
     }
   }
 
