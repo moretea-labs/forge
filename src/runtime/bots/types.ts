@@ -1,9 +1,26 @@
+export type BotPhaseWritePolicy = 'readonly' | 'scoped' | 'open';
+
+export interface BotPhaseExitGate {
+  requireSelectedRequirement?: boolean;
+  requiredArtifactKeys?: string[];
+  requireEvidenceRefs?: boolean;
+  requireVerifiedEvidence?: boolean;
+  denyPathPatterns?: string[];
+}
+
+export interface BotFocusPathRule {
+  focusTag: string;
+  pathPatterns: string[];
+}
+
 export interface BotCadencePhase {
   id: string;
   title: string;
   objective: string;
   exitCriteria?: string[];
   allowedFocus?: string[];
+  writePolicy?: BotPhaseWritePolicy;
+  exitGate?: BotPhaseExitGate;
   maxTurns?: number;
   maxMinutes?: number;
 }
@@ -13,6 +30,8 @@ export interface BotAntiSpinPolicy {
   maxConsecutiveSameFocusTurns?: number;
   maxConsecutiveNoProgressTurns?: number;
   requireRequirementProgress?: boolean;
+  sampleRepoGitTargets?: boolean;
+  autoFocusRules?: BotFocusPathRule[];
 }
 
 export interface BotCadencePolicy {
@@ -58,10 +77,15 @@ export interface BotSessionTurnRecord {
   phaseId: string;
   summary: string;
   focusTag?: string;
+  inferredFocusTag?: string;
   selectedRequirementId?: string;
   touchedTargets: string[];
+  observedGitTargets?: string[];
   closedRequirementIds: string[];
   evidenceRefs?: string[];
+  verifiedEvidenceRefs?: string[];
+  artifacts?: Record<string, string>;
+  gateViolations?: string[];
   shiftedToPhaseId?: string;
   shiftReason?: BotShiftReason;
 }
@@ -84,6 +108,9 @@ export interface BotSessionRun {
   activePhaseIndex: number;
   activePhaseId: string | null;
   activeRequirementId?: string | null;
+  allowedPaths?: string[];
+  phaseArtifacts?: Record<string, Record<string, string>>;
+  lastGitMtimes?: Record<string, number>;
   phaseStartedAt: string;
   lastShiftAt: string;
   phaseTurns: number;
@@ -110,6 +137,11 @@ export interface BotSessionDirective {
   objective: string;
   exitCriteria: string[];
   allowedFocus: string[];
+  writePolicy: BotPhaseWritePolicy;
+  exitGate: BotPhaseExitGate | null;
+  allowedPaths: string[];
+  recordedArtifactKeys: string[];
+  missingArtifactKeys: string[];
   phaseTurns: number;
   maxTurns: number | null;
   remainingTurns: number | null;

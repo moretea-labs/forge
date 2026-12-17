@@ -1,0 +1,238 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { getRepository } from '../repositories/registry';
+import type {
+  BotCadencePhase,
+  BotFocusPathRule,
+  BotPhaseExitGate,
+  BotSessionRun,
+} from './types';
+
+export function resolveRepoRootForBotRun(controllerHome: string, repoId: string | undefined): string | undefined {
+  if (!repoId?.trim()) return undefined;
+  try {
+    const repo = getRepository(repoId.trim(), controllerHome);
+    const root = repo.localRoot || repo.canonicalRoot;
+    return root && existsSync(root) ? root : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function wildcardToRegExp(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+export function matchPathPattern(targetPath: string, rawPattern: string): boolean {
+  const target = targetPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const pattern = rawPattern.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!target || !pattern) return false;
+  const targetLower = target.toLowerCase();
+  const patternLower = pattern.toLowerCase();
+  const baseName = targetLower.split('/').pop() ?? targetLower;
+
+  if (patternLower.endsWith('/**')) {
+    const prefix = patternLower.slice(0, -3);
+    return targetLower === prefix || targetLower.startsWith(`${prefix}/`);
+  }
+  if (patternLower.endsWith('/')) {
+    return targetLower.startsWith(patternLower);
+  }
+  if (patternLower.startsWith('**/')) {
+    const sub = patternLower.slice(3);
+    return sub.includes('*')
+      ? wildcardToRegExp(sub).test(baseName) || wildcardToRegExp(sub).test(targetLower)
+      : baseName === sub || targetLower.endsWith(`/${sub}`) || targetLower === sub;
+  }
+  if (patternLower.includes('*')) {
+    const re = wildcardToRegExp(patternLower);
+    return patternLower.includes('/') ? re.test(targetLower) : re.test(baseName) || re.test(targetLower);
+  }
+  return targetLower.includes(patternLower);
+}
+
+export function sampleGitDirtyMtimes(repoRoot: string | undefined): Record<string, number> | null {
+  if (!repoRoot || !existsSync(repoRoot)) return null;
+  try {
+    const output = execFileSync('git', ['status', '--porcelain', '-uall'], {
+      cwd: repoRoot,
+      timeout: 2000,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const mtimes: Record<string, number> = {};
+    let count = 0;
+    for (const rawLine of output.split('\n')) {
+      if (rawLine.length < 4) continue;
+      let relPath = rawLine.slice(3).trim();
+      const renameIdx = relPath.indexOf(' -> ');
+      if (renameIdx >= 0) relPath = relPath.slice(renameIdx + 4).trim();
+      if (relPath.startsWith('"') && relPath.endsWith('"')) {
+        relPath = relPath.slice(1, -1);
+      }
+      if (!relPath) continue;
+      try {
+        mtimes[relPath] = Math.trunc(statSync(join(repoRoot, relPath)).mtimeMs);
+      } catch {
+        mtimes[relPath] = -1;
+      }
+      count += 1;
+      if (count >= 400) break;
+    }
+    return mtimes;
+  } catch {
+    return null;
+  }
+}
+
+export function computeGitTurnDelta(
+  prevMtimes: Record<string, number> | undefined,
+  currMtimes: Record<string, number> | null,
+): string[] {
+  if (!currMtimes) return [];
+  const prev = prevMtimes ?? {};
+  const changed: string[] = [];
+  for (const [path, mtime] of Object.entries(currMtimes)) {
+    if (!Object.hasOwn(prev, path) || prev[path] !== mtime) {
+      changed.push(path);
+    }
+  }
+  return changed.sort().slice(0, 64);
+}
+
+export function inferFocusTagFromPaths(paths: string[], rules: BotFocusPathRule[] | undefined): string | null {
+  if (paths.length === 0 || !rules || rules.length === 0) return null;
+  for (const rule of rules) {
+    if (!rule.focusTag?.trim() || !Array.isArray(rule.pathPatterns) || rule.pathPatterns.length === 0) continue;
+    const allMatch = paths.every((p) => rule.pathPatterns.some((pattern) => matchPathPattern(p, pattern)));
+    if (allMatch) return rule.focusTag.trim().toLowerCase();
+  }
+  return null;
+}
+
+export function verifyEvidenceRefs(
+  evidenceRefs: string[],
+  repoRoot: string | undefined,
+): { verifiedRefs: string[]; unverifiedRefs: string[] } {
+  const verifiedRefs: string[] = [];
+  const unverifiedRefs: string[] = [];
+  for (const raw of evidenceRefs) {
+    const ref = raw.trim();
+    if (!ref) continue;
+    if (ref.startsWith('commit:')) {
+      const sha = ref.slice('commit:'.length).trim();
+      if (!sha) {
+        unverifiedRefs.push(ref);
+        continue;
+      }
+      if (!repoRoot) {
+        if (/^[0-9a-f]{7,40}$/i.test(sha)) verifiedRefs.push(ref);
+        else unverifiedRefs.push(ref);
+        continue;
+      }
+      try {
+        execFileSync('git', ['rev-parse', '--verify', `${sha}^{commit}`], {
+          cwd: repoRoot,
+          timeout: 1500,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        verifiedRefs.push(ref);
+      } catch {
+        unverifiedRefs.push(ref);
+      }
+      continue;
+    }
+    if (
+      (ref.startsWith('process:') && ref.length > 'process:'.length) ||
+      (ref.startsWith('check:') && ref.length > 'check:'.length) ||
+      (ref.startsWith('requirement:') && ref.length > 'requirement:'.length)
+    ) {
+      verifiedRefs.push(ref);
+      continue;
+    }
+    unverifiedRefs.push(ref);
+  }
+  return { verifiedRefs, unverifiedRefs };
+}
+
+export interface PhaseExitGateEvaluation {
+  passed: boolean;
+  reasons: string[];
+  missingArtifactKeys: string[];
+  violatedPaths: string[];
+}
+
+export function evaluatePhaseExitGate(input: {
+  phase: BotCadencePhase;
+  run: BotSessionRun;
+  mergedArtifacts: Record<string, string>;
+  effectiveTargets: string[];
+  newlyModifiedGitTargets: string[];
+  phaseEvidenceRefs: string[];
+  verifiedEvidenceRefs: string[];
+}): PhaseExitGateEvaluation {
+  const gate: BotPhaseExitGate | undefined = input.phase.exitGate;
+  const reasons: string[] = [];
+  const missingArtifactKeys: string[] = [];
+  const violatedPaths: string[] = [];
+
+  if (input.phase.writePolicy === 'readonly' && input.newlyModifiedGitTargets.length > 0) {
+    for (const p of input.newlyModifiedGitTargets) violatedPaths.push(p);
+    reasons.push(`READONLY_PHASE_MUTATION: ${input.newlyModifiedGitTargets.slice(0, 5).join(', ')}`);
+  }
+
+  if (
+    input.phase.writePolicy === 'scoped' &&
+    Array.isArray(input.run.allowedPaths) &&
+    input.run.allowedPaths.length > 0 &&
+    input.effectiveTargets.length > 0
+  ) {
+    const outOfBounds = input.effectiveTargets.filter(
+      (target) => !input.run.allowedPaths!.some((allowed) => matchPathPattern(target, allowed)),
+    );
+    if (outOfBounds.length > 0) {
+      for (const p of outOfBounds) violatedPaths.push(p);
+      reasons.push(`SCOPED_PHASE_OUT_OF_BOUNDS: ${outOfBounds.slice(0, 5).join(', ')}`);
+    }
+  }
+
+  if (gate) {
+    if (gate.requireSelectedRequirement && !input.run.activeRequirementId) {
+      reasons.push('MISSING_SELECTED_REQUIREMENT');
+    }
+    if (Array.isArray(gate.requiredArtifactKeys) && gate.requiredArtifactKeys.length > 0) {
+      for (const key of gate.requiredArtifactKeys) {
+        if (!input.mergedArtifacts[key]?.trim()) {
+          missingArtifactKeys.push(key);
+        }
+      }
+      if (missingArtifactKeys.length > 0) {
+        reasons.push(`MISSING_REQUIRED_ARTIFACTS: ${missingArtifactKeys.join(', ')}`);
+      }
+    }
+    if (gate.requireEvidenceRefs && input.phaseEvidenceRefs.length === 0) {
+      reasons.push('MISSING_EVIDENCE_REFS');
+    }
+    if (gate.requireVerifiedEvidence && input.verifiedEvidenceRefs.length === 0) {
+      reasons.push('MISSING_VERIFIED_EVIDENCE');
+    }
+    if (Array.isArray(gate.denyPathPatterns) && gate.denyPathPatterns.length > 0) {
+      const denied = input.effectiveTargets.filter((target) =>
+        gate.denyPathPatterns!.some((pattern) => matchPathPattern(target, pattern)),
+      );
+      if (denied.length > 0) {
+        for (const p of denied) violatedPaths.push(p);
+        reasons.push(`DENIED_PATH_MUTATION: ${denied.slice(0, 5).join(', ')}`);
+      }
+    }
+  }
+
+  return {
+    passed: reasons.length === 0,
+    reasons,
+    missingArtifactKeys,
+    violatedPaths: Array.from(new Set(violatedPaths)),
+  };
+}

@@ -507,4 +507,162 @@ describe('bot.control opt-in capability', () => {
     );
     expect(deleted.deleted).toBe(true);
   });
+
+  test('enforces phase exitGate (required artifacts, verified evidence, denied paths, scoped bounds) and autoFocusRules hidden spin detection', async () => {
+    const h = tempHome();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'bot-upsert-v4-gates',
+      arguments: {
+        bot_id: 'gated-dev',
+        name: 'Gated Dev Bot',
+        cadence_policy: {
+          schemaVersion: 1,
+          cadenceIntervalMinutes: 45,
+          antiSpin: {
+            maxConsecutiveSameFocusTurns: 2,
+            requireRequirementProgress: true,
+            autoFocusRules: [
+              { focusTag: 'i18n', pathPatterns: ['*.xcstrings', '*.strings', '*Localizable*'] },
+            ],
+          },
+          phases: [
+            {
+              id: 'design_slice',
+              title: 'Design Slice',
+              objective: 'Define user goal, state machine, and slice bounds',
+              writePolicy: 'readonly',
+              exitGate: {
+                requireSelectedRequirement: true,
+                requiredArtifactKeys: ['userGoal', 'minimalSlice', 'verificationPlan'],
+                denyPathPatterns: ['**/TODO*.md', '**/ROADMAP*.md'],
+              },
+              maxTurns: 3,
+            },
+            {
+              id: 'core_implementation',
+              title: 'Core Implementation',
+              objective: 'Ship scoped slice with verified evidence',
+              writePolicy: 'scoped',
+              exitGate: {
+                requireVerifiedEvidence: true,
+                denyPathPatterns: ['**/TODO*.md'],
+              },
+              maxTurns: 4,
+            },
+          ],
+        },
+      },
+    });
+
+    const opened = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'v4-open',
+        arguments: { bot_id: 'gated-dev', run_id: 'run-v4-1', now: '2026-12-17T10:00:00.000Z' },
+      }),
+    );
+    expect((opened.directive as { writePolicy: string; missingArtifactKeys: string[] }).writePolicy).toBe('readonly');
+    expect((opened.directive as { missingArtifactKeys: string[] }).missingArtifactKeys).toEqual([
+      'userGoal',
+      'minimalSlice',
+      'verificationPlan',
+    ]);
+
+    // Attempting manual exit without requirement or artifacts is BLOCKED
+    const blockedDesign = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'v4-cp-blocked-design',
+      arguments: {
+        run_id: 'run-v4-1',
+        summary: 'Try to jump straight into coding',
+        force_shift: true,
+        now: '2026-12-17T10:05:00.000Z',
+      },
+    });
+    expect(blockedDesign?.isError).toBe(true);
+    expect(JSON.stringify(blockedDesign)).toContain('BOT_PHASE_EXIT_GATE_BLOCKED');
+
+    // Providing requirement + all required artifacts + allowed_paths passes design_slice exit gate cleanly
+    const passedDesign = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'v4-cp-pass-design',
+        arguments: {
+          run_id: 'run-v4-1',
+          summary: 'Completed slice design for home hero medication flow',
+          selected_requirement_id: 'REQ-P0-HERO',
+          allowed_paths: ['Features/Home/**'],
+          artifacts: {
+            userGoal: 'Show next medication task first on Home Hero',
+            minimalSlice: 'Decouple management perspective from medication card',
+            verificationPlan: 'Run HomeHeroViewModelTests',
+          },
+          force_shift: true,
+          now: '2026-12-17T10:10:00.000Z',
+        },
+      }),
+    );
+    expect(passedDesign.shifted).toBe(true);
+    expect((passedDesign.directive as { phaseId: string; allowedPaths: string[] }).phaseId).toBe(
+      'core_implementation',
+    );
+    expect((passedDesign.directive as { allowedPaths: string[] }).allowedPaths).toEqual(['Features/Home/**']);
+
+    // In core_implementation: out-of-bounds edit + unverified evidence is BLOCKED on manual exit
+    const blockedImpl = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'v4-cp-blocked-impl',
+      arguments: {
+        run_id: 'run-v4-1',
+        summary: 'Touched unrelated settings file without verified evidence',
+        touched_targets: ['Features/Settings/ProfileView.swift'],
+        evidence_refs: ['looks-good-to-me'],
+        force_shift: true,
+        now: '2026-12-17T10:15:00.000Z',
+      },
+    });
+    expect(blockedImpl?.isError).toBe(true);
+    expect(JSON.stringify(blockedImpl)).toContain('SCOPED_PHASE_OUT_OF_BOUNDS');
+    expect(JSON.stringify(blockedImpl)).toContain('MISSING_VERIFIED_EVIDENCE');
+
+    // Auto-focus hidden spin detection: caller OMITS focus_tag, touches two different .xcstrings files -> inferredFocusTag='i18n' triggers anti_spin_triggered!
+    const spin1 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'v4-cp-spin-1',
+        arguments: {
+          run_id: 'run-v4-1',
+          summary: 'Updated strings A',
+          touched_targets: ['Features/Home/HomeHD.xcstrings'],
+          now: '2026-12-17T10:20:00.000Z',
+        },
+      }),
+    );
+    expect(spin1.inferredFocusTag).toBe('i18n');
+    expect(spin1.shifted).toBe(false);
+
+    const spin2 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'v4-cp-spin-2',
+        arguments: {
+          run_id: 'run-v4-1',
+          summary: 'Updated strings B',
+          touched_targets: ['Features/Home/HomePD.xcstrings'],
+          now: '2026-12-17T10:25:00.000Z',
+        },
+      }),
+    );
+    expect(spin2.inferredFocusTag).toBe('i18n');
+    expect(spin2.shifted).toBe(true);
+    expect(spin2.shiftReason).toBe('anti_spin_triggered');
+  });
 });

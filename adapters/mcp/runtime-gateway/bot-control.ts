@@ -49,6 +49,16 @@ function optionalStringArray(input: Record<string, unknown>, key: string): strin
   return input[key].filter((item): item is string => typeof item === 'string');
 }
 
+function optionalStringMap(input: Record<string, unknown>, key: string): Record<string, string> | undefined {
+  const raw = input[key];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function executeBotControlAction(
   controllerHome: string,
   action: string,
@@ -139,8 +149,10 @@ export function executeBotControlAction(
         focusTag: optionalString(input, 'focus_tag'),
         selectedRequirementId: optionalString(input, 'selected_requirement_id'),
         touchedTargets: optionalStringArray(input, 'touched_targets'),
+        allowedPaths: optionalStringArray(input, 'allowed_paths'),
         closedRequirementIds: optionalStringArray(input, 'closed_requirement_ids'),
         evidenceRefs: optionalStringArray(input, 'evidence_refs'),
+        artifacts: optionalStringMap(input, 'artifacts'),
         forceShift: input.force_shift === true,
         nextPhaseId: optionalString(input, 'next_phase_id'),
         now: optionalDate(input.now),

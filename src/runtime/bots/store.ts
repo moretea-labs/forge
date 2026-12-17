@@ -5,6 +5,9 @@ import type {
   BotCadencePhase,
   BotCadencePolicy,
   BotExecutionProfile,
+  BotFocusPathRule,
+  BotPhaseExitGate,
+  BotPhaseWritePolicy,
   BotProfilesStoreFile,
   BotSessionRun,
   UpsertBotProfileInput,
@@ -92,6 +95,41 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
     if (!objective) throw new Error(`BOT_CADENCE_PHASE_OBJECTIVE_REQUIRED: ${id}`);
     const exitCriteria = normalizeStringArray(phase.exitCriteria, 16);
     const allowedFocus = normalizeStringArray(phase.allowedFocus, 16);
+    const rawWritePolicy = phase.writePolicy;
+    const writePolicy: BotPhaseWritePolicy | undefined =
+      rawWritePolicy === 'readonly' || rawWritePolicy === 'scoped' || rawWritePolicy === 'open'
+        ? rawWritePolicy
+        : undefined;
+    let exitGate: BotPhaseExitGate | undefined;
+    if (phase.exitGate && typeof phase.exitGate === 'object') {
+      const requiredArtifactKeys = normalizeStringArray(phase.exitGate.requiredArtifactKeys, 16);
+      const denyPathPatterns = normalizeStringArray(phase.exitGate.denyPathPatterns, 32);
+      const requireSelectedRequirement =
+        typeof phase.exitGate.requireSelectedRequirement === 'boolean'
+          ? phase.exitGate.requireSelectedRequirement
+          : undefined;
+      const requireEvidenceRefs =
+        typeof phase.exitGate.requireEvidenceRefs === 'boolean' ? phase.exitGate.requireEvidenceRefs : undefined;
+      const requireVerifiedEvidence =
+        typeof phase.exitGate.requireVerifiedEvidence === 'boolean'
+          ? phase.exitGate.requireVerifiedEvidence
+          : undefined;
+      if (
+        requiredArtifactKeys ||
+        denyPathPatterns ||
+        requireSelectedRequirement !== undefined ||
+        requireEvidenceRefs !== undefined ||
+        requireVerifiedEvidence !== undefined
+      ) {
+        exitGate = {
+          ...(requireSelectedRequirement !== undefined ? { requireSelectedRequirement } : {}),
+          ...(requiredArtifactKeys ? { requiredArtifactKeys } : {}),
+          ...(requireEvidenceRefs !== undefined ? { requireEvidenceRefs } : {}),
+          ...(requireVerifiedEvidence !== undefined ? { requireVerifiedEvidence } : {}),
+          ...(denyPathPatterns ? { denyPathPatterns } : {}),
+        };
+      }
+    }
     const maxTurns = positiveInt(phase.maxTurns, 'max_turns', 100);
     const maxMinutes = positiveInt(phase.maxMinutes, 'max_minutes', 1440);
     return {
@@ -100,6 +138,8 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
       objective,
       ...(exitCriteria ? { exitCriteria } : {}),
       ...(allowedFocus ? { allowedFocus } : {}),
+      ...(writePolicy ? { writePolicy } : {}),
+      ...(exitGate ? { exitGate } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       ...(maxMinutes !== undefined ? { maxMinutes } : {}),
     };
@@ -127,17 +167,37 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
       typeof raw.antiSpin.requireRequirementProgress === 'boolean'
         ? raw.antiSpin.requireRequirementProgress
         : undefined;
+    const sampleRepoGitTargets =
+      typeof raw.antiSpin.sampleRepoGitTargets === 'boolean' ? raw.antiSpin.sampleRepoGitTargets : undefined;
+    let autoFocusRules: BotFocusPathRule[] | undefined;
+    if (Array.isArray(raw.antiSpin.autoFocusRules)) {
+      const normalizedRules: BotFocusPathRule[] = [];
+      for (const item of raw.antiSpin.autoFocusRules) {
+        if (!item || typeof item !== 'object') continue;
+        const focusTag = typeof item.focusTag === 'string' ? item.focusTag.trim().toLowerCase() : '';
+        const pathPatterns = normalizeStringArray(item.pathPatterns, 32);
+        if (focusTag && pathPatterns) {
+          normalizedRules.push({ focusTag, pathPatterns });
+          if (normalizedRules.length >= 16) break;
+        }
+      }
+      if (normalizedRules.length > 0) autoFocusRules = normalizedRules;
+    }
     if (
       maxConsecutiveSameTargetTurns !== undefined ||
       maxConsecutiveSameFocusTurns !== undefined ||
       maxConsecutiveNoProgressTurns !== undefined ||
-      requireRequirementProgress !== undefined
+      requireRequirementProgress !== undefined ||
+      sampleRepoGitTargets !== undefined ||
+      autoFocusRules !== undefined
     ) {
       antiSpin = {
         ...(maxConsecutiveSameTargetTurns !== undefined ? { maxConsecutiveSameTargetTurns } : {}),
         ...(maxConsecutiveSameFocusTurns !== undefined ? { maxConsecutiveSameFocusTurns } : {}),
         ...(maxConsecutiveNoProgressTurns !== undefined ? { maxConsecutiveNoProgressTurns } : {}),
         ...(requireRequirementProgress !== undefined ? { requireRequirementProgress } : {}),
+        ...(sampleRepoGitTargets !== undefined ? { sampleRepoGitTargets } : {}),
+        ...(autoFocusRules ? { autoFocusRules } : {}),
       };
     }
   }
@@ -238,6 +298,9 @@ function normalizeParsedRun(parsed: Partial<BotSessionRun>): BotSessionRun {
       typeof parsed.activeRequirementId === 'string' && parsed.activeRequirementId.trim()
         ? parsed.activeRequirementId.trim()
         : null,
+    allowedPaths: Array.isArray(parsed.allowedPaths) ? parsed.allowedPaths : [],
+    phaseArtifacts:
+      parsed.phaseArtifacts && typeof parsed.phaseArtifacts === 'object' ? parsed.phaseArtifacts : {},
     consecutiveSameTargetTurns:
       typeof parsed.consecutiveSameTargetTurns === 'number' && Number.isFinite(parsed.consecutiveSameTargetTurns)
         ? parsed.consecutiveSameTargetTurns

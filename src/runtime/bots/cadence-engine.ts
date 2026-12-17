@@ -9,6 +9,14 @@ import {
   readBotSessionRun,
   writeBotSessionRun,
 } from './store';
+import {
+  computeGitTurnDelta,
+  evaluatePhaseExitGate,
+  inferFocusTagFromPaths,
+  resolveRepoRootForBotRun,
+  sampleGitDirtyMtimes,
+  verifyEvidenceRefs,
+} from './gate-telemetry';
 import type {
   BotCadencePhase,
   BotCadencePolicy,
@@ -141,6 +149,10 @@ export function computeDirectiveForRun(
       ? Math.min(remainingPhaseMinutes, remainingCadenceMinutes)
       : remainingPhaseMinutes ?? remainingCadenceMinutes;
   const lastShiftReason = run.shifts.length > 0 ? run.shifts[run.shifts.length - 1]!.reason : null;
+  const phaseArtifacts = run.phaseArtifacts?.[phase.id] ?? {};
+  const recordedArtifactKeys = Object.keys(phaseArtifacts).filter((k) => Boolean(phaseArtifacts[k]?.trim()));
+  const requiredArtifactKeys = phase.exitGate?.requiredArtifactKeys ?? [];
+  const missingArtifactKeys = requiredArtifactKeys.filter((k) => !phaseArtifacts[k]?.trim());
 
   return {
     phaseId: phase.id,
@@ -151,6 +163,11 @@ export function computeDirectiveForRun(
     objective: phase.objective,
     exitCriteria: phase.exitCriteria ?? [],
     allowedFocus: phase.allowedFocus ?? [],
+    writePolicy: phase.writePolicy ?? 'open',
+    exitGate: phase.exitGate ?? null,
+    allowedPaths: run.allowedPaths ?? [],
+    recordedArtifactKeys,
+    missingArtifactKeys,
     phaseTurns: run.phaseTurns,
     maxTurns: phase.maxTurns ?? null,
     remainingTurns,
@@ -219,6 +236,9 @@ export function openBotSession(
   if (!run) {
     const runId = input.runId ? assertValidRunId(input.runId) : `botrun-${botId}-${randomUUID().slice(0, 8)}`;
     const firstPhase = bot.cadencePolicy?.phases[0];
+    const repoRoot = resolveRepoRootForBotRun(controllerHome, effectiveRepoId);
+    const baselineMtimes =
+      bot.cadencePolicy?.antiSpin?.sampleRepoGitTargets !== false ? sampleGitDirtyMtimes(repoRoot) : null;
     run = writeBotSessionRun(controllerHome, {
       schemaVersion: 1,
       runId,
@@ -229,6 +249,9 @@ export function openBotSession(
       activePhaseIndex: 0,
       activePhaseId: firstPhase?.id ?? null,
       activeRequirementId: null,
+      allowedPaths: [],
+      phaseArtifacts: {},
+      ...(baselineMtimes ? { lastGitMtimes: baselineMtimes } : {}),
       phaseStartedAt: nowIso,
       lastShiftAt: nowIso,
       phaseTurns: 0,
@@ -328,6 +351,8 @@ function applyPhaseTransition(
   run.activePhaseId = nextPhase.id;
   if (nextIndex === 0) {
     run.activeRequirementId = null;
+    run.allowedPaths = [];
+    run.phaseArtifacts = {};
   }
   run.phaseStartedAt = nowIso;
   run.lastShiftAt = nowIso;
@@ -351,6 +376,21 @@ function applyPhaseTransition(
   return { previousPhaseId, nextPhaseId: nextPhase.id };
 }
 
+function normalizeArtifacts(raw: Record<string, string> | undefined): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const key = k.trim();
+    const val = typeof v === 'string' ? v.trim() : '';
+    if (!key || !val) continue;
+    out[key.slice(0, 64)] = val.slice(0, 2000);
+    count += 1;
+    if (count >= 32) break;
+  }
+  return out;
+}
+
 export function checkpointBotSessionTurn(
   controllerHome: string,
   input: {
@@ -359,10 +399,13 @@ export function checkpointBotSessionTurn(
     focusTag?: string;
     selectedRequirementId?: string;
     touchedTargets?: string[];
+    allowedPaths?: string[];
     closedRequirementIds?: string[];
     evidenceRefs?: string[];
+    artifacts?: Record<string, string>;
     forceShift?: boolean;
     nextPhaseId?: string;
+    repoRootOverride?: string;
     now?: Date;
   },
 ): {
@@ -370,6 +413,10 @@ export function checkpointBotSessionTurn(
   shifted: boolean;
   shiftReason: BotShiftReason | null;
   previousPhaseId: string | null;
+  observedGitTargets: string[];
+  inferredFocusTag: string | null;
+  verifiedEvidenceRefs: string[];
+  gateViolations: string[];
   directive: BotSessionDirective | null;
 } {
   const run = readBotSessionRun(controllerHome, input.runId);
@@ -383,15 +430,90 @@ export function checkpointBotSessionTurn(
 
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
-  const touchedTargets = normalizeTargets(input.touchedTargets);
+  const callerTargets = normalizeTargets(input.touchedTargets);
   const closedRequirementIds = normalizeTargets(input.closedRequirementIds);
   const evidenceRefs = normalizeTargets(input.evidenceRefs);
-  const focusTag = normalizeFocusTag(input.focusTag);
+  const newArtifacts = normalizeArtifacts(input.artifacts);
+  const allowedPathsInput = normalizeTargets(input.allowedPaths);
   const selectedRequirementId = input.selectedRequirementId?.trim() || undefined;
   const previousPhaseId = run.activePhaseId;
 
+  const repoRoot = input.repoRootOverride ?? resolveRepoRootForBotRun(controllerHome, run.repoId);
+  const shouldSampleGit = bot.cadencePolicy?.antiSpin?.sampleRepoGitTargets !== false;
+  const currentGitMtimes = shouldSampleGit ? sampleGitDirtyMtimes(repoRoot) : null;
+  const observedGitTargets =
+    run.lastGitMtimes !== undefined ? computeGitTurnDelta(run.lastGitMtimes, currentGitMtimes) : [];
+  const effectiveTargets = Array.from(new Set([...callerTargets, ...observedGitTargets])).slice(0, 64);
+
+  const inferredFocusTag = inferFocusTagFromPaths(
+    observedGitTargets.length > 0 ? observedGitTargets : effectiveTargets,
+    bot.cadencePolicy?.antiSpin?.autoFocusRules,
+  );
+  const explicitFocusTag = normalizeFocusTag(input.focusTag);
+  const effectiveFocusTag = inferredFocusTag ?? explicitFocusTag;
+
+  const { verifiedRefs: verifiedEvidenceRefs } = verifyEvidenceRefs(evidenceRefs, repoRoot);
+
+  const currentPhase =
+    bot.cadencePolicy && bot.cadencePolicy.phases.length > 0
+      ? resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase
+      : undefined;
+
+  const phaseKey = currentPhase?.id ?? previousPhaseId ?? 'unphased';
+  const existingPhaseArtifacts = run.phaseArtifacts?.[phaseKey] ?? {};
+  const mergedArtifacts = { ...existingPhaseArtifacts, ...newArtifacts };
+
+  const phaseEvidenceRefs = Array.from(
+    new Set([
+      ...run.turns
+        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
+        .flatMap((t) => t.evidenceRefs ?? []),
+      ...evidenceRefs,
+    ]),
+  );
+  const phaseVerifiedEvidenceRefs = Array.from(
+    new Set([
+      ...run.turns
+        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
+        .flatMap((t) => t.verifiedEvidenceRefs ?? []),
+      ...verifiedEvidenceRefs,
+    ]),
+  );
+
+  const tentativeRun: BotSessionRun = {
+    ...run,
+    ...(selectedRequirementId ? { activeRequirementId: selectedRequirementId } : {}),
+    ...(allowedPathsInput.length > 0 ? { allowedPaths: allowedPathsInput } : {}),
+  };
+
+  const gateEval = currentPhase
+    ? evaluatePhaseExitGate({
+        phase: currentPhase,
+        run: tentativeRun,
+        mergedArtifacts,
+        effectiveTargets,
+        newlyModifiedGitTargets: observedGitTargets,
+        phaseEvidenceRefs,
+        verifiedEvidenceRefs: phaseVerifiedEvidenceRefs,
+      })
+    : { passed: true, reasons: [], missingArtifactKeys: [], violatedPaths: [] };
+
+  const wantsManualExit = input.forceShift === true || Boolean(input.nextPhaseId);
+  if (wantsManualExit && !gateEval.passed) {
+    throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
+  }
+
   if (selectedRequirementId) {
     run.activeRequirementId = selectedRequirementId;
+  }
+  if (allowedPathsInput.length > 0) {
+    run.allowedPaths = allowedPathsInput;
+  }
+  if (Object.keys(mergedArtifacts).length > 0) {
+    run.phaseArtifacts = { ...(run.phaseArtifacts ?? {}), [phaseKey]: mergedArtifacts };
+  }
+  if (currentGitMtimes) {
+    run.lastGitMtimes = currentGitMtimes;
   }
 
   run.totalTurns += 1;
@@ -401,21 +523,21 @@ export function checkpointBotSessionTurn(
   const madeRequirementProgress = closedRequirementIds.length > 0;
   run.consecutiveNoProgressTurns = madeRequirementProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
 
-  if (touchedTargets.length > 0 && hasTargetOverlap(run.lastTargets, touchedTargets)) {
+  if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
     if (!requireProgress || !madeRequirementProgress) {
       run.consecutiveSameTargetTurns += 1;
     } else {
       run.consecutiveSameTargetTurns = 0;
     }
   } else {
-    run.consecutiveSameTargetTurns = touchedTargets.length > 0 ? 1 : 0;
+    run.consecutiveSameTargetTurns = effectiveTargets.length > 0 ? 1 : 0;
   }
-  if (touchedTargets.length > 0) {
-    run.lastTargets = touchedTargets;
+  if (effectiveTargets.length > 0) {
+    run.lastTargets = effectiveTargets;
   }
 
-  if (focusTag) {
-    if (run.lastFocusTag && run.lastFocusTag === focusTag) {
+  if (effectiveFocusTag) {
+    if (run.lastFocusTag && run.lastFocusTag === effectiveFocusTag) {
       if (!requireProgress || !madeRequirementProgress) {
         run.consecutiveSameFocusTurns = (run.consecutiveSameFocusTurns ?? 0) + 1;
       } else {
@@ -424,7 +546,7 @@ export function checkpointBotSessionTurn(
     } else {
       run.consecutiveSameFocusTurns = 1;
     }
-    run.lastFocusTag = focusTag;
+    run.lastFocusTag = effectiveFocusTag;
   } else if (madeRequirementProgress) {
     run.consecutiveSameFocusTurns = 0;
   }
@@ -435,7 +557,7 @@ export function checkpointBotSessionTurn(
   let shiftedToPhaseId: string | undefined;
 
   if (bot.cadencePolicy && bot.cadencePolicy.phases.length > 0) {
-    if (input.forceShift || input.nextPhaseId) {
+    if (wantsManualExit) {
       shiftReason = 'manual';
     } else if (preShiftDirective?.shiftRequired && preShiftDirective.shiftReason) {
       shiftReason = preShiftDirective.shiftReason;
@@ -453,11 +575,16 @@ export function checkpointBotSessionTurn(
     recordedAt: nowIso,
     phaseId: previousPhaseId ?? 'unphased',
     summary,
-    ...(focusTag ? { focusTag } : {}),
+    ...(effectiveFocusTag ? { focusTag: effectiveFocusTag } : {}),
+    ...(inferredFocusTag ? { inferredFocusTag } : {}),
     ...(selectedRequirementId ? { selectedRequirementId } : {}),
-    touchedTargets,
+    touchedTargets: effectiveTargets,
+    ...(observedGitTargets.length > 0 ? { observedGitTargets } : {}),
     closedRequirementIds,
     ...(evidenceRefs.length > 0 ? { evidenceRefs } : {}),
+    ...(verifiedEvidenceRefs.length > 0 ? { verifiedEvidenceRefs } : {}),
+    ...(Object.keys(newArtifacts).length > 0 ? { artifacts: newArtifacts } : {}),
+    ...(gateEval.reasons.length > 0 ? { gateViolations: gateEval.reasons } : {}),
     ...(shiftedToPhaseId ? { shiftedToPhaseId } : {}),
     ...(shiftReason ? { shiftReason } : {}),
   });
@@ -472,6 +599,10 @@ export function checkpointBotSessionTurn(
     shifted,
     shiftReason,
     previousPhaseId,
+    observedGitTargets,
+    inferredFocusTag,
+    verifiedEvidenceRefs,
+    gateViolations: gateEval.reasons,
     directive: computeDirectiveForRun(bot, run, now),
   };
 }
