@@ -157,7 +157,7 @@ public final class ForgeBrowserDownloadManager: NSObject, ObservableObject, WKDo
 
     try Task.checkCancellation()
     let waiterId = UUID()
-    let timeoutNs = UInt64(max(timeoutMs, 200)) * 1_000_000
+    let timeoutNs = UInt64(min(max(timeoutMs, 200), 600_000)) * 1_000_000
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { cont in
         if Task.isCancelled {

@@ -194,7 +194,7 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
     try Task.checkCancellation()
     let waiterId = UUID()
     let currentUrl = snapshot.url
-    let timeoutNs = UInt64(max(timeoutMs, 200)) * 1_000_000
+    let timeoutNs = UInt64(min(max(timeoutMs, 200), 600_000)) * 1_000_000
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
         if Task.isCancelled {
