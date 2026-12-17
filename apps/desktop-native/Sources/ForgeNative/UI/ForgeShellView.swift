@@ -362,15 +362,15 @@ struct ForgeShellView: View {
       .overlay { shellOverlays }
       .onReceive(
         Publishers.MergeMany([
-          model.$projects.map { _ in () }.eraseToAnyPublisher(),
-          model.$semanticProjects.map { _ in () }.eraseToAnyPublisher(),
-          model.$selectedProjectId.map { _ in () }.eraseToAnyPublisher(),
-          model.$repoId.map { _ in () }.eraseToAnyPublisher(),
-          model.$bots.map { _ in () }.eraseToAnyPublisher(),
-          model.$selectedBotId.map { _ in () }.eraseToAnyPublisher(),
-          model.$selectedThreadId.map { _ in () }.eraseToAnyPublisher(),
-          model.$error.map { _ in () }.eraseToAnyPublisher(),
-        ])
+          model.$projects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$semanticProjects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$selectedProjectId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$repoId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$bots.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$selectedBotId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$selectedThreadId.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+          model.$error.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+        ]).receive(on: RunLoop.main)
       ) { _ in scopeRevision &+= 1 }
   }
 
