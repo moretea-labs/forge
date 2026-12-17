@@ -320,6 +320,12 @@ struct RequirementSpatialCanvasView: View {
       selectedId = nextFocus
       let updated = computeLayoutNodes()
       cachedNodes = updated
+      let nextMaxCol = max(1, (updated.map(\.column).max() ?? 0) + 1)
+      let nextMaxRow = max(1, (updated.map(\.row).max() ?? 0) + 1)
+      viewport.contentSize = CGSize(
+        width: max(680, CGFloat(nextMaxCol) * CanvasLayoutNode.columnWidth + 80),
+        height: max(440, CGFloat(nextMaxRow) * CanvasLayoutNode.rowHeight + 80)
+      )
       let map = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
       positionCamera(nodes: updated, nodeById: map, animated: true)
     }
