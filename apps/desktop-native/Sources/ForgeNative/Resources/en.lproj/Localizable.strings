@@ -1,0 +1,181 @@
+/* Forge Desktop - English (en) */
+
+/* Common */
+"common.all" = "All";
+"common.clear" = "Clear";
+"common.clearShort" = "Clear";
+"common.clearSearch" = "Clear Search";
+"common.current" = "Current";
+"common.example" = "Sample";
+"common.moreActions" = "More Actions";
+"common.refresh" = "Refresh";
+
+/* Language */
+"language.title" = "Language";
+"language.subtitle" = "Switch the app display language immediately without restarting.";
+"language.system" = "Follow System";
+
+/* Appearance */
+"appearance.title" = "Appearance";
+"appearance.subtitle" = "Choose light, dark, or match your system appearance.";
+"appearance.system" = "System";
+"appearance.light" = "Light";
+"appearance.dark" = "Dark";
+"appearance.primaryButtonColor" = "Primary Button Color";
+"appearance.primaryButtonColorSubtitle" = "Customize the accent color for primary action buttons.";
+"appearance.customPrimaryButtonColorHelp" = "Custom primary button color";
+"appearance.preset.monochrome" = "Monochrome";
+"appearance.preset.cobalt" = "Cobalt";
+"appearance.preset.emerald" = "Emerald";
+"appearance.preset.violet" = "Violet";
+"appearance.preset.amber" = "Amber";
+"appearance.preset.rose" = "Rose";
+"appearance.preset.custom" = "Custom";
+
+/* Navigation & App Menu */
+"nav.menu.title" = "Navigate";
+"nav.bot" = "Chat";
+"nav.requirements" = "Tasks";
+"nav.workflows" = "Automation";
+"nav.project" = "Workspaces";
+"nav.browser" = "Browser";
+"nav.knowledge" = "Knowledge";
+"nav.plugins" = "Extensions";
+"nav.settings" = "Settings";
+"nav.settingsEllipsis" = "Settings…";
+"nav.newChat" = "New Chat";
+"nav.newChatShortcut" = "New Chat (⌘N)";
+"nav.commandPalette" = "Command Palette";
+"nav.commandPaletteShortcut" = "Command Palette (⌘K)";
+"nav.botSpotlight" = "Bot Spotlight";
+"nav.liveActivity" = "Live Activity";
+"nav.browserSplit" = "Right Browser Pane";
+"nav.toggleSidebar" = "Toggle Sidebar";
+"nav.toggleClientMode" = "Switch Bot / Agent Mode";
+"nav.toggleInspector" = "Toggle Inspector";
+"nav.fullscreenBrowser" = "Full-Screen Browser";
+"nav.usage" = "Usage";
+"nav.refreshWorkspace" = "Refresh Workspace";
+"nav.backHelp" = "Back";
+"nav.forwardHelp" = "Forward";
+"nav.expandSidebarHelp" = "Expand Sidebar (⌘\\)";
+"nav.collapseSidebarHelp" = "Collapse Sidebar (⌘\\)";
+"nav.returnToExtensions" = "Back to Extensions";
+"nav.closeSubsystem" = "Close Subsystem";
+"nav.addProject" = "Add Project";
+
+/* Settings Workspace */
+"settings.tab.general" = "Appearance & General";
+"settings.tab.bot" = "Bot Collaboration";
+"settings.tab.models" = "Models & Routing";
+"settings.tab.credentials" = "Connections & Credentials";
+"settings.tab.security" = "Permissions & Security";
+"settings.tab.usage" = "Usage & Budget";
+"settings.tab.backup" = "Data & Backup";
+"settings.tab.runtime" = "Advanced & Runtime";
+"settings.group.general" = "General & Collaboration";
+"settings.group.aiAndConnections" = "Models & Connections";
+"settings.group.securityAndSystem" = "Security & System";
+"settings.backToApp" = "Back to App";
+"settings.backToAppHelp" = "Back to App (⌘,)";
+"settings.searchPlaceholder" = "Search settings…";
+"settings.currentAssistant" = "Active Assistant";
+"settings.noSearchMatches" = "No settings matching \"%@\".";
+"settings.sidebarProjects.title" = "Show Projects in Sidebar";
+"settings.sidebarProjects.subtitle" = "Hidden by default; enable to browse and switch local code projects directly in the sidebar.";
+
+/* Sidebar */
+"sidebar.subsystems" = "Subsystems";
+"sidebar.manageSubsystemsHelp" = "Open Extensions to manage subsystems";
+"sidebar.moreResources" = "More Resources";
+"sidebar.projects" = "Projects";
+"sidebar.addLocalWorkspaceHelp" = "Add Local Workspace";
+"sidebar.addLocalProjectPlaceholder" = "Add Local Project…";
+"sidebar.botSwitcherHelp" = "Switch Bot instance or manage Bots (chats are isolated per Bot)";
+"sidebar.manageAllBots" = "Manage All Bots…";
+"sidebar.createBot" = "New Bot";
+"sidebar.manageBots" = "Manage Bots";
+"sidebar.pinned" = "Pinned";
+"sidebar.recentChats" = "Recent Chats";
+"sidebar.noHistoryChats" = "No chat history yet";
+"sidebar.noOtherRecentChats" = "No other recent chats";
+"sidebar.expandMoreChats" = "Show %d more";
+"sidebar.searchAllChatsHelp" = "Search all chats in Command Palette (⌘K)";
+"sidebar.renamePlaceholder" = "Enter chat title…";
+"sidebar.exportFailed" = "Failed to export chat: %@";
+"sidebar.noticeHelp" = "View Notice";
+"sidebar.noticeTitle" = "Workspace Notice";
+
+/* Shell Micro Views */
+"shell.returnToBot" = "Back to %@";
+"shell.returnToBotHelp" = "Return to original Bot chat anchor";
+"shell.botInstances" = "Bot Instances";
+"shell.botIsolationHint" = "Isolated chats & config";
+"shell.editBotHelp" = "Edit Bot settings";
+"shell.threadHistory" = "Chat History";
+"shell.pendingDecisions" = "Pending Decisions";
+"shell.recentChatsForBot" = "%@ · Recent Chats";
+"shell.filterBotChatsPlaceholder" = "Filter chats for this Bot…";
+"shell.noMatchingChats" = "No matching chats";
+"shell.continueTaskPrompt" = "Continue reviewing and advancing task %@";
+"shell.context.builtinBrowser" = "Built-in Browser";
+"shell.context.activity" = "Activity";
+"shell.context.workflow" = "Workflow";
+"shell.context.project" = "Project";
+
+/* Command Palette */
+"palette.category.all" = "All";
+"palette.category.chats" = "Chats";
+"palette.category.actions" = "Actions";
+"palette.category.projects" = "Workspaces";
+"palette.category.navigation" = "Navigate";
+"palette.searchPlaceholder" = "Search chats, quick actions, workspaces, or pages…";
+"palette.noMatches" = "No matches for \"%@\"";
+"palette.handOffToBot" = "Send to Bot ↩";
+"palette.keyboardHint" = "↑↓ Select · ⏎ Open";
+"palette.section.quickActions" = "Quick Actions";
+"palette.section.recentChats" = "Recent Chats";
+"palette.section.matchedChats" = "Matching Chats";
+"palette.section.historyHits" = "Message History Hits";
+"palette.section.workspaces" = "Workspaces";
+"palette.section.tasks" = "Tasks";
+"palette.section.subsystems" = "Subsystems";
+"palette.section.navigation" = "Navigation";
+"palette.section.yourAssistants" = "Your Assistants";
+"palette.openSubsystem" = "Open Subsystem · %@";
+"palette.goTo" = "Go to %@";
+"palette.historyChat" = "Past Chat";
+"palette.action.newChat" = "New Chat";
+"palette.action.toggleBrowserSplit" = "Toggle Right Browser Pane";
+"palette.action.newBrowserTab" = "Right Browser · New Tab";
+"palette.action.fullscreenBrowser" = "Open Full-Screen Browser";
+"palette.action.openSettings" = "Open App Settings";
+"palette.action.openTasks" = "Open Task Manager";
+"palette.action.manageWorkspaces" = "Manage Registered Workspaces";
+"palette.action.toggleTheme" = "Toggle Light / Dark Theme";
+"palette.action.goSchedules" = "Go to Scheduled Tasks";
+"palette.action.goComponents" = "Go to Extensions · Components";
+"palette.action.goSubsystems" = "Go to Extensions · Subsystems";
+"palette.action.manageBots" = "Manage Bot Instances & Isolation";
+"palette.action.createBot" = "Create Standalone Bot Instance";
+"palette.action.goModels" = "Go to Models & Routing Settings";
+"palette.action.openCredentials" = "Open Credentials Panel";
+"palette.action.runSecurityScan" = "Go to Security / Run Local Security Scan";
+"palette.action.goUsage" = "Go to Usage & Budget Settings";
+"palette.action.goBackup" = "Go to Data & Global Backup";
+"palette.action.goRuntime" = "Go to Advanced & Runtime Diagnostics";
+
+/* Menu Bar */
+"menubar.tooltip" = "Forge Tasks & Status Preview";
+"menubar.title" = "Forge Status";
+"menubar.status.running" = "Running";
+"menubar.status.pendingCount" = "%d Pending";
+"menubar.status.idle" = "Idle";
+"menubar.spotlightHelp" = "Summon Bot Spotlight (⌥Space)";
+"menubar.mainWindow" = "Main Window";
+"menubar.runningMultiple" = "Bot Chats Running (%d)";
+"menubar.currentBotChat" = "Active Bot Chat";
+"menubar.processing" = "Processing…";
+"menubar.activeTasks" = "Active Tasks (%d)";
+"menubar.pendingDecisions" = "Needs Confirmation (%d)";
+"menubar.empty" = "No running or pending tasks";

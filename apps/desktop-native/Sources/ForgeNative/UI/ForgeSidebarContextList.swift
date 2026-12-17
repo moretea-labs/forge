@@ -209,7 +209,7 @@ struct ForgeSidebarContextList: View {
       }
       .buttonStyle(.plain)
       .fixedSize()
-      .help("切换 Bot 实例或进入 Bot 管理（按 Bot 隔离对话）")
+      .help(L10n.t("sidebar.botSwitcherHelp"))
       .popover(isPresented: $botSwitcherPresented, arrowEdge: .bottom) {
         ForgeCompactBotMenuPopover(
           bots: model.bots,
@@ -219,7 +219,7 @@ struct ForgeSidebarContextList: View {
           onSelectBot: { model.selectBot($0) },
           onCreateBot: { creatingBotSheet = true },
           onEditActiveBot: { editingBotSheet = model.activeBot },
-          manageTitle: "管理全部 Bot…",
+          manageTitle: L10n.t("sidebar.manageAllBots"),
           onManageBots: {
             ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
           },
@@ -238,7 +238,7 @@ struct ForgeSidebarContextList: View {
           .forgeHoverFill(cornerRadius: 6)
       }
       .buttonStyle(.plain)
-      .help("新建 Bot")
+      .help(L10n.t("sidebar.createBot"))
 
       Button {
         ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
@@ -249,7 +249,7 @@ struct ForgeSidebarContextList: View {
           .forgeHoverFill(cornerRadius: 6)
       }
       .buttonStyle(.plain)
-      .help("管理 Bot 实例")
+      .help(L10n.t("sidebar.manageBots"))
     }
     .padding(.horizontal, 4)
     .padding(.top, 4)
@@ -260,7 +260,7 @@ struct ForgeSidebarContextList: View {
 
   @ViewBuilder
   private func pinnedThreadsSection(_ pinnedThreads: [ChatThread]) -> some View {
-    sidebarSectionHeader("已置顶")
+    sidebarSectionHeader(L10n.t("sidebar.pinned"))
     ForEach(pinnedThreads) { item in
       threadRow(item)
     }
@@ -273,16 +273,16 @@ struct ForgeSidebarContextList: View {
     let limit = showAllRecentThreads ? recentThreads.count : 18
     let visibleThreads = Array(recentThreads.prefix(limit))
 
-    sidebarSectionHeader("最近对话")
+    sidebarSectionHeader(L10n.t("sidebar.recentChats"))
     if recentThreads.isEmpty && !hasPinned {
-      Text("暂无历史对话")
+      Text(L10n.t("sidebar.noHistoryChats"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
     } else if recentThreads.isEmpty {
-      Text("暂无其他近期对话")
+      Text(L10n.t("sidebar.noOtherRecentChats"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.horizontal, 10)
@@ -301,7 +301,7 @@ struct ForgeSidebarContextList: View {
             showAllRecentThreads = true
           }
         } label: {
-          Text("展开其余 \(recentThreads.count - 18) 条")
+          Text(L10n.t("sidebar.expandMoreChats", recentThreads.count - 18))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.horizontal, 10)
@@ -322,7 +322,7 @@ struct ForgeSidebarContextList: View {
             .forgeHoverFill(cornerRadius: 6)
         }
         .buttonStyle(.plain)
-        .help("在命令面板中搜索全部对话 (⌘K)")
+        .help(L10n.t("sidebar.searchAllChatsHelp"))
       }
     }
   }
@@ -343,7 +343,7 @@ struct ForgeSidebarContextList: View {
     let isThreadBusy = model.isThreadRunning(item.id)
     let hasUnsent = !isSelected && item.hasUnsentContent
     if renamingThreadId == item.id {
-      TextField("输入对话标题…", text: $renameDraft)
+      TextField(L10n.t("sidebar.renamePlaceholder"), text: $renameDraft)
         .textFieldStyle(.plain)
         .font(.system(size: 12))
         .foregroundStyle(theme.ink.primary.color)
@@ -362,7 +362,7 @@ struct ForgeSidebarContextList: View {
         .onExitCommand { renamingThreadId = nil }
     } else {
       ForgeSidebarThreadRow(
-        title: item.title.isEmpty ? "新对话" : item.title,
+        title: item.title.isEmpty ? L10n.t("nav.newChat") : item.title,
         isSelected: isSelected,
         isBusy: isThreadBusy,
         hasUnsent: hasUnsent,
@@ -398,7 +398,7 @@ struct ForgeSidebarContextList: View {
       do {
         try thread.markdownTranscript.write(to: url, atomically: true, encoding: .utf8)
       } catch {
-        model.error = "导出对话失败：\(error.localizedDescription)"
+        model.error = L10n.t("sidebar.exportFailed", error.localizedDescription)
       }
     }
   }

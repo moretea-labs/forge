@@ -327,13 +327,13 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       shellSource.contains("forge.shell.navForward")
         || microViewsSource.contains("forge.shell.navForward"))
     XCTAssertTrue(settingsSource.contains("settings.backToApp"))
-    XCTAssertTrue(settingsSource.contains("返回应用"))
+    XCTAssertTrue(settingsSource.contains("L10n.t(\"settings.backToApp\")"))
 
     // 2. Sidebar tools scroll inside the unified ForgeScrollView alongside pinned/projects/recent threads
     XCTAssertTrue(sidebarSource.contains("ForgeScrollView {"))
     XCTAssertTrue(sidebarSource.contains("ForgeSidebarToolsSection("))
     XCTAssertTrue(sidebarSource.contains("ForgeSidebarProjectsSection("))
-    XCTAssertTrue(sidebarSource.contains("已置顶"))
+    XCTAssertTrue(sidebarSource.contains("L10n.t(\"sidebar.pinned\")"))
     XCTAssertTrue(sidebarSource.contains("togglePinThread("))
 
     // 3. Command Palette supports bottom category filter tabs and shortcut badges

@@ -57,6 +57,7 @@ private final class ForgeDesktopServices: ObservableObject {
 private struct ForgeRootSceneView: View {
   let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  @ObservedObject var languageStore: ForgeLanguageStore
   let mascotStore: ForgeMascotStore
   let desktopServices: ForgeDesktopServices
   @Environment(\.colorScheme) private var systemColorScheme
@@ -68,7 +69,10 @@ private struct ForgeRootSceneView: View {
   var body: some View {
     ForgeShellView(model: workspace)
       .environment(\.forgeTheme, activeTheme)
+      .environment(\.locale, languageStore.resolvedLocale)
+      .environment(\.forgeLocaleId, languageStore.resolvedLocaleId)
       .environmentObject(appearanceStore)
+      .environmentObject(languageStore)
       .environmentObject(mascotStore)
       .preferredColorScheme(appearanceStore.mode.colorScheme)
       .frame(minWidth: 380, minHeight: 420)
@@ -94,14 +98,17 @@ private struct ForgeRootSceneView: View {
 struct ForgeNativeApp: App {
   @StateObject private var workspace = NativeWorkspace()
   @StateObject private var appearanceStore = ForgeAppearanceStore.shared
+  @StateObject private var languageStore = ForgeLanguageStore.shared
   @StateObject private var mascotStore = ForgeMascotStore.shared
   @StateObject private var desktopServices = ForgeDesktopServices()
 
   var body: some Scene {
+    let _ = languageStore.language
     WindowGroup("Forge") {
       ForgeRootSceneView(
         workspace: workspace,
         appearanceStore: appearanceStore,
+        languageStore: languageStore,
         mascotStore: mascotStore,
         desktopServices: desktopServices
       )
@@ -110,13 +117,13 @@ struct ForgeNativeApp: App {
     .windowToolbarStyle(.unifiedCompact)
     .commands {
       CommandGroup(replacing: .appSettings) {
-        Button("设置…") {
+        Button(L10n.t("nav.settingsEllipsis")) {
           ForgeWindowRouter.shared.send(.toggleSettings)
         }
         .keyboardShortcut(",", modifiers: [.command])
       }
       CommandGroup(replacing: .newItem) {
-        Button("新对话") {
+        Button(L10n.t("nav.newChat")) {
           ForgeWindowRouter.shared.navigate(to: .bot)
           if workspace.thread?.hasMessages == true
             || !workspace.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -126,68 +133,68 @@ struct ForgeNativeApp: App {
         }
         .keyboardShortcut("n")
       }
-      CommandMenu("导航") {
-        Button("命令面板") {
+      CommandMenu(L10n.t("nav.menu.title")) {
+        Button(L10n.t("nav.commandPalette")) {
           ForgeWindowRouter.shared.send(.toggleCommandPalette)
         }
         .keyboardShortcut("k")
-        Button("Bot Spotlight") {
+        Button(L10n.t("nav.botSpotlight")) {
           ForgeWindowRouter.shared.send(.openBotSpotlight)
         }
         .keyboardShortcut(.space, modifiers: [.option])
         Divider()
-        Button("对话") {
+        Button(L10n.t("nav.bot")) {
           ForgeWindowRouter.shared.navigate(to: .bot)
         }.keyboardShortcut("1")
-        Button("任务") {
+        Button(L10n.t("nav.requirements")) {
           ForgeWindowRouter.shared.navigate(to: .requirements)
         }.keyboardShortcut("2")
-        Button("自动化") {
+        Button(L10n.t("nav.workflows")) {
           ForgeWindowRouter.shared.navigate(to: .workflows)
         }.keyboardShortcut("3")
-        Button("工作区") {
+        Button(L10n.t("nav.project")) {
           ForgeWindowRouter.shared.navigate(to: .project)
         }.keyboardShortcut("4")
-        Button("知识") {
+        Button(L10n.t("nav.knowledge")) {
           ForgeWindowRouter.shared.navigate(to: .knowledge)
         }.keyboardShortcut("5")
-        Button("扩展") {
+        Button(L10n.t("nav.plugins")) {
           ForgeWindowRouter.shared.navigate(to: .plugins)
         }.keyboardShortcut("6")
         Divider()
-        Button("实时活动") {
+        Button(L10n.t("nav.liveActivity")) {
           ForgeWindowRouter.shared.openActivityPanel()
         }.keyboardShortcut("a", modifiers: [.command, .shift])
-        Button("右侧浏览器栏") {
+        Button(L10n.t("nav.browserSplit")) {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }.keyboardShortcut("b", modifiers: [.command, .shift])
         Divider()
-        Button("切换侧栏") {
+        Button(L10n.t("nav.toggleSidebar")) {
           ForgeWindowRouter.shared.send(.toggleSidebar)
         }.keyboardShortcut("\\")
-        Button("切换 Bot / Agent 模式") {
+        Button(L10n.t("nav.toggleClientMode")) {
           ForgeWindowRouter.shared.send(.toggleClientMode)
         }.keyboardShortcut("m", modifiers: [.command, .shift])
-        Button("切换检查栏") {
+        Button(L10n.t("nav.toggleInspector")) {
           ForgeWindowRouter.shared.send(.toggleInspector)
         }.keyboardShortcut("i", modifiers: [.command, .option])
-        Button("全屏浏览器") {
+        Button(L10n.t("nav.fullscreenBrowser")) {
           ForgeWindowRouter.shared.navigate(to: .browser)
         }.keyboardShortcut("b", modifiers: [.command, .option])
-        Button("用量") {
+        Button(L10n.t("nav.usage")) {
           ForgeWindowRouter.shared.openSettings(.usage)
         }
-        Button("设置") {
+        Button(L10n.t("nav.settings")) {
           ForgeWindowRouter.shared.navigate(to: .settings)
         }
         Divider()
-        Menu("外观") {
-          Button("跟随系统") { appearanceStore.mode = .system }
-          Button("亮色") { appearanceStore.mode = .light }
-          Button("暗色") { appearanceStore.mode = .dark }
+        Menu(L10n.t("appearance.title")) {
+          Button(L10n.t("appearance.system")) { appearanceStore.mode = .system }
+          Button(L10n.t("appearance.light")) { appearanceStore.mode = .light }
+          Button(L10n.t("appearance.dark")) { appearanceStore.mode = .dark }
         }
         Divider()
-        Button("刷新工作区") {
+        Button(L10n.t("nav.refreshWorkspace")) {
           Task { await workspace.refresh() }
         }.keyboardShortcut("r", modifiers: [.command, .option])
       }

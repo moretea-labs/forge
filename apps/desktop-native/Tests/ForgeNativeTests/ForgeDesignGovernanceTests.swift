@@ -548,7 +548,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
       contentsOf: sourceRoot.appendingPathComponent("UI/SettingsWorkspaceView.swift"), encoding: .utf8
     )
     XCTAssertFalse(settings.contains("tab.subtitle"))
-    XCTAssertTrue(settings.contains("title: tab.rawValue"))
+    XCTAssertTrue(settings.contains("title: tab.title"))
 
     let workflows = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/WorkflowsWorkspaceView.swift"),

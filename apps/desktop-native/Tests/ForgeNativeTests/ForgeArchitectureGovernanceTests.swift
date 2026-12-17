@@ -330,4 +330,34 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
       )
     }
   }
+
+  /// Rule 11 (i18n): Shrink-only ratchet preventing new hardcoded Chinese UI string literals.
+  /// All new UI copy must go through `L10n.t("...")` with paired `zh-Hans.lproj` / `en.lproj` entries.
+  /// Baseline tightened from 2,599 -> 2,393 after Batch 1 (shell, sidebar, command palette, menu bar, settings).
+  func testHardcodedChineseStringLiteralRatchet() throws {
+    let browserHostRoot = packageRoot.appendingPathComponent("Sources/ForgeBrowserHost")
+    let allSources =
+      try swiftFiles(under: forgeNativeRoot)
+      + swiftFiles(under: extensionHostRoot)
+      + swiftFiles(under: browserHostRoot)
+    let regex = try NSRegularExpression(pattern: #""[^"\n]*[\u4e00-\u9fff][^"\n]*""#)
+    var totalCount = 0
+    for file in allSources {
+      let rel = relativePath(file)
+      if rel == "ForgeNative/Localization/ForgeL10n.swift" {
+        continue
+      }
+      let code = strippedComments(try String(contentsOf: file, encoding: .utf8))
+      let nsCode = code as NSString
+      totalCount += regex.numberOfMatches(
+        in: code,
+        options: [],
+        range: NSRange(location: 0, length: nsCode.length)
+      )
+    }
+    XCTAssertLessThanOrEqual(
+      totalCount, 2393,
+      "i18n ratchet violated: found \(totalCount) hardcoded Chinese string literals (cap 2393). Add keys to zh-Hans.lproj / en.lproj and use L10n.t(\"...\")."
+    )
+  }
 }

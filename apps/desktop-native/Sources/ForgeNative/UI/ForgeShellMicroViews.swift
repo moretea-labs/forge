@@ -11,7 +11,7 @@ struct AgentReturnToBotPill: View {
     Button(action: onReturn) {
       HStack(spacing: 5) {
         ForgeIcon(.cornerUpLeft, size: 11.5)
-        Text("返回 \(botName)")
+        Text(L10n.t("shell.returnToBot", botName))
           .font(.system(size: 11.5, weight: .medium))
           .lineLimit(1)
       }
@@ -21,7 +21,7 @@ struct AgentReturnToBotPill: View {
       .background(theme.semantic.accentSoft.color, in: Capsule())
     }
     .buttonStyle(.plain)
-    .help("返回原 Bot 对话锚点")
+    .help(L10n.t("shell.returnToBotHelp"))
     .accessibilityIdentifier("agent.header.returnToBot")
   }
 }
@@ -53,11 +53,11 @@ struct BotSwitcherPopoverView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       HStack {
-        Text("Bot 实例")
+        Text(L10n.t("shell.botInstances"))
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
-        Text("对话与配置隔离")
+        Text(L10n.t("shell.botIsolationHint"))
           .font(.system(size: 10.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
@@ -109,7 +109,7 @@ struct BotSwitcherPopoverView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("编辑 Bot 配置")
+            .help(L10n.t("shell.editBotHelp"))
           }
           .padding(.horizontal, 8)
           .padding(.vertical, 6)
@@ -127,13 +127,13 @@ struct BotSwitcherPopoverView: View {
 
       if canStartNewThread {
         popoverActionRow(
-          icon: .squarePen, tint: theme.ink.secondary.color, title: "新对话 (⌘N)", action: onNewThread
+          icon: .squarePen, tint: theme.ink.secondary.color, title: L10n.t("nav.newChatShortcut"), action: onNewThread
         )
         .accessibilityIdentifier("bot.header.newThread")
       }
       if hasThreadHistory {
         popoverActionRow(
-          icon: .clock, tint: theme.ink.secondary.color, title: "历史对话", action: onOpenThreadHistory
+          icon: .clock, tint: theme.ink.secondary.color, title: L10n.t("shell.threadHistory"), action: onOpenThreadHistory
         )
         .accessibilityIdentifier("bot.header.threadHistory")
       }
@@ -144,12 +144,12 @@ struct BotSwitcherPopoverView: View {
       }
 
       popoverActionRow(
-        icon: .plus, tint: theme.semantic.accent.color, title: "新建 Bot", weight: .medium,
+        icon: .plus, tint: theme.semantic.accent.color, title: L10n.t("sidebar.createBot"), weight: .medium,
         action: onCreateBot
       )
       .accessibilityIdentifier("bot.header.createBot")
       popoverActionRow(
-        icon: .slidersHorizontal, tint: theme.ink.secondary.color, title: "管理 Bot 实例",
+        icon: .slidersHorizontal, tint: theme.ink.secondary.color, title: L10n.t("sidebar.manageBots"),
         action: onManageBots
       )
       .accessibilityIdentifier("bot.header.manageBots")
@@ -163,7 +163,7 @@ struct BotSwitcherPopoverView: View {
             ForgeIcon(.inbox, size: ForgeRhythm.compactIconSize)
               .foregroundStyle(theme.semantic.decision.color)
               .frame(width: 20, height: 20)
-            Text("待处理决策")
+            Text(L10n.t("shell.pendingDecisions"))
               .font(.system(size: 12.5, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
             Spacer()
@@ -328,21 +328,21 @@ struct BotThreadHistoryPopover: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text("\(botName) · 最近对话")
+        Text(L10n.t("shell.recentChatsForBot", botName))
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
-        Button("新对话") { onNewThread() }
+        Button(L10n.t("nav.newChat")) { onNewThread() }
           .buttonStyle(.forgeGhost)
       }
       .padding(.horizontal, 6)
 
       if threads.count > 5 {
-        ForgeSearchField(placeholder: "筛选当前 Bot 对话…", text: $query)
+        ForgeSearchField(placeholder: L10n.t("shell.filterBotChatsPlaceholder"), text: $query)
       }
 
       if filtered.isEmpty {
-        Text("暂无匹配对话")
+        Text(L10n.t("shell.noMatchingChats"))
           .font(.system(size: 12))
           .foregroundStyle(theme.ink.tertiary.color)
           .padding(.horizontal, 8)
@@ -360,7 +360,7 @@ struct BotThreadHistoryPopover: View {
                       row.isCurrent ? theme.semantic.accent.color : theme.ink.tertiary.color
                     )
                     .frame(width: 16, height: 16, alignment: .center)
-                  Text(row.title.isEmpty ? "新对话" : row.title)
+                  Text(row.title.isEmpty ? L10n.t("nav.newChat") : row.title)
                     .font(.system(size: 12.5, weight: row.isCurrent ? .semibold : .regular))
                     .foregroundStyle(theme.ink.primary.color)
                     .lineLimit(1)
@@ -420,7 +420,7 @@ struct SidebarModeToggleButton: View {
       }
     }
     .buttonStyle(.plain)
-    .help(sidebarCollapsed ? "展开侧栏 (⌘\\)" : "收起侧栏 (⌘\\)")
+    .help(sidebarCollapsed ? L10n.t("nav.expandSidebarHelp") : L10n.t("nav.collapseSidebarHelp"))
     .accessibilityIdentifier("forge.shell.modeToggle")
   }
 }
@@ -446,14 +446,14 @@ struct ShellSidebarHeaderBar: View {
 
       ForgeFlatIconButton(
         systemName: "magnifyingglass",
-        helpText: "命令面板 (⌘K)",
+        helpText: L10n.t("nav.commandPaletteShortcut"),
         action: onOpenCommandPalette
       )
       .accessibilityIdentifier("forge.shell.commandPalette")
 
       ForgeFlatIconButton(
         systemName: "square.and.pencil",
-        helpText: "新对话 (⌘N)",
+        helpText: L10n.t("nav.newChatShortcut"),
         action: onNewThread
       )
       .accessibilityIdentifier("forge.shell.newThread")

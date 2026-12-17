@@ -7,98 +7,98 @@ extension ForgeCommandPaletteOverlay {
   )] {
     [
       (
-        "新对话 new chat", "square.and.pencil", "新建对话", "⌘N",
+        "new chat", "square.and.pencil", L10n.t("palette.action.newChat"), "⌘N",
         {
           onSelectDestination(.bot)
           if model.thread?.messages.isEmpty != true || !model.draft.isEmpty { model.newThread() }
         }
       ),
       (
-        "浏览器 右侧 分屏 网页 browser web /browser", "globe", "打开 / 收起右侧浏览器栏", "⌘⇧B",
+        "browser web split pane /browser", "globe", L10n.t("palette.action.toggleBrowserSplit"), "⌘⇧B",
         {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }
       ),
       (
-        "新建 浏览器 标签页 browser new tab", "plus.rectangle.on.rectangle", "右侧浏览器 · 新建标签页", nil,
+        "browser new tab", "plus.rectangle.on.rectangle", L10n.t("palette.action.newBrowserTab"), nil,
         {
           ForgeWindowRouter.shared.openBrowserPane(
             ForgeBrowserPaneRequest(action: .open, newTab: true))
         }
       ),
       (
-        "全屏 浏览器 browser fullscreen", "arrow.up.left.and.arrow.down.right", "全屏打开内置浏览器", "⌘⌥B",
+        "browser fullscreen", "arrow.up.left.and.arrow.down.right", L10n.t("palette.action.fullscreenBrowser"), "⌘⌥B",
         {
           onSelectDestination(.browser)
         }
       ),
       (
-        "设置 偏好 settings preferences", "gearshape", "打开应用设置", "⌘,",
+        "settings preferences", "gearshape", L10n.t("palette.action.openSettings"), "⌘,",
         { onSelectDestination(.settings) }
       ),
       (
-        "任务 需求 管理 列表 看板 画布 tasks requirements req", "checklist", "打开任务管理", "⌘2",
+        "tasks requirements board canvas req", "checklist", L10n.t("palette.action.openTasks"), "⌘2",
         { onSelectDestination(.requirements) }
       ),
       (
-        "工作区 项目 目录 workspace project", "folder", "管理已注册工作区目录", "⌘4",
+        "workspace project directory", "folder", L10n.t("palette.action.manageWorkspaces"), "⌘4",
         { onSelectDestination(.project) }
       ),
       (
-        "外观 主题 亮色 暗色 theme", "circle.lefthalf.filled", "切换亮色 / 暗色主题", nil,
+        "theme appearance light dark", "circle.lefthalf.filled", L10n.t("palette.action.toggleTheme"), nil,
         {
           appearanceStore.mode = appearanceStore.mode == .dark ? .light : .dark
         }
       ),
       (
-        "定时任务 调度 schedule automation", "clock.arrow.circlepath", "前往 定时任务调度", nil,
+        "schedule automation cron", "clock.arrow.circlepath", L10n.t("palette.action.goSchedules"), nil,
         {
           ForgeWindowRouter.shared.openAutomation(AutomationTab.schedules)
         }
       ),
       (
-        "组件库 components", "square.grid.2x2", "前往 扩展 · 组件库", nil,
+        "components extensions", "square.grid.2x2", L10n.t("palette.action.goComponents"), nil,
         {
           extensionsTab = .components
           onSelectDestination(.plugins)
         }
       ),
       (
-        "子系统管理 subsystems", "square.stack.3d.up", "前往 扩展 · 子系统目录", nil,
+        "subsystems extensions", "square.stack.3d.up", L10n.t("palette.action.goSubsystems"), nil,
         {
           extensionsTab = .subsystems
           onSelectDestination(.plugins)
         }
       ),
       (
-        "bot 实例 管理 新建 隔离 切换", "sparkles", "管理 Bot 实例与多 Bot 隔离设置", nil,
+        "bot instances isolation manage", "sparkles", L10n.t("palette.action.manageBots"), nil,
         {
           settingsTab = .bot
           onSelectDestination(.settings)
         }
       ),
       (
-        "新建 bot create bot", "plus", "新建独立 Bot 实例", nil,
+        "create new bot", "plus", L10n.t("palette.action.createBot"), nil,
         {
           settingsTab = .bot
           onSelectDestination(.settings)
         }
       ),
       (
-        "模型服务 编排 路由 受管密钥 api key routing", "cpu", "前往 模型与路由设置", nil,
+        "models provider api key routing", "cpu", L10n.t("palette.action.goModels"), nil,
         {
           settingsTab = .models
           onSelectDestination(.settings)
         }
       ),
       (
-        "连接 凭据库 密钥 管理 vault connections credentials", "key", "打开凭据管理面板", nil,
+        "vault connections credentials key", "key", L10n.t("palette.action.openCredentials"), nil,
         {
           ForgeWindowRouter.shared.send(.openCredentialVault)
         }
       ),
       (
-        "安全扫描 权限 授权策略矩阵 policy security permissions", "checkmark.shield", "前往 权限与安全 / 运行本地安全扫描",
+        "policy security permissions scan", "checkmark.shield", L10n.t("palette.action.runSecurityScan"),
         nil,
         {
           settingsTab = .security
@@ -107,21 +107,21 @@ extension ForgeCommandPaletteOverlay {
         }
       ),
       (
-        "用量 预算 费用 额度 token usage budget", "chart.bar", "前往 用量与预算设置", nil,
+        "token usage budget quota", "chart.bar", L10n.t("palette.action.goUsage"), nil,
         {
           settingsTab = .usage
           onSelectDestination(.settings)
         }
       ),
       (
-        "数据 备份 恢复 灾备 backup restore data", "externaldrive", "前往 数据与全局备份", nil,
+        "backup restore data export", "externaldrive", L10n.t("palette.action.goBackup"), nil,
         {
           settingsTab = .backup
           onSelectDestination(.settings)
         }
       ),
       (
-        "运行环境 诊断 清理 runtime cleanup advanced", "stethoscope", "前往 高级与运行环境诊断", nil,
+        "runtime diagnostics cleanup advanced", "stethoscope", L10n.t("palette.action.goRuntime"), nil,
         {
           settingsTab = .runtime
           onSelectDestination(.settings)

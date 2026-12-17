@@ -41,7 +41,7 @@ struct ForgeSidebarToolsSection: View {
           }
         } label: {
           HStack(spacing: 5) {
-            Text("子系统")
+            Text(L10n.t("sidebar.subsystems"))
               .font(.system(size: 11, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
             ForgeIcon(subsystemsExpanded ? .chevronDown : .chevronRight, size: 9)
@@ -62,7 +62,7 @@ struct ForgeSidebarToolsSection: View {
             .forgeHoverFill(cornerRadius: 6)
         }
         .buttonStyle(.plain)
-        .help("打开扩展中心管理子系统")
+        .help(L10n.t("sidebar.manageSubsystemsHelp"))
       }
       .padding(.horizontal, 10)
       .padding(.top, 10)
@@ -108,7 +108,7 @@ struct ForgeSidebarToolsSection: View {
       }
     } label: {
       HStack(spacing: 5) {
-        Text("更多资源")
+        Text(L10n.t("sidebar.moreResources"))
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         ForgeIcon(showLibrary ? .chevronDown : .chevronRight, size: 9)
@@ -196,7 +196,7 @@ struct ForgeSidebarProjectsSection: View {
           }
         } label: {
           HStack(spacing: 5) {
-            Text("项目")
+            Text(L10n.t("sidebar.projects"))
               .font(.system(size: 11, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
             ForgeIcon(expanded ? .chevronDown : .chevronRight, size: 9)
@@ -217,7 +217,7 @@ struct ForgeSidebarProjectsSection: View {
             .forgeHoverFill(cornerRadius: 6)
         }
         .buttonStyle(.plain)
-        .help("添加本地工作区")
+        .help(L10n.t("sidebar.addLocalWorkspaceHelp"))
       }
       .padding(.horizontal, 10)
       .padding(.top, 10)
@@ -233,7 +233,7 @@ struct ForgeSidebarProjectsSection: View {
               ForgeIcon(.folder, size: ForgeRhythm.compactIconSize)
                 .foregroundStyle(theme.ink.tertiary.color)
                 .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
-              Text("添加本地项目…")
+              Text(L10n.t("sidebar.addLocalProjectPlaceholder"))
                 .font(.system(size: ForgeRhythm.compactTextSize))
                 .foregroundStyle(theme.ink.tertiary.color)
               Spacer(minLength: 0)
@@ -366,7 +366,7 @@ private struct ForgeSidebarProjectRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("更多操作")
+        .help(L10n.t("common.moreActions"))
         .popover(isPresented: $isActionOpen, arrowEdge: .trailing) {
           ForgeProjectActionPopover(
             project: project,
@@ -403,10 +403,10 @@ struct SettingsSidebarPreferencesRow: View {
 
       HStack(spacing: 16) {
         VStack(alignment: .leading, spacing: 3) {
-          Text("侧栏显示项目 (Projects)")
+          Text(L10n.t("settings.sidebarProjects.title"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
-          Text("默认隐藏侧栏中的项目分组；开启后可在侧栏直接浏览并切换本地代码项目。")
+          Text(L10n.t("settings.sidebarProjects.subtitle"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }

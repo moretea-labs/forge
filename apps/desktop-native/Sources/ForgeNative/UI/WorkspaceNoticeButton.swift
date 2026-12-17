@@ -17,10 +17,10 @@ struct WorkspaceNoticeButton: View {
           .forgeHoverFill(cornerRadius: 6)
       }
       .buttonStyle(.plain)
-      .help("查看提醒")
+      .help(L10n.t("sidebar.noticeHelp"))
       .popover(isPresented: $noticePopoverShown, arrowEdge: .trailing) {
         VStack(alignment: .leading, spacing: 8) {
-          Text("工作区提醒")
+          Text(L10n.t("sidebar.noticeTitle"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Text(error)
@@ -29,7 +29,7 @@ struct WorkspaceNoticeButton: View {
             .fixedSize(horizontal: false, vertical: true)
           HStack {
             Spacer()
-            Button("清除") {
+            Button(L10n.t("common.clear")) {
               self.error = nil
               noticePopoverShown = false
             }

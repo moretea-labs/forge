@@ -56,7 +56,9 @@ final class AutomationScopeTests: XCTestCase {
 
   func testAutomationOwnsSchedules() {
     XCTAssertEqual(AutomationTab.allCases, [.workflows, .schedules])
-    XCTAssertEqual(DetaillessDestination.workflows.title, "自动化")
+    XCTAssertEqual(DetaillessDestination.workflows.title, L10n.t("nav.workflows"))
+    XCTAssertEqual(L10n.t("nav.workflows", language: .zhHans), "自动化")
+    XCTAssertEqual(L10n.t("nav.workflows", language: .en), "Automation")
     XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .delivered])
   }
 }

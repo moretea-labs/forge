@@ -57,12 +57,38 @@ cp apps/desktop-native/bridge/target/release/forge-desktop "$TMP/Contents/MacOS/
 cp apps/desktop-native/bridge/icons/icon.icns "$TMP/Contents/Resources/icon.icns"
 cp apps/desktop-native/bridge/resources/forge-local-tool.mjs "$TMP/Contents/Resources/forge-local-tool.mjs"
 
+RESOURCE_BUNDLE="apps/desktop-native/.build/out/Products/Release/ForgeNative_ForgeNative.bundle"
+if [ ! -d "$RESOURCE_BUNDLE" ]; then
+  SWIFT_BIN_DIR="$(swift build -c release --package-path apps/desktop-native --show-bin-path)"
+  RESOURCE_BUNDLE="$SWIFT_BIN_DIR/ForgeNative_ForgeNative.bundle"
+fi
+if [ ! -d "$RESOURCE_BUNDLE" ]; then
+  echo "Forge localization resource bundle missing: $RESOURCE_BUNDLE" >&2
+  exit 1
+fi
+cp -R "$RESOURCE_BUNDLE" "$TMP/Contents/Resources/ForgeNative_ForgeNative.bundle"
+
+mkdir -p "$TMP/Contents/Resources/zh-Hans.lproj" "$TMP/Contents/Resources/en.lproj"
+cat >"$TMP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'STRINGS'
+"NSMicrophoneUsageDescription" = "用于将语音转写到 Forge Agent 消息草稿，不会自动发送。";
+"NSSpeechRecognitionUsageDescription" = "用于将语音转写到 Forge Agent 消息草稿，发送前可编辑。";
+STRINGS
+cat >"$TMP/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
+"NSMicrophoneUsageDescription" = "Used to transcribe voice input into a Forge Agent message draft without sending automatically.";
+"NSSpeechRecognitionUsageDescription" = "Used to transcribe voice input into a Forge Agent message draft that you can edit before sending.";
+STRINGS
+
 cat >"$TMP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>zh-Hans</string>
+    <string>en</string>
+  </array>
   <key>CFBundleDisplayName</key><string>Forge</string>
   <key>CFBundleExecutable</key><string>Forge</string>
   <key>CFBundleIconFile</key><string>icon.icns</string>
@@ -70,8 +96,8 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.47</string>
-  <key>CFBundleVersion</key><string>0.1.47</string>
+  <key>CFBundleShortVersionString</key><string>0.1.48</string>
+  <key>CFBundleVersion</key><string>0.1.48</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>

@@ -154,7 +154,7 @@ extension ForgeShellView {
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
-    panel.prompt = "添加项目"
+    panel.prompt = L10n.t("nav.addProject")
     if panel.runModal() == .OK, let url = panel.url {
       Task { await model.registerProject(path: url.path, openConversation: false) }
     }

@@ -31,6 +31,13 @@
 - **渲染与 Store 订阅纪律**：禁止在 `body` 内创建 Combine publisher 或重复解析 JSON/HTML；高频输入（⌘K 搜索词、草稿、地址栏）须局部化并做 80–150ms 防抖；拆分领域子 Store 移除根 `@ObservedObject` 时必须逐项核对读取属性归属，避免静默失去响应。
 - **懒加载与 SQLite 安全不变量**：未加载/已逐出 stub（`!loadedThreadIds.contains(id)`）严禁写入 payload 文件；空判断用 `hasMessages`；复制会话须重生成消息主键；SQLite 批量写入在单事务内复用 prepared statements，只读连接设 `busy_timeout`，`LIKE` 回退转义 `%`/`_`/`\`；并发本地 JSON 写入使用唯一原子临时文件加写锁。
 
+## 双语国际化与禁止硬编码规范（`zh-Hans` / `en`）
+
+- **禁止新增硬编码 UI 文案**：所有用户可见字符串（标题、按钮、菜单、占位符、Tooltip、状态标签、空态、错误提示）必须通过 `L10n.t("domain.key")` 或带格式参数的 `L10n.t("domain.key", arg...)` 引用，严禁在 Swift 源码中直接写死中文或英文界面文案。
+- **双语资源 1:1 对齐**：新增或修改任何文案 Key 时，必须在 `Sources/ForgeNative/Resources/zh-Hans.lproj/Localizable.strings` 与 `Sources/ForgeNative/Resources/en.lproj/Localizable.strings` 中同步维护成对条目，禁止空值、重复 Key 或单语缺漏；Key 统一采用小写点分域命名（`common.*`、`nav.*`、`settings.*`、`sidebar.*`、`shell.*`、`palette.*`、`menubar.*`、`bot.*`、`agent.*`、`tasks.*`、`workflow.*`、`extensions.*`、`browser.*`）。
+- **实时语言切换与枚举设计**：界面语言由 `ForgeLanguageStore.shared`（支持「跟随系统 / 简体中文 / English」，经 `\.locale` 与 `\.forgeLocaleId` 环境值透传）实时驱动，切换无需重启；枚举类（如 `SettingsTab`、`CommandPaletteCategory`、`DetaillessDestination`）的 `rawValue` 必须使用稳定 ASCII 标识符，展示文案统一通过计算属性 `title` 读取 `L10n.t(...)`。
+- **测试写法与自动防回退门禁**：契约测试不得通过 `source.contains("中文文案")` 断言硬编码字面量，应改为校验本地化 Key 或运行时 `L10n.t(..., language: .zhHans / .en)` 解析结果。`ForgeLocalizationTests` 强制校验中英双表 100% 键一致性与运行时切换；`ForgeArchitectureGovernanceTests.testHardcodedChineseStringLiteralRatchet` 为只降不升棘轮门禁，每次存量迁移后必须同步下调上限直至清零。
+
 ## 变更验证
 
 用 swift test --package-path apps/desktop-native 验证状态、消息归属、导航及布局约束。ForgeArchitectureGovernanceTests 检查观察范围、零主线程同步 JSON 写盘（全部经 ThreadPersistenceActor 串行执行）、禁自然语言关键词拦截（HL-03，仅保留显式 slash/按钮本地确定性路由）、全局 busy 扩散上限（HL-02）、进程入口和文件规模。新 ForgeNative、ForgeExtensionHost 文件默认最多 500 行，既有文件遵守各自上限。Rust 使用 cargo test --release --locked --manifest-path apps/desktop-native/bridge/Cargo.toml。

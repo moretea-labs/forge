@@ -1,22 +1,43 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-  case general = "外观与通用"
-  case bot = "Bot 协作"
-  case models = "模型与路由"
-  case credentials = "连接与凭据"
-  case security = "权限与安全"
-  case usage = "用量与预算"
-  case backup = "数据与备份"
-  case runtime = "高级与运行环境"
+  case general
+  case bot
+  case models
+  case credentials
+  case security
+  case usage
+  case backup
+  case runtime
   var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .general: return L10n.t("settings.tab.general")
+    case .bot: return L10n.t("settings.tab.bot")
+    case .models: return L10n.t("settings.tab.models")
+    case .credentials: return L10n.t("settings.tab.credentials")
+    case .security: return L10n.t("settings.tab.security")
+    case .usage: return L10n.t("settings.tab.usage")
+    case .backup: return L10n.t("settings.tab.backup")
+    case .runtime: return L10n.t("settings.tab.runtime")
+    }
+  }
 }
 
 private enum SettingsNavGroup: String, CaseIterable, Identifiable {
-  case general = "基础与协作"
-  case aiAndConnections = "模型与连接"
-  case securityAndSystem = "权限与系统"
+  case general
+  case aiAndConnections
+  case securityAndSystem
   var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .general: return L10n.t("settings.group.general")
+    case .aiAndConnections: return L10n.t("settings.group.aiAndConnections")
+    case .securityAndSystem: return L10n.t("settings.group.securityAndSystem")
+    }
+  }
 }
 
 extension SettingsTab {
@@ -47,30 +68,32 @@ extension SettingsTab {
   fileprivate var searchKeywords: String {
     switch self {
     case .general:
-      return "外观 主题 亮色 暗色 通用 theme appearance general"
+      return "theme appearance general language locale color"
     case .bot:
-      return "bot agent 协作 委托 托管 spotlight 快捷键 菜单栏 语音 草稿 mode delegation"
+      return "bot agent collaboration delegation spotlight shortcut menubar voice draft mode"
     case .models:
-      return "模型 路由 编排 服务 api key provider routing auto model fallback"
+      return "model routing orchestration provider api key auto fallback"
     case .credentials:
-      return "连接 凭据 密钥 账号 登录 oauth vault credential token session mfa connections"
+      return "connection credential secret account login oauth vault token session mfa"
     case .security:
-      return "权限 授权 安全 策略 矩阵 扫描 审批 请求确认 完全访问 policy security scan permissions"
+      return "permission authorization security policy matrix scan approval full access"
     case .usage:
-      return "用量 统计 预算 费用 额度 token cost quota budget usage autopilot"
+      return "usage stats budget cost quota token autopilot"
     case .backup:
-      return "数据 备份 恢复 灾备 迁移 导出 backup restore export migration data"
+      return "data backup restore export migration"
     case .runtime:
-      return "高级 运行 环境 诊断 清理 缓存 连接 runtime diagnostics cleanup mcp advanced"
+      return "advanced runtime diagnostics cleanup cache mcp"
     }
   }
 
   func matchesSearch(_ query: String) -> Bool {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty else { return true }
-    return rawValue.localizedCaseInsensitiveContains(q)
+    return title.localizedCaseInsensitiveContains(q)
+      || L10n.t("settings.tab.\(rawValue)", language: .zhHans).localizedCaseInsensitiveContains(q)
+      || L10n.t("settings.tab.\(rawValue)", language: .en).localizedCaseInsensitiveContains(q)
       || searchKeywords.localizedCaseInsensitiveContains(q)
-      || navGroup.rawValue.localizedCaseInsensitiveContains(q)
+      || navGroup.title.localizedCaseInsensitiveContains(q)
   }
 }
 
@@ -133,14 +156,14 @@ struct SettingsWorkspaceView: View {
         .forgeSidebarGlass(theme: theme)
 
       ForgePageShell(
-        title: tab.rawValue,
+        title: tab.title,
         showHeaderDivider: true,
         reserveActivityCornerSpace: false,
         trailing: {
           if tab != .general && tab != .bot && tab != .usage {
             ForgeFlatIconButton(
               systemName: "arrow.clockwise",
-              helpText: "刷新",
+              helpText: L10n.t("common.refresh"),
               isLoading: isCurrentTabLoading
             ) {
               Task { await loadDataForTab(tab) }
@@ -212,7 +235,7 @@ struct SettingsWorkspaceView: View {
             .scaleEffect(x: -1, y: 1)
             .foregroundStyle(theme.ink.secondary.color)
             .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox)
-          Text("返回应用")
+          Text(L10n.t("settings.backToApp"))
             .font(.system(size: ForgeRhythm.navTextSize, weight: .medium))
             .foregroundStyle(theme.ink.primary.color)
           Spacer(minLength: 4)
@@ -225,10 +248,10 @@ struct SettingsWorkspaceView: View {
       .forgeHoverFill(cornerRadius: theme.radii.control)
       .padding(.horizontal, 8)
       .padding(.top, 40)
-      .help("返回应用 (⌘,)")
+      .help(L10n.t("settings.backToAppHelp"))
       .accessibilityIdentifier("settings.backToApp")
 
-      ForgeSearchField(placeholder: "搜索设置…", text: $settingsSearchQuery)
+      ForgeSearchField(placeholder: L10n.t("settings.searchPlaceholder"), text: $settingsSearchQuery)
         .onSubmit {
           if let first = matches.first {
             tab = first
@@ -242,7 +265,7 @@ struct SettingsWorkspaceView: View {
         VStack(alignment: .leading, spacing: 16) {
           if trimmed.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-              Text("当前助手")
+              Text(L10n.t("settings.currentAssistant"))
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(theme.ink.tertiary.color)
                 .padding(.horizontal, 10)
@@ -277,11 +300,11 @@ struct SettingsWorkspaceView: View {
 
           if matches.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-              Text("未找到与「\(trimmed)」匹配的设置项。")
+              Text(L10n.t("settings.noSearchMatches", trimmed))
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.ink.tertiary.color)
                 .fixedSize(horizontal: false, vertical: true)
-              Button("清空搜索") {
+              Button(L10n.t("common.clearSearch")) {
                 settingsSearchQuery = ""
               }
               .buttonStyle(.forgeSecondary)
@@ -293,7 +316,7 @@ struct SettingsWorkspaceView: View {
               let groupTabs = matches.filter { $0.navGroup == group }
               if !groupTabs.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(group.rawValue)
+                  Text(group.title)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(theme.ink.tertiary.color)
                     .padding(.horizontal, 10)
@@ -358,7 +381,7 @@ private struct SettingsNavRow: View {
         ForgeIcon(systemName: item.systemSymbol, size: ForgeRhythm.navIconSize)
           .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
           .frame(width: ForgeRhythm.navIconBox, height: ForgeRhythm.navIconBox, alignment: .center)
-        Text(item.rawValue)
+        Text(item.title)
           .font(.system(size: ForgeRhythm.navTextSize, weight: isSelected ? .medium : .regular))
           .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
           .lineLimit(1)

@@ -74,7 +74,7 @@ final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
     button.target = self
     button.action = #selector(togglePopover(_:))
     button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-    button.toolTip = "Forge 任务与状态预览"
+    button.toolTip = L10n.t("menubar.tooltip")
 
     let hoverView = StatusItemHoverView(frame: button.bounds)
     hoverView.autoresizingMask = [.width, .height]
@@ -313,6 +313,7 @@ final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
 private struct ForgeMenuBarPopoverHostView: View {
   let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  @ObservedObject var languageStore = ForgeLanguageStore.shared
   @Environment(\.colorScheme) private var systemColorScheme
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
   let onOpenSpotlight: () -> Void
@@ -340,7 +341,10 @@ private struct ForgeMenuBarPopoverHostView: View {
       onOpenSpotlight: onOpenSpotlight
     )
     .environment(\.forgeTheme, activeTheme)
+    .environment(\.locale, languageStore.resolvedLocale)
+    .environment(\.forgeLocaleId, languageStore.resolvedLocaleId)
     .environmentObject(appearanceStore)
+    .environmentObject(languageStore)
     .preferredColorScheme(appearanceStore.mode.colorScheme)
   }
 }

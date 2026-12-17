@@ -25,6 +25,7 @@ struct ForgeShellView: View {
   @State private var scopeRevision: UInt64 = 0
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeLocaleId) private var localeId
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @SceneStorage("forge.v3.destination") var destinationRaw = DetaillessDestination.bot
@@ -174,7 +175,7 @@ struct ForgeShellView: View {
             selectDestination(target)
           },
           onContinueInBot: {
-            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "内置浏览器")
+            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: L10n.t("shell.context.builtinBrowser"))
           }
         )
 
@@ -214,8 +215,8 @@ struct ForgeShellView: View {
               activityReturnMessageId = nil
               activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(
-                prompt: "继续查看并推进任务 \(itemId)",
-                contextTitle: "活动"
+                prompt: L10n.t("shell.continueTaskPrompt", itemId),
+                contextTitle: L10n.t("shell.context.activity")
               )
             }
           )
@@ -347,6 +348,7 @@ struct ForgeShellView: View {
 
   var body: some View {
     let _ = scopeRevision
+    let _ = localeId
     navigationSurface
       .overlay(alignment: .topTrailing) {
         if rightRailPane == .none && showsGlobalActivityCorner {

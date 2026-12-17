@@ -20,7 +20,7 @@ struct ShellHistoryButtons: View {
     }
     .buttonStyle(.plain)
     .disabled(backDisabled)
-    .help("返回上一视图")
+    .help(L10n.t("nav.backHelp"))
     .accessibilityIdentifier(backID)
 
     Button(action: navigateForward) {
@@ -34,7 +34,7 @@ struct ShellHistoryButtons: View {
     }
     .buttonStyle(.plain)
     .disabled(forwardDisabled)
-    .help("前进下一视图")
+    .help(L10n.t("nav.forwardHelp"))
     .accessibilityIdentifier(forwardID)
   }
 }

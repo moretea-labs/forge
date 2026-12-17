@@ -27,7 +27,7 @@ struct ForgeShellDestinationSurface: View {
         model: model,
         subsystemId: subsystemId,
         sidebarCollapsed: $sidebarCollapsed,
-        returnLabel: destination == .plugins ? "返回扩展中心" : "关闭子系统",
+        returnLabel: destination == .plugins ? L10n.t("nav.returnToExtensions") : L10n.t("nav.closeSubsystem"),
         onClose: {
           activeSubsystemId = nil
           if backHistory.last?.subsystemId == nil && backHistory.last?.destination == destination {
@@ -46,7 +46,7 @@ struct ForgeShellDestinationSurface: View {
         RequirementsWorkspaceView(
           model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId,
           onContinueInBot: {
-            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: "任务")
+            summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: L10n.t("nav.requirements"))
           })
       case .project:
         ProjectWorkspaceView(
@@ -60,7 +60,7 @@ struct ForgeShellDestinationSurface: View {
           onRemoveProject: { repoId in model.removeProjectFromList(repoId) },
           onAddLocalProject: onAddLocalProject,
           onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "项目")
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("shell.context.project"))
           }
         )
       case .browser:
@@ -68,7 +68,7 @@ struct ForgeShellDestinationSurface: View {
           store: ForgeBrowserStore.shared,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "浏览器")
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("nav.browser"))
           }
         )
       case .workflows:
@@ -81,7 +81,7 @@ struct ForgeShellDestinationSurface: View {
           tab: $automationTab,
           sidebarCollapsed: $sidebarCollapsed,
           onContinueInBot: { prompt in
-            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: "工作流")
+            summonBotRequest = ForgeBotSummonRequest(prompt: prompt, contextTitle: L10n.t("shell.context.workflow"))
           }
         )
       case .knowledge:

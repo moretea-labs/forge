@@ -1,0 +1,181 @@
+/* Forge Desktop - Simplified Chinese (zh-Hans) */
+
+/* Common */
+"common.all" = "全部";
+"common.clear" = "清除";
+"common.clearShort" = "清空";
+"common.clearSearch" = "清空搜索";
+"common.current" = "当前";
+"common.example" = "示例";
+"common.moreActions" = "更多操作";
+"common.refresh" = "刷新";
+
+/* Language */
+"language.title" = "界面语言";
+"language.subtitle" = "切换应用显示语言，即时生效无需重启。";
+"language.system" = "跟随系统";
+
+/* Appearance */
+"appearance.title" = "外观";
+"appearance.subtitle" = "选择浅色、深色或跟随系统外观。";
+"appearance.system" = "跟随系统";
+"appearance.light" = "亮色";
+"appearance.dark" = "暗色";
+"appearance.primaryButtonColor" = "主按钮颜色";
+"appearance.primaryButtonColorSubtitle" = "自定义应用内主要操作按钮的强调色。";
+"appearance.customPrimaryButtonColorHelp" = "自定义主按钮颜色";
+"appearance.preset.monochrome" = "经典黑白";
+"appearance.preset.cobalt" = "钴蓝";
+"appearance.preset.emerald" = "翠绿";
+"appearance.preset.violet" = "靛紫";
+"appearance.preset.amber" = "琥珀";
+"appearance.preset.rose" = "玫瑰";
+"appearance.preset.custom" = "自定义";
+
+/* Navigation & App Menu */
+"nav.menu.title" = "导航";
+"nav.bot" = "对话";
+"nav.requirements" = "任务";
+"nav.workflows" = "自动化";
+"nav.project" = "工作区";
+"nav.browser" = "浏览器";
+"nav.knowledge" = "知识";
+"nav.plugins" = "扩展";
+"nav.settings" = "设置";
+"nav.settingsEllipsis" = "设置…";
+"nav.newChat" = "新对话";
+"nav.newChatShortcut" = "新对话 (⌘N)";
+"nav.commandPalette" = "命令面板";
+"nav.commandPaletteShortcut" = "命令面板 (⌘K)";
+"nav.botSpotlight" = "Bot Spotlight";
+"nav.liveActivity" = "实时活动";
+"nav.browserSplit" = "右侧浏览器栏";
+"nav.toggleSidebar" = "切换侧栏";
+"nav.toggleClientMode" = "切换 Bot / Agent 模式";
+"nav.toggleInspector" = "切换检查栏";
+"nav.fullscreenBrowser" = "全屏浏览器";
+"nav.usage" = "用量";
+"nav.refreshWorkspace" = "刷新工作区";
+"nav.backHelp" = "返回上一视图";
+"nav.forwardHelp" = "前进下一视图";
+"nav.expandSidebarHelp" = "展开侧栏 (⌘\\)";
+"nav.collapseSidebarHelp" = "收起侧栏 (⌘\\)";
+"nav.returnToExtensions" = "返回扩展中心";
+"nav.closeSubsystem" = "关闭子系统";
+"nav.addProject" = "添加项目";
+
+/* Settings Workspace */
+"settings.tab.general" = "外观与通用";
+"settings.tab.bot" = "Bot 协作";
+"settings.tab.models" = "模型与路由";
+"settings.tab.credentials" = "连接与凭据";
+"settings.tab.security" = "权限与安全";
+"settings.tab.usage" = "用量与预算";
+"settings.tab.backup" = "数据与备份";
+"settings.tab.runtime" = "高级与运行环境";
+"settings.group.general" = "基础与协作";
+"settings.group.aiAndConnections" = "模型与连接";
+"settings.group.securityAndSystem" = "权限与系统";
+"settings.backToApp" = "返回应用";
+"settings.backToAppHelp" = "返回应用 (⌘,)";
+"settings.searchPlaceholder" = "搜索设置…";
+"settings.currentAssistant" = "当前助手";
+"settings.noSearchMatches" = "未找到与「%@」匹配的设置项。";
+"settings.sidebarProjects.title" = "侧栏显示项目 (Projects)";
+"settings.sidebarProjects.subtitle" = "默认隐藏侧栏中的项目分组；开启后可在侧栏直接浏览并切换本地代码项目。";
+
+/* Sidebar */
+"sidebar.subsystems" = "子系统";
+"sidebar.manageSubsystemsHelp" = "打开扩展中心管理子系统";
+"sidebar.moreResources" = "更多资源";
+"sidebar.projects" = "项目";
+"sidebar.addLocalWorkspaceHelp" = "添加本地工作区";
+"sidebar.addLocalProjectPlaceholder" = "添加本地项目…";
+"sidebar.botSwitcherHelp" = "切换 Bot 实例或进入 Bot 管理（按 Bot 隔离对话）";
+"sidebar.manageAllBots" = "管理全部 Bot…";
+"sidebar.createBot" = "新建 Bot";
+"sidebar.manageBots" = "管理 Bot 实例";
+"sidebar.pinned" = "已置顶";
+"sidebar.recentChats" = "最近对话";
+"sidebar.noHistoryChats" = "暂无历史对话";
+"sidebar.noOtherRecentChats" = "暂无其他近期对话";
+"sidebar.expandMoreChats" = "展开其余 %d 条";
+"sidebar.searchAllChatsHelp" = "在命令面板中搜索全部对话 (⌘K)";
+"sidebar.renamePlaceholder" = "输入对话标题…";
+"sidebar.exportFailed" = "导出对话失败：%@";
+"sidebar.noticeHelp" = "查看提醒";
+"sidebar.noticeTitle" = "工作区提醒";
+
+/* Shell Micro Views */
+"shell.returnToBot" = "返回 %@";
+"shell.returnToBotHelp" = "返回原 Bot 对话锚点";
+"shell.botInstances" = "Bot 实例";
+"shell.botIsolationHint" = "对话与配置隔离";
+"shell.editBotHelp" = "编辑 Bot 配置";
+"shell.threadHistory" = "历史对话";
+"shell.pendingDecisions" = "待处理决策";
+"shell.recentChatsForBot" = "%@ · 最近对话";
+"shell.filterBotChatsPlaceholder" = "筛选当前 Bot 对话…";
+"shell.noMatchingChats" = "暂无匹配对话";
+"shell.continueTaskPrompt" = "继续查看并推进任务 %@";
+"shell.context.builtinBrowser" = "内置浏览器";
+"shell.context.activity" = "活动";
+"shell.context.workflow" = "工作流";
+"shell.context.project" = "项目";
+
+/* Command Palette */
+"palette.category.all" = "全部";
+"palette.category.chats" = "对话";
+"palette.category.actions" = "操作";
+"palette.category.projects" = "工作区";
+"palette.category.navigation" = "导航";
+"palette.searchPlaceholder" = "搜索对话、快捷操作、工作区或页面…";
+"palette.noMatches" = "未找到与「%@」匹配的入口";
+"palette.handOffToBot" = "交给 Bot 处理 ↩";
+"palette.keyboardHint" = "↑↓ 选择 · ⏎ 打开";
+"palette.section.quickActions" = "快捷操作";
+"palette.section.recentChats" = "最近对话";
+"palette.section.matchedChats" = "匹配对话";
+"palette.section.historyHits" = "历史消息命中";
+"palette.section.workspaces" = "工作区";
+"palette.section.tasks" = "任务";
+"palette.section.subsystems" = "子系统";
+"palette.section.navigation" = "导航";
+"palette.section.yourAssistants" = "你的助手";
+"palette.openSubsystem" = "打开子系统 · %@";
+"palette.goTo" = "前往 %@";
+"palette.historyChat" = "历史对话";
+"palette.action.newChat" = "新建对话";
+"palette.action.toggleBrowserSplit" = "打开 / 收起右侧浏览器栏";
+"palette.action.newBrowserTab" = "右侧浏览器 · 新建标签页";
+"palette.action.fullscreenBrowser" = "全屏打开内置浏览器";
+"palette.action.openSettings" = "打开应用设置";
+"palette.action.openTasks" = "打开任务管理";
+"palette.action.manageWorkspaces" = "管理已注册工作区目录";
+"palette.action.toggleTheme" = "切换亮色 / 暗色主题";
+"palette.action.goSchedules" = "前往 定时任务调度";
+"palette.action.goComponents" = "前往 扩展 · 组件库";
+"palette.action.goSubsystems" = "前往 扩展 · 子系统目录";
+"palette.action.manageBots" = "管理 Bot 实例与多 Bot 隔离设置";
+"palette.action.createBot" = "新建独立 Bot 实例";
+"palette.action.goModels" = "前往 模型与路由设置";
+"palette.action.openCredentials" = "打开凭据管理面板";
+"palette.action.runSecurityScan" = "前往 权限与安全 / 运行本地安全扫描";
+"palette.action.goUsage" = "前往 用量与预算设置";
+"palette.action.goBackup" = "前往 数据与全局备份";
+"palette.action.goRuntime" = "前往 高级与运行环境诊断";
+
+/* Menu Bar */
+"menubar.tooltip" = "Forge 任务与状态预览";
+"menubar.title" = "Forge 状态";
+"menubar.status.running" = "执行中";
+"menubar.status.pendingCount" = "待确认 %d";
+"menubar.status.idle" = "空闲";
+"menubar.spotlightHelp" = "唤醒 Bot Spotlight (⌥Space)";
+"menubar.mainWindow" = "主窗口";
+"menubar.runningMultiple" = "Bot 对话执行中 (%d)";
+"menubar.currentBotChat" = "Bot 当前对话";
+"menubar.processing" = "正在处理中…";
+"menubar.activeTasks" = "活跃任务 (%d)";
+"menubar.pendingDecisions" = "待我确认 (%d)";
+"menubar.empty" = "当前没有运行中或待确认任务";

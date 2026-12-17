@@ -2,12 +2,22 @@ import ForgeExtensionHost
 import SwiftUI
 
 enum CommandPaletteCategory: String, CaseIterable, Identifiable {
-  case all = "全部"
-  case chats = "对话"
-  case actions = "操作"
-  case projects = "工作区"
-  case navigation = "导航"
+  case all
+  case chats
+  case actions
+  case projects
+  case navigation
   var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .all: return L10n.t("palette.category.all")
+    case .chats: return L10n.t("palette.category.chats")
+    case .actions: return L10n.t("palette.category.actions")
+    case .projects: return L10n.t("palette.category.projects")
+    case .navigation: return L10n.t("palette.category.navigation")
+    }
+  }
 }
 
 struct CommandPaletteEntry: Identifiable {
@@ -79,7 +89,7 @@ struct ForgeCommandPaletteOverlay: View {
         HStack(spacing: 8) {
           ForgeIcon(systemName: "magnifyingglass", size: 13.5)
             .foregroundStyle(theme.ink.tertiary.color)
-          TextField("搜索对话、快捷操作、工作区或页面…", text: $commandQuery)
+          TextField(L10n.t("palette.searchPlaceholder"), text: $commandQuery)
             .textFieldStyle(.plain)
             .font(.system(size: 13.5))
             .foregroundStyle(theme.ink.primary.color)
@@ -97,7 +107,7 @@ struct ForgeCommandPaletteOverlay: View {
                 if !raw.isEmpty {
                   isPresented = false
                   ForgeWindowRouter.shared.summonBot(
-                    ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板"))
+                    ForgeBotSummonRequest(prompt: raw, contextTitle: L10n.t("nav.commandPalette")))
                 }
               }
             }
@@ -145,19 +155,19 @@ struct ForgeCommandPaletteOverlay: View {
               if entries.isEmpty {
                 let raw = commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 HStack(spacing: 8) {
-                  Text("未找到与「\(raw)」匹配的入口")
+                  Text(L10n.t("palette.noMatches", raw))
                     .font(.system(size: 12))
                     .foregroundStyle(theme.ink.tertiary.color)
                   Spacer()
                   if !raw.isEmpty {
-                    Button("交给 Bot 处理 ↩") {
+                    Button(L10n.t("palette.handOffToBot")) {
                       isPresented = false
                       ForgeWindowRouter.shared.summonBot(
-                        ForgeBotSummonRequest(prompt: raw, contextTitle: "命令面板"))
+                        ForgeBotSummonRequest(prompt: raw, contextTitle: L10n.t("nav.commandPalette")))
                     }
                     .buttonStyle(.forgePrimary)
                   }
-                  Button("清空") {
+                  Button(L10n.t("common.clearShort")) {
                     commandQuery = ""
                     category = .all
                   }
@@ -202,7 +212,7 @@ struct ForgeCommandPaletteOverlay: View {
             Button {
               category = tab
             } label: {
-              Text(tab.rawValue)
+              Text(tab.title)
                 .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.secondary.color)
                 .padding(.horizontal, 10)
@@ -216,7 +226,7 @@ struct ForgeCommandPaletteOverlay: View {
             .buttonStyle(.plain)
           }
           Spacer()
-          Text("↑↓ 选择 · ⏎ 打开")
+          Text(L10n.t("palette.keyboardHint"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }

@@ -9,6 +9,7 @@ struct ForgeMenuBarPopoverView: View {
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
+  @Environment(\.forgeLocaleId) private var localeId
   let onOpenMainWindow: (DetaillessDestination, String?) -> Void
   let onOpenSpotlight: () -> Void
 
@@ -27,6 +28,7 @@ struct ForgeMenuBarPopoverView: View {
 
   var body: some View {
     let _ = scopeRevision
+    let _ = localeId
     let activeTasks = workspace.cachedScopedActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
@@ -34,16 +36,16 @@ struct ForgeMenuBarPopoverView: View {
     let hasRunningExecution = executionRegistry.hasAnyRunning
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
-        Text("Forge 状态")
+        Text(L10n.t("menubar.title"))
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
         if hasRunningExecution || activeTasks.contains(where: { $0.actuallyRunning }) {
-          ForgeMetaBadge(text: "执行中", tone: .caution, showDot: true)
+          ForgeMetaBadge(text: L10n.t("menubar.status.running"), tone: .caution, showDot: true)
         } else if !pendingDecisions.isEmpty {
-          ForgeMetaBadge(text: "待确认 \(pendingDecisions.count)", tone: .caution, showDot: true)
+          ForgeMetaBadge(text: L10n.t("menubar.status.pendingCount", pendingDecisions.count), tone: .caution, showDot: true)
         } else {
-          ForgeMetaBadge(text: "空闲", tone: .neutral)
+          ForgeMetaBadge(text: L10n.t("menubar.status.idle"), tone: .neutral)
         }
 
         Spacer()
@@ -57,9 +59,9 @@ struct ForgeMenuBarPopoverView: View {
             .forgeHoverFill(cornerRadius: 6)
         }
         .buttonStyle(.plain)
-        .help("唤醒 Bot Spotlight (⌥Space)")
+        .help(L10n.t("menubar.spotlightHelp"))
 
-        Button("主窗口") {
+        Button(L10n.t("menubar.mainWindow")) {
           onOpenMainWindow(.bot, nil)
         }
         .buttonStyle(.forgeSecondary)
@@ -86,8 +88,8 @@ struct ForgeMenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(
                     workspace.runningThreadIds.count > 1
-                      ? "Bot 对话执行中 (\(workspace.runningThreadIds.count))"
-                      : "Bot 当前对话"
+                      ? L10n.t("menubar.runningMultiple", workspace.runningThreadIds.count)
+                      : L10n.t("menubar.currentBotChat")
                   )
                   .font(.system(size: 12, weight: .medium))
                   .foregroundStyle(theme.ink.primary.color)
@@ -100,7 +102,7 @@ struct ForgeMenuBarPopoverView: View {
                       hasStreamedAnswer: !runningStream.streamedAnswer.trimmingCharacters(
                         in: .whitespacesAndNewlines
                       ).isEmpty
-                    ) ?? "正在处理中…"
+                    ) ?? L10n.t("menubar.processing")
                   )
                   .font(.system(size: 11))
                   .foregroundStyle(theme.ink.secondary.color)
@@ -122,7 +124,7 @@ struct ForgeMenuBarPopoverView: View {
           }
 
           if !activeTasks.isEmpty {
-            Text("活跃任务 (\(activeTasks.count))")
+            Text(L10n.t("menubar.activeTasks", activeTasks.count))
               .font(.system(size: 10.5, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
 
@@ -155,7 +157,7 @@ struct ForgeMenuBarPopoverView: View {
           }
 
           if !pendingDecisions.isEmpty {
-            Text("待我确认 (\(pendingDecisions.count))")
+            Text(L10n.t("menubar.pendingDecisions", pendingDecisions.count))
               .font(.system(size: 10.5, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(.top, 2)
@@ -181,7 +183,7 @@ struct ForgeMenuBarPopoverView: View {
           }
 
           if !hasRunningExecution && activeTasks.isEmpty && pendingDecisions.isEmpty {
-            Text("当前没有运行中或待确认任务")
+            Text(L10n.t("menubar.empty"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.tertiary.color)
               .frame(maxWidth: .infinity, alignment: .center)

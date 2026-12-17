@@ -1,18 +1,19 @@
 import SwiftUI
 
-/// General appearance, primary accent color, default mascot gallery, and sidebar preferences (#649 C06).
+/// General appearance, display language, primary accent color, default mascot gallery, and sidebar preferences (#649 C06).
 struct SettingsGeneralSection: View {
   @EnvironmentObject private var appearanceStore: ForgeAppearanceStore
+  @EnvironmentObject private var languageStore: ForgeLanguageStore
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       HStack(spacing: 16) {
         VStack(alignment: .leading, spacing: 3) {
-          Text("外观")
+          Text(L10n.t("appearance.title"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
-          Text("选择浅色、深色或跟随系统外观。")
+          Text(L10n.t("appearance.subtitle"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -30,10 +31,32 @@ struct SettingsGeneralSection: View {
 
       HStack(spacing: 16) {
         VStack(alignment: .leading, spacing: 3) {
-          Text("主按钮颜色")
+          Text(L10n.t("language.title"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
-          Text("自定义应用内主要操作按钮的强调色。")
+          Text(L10n.t("language.subtitle"))
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Spacer()
+        ForgeSegmentedControl(
+          options: ForgeAppLanguage.allCases,
+          selection: $languageStore.language,
+          title: { $0.title }
+        )
+        .accessibilityIdentifier("settings.general.languagePicker")
+      }
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color.opacity(0.6))
+        .frame(height: 0.5)
+
+      HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(L10n.t("appearance.primaryButtonColor"))
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+          Text(L10n.t("appearance.primaryButtonColorSubtitle"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -75,9 +98,9 @@ struct SettingsGeneralSection: View {
           ColorPicker("", selection: $appearanceStore.customSwiftUIColor, supportsOpacity: false)
             .labelsHidden()
             .frame(width: 24, height: 22)
-            .help("自定义主按钮颜色")
+            .help(L10n.t("appearance.customPrimaryButtonColorHelp"))
 
-          Button("示例") {}
+          Button(L10n.t("common.example")) {}
             .buttonStyle(.forgePrimary)
             .allowsHitTesting(false)
         }

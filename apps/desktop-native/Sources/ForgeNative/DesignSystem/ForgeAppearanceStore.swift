@@ -12,9 +12,9 @@ enum ForgeAppearanceMode: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .system: return "跟随系统"
-    case .light: return "亮色"
-    case .dark: return "暗色"
+    case .system: return L10n.t("appearance.system")
+    case .light: return L10n.t("appearance.light")
+    case .dark: return L10n.t("appearance.dark")
     }
   }
 
@@ -49,13 +49,13 @@ enum ForgeButtonColorPreset: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .monochrome: return "经典黑白"
-    case .cobalt: return "钴蓝"
-    case .emerald: return "翠绿"
-    case .violet: return "靛紫"
-    case .amber: return "琥珀"
-    case .rose: return "玫瑰"
-    case .custom: return "自定义"
+    case .monochrome: return L10n.t("appearance.preset.monochrome")
+    case .cobalt: return L10n.t("appearance.preset.cobalt")
+    case .emerald: return L10n.t("appearance.preset.emerald")
+    case .violet: return L10n.t("appearance.preset.violet")
+    case .amber: return L10n.t("appearance.preset.amber")
+    case .rose: return L10n.t("appearance.preset.rose")
+    case .custom: return L10n.t("appearance.preset.custom")
     }
   }
 

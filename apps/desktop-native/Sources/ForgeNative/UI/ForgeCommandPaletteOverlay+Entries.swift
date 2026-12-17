@@ -37,7 +37,7 @@ extension ForgeCommandPaletteOverlay {
         items.append(
           CommandPaletteEntry(
             id: "action.\(idx).\(action.title)",
-            section: "快捷操作",
+            section: L10n.t("palette.section.quickActions"),
             symbol: action.symbol,
             title: action.title,
             trailingTag: nil,
@@ -78,9 +78,9 @@ extension ForgeCommandPaletteOverlay {
         items.append(
           CommandPaletteEntry(
             id: "thread.\(thread.id)",
-            section: q.isEmpty ? "最近对话" : "匹配对话",
+            section: q.isEmpty ? L10n.t("palette.section.recentChats") : L10n.t("palette.section.matchedChats"),
             symbol: "bubble.left",
-            title: thread.title.isEmpty ? "新对话" : thread.title,
+            title: thread.title.isEmpty ? L10n.t("nav.newChat") : thread.title,
             trailingTag: combinedTag.isEmpty ? nil : combinedTag,
             shortcut: nil,
             statusDot: thread.isPinned == true || model.isThreadRunning(thread.id),
@@ -101,9 +101,9 @@ extension ForgeCommandPaletteOverlay {
           items.append(
             CommandPaletteEntry(
               id: "fts.\(hit.id)",
-              section: "历史消息命中",
+              section: L10n.t("palette.section.historyHits"),
               symbol: "text.magnifyingglass",
-              title: hit.title.isEmpty ? "历史对话" : hit.title,
+              title: hit.title.isEmpty ? L10n.t("palette.historyChat") : hit.title,
               trailingTag: snippet.isEmpty ? nil : String(snippet.prefix(48)),
               shortcut: nil,
               statusDot: model.isThreadRunning(hit.threadId),
@@ -132,7 +132,7 @@ extension ForgeCommandPaletteOverlay {
         items.append(
           CommandPaletteEntry(
             id: "project.\(project.repoId)",
-            section: "工作区",
+            section: L10n.t("palette.section.workspaces"),
             symbol: "folder",
             title: project.displayName,
             trailingTag: project.defaultBranch,
@@ -156,7 +156,7 @@ extension ForgeCommandPaletteOverlay {
           items.append(
             CommandPaletteEntry(
               id: "req.\(req.id)",
-              section: "任务",
+              section: L10n.t("palette.section.tasks"),
               symbol: "checklist",
               title: req.title,
               trailingTag: req.projectName ?? req.dimensions.primaryStatusLabel,
@@ -179,9 +179,9 @@ extension ForgeCommandPaletteOverlay {
         items.append(
           CommandPaletteEntry(
             id: "sub.\(sub.id)",
-            section: "子系统",
+            section: L10n.t("palette.section.subsystems"),
             symbol: "square.stack.3d.up",
-            title: "打开子系统 · \(sub.title)",
+            title: L10n.t("palette.openSubsystem", sub.title),
             trailingTag: nil,
             shortcut: nil,
             statusDot: false,
@@ -200,9 +200,9 @@ extension ForgeCommandPaletteOverlay {
           items.append(
             CommandPaletteEntry(
               id: "nav.\(dest.rawValue)",
-              section: "导航",
+              section: L10n.t("palette.section.navigation"),
               symbol: dest.systemSymbol,
-              title: "前往 \(dest.title)",
+              title: L10n.t("palette.goTo", dest.title),
               trailingTag: nil,
               shortcut: {
                 switch dest {
@@ -235,10 +235,10 @@ extension ForgeCommandPaletteOverlay {
         items.append(
           CommandPaletteEntry(
             id: "bot.\(bot.id)",
-            section: "你的助手",
+            section: L10n.t("palette.section.yourAssistants"),
             symbol: "sparkles",
             title: bot.name,
-            trailingTag: bot.id == model.selectedBotId ? "当前" : bot.roleSummary,
+            trailingTag: bot.id == model.selectedBotId ? L10n.t("common.current") : bot.roleSummary,
             shortcut: nil,
             statusDot: bot.id == model.selectedBotId,
             run: {
