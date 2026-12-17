@@ -199,14 +199,19 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       let hexPart =
         sizeLine.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
         ?? ""
-      guard let chunkSize = Int(hexPart, radix: 16), chunkSize >= 0 else { return nil }
+      let maxBodyBytes = 4_194_304
+      guard let chunkSize = Int(hexPart, radix: 16), chunkSize >= 0, chunkSize <= maxBodyBytes else {
+        return nil
+      }
       cursor = lineEnd.upperBound
       if chunkSize == 0 {
         // Require final CRLF (or trailers ending in CRLFCRLF)
-        guard cursor + 2 <= raw.endIndex else { return nil }
+        guard raw.endIndex - cursor >= 2 else { return nil }
         return result
       }
-      guard cursor + chunkSize + 2 <= raw.endIndex else { return nil }
+      guard raw.endIndex - cursor >= chunkSize + 2,
+        result.count <= maxBodyBytes - chunkSize
+      else { return nil }
       result.append(raw.subdata(in: cursor..<(cursor + chunkSize)))
       cursor += chunkSize + 2
     }

@@ -315,11 +315,13 @@ enum UsageAnalyticsEngine {
     if let start = bounds.start, let end = bounds.end, filter.dateRange != .all {
       if isHourly {
         var cursor = start
-        while cursor <= end {
+        var safety = 0
+        while cursor <= end && safety < 168 {
           let key = format(hourFormatter, cursor)
           bucketMeta[key] = (format(displayHourFormatter, cursor), cursor)
           guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor) else { break }
           cursor = next
+          safety += 1
         }
       } else {
         var cursor = calendar.startOfDay(for: start)

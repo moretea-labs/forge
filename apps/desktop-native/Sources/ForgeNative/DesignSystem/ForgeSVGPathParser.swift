@@ -174,6 +174,7 @@ enum ForgeSVGPathParser {
     while index < count {
       skipSeparators()
       guard index < count else { break }
+      let iterStart = index
 
       var cmd: UInt8
       if isCommand(chars[index]) {
@@ -337,6 +338,10 @@ enum ForgeSVGPathParser {
         lastCommand = cmd
 
       default:
+        index += 1
+      }
+
+      if index == iterStart {
         index += 1
       }
     }

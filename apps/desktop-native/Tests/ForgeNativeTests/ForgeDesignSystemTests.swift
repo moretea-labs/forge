@@ -107,4 +107,11 @@ final class ForgeDesignSystemTests: XCTestCase {
       ForgeTaskStatus.idleRequirement.color(in: .precisionPorcelain)
     )
   }
+
+  func testSVGPathParserTerminatesOnMalformedNonCommandBytes() {
+    let path = CGMutablePath()
+    ForgeSVGPathParser.append(d: "M 0 0 ? 10 10 ; L 20 20", to: path)
+    XCTAssertFalse(path.isEmpty)
+    XCTAssertEqual(path.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 20, height: 20))
+  }
 }
