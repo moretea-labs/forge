@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type {
   BotAntiSpinPolicy,
@@ -118,6 +118,11 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
       'anti_spin_focus_turns',
       50,
     );
+    const maxConsecutiveNoProgressTurns = positiveInt(
+      raw.antiSpin.maxConsecutiveNoProgressTurns,
+      'anti_spin_no_progress_turns',
+      50,
+    );
     const requireRequirementProgress =
       typeof raw.antiSpin.requireRequirementProgress === 'boolean'
         ? raw.antiSpin.requireRequirementProgress
@@ -125,11 +130,13 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
     if (
       maxConsecutiveSameTargetTurns !== undefined ||
       maxConsecutiveSameFocusTurns !== undefined ||
+      maxConsecutiveNoProgressTurns !== undefined ||
       requireRequirementProgress !== undefined
     ) {
       antiSpin = {
         ...(maxConsecutiveSameTargetTurns !== undefined ? { maxConsecutiveSameTargetTurns } : {}),
         ...(maxConsecutiveSameFocusTurns !== undefined ? { maxConsecutiveSameFocusTurns } : {}),
+        ...(maxConsecutiveNoProgressTurns !== undefined ? { maxConsecutiveNoProgressTurns } : {}),
         ...(requireRequirementProgress !== undefined ? { requireRequirementProgress } : {}),
       };
     }
@@ -239,6 +246,10 @@ function normalizeParsedRun(parsed: Partial<BotSessionRun>): BotSessionRun {
       typeof parsed.consecutiveSameFocusTurns === 'number' && Number.isFinite(parsed.consecutiveSameFocusTurns)
         ? parsed.consecutiveSameFocusTurns
         : 0,
+    consecutiveNoProgressTurns:
+      typeof parsed.consecutiveNoProgressTurns === 'number' && Number.isFinite(parsed.consecutiveNoProgressTurns)
+        ? parsed.consecutiveNoProgressTurns
+        : 0,
     lastTargets: Array.isArray(parsed.lastTargets) ? parsed.lastTargets : [],
     lastFocusTag:
       typeof parsed.lastFocusTag === 'string' && parsed.lastFocusTag.trim() ? parsed.lastFocusTag.trim() : null,
@@ -258,6 +269,13 @@ export function readBotSessionRun(controllerHome: string, runId: string): BotSes
 export function writeBotSessionRun(controllerHome: string, run: BotSessionRun): BotSessionRun {
   writeJsonAtomic(botRunPath(controllerHome, run.runId), run);
   return run;
+}
+
+export function deleteBotSessionRun(controllerHome: string, runId: string): boolean {
+  const filePath = botRunPath(controllerHome, runId);
+  if (!existsSync(filePath)) return false;
+  rmSync(filePath, { force: true });
+  return true;
 }
 
 export function listBotSessionRuns(

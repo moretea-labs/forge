@@ -19,6 +19,7 @@ export {
   botRunPath,
   botRunsDir,
   deleteBotProfile,
+  deleteBotSessionRun,
   getBotProfile,
   listBotProfiles,
   listBotSessionRuns,
@@ -30,6 +31,7 @@ export {
 
 export {
   checkpointBotSessionTurn,
+  completeBotSessionRun,
   computeDirectiveForRun,
   evaluateBotSessionDirective,
   openBotSession,

@@ -1,7 +1,9 @@
 import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
 import {
   checkpointBotSessionTurn,
+  completeBotSessionRun,
   deleteBotProfile,
+  deleteBotSessionRun,
   evaluateBotSessionDirective,
   getBotProfile,
   listBotProfiles,
@@ -138,6 +140,7 @@ export function executeBotControlAction(
         selectedRequirementId: optionalString(input, 'selected_requirement_id'),
         touchedTargets: optionalStringArray(input, 'touched_targets'),
         closedRequirementIds: optionalStringArray(input, 'closed_requirement_ids'),
+        evidenceRefs: optionalStringArray(input, 'evidence_refs'),
         forceShift: input.force_shift === true,
         nextPhaseId: optionalString(input, 'next_phase_id'),
         now: optionalDate(input.now),
@@ -162,11 +165,28 @@ export function executeBotControlAction(
     );
   }
 
+  if (action === 'session_complete') {
+    const runId = requiredString(input, 'run_id');
+    return result(
+      completeBotSessionRun(controllerHome, {
+        runId,
+        summary: optionalString(input, 'summary'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
   if (action === 'list_runs') {
     const limit = typeof input.limit === 'number' && Number.isFinite(input.limit) ? Math.trunc(input.limit) : 20;
+    const rawStatus = optionalString(input, 'status');
+    if (rawStatus && rawStatus !== 'active' && rawStatus !== 'completed') {
+      throw new Error(`BOT_CONTROL_RUN_STATUS_INVALID: ${rawStatus}`);
+    }
     return result({
       runs: listBotSessionRuns(controllerHome, {
         botId: optionalString(input, 'bot_id'),
+        repoId: optionalString(input, 'repo_id'),
+        status: rawStatus as 'active' | 'completed' | undefined,
         limit,
       }),
     });
@@ -175,6 +195,12 @@ export function executeBotControlAction(
   if (action === 'get_run') {
     const runId = requiredString(input, 'run_id');
     return result({ run: readBotSessionRun(controllerHome, runId) });
+  }
+
+  if (action === 'delete_run') {
+    const runId = requiredString(input, 'run_id');
+    const deleted = deleteBotSessionRun(controllerHome, runId);
+    return result({ runId, deleted });
   }
 
   return result(

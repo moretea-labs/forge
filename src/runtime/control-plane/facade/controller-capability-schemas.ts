@@ -249,6 +249,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
               selected_requirement_id: { type: 'string', minLength: 1, maxLength: 192 },
               touched_targets: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
               closed_requirement_ids: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 128 } },
+              evidence_refs: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 512 } },
               force_shift: { type: 'boolean' },
               next_phase_id: idField,
               now: { type: 'string', maxLength: 64 },
@@ -281,6 +282,20 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             },
           },
         },
+        session_complete: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['run_id'],
+            properties: {
+              run_id: runIdField,
+              summary: { type: 'string', maxLength: 4000 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
         list_runs: {
           readOnly: true,
           risk: 'readonly',
@@ -289,6 +304,8 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             additionalProperties: false,
             properties: {
               bot_id: idField,
+              repo_id: { type: 'string', maxLength: 128 },
+              status: { type: 'string', enum: ['active', 'completed'] },
               limit: { type: 'integer', minimum: 1, maximum: 200 },
             },
           },
@@ -296,6 +313,16 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
         get_run: {
           readOnly: true,
           risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['run_id'],
+            properties: { run_id: runIdField },
+          },
+        },
+        delete_run: {
+          readOnly: false,
+          risk: 'workspace_write',
           argumentsSchema: {
             type: 'object',
             additionalProperties: false,

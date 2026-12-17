@@ -122,10 +122,25 @@ export function computeDirectiveForRun(
     (policy.antiSpin?.maxConsecutiveSameTargetTurns !== undefined &&
       run.consecutiveSameTargetTurns >= policy.antiSpin.maxConsecutiveSameTargetTurns) ||
     (policy.antiSpin?.maxConsecutiveSameFocusTurns !== undefined &&
-      (run.consecutiveSameFocusTurns ?? 0) >= policy.antiSpin.maxConsecutiveSameFocusTurns)
+      (run.consecutiveSameFocusTurns ?? 0) >= policy.antiSpin.maxConsecutiveSameFocusTurns) ||
+    (policy.antiSpin?.maxConsecutiveNoProgressTurns !== undefined &&
+      (run.consecutiveNoProgressTurns ?? 0) >= policy.antiSpin.maxConsecutiveNoProgressTurns)
   ) {
     shiftReason = 'anti_spin_triggered';
   }
+
+  const remainingTurns = phase.maxTurns !== undefined ? Math.max(0, phase.maxTurns - run.phaseTurns) : null;
+  const remainingPhaseMinutes =
+    phase.maxMinutes !== undefined ? Math.max(0, phase.maxMinutes - elapsedMinutes) : null;
+  const remainingCadenceMinutes =
+    policy.cadenceIntervalMinutes !== undefined
+      ? Math.max(0, policy.cadenceIntervalMinutes - sinceLastShiftMinutes)
+      : null;
+  const remainingMinutes =
+    remainingPhaseMinutes !== null && remainingCadenceMinutes !== null
+      ? Math.min(remainingPhaseMinutes, remainingCadenceMinutes)
+      : remainingPhaseMinutes ?? remainingCadenceMinutes;
+  const lastShiftReason = run.shifts.length > 0 ? run.shifts[run.shifts.length - 1]!.reason : null;
 
   return {
     phaseId: phase.id,
@@ -138,12 +153,16 @@ export function computeDirectiveForRun(
     allowedFocus: phase.allowedFocus ?? [],
     phaseTurns: run.phaseTurns,
     maxTurns: phase.maxTurns ?? null,
+    remainingTurns,
     elapsedMinutes,
     maxMinutes: phase.maxMinutes ?? null,
     cadenceIntervalMinutes: policy.cadenceIntervalMinutes ?? null,
+    remainingMinutes,
     consecutiveSameTargetTurns: run.consecutiveSameTargetTurns,
     consecutiveSameFocusTurns: run.consecutiveSameFocusTurns ?? 0,
+    consecutiveNoProgressTurns: run.consecutiveNoProgressTurns ?? 0,
     lastFocusTag: run.lastFocusTag ?? null,
+    lastShiftReason,
     shiftRequired: shiftReason !== null,
     shiftReason,
     nextPhaseId: policy.phases.length > 1 ? next.phase.id : phase.id,
@@ -216,6 +235,7 @@ export function openBotSession(
       totalTurns: 0,
       consecutiveSameTargetTurns: 0,
       consecutiveSameFocusTurns: 0,
+      consecutiveNoProgressTurns: 0,
       lastTargets: [],
       lastFocusTag: null,
       turns: [],
@@ -229,20 +249,16 @@ export function openBotSession(
   let shiftReason: BotShiftReason | null = null;
   let previousPhaseId: string | null = null;
 
-  if (resumed && bot.cadencePolicy && bot.cadencePolicy.phases.length > 0) {
+  if (resumed && run.status === 'active' && bot.cadencePolicy && bot.cadencePolicy.phases.length > 0) {
     const preDirective = computeDirectiveForRun(bot, run, now);
-    if (
-      preDirective?.shiftRequired &&
-      (preDirective.shiftReason === 'time_budget_exhausted' ||
-        preDirective.shiftReason === 'cadence_interval_elapsed')
-    ) {
+    if (preDirective?.shiftRequired && preDirective.shiftReason) {
       const transition = applyPhaseTransition(
         bot,
         run,
         preDirective.shiftReason,
         now,
         undefined,
-        'Auto-shifted on session_open after elapsed cadence window',
+        `Auto-shifted on session_open (${preDirective.shiftReason})`,
       );
       writeBotSessionRun(controllerHome, run);
       autoShifted = true;
@@ -318,6 +334,7 @@ function applyPhaseTransition(
   run.phaseTurns = 0;
   run.consecutiveSameTargetTurns = 0;
   run.consecutiveSameFocusTurns = 0;
+  run.consecutiveNoProgressTurns = 0;
   run.lastTargets = [];
   run.lastFocusTag = null;
   run.shifts.push({
@@ -343,6 +360,7 @@ export function checkpointBotSessionTurn(
     selectedRequirementId?: string;
     touchedTargets?: string[];
     closedRequirementIds?: string[];
+    evidenceRefs?: string[];
     forceShift?: boolean;
     nextPhaseId?: string;
     now?: Date;
@@ -356,6 +374,7 @@ export function checkpointBotSessionTurn(
 } {
   const run = readBotSessionRun(controllerHome, input.runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
+  if (run.status === 'completed') throw new Error(`BOT_RUN_ALREADY_COMPLETED: ${input.runId}`);
   const bot = getBotProfile(controllerHome, run.botId);
   if (!bot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${run.botId}`);
 
@@ -366,6 +385,7 @@ export function checkpointBotSessionTurn(
   const nowIso = now.toISOString();
   const touchedTargets = normalizeTargets(input.touchedTargets);
   const closedRequirementIds = normalizeTargets(input.closedRequirementIds);
+  const evidenceRefs = normalizeTargets(input.evidenceRefs);
   const focusTag = normalizeFocusTag(input.focusTag);
   const selectedRequirementId = input.selectedRequirementId?.trim() || undefined;
   const previousPhaseId = run.activePhaseId;
@@ -379,6 +399,8 @@ export function checkpointBotSessionTurn(
 
   const requireProgress = bot.cadencePolicy?.antiSpin?.requireRequirementProgress ?? true;
   const madeRequirementProgress = closedRequirementIds.length > 0;
+  run.consecutiveNoProgressTurns = madeRequirementProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
+
   if (touchedTargets.length > 0 && hasTargetOverlap(run.lastTargets, touchedTargets)) {
     if (!requireProgress || !madeRequirementProgress) {
       run.consecutiveSameTargetTurns += 1;
@@ -435,6 +457,7 @@ export function checkpointBotSessionTurn(
     ...(selectedRequirementId ? { selectedRequirementId } : {}),
     touchedTargets,
     closedRequirementIds,
+    ...(evidenceRefs.length > 0 ? { evidenceRefs } : {}),
     ...(shiftedToPhaseId ? { shiftedToPhaseId } : {}),
     ...(shiftReason ? { shiftReason } : {}),
   });
@@ -489,4 +512,22 @@ export function shiftBotSessionPhase(
     previousPhaseId: transition.previousPhaseId,
     directive: computeDirectiveForRun(bot, run, now),
   };
+}
+
+export function completeBotSessionRun(
+  controllerHome: string,
+  input: { runId: string; summary?: string; now?: Date },
+): { run: BotSessionRun; completed: boolean } {
+  const run = readBotSessionRun(controllerHome, input.runId);
+  if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
+  const nowIso = (input.now ?? new Date()).toISOString();
+  const alreadyCompleted = run.status === 'completed';
+  run.status = 'completed';
+  run.completedAt = run.completedAt ?? nowIso;
+  if (input.summary?.trim()) {
+    run.completionSummary = input.summary.trim().slice(0, 4000);
+  }
+  run.updatedAt = nowIso;
+  writeBotSessionRun(controllerHome, run);
+  return { run, completed: !alreadyCompleted };
 }

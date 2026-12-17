@@ -378,4 +378,133 @@ describe('bot.control opt-in capability', () => {
     expect(openedNew.resumed).toBe(false);
     expect((openedNew.run as { runId: string }).runId).not.toBe(runId);
   });
+
+  test('catches topic-hopping no-progress busywork, records evidence_refs, and manages session_complete + delete_run lifecycle', async () => {
+    const h = tempHome();
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'bot-upsert-v3',
+      arguments: {
+        bot_id: 'strict-dev',
+        name: 'Strict Dev Bot',
+        cadence_policy: {
+          schemaVersion: 1,
+          cadenceIntervalMinutes: 40,
+          antiSpin: {
+            maxConsecutiveNoProgressTurns: 3,
+            requireRequirementProgress: true,
+          },
+          phases: [
+            { id: 'implement', title: 'Implement', objective: 'Deliver requirement', maxTurns: 6, maxMinutes: 30 },
+            { id: 'audit', title: 'Audit', objective: 'Re-audit backlog', maxTurns: 2 },
+          ],
+        },
+      },
+    });
+
+    const opened = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'v3-open',
+        arguments: { bot_id: 'strict-dev', repo_id: 'repo_x', now: '2026-12-17T10:00:00.000Z' },
+      }),
+    );
+    const runId = (opened.run as { runId: string }).runId;
+    expect((opened.directive as { remainingTurns: number; remainingMinutes: number }).remainingTurns).toBe(6);
+    expect((opened.directive as { remainingMinutes: number }).remainingMinutes).toBe(30);
+
+    // 3 consecutive turns touching different files & different focus_tags with 0 closed requirements -> anti_spin_triggered
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'v3-cp-1',
+      arguments: {
+        run_id: runId,
+        summary: 'Refactored helper A',
+        focus_tag: 'refactor',
+        touched_targets: ['src/a.ts'],
+        evidence_refs: ['commit:aaa111', 'test:unit-pass'],
+        now: '2026-12-17T10:05:00.000Z',
+      },
+    });
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'v3-cp-2',
+      arguments: {
+        run_id: runId,
+        summary: 'Tweaked copy B',
+        focus_tag: 'i18n',
+        touched_targets: ['src/b.ts'],
+        now: '2026-12-17T10:10:00.000Z',
+      },
+    });
+    const cp3 = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'v3-cp-3',
+        arguments: {
+          run_id: runId,
+          summary: 'Added comments C',
+          focus_tag: 'docs',
+          touched_targets: ['src/c.ts'],
+          now: '2026-12-17T10:15:00.000Z',
+        },
+      }),
+    );
+    expect(cp3.shifted).toBe(true);
+    expect(cp3.shiftReason).toBe('anti_spin_triggered');
+    expect((cp3.directive as { phaseId: string; lastShiftReason: string }).phaseId).toBe('audit');
+    expect((cp3.directive as { lastShiftReason: string }).lastShiftReason).toBe('anti_spin_triggered');
+    expect((cp3.run as { turns: Array<{ evidenceRefs?: string[] }> }).turns[0]?.evidenceRefs).toEqual([
+      'commit:aaa111',
+      'test:unit-pass',
+    ]);
+
+    // Complete the run and verify list_runs filtering + fresh run on next session_open + delete_run
+    const completed = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_complete',
+        request_id: 'v3-complete',
+        arguments: { run_id: runId, summary: 'Milestone closed cleanly', now: '2026-12-17T10:20:00.000Z' },
+      }),
+    );
+    expect(completed.completed).toBe(true);
+    expect((completed.run as { status: string }).status).toBe('completed');
+
+    const completedRuns = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'list_runs',
+        request_id: 'v3-list-completed',
+        arguments: { bot_id: 'strict-dev', repo_id: 'repo_x', status: 'completed' },
+      }),
+    );
+    expect((completedRuns.runs as Array<{ runId: string }>).map((r) => r.runId)).toEqual([runId]);
+
+    const reopened = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_open',
+        request_id: 'v3-open-after-complete',
+        arguments: { bot_id: 'strict-dev', repo_id: 'repo_x', now: '2026-12-17T10:25:00.000Z' },
+      }),
+    );
+    expect(reopened.resumed).toBe(false);
+    expect((reopened.run as { runId: string }).runId).not.toBe(runId);
+
+    const deleted = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'delete_run',
+        request_id: 'v3-delete',
+        arguments: { run_id: runId },
+      }),
+    );
+    expect(deleted.deleted).toBe(true);
+  });
 });
