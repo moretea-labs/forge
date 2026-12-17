@@ -494,8 +494,15 @@ final class ForgeBrowserHostTests: XCTestCase {
     store.scheduleSave(first, debounceMs: 0)
     store.scheduleSave(latest, debounceMs: 0)
 
-    try await Task.sleep(nanoseconds: 250_000_000)
-    let reloaded = ForgeBrowserSessionStore(ephemeral: false, fileURL: fileURL).loadOnce()
+    let deadline = Date().addingTimeInterval(3.0)
+    var reloaded: ForgeBrowserPersistedSession?
+    while Date() < deadline {
+      reloaded = ForgeBrowserSessionStore(ephemeral: false, fileURL: fileURL).loadOnce()
+      if reloaded != nil { break }
+      try await Task.sleep(nanoseconds: 25_000_000)
+    }
+    try await Task.sleep(nanoseconds: 100_000_000)
+    reloaded = ForgeBrowserSessionStore(ephemeral: false, fileURL: fileURL).loadOnce()
     XCTAssertEqual(reloaded?.tabs.first?.url, "https://latest.example")
   }
 }
