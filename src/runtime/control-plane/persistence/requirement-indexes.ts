@@ -13,11 +13,11 @@ function backfillRequirementIndexesWithinTransaction(database: SqliteDatabase): 
   if (Number(existingCountRow?.cnt ?? 0) > 0) return;
 
   const sourceStmt = database.prepare(
-    'SELECT record_key, payload_json FROM control_plane_records WHERE namespace = ? AND scope = ?',
+    'SELECT record_key, payload FROM control_plane_records WHERE namespace = ? AND scope = ?',
   );
   const rows = sourceStmt.all(REQUIREMENT_NAMESPACE, REQUIREMENT_SCOPE) as Array<{
     record_key?: string;
-    payload_json?: string;
+    payload?: string;
   }>;
   sourceStmt.finalize?.();
   if (rows.length === 0) return;
@@ -32,10 +32,10 @@ function backfillRequirementIndexesWithinTransaction(database: SqliteDatabase): 
   );
   try {
     for (const row of rows) {
-      if (!row.payload_json) continue;
+      if (!row.payload) continue;
       let parsed: Requirement | undefined;
       try {
-        parsed = JSON.parse(row.payload_json) as Requirement;
+        parsed = JSON.parse(row.payload) as Requirement;
       } catch {
         continue;
       }
