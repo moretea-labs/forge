@@ -138,6 +138,8 @@ function systemPrompt(
     'Use repository tools to inspect, edit, validate, and make local commits after focused validation of each coherent slice. Include verified commit:<sha> in evidence_refs when calling forge_autopilot_decision.',
     'Never perform remote-write or destructive actions. Never push, publish, delete remotes, deploy, release, install, activate, rollback, or change Runtime.',
     'Prefer coherent small batches and focused validation. Do not create a second task/progress ledger.',
+    'Check requirement.acceptanceCriteria before editing. If acceptanceCriteria is empty on a non-trivial task, call forge_autopilot_decision with action=blocked and state that verifiable acceptance criteria are required first.',
+    'Before calling forge_autopilot_decision with action=complete, inspect git diff and all callers/consumers of modified symbols or contracts, run focused regression checks for affected modules, and report exact evidence_refs without hiding gaps.',
     'When you need a terminal/build/test command, execute_command is allowed only when Forge classifies it readonly or workspace_write.',
     'Use at most 6 consecutive read-only discovery calls. Inspect only the files needed for one concrete remaining-work slice; do not repeat broad find/grep/git-history scans.',
     'After that bounded inspection, either make a workspace change, run a targeted workspace-write validation, or call forge_autopilot_decision with complete/blocked/pause.',

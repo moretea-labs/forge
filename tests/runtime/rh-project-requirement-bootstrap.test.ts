@@ -1905,4 +1905,66 @@ describe('rh_project Requirement bootstrap', () => {
       'draft',
     );
   }, 15_000);
+
+  test('warns when an active or implemented Requirement lacks acceptance criteria and clears once provided', async () => {
+    const repoRoot = tempRoot('forge-req-acc-warn-repo-');
+    const controllerHome = tempRoot('forge-req-acc-warn-home-');
+    initRepo(repoRoot);
+    ensureControllerHome(controllerHome);
+    const repository = registerRepository({
+      path: repoRoot,
+      controllerHome,
+      displayName: 'Acceptance warning fixture',
+    });
+    const ctx = mcpContext(controllerHome, repository);
+
+    const planned = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'requirement_create',
+        requirement_id: 'REQ-ACC-WARN-1',
+        requirement_title: 'Draft task without criteria',
+        requirement_outcome: 'Keep drafts allowed without warning until active.',
+      }),
+    );
+    expect(planned.status).toBe('ok');
+    expect(planned.warnings ?? []).toEqual([]);
+
+    const activated = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'requirement_revise',
+        requirement_id: 'REQ-ACC-WARN-1',
+        expected_revision: 1,
+        requirement_status: 'active',
+      }),
+    );
+    expect(activated.status).toBe('ok');
+    expect(activated.warnings).toEqual([expect.stringContaining('REQUIREMENT_ACCEPTANCE_CRITERIA_MISSING')]);
+
+    const defined = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'requirement_revise',
+        requirement_id: 'REQ-ACC-WARN-1',
+        expected_revision: 2,
+        requirement_acceptance_criteria: ['Focused unit test passes with zero regressions.'],
+      }),
+    );
+    expect(defined.status).toBe('ok');
+    expect(defined.warnings ?? []).toEqual([]);
+
+    const createdActive = structured(
+      await callRuntimeTool(ctx, 'rh_project', {
+        repo_id: repository.repoId,
+        operation: 'requirement_create',
+        requirement_id: 'REQ-ACC-WARN-2',
+        requirement_title: 'Active task without criteria',
+        requirement_outcome: 'Emit warning immediately when created active without criteria.',
+        requirement_status: 'active',
+      }),
+    );
+    expect(createdActive.status).toBe('ok');
+    expect(createdActive.warnings).toEqual([expect.stringContaining('REQUIREMENT_ACCEPTANCE_CRITERIA_MISSING')]);
+  }, 15_000);
 });

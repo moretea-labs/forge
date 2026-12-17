@@ -51,6 +51,23 @@ export function isRhProjectRequirementOperation(operation: string): boolean {
   return RH_PROJECT_REQUIREMENT_OPERATIONS.has(operation);
 }
 
+function acceptanceCriteriaWarnings(requirement: {
+  status?: string;
+  acceptanceCriteria?: readonly string[];
+}): string[] {
+  if (
+    (requirement.status === 'active' ||
+      requirement.status === 'implemented' ||
+      requirement.status === 'waiting_for_user') &&
+    (!requirement.acceptanceCriteria || requirement.acceptanceCriteria.length === 0)
+  ) {
+    return [
+      'REQUIREMENT_ACCEPTANCE_CRITERIA_MISSING: define at least one verifiable acceptance criterion (with verification method) before advancing work or marking done.',
+    ];
+  }
+  return [];
+}
+
 function projectIdForRepository(
   ctx: MultiRepositoryMcpToolContext,
   repository: { repoId: string; activeCheckoutId?: string } | undefined,
@@ -803,6 +820,7 @@ export async function callRhProjectRequirementOperation(
       });
       const semantic = requirementSemanticView(revised);
       const projectId = projectIdForRepository(ctx, repository);
+      const warnings = acceptanceCriteriaWarnings(semantic);
       return result(
         buildFacadeResult({
           summary: `Requirement ${semantic.requirementId} revised atomically to semantic revision ${semantic.revision}.`,
@@ -814,6 +832,7 @@ export async function callRhProjectRequirementOperation(
             expectedRevision,
             semanticRevision: semantic.revision,
           },
+          ...(warnings.length > 0 ? { warnings } : {}),
         }) as unknown as Record<string, unknown>,
       );
     } catch (error) {
@@ -932,6 +951,8 @@ export async function callRhProjectRequirementOperation(
       );
     }
     const projectId = selectedProjectId ?? requestedProjectId;
+    const semantic = requirementSemanticView(admission.requirement);
+    const warnings = acceptanceCriteriaWarnings(semantic);
     return result(
       buildFacadeResult({
         summary:
@@ -943,7 +964,7 @@ export async function callRhProjectRequirementOperation(
               ? `REQUIREMENT_CANDIDATE_ALREADY_PROMOTED: ${admission.requirement.requirementId}. Existing Requirement authority was reused; no duplicate Requirement was created.`
               : `REQUIREMENT_AUTHORITY_REUSED: ${admission.requirement.requirementId}. Existing status, priority and assignee were preserved; use requirement_revise to change them. Requirement authority does not imply a Plan; Controller chooses the next action.`,
         data: {
-          requirement: { ...requirementSemanticView(admission.requirement), ...(projectId ? { projectId } : {}) },
+          requirement: { ...semantic, ...(projectId ? { projectId } : {}) },
           requirementCreated: admission.created,
           admissionDecision: admission.decision,
           ...('candidateAuditRef' in admission
@@ -955,6 +976,7 @@ export async function callRhProjectRequirementOperation(
               }
             : {}),
         },
+        ...(warnings.length > 0 ? { warnings } : {}),
         suggestedNextActions: [],
       }) as unknown as Record<string, unknown>,
     );

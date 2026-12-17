@@ -55,7 +55,7 @@ export const rhProjectRequirementProperties: Record<string, unknown> = {
     maxItems: 50,
     items: { type: 'string' },
     description:
-      'Complete canonical acceptance criteria for requirement_create/requirement_revise; on revise replaces the existing set under expected_revision CAS, not progress-only metadata.',
+      'Complete canonical acceptance criteria for requirement_create/requirement_revise; on revise replaces the existing set under expected_revision CAS, not progress-only metadata. Prefer atomic pass/fail criteria with an explicit verification method (test/command/UI/manual) and regression impact before moving to active.',
   },
   requirement_delivery_references: {
     type: 'array',
@@ -99,7 +99,7 @@ export const rhProjectRequirementProperties: Record<string, unknown> = {
     type: 'string',
     enum: [...REQUIREMENT_STATES],
     description:
-      'Full task lifecycle status for requirement_create/requirement_revise or exact requirement_list filter. Completing a task requires empty remaining work and accepted evidence; terminal states cannot be reopened.',
+      'Full task lifecycle status for requirement_create/requirement_revise or exact requirement_list filter. Define verifiable acceptance criteria before advancing to active; completing a task requires empty remaining work, verified accepted evidence, and a diff/caller regression check. Terminal states cannot be reopened.',
   },
   requirement_priority: {
     type: 'string',
