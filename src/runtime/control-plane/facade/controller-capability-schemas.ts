@@ -1,4 +1,53 @@
+import type { CapabilityDescriptor } from './types';
+
 const ANY_OBJECT = { type: 'object', additionalProperties: true };
+
+export const CONTROLLER_CAPABILITY_DESCRIPTORS: CapabilityDescriptor[] = [
+  {
+    capabilityId: 'controller.extensions',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Manage user-scoped client presentation components, embedded subsystems, and user-authored plugins under one unified entrypoint with CAS versioning, rollback, Bot tool discovery, brokered HTTP execution, and backup/restore.',
+  },
+  {
+    capabilityId: 'controller.backup',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Inspect Controller Home data domains, export global or domain-scoped disaster-recovery backups with SHA-256 checksums, preview restore diffs, and atomically restore with pre-restore safety snapshots.',
+  },
+  {
+    capabilityId: 'controller.credentials',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Enroll, import, list, delete, unlock, and lock encrypted local vault credentials (direct input, clipboard, Keychain, Chromium SQLite, or CSV) without returning plaintext secrets.',
+  },
+  {
+    capabilityId: 'bot.control',
+    domain: 'controller',
+    group: 'controller',
+    operationClass: 'execute',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Opt-in runtime Bot execution profiles, optional Workflow bindings, and mechanical phase-cadence / anti-spin direction-shift sessions. Ships with zero default bots or guidance.',
+  },
+];
 
 export function controllerCapabilitySchemaFor(capabilityId: string): Record<string, unknown> | undefined {
   if (capabilityId === 'controller.extensions') {
@@ -101,6 +150,156 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
           },
         },
         lock: { readOnly: false, risk: 'workspace_write', argumentsSchema: ANY_OBJECT },
+      },
+    };
+  }
+  if (capabilityId === 'bot.control') {
+    const idField = { type: 'string', minLength: 1, maxLength: 128 };
+    const runIdField = { type: 'string', minLength: 1, maxLength: 192 };
+    return {
+      capabilityId,
+      executeWith: 'capability_execute',
+      actions: {
+        list: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: { type: 'object', additionalProperties: false, properties: {} },
+        },
+        get: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bot_id'],
+            properties: { bot_id: idField },
+          },
+        },
+        upsert: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bot_id', 'name'],
+            properties: {
+              bot_id: idField,
+              name: { type: 'string', minLength: 1, maxLength: 160 },
+              role_summary: { type: 'string', maxLength: 1000 },
+              system_instructions: { type: 'string', maxLength: 32000 },
+              default_repo_id: { type: 'string', maxLength: 128 },
+              bound_workspace_ids: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 128 } },
+              workflow_id: { type: 'string', maxLength: 128 },
+              cadence_policy: ANY_OBJECT,
+              metadata: ANY_OBJECT,
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        delete: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bot_id'],
+            properties: { bot_id: idField, now: { type: 'string', maxLength: 64 } },
+          },
+        },
+        session_open: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bot_id'],
+            properties: {
+              bot_id: idField,
+              run_id: runIdField,
+              repo_id: { type: 'string', maxLength: 128 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        session_directive: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['run_id'],
+            properties: {
+              run_id: runIdField,
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        session_checkpoint: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['run_id', 'summary'],
+            properties: {
+              run_id: runIdField,
+              summary: { type: 'string', minLength: 1, maxLength: 4000 },
+              touched_targets: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
+              closed_requirement_ids: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 128 } },
+              force_shift: { type: 'boolean' },
+              next_phase_id: idField,
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        session_shift: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['run_id'],
+            properties: {
+              run_id: runIdField,
+              reason: {
+                type: 'string',
+                enum: [
+                  'turn_budget_exhausted',
+                  'time_budget_exhausted',
+                  'cadence_interval_elapsed',
+                  'anti_spin_triggered',
+                  'schedule_tick',
+                  'manual',
+                ],
+              },
+              target_phase_id: idField,
+              note: { type: 'string', maxLength: 1000 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        list_runs: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              bot_id: idField,
+              limit: { type: 'integer', minimum: 1, maximum: 200 },
+            },
+          },
+        },
+        get_run: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['run_id'],
+            properties: { run_id: runIdField },
+          },
+        },
       },
     };
   }

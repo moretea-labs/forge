@@ -6,7 +6,10 @@ import {
 import type { AssistantPluginManifest } from '../../plugins/types';
 import { deriveEffectivePluginHealthState, derivePluginReadiness } from '../../plugins/readiness';
 import { EDIT_OPERATION_INPUT_SCHEMA } from '../../editing/edit-operation-contract';
-import { controllerCapabilitySchemaFor } from './controller-capability-schemas';
+import {
+  CONTROLLER_CAPABILITY_DESCRIPTORS,
+  controllerCapabilitySchemaFor,
+} from './controller-capability-schemas';
 import {
   FACADE_TOOLS,
   type CapabilityDescriptor,
@@ -84,39 +87,7 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
     summary:
       'Read the official pinned plugin catalog and install/update official plugins through the existing plugin lifecycle, trust, lock and authorization authorities.',
   },
-  {
-    capabilityId: 'controller.extensions',
-    domain: 'controller',
-    group: 'controller',
-    operationClass: 'execute',
-    risk: 'workspace_write',
-    exposedVia: 'capability_execute',
-    schemaExposure: 'stable_static',
-    summary:
-      'Manage user-scoped client presentation components, embedded subsystems, and user-authored plugins under one unified entrypoint with CAS versioning, rollback, Bot tool discovery, brokered HTTP execution, and backup/restore.',
-  },
-  {
-    capabilityId: 'controller.backup',
-    domain: 'controller',
-    group: 'controller',
-    operationClass: 'execute',
-    risk: 'workspace_write',
-    exposedVia: 'capability_execute',
-    schemaExposure: 'stable_static',
-    summary:
-      'Inspect Controller Home data domains, export global or domain-scoped disaster-recovery backups with SHA-256 checksums, preview restore diffs, and atomically restore with pre-restore safety snapshots.',
-  },
-  {
-    capabilityId: 'controller.credentials',
-    domain: 'controller',
-    group: 'controller',
-    operationClass: 'execute',
-    risk: 'workspace_write',
-    exposedVia: 'capability_execute',
-    schemaExposure: 'stable_static',
-    summary:
-      'Enroll, import, list, delete, unlock, and lock encrypted local vault credentials (direct input, clipboard, Keychain, Chromium SQLite, or CSV) without returning plaintext secrets.',
-  },
+  ...CONTROLLER_CAPABILITY_DESCRIPTORS,
   {
     capabilityId: 'workflow.control',
     domain: 'workflow',

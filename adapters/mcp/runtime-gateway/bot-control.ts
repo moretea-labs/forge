@@ -1,0 +1,186 @@
+import type { CallToolResult } from '../../../packages/protocols/mcp/tool-contract';
+import {
+  checkpointBotSessionTurn,
+  deleteBotProfile,
+  evaluateBotSessionDirective,
+  getBotProfile,
+  listBotProfiles,
+  listBotSessionRuns,
+  openBotSession,
+  readBotSessionRun,
+  resolveBoundWorkflowSummary,
+  shiftBotSessionPhase,
+  upsertBotProfile,
+  type BotCadencePolicy,
+  type BotShiftReason,
+} from '../../../src/runtime/bots';
+import { result } from './result-adapter';
+
+const SHIFT_REASONS = new Set<BotShiftReason>([
+  'turn_budget_exhausted',
+  'time_budget_exhausted',
+  'cadence_interval_elapsed',
+  'anti_spin_triggered',
+  'schedule_tick',
+  'manual',
+]);
+
+function optionalDate(raw: unknown): Date {
+  if (typeof raw !== 'string' || !raw.trim()) return new Date();
+  const parsed = new Date(raw.trim());
+  if (!Number.isFinite(parsed.getTime())) throw new Error('BOT_CONTROL_TIMESTAMP_INVALID');
+  return parsed;
+}
+
+function requiredString(input: Record<string, unknown>, key: string): string {
+  const value = typeof input[key] === 'string' ? input[key].trim() : '';
+  if (!value) throw new Error(`BOT_CONTROL_${key.toUpperCase()}_REQUIRED`);
+  return value;
+}
+
+function optionalString(input: Record<string, unknown>, key: string): string | undefined {
+  return typeof input[key] === 'string' && input[key].trim() ? input[key].trim() : undefined;
+}
+
+function optionalStringArray(input: Record<string, unknown>, key: string): string[] | undefined {
+  if (!Array.isArray(input[key])) return undefined;
+  return input[key].filter((item): item is string => typeof item === 'string');
+}
+
+export function executeBotControlAction(
+  controllerHome: string,
+  action: string,
+  input: Record<string, unknown>,
+): CallToolResult {
+  if (action === 'list') {
+    const bots = listBotProfiles(controllerHome).map((bot) => ({
+      ...bot,
+      boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
+    }));
+    return result({ bots });
+  }
+
+  if (action === 'get') {
+    const botId = requiredString(input, 'bot_id');
+    const bot = getBotProfile(controllerHome, botId);
+    if (!bot) return result({ bot: null, boundWorkflow: null, activeRuns: [] });
+    return result({
+      bot,
+      boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
+      activeRuns: listBotSessionRuns(controllerHome, { botId: bot.botId, limit: 10 }),
+    });
+  }
+
+  if (action === 'upsert') {
+    const botId = requiredString(input, 'bot_id');
+    const name = requiredString(input, 'name');
+    const cadencePolicy =
+      input.cadence_policy && typeof input.cadence_policy === 'object'
+        ? (input.cadence_policy as BotCadencePolicy)
+        : undefined;
+    const metadata =
+      input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+        ? (input.metadata as Record<string, unknown>)
+        : undefined;
+    const bot = upsertBotProfile(
+      controllerHome,
+      {
+        botId,
+        name,
+        roleSummary: optionalString(input, 'role_summary'),
+        systemInstructions: optionalString(input, 'system_instructions'),
+        defaultRepoId: optionalString(input, 'default_repo_id'),
+        boundWorkspaceIds: optionalStringArray(input, 'bound_workspace_ids'),
+        workflowId: optionalString(input, 'workflow_id'),
+        cadencePolicy,
+        metadata,
+      },
+      optionalDate(input.now),
+    );
+    return result({
+      bot,
+      boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
+    });
+  }
+
+  if (action === 'delete') {
+    const botId = requiredString(input, 'bot_id');
+    const deleted = deleteBotProfile(controllerHome, botId, optionalDate(input.now));
+    return result({ botId, deleted });
+  }
+
+  if (action === 'session_open') {
+    const botId = requiredString(input, 'bot_id');
+    return result(
+      openBotSession(controllerHome, {
+        botId,
+        runId: optionalString(input, 'run_id'),
+        repoId: optionalString(input, 'repo_id'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'session_directive') {
+    const runId = requiredString(input, 'run_id');
+    return result(evaluateBotSessionDirective(controllerHome, runId, optionalDate(input.now)));
+  }
+
+  if (action === 'session_checkpoint') {
+    const runId = requiredString(input, 'run_id');
+    const summary = requiredString(input, 'summary');
+    return result(
+      checkpointBotSessionTurn(controllerHome, {
+        runId,
+        summary,
+        touchedTargets: optionalStringArray(input, 'touched_targets'),
+        closedRequirementIds: optionalStringArray(input, 'closed_requirement_ids'),
+        forceShift: input.force_shift === true,
+        nextPhaseId: optionalString(input, 'next_phase_id'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'session_shift') {
+    const runId = requiredString(input, 'run_id');
+    const rawReason = optionalString(input, 'reason');
+    if (rawReason && !SHIFT_REASONS.has(rawReason as BotShiftReason)) {
+      throw new Error(`BOT_CONTROL_SHIFT_REASON_INVALID: ${rawReason}`);
+    }
+    return result(
+      shiftBotSessionPhase(controllerHome, {
+        runId,
+        reason: rawReason as BotShiftReason | undefined,
+        targetPhaseId: optionalString(input, 'target_phase_id'),
+        note: optionalString(input, 'note'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'list_runs') {
+    const limit = typeof input.limit === 'number' && Number.isFinite(input.limit) ? Math.trunc(input.limit) : 20;
+    return result({
+      runs: listBotSessionRuns(controllerHome, {
+        botId: optionalString(input, 'bot_id'),
+        limit,
+      }),
+    });
+  }
+
+  if (action === 'get_run') {
+    const runId = requiredString(input, 'run_id');
+    return result({ run: readBotSessionRun(controllerHome, runId) });
+  }
+
+  return result(
+    {
+      error: {
+        code: 'CORE_CAPABILITY_ACTION_UNSUPPORTED',
+        message: `Unsupported bot.control action: ${action || '<empty>'}`,
+      },
+    },
+    true,
+  );
+}
