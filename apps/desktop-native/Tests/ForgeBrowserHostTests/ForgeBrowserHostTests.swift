@@ -393,7 +393,10 @@ final class ForgeBrowserHostTests: XCTestCase {
       store1.scheduleSessionPersist(debounceMs: 0)
     }
 
-    try? await Task.sleep(nanoseconds: 250_000_000)
+    let deadline = Date().addingTimeInterval(3.0)
+    while Date() < deadline, !FileManager.default.fileExists(atPath: sessionURL.path) {
+      try? await Task.sleep(nanoseconds: 25_000_000)
+    }
 
     let restoredCount = await MainActor.run { () -> Int in
       let store2 = ForgeBrowserStore(ephemeral: false, sessionFileURL: sessionURL)
