@@ -69,23 +69,23 @@ struct ForgeInteractiveCanvasContainer<
           if startX < 0 { startX += step }
           var startY = controller.offset.height.truncatingRemainder(dividingBy: step)
           if startY < 0 { startY += step }
+          let diameter = dotRadius * 2
+          var dots = Path()
           var x = startX
           while x < size.width {
             var y = startY
             while y < size.height {
-              ctx.fill(
-                Path(
-                  ellipseIn: CGRect(
-                    x: x - dotRadius, y: y - dotRadius,
-                    width: dotRadius * 2, height: dotRadius * 2
-                  )
-                ),
-                with: .color(dotColor)
+              dots.addEllipse(
+                in: CGRect(
+                  x: x - dotRadius, y: y - dotRadius,
+                  width: diameter, height: diameter
+                )
               )
               y += step
             }
             x += step
           }
+          ctx.fill(dots, with: .color(dotColor))
         }
         .allowsHitTesting(false)
 
@@ -134,9 +134,7 @@ struct ForgeInteractiveCanvasContainer<
           onZoomOut: {
             controller.zoomOut()
           },
-          onEscape: {
-            onClearSelection?()
-          }
+          onEscape: onClearSelection
         )
         .allowsHitTesting(false)
 
@@ -232,7 +230,7 @@ private struct ForgeCanvasEventMonitorView: NSViewRepresentable {
   let onFit: () -> Void
   let onZoomIn: () -> Void
   let onZoomOut: () -> Void
-  let onEscape: () -> Void
+  let onEscape: (() -> Void)?
 
   func makeNSView(context: Context) -> MonitorAnchorNSView {
     let view = MonitorAnchorNSView()
@@ -279,7 +277,7 @@ private struct ForgeCanvasEventMonitorView: NSViewRepresentable {
     var onFit: () -> Void
     var onZoomIn: () -> Void
     var onZoomOut: () -> Void
-    var onEscape: () -> Void
+    var onEscape: (() -> Void)?
 
     weak var anchorView: MonitorAnchorNSView?
     private var monitor: Any?
@@ -290,7 +288,7 @@ private struct ForgeCanvasEventMonitorView: NSViewRepresentable {
       onFit: @escaping () -> Void,
       onZoomIn: @escaping () -> Void,
       onZoomOut: @escaping () -> Void,
-      onEscape: @escaping () -> Void
+      onEscape: (() -> Void)?
     ) {
       self.onScrollPan = onScrollPan
       self.onZoomAround = onZoomAround
@@ -314,7 +312,8 @@ private struct ForgeCanvasEventMonitorView: NSViewRepresentable {
           }
           let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
           if event.keyCode == 53 && flags.isEmpty {
-            Task { @MainActor in self.onEscape() }
+            guard window.attachedSheet == nil, let onEscape = self.onEscape else { return event }
+            Task { @MainActor in onEscape() }
             return nil
           }
           if flags == .command {

@@ -463,4 +463,30 @@ final class ForgeBrowserHostTests: XCTestCase {
     XCTAssertTrue(script.contains("el.isContentEditable"))
     XCTAssertTrue(script.contains("el.tagName === 'INPUT' ? HTMLInputElement.prototype : null"))
   }
+
+  @MainActor
+  func testSessionStoreScheduleSaveSerializesRapidWritesToLatestSnapshot() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-session-order-\(UUID().uuidString)", isDirectory: true)
+    let fileURL = tempDir.appendingPathComponent("session.json")
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let store = ForgeBrowserSessionStore(ephemeral: false, fileURL: fileURL)
+    let first = ForgeBrowserPersistedSession(
+      activeProfile: "default",
+      selectedIndex: 0,
+      tabs: [ForgeBrowserPersistedTab(url: "https://first.example", profile: "default", title: "First")]
+    )
+    let latest = ForgeBrowserPersistedSession(
+      activeProfile: "default",
+      selectedIndex: 0,
+      tabs: [ForgeBrowserPersistedTab(url: "https://latest.example", profile: "default", title: "Latest")]
+    )
+    store.scheduleSave(first, debounceMs: 0)
+    store.scheduleSave(latest, debounceMs: 0)
+
+    try await Task.sleep(nanoseconds: 250_000_000)
+    let reloaded = ForgeBrowserSessionStore(ephemeral: false, fileURL: fileURL).loadOnce()
+    XCTAssertEqual(reloaded?.tabs.first?.url, "https://latest.example")
+  }
 }
