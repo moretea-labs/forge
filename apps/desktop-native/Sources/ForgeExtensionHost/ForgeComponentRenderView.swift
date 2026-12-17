@@ -63,6 +63,7 @@ public struct ForgeComponentPayload: Equatable, Sendable {
       payloadObj = remaining
     }
     guard
+      JSONSerialization.isValidJSONObject(payloadObj),
       let payloadData = try? JSONSerialization.data(
         withJSONObject: payloadObj, options: [.sortedKeys]),
       let payloadStr = String(data: payloadData, encoding: .utf8)

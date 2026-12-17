@@ -575,7 +575,14 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
 
   private func sendHTTPResponse(connection: NWConnection, response: (Int, [String: Any])) {
     let (status, payload) = response
-    let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+    let bodyData: Data
+    if JSONSerialization.isValidJSONObject(payload),
+      let encoded = try? JSONSerialization.data(withJSONObject: payload)
+    {
+      bodyData = encoded
+    } else {
+      bodyData = Data(#"{"ok":false,"error":"INVALID_JSON_RESPONSE"}"#.utf8)
+    }
     let statusText: String
     switch status {
     case 200: statusText = "OK"

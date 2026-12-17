@@ -58,6 +58,10 @@ final class ForgeExtensionHostTests: XCTestCase {
     XCTAssertEqual(parsed?.payloadJSON, #"{"count":12}"#)
     XCTAssertNil(ForgeComponentPayload.parse("not json"))
     XCTAssertNil(ForgeComponentPayload.parse(#"{"componentId":""}"#))
+    XCTAssertNil(ForgeComponentPayload.parse(#"{"componentId":"card","payload":"hello"}"#))
+    XCTAssertNil(ForgeComponentPayload.parse(#"{"componentId":"card","payload":123}"#))
+    XCTAssertNil(ForgeComponentPayload.parse(#"{"componentId":"card","payload":true}"#))
+    XCTAssertNil(ForgeComponentPayload.parse(#"{"componentId":"card","payload":null}"#))
   }
 
   func testSandboxedWebPolicySanitizesTokensAndEscapesPayloadXSS() {

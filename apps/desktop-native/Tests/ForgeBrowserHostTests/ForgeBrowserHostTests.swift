@@ -425,6 +425,15 @@ final class ForgeBrowserHostTests: XCTestCase {
     XCTAssertNil(ForgeBrowserRpcServer.parseHTTPRequest(huge))
   }
 
+  func testRpcServerRejectsOverflowingChunkedSizeSafely() {
+    let overflow = Data(
+      "POST /rpc HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n7ffffffffffffffe\r\n".utf8)
+    XCTAssertNil(ForgeBrowserRpcServer.parseHTTPRequest(overflow))
+    let oversized = Data(
+      "POST /rpc HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n400001\r\n".utf8)
+    XCTAssertNil(ForgeBrowserRpcServer.parseHTTPRequest(oversized))
+  }
+
   func testRpcServerConstantTimeEqual() {
     XCTAssertTrue(ForgeBrowserRpcServer.constantTimeEqual("Bearer abc123", "Bearer abc123"))
     XCTAssertTrue(ForgeBrowserRpcServer.constantTimeEqual("", ""))
