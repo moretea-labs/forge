@@ -8,6 +8,8 @@ import {
   deleteBotProfile,
   deleteBotSessionRun,
   evaluateBotSessionDirective,
+  evolveBotProfile,
+  gcBotSpecialists,
   getBotProfile,
   handoffBotSession,
   inspectProjectBots,
@@ -16,10 +18,14 @@ import {
   openBotSession,
   readBotSessionRun,
   resolveBoundWorkflowSummary,
+  rollbackBotProfile,
   shiftBotSessionPhase,
+  spawnSpecialist,
   upsertBotProfile,
   type BotCadencePolicy,
+  type BotLifecycle,
   type BotShiftReason,
+  type BotTier,
 } from '../../../src/runtime/bots';
 import { result } from './result-adapter';
 
@@ -49,6 +55,10 @@ function optionalString(input: Record<string, unknown>, key: string): string | u
   return typeof input[key] === 'string' && input[key].trim() ? input[key].trim() : undefined;
 }
 
+function optionalNumber(input: Record<string, unknown>, key: string): number | undefined {
+  return typeof input[key] === 'number' && Number.isFinite(input[key]) ? input[key] : undefined;
+}
+
 function optionalStringArray(input: Record<string, unknown>, key: string): string[] | undefined {
   if (!Array.isArray(input[key])) return undefined;
   return input[key].filter((item): item is string => typeof item === 'string');
@@ -70,7 +80,14 @@ export function executeBotControlAction(
   input: Record<string, unknown>,
 ): CallToolResult {
   if (action === 'list') {
-    const bots = listBotProfiles(controllerHome).map((bot) => ({
+    const rawTier = optionalString(input, 'tier');
+    const tier = rawTier === 'assistant' || rawTier === 'specialist' ? (rawTier as BotTier) : undefined;
+    const includeArchived = typeof input.include_archived === 'boolean' ? input.include_archived : undefined;
+    const bots = listBotProfiles(controllerHome, {
+      tier,
+      parentBotId: optionalString(input, 'parent_bot_id'),
+      includeArchived,
+    }).map((bot) => ({
       ...bot,
       boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
     }));
@@ -104,6 +121,11 @@ export function executeBotControlAction(
       {
         botId,
         name,
+        tier: optionalString(input, 'tier') as BotTier | undefined,
+        parentBotId: optionalString(input, 'parent_bot_id'),
+        lifecycle: optionalString(input, 'lifecycle') as BotLifecycle | undefined,
+        ttlHours: optionalNumber(input, 'ttl_hours'),
+        locked: typeof input.locked === 'boolean' ? input.locked : undefined,
         roleSummary: optionalString(input, 'role_summary'),
         systemInstructions: optionalString(input, 'system_instructions'),
         defaultRepoId: optionalString(input, 'default_repo_id'),
@@ -126,13 +148,88 @@ export function executeBotControlAction(
     return result({ botId, deleted });
   }
 
+  if (action === 'spawn_specialist') {
+    const parentBotId = requiredString(input, 'parent_bot_id');
+    const specialistId = requiredString(input, 'specialist_id');
+    const requirementId = requiredString(input, 'requirement_id');
+    const cadencePolicy =
+      input.cadence_policy && typeof input.cadence_policy === 'object'
+        ? (input.cadence_policy as BotCadencePolicy)
+        : undefined;
+    return result(
+      spawnSpecialist(controllerHome, {
+        parentBotId,
+        parentRunId: optionalString(input, 'parent_run_id'),
+        specialistId,
+        name: optionalString(input, 'name'),
+        roleSummary: optionalString(input, 'role_summary'),
+        systemInstructions: optionalString(input, 'system_instructions'),
+        lifecycle: optionalString(input, 'lifecycle') as BotLifecycle | undefined,
+        ttlHours: optionalNumber(input, 'ttl_hours'),
+        cadencePolicy,
+        repoId: optionalString(input, 'repo_id'),
+        requirementId,
+        allowedPaths: optionalStringArray(input, 'allowed_paths'),
+        runId: optionalString(input, 'run_id'),
+        artifacts: optionalStringMap(input, 'artifacts'),
+        note: optionalString(input, 'note'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'evolve_profile') {
+    const botId = requiredString(input, 'bot_id');
+    const summary = requiredString(input, 'summary');
+    const cadencePatch =
+      input.cadence_patch && typeof input.cadence_patch === 'object'
+        ? (input.cadence_patch as Partial<BotCadencePolicy>)
+        : undefined;
+    return result(
+      evolveBotProfile(controllerHome, {
+        botId,
+        summary,
+        expectedRevision: optionalNumber(input, 'expected_revision'),
+        systemInstructions: optionalString(input, 'system_instructions'),
+        cadencePatch,
+        promoteLifecycle: optionalString(input, 'promote_lifecycle') as BotLifecycle | undefined,
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'rollback_profile') {
+    const botId = requiredString(input, 'bot_id');
+    return result(
+      rollbackBotProfile(controllerHome, {
+        botId,
+        targetRevision: optionalNumber(input, 'target_revision'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'gc_specialists') {
+    return result(
+      gcBotSpecialists(controllerHome, {
+        parentBotId: optionalString(input, 'parent_bot_id'),
+        archiveAfterDays: optionalNumber(input, 'archive_after_days'),
+        dryRun: input.dry_run === true,
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
   if (action === 'session_open') {
     const botId = requiredString(input, 'bot_id');
     return result(
       openBotSession(controllerHome, {
         botId,
         runId: optionalString(input, 'run_id'),
+        parentRunId: optionalString(input, 'parent_run_id'),
         repoId: optionalString(input, 'repo_id'),
+        requirementId: optionalString(input, 'requirement_id'),
+        allowedPaths: optionalStringArray(input, 'allowed_paths'),
         newRun: input.new_run === true,
         now: optionalDate(input.now),
       }),
@@ -184,10 +281,16 @@ export function executeBotControlAction(
 
   if (action === 'session_complete') {
     const runId = requiredString(input, 'run_id');
+    const rawOutcome = optionalString(input, 'outcome');
+    const outcome =
+      rawOutcome === 'clean' || rawOutcome === 'failed' || rawOutcome === 'cancelled'
+        ? rawOutcome
+        : undefined;
     return result(
       completeBotSessionRun(controllerHome, {
         runId,
         summary: optionalString(input, 'summary'),
+        outcome,
         now: optionalDate(input.now),
       }),
     );
@@ -202,6 +305,7 @@ export function executeBotControlAction(
     return result({
       runs: listBotSessionRuns(controllerHome, {
         botId: optionalString(input, 'bot_id'),
+        parentRunId: optionalString(input, 'parent_run_id'),
         repoId: optionalString(input, 'repo_id'),
         status: rawStatus as 'active' | 'completed' | undefined,
         limit,

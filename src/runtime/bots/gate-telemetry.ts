@@ -9,6 +9,8 @@ import type {
   BotSessionRun,
 } from './types';
 
+const PLACEHOLDER_EVIDENCE_RE = /^(none|n\/a|na|todo|tbd|pending|skip|skipped|pass|ok|done|placeholder|test)$/i;
+
 export function resolveRepoRootForBotRun(controllerHome: string, repoId: string | undefined): string | undefined {
   if (!repoId?.trim()) return undefined;
   try {
@@ -53,7 +55,10 @@ export function matchPathPattern(targetPath: string, rawPattern: string): boolea
   return targetLower.includes(patternLower);
 }
 
-export function sampleGitDirtyMtimes(repoRoot: string | undefined): Record<string, number> | null {
+export function sampleGitDirtyMtimes(
+  repoRoot: string | undefined,
+  allowedPaths?: string[],
+): Record<string, number> | null {
   if (!repoRoot || !existsSync(repoRoot)) return null;
   try {
     const output = execFileSync('git', ['status', '--porcelain', '-uall'], {
@@ -62,6 +67,7 @@ export function sampleGitDirtyMtimes(repoRoot: string | undefined): Record<strin
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });
+    const hasScope = Array.isArray(allowedPaths) && allowedPaths.length > 0;
     const mtimes: Record<string, number> = {};
     let count = 0;
     for (const rawLine of output.split('\n')) {
@@ -73,6 +79,9 @@ export function sampleGitDirtyMtimes(repoRoot: string | undefined): Record<strin
         relPath = relPath.slice(1, -1);
       }
       if (!relPath) continue;
+      if (hasScope && !allowedPaths!.some((pattern) => matchPathPattern(relPath, pattern))) {
+        continue;
+      }
       try {
         mtimes[relPath] = Math.trunc(statSync(join(repoRoot, relPath)).mtimeMs);
       } catch {
@@ -112,6 +121,13 @@ export function inferFocusTagFromPaths(paths: string[], rules: BotFocusPathRule[
   return null;
 }
 
+function isValidStructuredRefValue(val: string): boolean {
+  const clean = val.trim();
+  if (clean.length < 4) return false;
+  if (PLACEHOLDER_EVIDENCE_RE.test(clean)) return false;
+  return true;
+}
+
 export function verifyEvidenceRefs(
   evidenceRefs: string[],
   repoRoot: string | undefined,
@@ -144,12 +160,22 @@ export function verifyEvidenceRefs(
       }
       continue;
     }
-    if (
-      (ref.startsWith('process:') && ref.length > 'process:'.length) ||
-      (ref.startsWith('check:') && ref.length > 'check:'.length) ||
-      (ref.startsWith('requirement:') && ref.length > 'requirement:'.length)
-    ) {
-      verifiedRefs.push(ref);
+    if (ref.startsWith('process:')) {
+      const val = ref.slice('process:'.length).trim();
+      if (isValidStructuredRefValue(val) && !val.includes(':failed')) verifiedRefs.push(ref);
+      else unverifiedRefs.push(ref);
+      continue;
+    }
+    if (ref.startsWith('check:')) {
+      const val = ref.slice('check:'.length).trim();
+      if (isValidStructuredRefValue(val) && !val.includes(':failed')) verifiedRefs.push(ref);
+      else unverifiedRefs.push(ref);
+      continue;
+    }
+    if (ref.startsWith('requirement:')) {
+      const val = ref.slice('requirement:'.length).trim();
+      if (isValidStructuredRefValue(val)) verifiedRefs.push(ref);
+      else unverifiedRefs.push(ref);
       continue;
     }
     unverifiedRefs.push(ref);

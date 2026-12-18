@@ -663,8 +663,10 @@ describe('bot.control opt-in capability', () => {
       }),
     );
     expect(spin2.inferredFocusTag).toBe('i18n');
-    expect(spin2.shifted).toBe(true);
+    expect(spin2.shifted).toBe(false);
+    expect(spin2.blocked).toBe(true);
     expect(spin2.shiftReason).toBe('anti_spin_triggered');
+    expect((spin2.directive as { blockedReason: string | null }).blockedReason).toBe('anti_spin_triggered');
   });
 
   test('opt-in execution-layer write guard enforces readonly, scoped, denyPathPatterns, and zero-overhead no-op', async () => {

@@ -1,5 +1,9 @@
 export type BotPhaseWritePolicy = 'readonly' | 'scoped' | 'open';
 
+export type BotTier = 'assistant' | 'specialist';
+
+export type BotLifecycle = 'ephemeral' | 'reusable' | 'pinned' | 'archived';
+
 export interface BotPhaseExitGate {
   requireSelectedRequirement?: boolean;
   requiredArtifactKeys?: string[];
@@ -51,22 +55,46 @@ export interface BotAntiSpinPolicy {
 }
 
 export interface BotCadencePolicy {
-  schemaVersion: 1;
+  schemaVersion: 2;
   phases: BotCadencePhase[];
   cadenceIntervalMinutes?: number;
   antiSpin?: BotAntiSpinPolicy;
 }
 
+export interface BotEvolutionSnapshot {
+  revision: number;
+  recordedAt: string;
+  summary: string;
+  systemInstructions?: string;
+  cadencePolicy?: BotCadencePolicy;
+}
+
+export interface BotEvolutionState {
+  uses: number;
+  cleanPasses: number;
+  failures: number;
+  consecutiveFailures: number;
+  passRate: number;
+  lastUsedAt?: string;
+  locked: boolean;
+  snapshots: BotEvolutionSnapshot[];
+}
+
 export interface BotExecutionProfile {
-  schemaVersion: 1;
+  schemaVersion: 2;
   botId: string;
   name: string;
+  tier: BotTier;
+  parentBotId?: string;
+  lifecycle: BotLifecycle;
+  ttlHours?: number;
   roleSummary?: string;
   systemInstructions?: string;
   defaultRepoId?: string;
   boundWorkspaceIds?: string[];
   workflowId?: string;
   cadencePolicy?: BotCadencePolicy;
+  evolution: BotEvolutionState;
   metadata?: Record<string, unknown>;
   revision: number;
   createdAt: string;
@@ -74,7 +102,7 @@ export interface BotExecutionProfile {
 }
 
 export interface BotProfilesStoreFile {
-  schemaVersion: 1;
+  schemaVersion: 2;
   updatedAt: string;
   profiles: Record<string, BotExecutionProfile>;
 }
@@ -115,9 +143,10 @@ export interface BotSessionShiftRecord {
 }
 
 export interface BotSessionRun {
-  schemaVersion: 1;
+  schemaVersion: 2;
   runId: string;
   botId: string;
+  parentRunId?: string | null;
   repoId?: string;
   workflowId?: string;
   status: 'active' | 'completed';
@@ -128,6 +157,7 @@ export interface BotSessionRun {
   phaseArtifacts?: Record<string, Record<string, string>>;
   handoffFromRunId?: string | null;
   handoffNote?: string | null;
+  blockedReason?: BotShiftReason | null;
   lastGitMtimes?: Record<string, number>;
   phaseStartedAt: string;
   lastShiftAt: string;
@@ -147,6 +177,7 @@ export interface BotSessionRun {
   shifts: BotSessionShiftRecord[];
   completedAt?: string;
   completionSummary?: string;
+  outcome?: 'clean' | 'failed' | 'cancelled';
   createdAt: string;
   updatedAt: string;
 }
@@ -181,6 +212,8 @@ export interface BotSessionDirective {
   consecutiveNoProgressTurns: number;
   lastFocusTag: string | null;
   lastShiftReason: BotShiftReason | null;
+  blockedReason: BotShiftReason | null;
+  deliveryLocked: boolean;
   shiftRequired: boolean;
   shiftReason: BotShiftReason | null;
   nextPhaseId: string | null;
@@ -190,6 +223,11 @@ export interface BotSessionDirective {
 export interface UpsertBotProfileInput {
   botId: string;
   name: string;
+  tier?: BotTier;
+  parentBotId?: string;
+  lifecycle?: BotLifecycle;
+  ttlHours?: number;
+  locked?: boolean;
   roleSummary?: string;
   systemInstructions?: string;
   defaultRepoId?: string;

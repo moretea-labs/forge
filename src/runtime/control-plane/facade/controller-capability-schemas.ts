@@ -163,7 +163,15 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
         list: {
           readOnly: true,
           risk: 'readonly',
-          argumentsSchema: { type: 'object', additionalProperties: false, properties: {} },
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              tier: { type: 'string', enum: ['assistant', 'specialist'] },
+              parent_bot_id: idField,
+              include_archived: { type: 'boolean' },
+            },
+          },
         },
         get: {
           readOnly: true,
@@ -185,6 +193,11 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             properties: {
               bot_id: idField,
               name: { type: 'string', minLength: 1, maxLength: 160 },
+              tier: { type: 'string', enum: ['assistant', 'specialist'] },
+              parent_bot_id: idField,
+              lifecycle: { type: 'string', enum: ['ephemeral', 'reusable', 'pinned', 'archived'] },
+              ttl_hours: { type: 'integer', minimum: 1, maximum: 8760 },
+              locked: { type: 'boolean' },
               role_summary: { type: 'string', maxLength: 1000 },
               system_instructions: { type: 'string', maxLength: 32000 },
               default_repo_id: { type: 'string', maxLength: 128 },
@@ -206,6 +219,79 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             properties: { bot_id: idField, now: { type: 'string', maxLength: 64 } },
           },
         },
+        spawn_specialist: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['parent_bot_id', 'specialist_id', 'requirement_id'],
+            properties: {
+              parent_bot_id: idField,
+              parent_run_id: runIdField,
+              specialist_id: idField,
+              name: { type: 'string', minLength: 1, maxLength: 160 },
+              role_summary: { type: 'string', maxLength: 1000 },
+              system_instructions: { type: 'string', maxLength: 32000 },
+              lifecycle: { type: 'string', enum: ['ephemeral', 'reusable', 'pinned', 'archived'] },
+              ttl_hours: { type: 'integer', minimum: 1, maximum: 8760 },
+              cadence_policy: ANY_OBJECT,
+              repo_id: { type: 'string', maxLength: 128 },
+              requirement_id: { type: 'string', minLength: 1, maxLength: 192 },
+              allowed_paths: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
+              run_id: runIdField,
+              artifacts: { type: 'object', additionalProperties: { type: 'string', maxLength: 2000 } },
+              note: { type: 'string', maxLength: 1000 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        evolve_profile: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bot_id', 'summary'],
+            properties: {
+              bot_id: idField,
+              summary: { type: 'string', minLength: 1, maxLength: 1000 },
+              expected_revision: { type: 'integer', minimum: 1 },
+              system_instructions: { type: 'string', maxLength: 32000 },
+              cadence_patch: ANY_OBJECT,
+              promote_lifecycle: { type: 'string', enum: ['ephemeral', 'reusable', 'pinned', 'archived'] },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        rollback_profile: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['bot_id'],
+            properties: {
+              bot_id: idField,
+              target_revision: { type: 'integer', minimum: 1 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        gc_specialists: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              parent_bot_id: idField,
+              archive_after_days: { type: 'integer', minimum: 1, maximum: 365 },
+              dry_run: { type: 'boolean' },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
         session_open: {
           readOnly: false,
           risk: 'workspace_write',
@@ -216,7 +302,10 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             properties: {
               bot_id: idField,
               run_id: runIdField,
+              parent_run_id: runIdField,
               repo_id: { type: 'string', maxLength: 128 },
+              requirement_id: { type: 'string', minLength: 1, maxLength: 192 },
+              allowed_paths: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
               new_run: { type: 'boolean' },
               now: { type: 'string', maxLength: 64 },
             },
@@ -294,6 +383,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             properties: {
               run_id: runIdField,
               summary: { type: 'string', maxLength: 4000 },
+              outcome: { type: 'string', enum: ['clean', 'failed', 'cancelled'] },
               now: { type: 'string', maxLength: 64 },
             },
           },
@@ -306,6 +396,7 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             additionalProperties: false,
             properties: {
               bot_id: idField,
+              parent_run_id: runIdField,
               repo_id: { type: 'string', maxLength: 128 },
               status: { type: 'string', enum: ['active', 'completed'] },
               limit: { type: 'integer', minimum: 1, maximum: 200 },

@@ -3,8 +3,11 @@ export type {
   BotCadencePhase,
   BotCadencePolicy,
   BotCycleStats,
+  BotEvolutionSnapshot,
+  BotEvolutionState,
   BotExecutionProfile,
   BotFocusPathRule,
+  BotLifecycle,
   BotPhaseAdaptiveBudget,
   BotPhaseExitGate,
   BotPhaseWritePolicy,
@@ -14,22 +17,28 @@ export type {
   BotSessionShiftRecord,
   BotSessionTurnRecord,
   BotShiftReason,
+  BotTier,
   UpsertBotProfileInput,
 } from './types';
 
 export {
   assertValidBotId,
   assertValidRunId,
+  BOT_SCHEMA_VERSION,
   botProfilesPath,
   botRunPath,
   botRunsDir,
   deleteBotProfile,
   deleteBotSessionRun,
+  evolveBotProfile,
+  gcBotSpecialists,
   getBotProfile,
   listBotProfiles,
   listBotSessionRuns,
   normalizeCadencePolicy,
   readBotSessionRun,
+  recordBotOutcomeTelemetry,
+  rollbackBotProfile,
   upsertBotProfile,
   writeBotSessionRun,
 } from './store';
@@ -40,16 +49,21 @@ export {
   computeDirectiveForRun,
   evaluateBotSessionDirective,
   handoffBotSession,
-  inspectProjectBots,
   openBotSession,
   resolveBoundWorkflowSummary,
   shiftBotSessionPhase,
   type BoundWorkflowSummary,
-  type ProjectActiveRunSummary,
-  type ProjectBotOverviewEntry,
 } from './cadence-engine';
 
 export {
+  inspectProjectBots,
+  spawnSpecialist,
+  type ProjectActiveRunSummary,
+  type ProjectBotOverviewEntry,
+} from './orchestration';
+
+export {
+  assertRequirementExclusive,
   enforceBotWriteGuard,
   evaluateBotWriteGuard,
   type BotWriteGuardInput,

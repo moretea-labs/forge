@@ -19,6 +19,31 @@ export interface BotWriteGuardResult {
   violatedPaths: string[];
 }
 
+export function assertRequirementExclusive(
+  controllerHome: string,
+  input: { repoId?: string; requirementId?: string | null; excludeRunId?: string },
+): void {
+  const repoId = input.repoId?.trim();
+  const requirementId = input.requirementId?.trim();
+  if (!repoId || !requirementId) return;
+  const activeRuns = listBotSessionRuns(controllerHome, {
+    repoId,
+    status: 'active',
+    limit: 100,
+  });
+  for (const run of activeRuns) {
+    if (input.excludeRunId && run.runId === input.excludeRunId) continue;
+    if (run.activeRequirementId !== requirementId) continue;
+    const bot = getBotProfile(controllerHome, run.botId);
+    const phases = bot?.cadencePolicy?.phases ?? [];
+    const phase = phases[run.activePhaseIndex] ?? phases[0];
+    if (phase?.writePolicy === 'readonly') continue;
+    throw new Error(
+      `BOT_REQUIREMENT_ALREADY_ACTIVE: ${requirementId} is already owned by ${run.runId} (bot=${run.botId})`,
+    );
+  }
+}
+
 export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardResult {
   const runId = typeof input.botRunId === 'string' ? input.botRunId.trim() : '';
   if (!runId) {
@@ -112,8 +137,8 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
     }
   }
 
-  // Concurrent multi-bot write-lease isolation on the same repository:
-  // readonly bots (e.g. product-planner) never conflict; scoped bots with disjoint paths run in parallel.
+  // Concurrent multi-specialist write-lease isolation on the same repository:
+  // readonly specialists never conflict; scoped specialists with disjoint paths run in parallel.
   const effectiveRepoId = input.repoId ?? run.repoId;
   if (effectiveRepoId && phase.writePolicy !== 'readonly' && targetPaths.length > 0) {
     const peerRuns = listBotSessionRuns(input.controllerHome, {

@@ -4,10 +4,11 @@ import { readWorkflowRegistryEntry } from '../control-plane/persistence/workflow
 import {
   assertValidBotId,
   assertValidRunId,
+  BOT_SCHEMA_VERSION,
   getBotProfile,
-  listBotProfiles,
   listBotSessionRuns,
   readBotSessionRun,
+  recordBotOutcomeTelemetry,
   writeBotSessionRun,
 } from './store';
 import {
@@ -23,6 +24,7 @@ import {
   computePhaseEntryAdaptiveBonus,
   resolveEffectivePhaseBudget,
 } from './adaptive-budget';
+import { assertRequirementExclusive } from './write-guard';
 import type {
   BotCadencePhase,
   BotCadencePolicy,
@@ -166,6 +168,7 @@ export function computeDirectiveForRun(
   const recordedArtifactKeys = Object.keys(phaseArtifacts).filter((k) => Boolean(phaseArtifacts[k]?.trim()));
   const requiredArtifactKeys = phase.exitGate?.requiredArtifactKeys ?? [];
   const missingArtifactKeys = requiredArtifactKeys.filter((k) => !phaseArtifacts[k]?.trim());
+  const deliveryLocked = phase.writePolicy === 'scoped' && Boolean(run.activeRequirementId);
 
   return {
     phaseId: phase.id,
@@ -197,6 +200,8 @@ export function computeDirectiveForRun(
     consecutiveNoProgressTurns: run.consecutiveNoProgressTurns ?? 0,
     lastFocusTag: run.lastFocusTag ?? null,
     lastShiftReason,
+    blockedReason: run.blockedReason ?? null,
+    deliveryLocked,
     shiftRequired: shiftReason !== null,
     shiftReason,
     nextPhaseId: policy.phases.length > 1 ? next.phase.id : phase.id,
@@ -206,7 +211,16 @@ export function computeDirectiveForRun(
 
 export function openBotSession(
   controllerHome: string,
-  input: { botId: string; runId?: string; repoId?: string; newRun?: boolean; now?: Date },
+  input: {
+    botId: string;
+    runId?: string;
+    parentRunId?: string;
+    repoId?: string;
+    requirementId?: string;
+    allowedPaths?: string[];
+    newRun?: boolean;
+    now?: Date;
+  },
 ): {
   bot: BotExecutionProfile;
   boundWorkflow: BoundWorkflowSummary | null;
@@ -224,6 +238,8 @@ export function openBotSession(
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
   const effectiveRepoId = input.repoId?.trim() || bot.defaultRepoId;
+  const requestedReqId = input.requirementId?.trim() || undefined;
+  const requestedPaths = normalizeTargets(input.allowedPaths);
 
   let run: BotSessionRun | null = null;
   let resumed = false;
@@ -232,9 +248,7 @@ export function openBotSession(
     const explicitRunId = assertValidRunId(input.runId);
     run = readBotSessionRun(controllerHome, explicitRunId);
     if (run) {
-      if (run.botId !== bot.botId) {
-        throw new Error(`BOT_RUN_OWNER_MISMATCH: ${explicitRunId}`);
-      }
+      if (run.botId !== bot.botId) throw new Error(`BOT_RUN_OWNER_MISMATCH: ${explicitRunId}`);
       resumed = true;
     }
   } else if (input.newRun !== true) {
@@ -251,23 +265,29 @@ export function openBotSession(
   }
 
   if (!run) {
+    if (requestedReqId) {
+      assertRequirementExclusive(controllerHome, { repoId: effectiveRepoId, requirementId: requestedReqId });
+    }
     const runId = input.runId ? assertValidRunId(input.runId) : `botrun-${botId}-${randomUUID().slice(0, 8)}`;
     const firstPhase = bot.cadencePolicy?.phases[0];
     const repoRoot = resolveRepoRootForBotRun(controllerHome, effectiveRepoId);
+    const scopePaths = firstPhase?.writePolicy === 'scoped' && requestedPaths.length > 0 ? requestedPaths : undefined;
     const baselineMtimes =
-      bot.cadencePolicy?.antiSpin?.sampleRepoGitTargets !== false ? sampleGitDirtyMtimes(repoRoot) : null;
+      bot.cadencePolicy?.antiSpin?.sampleRepoGitTargets !== false ? sampleGitDirtyMtimes(repoRoot, scopePaths) : null;
     run = writeBotSessionRun(controllerHome, {
-      schemaVersion: 1,
+      schemaVersion: BOT_SCHEMA_VERSION,
       runId,
       botId: bot.botId,
+      parentRunId: input.parentRunId?.trim() || null,
       ...(effectiveRepoId ? { repoId: effectiveRepoId } : {}),
       ...(bot.workflowId ? { workflowId: bot.workflowId } : {}),
       status: 'active',
       activePhaseIndex: 0,
       activePhaseId: firstPhase?.id ?? null,
-      activeRequirementId: null,
-      allowedPaths: [],
+      activeRequirementId: requestedReqId ?? null,
+      allowedPaths: requestedPaths,
       phaseArtifacts: {},
+      blockedReason: null,
       ...(baselineMtimes ? { lastGitMtimes: baselineMtimes } : {}),
       phaseStartedAt: nowIso,
       lastShiftAt: nowIso,
@@ -296,9 +316,7 @@ export function openBotSession(
       const isTimeOnlyShift =
         preDirective.shiftReason === 'time_budget_exhausted' ||
         preDirective.shiftReason === 'cadence_interval_elapsed';
-      const readonlyGateBlocked =
-        isTimeOnlyShift &&
-        currentPhase.writePolicy === 'readonly' &&
+      const gateFailed =
         Boolean(currentPhase.exitGate) &&
         !evaluatePhaseExitGate({
           phase: currentPhase,
@@ -309,10 +327,13 @@ export function openBotSession(
           phaseEvidenceRefs: [],
           verifiedEvidenceRefs: [],
         }).passed;
-      if (readonlyGateBlocked) {
-        // Never skip past an unfinished readonly planning/audit gate due to idle time; refresh clock instead.
+      if (isTimeOnlyShift && currentPhase.writePolicy === 'readonly' && gateFailed) {
         run.phaseStartedAt = nowIso;
         run.lastShiftAt = nowIso;
+        run.updatedAt = nowIso;
+        writeBotSessionRun(controllerHome, run);
+      } else if (currentPhase.writePolicy === 'scoped' && gateFailed) {
+        run.blockedReason = preDirective.shiftReason;
         run.updatedAt = nowIso;
         writeBotSessionRun(controllerHome, run);
       } else {
@@ -379,8 +400,10 @@ function applyPhaseTransition(
     return { previousPhaseId: run.activePhaseId, nextPhaseId: run.activePhaseId };
   }
 
-  const previousPhaseId = run.activePhaseId ?? resolvePhase(policy, run.activePhaseIndex).phase.id;
-  let nextIndex = (run.activePhaseIndex + 1) % policy.phases.length;
+  const prevIndex = run.activePhaseIndex;
+  const prevPhase = resolvePhase(policy, prevIndex).phase;
+  const previousPhaseId = run.activePhaseId ?? prevPhase.id;
+  let nextIndex = (prevIndex + 1) % policy.phases.length;
   if (targetPhaseId) {
     const foundIndex = policy.phases.findIndex((p) => p.id === targetPhaseId);
     if (foundIndex < 0) throw new Error(`BOT_CADENCE_PHASE_NOT_FOUND: ${targetPhaseId}`);
@@ -390,18 +413,15 @@ function applyPhaseTransition(
   const nowIso = now.toISOString();
 
   run.activePhaseIndex = nextIndex;
-  const prevPhase = policy.phases[run.activePhaseIndex];
-  if (prevPhase?.writePolicy === 'scoped' || nextIndex === 0) {
+  if (prevPhase.writePolicy === 'scoped' || nextIndex === 0) {
     const stats = run.cycleStats ?? { completedCycles: 0, cleanCycles: 0, spinCycles: 0 };
     if (nextIndex === 0) stats.completedCycles += 1;
-    if (reason === 'anti_spin_triggered') {
-      stats.spinCycles += 1;
-    } else if (reason === 'manual' && prevPhase?.writePolicy === 'scoped') {
-      stats.cleanCycles += 1;
-    }
+    if (reason === 'anti_spin_triggered') stats.spinCycles += 1;
+    else if (reason === 'manual' && prevPhase.writePolicy === 'scoped') stats.cleanCycles += 1;
     run.cycleStats = stats;
   }
   run.activePhaseId = nextPhase.id;
+  run.blockedReason = null;
   if (nextIndex === 0) {
     run.activeRequirementId = null;
     run.allowedPaths = [];
@@ -427,9 +447,7 @@ function applyPhaseTransition(
     reason,
     ...(note?.trim() ? { note: note.trim() } : {}),
   });
-  if (run.shifts.length > 100) {
-    run.shifts = run.shifts.slice(-100);
-  }
+  if (run.shifts.length > 100) run.shifts = run.shifts.slice(-100);
   run.updatedAt = nowIso;
   return { previousPhaseId, nextPhaseId: nextPhase.id };
 }
@@ -469,6 +487,7 @@ export function checkpointBotSessionTurn(
 ): {
   run: BotSessionRun;
   shifted: boolean;
+  blocked: boolean;
   shiftReason: BotShiftReason | null;
   previousPhaseId: string | null;
   observedGitTargets: string[];
@@ -496,9 +515,28 @@ export function checkpointBotSessionTurn(
   const selectedRequirementId = input.selectedRequirementId?.trim() || undefined;
   const previousPhaseId = run.activePhaseId;
 
+  if (selectedRequirementId && selectedRequirementId !== run.activeRequirementId) {
+    assertRequirementExclusive(controllerHome, {
+      repoId: run.repoId,
+      requirementId: selectedRequirementId,
+      excludeRunId: run.runId,
+    });
+  }
+
+  const currentPhase =
+    bot.cadencePolicy && bot.cadencePolicy.phases.length > 0
+      ? resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase
+      : undefined;
+
+  const effectiveAllowedPaths = allowedPathsInput.length > 0 ? allowedPathsInput : run.allowedPaths ?? [];
+  const sampleScope =
+    currentPhase?.writePolicy === 'scoped' && effectiveAllowedPaths.length > 0
+      ? effectiveAllowedPaths
+      : undefined;
+
   const repoRoot = input.repoRootOverride ?? resolveRepoRootForBotRun(controllerHome, run.repoId);
   const shouldSampleGit = bot.cadencePolicy?.antiSpin?.sampleRepoGitTargets !== false;
-  const currentGitMtimes = shouldSampleGit ? sampleGitDirtyMtimes(repoRoot) : null;
+  const currentGitMtimes = shouldSampleGit ? sampleGitDirtyMtimes(repoRoot, sampleScope) : null;
   const observedGitTargets =
     run.lastGitMtimes !== undefined ? computeGitTurnDelta(run.lastGitMtimes, currentGitMtimes) : [];
   const effectiveTargets = Array.from(new Set([...callerTargets, ...observedGitTargets])).slice(0, 64);
@@ -509,31 +547,19 @@ export function checkpointBotSessionTurn(
   );
   const explicitFocusTag = normalizeFocusTag(input.focusTag);
   const effectiveFocusTag = inferredFocusTag ?? explicitFocusTag;
-
   const { verifiedRefs: verifiedEvidenceRefs } = verifyEvidenceRefs(evidenceRefs, repoRoot);
 
-  const currentPhase =
-    bot.cadencePolicy && bot.cadencePolicy.phases.length > 0
-      ? resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase
-      : undefined;
-
   const phaseKey = currentPhase?.id ?? previousPhaseId ?? 'unphased';
-  const existingPhaseArtifacts = run.phaseArtifacts?.[phaseKey] ?? {};
-  const mergedArtifacts = { ...existingPhaseArtifacts, ...newArtifacts };
-
+  const mergedArtifacts = { ...(run.phaseArtifacts?.[phaseKey] ?? {}), ...newArtifacts };
   const phaseEvidenceRefs = Array.from(
     new Set([
-      ...run.turns
-        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-        .flatMap((t) => t.evidenceRefs ?? []),
+      ...run.turns.filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt).flatMap((t) => t.evidenceRefs ?? []),
       ...evidenceRefs,
     ]),
   );
   const phaseVerifiedEvidenceRefs = Array.from(
     new Set([
-      ...run.turns
-        .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-        .flatMap((t) => t.verifiedEvidenceRefs ?? []),
+      ...run.turns.filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt).flatMap((t) => t.verifiedEvidenceRefs ?? []),
       ...verifiedEvidenceRefs,
     ]),
   );
@@ -561,18 +587,12 @@ export function checkpointBotSessionTurn(
     throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
   }
 
-  if (selectedRequirementId) {
-    run.activeRequirementId = selectedRequirementId;
-  }
-  if (allowedPathsInput.length > 0) {
-    run.allowedPaths = allowedPathsInput;
-  }
+  if (selectedRequirementId) run.activeRequirementId = selectedRequirementId;
+  if (allowedPathsInput.length > 0) run.allowedPaths = allowedPathsInput;
   if (Object.keys(mergedArtifacts).length > 0) {
     run.phaseArtifacts = { ...(run.phaseArtifacts ?? {}), [phaseKey]: mergedArtifacts };
   }
-  if (currentGitMtimes) {
-    run.lastGitMtimes = currentGitMtimes;
-  }
+  if (currentGitMtimes) run.lastGitMtimes = currentGitMtimes;
 
   run.totalTurns += 1;
   run.phaseTurns += 1;
@@ -582,25 +602,15 @@ export function checkpointBotSessionTurn(
   run.consecutiveNoProgressTurns = madeRequirementProgress ? 0 : (run.consecutiveNoProgressTurns ?? 0) + 1;
 
   if (effectiveTargets.length > 0 && hasTargetOverlap(run.lastTargets, effectiveTargets)) {
-    if (!requireProgress || !madeRequirementProgress) {
-      run.consecutiveSameTargetTurns += 1;
-    } else {
-      run.consecutiveSameTargetTurns = 0;
-    }
+    run.consecutiveSameTargetTurns = !requireProgress || !madeRequirementProgress ? run.consecutiveSameTargetTurns + 1 : 0;
   } else {
     run.consecutiveSameTargetTurns = effectiveTargets.length > 0 ? 1 : 0;
   }
-  if (effectiveTargets.length > 0) {
-    run.lastTargets = effectiveTargets;
-  }
+  if (effectiveTargets.length > 0) run.lastTargets = effectiveTargets;
 
   if (effectiveFocusTag) {
     if (run.lastFocusTag && run.lastFocusTag === effectiveFocusTag) {
-      if (!requireProgress || !madeRequirementProgress) {
-        run.consecutiveSameFocusTurns = (run.consecutiveSameFocusTurns ?? 0) + 1;
-      } else {
-        run.consecutiveSameFocusTurns = 0;
-      }
+      run.consecutiveSameFocusTurns = !requireProgress || !madeRequirementProgress ? (run.consecutiveSameFocusTurns ?? 0) + 1 : 0;
     } else {
       run.consecutiveSameFocusTurns = 1;
     }
@@ -621,31 +631,30 @@ export function checkpointBotSessionTurn(
         run.consecutiveSameTargetTurns >= bot.cadencePolicy.antiSpin.maxConsecutiveSameTargetTurns) ||
       (bot.cadencePolicy?.antiSpin?.maxConsecutiveSameFocusTurns !== undefined &&
         (run.consecutiveSameFocusTurns ?? 0) >= bot.cadencePolicy.antiSpin.maxConsecutiveSameFocusTurns);
-    applyTurnAdaptiveBudget({
-      phase: currentPhase,
-      run,
-      madeVerifiedProgress: madeRequirementProgress,
-      hasHardViolation,
-      isSpinning,
-    });
+    applyTurnAdaptiveBudget({ phase: currentPhase, run, madeVerifiedProgress: madeRequirementProgress, hasHardViolation, isSpinning });
   }
 
   const preShiftDirective = computeDirectiveForRun(bot, run, now);
   let shifted = false;
+  let blocked = false;
   let shiftReason: BotShiftReason | null = null;
   let shiftedToPhaseId: string | undefined;
 
   if (bot.cadencePolicy && bot.cadencePolicy.phases.length > 0) {
-    if (wantsManualExit) {
-      shiftReason = 'manual';
-    } else if (preShiftDirective?.shiftRequired && preShiftDirective.shiftReason) {
-      shiftReason = preShiftDirective.shiftReason;
-    }
+    if (wantsManualExit) shiftReason = 'manual';
+    else if (preShiftDirective?.shiftRequired && preShiftDirective.shiftReason) shiftReason = preShiftDirective.shiftReason;
 
     if (shiftReason) {
-      const transition = applyPhaseTransition(bot, run, shiftReason, now, input.nextPhaseId);
-      shifted = true;
-      shiftedToPhaseId = transition.nextPhaseId ?? undefined;
+      if (!wantsManualExit && currentPhase?.writePolicy === 'scoped' && !gateEval.passed) {
+        blocked = true;
+        run.blockedReason = shiftReason;
+      } else {
+        const transition = applyPhaseTransition(bot, run, shiftReason, now, input.nextPhaseId);
+        shifted = true;
+        shiftedToPhaseId = transition.nextPhaseId ?? undefined;
+      }
+    } else {
+      run.blockedReason = null;
     }
   }
 
@@ -667,15 +676,14 @@ export function checkpointBotSessionTurn(
     ...(shiftedToPhaseId ? { shiftedToPhaseId } : {}),
     ...(shiftReason ? { shiftReason } : {}),
   });
-  if (run.turns.length > 200) {
-    run.turns = run.turns.slice(-200);
-  }
+  if (run.turns.length > 200) run.turns = run.turns.slice(-200);
   run.updatedAt = nowIso;
   writeBotSessionRun(controllerHome, run);
 
   return {
     run,
     shifted,
+    blocked,
     shiftReason,
     previousPhaseId,
     observedGitTargets,
@@ -688,13 +696,7 @@ export function checkpointBotSessionTurn(
 
 export function shiftBotSessionPhase(
   controllerHome: string,
-  input: {
-    runId: string;
-    reason?: BotShiftReason;
-    targetPhaseId?: string;
-    note?: string;
-    now?: Date;
-  },
+  input: { runId: string; reason?: BotShiftReason; targetPhaseId?: string; note?: string; now?: Date },
 ): {
   run: BotSessionRun;
   shifted: boolean;
@@ -715,53 +717,45 @@ export function shiftBotSessionPhase(
   if (reason === 'manual') {
     const currentPhase = resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase;
     const phaseKey = currentPhase.id;
-    const phaseEvidenceRefs = run.turns
-      .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-      .flatMap((t) => t.evidenceRefs ?? []);
-    const phaseVerifiedRefs = run.turns
-      .filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt)
-      .flatMap((t) => t.verifiedEvidenceRefs ?? []);
     const gateEval = evaluatePhaseExitGate({
       phase: currentPhase,
       run,
       mergedArtifacts: run.phaseArtifacts?.[phaseKey] ?? {},
       effectiveTargets: [],
       newlyModifiedGitTargets: [],
-      phaseEvidenceRefs,
-      verifiedEvidenceRefs: phaseVerifiedRefs,
+      phaseEvidenceRefs: run.turns.filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt).flatMap((t) => t.evidenceRefs ?? []),
+      verifiedEvidenceRefs: run.turns.filter((t) => t.phaseId === phaseKey && t.recordedAt >= run.phaseStartedAt).flatMap((t) => t.verifiedEvidenceRefs ?? []),
     });
-    if (!gateEval.passed) {
-      throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
-    }
+    if (!gateEval.passed) throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
   }
   const transition = applyPhaseTransition(bot, run, reason, now, input.targetPhaseId, input.note);
   writeBotSessionRun(controllerHome, run);
-
-  return {
-    run,
-    shifted: true,
-    shiftReason: reason,
-    previousPhaseId: transition.previousPhaseId,
-    directive: computeDirectiveForRun(bot, run, now),
-  };
+  return { run, shifted: true, shiftReason: reason, previousPhaseId: transition.previousPhaseId, directive: computeDirectiveForRun(bot, run, now) };
 }
 
 export function completeBotSessionRun(
   controllerHome: string,
-  input: { runId: string; summary?: string; now?: Date },
-): { run: BotSessionRun; completed: boolean } {
+  input: { runId: string; summary?: string; outcome?: 'clean' | 'failed' | 'cancelled'; now?: Date },
+): { run: BotSessionRun; completed: boolean; autoRolledBackFromRevision: number | null } {
   const run = readBotSessionRun(controllerHome, input.runId);
   if (!run) throw new Error(`BOT_RUN_NOT_FOUND: ${input.runId}`);
-  const nowIso = (input.now ?? new Date()).toISOString();
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
   const alreadyCompleted = run.status === 'completed';
+  const outcome = input.outcome ?? 'clean';
   run.status = 'completed';
+  run.outcome = outcome;
+  run.blockedReason = null;
   run.completedAt = run.completedAt ?? nowIso;
-  if (input.summary?.trim()) {
-    run.completionSummary = input.summary.trim().slice(0, 4000);
-  }
+  if (input.summary?.trim()) run.completionSummary = input.summary.trim().slice(0, 4000);
   run.updatedAt = nowIso;
   writeBotSessionRun(controllerHome, run);
-  return { run, completed: !alreadyCompleted };
+
+  let autoRolledBackFromRevision: number | null = null;
+  if (!alreadyCompleted && (outcome === 'clean' || outcome === 'failed')) {
+    autoRolledBackFromRevision = recordBotOutcomeTelemetry(controllerHome, { botId: run.botId, outcome, now }).autoRolledBackFromRevision;
+  }
+  return { run, completed: !alreadyCompleted, autoRolledBackFromRevision };
 }
 
 export function handoffBotSession(
@@ -792,9 +786,12 @@ export function handoffBotSession(
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
   const requirementId = input.requirementId?.trim() || sourceRun.activeRequirementId || undefined;
-  if (!requirementId) {
-    throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
-  }
+  if (!requirementId) throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
+
+  const allowedPaths = normalizeTargets(
+    input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
+  );
+  assertRequirementExclusive(controllerHome, { repoId: sourceRun.repoId, requirementId, excludeRunId: input.targetRunId });
 
   const mergedSourceArtifacts: Record<string, string> = {};
   for (const phaseMap of Object.values(sourceRun.phaseArtifacts ?? {})) {
@@ -804,14 +801,14 @@ export function handoffBotSession(
     }
   }
   const mergedArtifacts = { ...mergedSourceArtifacts, ...normalizeArtifacts(input.artifacts) };
-  const allowedPaths = normalizeTargets(
-    input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
-  );
 
   const opened = openBotSession(controllerHome, {
     botId: targetBotId,
     runId: input.targetRunId,
+    parentRunId: sourceRun.runId,
     repoId: sourceRun.repoId,
+    requirementId,
+    allowedPaths,
     newRun: !input.targetRunId,
     now,
   });
@@ -819,16 +816,12 @@ export function handoffBotSession(
   const targetRun = opened.run;
   const targetPhaseKey = targetRun.activePhaseId ?? 'handoff';
   targetRun.activeRequirementId = requirementId;
-  if (allowedPaths.length > 0) {
-    targetRun.allowedPaths = allowedPaths;
-  }
+  targetRun.parentRunId = sourceRun.runId;
+  if (allowedPaths.length > 0) targetRun.allowedPaths = allowedPaths;
   if (Object.keys(mergedArtifacts).length > 0) {
     targetRun.phaseArtifacts = {
       ...(targetRun.phaseArtifacts ?? {}),
-      [targetPhaseKey]: {
-        ...(targetRun.phaseArtifacts?.[targetPhaseKey] ?? {}),
-        ...mergedArtifacts,
-      },
+      [targetPhaseKey]: { ...(targetRun.phaseArtifacts?.[targetPhaseKey] ?? {}), ...mergedArtifacts },
     };
   }
   targetRun.handoffFromRunId = sourceRun.runId;
@@ -843,77 +836,4 @@ export function handoffBotSession(
     directive: computeDirectiveForRun(targetBot, targetRun, now),
     handedOffKeys: Object.keys(mergedArtifacts).sort(),
   };
-}
-
-export interface ProjectBotOverviewEntry {
-  botId: string;
-  name: string;
-  roleSummary: string | null;
-  collaborationRole: string | null;
-  boundToRepo: boolean;
-  activeRunIds: string[];
-}
-
-export interface ProjectActiveRunSummary {
-  runId: string;
-  botId: string;
-  activePhaseId: string | null;
-  writePolicy: string;
-  activeRequirementId: string | null;
-  allowedPaths: string[];
-  handoffFromRunId: string | null;
-  updatedAt: string;
-}
-
-export function inspectProjectBots(
-  controllerHome: string,
-  repoId: string,
-  now: Date = new Date(),
-): {
-  repoId: string;
-  bots: ProjectBotOverviewEntry[];
-  activeRuns: ProjectActiveRunSummary[];
-} {
-  const cleanRepoId = repoId.trim();
-  if (!cleanRepoId) throw new Error('BOT_PROJECT_REPO_ID_REQUIRED');
-  const profiles = listBotProfiles(controllerHome);
-  const activeRunsRaw = listBotSessionRuns(controllerHome, {
-    repoId: cleanRepoId,
-    status: 'active',
-    limit: 50,
-  });
-
-  const profileMap = new Map(profiles.map((p) => [p.botId, p]));
-  const runsByBot = new Map<string, string[]>();
-  const activeRuns: ProjectActiveRunSummary[] = activeRunsRaw.map((run) => {
-    const list = runsByBot.get(run.botId) ?? [];
-    list.push(run.runId);
-    runsByBot.set(run.botId, list);
-    const bot = profileMap.get(run.botId);
-    const directive = bot ? computeDirectiveForRun(bot, run, now) : null;
-    return {
-      runId: run.runId,
-      botId: run.botId,
-      activePhaseId: run.activePhaseId,
-      writePolicy: directive?.writePolicy ?? 'open',
-      activeRequirementId: run.activeRequirementId ?? null,
-      allowedPaths: run.allowedPaths ?? [],
-      handoffFromRunId: run.handoffFromRunId ?? null,
-      updatedAt: run.updatedAt,
-    };
-  });
-
-  const bots: ProjectBotOverviewEntry[] = profiles.map((bot) => ({
-    botId: bot.botId,
-    name: bot.name,
-    roleSummary: bot.roleSummary ?? null,
-    collaborationRole:
-      typeof bot.metadata?.collaborationRole === 'string' ? bot.metadata.collaborationRole : null,
-    boundToRepo:
-      bot.defaultRepoId === cleanRepoId ||
-      Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
-    activeRunIds: runsByBot.get(bot.botId) ?? [],
-  }));
-
-  return { repoId: cleanRepoId, bots, activeRuns };
 }
