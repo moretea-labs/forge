@@ -190,7 +190,8 @@ pub(crate) async fn read_project_repository(repo_id: String) -> Result<Value, St
             "activeCheckoutCount": active_checkout_count,
             "checkouts": checkouts,
             "truncated": active_checkout_count > checkouts.len()
-        }
+        },
+        "sourcePolicy": result.get("sourcePolicy").cloned().unwrap_or(Value::Null)
     }))
 }
 

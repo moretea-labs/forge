@@ -74,9 +74,19 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
 
   var id: String { eventId ?? toolCallId ?? "\(startedAt)|\(phase)|\(label)|\(detail ?? "")" }
   var displayTitle: String { Self.displayTitle(for: label) }
+  var runtimeProcessId: String? {
+    guard let detail, !detail.isEmpty else { return nil }
+    if detail.hasPrefix("proc_") || detail.hasPrefix("lightweight:") || detail.hasPrefix("durable:") {
+      return detail
+    }
+    return nil
+  }
+
   var correlationLabel: String? {
     guard let detail, !detail.isEmpty else { return nil }
-    if detail.hasPrefix("proc_") { return "Process · \(detail)" }
+    if detail.hasPrefix("proc_") || detail.hasPrefix("lightweight:") || detail.hasPrefix("durable:") {
+      return "Process · \(detail)"
+    }
     if detail.hasPrefix("mcp-call:") || detail.hasPrefix("forge-desktop-api-") {
       return "Request · \(detail)"
     }

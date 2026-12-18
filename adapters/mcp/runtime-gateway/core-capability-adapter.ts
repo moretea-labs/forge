@@ -571,6 +571,85 @@ export async function callCoreCapabilityAdapter(
         )
       );
     }
+    if (capabilityId === 'repository.source_policy') {
+      const repoId = typeof args.repo_id === 'string' && args.repo_id.trim() ? args.repo_id.trim() : undefined;
+      const checkoutId =
+        typeof input.checkout_id === 'string' && input.checkout_id.trim()
+          ? input.checkout_id.trim()
+          : typeof args.checkout_id === 'string' && args.checkout_id.trim()
+            ? args.checkout_id.trim()
+            : undefined;
+      if (action === 'get') {
+        const forwarded = await callRepositoryTool(
+          ctx.controllerHome,
+          'repository_get',
+          {
+            ...(repoId ? { repo_id: repoId } : {}),
+            detail_level: 'summary',
+          },
+          {
+            sessionId: ctx.sessionId,
+            principalId: ctx.principalId,
+            controllerInstanceId: ctx.controllerInstanceId,
+          },
+        );
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository source-policy read route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
+      if (action === 'set') {
+        const forwarded = await callRepositoryTool(
+          ctx.controllerHome,
+          'repository_manage',
+          {
+            operation: 'update',
+            ...(repoId ? { repo_id: repoId } : {}),
+            ...(checkoutId ? { checkout_id: checkoutId } : {}),
+            ...(typeof input.checkout_policy === 'string' ? { checkout_policy: input.checkout_policy } : {}),
+            ...(input.canonical_targets !== undefined ? { canonical_targets: input.canonical_targets } : {}),
+            ...(typeof input.development_branch === 'string' ? { development_branch: input.development_branch } : {}),
+            ...(typeof input.expected_policy_revision === 'number'
+              ? { expected_policy_revision: input.expected_policy_revision }
+              : {}),
+          },
+          {
+            sessionId: ctx.sessionId,
+            principalId: ctx.principalId,
+            controllerInstanceId: ctx.controllerInstanceId,
+          },
+        );
+        return (
+          forwarded ??
+          result(
+            {
+              error: {
+                code: 'CORE_CAPABILITY_ROUTE_UNAVAILABLE',
+                message: 'Repository source-policy write route is unavailable.',
+              },
+            },
+            true,
+          )
+        );
+      }
+      return result(
+        {
+          error: {
+            code: 'CORE_CAPABILITY_ACTION_UNSUPPORTED',
+            message: `Unsupported repository.source_policy action: ${action || '<empty>'}`,
+          },
+        },
+        true,
+      );
+    }
     if (capabilityId === 'repository.direct_edit') {
       const toolName =
         action === 'plan'

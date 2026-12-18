@@ -45,6 +45,17 @@ const CORE_CAPABILITIES: CapabilityDescriptor[] = [
       'Fan out multiple already-known independent repository reads, searches, Git status/diff observations, or bounded short read commands behind one MCP round trip.',
   },
   {
+    capabilityId: 'repository.source_policy',
+    domain: 'repository',
+    group: 'repository-core',
+    operationClass: 'write',
+    risk: 'workspace_write',
+    exposedVia: 'capability_execute',
+    schemaExposure: 'stable_static',
+    summary:
+      'Inspect or persist source-level checkout isolation policy (current, adaptive, isolated, or canonical) for a registered repository checkout.',
+  },
+  {
     capabilityId: 'controller.handoff_inbox',
     domain: 'controller',
     group: 'controller',
@@ -995,6 +1006,55 @@ export function getCoreCapabilityExecutionSchema(capabilityId: string): Record<s
               fail_fast: { type: 'boolean' },
               max_concurrency: { type: 'number', minimum: 1, maximum: 16 },
               include_latency_breakdown: { type: 'boolean' },
+            },
+          },
+        },
+      },
+    };
+  }
+  if (capabilityId === 'repository.source_policy') {
+    return {
+      capabilityId,
+      executeWith: 'capability_execute',
+      actions: {
+        get: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {},
+          },
+        },
+        set: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['checkout_policy'],
+            properties: {
+              checkout_policy: {
+                type: 'string',
+                enum: ['current', 'adaptive', 'isolated', 'canonical'],
+              },
+              checkout_id: { type: 'string', minLength: 1, maxLength: 256 },
+              canonical_targets: {
+                type: 'array',
+                minItems: 1,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['repo_id', 'checkout_id'],
+                  properties: {
+                    repo_id: { type: 'string', minLength: 1, maxLength: 256 },
+                    checkout_id: { type: 'string', minLength: 1, maxLength: 256 },
+                    branch: { type: 'string', minLength: 1, maxLength: 256 },
+                  },
+                },
+              },
+              development_branch: { type: 'string', minLength: 1, maxLength: 256 },
+              expected_policy_revision: { type: 'number', minimum: 0 },
             },
           },
         },

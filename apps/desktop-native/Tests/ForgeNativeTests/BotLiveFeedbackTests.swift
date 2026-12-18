@@ -229,4 +229,46 @@ final class BotLiveFeedbackTests: XCTestCase {
     )
     XCTAssertFalse(BotLiveFeedbackProjection.completedSummaryIsWarning(for: message))
   }
+
+  func testRuntimeProcessHandleDetectionAndBridgeAllowlist() {
+    let procEvent = AgentLiveActivityEvent(
+      phase: "tool",
+      label: "execute_command",
+      detail: "proc_abc123",
+      status: "running",
+      startedAt: "2026-12-17T10:00:00Z",
+      completedAt: nil,
+      toolCallId: "call-20",
+      eventId: "ev-20"
+    )
+    XCTAssertEqual(procEvent.runtimeProcessId, "proc_abc123")
+
+    let durableEvent = AgentLiveActivityEvent(
+      phase: "tool",
+      label: "run_check",
+      detail: "durable:run-42",
+      status: "running",
+      startedAt: "2026-12-17T10:00:00Z",
+      completedAt: nil,
+      toolCallId: "call-21",
+      eventId: "ev-21"
+    )
+    XCTAssertEqual(durableEvent.runtimeProcessId, "durable:run-42")
+
+    let plainEvent = AgentLiveActivityEvent(
+      phase: "tool",
+      label: "read_repository_file",
+      detail: "Sources/App.swift",
+      status: "completed",
+      startedAt: "2026-12-17T10:00:00Z",
+      completedAt: "2026-12-17T10:00:01Z",
+      toolCallId: "call-22",
+      eventId: "ev-22"
+    )
+    XCTAssertNil(plainEvent.runtimeProcessId)
+
+    XCTAssertTrue(ForgeBridge.allowed.contains("set_repository_checkout_policy"))
+    XCTAssertTrue(ForgeBridge.allowed.contains("runtime_process_logs"))
+    XCTAssertTrue(ForgeBridge.allowed.contains("runtime_process_cancel"))
+  }
 }

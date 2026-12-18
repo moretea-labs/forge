@@ -510,30 +510,48 @@ pub(crate) async fn autopilot_control(
     Ok(semantic_facade_data(result))
 }
 
-pub(crate) fn project_knowledge_runtime_arguments(
+pub(crate) fn project_knowledge_runtime_arguments_with_options(
     repo_id: Option<&str>,
     query: &str,
     recall: bool,
     checkout_id: Option<&str>,
+    limit: Option<u64>,
+    offset: Option<u64>,
+    layer: Option<&str>,
+    collapse_derived: Option<bool>,
 ) -> Value {
+    let normalized_repo = repo_id.map(str::trim).filter(|value| !value.is_empty());
     let mut arguments = if recall {
         let mut payload = json!({
             "operation": "get",
             "query": query.trim(),
             "include_learning_recall": true
         });
-        if let Some(repo_id) = repo_id.map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(repo_id) = normalized_repo {
             payload["repo_id"] = json!(repo_id);
         }
         payload
     } else {
-        json!({
-            "repo_id": repo_id.unwrap_or_default().trim(),
+        let bounded_limit = limit.unwrap_or(50).clamp(1, 100);
+        let mut payload = json!({
             "operation": "get",
             "include_learning_recall": false,
             "knowledge_query": if query.trim().is_empty() { "*" } else { query.trim() },
-            "knowledge_limit": 24
-        })
+            "knowledge_limit": bounded_limit
+        });
+        if let Some(repo_id) = normalized_repo {
+            payload["repo_id"] = json!(repo_id);
+        }
+        if let Some(offset_value) = offset.filter(|value| *value > 0) {
+            payload["knowledge_offset"] = json!(offset_value);
+        }
+        if let Some(layer_value) = layer.filter(|value| matches!(*value, "memory" | "knowledge")) {
+            payload["knowledge_layer"] = json!(layer_value);
+        }
+        if collapse_derived == Some(true) {
+            payload["knowledge_collapse_derived"] = json!(true);
+        }
+        payload
     };
     if let Some(checkout_id) = checkout_id.map(str::trim).filter(|value| !value.is_empty()) {
         if arguments.get("repo_id").is_some() {
@@ -543,21 +561,41 @@ pub(crate) fn project_knowledge_runtime_arguments(
     arguments
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn project_knowledge_runtime_arguments(
+    repo_id: Option<&str>,
+    query: &str,
+    recall: bool,
+    checkout_id: Option<&str>,
+) -> Value {
+    project_knowledge_runtime_arguments_with_options(
+        repo_id,
+        query,
+        recall,
+        checkout_id,
+        Some(24),
+        None,
+        None,
+        None,
+    )
+}
+
 #[tauri::command]
 pub(crate) async fn read_project_knowledge(
     repo_id: Option<String>,
     query: String,
     recall: Option<bool>,
     checkout_id: Option<String>,
+    limit: Option<u64>,
+    offset: Option<u64>,
+    layer: Option<String>,
+    collapse_derived: Option<bool>,
 ) -> Result<Value, String> {
     let normalized_repo = repo_id
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
     if normalized_repo.is_some_and(|value| value.len() > 256) || query.chars().count() > 160 {
-        return Err("FORGE_DESKTOP_KNOWLEDGE_ARGUMENT_INVALID".to_string());
-    }
-    if recall != Some(true) && normalized_repo.is_none() {
         return Err("FORGE_DESKTOP_KNOWLEDGE_ARGUMENT_INVALID".to_string());
     }
     if recall == Some(true) && query.trim().is_empty() {
@@ -567,11 +605,15 @@ pub(crate) async fn read_project_knowledge(
     // rh_context source search was retired. Cognitive reads use the current
     // bounded get contract; repository guidance is resolved independently
     // by the Agent source/context path rather than hidden inside memory recall.
-    let arguments = project_knowledge_runtime_arguments(
+    let arguments = project_knowledge_runtime_arguments_with_options(
         normalized_repo,
         &query,
         recall == Some(true),
         checkout_id.as_deref(),
+        limit,
+        offset,
+        layer.as_deref(),
+        collapse_derived,
     );
     let result = call_runtime_tool("rh_context", arguments).await?;
 

@@ -78,29 +78,43 @@ struct ProjectWorkspaceView: View {
               ForgeSpatialTile(
                 recessed: true, cornerRadius: 16, horizontalPadding: 18, verticalPadding: 14
               ) {
-                HStack(spacing: 12) {
-                  ForgeIcon(.folder, size: 16)
-                    .foregroundStyle(theme.semantic.accent.color)
-                  VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                      Text(activeProjectDisplayName ?? activeProject.displayName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(theme.ink.primary.color)
-                      ForgeMetaBadge(text: L10n.t("projectWorkspace.currentWorkspace"), tone: .neutral)
+                VStack(alignment: .leading, spacing: 12) {
+                  HStack(spacing: 12) {
+                    ForgeIcon(.folder, size: 16)
+                      .foregroundStyle(theme.semantic.accent.color)
+                    VStack(alignment: .leading, spacing: 3) {
+                      HStack(spacing: 6) {
+                        Text(activeProjectDisplayName ?? activeProject.displayName)
+                          .font(.system(size: 14, weight: .semibold))
+                          .foregroundStyle(theme.ink.primary.color)
+                        ForgeMetaBadge(text: L10n.t("projectWorkspace.currentWorkspace"), tone: .neutral)
+                      }
+                      if !activeProject.abbreviatedPath.isEmpty {
+                        Text(activeProject.abbreviatedPath)
+                          .font(.system(size: 11.5, design: .monospaced))
+                          .foregroundStyle(theme.ink.tertiary.color)
+                          .lineLimit(1)
+                          .truncationMode(.middle)
+                      }
                     }
-                    if !activeProject.abbreviatedPath.isEmpty {
-                      Text(activeProject.abbreviatedPath)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(theme.ink.tertiary.color)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Button(L10n.t("projectWorkspace.collaborateInChat")) {
+                      onContinueInBot("")
                     }
+                    .buttonStyle(.forgeSecondary)
                   }
-                  Spacer(minLength: 8)
-                  Button(L10n.t("projectWorkspace.collaborateInChat")) {
-                    onContinueInBot("")
+
+                  if activeProject.isGitRepository, let checkoutId = activeProject.checkoutId,
+                    !checkoutId.isEmpty
+                  {
+                    Rectangle()
+                      .fill(theme.strokes.hairline.color)
+                      .frame(height: 0.5)
+                    ProjectCheckoutPolicyStrip(
+                      repoId: activeProject.repoId,
+                      checkoutId: checkoutId
+                    )
                   }
-                  .buttonStyle(.forgeSecondary)
                 }
               }
             }

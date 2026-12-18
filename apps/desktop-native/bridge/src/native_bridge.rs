@@ -32,7 +32,7 @@ fn knowledge_memory_address(
     scope_id: &str,
     memory_id: &str,
 ) -> Result<String, String> {
-    if !matches!(scope_kind, "project" | "workspace")
+    if !matches!(scope_kind, "project" | "workspace" | "requirement")
         || scope_id.trim().is_empty()
         || memory_id.trim().is_empty()
     {
@@ -166,6 +166,29 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "runtime_process_logs" => {
+            let mut payload = json!({
+                "process_id": required_bounded(args, "processId", 256)?,
+                "max_bytes": args
+                    .get("maxBytes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(8_192)
+                    .clamp(1_024, 32_768)
+            });
+            if let Some(repo_id) = optional_project_text(args, "repoId", 256)? {
+                payload["repo_id"] = json!(repo_id);
+            }
+            call_runtime_tool("process_logs", payload).await
+        }
+        "runtime_process_cancel" => {
+            let mut payload = json!({
+                "process_id": required_bounded(args, "processId", 256)?
+            });
+            if let Some(repo_id) = optional_project_text(args, "repoId", 256)? {
+                payload["repo_id"] = json!(repo_id);
+            }
+            call_runtime_tool("process_cancel", payload).await
+        }
         "read_projects" => read_projects().await,
         "register_project" => {
             call_runtime_tool(
@@ -180,6 +203,29 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         "read_repository_access" => read_repository_access(required(args, "repoId")?).await,
         "set_repository_access" => {
             set_repository_access(required(args, "repoId")?, required(args, "mode")?).await
+        }
+        "set_repository_checkout_policy" => {
+            let repo_id = required_bounded(args, "repoId", 256)?;
+            let checkout_id = required_bounded(args, "checkoutId", 256)?;
+            let policy = required_bounded(args, "checkoutPolicy", 32)?;
+            if !matches!(policy.as_str(), "current" | "adaptive" | "isolated") {
+                return Err("FORGE_NATIVE_BRIDGE_CHECKOUT_POLICY_INVALID".to_string());
+            }
+            call_runtime_tool(
+                "capability_execute",
+                json!({
+                    "capability_id": "repository.source_policy",
+                    "action": "set",
+                    "repo_id": repo_id,
+                    "checkout_id": checkout_id,
+                    "request_id": request_id("native-checkout-policy-set"),
+                    "arguments": {
+                        "checkout_id": checkout_id,
+                        "checkout_policy": policy
+                    }
+                }),
+            )
+            .await
         }
         "read_project_overview" => read_project_overview(required(args, "repoId")?).await,
         "read_github_project_items" => read_github_project_items(required(args, "repoId")?).await,
@@ -487,8 +533,6 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             .await
         }
         "record_user_knowledge" => {
-            let repo_id = required_bounded(args, "repoId", 256)?;
-            let checkout_id = required_bounded(args, "checkoutId", 256)?;
             let request = required_bounded(args, "requestId", 160)?;
             let scope = required_bounded(args, "scope", 16)?;
             let summary = required_bounded(args, "summary", 8000)?;
@@ -511,11 +555,24 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             {
                 return Err("FORGE_NATIVE_KNOWLEDGE_INPUT_INVALID".to_string());
             }
-            if !resolve_repository_effect_access(Some(&repo_id), Some(&checkout_id)).await? {
-                return Err("FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS".to_string());
+            let repo_id = if scope == "project" {
+                Some(required_bounded(args, "repoId", 256)?)
+            } else {
+                optional_project_text(args, "repoId", 256)?
+            };
+            let checkout_id = if scope == "project" {
+                Some(required_bounded(args, "checkoutId", 256)?)
+            } else {
+                optional_project_text(args, "checkoutId", 256)?
+            };
+            if repo_id.is_some() || checkout_id.is_some() {
+                if !resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref())
+                    .await?
+                {
+                    return Err("FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS".to_string());
+                }
             }
-            let response = call_project_semantics_tool(json!({
-                "repo_id": repo_id, "checkout_id": checkout_id,
+            let mut payload = json!({
                 "operation": "learning_record", "request_id": request,
                 "learning_signals": [{
                     "scope_kind": scope, "kind": "knowledge", "valence": "neutral",
@@ -524,8 +581,14 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     "portability": if scope == "workspace" { "portable" } else { "local" },
                     "salience": 0.9, "confidence": 1.0, "utility": 0.9
                 }]
-            }))
-            .await?;
+            });
+            if let Some(repo_id) = repo_id {
+                payload["repo_id"] = json!(repo_id);
+            }
+            if let Some(checkout_id) = checkout_id {
+                payload["checkout_id"] = json!(checkout_id);
+            }
+            let response = call_project_semantics_tool(payload).await?;
             let ids = response
                 .pointer("/data/storedMemoryIds")
                 .and_then(Value::as_array)
@@ -539,19 +602,21 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             Ok(json!({"storedMemoryIds": ids}))
         }
         "record_knowledge_feedback" => {
-            let repo_id = required_bounded(args, "repoId", 256)?;
-            let checkout_id = required_bounded(args, "checkoutId", 256)?;
+            let repo_id = optional_project_text(args, "repoId", 256)?;
+            let checkout_id = optional_project_text(args, "checkoutId", 256)?;
             let request = required_bounded(args, "requestId", 160)?;
             let scope_kind = required_bounded(args, "scopeKind", 16)?;
             let scope_id = required_bounded(args, "scopeId", 512)?;
             let memory_id = required_bounded(args, "memoryId", 512)?;
             let memory_address = knowledge_memory_address(&scope_kind, &scope_id, &memory_id)?;
-            if !resolve_repository_effect_access(Some(&repo_id), Some(&checkout_id)).await? {
-                return Err("FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS".to_string());
+            if repo_id.is_some() || checkout_id.is_some() {
+                if !resolve_repository_effect_access(repo_id.as_deref(), checkout_id.as_deref())
+                    .await?
+                {
+                    return Err("FORGE_NATIVE_KNOWLEDGE_WRITE_REQUIRES_FULL_ACCESS".to_string());
+                }
             }
-            let response = call_project_semantics_tool(json!({
-                "repo_id": repo_id,
-                "checkout_id": checkout_id,
+            let mut payload = json!({
                 "operation": "learning_feedback",
                 "request_id": request,
                 "learning_feedback": [{
@@ -560,8 +625,14 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                     "reason": "User marked this memory stale in Forge Client.",
                     "rejection_kind": "stale"
                 }]
-            }))
-            .await?;
+            });
+            if let Some(repo_id) = repo_id {
+                payload["repo_id"] = json!(repo_id);
+            }
+            if let Some(checkout_id) = checkout_id {
+                payload["checkout_id"] = json!(checkout_id);
+            }
+            let response = call_project_semantics_tool(payload).await?;
             let observation_ids = response
                 .pointer("/data/observationIds")
                 .and_then(Value::as_array)
@@ -587,6 +658,12 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
                 args.get("checkoutId")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                args.get("limit").and_then(Value::as_u64),
+                args.get("offset").and_then(Value::as_u64),
+                args.get("layer")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("collapseDerived").and_then(Value::as_bool),
             )
             .await
         }

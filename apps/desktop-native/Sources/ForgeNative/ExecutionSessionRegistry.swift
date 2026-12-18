@@ -145,6 +145,36 @@ final class ExecutionSessionRegistry: ObservableObject {
     )
   }
 
+  @discardableResult
+  func enqueueFollowUp(botId: String, threadId: String, text: String) -> ForgeBotFollowUpItem {
+    let item = ForgeBotFollowUpItem(botId: botId, threadId: threadId, text: text)
+    pendingBotFollowUps.append(item)
+    return item
+  }
+
+  func pendingFollowUps(forBot botId: String, threadId: String?) -> [ForgeBotFollowUpItem] {
+    guard let threadId, !threadId.isEmpty else { return [] }
+    return pendingBotFollowUps.filter { $0.botId == botId && $0.threadId == threadId }
+  }
+
+  /// Dequeues the next queued follow-up for `(botId, threadId)` only when that specific thread is idle.
+  /// Other concurrently running Bots or threads never block or get drained by this call.
+  func dequeueNextFollowUpIfIdle(botId: String, threadId: String?) -> ForgeBotFollowUpItem? {
+    guard let threadId, !threadId.isEmpty, !isRunning(threadId: threadId) else { return nil }
+    guard let index = pendingBotFollowUps.firstIndex(where: {
+      $0.botId == botId && $0.threadId == threadId
+    }) else { return nil }
+    return pendingBotFollowUps.remove(at: index)
+  }
+
+  func clearPendingFollowUps(forThread threadId: String) {
+    pendingBotFollowUps.removeAll { $0.threadId == threadId }
+  }
+
+  func clearPendingFollowUps(forBot botId: String) {
+    pendingBotFollowUps.removeAll { $0.botId == botId }
+  }
+
   private func recomputeRunningSets() {
     let nextThreadIds = Set(sessionsByThreadId.keys)
     let nextBotIds = Set(sessionsByThreadId.values.map(\.botId))

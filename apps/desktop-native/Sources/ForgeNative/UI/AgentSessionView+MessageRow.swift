@@ -148,7 +148,7 @@ extension AgentSessionView {
               _ = model.prepareInterruptedTurnReview(message)
             }
             .buttonStyle(.forgeSecondary)
-            .disabled(model.busy || model.thread?.messages.last?.id != message.id)
+            .disabled(isCurrentThreadRunning || model.thread?.messages.last?.id != message.id)
           }
 
           let metaParts: [String] = [

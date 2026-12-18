@@ -33,7 +33,7 @@ struct RuntimeSpecialistHierarchySection: View {
             .foregroundStyle(theme.ink.tertiary.color)
             .frame(width: 12)
 
-            Text("二级专员治理")
+            Text(L10n.t("settings.specialists.title"))
               .font(.system(size: 13.5, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
 
@@ -47,7 +47,7 @@ struct RuntimeSpecialistHierarchySection: View {
         Spacer()
 
         if isExpanded && hasAnyArchived {
-          Button(showArchived ? "隐藏已归档" : "显示已归档") {
+          Button(showArchived ? L10n.t("settings.specialists.hideArchived") : L10n.t("settings.specialists.showArchived")) {
             showArchived.toggle()
           }
           .buttonStyle(.forgeGhost)
@@ -62,7 +62,7 @@ struct RuntimeSpecialistHierarchySection: View {
             .forgeHoverFill(cornerRadius: 7)
         }
         .buttonStyle(.plain)
-        .help("同步 Runtime 专员配置")
+        .help(L10n.t("settings.specialists.syncHelp"))
         .accessibilityIdentifier("settings.bot.specialists.refresh")
       }
 
@@ -74,7 +74,7 @@ struct RuntimeSpecialistHierarchySection: View {
 
       if isExpanded {
         if store.groups.isEmpty {
-          Text(store.isLoading ? "正在读取 Runtime 配置…" : "尚未发现 v2 主助手与二级专员配置")
+          Text(store.isLoading ? L10n.t("settings.specialists.loading") : L10n.t("settings.specialists.emptyConfig"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.leading, 18)
@@ -103,16 +103,16 @@ struct RuntimeSpecialistHierarchySection: View {
         Text(group.assistant.name)
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-        ForgeMetaBadge(text: "主助手", tone: .positive, showDot: true)
+        ForgeMetaBadge(text: L10n.t("settings.specialists.primaryAssistant"), tone: .positive, showDot: true)
         ForgeMetaBadge(text: group.assistant.lifecycle.label, tone: .neutral)
         Spacer()
-        Text("\(group.activeSpecialistCount) 个活跃专员")
+        Text(L10n.t("settings.specialists.activeCount", "\(group.activeSpecialistCount)"))
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
       }
 
       if visibleSpecialists.isEmpty {
-        Text("暂无活跃二级专员（主助手将按需自动创建并复用）")
+        Text(L10n.t("settings.specialists.emptyActive"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
           .padding(.leading, 4)
@@ -153,16 +153,16 @@ struct RuntimeSpecialistHierarchySection: View {
                 tone: .positive,
                 showDot: true
               )
-              .help(specialist.evolution.lastEvolutionSummary ?? "已静默进化")
+              .help(specialist.evolution.lastEvolutionSummary ?? L10n.t("settings.specialists.silentEvolved"))
             }
 
             if specialist.locked {
-              ForgeMetaBadge(text: "已锁定", tone: .caution)
+              ForgeMetaBadge(text: L10n.t("settings.specialists.locked"), tone: .caution)
             }
 
             if specialist.evolution.consecutiveFailures > 0 {
               ForgeMetaBadge(
-                text: "连败 \(specialist.evolution.consecutiveFailures)",
+                text: L10n.t("settings.specialists.consecutiveFailures", "\(specialist.evolution.consecutiveFailures)"),
                 tone: .caution
               )
             }
@@ -187,10 +187,10 @@ struct RuntimeSpecialistHierarchySection: View {
           Button {
             store.rollback(botId: specialist.botId)
           } label: {
-            Text("回滚")
+            Text(L10n.t("settings.specialists.rollback"))
           }
           .buttonStyle(.forgeGhost)
-          .help("回滚至最近一次进化快照")
+          .help(L10n.t("settings.specialists.rollbackHelp"))
         }
 
         Button {
@@ -210,7 +210,7 @@ struct RuntimeSpecialistHierarchySection: View {
           .forgeHoverFill(cornerRadius: 7)
         }
         .buttonStyle(.plain)
-        .help(specialist.lifecycle == .pinned ? "取消常驻（恢复可复用）" : "设为常驻（防自动清理）")
+        .help(specialist.lifecycle == .pinned ? L10n.t("settings.specialists.unpinHelp") : L10n.t("settings.specialists.pinHelp"))
 
         Button {
           store.toggleLocked(botId: specialist.botId)
@@ -226,7 +226,7 @@ struct RuntimeSpecialistHierarchySection: View {
           .forgeHoverFill(cornerRadius: 7)
         }
         .buttonStyle(.plain)
-        .help(specialist.locked ? "解锁（允许静默进化）" : "锁定（冻结当前规则，禁止自动进化）")
+        .help(specialist.locked ? L10n.t("settings.specialists.unlockHelp") : L10n.t("settings.specialists.lockHelp"))
       }
     }
   }

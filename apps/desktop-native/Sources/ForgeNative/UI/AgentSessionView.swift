@@ -51,12 +51,23 @@ struct AgentSessionView: View {
   @State private var showRoutingPopover = false
   @State private var showProjectPopover = false
   @StateObject private var windowModel = ConversationWindowModel()
-  @ObservedObject private var botStreamStore = BotStreamStore.shared
   @Environment(\.forgeTheme) var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  var currentThreadId: String? {
+    model.selectedThreadId
+  }
+
+  var isCurrentThreadRunning: Bool {
+    executionRegistry.isRunning(threadId: currentThreadId)
+  }
+
+  private var currentPendingFollowUps: [ForgeBotFollowUpItem] {
+    executionRegistry.pendingFollowUps(forBot: model.selectedBotId, threadId: currentThreadId)
+  }
+
   private var statusTone: ForgeNeutralTone {
-    if model.busy { return .caution }
+    if isCurrentThreadRunning { return .caution }
     if model.selectedProviderReady { return .positive }
     return .neutral
   }
@@ -72,17 +83,20 @@ struct AgentSessionView: View {
 
   var body: some View {
     let _ = scopeRevision
+    let activeThreadId = currentThreadId
+    let threadRunning = executionRegistry.isRunning(threadId: activeThreadId)
+    let streamState = executionRegistry.streamState(for: activeThreadId)
     let currentMessages = model.thread?.messages ?? []
     let currentPendingDecisionCards = model.cachedPendingDecisionCards(forBot: model.selectedBotId)
-    let currentInlineSystemItems = botStreamStore.items(for: model.selectedThreadId)
+    let currentInlineSystemItems = BotStreamStore.shared.items(for: activeThreadId)
     let currentActivityItems = model.cachedScopedActivityItems
     let currentActiveAutopilotItems = currentActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
     ForgePageShell(
       title: headerTitle,
-      statusPill: model.busy ? (status: .running, detail: model.liveActivity?.phase) : nil,
-      metaBadge: model.busy ? nil : (statusTone, model.agentWorkspaceStatusLabel),
+      statusPill: threadRunning ? (status: .running, detail: streamState.liveActivity?.phase) : nil,
+      metaBadge: threadRunning ? nil : (statusTone, model.agentWorkspaceStatusLabel),
       showHeaderDivider: true,
       headerHeight: 44,
       leadingExtra: {
@@ -123,6 +137,7 @@ struct AgentSessionView: View {
       content: {
         HStack(spacing: 0) {
           conversationColumn(
+            threadId: activeThreadId, isThreadRunning: threadRunning, streamState: streamState,
             messages: currentMessages, pendingDecisionCards: currentPendingDecisionCards,
             inlineSystemItems: currentInlineSystemItems,
             activityItems: currentActivityItems, activeAutopilotItems: currentActiveAutopilotItems
@@ -163,18 +178,49 @@ struct AgentSessionView: View {
         model.settingsStore.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
       ]).receive(on: RunLoop.main)
     ) { _ in scopeRevision &+= 1 }
+    .onReceive(
+      streamState.$liveActivity
+        .dropFirst()
+        .map { activity in
+          "\(activity?.phase ?? "")|\(activity?.events?.count ?? 0)"
+        }
+        .removeDuplicates()
+        .receive(on: RunLoop.main)
+    ) { _ in scopeRevision &+= 1 }
+    .onReceive(
+      BotStreamStore.shared.$inlineItemsByThread
+        .dropFirst()
+        .map { itemsByThread -> [String] in
+          guard let tid = activeThreadId, let items = itemsByThread[tid] else { return [] }
+          return items.map {
+            "\($0.id)|\($0.isCollapsed)|\($0.isBypassedToLLM)|\($0.resolvedSummary ?? "")"
+          }
+        }
+        .removeDuplicates()
+        .receive(on: RunLoop.main)
+    ) { _ in scopeRevision &+= 1 }
+    .onReceive(
+      BotStreamStore.shared.$decisionReceiptsByBot
+        .dropFirst()
+        .map { receiptsByBot -> [String] in
+          (receiptsByBot[model.selectedBotId] ?? []).map(\.id)
+        }
+        .removeDuplicates()
+        .receive(on: RunLoop.main)
+    ) { _ in scopeRevision &+= 1 }
   }
 
   // MARK: - Conversation Column
 
   private func conversationColumn(
+    threadId: String?, isThreadRunning: Bool, streamState: AgentStreamState,
     messages: [ChatMessage], pendingDecisionCards: [DetaillessInboxDedupeItem],
     inlineSystemItems: [BotInlineSystemItem],
     activityItems: [DetaillessActivityItem], activeAutopilotItems: [DetaillessActivityItem]
   ) -> some View {
     VStack(spacing: 0) {
-      if messages.isEmpty && !model.busy && pendingDecisionCards.isEmpty
-        && inlineSystemItems.isEmpty && model.activePendingBotFollowUps.isEmpty
+      if messages.isEmpty && !isThreadRunning && pendingDecisionCards.isEmpty
+        && inlineSystemItems.isEmpty && currentPendingFollowUps.isEmpty
       {
         VStack(spacing: 0) {
           if !activeAutopilotItems.isEmpty {
@@ -278,7 +324,7 @@ struct AgentSessionView: View {
               )
               if windowModel.isAnchoredToTail {
                 if !pendingDecisionCards.isEmpty
-                  || !botStreamStore.decisionReceipts(forBot: model.selectedBotId).isEmpty
+                  || !BotStreamStore.shared.decisionReceipts(forBot: model.selectedBotId).isEmpty
                 {
                   BotDecisionCardsSection(
                     model: model,
@@ -290,12 +336,12 @@ struct AgentSessionView: View {
                   )
                   .id("decisions")
                 }
-                if model.busy {
-                  streamingRow
+                if isThreadRunning {
+                  streamingRow(streamState: streamState)
                     .id("streaming")
                 }
               }
-              ForEach(model.activePendingBotFollowUps) { queued in
+              ForEach(currentPendingFollowUps) { queued in
                 VStack(alignment: .trailing, spacing: 4) {
                   HStack {
                     Spacer(minLength: 48)
@@ -340,26 +386,26 @@ struct AgentSessionView: View {
           }
           .onAppear {
             windowModel.sync(
-              threadId: model.selectedThreadId ?? "",
+              threadId: threadId ?? "",
               messages: messages,
-              isStreaming: model.busy
+              isStreaming: isThreadRunning
             )
           }
-          .onChange(of: model.selectedThreadId) { nextId in
+          .onChange(of: threadId) { nextId in
             windowModel.sync(
               threadId: nextId ?? "",
               messages: messages,
-              isStreaming: model.busy
+              isStreaming: executionRegistry.isRunning(threadId: nextId)
             )
           }
           .onChange(of: messages.count) { _ in
             windowModel.sync(
-              threadId: model.selectedThreadId ?? "",
+              threadId: threadId ?? "",
               messages: messages,
-              isStreaming: model.busy
+              isStreaming: isThreadRunning
             )
-            guard windowModel.isAnchoredToTail || model.busy else { return }
-            if model.busy {
+            guard windowModel.isAnchoredToTail || isThreadRunning else { return }
+            if isThreadRunning {
               proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
             } else if let lastId = messages.last?.id {
               proxy.scrollTo(AnyHashable(lastId), anchor: .bottom)
@@ -374,15 +420,15 @@ struct AgentSessionView: View {
             guard count > 0 else { return }
             proxy.scrollTo(AnyHashable("decisions"), anchor: .bottom)
           }
-          .onChange(of: model.isSelectedThreadBusy) { isRunning in
+          .onChange(of: isThreadRunning) { isRunning in
             if isRunning {
               proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom)
-            } else if !model.activePendingBotFollowUps.isEmpty {
+            } else if !currentPendingFollowUps.isEmpty {
               Task { await model.drainNextBotFollowUpIfReady() }
             }
           }
-          .onChange(of: model.liveActivity?.events?.count ?? 0) { _ in
-            if model.busy { proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom) }
+          .onChange(of: streamState.liveActivity?.events?.count ?? 0) { _ in
+            if isThreadRunning { proxy.scrollTo(AnyHashable("streaming"), anchor: .bottom) }
           }
         }
       }
@@ -420,11 +466,11 @@ struct AgentSessionView: View {
     }
   }
 
-  private var streamingRow: some View {
+  private func streamingRow(streamState: AgentStreamState) -> some View {
     AgentSessionStreamingRow(
       requirementId: model.thread?.requirementId,
       extensionHost: extensionHost,
-      streamState: model.streamState(for: model.selectedThreadId),
+      streamState: streamState,
       onReplySelection: { model.draft = $0 },
       onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
       onComponentInvoke: { try await model.invokeExtensionHostBridge(actionName: $0, params: $1) },

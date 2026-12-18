@@ -158,39 +158,49 @@ struct BotInspectorPanel: View {
   @ViewBuilder
   private func activityEventRow(_ ev: AgentLiveActivityEvent, showDivider: Bool) -> some View {
     ForgeListRow(showDivider: showDivider, verticalPadding: 7) {
-      HStack(alignment: .top, spacing: 8) {
-        Circle()
-          .fill(
-            ev.status == "completed"
-              ? theme.semantic.delivered.color
-              : (ev.status == "failed"
-                ? theme.semantic.decision.color : theme.semantic.accent.color)
-          )
-          .frame(width: 6, height: 6)
-          .padding(.top, 5)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(ev.displayTitle)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.ink.primary.color)
-          if let detail = ev.correlationLabel, !detail.isEmpty {
-            Text(detail)
-              .font(.system(size: 10.5, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .lineLimit(1)
-              .truncationMode(.middle)
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 8) {
+          Circle()
+            .fill(
+              ev.status == "completed"
+                ? theme.semantic.delivered.color
+                : (ev.status == "failed"
+                  ? theme.semantic.decision.color : theme.semantic.accent.color)
+            )
+            .frame(width: 6, height: 6)
+            .padding(.top, 5)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(ev.displayTitle)
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.ink.primary.color)
+            if let detail = ev.correlationLabel, !detail.isEmpty {
+              Text(detail)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            }
+          }
+          Spacer()
+          VStack(alignment: .trailing, spacing: 2) {
+            Text(ev.statusLabel)
+              .font(.system(size: 10.5))
+              .foregroundStyle(
+                ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color)
+            if let duration = ev.durationLabel {
+              Text(duration)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(theme.ink.tertiary.color)
+            }
           }
         }
-        Spacer()
-        VStack(alignment: .trailing, spacing: 2) {
-          Text(ev.statusLabel)
-            .font(.system(size: 10.5))
-            .foregroundStyle(
-              ev.status == "failed" ? theme.semantic.decision.color : theme.ink.secondary.color)
-          if let duration = ev.durationLabel {
-            Text(duration)
-              .font(.system(size: 10, design: .monospaced))
-              .foregroundStyle(theme.ink.tertiary.color)
-          }
+        if let processId = ev.runtimeProcessId {
+          BotInspectorProcessControlRow(
+            processId: processId,
+            repoId: model.selectedProjectId,
+            status: ev.status
+          )
+          .padding(.leading, 14)
         }
       }
     }

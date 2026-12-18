@@ -72,6 +72,7 @@ Building successfully, seeing elements in the tree, and passing outer-rectangle 
 
 ## Architecture
 
+- **Detailless assistant Bot & pluggable extensible platform (permanent product philosophy).** Forge provides clean foundational capabilities (execution, orchestration, memory, credentials, process control) as a **detailless** assistant Bot and extensible platform—never hardcoding opinionated workflows or bloated UI details into the core. Plugins, rendering components, embedded subsystems, and workflows must remain **pluggable** with clear contracts so users can freely design, extend, override, and optimize both their own and **officially provided** plugins, components, and renderers.
 - Thin, decoupled, single authority/owner/writer/path for every durable fact. Fix the violated invariant and migrate all callers; delete obsolete fallback, compatibility layers, redundant state, legacy lifecycle gates, and tests in the same coherent change where safe.
 - Forge is one whole Runtime with one lifecycle/recovery authority; Gateway, Scheduler, Controller and transports are modules, not competing deployable processes. Do not introduce another daemon, watchdog, retry loop, Provider, status state machine, or control plane without a real independent boundary.
 - Keep Kernel/domain public port/API boundaries and repository module/import rules enforced by current source and static checks. For migrations inspect all direct/indirect callers and relevant tests before claiming old-path retirement.

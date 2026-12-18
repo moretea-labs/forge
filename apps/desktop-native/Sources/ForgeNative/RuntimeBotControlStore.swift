@@ -14,10 +14,10 @@ enum RuntimeBotLifecycle: String, Codable, Equatable, Sendable, CaseIterable {
 
   var label: String {
     switch self {
-    case .ephemeral: return "临时"
-    case .reusable: return "可复用"
-    case .pinned: return "常驻"
-    case .archived: return "已归档"
+    case .ephemeral: return L10n.t("settings.specialists.lifecycle.ephemeral")
+    case .reusable: return L10n.t("settings.specialists.lifecycle.reusable")
+    case .pinned: return L10n.t("settings.specialists.lifecycle.pinned")
+    case .archived: return L10n.t("settings.specialists.lifecycle.archived")
     }
   }
 }
@@ -183,7 +183,7 @@ enum RuntimeBotProfilesStoreIO {
       profile["revision"] = currentRev + 1
       evolution["consecutiveFailures"] = 0
       evolution["lastEvolutionAt"] = isoTimestamp(now)
-      evolution["lastEvolutionSummary"] = "已回滚至快照 r\(restoredRev)"
+      evolution["lastEvolutionSummary"] = L10n.t("settings.specialists.rolledBackSummary", "\(restoredRev)")
       profile["evolution"] = evolution
     }
   }
@@ -351,13 +351,13 @@ final class RuntimeBotControlStore: ObservableObject {
     if let storeError = error as? RuntimeBotControlStoreError {
       switch storeError {
       case .legacyOrInvalidSchema(let version):
-        return "Runtime Bot 配置版本不兼容（schemaVersion=\(version.map(String.init) ?? "unknown")，需要 v2）"
+        return L10n.t("settings.specialists.error.incompatibleSchema", version.map(String.init) ?? "unknown")
       case .profileNotFound(let id):
-        return "未找到专员配置：\(id)"
+        return L10n.t("settings.specialists.error.profileNotFound", id)
       case .profileLocked(let id):
-        return "专员 \(id) 已锁定，请先解锁后再回滚"
+        return L10n.t("settings.specialists.error.profileLocked", id)
       case .noSnapshotsAvailable(let id):
-        return "专员 \(id) 暂无可回滚的历史快照"
+        return L10n.t("settings.specialists.error.noSnapshots", id)
       }
     }
     return error.localizedDescription
