@@ -708,22 +708,34 @@ function readPortForDatabase(database: SqliteDatabase): CognitiveReadPort {
 
 export interface CognitiveAuditQuery {
   scopes: readonly ScopeRef[];
+  allScopes?: boolean;
+  scopeKind?: ScopeRef['kind'];
+  scopeId?: string;
   query?: string;
   memoryId?: string;
   concept?: string;
   facet?: string;
   sourceKind?: MemoryUnit['provenance']['sourceKind'];
+  memoryFilter?: (memory: MemoryUnit) => boolean;
+  includeRetracted?: boolean;
+  collapseDerived?: boolean;
+  offset?: number;
   limit?: number;
 }
 
 export interface CognitiveAuditEntry {
   memory: MemoryUnit;
   relations: MemoryEdge[];
+  derivedCount?: number;
+  derivedIds?: string[];
 }
 
 export interface CognitiveAuditResult {
   items: CognitiveAuditEntry[];
   inspected: number;
+  totalCount: number;
+  offset: number;
+  hasMore: boolean;
   truncated: boolean;
 }
 
@@ -745,16 +757,36 @@ function auditEdgeFromRow(row: Record<string, unknown>): MemoryEdge {
 
 export function auditCognitiveMemory(controllerHome: string, input: CognitiveAuditQuery): CognitiveAuditResult {
   const limit = Math.max(1, Math.min(Math.trunc(input.limit ?? 24), 100));
+  const offset = Math.max(0, Math.trunc(input.offset ?? 0));
   const uniqueScopes = [...new Map(input.scopes.map((scope) => [`${scope.kind}:${scope.id}`, scope])).values()].slice(
     0,
-    32,
+    64,
   );
-  if (!uniqueScopes.length) return { items: [], inspected: 0, truncated: false };
+  if (!input.allScopes && !uniqueScopes.length) {
+    return { items: [], inspected: 0, totalCount: 0, offset, hasMore: false, truncated: false };
+  }
   return withControlPlaneReadDatabase(controllerHome, (database) => {
-    if (!canonicalSchemaAvailable(database)) return { items: [], inspected: 0, truncated: false };
-    const scopePredicate = uniqueScopes.map(() => '(scope_kind = ? AND scope_id = ?)').join(' OR ');
-    const params: unknown[] = uniqueScopes.flatMap((scope) => [scope.kind, scope.id]);
-    const clauses = [`(${scopePredicate})`];
+    if (!canonicalSchemaAvailable(database)) {
+      return { items: [], inspected: 0, totalCount: 0, offset, hasMore: false, truncated: false };
+    }
+    const params: unknown[] = [];
+    const clauses: string[] = [];
+    if (uniqueScopes.length > 0) {
+      clauses.push(`(${uniqueScopes.map(() => '(scope_kind = ? AND scope_id = ?)').join(' OR ')})`);
+      params.push(...uniqueScopes.flatMap((scope) => [scope.kind, scope.id]));
+    } else if (input.allScopes) {
+      if (input.scopeKind) {
+        clauses.push('scope_kind = ?');
+        params.push(input.scopeKind);
+      }
+      if (input.scopeId?.trim()) {
+        clauses.push('scope_id = ?');
+        params.push(input.scopeId.trim());
+      }
+    }
+    if (!input.includeRetracted) {
+      clauses.push('retracted_at IS NULL');
+    }
     if (input.memoryId?.trim()) {
       clauses.push('memory_id = ?');
       params.push(input.memoryId.trim());
@@ -763,12 +795,13 @@ export function auditCognitiveMemory(controllerHome: string, input: CognitiveAud
       clauses.push('source_kind = ?');
       params.push(input.sourceKind);
     }
-    const scanLimit = Math.min(512, Math.max(limit * 8, 64));
+    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const scanLimit = Math.min(2_000, Math.max((offset + limit) * 4, 512));
     const rows = statement(
       database,
       `
       SELECT * FROM cognition_memory_units
-      WHERE ${clauses.join(' AND ')}
+      ${whereClause}
       ORDER BY utility DESC, confidence DESC, recorded_at DESC, scope_kind ASC, scope_id ASC, memory_id ASC
       LIMIT ?`,
       (prepared) => prepared.all(...params, scanLimit) as Array<Record<string, unknown>>,
@@ -777,7 +810,7 @@ export function auditCognitiveMemory(controllerHome: string, input: CognitiveAud
     const queryTerms = cognitiveTerms(input.query?.slice(0, 8_192) ?? '');
     const concept = input.concept?.trim();
     const facet = input.facet?.trim();
-    const memories = rows
+    const filteredMemories = rows
       .map((row) => {
         const scope = {
           schemaVersion: 1 as const,
@@ -789,6 +822,7 @@ export function auditCognitiveMemory(controllerHome: string, input: CognitiveAud
       })
       .filter((memory) => !concept || memory.concepts.includes(concept))
       .filter((memory) => !facet || memory.facets.includes(facet))
+      .filter((memory) => !input.memoryFilter || input.memoryFilter(memory))
       .filter((memory) => {
         if (!queryTerms.size || exactMemoryId === memory.id) return true;
         const terms = cognitiveTerms(
@@ -803,7 +837,50 @@ export function auditCognitiveMemory(controllerHome: string, input: CognitiveAud
         for (const term of queryTerms) if (terms.has(term)) return true;
         return false;
       });
-    const selected = memories.slice(0, limit);
+
+    const derivedByParent = new Map<string, string[]>();
+    const foldedChildAddresses = new Set<string>();
+    if (input.collapseDerived && filteredMemories.length > 0) {
+      const candidateAddresses = new Set(
+        filteredMemories.map((memory) => memoryAddressKey({ scope: memory.scope, id: memory.id })),
+      );
+      const derivedRows = statement(
+        database,
+        `
+        SELECT scope_kind, scope_id, from_memory_id, to_memory_id
+        FROM cognition_memory_edges
+        WHERE relation = 'derived_from' AND retracted_at IS NULL
+        LIMIT 4000`,
+        (prepared) =>
+          prepared.all() as Array<{
+            scope_kind: ScopeRef['kind'];
+            scope_id: string;
+            from_memory_id: string;
+            to_memory_id: string;
+          }>,
+      );
+      for (const edgeRow of derivedRows) {
+        const scope: ScopeRef = { schemaVersion: 1, kind: edgeRow.scope_kind, id: edgeRow.scope_id };
+        const parentAddr = memoryAddressKey({ scope, id: edgeRow.from_memory_id });
+        const childAddr = memoryAddressKey({ scope, id: edgeRow.to_memory_id });
+        if (!candidateAddresses.has(parentAddr) || !candidateAddresses.has(childAddr)) continue;
+        if (parentAddr === childAddr) continue;
+        const children = derivedByParent.get(parentAddr) ?? [];
+        if (!children.includes(edgeRow.to_memory_id)) {
+          children.push(edgeRow.to_memory_id);
+          derivedByParent.set(parentAddr, children);
+        }
+        foldedChildAddresses.add(childAddr);
+      }
+    }
+
+    const visibleMemories = foldedChildAddresses.size
+      ? filteredMemories.filter(
+          (memory) => !foldedChildAddresses.has(memoryAddressKey({ scope: memory.scope, id: memory.id })),
+        )
+      : filteredMemories;
+    const totalCount = visibleMemories.length;
+    const selected = visibleMemories.slice(offset, offset + limit);
     const relationRows = selected.length
       ? statement(
           database,
@@ -819,20 +896,31 @@ export function auditCognitiveMemory(controllerHome: string, input: CognitiveAud
         )
       : [];
     const relations = relationRows.map(auditEdgeFromRow);
+    const hasMore = offset + selected.length < totalCount || rows.length >= scanLimit;
     return {
-      items: selected.map((memory) => ({
-        memory,
-        relations: relations
-          .filter(
-            (edge) =>
-              edge.scope.kind === memory.scope.kind &&
-              edge.scope.id === memory.scope.id &&
-              (edge.fromId === memory.id || edge.toId === memory.id),
-          )
-          .slice(0, 32),
-      })),
+      items: selected.map((memory) => {
+        const addr = memoryAddressKey({ scope: memory.scope, id: memory.id });
+        const derivedIds = derivedByParent.get(addr);
+        return {
+          memory,
+          relations: relations
+            .filter(
+              (edge) =>
+                edge.scope.kind === memory.scope.kind &&
+                edge.scope.id === memory.scope.id &&
+                (edge.fromId === memory.id || edge.toId === memory.id),
+            )
+            .slice(0, 32),
+          ...(derivedIds && derivedIds.length > 0
+            ? { derivedCount: derivedIds.length, derivedIds: derivedIds.slice(0, 32) }
+            : {}),
+        };
+      }),
       inspected: rows.length,
-      truncated: memories.length > limit || rows.length >= scanLimit,
+      totalCount,
+      offset,
+      hasMore,
+      truncated: hasMore,
     };
   });
 }

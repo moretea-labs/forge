@@ -204,6 +204,12 @@ export async function callRhProjectAdapter(
     if (projectPlan) return projectPlan;
   }
 
+  if (operation === 'learning_record' || operation === 'learning_feedback') {
+    const repository = selectedOptional(ctx, args);
+    const learning = callRhProjectLearningOperation(ctx, repository, operation, args);
+    if (learning) return learning;
+  }
+
   const repository = selected(ctx, args);
   const store = { controllerHome: ctx.controllerHome, repoId: repository.repoId };
 
@@ -218,9 +224,6 @@ export async function callRhProjectAdapter(
 
   const workflow = await callRhProjectWorkflowOperation(ctx, repository, operation, args);
   if (workflow) return workflow;
-
-  const learning = callRhProjectLearningOperation(ctx, repository, operation, args);
-  if (learning) return learning;
 
   const requirement = await callRhProjectRequirementOperation(ctx, repository, operation, args);
   if (requirement) return requirement;

@@ -58,6 +58,7 @@ import {
   activateCognitiveMemory,
   auditCognitiveMemory,
 } from '../../../src/runtime/control-plane/persistence/cognition-store';
+import { buildOrReadMemoryOverview } from '../../../src/runtime/context/memory-synthesis';
 import { activateContextualKnowledgeForRepository, rhContextContinuationProject } from './context-continuation';
 import { cognitiveUsageFeedbackForContext } from '../../../src/runtime/context/cognitive-attention';
 import {
@@ -91,17 +92,45 @@ function rhContextKnowledgeAuditRequested(args: Record<string, unknown>): boolea
       'knowledge_concept',
       'knowledge_facet',
       'knowledge_source_kind',
+      'knowledge_layer',
     ].some((key) => typeof args[key] === 'string' && String(args[key]).trim().length > 0) ||
-    typeof args.knowledge_limit === 'number'
+    typeof args.knowledge_limit === 'number' ||
+    typeof args.knowledge_offset === 'number'
   );
 }
 
 function rhContextKnowledgeScopes(
   ctx: MultiRepositoryMcpToolContext,
-  repository: ReturnType<typeof selected>,
+  repository: ReturnType<typeof selectedOptional>,
 ): { scopes: ScopeRef[]; projectId?: string; gaps: string[] } {
   const instance = readForgeInstanceIdentity(ctx.controllerHome);
   if (!instance) return { scopes: [], gaps: ['forge_instance_identity_unavailable'] };
+  if (!repository) {
+    const scopeMap = new Map<string, ScopeRef>();
+    const addScope = (scope: ScopeRef) => {
+      scopeMap.set(`${scope.kind}:${scope.id}`, scope);
+    };
+    addScope({ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID });
+    for (const repo of ctx.repositoryAccess.list(ctx.controllerHome)) {
+      if (repo.enabled === false) continue;
+      const project = resolveProjectForRepositoryPlacement({
+        controllerHome: ctx.controllerHome,
+        forgeInstanceId: instance.instanceId,
+        repositoryId: repo.repoId,
+        checkoutId: repo.activeCheckoutId,
+      });
+      if (!project) continue;
+      addScope({ schemaVersion: 1, kind: 'project', id: project.projectId });
+      addScope({ schemaVersion: 1, kind: 'workspace', id: project.workspaceId });
+      if (project.rootRequirementId?.trim()) {
+        addScope({ schemaVersion: 1, kind: 'requirement', id: project.rootRequirementId.trim() });
+      }
+    }
+    return {
+      scopes: [...scopeMap.values()].slice(0, 64),
+      gaps: [],
+    };
+  }
   const project = resolveProjectForRepositoryPlacement({
     controllerHome: ctx.controllerHome,
     forgeInstanceId: instance.instanceId,
@@ -130,7 +159,7 @@ function rhContextKnowledgeScopes(
 
 function rhContextKnowledgeAudit(
   ctx: MultiRepositoryMcpToolContext,
-  repository: ReturnType<typeof selected>,
+  repository: ReturnType<typeof selectedOptional>,
   args: Record<string, unknown>,
 ): Record<string, unknown> {
   const resolved = rhContextKnowledgeScopes(ctx, repository);
@@ -142,6 +171,10 @@ function rhContextKnowledgeAudit(
   const scopeMismatch = resolved.scopes.length > 0 && scopes.length === 0 && Boolean(requestedKind || requestedId);
   const rawQuery = typeof args.knowledge_query === 'string' ? args.knowledge_query.trim() : '';
   const query = rawQuery === '*' ? '' : rawQuery;
+  const layerFilter: ContextMemoryLayer | undefined =
+    args.knowledge_layer === 'memory' || args.knowledge_layer === 'knowledge' ? args.knowledge_layer : undefined;
+  const collapseDerived = args.knowledge_collapse_derived === true;
+  const includeRetracted = args.knowledge_include_retracted === true;
   const audit = auditCognitiveMemory(ctx.controllerHome, {
     scopes,
     ...(query ? { query } : {}),
@@ -165,11 +198,23 @@ function rhContextKnowledgeAudit(
             | 'external',
         }
       : {}),
+    ...(layerFilter
+      ? {
+          memoryFilter: (memory) =>
+            classifyMemoryLayer(memory.provenance.sourceKind, {
+              facets: memory.facets,
+              scopeKind: memory.scope.kind,
+            }) === layerFilter,
+        }
+      : {}),
+    ...(collapseDerived ? { collapseDerived: true } : {}),
+    ...(includeRetracted ? { includeRetracted: true } : {}),
+    ...(typeof args.knowledge_offset === 'number' ? { offset: args.knowledge_offset } : {}),
     ...(typeof args.knowledge_limit === 'number' ? { limit: args.knowledge_limit } : {}),
   });
   const usage = cognitiveUsageFeedbackForContext({
     controllerHome: ctx.controllerHome,
-    repoId: repository.repoId,
+    repoId: repository?.repoId ?? 'global',
     scopes,
     ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
   });
@@ -199,6 +244,8 @@ function rhContextKnowledgeAudit(
       ...(rawQuery ? { query: rawQuery } : {}),
       ...(requestedKind ? { scopeKind: requestedKind } : {}),
       ...(requestedId ? { scopeId: requestedId } : {}),
+      ...(layerFilter ? { layer: layerFilter } : {}),
+      ...(collapseDerived ? { collapseDerived: true } : {}),
       ...(typeof args.knowledge_memory_id === 'string' && args.knowledge_memory_id.trim()
         ? { memoryId: args.knowledge_memory_id.trim() }
         : {}),
@@ -215,14 +262,22 @@ function rhContextKnowledgeAudit(
     items: audit.items.map((entry) => {
       const address = memoryAddressKey({ scope: entry.memory.scope, id: entry.memory.id });
       return {
-        layer: classifyMemoryLayer(entry.memory.provenance.sourceKind),
+        layer: classifyMemoryLayer(entry.memory.provenance.sourceKind, {
+          facets: entry.memory.facets,
+          scopeKind: entry.memory.scope.kind,
+        }),
         memory: entry.memory,
         relations: entry.relations,
+        ...(entry.derivedCount !== undefined ? { derivedCount: entry.derivedCount } : {}),
+        ...(entry.derivedIds ? { derivedIds: entry.derivedIds } : {}),
         recentUsage: usageByAddress.get(address),
         activation: activationByAddress.get(address),
       };
     }),
     inspected: audit.inspected,
+    totalCount: audit.totalCount,
+    offset: audit.offset,
+    hasMore: audit.hasMore,
     truncated: audit.truncated,
     gaps: [...resolved.gaps, ...(scopeMismatch ? ['requested_cognitive_scope_not_reachable'] : [])],
   };
@@ -760,8 +815,10 @@ export async function callContextAdapter(
     : [];
   const explicitSemanticNavigation =
     operation === 'get' && Array.isArray(args.semantic_navigation) ? args.semantic_navigation : [];
+  const memoryOverviewRequested = operation === 'get' && args.include_memory_overview === true;
   const advisoryReadRequested =
-    operation === 'get' && (knowledgeAuditRequested || Boolean(recallQuery) || explicitSemanticNavigation.length > 0);
+    operation === 'get' &&
+    (knowledgeAuditRequested || memoryOverviewRequested || Boolean(recallQuery) || explicitSemanticNavigation.length > 0);
 
   if (
     !advisoryReadRequested &&
@@ -776,7 +833,7 @@ export async function callContextAdapter(
     const layerFilter: ContextMemoryLayer | undefined =
       args.knowledge_layer === 'memory' || args.knowledge_layer === 'knowledge' ? args.knowledge_layer : undefined;
     const repoFreeResolution =
-      !repository && (recallQuery || knowledgeAuditRequested)
+      !repository && (recallQuery || (knowledgeAuditRequested && args.include_learning_recall !== false))
         ? await resolveIntentFirstContextWithPks({
             controllerHome: ctx.controllerHome,
             query: recallQuery || (typeof args.knowledge_query === 'string' ? args.knowledge_query : ''),
@@ -791,8 +848,18 @@ export async function callContextAdapter(
             ...(ctx.pksAdapter ? { pksAdapter: ctx.pksAdapter } : {}),
           })
         : undefined;
-    const cognitionAudit =
-      repository && knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
+    const cognitionAudit = knowledgeAuditRequested ? rhContextKnowledgeAudit(ctx, repository, args) : undefined;
+    const memoryOverview = memoryOverviewRequested
+      ? await (async () => {
+          const overviewScopes = repository ? rhContextKnowledgeScopes(ctx, repository).scopes : [];
+          const projectScope = overviewScopes.find((s) => s.kind === 'project');
+          return buildOrReadMemoryOverview({
+            controllerHome: ctx.controllerHome,
+            ...(projectScope ? { scope: projectScope } : {}),
+            forceRefresh: args.memory_overview_force_refresh === true,
+          });
+        })()
+      : undefined;
     const explicitRecallResolution =
       repository && recallQuery && !knowledgeAuditRequested && args.include_learning_recall !== false
         ? await resolveIntentFirstContextWithPks({
@@ -853,16 +920,19 @@ export async function callContextAdapter(
         ? `Returned explicit semantic navigation for ${semanticNavigation.executed}/${semanticNavigation.requested} request(s).`
         : cognitionAudit
           ? `Retrieved ${auditItems} bounded learned-memory audit item(s).`
-          : repoFreeResolution?.entityResolution.resolved
-            ? `Resolved entity "${repoFreeResolution.entityResolution.resolved.displayName}" and retrieved bounded Cognitive context.`
-            : repoFreeResolution?.entityResolution.ambiguous
-              ? 'Entity match is ambiguous across multiple projects; returning bounded candidates without binding.'
-              : 'Retrieved bounded advisory Cognitive context.',
+          : memoryOverview
+            ? `Retrieved live memory overview (${memoryOverview.memoryCount} active items).`
+            : repoFreeResolution?.entityResolution.resolved
+              ? `Resolved entity "${repoFreeResolution.entityResolution.resolved.displayName}" and retrieved bounded Cognitive context.`
+              : repoFreeResolution?.entityResolution.ambiguous
+                ? 'Entity match is ambiguous across multiple projects; returning bounded candidates without binding.'
+                : 'Retrieved bounded advisory Cognitive context.',
       data: {
         operation,
         repoId: resolvedRepoId,
         ...(repoFreeResolution ? { entityResolution: repoFreeResolution.entityResolution } : {}),
         ...(cognitionAudit ? { cognitionAudit } : {}),
+        ...(memoryOverview ? { memoryOverview } : {}),
         ...(learningRecall ? { learningRecall } : {}),
         ...(semanticNavigation ? { semanticNavigation } : {}),
         ...(semanticEvidence ? { semanticEvidence } : {}),
@@ -874,11 +944,13 @@ export async function callContextAdapter(
     });
     const data = facade.data as typeof facade.data & {
       cognitionAudit?: typeof cognitionAudit;
+      memoryOverview?: typeof memoryOverview;
       learningRecall?: typeof learningRecall;
       semanticNavigation?: typeof semanticNavigation;
       semanticEvidence?: typeof semanticEvidence;
     };
     if (cognitionAudit) data.cognitionAudit = cognitionAudit;
+    if (memoryOverview) data.memoryOverview = memoryOverview;
     if (learningRecall) data.learningRecall = learningRecall;
     if (semanticNavigation) data.semanticNavigation = semanticNavigation;
     if (semanticEvidence) data.semanticEvidence = semanticEvidence;

@@ -19,7 +19,7 @@ type RepositoryIdentity = { repoId: string; activeCheckoutId: string };
  */
 export function callRhProjectLearningOperation(
   ctx: MultiRepositoryMcpToolContext,
-  repository: RepositoryIdentity,
+  repository: RepositoryIdentity | undefined,
   operation: string,
   args: Record<string, unknown>,
 ): CallToolResult | undefined {
@@ -57,9 +57,16 @@ export function callRhProjectLearningOperation(
           ...(rejectionKind ? { rejectionKind } : {}),
         } as DirectControllerLearningFeedbackDraft;
       });
+      const authorizedRepositories = !repository
+        ? ctx.repositoryAccess
+            .list(ctx.controllerHome)
+            .filter((repo) => repo.enabled !== false)
+            .map((repo) => ({ repoId: repo.repoId, activeCheckoutId: repo.activeCheckoutId }))
+        : undefined;
       const recorded = recordDirectControllerLearningFeedback({
         controllerHome: ctx.controllerHome,
         repository,
+        authorizedRepositories,
         requirementId,
         feedback,
         principalId: ctx.principalId,

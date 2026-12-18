@@ -77,6 +77,8 @@ export async function queryBotScopedWorkspaces(
   };
 }
 
+import { filterIndexableWorkspaceDocuments } from './workspace-index-policy';
+
 export async function syncWorkspaceDocuments(
   adapter: PksCapabilityAdapter,
   input: {
@@ -85,18 +87,20 @@ export async function syncWorkspaceDocuments(
     upserts?: PksIncrementalSyncDocument[];
     deletes?: string[];
   },
-): Promise<PksIncrementalSyncReceipt | { skipped: true; reason: string }> {
+): Promise<(PksIncrementalSyncReceipt & { skippedFilteredCount?: number }) | { skipped: true; reason: string }> {
   const identity = readWorkspaceIdentity(input.controllerHome, input.workspaceId)?.value;
   if (identity?.pksPolicy === 'excluded') {
     return { skipped: true, reason: 'WORKSPACE_PKS_EXCLUDED' };
   }
-  const taggedUpserts = (input.upserts ?? []).map((doc) => ({
+  const { allowed, skippedCount } = filterIndexableWorkspaceDocuments(input.upserts ?? []);
+  const taggedUpserts = allowed.map((doc) => ({
     ...doc,
     projectTags: Array.from(new Set([...doc.projectTags, `workspace:${input.workspaceId}`])),
   }));
-  return adapter.syncIncremental({
+  const receipt = await adapter.syncIncremental({
     coveragePolicy: 'incremental_changed_only',
     upserts: taggedUpserts,
     deletedSourceUris: input.deletes,
   });
+  return skippedCount > 0 ? { ...receipt, skippedFilteredCount: skippedCount } : receipt;
 }

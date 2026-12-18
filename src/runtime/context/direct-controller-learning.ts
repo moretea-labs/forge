@@ -25,7 +25,10 @@ import {
 } from '../control-plane/persistence/cognition-store';
 import { readRequirement } from '../control-plane/persistence/requirement-store';
 import { queryProjectBroadcasts } from '../control-plane/project-broadcast';
-import { resolveProjectForRepositoryPlacement } from '../control-plane/workspace/workspace-store';
+import {
+  DEFAULT_PERSONAL_WORKSPACE_ID,
+  resolveProjectForRepositoryPlacement,
+} from '../control-plane/workspace/workspace-store';
 import { findPluginActionReceipt } from '../plugins/store';
 import { assertControlPlaneMetadataPayload } from '../control-plane/persistence/metadata-payload-policy';
 import {
@@ -48,11 +51,38 @@ function sameScope(left: ScopeRef, right: ScopeRef): boolean {
 
 export function directLearningScopes(
   controllerHome: string,
-  repository: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>,
+  repository?: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>,
   requirementId?: string,
+  authorizedRepositories?: readonly Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>[],
 ): ScopeRef[] {
   const instance = readForgeInstanceIdentity(controllerHome);
   if (!instance) throw new Error('COGNITION_DIRECT_LEARNING_FORGE_INSTANCE_REQUIRED');
+  const normalizedRequirementId = requirementId?.trim();
+  if (normalizedRequirementId && !readRequirement({ controllerHome }, normalizedRequirementId)?.value) {
+    throw new Error(`COGNITION_DIRECT_LEARNING_REQUIREMENT_NOT_FOUND: ${normalizedRequirementId}`);
+  }
+  if (!repository) {
+    const scopeMap = new Map<string, ScopeRef>();
+    const addScope = (scope: ScopeRef) => {
+      scopeMap.set(`${scope.kind}:${scope.id}`, scope);
+    };
+    addScope({ schemaVersion: 1, kind: 'workspace', id: DEFAULT_PERSONAL_WORKSPACE_ID });
+    if (normalizedRequirementId) {
+      addScope({ schemaVersion: 1, kind: 'requirement', id: normalizedRequirementId });
+    }
+    for (const repo of authorizedRepositories ?? []) {
+      const project = resolveProjectForRepositoryPlacement({
+        controllerHome,
+        forgeInstanceId: instance.instanceId,
+        repositoryId: repo.repoId,
+        checkoutId: repo.activeCheckoutId,
+      });
+      if (!project) continue;
+      addScope({ schemaVersion: 1, kind: 'project', id: project.projectId });
+      addScope({ schemaVersion: 1, kind: 'workspace', id: project.workspaceId });
+    }
+    return [...scopeMap.values()].slice(0, 64);
+  }
   const project = resolveProjectForRepositoryPlacement({
     controllerHome,
     forgeInstanceId: instance.instanceId,
@@ -60,10 +90,6 @@ export function directLearningScopes(
     checkoutId: repository.activeCheckoutId,
   });
   if (!project) throw new Error('COGNITION_DIRECT_LEARNING_PROJECT_PLACEMENT_REQUIRED');
-  const normalizedRequirementId = requirementId?.trim();
-  if (normalizedRequirementId && !readRequirement({ controllerHome }, normalizedRequirementId)?.value) {
-    throw new Error(`COGNITION_DIRECT_LEARNING_REQUIREMENT_NOT_FOUND: ${normalizedRequirementId}`);
-  }
   return [
     { schemaVersion: 1, kind: 'project', id: project.projectId },
     ...(normalizedRequirementId
@@ -131,7 +157,7 @@ function gitCommitExistsInRepo(canonicalRoot: string, sha: string): boolean {
 
 function directLearningAuthority(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId'> & { activeCheckoutId?: string; canonicalRoot?: string };
+  repository?: Pick<RepositoryRecord, 'repoId'> & { activeCheckoutId?: string; canonicalRoot?: string };
   scopes: readonly ScopeRef[];
   principalId?: string;
   sourceId: string;
@@ -159,6 +185,7 @@ function directLearningAuthority(input: {
       const trimmedRef = ref.trim();
       if (!trimmedRef) return false;
       if (/^(?:forge:)?process:/.test(trimmedRef)) {
+        if (!input.repository) return false;
         return (
           scope.kind === 'project' &&
           Boolean(
@@ -176,7 +203,7 @@ function directLearningAuthority(input: {
 
       const receipt = findPluginActionReceipt(input.controllerHome, trimmedRef);
       if (receipt) {
-        if (receipt.repoId === input.repository.repoId) return true;
+        if (input.repository && receipt.repoId === input.repository.repoId) return true;
         const principal = input.principalId?.trim();
         return (
           receipt.scopeKey === FORGE_INSTANCE_SCOPE_KEY && Boolean(principal) && receipt.origin?.actor === principal
@@ -190,18 +217,18 @@ function directLearningAuthority(input: {
         if (!req) return false;
         if (!req.projectId) return true;
         if (projectScopeId && req.projectId === projectScopeId) return true;
-        return req.repoId === input.repository.repoId;
+        return Boolean(input.repository && req.repoId === input.repository.repoId);
       }
 
       if (trimmedRef.startsWith('source:') || trimmedRef.startsWith('doc:')) {
-        const canonicalRoot = input.repository.canonicalRoot?.trim();
+        const canonicalRoot = input.repository?.canonicalRoot?.trim();
         if (!canonicalRoot) return false;
         const relPath = trimmedRef.slice(trimmedRef.indexOf(':') + 1).trim();
         return isSafeRepoRelativeEvidencePath(canonicalRoot, relPath);
       }
 
       if (trimmedRef.startsWith('commit:')) {
-        const canonicalRoot = input.repository.canonicalRoot?.trim();
+        const canonicalRoot = input.repository?.canonicalRoot?.trim();
         if (!canonicalRoot) return false;
         const sha = trimmedRef.slice('commit:'.length).trim();
         return gitCommitExistsInRepo(canonicalRoot, sha);
@@ -254,8 +281,10 @@ export interface DirectControllerLearningFeedbackResult {
 
 export function recordDirectControllerLearningFeedback(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>;
+  repository?: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>;
+  authorizedRepositories?: readonly Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'>[];
   requirementId?: string;
+  query?: string;
   feedback: readonly DirectControllerLearningFeedbackDraft[];
   principalId?: string;
   sessionId?: string;
@@ -268,15 +297,23 @@ export function recordDirectControllerLearningFeedback(input: {
   if (!principalId) throw new Error('COGNITION_DIRECT_FEEDBACK_PRINCIPAL_REQUIRED');
   const interactionId = input.sessionId?.trim() || input.controllerInstanceId?.trim();
   if (!interactionId) throw new Error('COGNITION_DIRECT_FEEDBACK_SESSION_REQUIRED');
-  const scopes = directLearningScopes(input.controllerHome, input.repository, input.requirementId);
+  const scopes = directLearningScopes(
+    input.controllerHome,
+    input.repository,
+    input.requirementId,
+    input.authorizedRepositories,
+  );
   const allowedScopes = new Set(scopes.map((scope) => `${scope.kind}:${scope.id}`));
   const now = input.now ?? new Date().toISOString();
   const read = cognitionReadPort(input.controllerHome);
   const requirement = input.requirementId?.trim()
     ? readRequirement({ controllerHome: input.controllerHome }, input.requirementId.trim())?.value
     : undefined;
+  const fallbackQuery =
+    input.query?.trim() ||
+    input.feedback.map((item) => item.reason.trim()).filter(Boolean).join(' ').slice(0, 512);
   // A requirement is a coarse context, never proof of item-level usefulness.
-  const context = requirement
+  const context = requirement && input.repository
     ? {
         identity: JSON.stringify([
           input.repository.repoId,
@@ -287,10 +324,16 @@ export function recordDirectControllerLearningFeedback(input: {
         query: [requirement.title, requirement.outcomeStatement].join('\n'),
         evidenceRefs: requirement.acceptedEvidenceRefs ?? [],
       }
-    : undefined;
-  const project = scopes.find((s) => s.kind === 'project');
+    : fallbackQuery
+      ? {
+          identity: JSON.stringify([input.repository?.repoId ?? 'workspace', interactionId]),
+          query: fallbackQuery,
+          evidenceRefs: [] as string[],
+        }
+      : undefined;
+  const project = input.repository ? scopes.find((s) => s.kind === 'project') : undefined;
   let snapshots: ReturnType<typeof captureRankContext> | undefined;
-  if (context && requirement && project) {
+  if (context && requirement && project && input.repository) {
     try {
       snapshots = captureRankContext(
         input.controllerHome,
@@ -353,13 +396,18 @@ export function recordDirectControllerLearningFeedback(input: {
       context && { ...context, snapshot: snapshots?.get(draft.memoryAddress) },
     );
   });
-  if (project && snapshots?.size) learnAfterFeedback(input.controllerHome, project, principalId);
+  if (project && snapshots?.size) {
+    learnAfterFeedback(input.controllerHome, project, principalId);
+  } else {
+    const workspaceScope = scopes.find((s) => s.kind === 'workspace');
+    if (workspaceScope && context) learnAfterFeedback(input.controllerHome, workspaceScope, principalId);
+  }
   return { observationIds: observations.map((item) => item.observationId), scopes };
 }
 
 export function persistDirectControllerLearning(input: {
   controllerHome: string;
-  repository: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'> & { canonicalRoot?: string };
+  repository?: Pick<RepositoryRecord, 'repoId' | 'activeCheckoutId'> & { canonicalRoot?: string };
   requirementId?: string;
   signals: readonly ControllerLearningSignalDraft[];
   principalId?: string;
@@ -377,7 +425,7 @@ export function persistDirectControllerLearning(input: {
   const scopes = directLearningScopes(input.controllerHome, input.repository, input.requirementId);
   const observedAt = input.now ?? new Date().toISOString();
   const sourceId = directSourceId(input);
-  const projectScope = scopes.find((scope) => scope.kind === 'project')!;
+  const projectScope = scopes.find((scope) => scope.kind === 'project');
   const workspaceScope = scopes.find((scope) => scope.kind === 'workspace')!;
   const store = cognitionMemoryStore(input.controllerHome);
   const authority = directLearningAuthority({

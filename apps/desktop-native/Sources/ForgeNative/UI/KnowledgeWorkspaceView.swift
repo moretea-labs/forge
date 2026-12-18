@@ -6,6 +6,9 @@ import SwiftUI
 private struct KnowledgeReloadKey: Equatable {
   let query: String
   let scopeRevision: UInt64
+  let layerFilter: String?
+  let currentProjectOnly: Bool
+  let collapseDerived: Bool
 }
 
 /// Craft-inspired spatial Memory Canvas backed by canonical Cognitive memory store.
@@ -40,11 +43,19 @@ struct KnowledgeWorkspaceView: View {
   private func localizedScopeLabel(_ kind: String) -> String {
     switch kind.lowercased() {
     case "project": return L10n.t("sidebar.projects")
-    case "workspace": return L10n.t("nav.project")
+    case "workspace": return L10n.t("knowledgeWorkspace.global")
     case "requirement": return L10n.t("nav.requirements")
     case "global", "controller": return L10n.t("knowledgeWorkspace.global")
     case "unknown", "": return L10n.t("knowledgeWorkspace.unknownOwner")
     default: return kind
+    }
+  }
+
+  private func localizedLayerLabel(_ layer: String?) -> String? {
+    switch layer?.lowercased() {
+    case "knowledge": return L10n.t("knowledgeWorkspace.layerKnowledge")
+    case "memory": return L10n.t("knowledgeWorkspace.layerMemory")
+    default: return nil
     }
   }
 
@@ -53,6 +64,15 @@ struct KnowledgeWorkspaceView: View {
       return match
     }
     return items.first
+  }
+
+  private func countBadgeText(items: [KnowledgeItemDetail]) -> String? {
+    guard !items.isEmpty else { return nil }
+    let total = knowledgeStore.result?.totalCount ?? items.count
+    if knowledgeStore.result?.hasMore == true && total > items.count {
+      return "\(items.count) / \(total)"
+    }
+    return "\(total)"
   }
 
   private func runKnowledgeSearch() async {
@@ -75,33 +95,61 @@ struct KnowledgeWorkspaceView: View {
         knowledgeError = message
       }
     )
+    if knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      await knowledgeStore.loadMemoryOverview(
+        repoId: targetRepoId,
+        checkoutId: targetCheckoutId
+      )
+    }
+  }
+
+  private func layerFilterChip(title: String, value: String?) -> some View {
+    let active = knowledgeStore.layerFilter == value
+    return Button(title) {
+      knowledgeStore.layerFilter = value
+    }
+    .buttonStyle(active ? .forgePrimary(size: .sm) : .forgeGhost)
   }
 
   var body: some View {
     let items = knowledgeStore.result?.items ?? []
     let selectedItem = resolveSelectedItem(in: items)
     let selectedId = selectedItem?.memory.id
+    let badgeText = countBadgeText(items: items)
     ForgePageShell(
       title: L10n.t("nav.knowledge"),
-      metaBadge: items.isEmpty ? nil : (.neutral, "\(items.count)"),
+      metaBadge: badgeText.map { (.neutral, $0) },
       showHeaderDivider: true,
       leadingExtra: {
+        HStack(spacing: 4) {
+          layerFilterChip(title: L10n.t("knowledgeWorkspace.filterAll"), value: nil)
+          layerFilterChip(title: L10n.t("knowledgeWorkspace.filterKnowledge"), value: "knowledge")
+          layerFilterChip(title: L10n.t("knowledgeWorkspace.filterMemory"), value: "memory")
+          if model.repoId != nil {
+            Button(L10n.t("knowledgeWorkspace.currentProjectOnly")) {
+              knowledgeStore.currentProjectOnly.toggle()
+            }
+            .buttonStyle(
+              knowledgeStore.currentProjectOnly
+                ? .forgeSecondary(size: .sm)
+                : .forgeGhost
+            )
+          }
+        }
       },
       trailing: {
         HStack(spacing: 8) {
-          ForgeSearchField(placeholder: L10n.t("knowledgeWorkspace.searchPlaceholder"), text: $knowledgeStore.query)
-            .frame(width: 200)
-            .onSubmit { Task { await runKnowledgeSearch() } }
+          ForgeSearchField(
+            placeholder: L10n.t("knowledgeWorkspace.searchPlaceholder"),
+            text: $knowledgeStore.query
+          )
+          .frame(width: 200)
+          .onSubmit { Task { await runKnowledgeSearch() } }
           Button(L10n.t("knowledgeWorkspace.addKnowledge")) {
             addSheetShown = true
           }
           .buttonStyle(.forgePrimary(size: .sm))
-          .disabled(model.repoId == nil || model.checkoutId == nil)
-          .help(
-            model.repoId == nil || model.checkoutId == nil
-              ? L10n.t("knowledgeWorkspace.selectProjectToRecord")
-              : L10n.t("knowledgeWorkspace.addKnowledge")
-          )
+          .help(L10n.t("knowledgeWorkspace.addKnowledge"))
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
             helpText: L10n.t("knowledgeWorkspace.refresh"),
@@ -113,6 +161,26 @@ struct KnowledgeWorkspaceView: View {
       },
       content: {
         VStack(alignment: .leading, spacing: 0) {
+          MemoryOverviewCard(
+            overview: knowledgeStore.overview,
+            loading: knowledgeStore.overviewLoading,
+            expanded: $knowledgeStore.overviewExpanded,
+            onRefresh: {
+              Task {
+                await knowledgeStore.loadMemoryOverview(
+                  repoId: model.repoId,
+                  checkoutId: model.checkoutId,
+                  forceRefresh: true
+                )
+              }
+            },
+            onSelectSourceMemory: { memoryId in
+              withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
+                selectedMemoryId = memoryId
+              }
+            }
+          )
+
           if items.isEmpty && knowledgeStore.loading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
@@ -189,10 +257,23 @@ struct KnowledgeWorkspaceView: View {
                           .multilineTextAlignment(.leading)
 
                         HStack(spacing: 6) {
+                          if let layerText = localizedLayerLabel(item.layer) {
+                            Text(layerText)
+                              .font(.system(size: 10.5, weight: .medium))
+                              .foregroundStyle(theme.ink.secondary.color)
+                            Text("·")
+                              .font(.system(size: 10.5))
+                              .foregroundStyle(theme.ink.tertiary.color)
+                          }
                           Text(localizedScopeLabel(item.memory.scope.kind))
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(theme.ink.tertiary.color)
-                          if let firstConcept = item.memory.concepts.first {
+                          if let derivedCount = item.derivedCount, derivedCount > 0 {
+                            Text("· \(L10n.t("knowledgeWorkspace.distilledFromCount", "\(derivedCount)"))")
+                              .font(.system(size: 10.5))
+                              .foregroundStyle(theme.ink.tertiary.color)
+                              .lineLimit(1)
+                          } else if let firstConcept = item.memory.concepts.first {
                             Text("· \(firstConcept)")
                               .font(.system(size: 10.5))
                               .foregroundStyle(theme.ink.tertiary.color)
@@ -212,6 +293,25 @@ struct KnowledgeWorkspaceView: View {
                     }
                     .buttonStyle(.plain)
                   }
+
+                  if knowledgeStore.result?.hasMore == true {
+                    Button(
+                      knowledgeStore.loadingMore
+                        ? L10n.t("knowledgeWorkspace.loadingMore")
+                        : L10n.t("knowledgeWorkspace.loadMore")
+                    ) {
+                      Task {
+                        await knowledgeStore.loadMoreKnowledge(
+                          repoId: model.repoId,
+                          checkoutId: model.checkoutId,
+                          onError: { message in knowledgeError = message }
+                        )
+                      }
+                    }
+                    .buttonStyle(.forgeSecondary(size: .sm))
+                    .disabled(knowledgeStore.loadingMore)
+                    .padding(.vertical, 10)
+                  }
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 8)
@@ -226,10 +326,19 @@ struct KnowledgeWorkspaceView: View {
                 ForgeScrollView {
                   VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 8) {
+                      if let layerText = localizedLayerLabel(detail.layer) {
+                        ForgeMetaBadge(text: layerText, tone: .neutral)
+                      }
                       ForgeMetaBadge(
                         text: localizedScopeLabel(detail.memory.scope.kind),
                         tone: .neutral
                       )
+                      if let derivedCount = detail.derivedCount, derivedCount > 0 {
+                        ForgeMetaBadge(
+                          text: L10n.t("knowledgeWorkspace.distilledFromCount", "\(derivedCount)"),
+                          tone: .neutral
+                        )
+                      }
                       if let recorded = detail.memory.provenance?.recordedAt, !recorded.isEmpty {
                         Text(String(recorded.prefix(10)))
                           .font(.system(size: 11, design: .monospaced))
@@ -267,13 +376,53 @@ struct KnowledgeWorkspaceView: View {
                       }
                     }
 
+                    if let relations = detail.relations, !relations.isEmpty {
+                      VStack(alignment: .leading, spacing: 6) {
+                        Text(L10n.t("knowledgeWorkspace.relatedMemories"))
+                          .font(.system(size: 11.5, weight: .medium))
+                          .foregroundStyle(theme.ink.secondary.color)
+                        ForEach(relations.prefix(5)) { rel in
+                          let targetId = rel.fromId == detail.memory.id ? rel.toId : rel.fromId
+                          let linkedItem = items.first(where: { $0.memory.id == targetId })
+                          Button {
+                            if linkedItem != nil {
+                              selectedMemoryId = targetId
+                            }
+                          } label: {
+                            HStack(spacing: 6) {
+                              Text(rel.relation)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(theme.ink.tertiary.color)
+                              Text(linkedItem?.memory.canonicalText ?? targetId)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.ink.secondary.color)
+                                .lineLimit(1)
+                              Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                              theme.surfaces.canvasRecessed.color,
+                              in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                          }
+                          .buttonStyle(.plain)
+                          .disabled(linkedItem == nil)
+                        }
+                      }
+                    }
+
                     HStack(spacing: 8) {
                       Button(L10n.t("knowledgeWorkspace.citeInChat")) {
                         onUseInBot(detail.memory)
                       }
                       .buttonStyle(.forgePrimary)
 
-                      Button(copiedMemoryId == detail.memory.id ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("agentMessageRow.copy")) {
+                      Button(
+                        copiedMemoryId == detail.memory.id
+                          ? L10n.t("extension.renderer.copiedCheckmark")
+                          : L10n.t("agentMessageRow.copy")
+                      ) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(
                           detail.memory.canonicalText, forType: .string)
@@ -288,7 +437,9 @@ struct KnowledgeWorkspaceView: View {
                       Button(
                         markingStaleId == detail.memory.id
                           ? L10n.t("knowledgeWorkspace.marking")
-                          : (markedStaleId == detail.memory.id ? L10n.t("knowledgeWorkspace.markedOutdated") : L10n.t("knowledgeWorkspace.reportOutdated"))
+                          : (markedStaleId == detail.memory.id
+                            ? L10n.t("knowledgeWorkspace.markedOutdated")
+                            : L10n.t("knowledgeWorkspace.reportOutdated"))
                       ) {
                         markingStaleId = detail.memory.id
                         knowledgeError = nil
@@ -313,8 +464,7 @@ struct KnowledgeWorkspaceView: View {
                       }
                       .buttonStyle(.forgeGhost)
                       .disabled(
-                        markingStaleId == detail.memory.id || model.repoId == nil
-                          || model.checkoutId == nil || detail.memory.scope.id.isEmpty)
+                        markingStaleId == detail.memory.id || detail.memory.scope.id.isEmpty)
 
                       Spacer()
                     }
@@ -331,27 +481,17 @@ struct KnowledgeWorkspaceView: View {
       }
     )
     .onReceive(
-      Publishers.Merge(
-        model.$repoId.dropFirst().map { _ in () },
-        model.$selectedProjectId.dropFirst().map { _ in () }
-      )
-      .receive(on: RunLoop.main)
+      Publishers.Merge(model.$repoId.dropFirst().map { _ in () }, model.$selectedProjectId.dropFirst().map { _ in () }).receive(on: RunLoop.main)
     ) { _ in
       selectedMemoryId = nil
       knowledgeError = nil
+      if model.repoId == nil { knowledgeStore.currentProjectOnly = false }
       workspaceScopeRevision &+= 1
     }
-    .task(
-      id: KnowledgeReloadKey(
-        query: knowledgeStore.query,
-        scopeRevision: workspaceScopeRevision
-      )
-    ) {
+    .task(id: KnowledgeReloadKey(query: knowledgeStore.query, scopeRevision: workspaceScopeRevision, layerFilter: knowledgeStore.layerFilter, currentProjectOnly: knowledgeStore.currentProjectOnly, collapseDerived: knowledgeStore.collapseDerived)) {
       let trimmed = knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmed.isEmpty && knowledgeStore.result == nil {
-        if !knowledgeStore.loading {
-          await runKnowledgeSearch()
-        }
+        if !knowledgeStore.loading { await runKnowledgeSearch() }
         return
       }
       try? await Task.sleep(for: .milliseconds(100))
@@ -359,141 +499,7 @@ struct KnowledgeWorkspaceView: View {
       await runKnowledgeSearch()
     }
     .sheet(isPresented: $addSheetShown) {
-      RecordKnowledgeSheet(
-        repoId: model.repoId,
-        checkoutId: model.checkoutId,
-        onDismiss: { addSheetShown = false },
-        onSaved: {
-          addSheetShown = false
-          workspaceScopeRevision &+= 1
-        }
-      )
-    }
-  }
-}
-
-private struct RecordKnowledgeSheet: View {
-  let repoId: String?
-  let checkoutId: String?
-  let onDismiss: () -> Void
-  let onSaved: () -> Void
-
-  @State private var summary = ""
-  @State private var concept = ""
-  @State private var scope = "project"
-  @State private var saving = false
-  @State private var errorMessage: String?
-  @Environment(\.forgeTheme) private var theme
-
-  private var normalizedConcept: String {
-    let trimmed = concept.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return trimmed.isEmpty ? "project.note" : trimmed
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        Text(L10n.t("knowledgeWorkspace.addSheetTitle"))
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("botComposerRouting.close")) {
-          onDismiss()
-        }
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text(L10n.t("knowledgeWorkspace.scopeLabel"))
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-        HStack(spacing: 8) {
-          Button(L10n.t("knowledgeWorkspace.scopeProject")) { scope = "project" }
-            .buttonStyle(scope == "project" ? .forgePrimary(size: .sm) : .forgeSecondary(size: .sm))
-          Button(L10n.t("knowledgeWorkspace.scopeWorkspace")) { scope = "workspace" }
-            .buttonStyle(scope == "workspace" ? .forgePrimary(size: .sm) : .forgeSecondary(size: .sm))
-        }
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text(L10n.t("knowledgeWorkspace.conceptLabel"))
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-        TextField(L10n.t("knowledgeWorkspace.conceptPlaceholder"), text: $concept)
-          .textFieldStyle(.plain)
-          .font(.system(size: 12.5, design: .monospaced))
-          .padding(.horizontal, 10)
-          .padding(.vertical, 8)
-          .background(
-            theme.surfaces.canvasRecessed.color,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-          )
-        Text(L10n.t("knowledgeWorkspace.conceptHint"))
-          .font(.system(size: 10.5))
-          .foregroundStyle(theme.ink.tertiary.color)
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text(L10n.t("knowledgeWorkspace.summaryLabel"))
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(theme.ink.secondary.color)
-        TextEditor(text: $summary)
-          .font(.system(size: 13))
-          .scrollContentBackground(.hidden)
-          .padding(8)
-          .frame(minHeight: 110, maxHeight: 160)
-          .background(
-            theme.surfaces.canvasRecessed.color,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-          )
-      }
-
-      if let errorMessage {
-        Text(errorMessage)
-          .font(.system(size: 11.5))
-          .foregroundStyle(theme.semantic.decision.color)
-      }
-
-      HStack(spacing: 8) {
-        Spacer()
-        Button(L10n.t("browser.tab.cancel")) { onDismiss() }
-          .buttonStyle(.forgeGhost)
-        Button(saving ? L10n.t("knowledgeWorkspace.saving") : L10n.t("knowledgeWorkspace.save")) {
-          Task { await submit() }
-        }
-        .buttonStyle(.forgePrimary)
-        .disabled(saving || summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
-    }
-    .padding(22)
-    .frame(width: 460)
-    .background(theme.surfaces.warmCanvas.color)
-  }
-
-  private func submit() async {
-    guard let repoId, let checkoutId else {
-      errorMessage = L10n.t("knowledgeWorkspace.selectProjectToRecord")
-      return
-    }
-    let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !cleanSummary.isEmpty else { return }
-    saving = true
-    errorMessage = nil
-    defer { saving = false }
-    do {
-      _ = try await ForgeBridge.request(
-        "record_user_knowledge",
-        [
-          "repoId": repoId,
-          "checkoutId": checkoutId,
-          "requestId": "ui-knowledge-\(UUID().uuidString.lowercased())",
-          "scope": scope,
-          "summary": cleanSummary,
-          "concept": normalizedConcept,
-        ]
-      )
-      onSaved()
-    } catch {
-      errorMessage = L10n.t("knowledgeWorkspace.saveFailed", error.localizedDescription)
+      RecordKnowledgeSheet(repoId: model.repoId, checkoutId: model.checkoutId, onDismiss: { addSheetShown = false }, onSaved: { addSheetShown = false; workspaceScopeRevision &+= 1 })
     }
   }
 }

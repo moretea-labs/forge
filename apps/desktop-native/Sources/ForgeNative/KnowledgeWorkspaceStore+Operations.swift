@@ -68,11 +68,30 @@ extension KnowledgeWorkspaceStore {
     return lines.isEmpty ? nil : lines.joined(separator: "\n")
   }
 
-  func readKnowledge(repoId: String, checkoutId: String?, query: String) async throws
-    -> KnowledgeAuditDetail
-  {
-    var args: [String: Any] = ["repoId": repoId, "query": query]
-    if let checkoutId { args["checkoutId"] = checkoutId }
+  func readKnowledge(
+    repoId: String?,
+    checkoutId: String?,
+    query: String,
+    limit: Int = 50,
+    offset: Int = 0,
+    layer: String? = nil,
+    collapseDerived: Bool = true
+  ) async throws -> KnowledgeAuditDetail {
+    var args: [String: Any] = [
+      "query": query,
+      "limit": limit,
+      "offset": offset,
+      "collapseDerived": collapseDerived,
+    ]
+    if let repoId, !repoId.isEmpty {
+      args["repoId"] = repoId
+      if let checkoutId, !checkoutId.isEmpty {
+        args["checkoutId"] = checkoutId
+      }
+    }
+    if let layer, !layer.isEmpty {
+      args["layer"] = layer
+    }
     let value = try await ForgeBridge.request("read_project_knowledge", args)
     guard let parsed = Self.knowledgeAuditDetail(value) else {
       throw ForgeBridgeError.invalidResponse
@@ -107,6 +126,7 @@ extension KnowledgeWorkspaceStore {
   func invalidateSearchRequests() {
     searchRequestGeneration &+= 1
     loading = false
+    loadingMore = false
     result = nil
   }
 
@@ -117,23 +137,11 @@ extension KnowledgeWorkspaceStore {
     onError: @MainActor (String?) -> Void
   ) async {
     let targetQuery = query
-    let trimmedQuery = targetQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let requestGeneration = beginSearch()
-    if targetRepoId == nil, trimmedQuery.isEmpty {
-      loading = false
-      result = KnowledgeAuditDetail(
-        readonly: true,
-        advisoryOnly: true,
-        scopes: [],
-        items: [],
-        inspected: 0,
-        truncated: false,
-        gaps: []
-      )
-      onError(nil)
-      return
-    }
+    let effectiveRepoId = (currentProjectOnly && targetRepoId != nil) ? targetRepoId : nil
+    let effectiveCheckoutId = effectiveRepoId != nil ? targetCheckoutId : nil
     loading = true
+    loadingMore = false
     result = nil
     defer {
       if searchRequestGeneration == requestGeneration {
@@ -141,40 +149,15 @@ extension KnowledgeWorkspaceStore {
       }
     }
     do {
-      let parsed: KnowledgeAuditDetail
-      if let targetRepoId {
-        parsed = try await readKnowledge(
-          repoId: targetRepoId, checkoutId: targetCheckoutId, query: targetQuery
-        )
-      } else {
-        let recall = try await recallKnowledge(
-          repoId: nil, checkoutId: nil, query: trimmedQuery
-        )
-        let projectedItems = recall.items.map { item in
-          KnowledgeItemDetail(
-            memory: KnowledgeMemoryDetail(
-              id: item.memoryId,
-              revision: item.revision,
-              canonicalText: item.text,
-              concepts: item.concepts ?? [],
-              facets: item.facets ?? [],
-              confidence: nil,
-              scope: item.scope ?? KnowledgeScopeDetail(kind: "unknown", id: ""),
-              provenance: item.provenance
-            ),
-            recentUsage: item.recentUsage
-          )
-        }
-        parsed = KnowledgeAuditDetail(
-          readonly: true,
-          advisoryOnly: recall.advisoryOnly,
-          scopes: [],
-          items: projectedItems,
-          inspected: projectedItems.count,
-          truncated: false,
-          gaps: recall.gaps
-        )
-      }
+      let parsed = try await readKnowledge(
+        repoId: effectiveRepoId,
+        checkoutId: effectiveCheckoutId,
+        query: targetQuery,
+        limit: 50,
+        offset: 0,
+        layer: layerFilter,
+        collapseDerived: collapseDerived
+      )
       guard isCurrent(requestGeneration, targetQuery) else { return }
       result = parsed
       onError(nil)
@@ -185,30 +168,82 @@ extension KnowledgeWorkspaceStore {
     }
   }
 
+  func loadMoreKnowledge(
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    onError: @MainActor (String?) -> Void
+  ) async {
+    guard !loading, !loadingMore, let current = result, current.hasMore == true else { return }
+    let requestGeneration = searchRequestGeneration
+    let targetQuery = query
+    let effectiveRepoId = (currentProjectOnly && targetRepoId != nil) ? targetRepoId : nil
+    let effectiveCheckoutId = effectiveRepoId != nil ? targetCheckoutId : nil
+    let nextOffset = current.items.count
+    loadingMore = true
+    defer {
+      if searchRequestGeneration == requestGeneration {
+        loadingMore = false
+      }
+    }
+    do {
+      let page = try await readKnowledge(
+        repoId: effectiveRepoId,
+        checkoutId: effectiveCheckoutId,
+        query: targetQuery,
+        limit: 50,
+        offset: nextOffset,
+        layer: layerFilter,
+        collapseDerived: collapseDerived
+      )
+      guard searchRequestGeneration == requestGeneration else { return }
+      var seenIds = Set(current.items.map { $0.memory.id })
+      var merged = current.items
+      for item in page.items where seenIds.insert(item.memory.id).inserted {
+        merged.append(item)
+      }
+      result = KnowledgeAuditDetail(
+        readonly: page.readonly,
+        advisoryOnly: page.advisoryOnly,
+        scopes: page.scopes.isEmpty ? current.scopes : page.scopes,
+        items: merged,
+        inspected: page.inspected,
+        truncated: page.truncated,
+        gaps: page.gaps,
+        totalCount: page.totalCount ?? current.totalCount,
+        offset: page.offset ?? nextOffset,
+        hasMore: page.hasMore ?? false
+      )
+      onError(nil)
+    } catch {
+      guard searchRequestGeneration == requestGeneration else { return }
+      onError(error.localizedDescription)
+    }
+  }
+
   func markKnowledgeStale(
     _ item: KnowledgeItemDetail,
     repoId: String?,
     checkoutId: String?,
     refresh: @MainActor () async -> Void
   ) async -> (ok: Bool, errorMessage: String?) {
-    guard let repoId, let checkoutId else {
-      return (false, L10n.t("knowledge.memory.selectProjectFirst"))
-    }
     let memory = item.memory
     guard memory.scope.kind != "unknown", !memory.scope.id.isEmpty else {
       return (false, L10n.t("knowledge.memory.ownershipUnconfirmed"))
     }
     do {
-      let response = try await ForgeBridge.request(
-        "record_knowledge_feedback",
-        [
-          "repoId": repoId,
-          "checkoutId": checkoutId,
-          "requestId": "native-knowledge-feedback-\(UUID().uuidString)",
-          "scopeKind": memory.scope.kind,
-          "scopeId": memory.scope.id,
-          "memoryId": memory.id,
-        ])
+      var args: [String: Any] = [
+        "requestId": "native-knowledge-feedback-\(UUID().uuidString)",
+        "scopeKind": memory.scope.kind,
+        "scopeId": memory.scope.id,
+        "memoryId": memory.id,
+      ]
+      if let repoId, !repoId.isEmpty {
+        args["repoId"] = repoId
+        if let checkoutId, !checkoutId.isEmpty {
+          args["checkoutId"] = checkoutId
+        }
+      }
+      let response = try await ForgeBridge.request("record_knowledge_feedback", args)
       guard response["recorded"] as? Bool == true else {
         throw ForgeBridgeError.invalidResponse
       }
@@ -216,6 +251,35 @@ extension KnowledgeWorkspaceStore {
       return (true, nil)
     } catch {
       return (false, L10n.t("knowledge.memory.feedbackUnconfirmed", "\(error.localizedDescription)"))
+    }
+  }
+
+  func loadMemoryOverview(
+    repoId targetRepoId: String?,
+    checkoutId targetCheckoutId: String?,
+    forceRefresh: Bool = false
+  ) async {
+    guard !overviewLoading else { return }
+    overviewLoading = true
+    defer { overviewLoading = false }
+    let effectiveRepoId = (currentProjectOnly && targetRepoId != nil) ? targetRepoId : nil
+    let effectiveCheckoutId = effectiveRepoId != nil ? targetCheckoutId : nil
+    var args: [String: Any] = ["forceRefresh": forceRefresh]
+    if let effectiveRepoId, !effectiveRepoId.isEmpty {
+      args["repoId"] = effectiveRepoId
+      if let effectiveCheckoutId, !effectiveCheckoutId.isEmpty {
+        args["checkoutId"] = effectiveCheckoutId
+      }
+    }
+    do {
+      let value = try await ForgeBridge.request("read_memory_overview", args)
+      guard JSONSerialization.isValidJSONObject(value),
+        let bytes = try? JSONSerialization.data(withJSONObject: value),
+        let parsed = try? JSONDecoder().decode(MemoryOverviewSnapshotDetail.self, from: bytes)
+      else { return }
+      overview = parsed
+    } catch {
+      // Overview is advisory; failures must not disrupt the primary memory canvas.
     }
   }
 }

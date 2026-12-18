@@ -631,3 +631,36 @@ pub(crate) async fn read_project_knowledge(
         .cloned()
         .ok_or_else(|| "FORGE_DESKTOP_KNOWLEDGE_UNAVAILABLE".to_string())
 }
+
+#[tauri::command]
+pub(crate) async fn read_memory_overview(
+    repo_id: Option<String>,
+    checkout_id: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<Value, String> {
+    let normalized_repo = repo_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if normalized_repo.is_some_and(|value| value.len() > 256) {
+        return Err("FORGE_DESKTOP_KNOWLEDGE_ARGUMENT_INVALID".to_string());
+    }
+    let mut arguments = json!({
+        "operation": "get",
+        "include_memory_overview": true,
+        "include_learning_recall": false,
+        "memory_overview_force_refresh": force_refresh == Some(true)
+    });
+    if let Some(repo_id) = normalized_repo {
+        arguments["repo_id"] = json!(repo_id);
+        if let Some(checkout_id) = checkout_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            arguments["checkout_id"] = json!(checkout_id);
+        }
+    }
+    let result = call_runtime_tool("rh_context", arguments).await?;
+    result
+        .pointer("/data/memoryOverview")
+        .filter(Value::is_object)
+        .cloned()
+        .ok_or_else(|| "FORGE_DESKTOP_MEMORY_OVERVIEW_UNAVAILABLE".to_string())
+}

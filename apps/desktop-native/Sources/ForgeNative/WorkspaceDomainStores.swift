@@ -6,6 +6,13 @@ final class KnowledgeWorkspaceStore: ObservableObject {
   @Published var query = ""
   @Published var result: KnowledgeAuditDetail?
   @Published var loading = false
+  @Published var loadingMore = false
+  @Published var layerFilter: String? = nil
+  @Published var collapseDerived = true
+  @Published var currentProjectOnly = false
+  @Published var overview: MemoryOverviewSnapshotDetail?
+  @Published var overviewLoading = false
+  @Published var overviewExpanded = false
   var searchRequestGeneration = 0
 }
 

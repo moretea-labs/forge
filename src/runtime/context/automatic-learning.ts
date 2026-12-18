@@ -322,3 +322,48 @@ export function consolidateAffectedMemories(
   }
   return [...persisted.values()];
 }
+
+export interface MaintenanceConsolidationResult {
+  scannedCount: number;
+  associatedEdgeCount: number;
+  consolidatedMemoryIds: string[];
+}
+
+/**
+ * Bounded background sweep that re-associates and consolidates existing
+ * unmerged learning memories within a scope (project or workspace).
+ */
+export function runMaintenanceConsolidationSweep(input: {
+  controllerHome: string;
+  scope: ScopeRef;
+  memories: readonly MemoryUnit[];
+  now?: string;
+  maxBatch?: number;
+}): MaintenanceConsolidationResult {
+  const maxBatch = Math.max(1, Math.min(64, Math.trunc(input.maxBatch ?? 32)));
+  const now = input.now ?? new Date().toISOString();
+  const batch = input.memories
+    .filter((memory) => sameScope(memory.scope, input.scope))
+    .filter(
+      (memory) =>
+        !memory.retractedAt &&
+        !memory.id.startsWith('consolidated:') &&
+        !memory.id.startsWith('promoted:') &&
+        !memory.id.startsWith('candidate:'),
+    )
+    .slice(0, maxBatch);
+  if (batch.length < 2) {
+    return { scannedCount: batch.length, associatedEdgeCount: 0, consolidatedMemoryIds: [] };
+  }
+  const associatedEdgeCount = associateStoredMemories({
+    controllerHome: input.controllerHome,
+    memories: batch,
+    now,
+  });
+  const consolidated = consolidateAffectedMemories(input.controllerHome, input.scope, batch, now);
+  return {
+    scannedCount: batch.length,
+    associatedEdgeCount,
+    consolidatedMemoryIds: consolidated.map((item) => item.memory.id),
+  };
+}
