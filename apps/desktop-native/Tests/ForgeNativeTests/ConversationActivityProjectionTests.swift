@@ -87,4 +87,29 @@ final class ConversationActivityProjectionTests: XCTestCase {
       "Forge Client 验收报告"
     )
   }
+
+  func testDocumentWorkspaceSplitsSectionsAndCompilesMarkedInstructions() {
+    let md = """
+    ## Overview
+
+    First paragraph summary.
+
+    ```swift
+    let x = 1
+    ```
+    """
+    let sections = BotDocumentSection.parse(md)
+    XCTAssertEqual(sections.count, 3)
+    XCTAssertEqual(sections[0].heading, "Overview")
+    let prompt = BotDocumentAnnotation.compileInstructionPrompt(
+      title: "Overview",
+      annotations: [
+        BotDocumentAnnotation(
+          id: "a1", sectionIndex: 1, excerpt: "First paragraph summary.", instruction: "Expand with metrics"
+        )
+      ]
+    )
+    XCTAssertTrue(prompt.contains("First paragraph summary."))
+    XCTAssertTrue(prompt.contains("Expand with metrics"))
+  }
 }

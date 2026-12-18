@@ -18,7 +18,6 @@ struct BotAssistantMessageRow: View {
 
   @State private var hovering = false
   @State private var copied = false
-  @State private var showingMarkdownReader = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -70,6 +69,13 @@ struct BotAssistantMessageRow: View {
           )
 
           if message.incomplete != true {
+            if BotMarkdownReaderSheet.hasRichMarkdown(message.text) {
+              BotMarkdownDocumentCard(
+                title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
+                markdown: message.text,
+                onOpenWorkspace: openInDocumentWorkspace
+              )
+            }
             BotComponentSuggestionSection(
               model: model, threadID: threadID, message: message, extensionHost: extensionHost
             )
@@ -167,14 +173,10 @@ struct BotAssistantMessageRow: View {
           .opacity(hovering || copied ? 1 : 0)
           .allowsHitTesting(hovering || copied)
 
-          let showMarkdownEntry =
-            message.incomplete != true && BotMarkdownReaderSheet.hasRichMarkdown(message.text)
-          Button {
-            showingMarkdownReader = true
-          } label: {
+          Button(action: openInDocumentWorkspace) {
             HStack(alignment: .center, spacing: 4) {
               ForgeIcon(systemName: "doc.richtext", size: 11.5)
-              Text(L10n.t("markdownReader.openEntry"))
+              Text(L10n.t("docWorkspace.openInWorkspace"))
                 .font(.system(size: 11.5, weight: .medium))
             }
             .foregroundStyle(theme.ink.tertiary.color)
@@ -183,8 +185,8 @@ struct BotAssistantMessageRow: View {
             .forgeHoverFill(cornerRadius: 6)
           }
           .buttonStyle(.plain)
-          .opacity(hovering || showMarkdownEntry ? 1 : 0)
-          .allowsHitTesting(hovering || showMarkdownEntry)
+          .opacity(hovering ? 1 : 0)
+          .allowsHitTesting(hovering)
 
           Button {
             ForgeWindowRouter.shared.send(
@@ -214,18 +216,18 @@ struct BotAssistantMessageRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
-    .sheet(isPresented: $showingMarkdownReader) {
-      BotMarkdownReaderSheet(
-        markdown: message.text,
-        botName: botName,
-        extensionHost: extensionHost,
-        onReplySelection: { model.draft = $0 },
-        onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
-        onComponentInvoke: {
-          try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
-        },
-        onClose: { showingMarkdownReader = false }
+  }
+
+  private func openInDocumentWorkspace() {
+    ForgeWindowRouter.shared.send(
+      .openDocumentWorkspace(
+        ForgeDocumentWorkspaceRequest(
+          messageId: message.id,
+          title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
+          markdown: message.text,
+          botName: botName
+        )
       )
-    }
+    )
   }
 }

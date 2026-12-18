@@ -305,7 +305,7 @@ struct BotChatView: View {
                 .frame(maxWidth: contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
-                .padding(.bottom, 28)
+                .padding(.bottom, 64)
                 .frame(maxWidth: .infinity)
               }
               .overlay(alignment: .leading) {

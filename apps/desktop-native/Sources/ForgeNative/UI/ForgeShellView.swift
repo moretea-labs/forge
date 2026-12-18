@@ -5,12 +5,7 @@ import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum ForgeRightRailPane: Equatable {
-  case none
-  case inspector
-  case activity
-  case browser
-}
+enum ForgeRightRailPane: Equatable { case none, inspector, activity, browser, document }
 
 /// Single-router Canvas-on-Glass desktop shell.
 /// One navigation state (`destination`), optional direct Subsystem host (`activeSubsystemId`),
@@ -48,6 +43,8 @@ struct ForgeShellView: View {
   @SceneStorage("forge.v3.browserSplitWidth") private var browserSplitWidth: Double = 440
   @SceneStorage("forge.v4.sidebarCollapsed") var sidebarCollapsed = true
   @State var rightRailPane: ForgeRightRailPane = .none
+  @State private var activeDocumentRequest: ForgeDocumentWorkspaceRequest?
+  @State private var documentExpanded = false
   @State private var activityPanelSelectedId: String?
   @State private var activityReturnMessageId: String?
   @State private var activityReturnClientMode: ForgeClientMode?
@@ -182,6 +179,13 @@ struct ForgeShellView: View {
           }
         )
 
+        DocumentWorkspaceDrawerSlot(
+          request: activeDocumentRequest, isOpen: rightRailPane == .document,
+          isSettingsSurface: isSettingsSurface, availableWidth: proxy.size.width - activeSidebarWidth,
+          isExpanded: $documentExpanded, model: model, extensionHost: extensionHost, reduceMotion: reduceMotion,
+          onLocateMessage: { selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage($0)) },
+          onClose: { rightRailPane = .none; documentExpanded = false }
+        )
         if isActivityPanelOpen && !isSettingsSurface {
           Rectangle().fill(theme.strokes.hairline.color).frame(width: 0.5)
           ActivityCornerPanelView(
@@ -323,6 +327,9 @@ struct ForgeShellView: View {
       if let itemId = req.itemId, !itemId.isEmpty { activityPanelSelectedId = itemId }
       activityReturnMessageId = req.sourceMessageId
       rightRailPane = .activity
+    case .openDocumentWorkspace(let req):
+      activeDocumentRequest = req; rightRailPane = .document
+      if !sidebarCollapsed { sidebarCollapsed = true }
     case .summonBot(let req):
       summonBotRequest = req
     case .toggleBrowserSplit, .openBrowserPane, .returnToMessage, .openBotSpotlight:
@@ -335,12 +342,10 @@ struct ForgeShellView: View {
     case .browser:
       return (destination != .browser && !isSettingsSurface)
         ? CGFloat(min(max(browserSplitWidth, 340), 760)) : 0
-    case .activity:
-      return !isSettingsSurface ? 368 : 0
-    case .inspector:
-      return destination == .bot ? 360 : 0
-    case .none:
-      return 0
+    case .document: return !isSettingsSurface ? (documentExpanded ? 640 : 480) : 0
+    case .activity: return !isSettingsSurface ? 368 : 0
+    case .inspector: return destination == .bot ? 360 : 0
+    case .none: return 0
     }
   }
 

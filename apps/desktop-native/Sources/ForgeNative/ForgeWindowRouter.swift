@@ -1,6 +1,13 @@
 import Combine
 import Foundation
 
+struct ForgeDocumentWorkspaceRequest: Equatable, Sendable {
+  let messageId: String
+  let title: String
+  let markdown: String
+  let botName: String
+}
+
 /// Typed window-level UI route replacing untyped `NotificationCenter` broadcasts (P1-2).
 enum ForgeWindowRoute: Equatable, Sendable {
   case navigateDestination(DetaillessDestination)
@@ -10,6 +17,7 @@ enum ForgeWindowRoute: Equatable, Sendable {
   case toggleInspector
   case toggleBrowserSplit
   case openBrowserPane(ForgeBrowserPaneRequest)
+  case openDocumentWorkspace(ForgeDocumentWorkspaceRequest)
   case openSettingsTab(SettingsTab)
   case toggleSettings
   case openTaskItem(String)
