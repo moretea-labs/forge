@@ -8,7 +8,7 @@ enum ActivityRightRailTab: String, CaseIterable, Identifiable {
 }
 
 enum ActivityFilterTab: String, CaseIterable, Identifiable {
-  case all, running, delivered
+  case all, running, needsMe, ended
   var id: String { rawValue }
   var title: String { L10n.t("enum.activityFilterTab.\(rawValue)") }
 }
@@ -202,8 +202,9 @@ struct ActivityCornerPanelView: View {
     let byTab: [BotLiveFeedbackProjection.ConversationActivityEntry] = {
       switch filter {
       case .all: return conversationActivities
-      case .running: return conversationActivities.filter { $0.state == .running || $0.state == .needsReview }
-      case .delivered: return conversationActivities.filter { $0.state == .completed }
+      case .running: return conversationActivities.filter { $0.state == .running }
+      case .needsMe: return conversationActivities.filter { $0.state == .needsReview }
+      case .ended: return conversationActivities.filter { $0.state == .completed }
       }
     }()
     let q = debouncedSearchQuery
@@ -232,7 +233,8 @@ struct ActivityCornerPanelView: View {
       switch filter {
       case .all: return all
       case .running: return all.filter { isExecuting($0) }
-      case .delivered: return all.filter { $0.status == .delivered }
+      case .needsMe: return all.filter { TaskWorkspaceFilter.needsMe.matches($0.dimensions) }
+      case .ended: return all.filter { TaskWorkspaceFilter.ended.matches($0.dimensions) }
       }
     }()
     let q = debouncedSearchQuery

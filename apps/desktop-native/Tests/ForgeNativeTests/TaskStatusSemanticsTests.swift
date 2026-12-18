@@ -31,6 +31,14 @@ final class TaskStatusSemanticsTests: XCTestCase {
     XCTAssertEqual(waitingAcceptance.goalLifecycle, .active)
     XCTAssertEqual(waitingAcceptance.userResponsibility, .waitingAcceptance)
     XCTAssertEqual(waitingAcceptance.primaryStatusLabel, "等待验收")
+
+    let decisionWithEvidence = TaskSemanticDimensions.derive(
+      status: .waitingDecision, hasEvidence: true, hasUnfinishedCriteria: false
+    )
+    XCTAssertEqual(decisionWithEvidence.goalLifecycle, .active)
+    XCTAssertEqual(decisionWithEvidence.executionState, .paused)
+    XCTAssertEqual(decisionWithEvidence.userResponsibility, .waitingAcceptance)
+    XCTAssertEqual(decisionWithEvidence.primaryStatusLabel, "等待验收")
   }
 
   func testFiltersAlignWithKernelStatesAndRouteFailuresToNeedsMe() {

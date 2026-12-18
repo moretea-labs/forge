@@ -59,6 +59,6 @@ final class AutomationScopeTests: XCTestCase {
     XCTAssertEqual(DetaillessDestination.workflows.title, L10n.t("nav.workflows"))
     XCTAssertEqual(L10n.t("nav.workflows", language: .zhHans), "自动化")
     XCTAssertEqual(L10n.t("nav.workflows", language: .en), "Automation")
-    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .delivered])
+    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .needsMe, .ended])
   }
 }

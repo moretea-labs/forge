@@ -226,7 +226,11 @@
 "enum.nativePage.settings" = "Settings";
 "enum.activityFilterTab.all" = "All";
 "enum.activityFilterTab.running" = "In Progress";
+"enum.activityFilterTab.needsMe" = "Needs Me";
+"enum.activityFilterTab.ended" = "Ended";
 "enum.activityFilterTab.delivered" = "Delivered";
+"shell.specialistsSection" = "Specialists";
+"shell.manageSpecialists" = "Manage";
 "enum.browserToolsPanel.tools" = "Tools";
 "enum.browserToolsPanel.bookmarks" = "Bookmarks";
 "enum.browserToolsPanel.history" = "History";

@@ -37,6 +37,7 @@ struct BotSwitcherPopoverView: View {
   }
 
   let rows: [BotRow]
+  var specialists: [RuntimeBotProfileSummary] = []
   let totalPendingDecisions: Int
   let canStartNewThread: Bool
   let hasThreadHistory: Bool
@@ -44,6 +45,7 @@ struct BotSwitcherPopoverView: View {
   let onOpenThreadHistory: () -> Void
   let onSelectBot: (String) -> Void
   let onEditBot: (ForgeBotProfile) -> Void
+  var onSummonSpecialist: ((RuntimeBotProfileSummary) -> Void)? = nil
   let onCreateBot: () -> Void
   let onManageBots: () -> Void
   let onOpenDecisions: () -> Void
@@ -118,6 +120,56 @@ struct BotSwitcherPopoverView: View {
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
           )
           .forgeHoverFill(cornerRadius: 8)
+        }
+      }
+
+      if !specialists.isEmpty {
+        Rectangle().fill(theme.strokes.hairline.color.opacity(0.65)).frame(height: 0.5).padding(
+          .horizontal, 8
+        ).padding(.vertical, 4)
+        HStack(spacing: 6) {
+          Text(L10n.t("shell.specialistsSection"))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(theme.ink.tertiary.color)
+          Text("\(specialists.count)")
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(theme.ink.tertiary.color)
+          Spacer()
+          Button(L10n.t("shell.manageSpecialists"), action: onManageBots)
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(theme.semantic.accent.color)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        VStack(spacing: 2) {
+          ForEach(specialists.prefix(6)) { specialist in
+            Button {
+              onSummonSpecialist?(specialist)
+            } label: {
+              HStack(spacing: 6) {
+                ForgeIcon(.sparkles, size: 11)
+                  .foregroundStyle(theme.semantic.accent.color)
+                  .frame(width: 16, height: 16)
+                Text(specialist.name)
+                  .font(.system(size: 12, weight: .medium))
+                  .foregroundStyle(theme.ink.primary.color)
+                  .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("@\(specialist.botId)")
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(theme.ink.tertiary.color)
+                  .lineLimit(1)
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 5)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .forgeHoverFill(cornerRadius: 7)
+            .help(specialist.roleSummary)
+            .accessibilityIdentifier("bot.header.specialist.\(specialist.botId)")
+          }
         }
       }
 

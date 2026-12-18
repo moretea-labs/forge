@@ -226,7 +226,11 @@
 "enum.nativePage.settings" = "设置";
 "enum.activityFilterTab.all" = "全部";
 "enum.activityFilterTab.running" = "推进中";
+"enum.activityFilterTab.needsMe" = "需我处理";
+"enum.activityFilterTab.ended" = "已结束";
 "enum.activityFilterTab.delivered" = "已交付";
+"shell.specialistsSection" = "二级专员";
+"shell.manageSpecialists" = "管理";
 "enum.browserToolsPanel.tools" = "工具";
 "enum.browserToolsPanel.bookmarks" = "书签";
 "enum.browserToolsPanel.history" = "历史";

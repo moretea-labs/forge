@@ -140,6 +140,13 @@ struct TaskSemanticDimensions: Equatable, Sendable {
         goalLifecycle: .active, executionState: .queued, userResponsibility: .none)
     case .waitingDecision:
       let needsInfo = normalizedStop.contains("input") || normalizedStop.contains("clarif")
+      if !needsInfo && hasEvidence && !hasUnfinishedCriteria {
+        return TaskSemanticDimensions(
+          goalLifecycle: .active,
+          executionState: .paused,
+          userResponsibility: .waitingAcceptance
+        )
+      }
       return TaskSemanticDimensions(
         goalLifecycle: .active,
         executionState: .paused,

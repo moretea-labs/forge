@@ -139,6 +139,12 @@ extension BotChatView {
 
   private func botSwitcherPopover() -> some View {
     let threadCounts = model.threadCountsByBot()
+    let activeSpecialists: [RuntimeBotProfileSummary] = {
+      guard let groups = try? RuntimeBotProfilesStoreIO.loadGroups() else { return [] }
+      return groups
+        .flatMap(\.specialists)
+        .filter { $0.lifecycle != .archived }
+    }()
     return BotSwitcherPopoverView(
       rows: model.bots.map { bot in
         BotSwitcherPopoverView.BotRow(
@@ -148,6 +154,7 @@ extension BotChatView {
           threadCount: threadCounts[bot.id] ?? 0
         )
       },
+      specialists: activeSpecialists,
       totalPendingDecisions: model.cachedPendingDecisionCards.count,
       canStartNewThread: false,
       hasThreadHistory: false,
@@ -165,6 +172,16 @@ extension BotChatView {
       onEditBot: { bot in
         showBotSwitcher = false
         editingBotSheet = bot
+      },
+      onSummonSpecialist: { specialist in
+        showBotSwitcher = false
+        if model.selectedBotId != ForgeBotProfile.defaultId {
+          model.selectBot(ForgeBotProfile.defaultId)
+        }
+        let mention = "@\(specialist.botId) "
+        if !model.draft.hasPrefix(mention) {
+          model.draft = mention + model.draft
+        }
       },
       onCreateBot: {
         showBotSwitcher = false

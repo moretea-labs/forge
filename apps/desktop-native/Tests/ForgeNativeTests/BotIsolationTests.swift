@@ -45,7 +45,7 @@ final class BotIsolationTests: XCTestCase {
   }
 
   func testActivityAndPrimaryNavigationExcludeStandaloneInbox() {
-    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .delivered])
+    XCTAssertEqual(ActivityFilterTab.allCases, [.all, .running, .needsMe, .ended])
     XCTAssertEqual(DetaillessDestination.primaryCases, [.bot, .requirements, .workflows])
   }
 }
