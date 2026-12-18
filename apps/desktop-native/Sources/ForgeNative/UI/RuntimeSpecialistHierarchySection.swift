@@ -78,10 +78,15 @@ struct RuntimeSpecialistHierarchySection: View {
           Button {
             editorContext = .create(parentBotId: defaultParentBotId)
           } label: {
-            ForgeIcon(systemName: "plus", size: 11.5)
-              .foregroundStyle(theme.ink.secondary.color)
-              .frame(width: 26, height: 26)
-              .forgeHoverFill(cornerRadius: 7)
+            HStack(spacing: 4) {
+              ForgeIcon(systemName: "plus", size: 10.5)
+              Text(L10n.t("settings.specialists.add"))
+                .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(theme.ink.primary.color)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(theme.surfaces.controlSecondary.color, in: Capsule())
           }
           .buttonStyle(.plain)
           .help(L10n.t("settings.specialists.addHelp"))

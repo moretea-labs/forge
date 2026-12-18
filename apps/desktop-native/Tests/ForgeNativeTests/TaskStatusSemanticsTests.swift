@@ -33,27 +33,28 @@ final class TaskStatusSemanticsTests: XCTestCase {
     XCTAssertEqual(waitingAcceptance.primaryStatusLabel, "等待验收")
   }
 
-  func testFiltersDoNotConflatePausedFailedOrQueuedWithDecisionOrPlanning() {
+  func testFiltersAlignWithKernelStatesAndRouteFailuresToNeedsMe() {
     let decision = TaskSemanticDimensions.derive(status: .waitingDecision)
     let paused = TaskSemanticDimensions.derive(status: .paused)
     let failed = TaskSemanticDimensions.derive(status: .failed)
+    let blocked = TaskSemanticDimensions.derive(status: .blocked)
     let queued = TaskSemanticDimensions.derive(status: .queued)
     let running = TaskSemanticDimensions.derive(status: .running)
     let completed = TaskSemanticDimensions.derive(status: .delivered)
+    let cancelled = TaskSemanticDimensions.derive(status: .cancelled)
 
     XCTAssertTrue(TaskWorkspaceFilter.needsMe.matches(decision))
+    XCTAssertTrue(TaskWorkspaceFilter.needsMe.matches(failed))
+    XCTAssertTrue(TaskWorkspaceFilter.needsMe.matches(blocked))
     XCTAssertFalse(TaskWorkspaceFilter.needsMe.matches(paused))
-    XCTAssertFalse(TaskWorkspaceFilter.needsMe.matches(failed))
 
     XCTAssertTrue(TaskWorkspaceFilter.waiting.matches(queued))
+    XCTAssertTrue(TaskWorkspaceFilter.waiting.matches(paused))
     XCTAssertFalse(TaskWorkspaceFilter.waiting.matches(failed))
 
-    XCTAssertTrue(TaskWorkspaceFilter.attentionOther.matches(paused))
-    XCTAssertTrue(TaskWorkspaceFilter.attentionOther.matches(failed))
-    XCTAssertFalse(TaskWorkspaceFilter.attentionOther.matches(decision))
-
     XCTAssertTrue(TaskWorkspaceFilter.running.matches(running))
-    XCTAssertTrue(TaskWorkspaceFilter.completed.matches(completed))
+    XCTAssertTrue(TaskWorkspaceFilter.ended.matches(completed))
+    XCTAssertTrue(TaskWorkspaceFilter.ended.matches(cancelled))
   }
 
   func testStateDrivenActionPlanAdaptsToTaskState() {

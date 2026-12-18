@@ -220,37 +220,65 @@ struct ForgeShellActivityCornerView: View {
     busy || !items.isEmpty
   }
 
+  private var activeCount: Int {
+    items.count + (busy ? 1 : 0)
+  }
+
   var body: some View {
     VStack(alignment: .trailing, spacing: 6) {
       Button {
         hoverVisible = false
         onOpenPanel()
       } label: {
-        ZStack(alignment: .topTrailing) {
-          ForgeIcon(.activity, size: ForgeRhythm.toolbarIconSize)
-            .foregroundStyle(
-              (hoveringIcon || hoverVisible) ? theme.ink.primary.color : theme.ink.secondary.color
-            )
-            .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
-            .background(
-              (hoveringIcon || hoverVisible) ? theme.surfaces.controlSecondary.color : .clear,
-              in: Circle()
-            )
+        Group {
           if hasAttention {
-            Circle()
-              .fill(busy ? theme.semantic.running.color : theme.semantic.accent.color)
-              .frame(width: 5, height: 5)
-              .offset(x: -4, y: 5)
+            HStack(spacing: 5) {
+              Circle()
+                .fill(busy ? theme.semantic.running.color : theme.semantic.accent.color)
+                .frame(width: 6, height: 6)
+              ForgeIcon(.activity, size: 12.5)
+                .foregroundStyle(theme.ink.primary.color)
+              Text("\(activeCount)")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.ink.primary.color)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(
+              (hoveringIcon || hoverVisible)
+                ? theme.semantic.accentSoft.color
+                : theme.surfaces.controlSecondary.color,
+              in: Capsule()
+            )
+            .overlay(
+              Capsule()
+                .strokeBorder(
+                  (busy ? theme.semantic.running.color : theme.semantic.accent.color).opacity(0.32),
+                  lineWidth: 0.75
+                )
+            )
+          } else {
+            ForgeIcon(.activity, size: ForgeRhythm.toolbarIconSize)
+              .foregroundStyle(
+                (hoveringIcon || hoverVisible) ? theme.ink.primary.color : theme.ink.tertiary.color
+              )
+              .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
+              .background(
+                (hoveringIcon || hoverVisible) ? theme.surfaces.controlSecondary.color : .clear,
+                in: Circle()
+              )
           }
         }
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .help(L10n.t("agentActivityStrip.viewActivity"))
+      .accessibilityIdentifier("forge.shell.activityCorner")
       .onHover { hovering in
         hoveringIcon = hovering
         scheduleHoverUpdate()
       }
-      .padding(.top, 6)
+      .padding(.top, hasAttention ? 9 : 6)
       .padding(.trailing, 14)
 
       if hoverVisible {

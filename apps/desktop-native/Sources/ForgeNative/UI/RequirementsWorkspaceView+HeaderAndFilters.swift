@@ -49,8 +49,8 @@ extension RequirementsWorkspaceView {
               ? (globalActivityStore.statusCounts[filter.rawValue] ?? counts[filter] ?? 0)
               : (counts[filter] ?? 0)
             return count > 0 ? "\(filter.title) \(count)" : filter.title
-          case .archived:
-            let count = useGlobalCounts ? globalActivityStore.archivedCount : (counts[filter] ?? 0)
+          case .ended:
+            let count = counts[filter] ?? 0
             return count > 0 ? "\(filter.title) \(count)" : filter.title
           default:
             return filter.title

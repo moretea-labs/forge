@@ -128,9 +128,7 @@ struct ForgeShellView: View {
   }
 
   private var showsGlobalActivityCorner: Bool {
-    guard !isSettingsSurface else { return false }
-    if clientMode == .agent || activeSubsystemId != nil || quickComposerTriggeredActivity { return true }
-    return model.hasAnyRunningExecution || model.cachedGlobalHasActiveOrWaiting
+    !isSettingsSurface
   }
 
   private var enabledSubsystems: [ForgeExtensionRegistryEntry] {

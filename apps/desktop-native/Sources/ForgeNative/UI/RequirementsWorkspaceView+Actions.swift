@@ -92,10 +92,7 @@ extension RequirementsWorkspaceView {
       if TaskWorkspaceFilter.needsMe.matches(dims) { counts[.needsMe, default: 0] += 1 }
       if TaskWorkspaceFilter.running.matches(dims) { counts[.running, default: 0] += 1 }
       if TaskWorkspaceFilter.waiting.matches(dims) { counts[.waiting, default: 0] += 1 }
-      if TaskWorkspaceFilter.attentionOther.matches(dims) {
-        counts[.attentionOther, default: 0] += 1
-      }
-      if TaskWorkspaceFilter.completed.matches(dims) { counts[.completed, default: 0] += 1 }
+      if TaskWorkspaceFilter.ended.matches(dims) { counts[.ended, default: 0] += 1 }
 
       if let selectedTaskId, item.id == selectedTaskId {
         selectedInAll = item

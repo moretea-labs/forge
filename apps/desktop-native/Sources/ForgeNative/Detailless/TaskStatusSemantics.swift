@@ -266,15 +266,13 @@ struct TaskActionPlan: Equatable, Sendable {
   }
 }
 
-/// Non-conflated filter categories for the Tasks workspace.
+/// Non-conflated filter categories for the Tasks workspace aligned with kernel states.
 enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
   case all
   case needsMe
   case running
   case waiting
-  case attentionOther
-  case completed
-  case archived
+  case ended
 
   var id: String { rawValue }
 
@@ -283,10 +281,8 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
     case .all: return L10n.t("common.all")
     case .needsMe: return L10n.t("task.status.needsMyAttention")
     case .running: return L10n.t("menubar.status.running")
-    case .waiting: return L10n.t("task.status.waiting")
-    case .attentionOther: return L10n.t("task.status.pausedAndIssues")
-    case .completed: return L10n.t("task.status.completed")
-    case .archived: return L10n.t("task.status.archived")
+    case .waiting: return L10n.t("task.status.waitingToStart")
+    case .ended: return L10n.t("task.status.ended")
     }
   }
 
@@ -295,24 +291,23 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
     case .all:
       return true
     case .needsMe:
-      return dims.goalLifecycle == .active && dims.userResponsibility.requiresUserAction
+      return dims.goalLifecycle == .active
+        && (dims.userResponsibility.requiresUserAction
+          || dims.executionState == .failed
+          || dims.executionState == .blocked)
     case .running:
-      return dims.goalLifecycle == .active && dims.executionState == .running
+      return dims.goalLifecycle == .active
+        && !dims.userResponsibility.requiresUserAction
+        && dims.executionState == .running
     case .waiting:
       return dims.goalLifecycle == .active
         && !dims.userResponsibility.requiresUserAction
-        && (dims.executionState == .waiting || dims.executionState == .queued)
-    case .attentionOther:
-      return dims.goalLifecycle == .active
-        && !dims.userResponsibility.requiresUserAction
-        && (dims.executionState == .paused
-          || dims.executionState == .blocked
-          || dims.executionState == .failed
+        && (dims.executionState == .waiting
+          || dims.executionState == .queued
+          || dims.executionState == .paused
           || dims.executionState == .unknown)
-    case .completed:
-      return dims.goalLifecycle == .completed
-    case .archived:
-      return dims.goalLifecycle == .completed
+    case .ended:
+      return dims.goalLifecycle == .completed || dims.goalLifecycle == .cancelled
     }
   }
 }

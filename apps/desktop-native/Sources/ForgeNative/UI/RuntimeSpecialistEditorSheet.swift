@@ -144,7 +144,7 @@ struct RuntimeSpecialistEditorSheet: View {
               .foregroundStyle(theme.ink.secondary.color)
             TextEditor(text: $systemInstructions)
               .font(.system(size: 12))
-              .frame(minHeight: 100, maxHeight: 160)
+              .frame(minHeight: 170, maxHeight: 240)
               .padding(6)
               .background(Color.primary.opacity(0.04))
               .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -179,19 +179,29 @@ struct RuntimeSpecialistEditorSheet: View {
 
       HStack(spacing: 10) {
         if !isCreate, let onDelete {
-          if confirmDelete {
-            Button(L10n.t("settings.specialists.editor.confirmDelete")) {
+          Button {
+            if confirmDelete {
               onDelete(botId)
-            }
-            .buttonStyle(.forgeGhost)
-            .foregroundStyle(theme.semantic.failed.color)
-          } else {
-            Button(L10n.t("settings.specialists.editor.delete")) {
+            } else {
               confirmDelete = true
             }
-            .buttonStyle(.forgeGhost)
+          } label: {
+            Text(
+              confirmDelete
+                ? L10n.t("settings.specialists.editor.confirmDelete")
+                : L10n.t("settings.specialists.editor.delete")
+            )
+            .font(.system(size: 12.5, weight: confirmDelete ? .semibold : .medium))
             .foregroundStyle(theme.semantic.failed.color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+              confirmDelete ? theme.semantic.failed.color.opacity(0.12) : .clear,
+              in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
           }
+          .buttonStyle(.plain)
+          .forgeHoverFill(cornerRadius: 7)
         }
 
         Spacer()
@@ -237,6 +247,6 @@ struct RuntimeSpecialistEditorSheet: View {
       }
     }
     .padding(20)
-    .frame(width: 480, height: 430)
+    .frame(width: 560, height: 540)
   }
 }
