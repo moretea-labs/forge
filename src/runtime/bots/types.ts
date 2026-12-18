@@ -126,6 +126,8 @@ export interface BotSessionRun {
   activeRequirementId?: string | null;
   allowedPaths?: string[];
   phaseArtifacts?: Record<string, Record<string, string>>;
+  handoffFromRunId?: string | null;
+  handoffNote?: string | null;
   lastGitMtimes?: Record<string, number>;
   phaseStartedAt: string;
   lastShiftAt: string;

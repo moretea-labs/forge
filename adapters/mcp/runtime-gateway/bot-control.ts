@@ -9,6 +9,8 @@ import {
   deleteBotSessionRun,
   evaluateBotSessionDirective,
   getBotProfile,
+  handoffBotSession,
+  inspectProjectBots,
   listBotProfiles,
   listBotSessionRuns,
   openBotSession,
@@ -216,6 +218,28 @@ export function executeBotControlAction(
     const runId = requiredString(input, 'run_id');
     const deleted = deleteBotSessionRun(controllerHome, runId);
     return result({ runId, deleted });
+  }
+
+  if (action === 'session_handoff') {
+    const fromRunId = requiredString(input, 'from_run_id');
+    const targetBotId = requiredString(input, 'target_bot_id');
+    return result(
+      handoffBotSession(controllerHome, {
+        fromRunId,
+        targetBotId,
+        targetRunId: optionalString(input, 'target_run_id'),
+        requirementId: optionalString(input, 'requirement_id'),
+        allowedPaths: optionalStringArray(input, 'allowed_paths'),
+        artifacts: optionalStringMap(input, 'artifacts'),
+        note: optionalString(input, 'note'),
+        now: optionalDate(input.now),
+      }),
+    );
+  }
+
+  if (action === 'project_bots') {
+    const repoId = requiredString(input, 'repo_id');
+    return result(inspectProjectBots(controllerHome, repoId, optionalDate(input.now)));
   }
 
   return result(

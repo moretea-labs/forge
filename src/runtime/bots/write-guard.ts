@@ -1,5 +1,5 @@
 import { matchPathPattern } from './gate-telemetry';
-import { getBotProfile, readBotSessionRun } from './store';
+import { getBotProfile, listBotSessionRuns, readBotSessionRun } from './store';
 import type { BotPhaseWritePolicy } from './types';
 
 export interface BotWriteGuardInput {
@@ -109,6 +109,43 @@ export function evaluateBotWriteGuard(input: BotWriteGuardInput): BotWriteGuardR
       reasons.push(
         `SCOPED_PHASE_OUT_OF_BOUNDS (${phase.id}): ${outOfBounds.slice(0, 5).join(', ')} (allowed: ${run.allowedPaths.join(', ')})`,
       );
+    }
+  }
+
+  // Concurrent multi-bot write-lease isolation on the same repository:
+  // readonly bots (e.g. product-planner) never conflict; scoped bots with disjoint paths run in parallel.
+  const effectiveRepoId = input.repoId ?? run.repoId;
+  if (effectiveRepoId && phase.writePolicy !== 'readonly' && targetPaths.length > 0) {
+    const peerRuns = listBotSessionRuns(input.controllerHome, {
+      repoId: effectiveRepoId,
+      status: 'active',
+      limit: 50,
+    });
+    for (const peer of peerRuns) {
+      if (peer.runId === run.runId) continue;
+      const peerBot = getBotProfile(input.controllerHome, peer.botId);
+      const peerPhases = peerBot?.cadencePolicy?.phases ?? [];
+      const peerPhase = peerPhases[peer.activePhaseIndex] ?? peerPhases[0];
+      const peerPolicy: BotPhaseWritePolicy = peerPhase?.writePolicy ?? 'open';
+      if (peerPolicy === 'readonly') continue;
+
+      if (peerPolicy === 'open' || !Array.isArray(peer.allowedPaths) || peer.allowedPaths.length === 0) {
+        for (const p of targetPaths) violatedPaths.push(p);
+        reasons.push(
+          `CONCURRENT_BOT_PATH_CONFLICT (peer=${peer.runId}, bot=${peer.botId}, policy=${peerPolicy}): ${targetPaths.slice(0, 5).join(', ')}`,
+        );
+        continue;
+      }
+
+      const conflicting = targetPaths.filter((target) =>
+        peer.allowedPaths!.some((peerAllowed) => matchPathPattern(target, peerAllowed)),
+      );
+      if (conflicting.length > 0) {
+        for (const p of conflicting) violatedPaths.push(p);
+        reasons.push(
+          `CONCURRENT_BOT_PATH_CONFLICT (peer=${peer.runId}, bot=${peer.botId}): ${conflicting.slice(0, 5).join(', ')}`,
+        );
+      }
     }
   }
 

@@ -332,6 +332,38 @@ export function controllerCapabilitySchemaFor(capabilityId: string): Record<stri
             properties: { run_id: runIdField },
           },
         },
+        session_handoff: {
+          readOnly: false,
+          risk: 'workspace_write',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['from_run_id', 'target_bot_id'],
+            properties: {
+              from_run_id: runIdField,
+              target_bot_id: idField,
+              target_run_id: runIdField,
+              requirement_id: { type: 'string', minLength: 1, maxLength: 192 },
+              allowed_paths: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 512 } },
+              artifacts: { type: 'object', additionalProperties: { type: 'string', maxLength: 2000 } },
+              note: { type: 'string', maxLength: 1000 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
+        project_bots: {
+          readOnly: true,
+          risk: 'readonly',
+          argumentsSchema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['repo_id'],
+            properties: {
+              repo_id: { type: 'string', minLength: 1, maxLength: 128 },
+              now: { type: 'string', maxLength: 64 },
+            },
+          },
+        },
       },
     };
   }

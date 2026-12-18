@@ -1,0 +1,251 @@
+{
+  "files": {
+    "apps/desktop-native/Sources/ForgeNative/DesignSystem/DetaillessNavigationModel.swift": {
+      "UNBOUNDED_ANIMATION_MODIFIER": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ActivitySchedulesSection.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 2
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/AgentSessionView.swift": {
+      "NON_PRIVATE_VIEW_STATE": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/BotAssistantMessageRow.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 2
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/BotChatView.swift": {
+      "NON_PRIVATE_VIEW_STATE": 5,
+      "UNSTRUCTURED_TASK_IN_BODY": 2
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/BotComposerPanel.swift": {
+      "NON_PRIVATE_VIEW_STATE": 2,
+      "UNSTRUCTURED_TASK_IN_BODY": 2
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/BotInlineProviderSetupBody.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/BotInspectorPanel.swift": {
+      "NON_PRIVATE_VIEW_STATE": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ExtensionsHubSection.swift": {
+      "NON_PRIVATE_VIEW_STATE": 6,
+      "UNBOUNDED_ANIMATION_MODIFIER": 1,
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ForgeBotMascotView.swift": {
+      "NON_PRIVATE_VIEW_STATE": 3
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ForgeCommandPaletteOverlay.swift": {
+      "NON_PRIVATE_VIEW_STATE": 2
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ForgeShellMicroViews.swift": {
+      "UNBOUNDED_ANIMATION_MODIFIER": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ForgeShellView.swift": {
+      "NON_PRIVATE_VIEW_STATE": 14
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/KnowledgeWorkspaceView.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 2
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/LibraryWorkspaceViews.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/ProjectWorkspaceView.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/RequirementsWorkspaceView.swift": {
+      "NON_PRIVATE_VIEW_STATE": 14
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/SettingsConnectionsSection.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/SettingsModelsSection.swift": {
+      "NON_PRIVATE_VIEW_STATE": 4
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/SettingsRuntimeSection.swift": {
+      "NON_PRIVATE_VIEW_STATE": 2,
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/SettingsWorkspaceView.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/SubsystemDirectWorkspaceView.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/TaskListRowView.swift": {
+      "UNBOUNDED_ANIMATION_MODIFIER": 1
+    },
+    "apps/desktop-native/Sources/ForgeNative/UI/WorkflowsWorkspaceView.swift": {
+      "UNSTRUCTURED_TASK_IN_BODY": 2
+    },
+    "src/runtime/agents/executable-resolver.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/autopilot/provider-config.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/bots/gate-telemetry.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/context/direct-controller-learning.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/control-plane/developer-resource-cleanup.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/control-plane/execution/execution-identity.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/control-plane/execution/repository-lifecycle-audit.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 3
+    },
+    "src/runtime/control-plane/execution/verification-evidence.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/control-plane/facade/architecture-write-feedback.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/control-plane/generated-cache-retention.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 10
+    },
+    "src/runtime/control-plane/launcher/thin-launcher.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/control-plane/runtime-cleanup.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 6
+    },
+    "src/runtime/control-plane/runtime-generation.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/control-plane/workspace/project-data-store.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/diagnostics/incident-repair.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/diagnostics/performance.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/maintenance/cleanup.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/platform/service-manager.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/platform/systemd-user.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/platform/windows-host-discovery.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/browser-adapter.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/browser-handoff-host.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/external-unix-socket.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/ios/agent-device-runtime.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/ios/physical-device-runtime.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/ios/remote-xpc-hid.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/local-system-adapter.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/plugins/managed-process-adapter.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/plugins/official-plugin-catalog.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/repositories/branch-governance.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/repositories/command-executor.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/repositories/git-command-executor.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/repositories/local-project-onboarding.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 3
+    },
+    "src/runtime/repositories/registry.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/repositories/repository-snapshot.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/repositories/selected-path-actions.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/repositories/structured-git.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/repositories/structured-worktree-cleanup.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/resources/leases/host-build-admission.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/safe-tooling/brokered-keychain-store.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/safe-tooling/forge-local-vault-enrollment.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/safe-tooling/forge-local-vault-native-owner.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/safe-tooling/google-credential-store.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 3
+    },
+    "src/runtime/safe-tooling/ios-development.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/safe-tooling/mac-keychain-write.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/safe-tooling/resend-oauth.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/shared/process-environment.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/shared/process-tree.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 4
+    },
+    "src/runtime/standalone-recovery/controller-home-migration-worker.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/standalone-recovery/controller-home-migration.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    },
+    "src/runtime/standalone-recovery/entry.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 4
+    },
+    "src/runtime/standalone-recovery/performance.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
+    },
+    "src/runtime/standalone-recovery/release-source-staging.ts": {
+      "SYNC_CHILD_PROCESS_IN_RUNTIME": 2
+    }
+  },
+  "policy": "ratchet_only_down",
+  "schemaVersion": 1,
+  "totals": {
+    "FOREACH_INDICES_DYNAMIC": 0,
+    "GIANT_WORKSPACE_OBSERVE": 0,
+    "MAIN_THREAD_BLOCKING_CALL": 0,
+    "NON_PRIVATE_VIEW_STATE": 54,
+    "SYNC_CHILD_PROCESS_IN_RUNTIME": 87,
+    "UNBOUNDED_ANIMATION_MODIFIER": 4,
+    "UNSTRUCTURED_TASK_IN_BODY": 20
+  }
+}

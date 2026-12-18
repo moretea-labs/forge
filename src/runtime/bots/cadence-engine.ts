@@ -5,6 +5,7 @@ import {
   assertValidBotId,
   assertValidRunId,
   getBotProfile,
+  listBotProfiles,
   listBotSessionRuns,
   readBotSessionRun,
   writeBotSessionRun,
@@ -761,4 +762,158 @@ export function completeBotSessionRun(
   run.updatedAt = nowIso;
   writeBotSessionRun(controllerHome, run);
   return { run, completed: !alreadyCompleted };
+}
+
+export function handoffBotSession(
+  controllerHome: string,
+  input: {
+    fromRunId: string;
+    targetBotId: string;
+    targetRunId?: string;
+    requirementId?: string;
+    allowedPaths?: string[];
+    artifacts?: Record<string, string>;
+    note?: string;
+    now?: Date;
+  },
+): {
+  sourceRun: BotSessionRun;
+  targetBot: BotExecutionProfile;
+  targetRun: BotSessionRun;
+  directive: BotSessionDirective | null;
+  handedOffKeys: string[];
+} {
+  const sourceRun = readBotSessionRun(controllerHome, input.fromRunId);
+  if (!sourceRun) throw new Error(`BOT_RUN_NOT_FOUND: ${input.fromRunId}`);
+  const targetBotId = assertValidBotId(input.targetBotId);
+  const targetBot = getBotProfile(controllerHome, targetBotId);
+  if (!targetBot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${targetBotId}`);
+
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const requirementId = input.requirementId?.trim() || sourceRun.activeRequirementId || undefined;
+  if (!requirementId) {
+    throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
+  }
+
+  const mergedSourceArtifacts: Record<string, string> = {};
+  for (const phaseMap of Object.values(sourceRun.phaseArtifacts ?? {})) {
+    if (!phaseMap || typeof phaseMap !== 'object') continue;
+    for (const [k, v] of Object.entries(phaseMap)) {
+      if (typeof v === 'string' && v.trim()) mergedSourceArtifacts[k] = v.trim();
+    }
+  }
+  const mergedArtifacts = { ...mergedSourceArtifacts, ...normalizeArtifacts(input.artifacts) };
+  const allowedPaths = normalizeTargets(
+    input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
+  );
+
+  const opened = openBotSession(controllerHome, {
+    botId: targetBotId,
+    runId: input.targetRunId,
+    repoId: sourceRun.repoId,
+    newRun: !input.targetRunId,
+    now,
+  });
+
+  const targetRun = opened.run;
+  const targetPhaseKey = targetRun.activePhaseId ?? 'handoff';
+  targetRun.activeRequirementId = requirementId;
+  if (allowedPaths.length > 0) {
+    targetRun.allowedPaths = allowedPaths;
+  }
+  if (Object.keys(mergedArtifacts).length > 0) {
+    targetRun.phaseArtifacts = {
+      ...(targetRun.phaseArtifacts ?? {}),
+      [targetPhaseKey]: {
+        ...(targetRun.phaseArtifacts?.[targetPhaseKey] ?? {}),
+        ...mergedArtifacts,
+      },
+    };
+  }
+  targetRun.handoffFromRunId = sourceRun.runId;
+  targetRun.handoffNote = input.note?.trim() ? input.note.trim().slice(0, 1000) : null;
+  targetRun.updatedAt = nowIso;
+  writeBotSessionRun(controllerHome, targetRun);
+
+  return {
+    sourceRun,
+    targetBot,
+    targetRun,
+    directive: computeDirectiveForRun(targetBot, targetRun, now),
+    handedOffKeys: Object.keys(mergedArtifacts).sort(),
+  };
+}
+
+export interface ProjectBotOverviewEntry {
+  botId: string;
+  name: string;
+  roleSummary: string | null;
+  collaborationRole: string | null;
+  boundToRepo: boolean;
+  activeRunIds: string[];
+}
+
+export interface ProjectActiveRunSummary {
+  runId: string;
+  botId: string;
+  activePhaseId: string | null;
+  writePolicy: string;
+  activeRequirementId: string | null;
+  allowedPaths: string[];
+  handoffFromRunId: string | null;
+  updatedAt: string;
+}
+
+export function inspectProjectBots(
+  controllerHome: string,
+  repoId: string,
+  now: Date = new Date(),
+): {
+  repoId: string;
+  bots: ProjectBotOverviewEntry[];
+  activeRuns: ProjectActiveRunSummary[];
+} {
+  const cleanRepoId = repoId.trim();
+  if (!cleanRepoId) throw new Error('BOT_PROJECT_REPO_ID_REQUIRED');
+  const profiles = listBotProfiles(controllerHome);
+  const activeRunsRaw = listBotSessionRuns(controllerHome, {
+    repoId: cleanRepoId,
+    status: 'active',
+    limit: 50,
+  });
+
+  const profileMap = new Map(profiles.map((p) => [p.botId, p]));
+  const runsByBot = new Map<string, string[]>();
+  const activeRuns: ProjectActiveRunSummary[] = activeRunsRaw.map((run) => {
+    const list = runsByBot.get(run.botId) ?? [];
+    list.push(run.runId);
+    runsByBot.set(run.botId, list);
+    const bot = profileMap.get(run.botId);
+    const directive = bot ? computeDirectiveForRun(bot, run, now) : null;
+    return {
+      runId: run.runId,
+      botId: run.botId,
+      activePhaseId: run.activePhaseId,
+      writePolicy: directive?.writePolicy ?? 'open',
+      activeRequirementId: run.activeRequirementId ?? null,
+      allowedPaths: run.allowedPaths ?? [],
+      handoffFromRunId: run.handoffFromRunId ?? null,
+      updatedAt: run.updatedAt,
+    };
+  });
+
+  const bots: ProjectBotOverviewEntry[] = profiles.map((bot) => ({
+    botId: bot.botId,
+    name: bot.name,
+    roleSummary: bot.roleSummary ?? null,
+    collaborationRole:
+      typeof bot.metadata?.collaborationRole === 'string' ? bot.metadata.collaborationRole : null,
+    boundToRepo:
+      bot.defaultRepoId === cleanRepoId ||
+      Boolean(bot.boundWorkspaceIds?.includes(cleanRepoId)),
+    activeRunIds: runsByBot.get(bot.botId) ?? [],
+  }));
+
+  return { repoId: cleanRepoId, bots, activeRuns };
 }

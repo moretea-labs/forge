@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Forge Client (SwiftUI/macOS) & Runtime (TypeScript) performance/concurrency ratchet gate.
+
+Fast (<1s, 0-Simulator) static ratchet scanning:
+  A. apps/desktop-native/Sources/**/*.swift:
+     1. GIANT_WORKSPACE_OBSERVE: views directly observing NativeWorkspace via @ObservedObject/@EnvironmentObject
+     2. UNBOUNDED_ANIMATION_MODIFIER: .animation(...) without explicit value: parameter
+     3. FOREACH_INDICES_DYNAMIC: ForEach(...indices) dynamic identity churn
+     4. UNSTRUCTURED_TASK_IN_BODY: unstructured Task { } spawned directly inside View.body
+     5. MAIN_THREAD_BLOCKING_CALL: DispatchSemaphore, Thread.sleep, usleep, waitUntilExit in UI views
+     6. NON_PRIVATE_VIEW_STATE: @State / @FocusState declared without private access
+  B. src/runtime/**/*.ts:
+     7. SYNC_CHILD_PROCESS_IN_RUNTIME: execFileSync / execSync / spawnSync blocking the event loop
+
+Ratchet policy:
+  - Per-file, per-rule counts are baselined in scripts/perf_hygiene_baseline.json.
+  - Any increase above baseline OR any violation in a new file FAILS the gate.
+  - Run `--update-baseline` after reducing debt to lock in improvements.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SWIFT_ROOT = ROOT / "apps" / "desktop-native" / "Sources"
+TS_RUNTIME_ROOT = ROOT / "src" / "runtime"
+BASELINE_PATH = ROOT / "scripts" / "perf_hygiene_baseline.json"
+
+RULES = (
+    "GIANT_WORKSPACE_OBSERVE",
+    "UNBOUNDED_ANIMATION_MODIFIER",
+    "FOREACH_INDICES_DYNAMIC",
+    "UNSTRUCTURED_TASK_IN_BODY",
+    "MAIN_THREAD_BLOCKING_CALL",
+    "NON_PRIVATE_VIEW_STATE",
+    "SYNC_CHILD_PROCESS_IN_RUNTIME",
+)
+
+RE_GIANT_WORKSPACE = re.compile(r"@(?:ObservedObject|EnvironmentObject)\b[^\n]*\bNativeWorkspace\b")
+RE_ANIMATION = re.compile(r"\.animation\s*\(([^)\n]*)\)")
+RE_FOREACH_INDICES = re.compile(r"\bForEach\s*\([^)\n]*\.indices\b")
+RE_TASK_SPAWN = re.compile(r"\bTask\s*(?:\.detached)?\s*\{")
+RE_ACTION_CONTEXT = re.compile(
+    r"\b(?:Button|action:|onTapGesture|onAppear|onDisappear|onChange|onReceive|onSubmit|refreshable|task\b|func\s+)"
+)
+RE_SWIFT_BLOCKING = re.compile(
+    r"\b(?:DispatchSemaphore\s*\(|Thread\.sleep\s*\(|usleep\s*\(|\.waitUntilExit\s*\()"
+)
+RE_NON_PRIVATE_STATE = re.compile(r"^\s*@(?:State|FocusState)\s+var\b")
+RE_VIEW_BODY = re.compile(r"\bvar\s+body\s*:\s*some\s+View\b")
+RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
+
+
+def strip_comment(line: str) -> str:
+    idx = line.find("//")
+    return line[:idx] if idx >= 0 else line
+
+
+def scan_swift_file(path: Path) -> list[tuple[str, int, str]]:
+    rel = path.relative_to(ROOT).as_posix()
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    findings: list[tuple[str, int, str]] = []
+    in_body_depth = 0
+    in_body = False
+    is_ui_file = "/UI/" in rel or rel.endswith("View.swift") or rel.endswith("Sheet.swift")
+
+    for idx, raw in enumerate(lines):
+        lineno = idx + 1
+        if "perf-hygiene:ignore" in raw:
+            continue
+        line = strip_comment(raw)
+        if not line.strip():
+            continue
+
+        if RE_VIEW_BODY.search(line):
+            in_body = True
+            in_body_depth = line.count("{") - line.count("}")
+        elif in_body:
+            in_body_depth += line.count("{") - line.count("}")
+            if in_body_depth <= 0:
+                in_body = False
+                in_body_depth = 0
+
+        if RE_GIANT_WORKSPACE.search(line):
+            findings.append(("GIANT_WORKSPACE_OBSERVE", lineno, line.strip()[:100]))
+
+        for m in RE_ANIMATION.finditer(line):
+            inner = m.group(1)
+            if "value:" not in inner and "body:" not in inner and inner.strip():
+                findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, line.strip()[:100]))
+
+        if RE_FOREACH_INDICES.search(line):
+            findings.append(("FOREACH_INDICES_DYNAMIC", lineno, line.strip()[:100]))
+
+        if in_body and RE_TASK_SPAWN.search(line):
+            recent = "\n".join(strip_comment(l) for l in lines[max(0, idx - 5) : idx + 1])
+            if not RE_ACTION_CONTEXT.search(recent):
+                findings.append(("UNSTRUCTURED_TASK_IN_BODY", lineno, line.strip()[:100]))
+
+        if is_ui_file and RE_SWIFT_BLOCKING.search(line):
+            findings.append(("MAIN_THREAD_BLOCKING_CALL", lineno, line.strip()[:100]))
+
+        if RE_NON_PRIVATE_STATE.search(line):
+            findings.append(("NON_PRIVATE_VIEW_STATE", lineno, line.strip()[:100]))
+
+    return findings
+
+
+def scan_ts_file(path: Path) -> list[tuple[str, int, str]]:
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    findings: list[tuple[str, int, str]] = []
+    for idx, raw in enumerate(lines):
+        lineno = idx + 1
+        if "perf-hygiene:ignore" in raw:
+            continue
+        line = strip_comment(raw)
+        if not line.strip():
+            continue
+        if RE_TS_SYNC_SPAWN.search(line):
+            findings.append(("SYNC_CHILD_PROCESS_IN_RUNTIME", lineno, line.strip()[:100]))
+    return findings
+
+
+def collect_all() -> tuple[dict[str, dict[str, int]], dict[str, list[tuple[str, int, str]]]]:
+    counts: dict[str, dict[str, int]] = {}
+    details: dict[str, list[tuple[str, int, str]]] = {}
+
+    if SWIFT_ROOT.exists():
+        for path in sorted(SWIFT_ROOT.rglob("*.swift")):
+            rel = path.relative_to(ROOT).as_posix()
+            file_findings = scan_swift_file(path)
+            if file_findings:
+                by_rule: dict[str, int] = defaultdict(int)
+                for rule, _, _ in file_findings:
+                    by_rule[rule] += 1
+                counts[rel] = dict(sorted(by_rule.items()))
+                details[rel] = file_findings
+
+    if TS_RUNTIME_ROOT.exists():
+        for path in sorted(TS_RUNTIME_ROOT.rglob("*.ts")):
+            rel = path.relative_to(ROOT).as_posix()
+            file_findings = scan_ts_file(path)
+            if file_findings:
+                by_rule: dict[str, int] = defaultdict(int)
+                for rule, _, _ in file_findings:
+                    by_rule[rule] += 1
+                counts[rel] = dict(sorted(by_rule.items()))
+                details[rel] = file_findings
+
+    return counts, details
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Forge Client & Runtime perf/concurrency ratchet gate")
+    parser.add_argument("--update-baseline", action="store_true", help="Write current counts to baseline JSON")
+    parser.add_argument("--report", action="store_true", help="Print ranked file debt summary")
+    args = parser.parse_args()
+
+    counts, details = collect_all()
+    totals = {r: 0 for r in RULES}
+    for per_file in counts.values():
+        for r, n in per_file.items():
+            totals[r] = totals.get(r, 0) + n
+
+    if args.update_baseline:
+        payload = {
+            "schemaVersion": 1,
+            "policy": "ratchet_only_down",
+            "totals": totals,
+            "files": counts,
+        }
+        BASELINE_PATH.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"Updated {BASELINE_PATH.relative_to(ROOT)} (total findings: {sum(totals.values())})")
+        for r in RULES:
+            print(f"  {r}: {totals[r]}")
+        return 0
+
+    if args.report:
+        ranked = sorted(((sum(v.values()), f, v) for f, v in counts.items()), reverse=True)
+        print(f"Total perf/concurrency findings: {sum(totals.values())} across {len(counts)} files")
+        for r in RULES:
+            print(f"  {r}: {totals[r]}")
+        print("\nTop 15 files by perf hygiene debt:")
+        for total, f, v in ranked[:15]:
+            summary = ", ".join(f"{k}={n}" for k, n in v.items())
+            print(f"  [{total:3d}] {f} ({summary})")
+        return 0
+
+    if not BASELINE_PATH.exists():
+        print(f"ERROR: Missing baseline {BASELINE_PATH}. Run with --update-baseline first.", file=sys.stderr)
+        return 1
+
+    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8")).get("files", {})
+    regressions: list[str] = []
+
+    for rel, per_rule in counts.items():
+        base_rules = baseline.get(rel, {})
+        for rule, cur_n in per_rule.items():
+            base_n = int(base_rules.get(rule, 0))
+            if cur_n > base_n:
+                sample_lines = [str(ln) for r, ln, _ in details[rel] if r == rule][:5]
+                regressions.append(
+                    f"  REGRESSION {rel} [{rule}]: {cur_n} > baseline {base_n} (lines: {', '.join(sample_lines)})"
+                )
+
+    if regressions:
+        print("FAIL: Forge Client/Runtime perf & concurrency regressions detected (ratchet gate):", file=sys.stderr)
+        for line in regressions:
+            print(line, file=sys.stderr)
+        return 1
+
+    base_total = sum(sum(v.values()) for v in baseline.values())
+    cur_total = sum(totals.values())
+    delta = cur_total - base_total
+    delta_note = f" (improved by {-delta}; run --update-baseline to lock in)" if delta < 0 else ""
+    print(f"PASS: Forge perf & concurrency hygiene ratchet gate ({cur_total}/{base_total} tracked debt{delta_note})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

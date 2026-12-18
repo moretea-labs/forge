@@ -1,0 +1,224 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { callCoreCapabilityAdapter } from '../../adapters/mcp/runtime-gateway/core-capability-adapter';
+import { evaluateBotWriteGuard } from '../../src/runtime/bots';
+
+const roots: string[] = [];
+afterEach(() => {
+  while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+
+function tempHome(): string {
+  const value = mkdtempSync(join(tmpdir(), 'forge-bot-collab-'));
+  roots.push(value);
+  return value;
+}
+
+function ctx(controllerHome: string) {
+  return {
+    controllerHome,
+    sessionId: 'test-session',
+    principalId: 'test-principal',
+    controllerInstanceId: 'test-controller',
+    repositories: [],
+  } as never;
+}
+
+function parseResult(res: Awaited<ReturnType<typeof callCoreCapabilityAdapter>>) {
+  const item = res?.content?.[0];
+  if (!item || item.type !== 'text') throw new Error('Expected text content');
+  return JSON.parse(item.text) as Record<string, unknown>;
+}
+
+describe('multi-bot project collaboration, session_handoff, and concurrent path isolation', () => {
+  test('allows readonly planner + scoped builder concurrently, hands off slice cleanly, and isolates overlapping builders', async () => {
+    const h = tempHome();
+    const repoId = 'repo_multi_demo';
+
+    // 1. Register product-planner (readonly) and feature-builder (scoped)
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-planner',
+      arguments: {
+        bot_id: 'product-planner',
+        name: 'Product Planner',
+        bound_workspace_ids: [repoId],
+        metadata: { collaborationRole: 'planner' },
+        cadence_policy: {
+          schemaVersion: 1,
+          phases: [
+            {
+              id: 'plan_handoff',
+              title: 'Plan & Handoff',
+              objective: 'Freeze slice and hand off',
+              writePolicy: 'readonly',
+              exitGate: {
+                requireSelectedRequirement: true,
+                requiredArtifactKeys: ['userGoal', 'minimalSlice', 'verificationPlan'],
+              },
+              maxTurns: 3,
+            },
+          ],
+        },
+      },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'upsert',
+      request_id: 'upsert-builder',
+      arguments: {
+        bot_id: 'feature-builder',
+        name: 'Feature Builder',
+        bound_workspace_ids: [repoId],
+        metadata: { collaborationRole: 'builder' },
+        cadence_policy: {
+          schemaVersion: 1,
+          phases: [
+            {
+              id: 'core_implementation',
+              title: 'Implement',
+              objective: 'Ship handed-off slice',
+              writePolicy: 'scoped',
+              exitGate: { requireSelectedRequirement: true, requireVerifiedEvidence: true },
+              maxTurns: 4,
+            },
+          ],
+        },
+      },
+    });
+
+    // 2. Planner opens a run on repoId and freezes a requirement slice
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'open-planner',
+      arguments: { bot_id: 'product-planner', run_id: 'run-planner-1', repo_id: repoId },
+    });
+
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_checkpoint',
+      request_id: 'cp-planner',
+      arguments: {
+        run_id: 'run-planner-1',
+        summary: 'Froze audio latency slice',
+        selected_requirement_id: 'REQ-AUDIO-1',
+        allowed_paths: ['Features/Audio/**'],
+        artifacts: {
+          userGoal: 'Zero jitter on BPM change',
+          minimalSlice: 'Isolate click synth scheduling off main actor',
+          verificationPlan: 'Run 0-sim clock regression',
+        },
+      },
+    });
+
+    // 3. Planner hands off REQ-AUDIO-1 to feature-builder while planner stays active
+    const handoff = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_handoff',
+        request_id: 'handoff-1',
+        arguments: {
+          from_run_id: 'run-planner-1',
+          target_bot_id: 'feature-builder',
+          target_run_id: 'run-builder-audio',
+          note: 'Ready for implementation',
+        },
+      }),
+    );
+
+    const targetRun = handoff.targetRun as {
+      runId: string;
+      activeRequirementId: string;
+      allowedPaths: string[];
+      handoffFromRunId: string;
+    };
+    expect(targetRun.runId).toBe('run-builder-audio');
+    expect(targetRun.activeRequirementId).toBe('REQ-AUDIO-1');
+    expect(targetRun.allowedPaths).toEqual(['Features/Audio/**']);
+    expect(targetRun.handoffFromRunId).toBe('run-planner-1');
+    expect(handoff.handedOffKeys).toEqual(['minimalSlice', 'userGoal', 'verificationPlan']);
+
+    // 4. Builder can write inside Features/Audio/** while Planner is still active (readonly never conflicts)
+    expect(
+      evaluateBotWriteGuard({
+        controllerHome: h,
+        botRunId: 'run-builder-audio',
+        repoId,
+        targetPaths: ['Features/Audio/MetronomeEngine.swift'],
+        isMutating: true,
+        operation: 'direct_edit',
+      }).allowed,
+    ).toBe(true);
+
+    // 5. Open a second builder on a DISJOINT slice (Features/Courses/**) -> both can write concurrently!
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-2',
+      arguments: {
+        from_run_id: 'run-planner-1',
+        target_bot_id: 'feature-builder',
+        target_run_id: 'run-builder-courses',
+        requirement_id: 'REQ-COURSE-2',
+        allowed_paths: ['Features/Courses/**'],
+      },
+    });
+
+    expect(
+      evaluateBotWriteGuard({
+        controllerHome: h,
+        botRunId: 'run-builder-courses',
+        repoId,
+        targetPaths: ['Features/Courses/CourseView.swift'],
+        isMutating: true,
+        operation: 'direct_edit',
+      }).allowed,
+    ).toBe(true);
+
+    // 6. Open a third builder with OVERLAPPING allowed_paths (Features/Audio/**) -> blocked by CONCURRENT_BOT_PATH_CONFLICT!
+    await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_handoff',
+      request_id: 'handoff-3',
+      arguments: {
+        from_run_id: 'run-planner-1',
+        target_bot_id: 'feature-builder',
+        target_run_id: 'run-builder-overlap',
+        requirement_id: 'REQ-AUDIO-3',
+        allowed_paths: ['Features/Audio/**'],
+      },
+    });
+
+    const conflictVerdict = evaluateBotWriteGuard({
+      controllerHome: h,
+      botRunId: 'run-builder-overlap',
+      repoId,
+      targetPaths: ['Features/Audio/BeatClock.swift'],
+      isMutating: true,
+      operation: 'direct_edit',
+    });
+    expect(conflictVerdict.allowed).toBe(false);
+    expect(conflictVerdict.reasons.join('|')).toContain('CONCURRENT_BOT_PATH_CONFLICT');
+
+    // 7. project_bots returns the M:N overview of all bots and active runs on repoId
+    const overview = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'project_bots',
+        request_id: 'project-bots-1',
+        arguments: { repo_id: repoId },
+      }),
+    );
+    const bots = overview.bots as Array<{ botId: string; boundToRepo: boolean; activeRunIds: string[] }>;
+    const activeRuns = overview.activeRuns as Array<{ runId: string; botId: string; handoffFromRunId: string | null }>;
+    expect(bots.length).toBe(2);
+    expect(bots.every((b) => b.boundToRepo)).toBe(true);
+    expect(activeRuns.length).toBe(4);
+    expect(activeRuns.some((r) => r.runId === 'run-builder-audio' && r.handoffFromRunId === 'run-planner-1')).toBe(true);
+  });
+});

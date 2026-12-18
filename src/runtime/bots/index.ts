@@ -39,10 +39,14 @@ export {
   completeBotSessionRun,
   computeDirectiveForRun,
   evaluateBotSessionDirective,
+  handoffBotSession,
+  inspectProjectBots,
   openBotSession,
   resolveBoundWorkflowSummary,
   shiftBotSessionPhase,
   type BoundWorkflowSummary,
+  type ProjectActiveRunSummary,
+  type ProjectBotOverviewEntry,
 } from './cadence-engine';
 
 export {
