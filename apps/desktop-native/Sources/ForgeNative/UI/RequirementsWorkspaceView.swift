@@ -15,12 +15,14 @@ struct RequirementsWorkspaceView: View {
   @Binding var sidebarCollapsed: Bool
   @Binding var selectedTaskId: String?
   let onContinueInBot: (String) -> Void
+  var onSummonBot: ((ForgeBotSummonRequest) -> Void)? = nil
 
   init(
     model: RequirementsWorkspaceHost,
     sidebarCollapsed: Binding<Bool>,
     selectedTaskId: Binding<String?> = .constant(nil),
-    onContinueInBot: @escaping (String) -> Void
+    onContinueInBot: @escaping (String) -> Void,
+    onSummonBot: ((ForgeBotSummonRequest) -> Void)? = nil
   ) {
     self._model = ObservedObject(wrappedValue: model)
     self._projectCatalogStore = ObservedObject(wrappedValue: model.projectCatalogStore)
@@ -31,6 +33,7 @@ struct RequirementsWorkspaceView: View {
     self._sidebarCollapsed = sidebarCollapsed
     self._selectedTaskId = selectedTaskId
     self.onContinueInBot = onContinueInBot
+    self.onSummonBot = onSummonBot
   }
 
   @State var scope: TaskScope = .allTasks
@@ -78,7 +81,7 @@ struct RequirementsWorkspaceView: View {
     let firstLoad = isInitialLoading(allScopeItemsEmpty: snapshot.allScopeItems.isEmpty)
     let totalCount = max(snapshot.currentItems.count, globalActivityStore.totalCount)
     ForgePageShell(
-      title: "任务",
+      title: L10n.t("nav.requirements"),
       metaBadge: !firstLoad ? (.neutral, "\(totalCount)") : nil,
       showHeaderDivider: true,
       leadingExtra: {
@@ -86,19 +89,19 @@ struct RequirementsWorkspaceView: View {
       },
       trailing: {
         HStack(spacing: 8) {
-          ForgeSearchField(placeholder: "搜索任务", text: $searchQuery)
+          ForgeSearchField(placeholder: L10n.t("requirements.searchTasks"), text: $searchQuery)
             .frame(width: 180)
-          Button("清理历史") {
+          Button(L10n.t("requirements.cleanHistory")) {
             cleanupSheetShown = true
           }
           .buttonStyle(.forgeSecondary(size: .sm))
-          Button("新建任务") {
+          Button(L10n.t("createRequirement.sheetTitle")) {
             createSheetShown = true
           }
           .buttonStyle(.forgePrimary(size: .sm))
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
-            helpText: "刷新任务列表",
+            helpText: L10n.t("requirements.refreshTaskList"),
             isLoading: globalActivityStore.loading || loadingProjectScope
           ) {
             refreshCurrentScope()
@@ -118,13 +121,13 @@ struct RequirementsWorkspaceView: View {
               hasCachedData: !snapshot.allScopeItems.isEmpty,
               errorMessage: activeErrorMessage,
               lastLoadedAt: globalActivityStore.lastLoadedAt,
-              resourceLabel: "任务进度",
+              resourceLabel: L10n.t("requirements.taskProgress"),
               onRetry: { refreshCurrentScope() },
               onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
             )
             .padding(.horizontal, 24)
             if firstLoad {
-              ForgeTruthfulLoadingView(title: "正在加载任务…")
+              ForgeTruthfulLoadingView(title: L10n.t("requirements.loadingTasks"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if snapshot.currentItems.isEmpty {
               emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
@@ -160,7 +163,9 @@ struct RequirementsWorkspaceView: View {
       }
     }
     .task {
-      await model.loadGlobalActivityIfNeeded()
+      async let activityLoad: Void = model.loadGlobalActivityIfNeeded()
+      async let requestsLoad: Void = model.loadUserRequests(includeAllProjects: true)
+      _ = await (activityLoad, requestsLoad)
       if let currentId = selectedTaskId, selectedDetail?.requirementId != currentId {
         loadDetailForSelection(currentId)
       }
@@ -194,7 +199,7 @@ struct RequirementsWorkspaceView: View {
         onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: $0) },
         onContinueInBot: { target in
           onContinueInBot(
-            "继续处理任务：\(target.record.title) (\(target.activity?.taskRef ?? target.record.recordId))"
+            L10n.t("requirements.action.continueTask", "\(target.record.title)", "\(target.activity?.taskRef ?? target.record.recordId)")
           )
         },
         loadDetail: { try await model.readGlobalRequirementDetail(item.record.recordId) },
@@ -248,13 +253,13 @@ struct RequirementsWorkspaceView: View {
           hasCachedData: !snapshot.allScopeItems.isEmpty,
           errorMessage: activeErrorMessage,
           lastLoadedAt: globalActivityStore.lastLoadedAt,
-          resourceLabel: "任务进度",
+          resourceLabel: L10n.t("requirements.taskProgress"),
           onRetry: { refreshCurrentScope() },
           onInspectConnection: { ForgeWindowRouter.shared.send(.openSettingsTab(.runtime)) }
         )
 
         if isInitialLoading {
-          ForgeTruthfulLoadingView(title: "正在加载任务…")
+          ForgeTruthfulLoadingView(title: L10n.t("requirements.loadingTasks"))
         } else if snapshot.currentItems.isEmpty {
           emptyStateView(hasAnyInScope: !snapshot.allScopeItems.isEmpty)
         } else {
@@ -289,7 +294,7 @@ struct RequirementsWorkspaceView: View {
           .contextMenu {
             if isItemTerminal || isItemArchived {
               if isItemArchived {
-                Button("取消归档") {
+                Button(L10n.t("requirements.unarchive")) {
                   Task {
                     if await model.unarchiveRequirement(item.id) {
                       if selectedTaskId == item.id { selectedTaskId = nil }
@@ -298,7 +303,7 @@ struct RequirementsWorkspaceView: View {
                   }
                 }
               } else {
-                Button("归档已完成任务") {
+                Button(L10n.t("requirements.archiveCompletedTasks")) {
                   Task {
                     if await model.archiveRequirement(item.id) {
                       if selectedTaskId == item.id { selectedTaskId = nil }
@@ -308,7 +313,7 @@ struct RequirementsWorkspaceView: View {
                 }
               }
               Divider()
-              Button("永久删除", role: .destructive) {
+              Button(L10n.t("historyCleanup.permanentDelete"), role: .destructive) {
                 Task {
                   if await model.deleteRequirement(item.id) {
                     if selectedTaskId == item.id { selectedTaskId = nil }
@@ -323,12 +328,12 @@ struct RequirementsWorkspaceView: View {
           HStack(spacing: 8) {
             if globalActivityStore.loadingMore {
               ProgressView().controlSize(.small)
-              Text("正在加载更多…")
+              Text(L10n.t("requirements.loadingMore"))
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink.secondary.color)
             } else {
               Button(
-                "加载更多（已加载 \(globalActivityStore.records.count) / 共 \(globalActivityStore.totalCount) 条）"
+                L10n.t("requirements.loadMoreProgress", "\(globalActivityStore.records.count)", "\(globalActivityStore.totalCount)")
               ) {
                 Task { await model.loadMoreGlobalActivity() }
               }
@@ -352,7 +357,7 @@ struct RequirementsWorkspaceView: View {
         onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: $0) },
         onContinueInBot: { item in
           onContinueInBot(
-            "继续处理任务：\(item.record.title) (\(item.activity?.taskRef ?? item.record.recordId))"
+            L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(item.activity?.taskRef ?? item.record.recordId)")
           )
         }
       )
@@ -363,12 +368,13 @@ struct RequirementsWorkspaceView: View {
 
   private func detailPane(for item: RequirementDisplayItem, showBackButton: Bool) -> some View {
     let activity = item.activity ?? fallbackActivityItem(for: item)
-    let linkedPendingRequests = model.relevantUserRequests.filter {
+    let currentDetail = selectedDetail?.requirementId == item.id ? selectedDetail : nil
+    let linkedPendingRequests = model.userRequests.filter {
       $0.status == "pending" && $0.targetRequirementId == item.id
     }
     return TaskDetailPaneView(
       item: activity,
-      detail: selectedDetail?.requirementId == item.id ? selectedDetail : nil,
+      detail: currentDetail,
       pendingRequests: linkedPendingRequests,
       loading: detailLoading,
       errorMessage: detailError,
@@ -381,7 +387,14 @@ struct RequirementsWorkspaceView: View {
       },
       onOpenActivity: { ForgeWindowRouter.shared.openActivityPanel(itemId: activity.id) },
       onContinueInChat: {
-        onContinueInBot("继续处理任务：\(item.record.title) (\(activity.taskRef))")
+        onContinueInBot(L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(activity.taskRef)"))
+      },
+      onHandleDecision: {
+        let req = makeDecisionSummonRequest(
+          item: item, activity: activity, detail: currentDetail,
+          pendingRequest: linkedPendingRequests.first
+        )
+        if let onSummonBot { onSummonBot(req) } else { onContinueInBot(req.prompt) }
       },
       onResolvePendingRequest: { request, decision in
         Task { await model.resolveUserRequest(request, decision: decision, source: .taskDetail) }
@@ -400,7 +413,7 @@ struct RequirementsWorkspaceView: View {
       },
       onEditGoal: { editingRequirement = item },
       onPauseOrResume: {
-        onContinueInBot("暂停或调整当前任务：\(item.record.title) (\(activity.taskRef))")
+        onContinueInBot(L10n.t("requirements.pauseOrAdjustTask", "\(item.record.title)", "\(activity.taskRef)"))
       },
       onCompleteWithEvidence: { refs, clearRemaining in
         guard let detail = selectedDetail, detail.requirementId == item.id else { return }

@@ -32,7 +32,7 @@ struct BrowserPaneHeaderToggleButton: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .help(hasHandoff ? "内置浏览器等待接管 (⌘⇧B)" : "打开 / 收起右侧浏览器栏 (⌘⇧B)")
+    .help(hasHandoff ? L10n.t("browser.splitDrawerSlot.awaitingTakeover") : L10n.t("browser.splitDrawerSlot.toggleDrawer"))
     .accessibilityIdentifier("content.header.browserPaneToggle")
   }
 }

@@ -7,18 +7,22 @@ let package = Package(
   platforms: [.macOS(.v13)],
   products: [
     .executable(name: "ForgeNative", targets: ["ForgeNative"]),
+    .library(name: "ForgeLocalization", targets: ["ForgeLocalization"]),
     .library(name: "ForgeExtensionHost", targets: ["ForgeExtensionHost"]),
     .library(name: "ForgeBrowserHost", targets: ["ForgeBrowserHost"]),
   ],
   targets: [
-    .target(name: "ForgeExtensionHost"),
-    .target(name: "ForgeBrowserHost"),
-    .executableTarget(
-      name: "ForgeNative",
-      dependencies: ["ForgeExtensionHost", "ForgeBrowserHost"],
+    .target(
+      name: "ForgeLocalization",
       resources: [.process("Resources")]
     ),
-    .testTarget(name: "ForgeNativeTests", dependencies: ["ForgeNative"]),
+    .target(name: "ForgeExtensionHost", dependencies: ["ForgeLocalization"]),
+    .target(name: "ForgeBrowserHost", dependencies: ["ForgeLocalization"]),
+    .executableTarget(
+      name: "ForgeNative",
+      dependencies: ["ForgeLocalization", "ForgeExtensionHost", "ForgeBrowserHost"]
+    ),
+    .testTarget(name: "ForgeNativeTests", dependencies: ["ForgeNative", "ForgeLocalization"]),
     .testTarget(name: "ForgeExtensionHostTests", dependencies: ["ForgeExtensionHost"]),
     .testTarget(name: "ForgeBrowserHostTests", dependencies: ["ForgeBrowserHost"]),
   ]

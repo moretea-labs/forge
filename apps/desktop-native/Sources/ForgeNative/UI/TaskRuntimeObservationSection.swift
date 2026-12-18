@@ -28,7 +28,7 @@ struct TaskRuntimeObservationSection: View {
           HStack(spacing: 6) {
             ForgeIcon(expanded ? .chevronDown : .chevronRight, size: 12)
               .foregroundStyle(theme.ink.tertiary.color)
-            Text("实时执行观测与拓扑")
+            Text(L10n.t("task.runtime.liveObservationAndTopology"))
               .font(.system(size: 12.5, weight: .semibold))
               .foregroundStyle(theme.ink.secondary.color)
             if item.actuallyRunning {
@@ -46,14 +46,14 @@ struct TaskRuntimeObservationSection: View {
           ap.runStatus == "paused" || ap.runStatus == "running"
         {
           let op = ap.runStatus == "running" ? "pause" : "resume"
-          Button(ap.runStatus == "running" ? "暂停 Autopilot" : "恢复 Autopilot") {
+          Button(ap.runStatus == "running" ? L10n.t("task.runtime.pauseAutopilot") : L10n.t("task.runtime.resumeAutopilot")) {
             Task { await onControlAutopilot(op) }
           }
           .buttonStyle(.forgeSecondary(size: .sm))
           .disabled(isBusy)
         }
 
-        Button(loading ? "核对中…" : "核对状态") {
+        Button(loading ? L10n.t("task.runtime.verifying") : L10n.t("task.runtime.verifyStatus")) {
           expanded = true
           refreshRevision += 1
         }
@@ -75,7 +75,7 @@ struct TaskRuntimeObservationSection: View {
           if loading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text("正在核对原任务的 Runtime 状态…")
+              Text(L10n.t("task.runtime.verifyingRuntimeStatus"))
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink.secondary.color)
             }
@@ -83,27 +83,27 @@ struct TaskRuntimeObservationSection: View {
             Text(observation.summary)
               .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.primary.color)
-            Text("核对时间：\(observation.observedAt.formatted(date: .omitted, time: .standard))")
+            Text(L10n.t("task.runtime.verifiedAtFormat", "\(observation.observedAt.formatted(date: .omitted, time: .standard))"))
               .font(.system(size: 10.5, design: .monospaced))
               .foregroundStyle(theme.ink.tertiary.color)
           } else if let observationError {
-            Text("执行状态未确认：\(observationError)")
+            Text(L10n.t("task.runtime.unconfirmedStatusFormat", "\(observationError)"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
           } else {
-            Text("点击「核对状态」拉取实时 Runtime 观测。")
+            Text(L10n.t("task.runtime.clickVerifyPrompt"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.tertiary.color)
           }
 
           ForgeDisclosureRow(showDivider: false) {
             HStack(spacing: 6) {
-              Text("执行与证据详情")
+              Text(L10n.t("task.runtime.executionAndEvidenceDetails"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
               if item.evidenceCount > 0 {
-                ForgeMetaBadge(text: "\(item.evidenceCount) 条证据", tone: .neutral)
+                ForgeMetaBadge(text: L10n.t("task.runtime.evidenceCount", "\(item.evidenceCount)"), tone: .neutral)
               }
             }
           } detail: {
@@ -112,34 +112,34 @@ struct TaskRuntimeObservationSection: View {
             let autopilot = activeObservation?.status ?? autopilotStatus
             let updatedText =
               (autopilot?.updatedAt ?? item.updatedAt).flatMap { $0.isEmpty ? nil : $0 }
-              ?? "未知 (Stale)"
+              ?? L10n.t("task.runtime.unknownStale")
             VStack(alignment: .leading, spacing: 5) {
               detailLine(
-                "来源",
+                L10n.t("task.runtime.source"),
                 autopilot != nil
                   ? "Forge Autopilot"
-                  : (activeObservation != nil ? "Forge 原生任务与 Runtime 回读" : "任务快照")
+                  : (activeObservation != nil ? L10n.t("task.runtime.nativeTaskReadbackTitle") : L10n.t("task.runtime.taskSnapshot"))
               )
-              detailLine("更新", updatedText)
-              if let repo = activeObservation?.repoId { detailLine("仓库", repo) }
+              detailLine(L10n.t("library.update"), updatedText)
+              if let repo = activeObservation?.repoId { detailLine(L10n.t("task.runtime.repository"), repo) }
               if let checkout = activeObservation?.checkoutId { detailLine("Checkout", checkout) }
               if let runId = autopilot?.runId { detailLine("Run", runId) }
-              if let planId = autopilot?.currentPlanId { detailLine("计划", planId) }
+              if let planId = autopilot?.currentPlanId { detailLine(L10n.t("workspace.semanticRecord.plan"), planId) }
               if let opId = autopilot?.pendingProcessId ?? autopilot?.pendingCommandRequestId
                 ?? item.runId
               {
-                detailLine("待核对", opId)
+                detailLine(L10n.t("task.runtime.pendingVerification"), opId)
               }
-              if let modelName = autopilot?.model { detailLine("模型", modelName) }
-              if let status = autopilot?.runStatus { detailLine("记录", status) }
+              if let modelName = autopilot?.model { detailLine(L10n.t("analytics.dimension.model"), modelName) }
+              if let status = autopilot?.runStatus { detailLine(L10n.t("task.runtime.records"), status) }
               if let reason = autopilot?.stopReason, !reason.isEmpty {
-                detailLine("原因", reason)
+                detailLine(L10n.t("task.runtime.reason"), reason)
               }
               if let summary = autopilot?.lastSummary, !summary.isEmpty {
                 Text(summary).font(.system(size: 11.5))
               }
               if let autopilot, !autopilot.evidenceRefs.isEmpty {
-                detailLine("证据", "\(autopilot.evidenceRefs.count) 条")
+                detailLine(L10n.t("task.runtime.evidence"), L10n.t("extension.sdui.itemCount", "\(autopilot.evidenceRefs.count)"))
                 ForEach(autopilot.evidenceRefs, id: \.self) { ref in
                   Text(ref)
                     .font(.system(size: 10.5, design: .monospaced))

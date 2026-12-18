@@ -117,11 +117,18 @@ struct ForgeBotSummonRequest: Equatable, Sendable {
   let prompt: String
   let contextTitle: String?
   let preferredBotId: String?
+  let assistantPrompt: String?
 
-  init(prompt: String = "", contextTitle: String? = nil, preferredBotId: String? = nil) {
+  init(
+    prompt: String = "",
+    contextTitle: String? = nil,
+    preferredBotId: String? = nil,
+    assistantPrompt: String? = nil
+  ) {
     self.prompt = prompt
     self.contextTitle = contextTitle
     self.preferredBotId = preferredBotId
+    self.assistantPrompt = assistantPrompt
   }
 }
 
@@ -163,42 +170,37 @@ struct ForgeBrowserPaneRequest: Equatable, Sendable {
 }
 
 enum BotInspectorTab: String, CaseIterable, Identifiable {
-  case progress = "进度"
-  case attachments = "附件"
-  case changes = "改动"
-  case knowledge = "记忆"
-  case capabilities = "能力"
+  case progress, attachments, changes, knowledge, capabilities
   var id: String { rawValue }
+  var title: String { L10n.t("enum.botInspectorTab.\(rawValue)") }
 }
 
 enum BotProgressDisplayMode: String, CaseIterable, Identifiable {
-  case timeline = "时间轴"
-  case tree = "执行树"
+  case timeline, tree
   var id: String { rawValue }
+  var title: String { L10n.t("enum.botProgressDisplayMode.\(rawValue)") }
 }
 
 enum ExtensionsHubTab: String, CaseIterable, Identifiable {
-  case plugins = "插件与能力"
-  case components = "组件库"
-  case subsystems = "子系统"
+  case plugins, components, subsystems
   var id: String { rawValue }
+  var title: String { L10n.t("enum.extensionsHubTab.\(rawValue)") }
 }
 
 enum AutomationTab: String, CaseIterable, Identifiable {
-  case workflows = "工作流"
-  case schedules = "定时任务"
+  case workflows, schedules
   var id: String { rawValue }
+  var title: String { L10n.t("enum.automationTab.\(rawValue)") }
 }
 
 enum WorkflowFilterTab: String, CaseIterable, Identifiable {
-  case all = "全部"
-  case active = "已启用"
-  case inactive = "已停用"
+  case all, active, inactive
   var id: String { rawValue }
+  var title: String { L10n.t("enum.workflowFilterTab.\(rawValue)") }
 }
 
 enum WorkflowViewMode: String, CaseIterable, Identifiable {
-  case list = "列表"
-  case canvas = "画布"
+  case list, canvas
   var id: String { rawValue }
+  var title: String { L10n.t("enum.workflowViewMode.\(rawValue)") }
 }

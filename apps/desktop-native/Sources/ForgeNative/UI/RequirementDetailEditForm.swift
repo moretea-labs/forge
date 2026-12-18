@@ -10,15 +10,15 @@ struct RequirementDetailEditForm: View {
   @Environment(\.forgeTheme) private var theme
 
   private let priorities: [(id: String, label: String)] = [
-    ("high", "高"),
-    ("normal", "中"),
-    ("low", "低"),
+    ("high", L10n.t("createRequirement.priorityHigh")),
+    ("normal", L10n.t("createRequirement.priorityMedium")),
+    ("low", L10n.t("createRequirement.priorityLow")),
   ]
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      fieldBlock("需求标题") {
-        TextField("需求标题", text: $editTitle)
+      fieldBlock(L10n.t("requirementEdit.titleLabel")) {
+        TextField(L10n.t("requirementEdit.titleLabel"), text: $editTitle)
           .textFieldStyle(.plain)
           .font(.system(size: 13))
           .padding(.horizontal, 10)
@@ -28,7 +28,7 @@ struct RequirementDetailEditForm: View {
             RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
-      fieldBlock("预期结果 (Outcome)") {
+      fieldBlock(L10n.t("requirementEdit.expectedOutcome")) {
         TextEditor(text: $editOutcome)
           .font(.system(size: 12.5))
           .frame(height: 70)
@@ -36,7 +36,7 @@ struct RequirementDetailEditForm: View {
             RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
-      fieldBlock("验收标准（每行一条）") {
+      fieldBlock(L10n.t("requirementEdit.acceptanceCriteriaPrompt")) {
         TextEditor(text: $editCriteriaText)
           .font(.system(size: 12))
           .frame(height: 64)
@@ -44,7 +44,7 @@ struct RequirementDetailEditForm: View {
             RoundedRectangle(cornerRadius: 7).stroke(theme.strokes.hairline.color, lineWidth: 0.75))
       }
 
-      fieldBlock("剩余工作（每行一条，完成前需清空）") {
+      fieldBlock(L10n.t("requirementEdit.remainingWorkPrompt")) {
         TextEditor(text: $editRemainingText)
           .font(.system(size: 12))
           .frame(height: 54)
@@ -53,7 +53,7 @@ struct RequirementDetailEditForm: View {
       }
 
       HStack(spacing: 10) {
-        Text("优先级")
+        Text(L10n.t("createRequirement.priorityLabel"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         HStack(spacing: 4) {
@@ -110,7 +110,7 @@ struct RequirementCompleteEvidenceBox: View {
       && !evidenceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && (!hasRemaining || confirmClearRemaining)
     return VStack(alignment: .leading, spacing: 8) {
-      Text("标记完成 — 验收证据（每行一条，如 commit 或测试结果）")
+      Text(L10n.t("requirementEdit.completionEvidencePrompt"))
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(theme.ink.secondary.color)
       TextEditor(text: $evidenceInput)
@@ -129,7 +129,7 @@ struct RequirementCompleteEvidenceBox: View {
                   ? theme.semantic.accent.color
                   : theme.semantic.decision.color
               )
-            Text("确认当前剩余工作均已处理，允许清空剩余工作并完成任务")
+            Text(L10n.t("requirementEdit.confirmClearRemainingWork"))
               .font(.system(size: 11.5))
               .foregroundStyle(theme.semantic.decision.color)
           }
@@ -138,9 +138,9 @@ struct RequirementCompleteEvidenceBox: View {
       }
       HStack {
         Spacer()
-        Button("取消", action: onCancel)
+        Button(L10n.t("browser.tab.cancel"), action: onCancel)
           .buttonStyle(.forgeGhost)
-        Button(saving ? "提交中…" : "确认完成", action: onConfirm)
+        Button(saving ? L10n.t("extension.sdui.submitting") : L10n.t("requirementEdit.confirmComplete"), action: onConfirm)
           .buttonStyle(.forgePrimary)
           .disabled(!canConfirm)
       }

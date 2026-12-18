@@ -41,7 +41,7 @@ struct BrowserDiagnosticsToolbarButton: View {
       .background(theme.surfaces.controlSecondary.color.opacity(0.6), in: Capsule())
     }
     .buttonStyle(.plain)
-    .help("查看页面控制台、网络诊断与 JS 弹窗记录")
+    .help(L10n.t("browser.diagnostics.tooltip"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserDiagnosticsPopoverContent(
         store: store,
@@ -67,11 +67,11 @@ private struct BrowserDiagnosticsPopoverContent: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 6) {
-        sectionPill(id: "diagnostics", label: "诊断 (\(entries.count))")
-        sectionPill(id: "dialogs", label: "弹窗 (\(dialogs.count))")
+        sectionPill(id: "diagnostics", label: L10n.t("browser.diagnostics.tabCount", "\(entries.count)"))
+        sectionPill(id: "dialogs", label: L10n.t("browser.diagnostics.dialogsCount", "\(dialogs.count)"))
         Spacer()
         if selectedTab == "diagnostics", !entries.isEmpty, onContinueInBot != nil {
-          Button("发给 Bot 排查") {
+          Button(L10n.t("browser.diagnostics.sendToBot")) {
             sendDiagnosticsToBot()
           }
           .buttonStyle(.forgeSecondary)
@@ -117,7 +117,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
   @ViewBuilder
   private var diagnosticsList: some View {
     if entries.isEmpty {
-      Text("当前页面暂无控制台报错、未捕获异常或失败网络请求。")
+      Text(L10n.t("browser.diagnostics.emptyErrors"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
         .padding(.vertical, 6)
@@ -153,7 +153,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
                     .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .help(copiedIndex == idx ? "已复制" : "复制诊断详情")
+                .help(copiedIndex == idx ? L10n.t("botAssistantRow.copied") : L10n.t("browser.diagnostics.copyDetails"))
               }
               Text(item.message)
                 .font(.system(size: 11))
@@ -183,7 +183,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
   @ViewBuilder
   private var dialogsList: some View {
     if dialogs.isEmpty {
-      Text("当前页面暂无被捕获的 alert / confirm / prompt 弹窗。")
+      Text(L10n.t("browser.diagnostics.emptyDialogs"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
         .padding(.vertical, 6)
@@ -196,7 +196,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
                 Text(record.kind.uppercased())
                   .font(.system(size: 10, weight: .semibold))
                   .foregroundStyle(theme.semantic.accent.color)
-                Text(record.accepted ? "已确认" : "已取消")
+                Text(record.accepted ? L10n.t("browser.diagnostics.confirmed") : L10n.t("designSystem.status.canceled"))
                   .font(.system(size: 10, weight: .medium))
                   .foregroundStyle(
                     record.accepted ? theme.semantic.running.color : theme.ink.tertiary.color)
@@ -207,7 +207,7 @@ private struct BrowserDiagnosticsPopoverContent: View {
                 .textSelection(.enabled)
                 .lineLimit(3)
               if let reply = record.responseText, !reply.isEmpty {
-                Text("输入：\(reply)")
+                Text(L10n.t("browser.diagnostics.dialogInput", "\(reply)"))
                   .font(.system(size: 10.5, design: .monospaced))
                   .foregroundStyle(theme.ink.secondary.color)
                   .lineLimit(1)
@@ -234,9 +234,9 @@ private struct BrowserDiagnosticsPopoverContent: View {
       return "- [\(item.kind)]\(status) \(item.message)\(urlPart)"
     }
     let prompt = [
-      "请帮我排查 Forge 内置浏览器当前页面的报错：",
-      "页面：\(active.title) (\(active.url))",
-      "最近诊断记录：\n" + lines.joined(separator: "\n"),
+      L10n.t("browser.diagnostics.botPromptIntro"),
+      L10n.t("browser.diagnostics.pageSummary", "\(active.title)", "\(active.url)"),
+      L10n.t("browser.diagnostics.recentHeader") + lines.joined(separator: "\n"),
     ].joined(separator: "\n\n")
     onContinueInBot(prompt)
   }

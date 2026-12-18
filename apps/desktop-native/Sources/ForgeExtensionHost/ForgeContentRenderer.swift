@@ -268,7 +268,7 @@ public struct ForgeContentRenderView: View, Equatable {
         diagram: diagram,
         onPinToLibrary: onReplySelection.map { reply in
           { source in
-            reply("请将以下 Mermaid 图表保存为组件库中的可复用组件，后续同类汇总固定使用该样式：\n```mermaid\n\(source)\n```")
+            reply(L10n.t("extension.renderer.saveMermaidComponentPrompt", "\(source)"))
           }
         }
       )
@@ -280,7 +280,7 @@ public struct ForgeContentRenderView: View, Equatable {
         onInvoke: onComponentInvoke,
         onAskAgentRestyle: onReplySelection.map { reply in
           { componentId in
-            reply("请调整组件 `\(componentId)` 的样式或布局配置，并递增组件版本（保持现有数据字段兼容）：")
+            reply(L10n.t("extension.renderer.adjustComponentStylePrompt", "\(componentId)"))
           }
         },
         onRepairComponent: onComponentRepair
@@ -293,7 +293,7 @@ public struct ForgeContentRenderView: View, Equatable {
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
             .foregroundStyle(style.tertiaryInk)
           Spacer()
-          Button(copiedCodeKey == codeKey ? "✓ 已复制" : "复制代码") {
+          Button(copiedCodeKey == codeKey ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("extension.renderer.copyCode")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(code, forType: .string)
             copiedCodeKey = codeKey
@@ -379,7 +379,7 @@ private struct ForgeRenderedImageBlock: View {
             Image(systemName: "exclamationmark.triangle")
               .font(.system(size: 11))
               .foregroundStyle(style.secondaryInk)
-            Text("图片加载失败：\(label.isEmpty ? url.lastPathComponent : label)")
+            Text(L10n.t("extension.renderer.imageLoadFailed", "\(label.isEmpty ? url.lastPathComponent : label)"))
               .font(.system(size: 11.5))
               .foregroundStyle(style.tertiaryInk)
               .lineLimit(1)
@@ -403,14 +403,14 @@ private struct ForgeRenderedImageBlock: View {
             .font(.system(size: 10.5))
             .foregroundStyle(style.secondaryInk)
         }
-        Button("打开") {
+        Button(L10n.t("extension.renderer.open")) {
           NSWorkspace.shared.open(url)
         }
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(style.accent)
 
-        Button(downloading ? "下载中…" : "下载") {
+        Button(downloading ? L10n.t("extension.renderer.downloading") : L10n.t("enum.browserToolsPanel.downloads")) {
           downloadImage()
         }
         .buttonStyle(.plain)
@@ -434,17 +434,17 @@ private struct ForgeRenderedImageBlock: View {
         let request = URLRequest(url: url, timeoutInterval: 20)
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-          downloadStatus = "下载失败 (HTTP \(http.statusCode))"
+          downloadStatus = L10n.t("extension.renderer.downloadFailedHttp", "\(http.statusCode)")
           return
         }
         guard !data.isEmpty else {
-          downloadStatus = "下载失败"
+          downloadStatus = L10n.t("extension.renderer.downloadFailed")
           return
         }
         try data.write(to: destination, options: .atomic)
-        downloadStatus = "已保存"
+        downloadStatus = L10n.t("extension.renderer.saved")
       } catch {
-        downloadStatus = "下载失败"
+        downloadStatus = L10n.t("extension.renderer.downloadFailed")
       }
     }
   }

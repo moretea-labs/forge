@@ -189,7 +189,7 @@ struct ForgeInteractiveCanvasContainer<
 
   private var zoomControlPill: some View {
     HStack(spacing: 2) {
-      ForgeFlatIconButton(systemName: "minus", helpText: "缩小 (⌘−)") {
+      ForgeFlatIconButton(systemName: "minus", helpText: L10n.t("interactiveCanvas.zoomOut")) {
         controller.zoomOut()
       }
       Button {
@@ -201,8 +201,8 @@ struct ForgeInteractiveCanvasContainer<
           .frame(minWidth: 40)
       }
       .buttonStyle(.plain)
-      .help("重置为 100%")
-      ForgeFlatIconButton(systemName: "plus", helpText: "放大 (⌘+)") {
+      .help(L10n.t("interactiveCanvas.resetZoom"))
+      ForgeFlatIconButton(systemName: "plus", helpText: L10n.t("interactiveCanvas.zoomIn")) {
         controller.zoomIn()
       }
       Rectangle()
@@ -211,7 +211,7 @@ struct ForgeInteractiveCanvasContainer<
         .padding(.horizontal, 2)
       ForgeFlatIconButton(
         systemName: "arrow.up.left.and.arrow.down.right",
-        helpText: "适配全图 (⌘0)"
+        helpText: L10n.t("interactiveCanvas.zoomToFit")
       ) {
         controller.fitToContent(animated: true)
       }

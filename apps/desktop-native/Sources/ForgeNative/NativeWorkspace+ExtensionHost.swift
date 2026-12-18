@@ -3,6 +3,25 @@ import ForgeExtensionHost
 import Foundation
 import SwiftUI
 
+private struct LossyDecodableArray<Element: Decodable>: Decodable {
+  let elements: [Element]
+
+  private struct AnyDecodableElement: Decodable {}
+
+  init(from decoder: Decoder) throws {
+    var container = try decoder.unkeyedContainer()
+    var decoded: [Element] = []
+    while !container.isAtEnd {
+      if let value = try? container.decode(Element.self) {
+        decoded.append(value)
+      } else {
+        _ = try? container.decode(AnyDecodableElement.self)
+      }
+    }
+    self.elements = decoded
+  }
+}
+
 @MainActor
 extension NativeWorkspace {
   @discardableResult
@@ -14,14 +33,14 @@ extension NativeWorkspace {
       let raw = try await ForgeBridge.request("ext_catalog", [:])
       let data = try JSONSerialization.data(withJSONObject: raw)
       struct CatalogResponse: Decodable {
-        let entries: [ForgeExtensionRegistryEntry]?
-        let components: [ForgeComponentManifest]?
-        let subsystems: [ForgeSubsystemManifest]?
+        let entries: LossyDecodableArray<ForgeExtensionRegistryEntry>?
+        let components: LossyDecodableArray<ForgeComponentManifest>?
+        let subsystems: LossyDecodableArray<ForgeSubsystemManifest>?
       }
       let decoded = try JSONDecoder().decode(CatalogResponse.self, from: data)
-      guard let entries = decoded.entries,
-        let components = decoded.components,
-        let subsystems = decoded.subsystems
+      guard let entries = decoded.entries?.elements,
+        let components = decoded.components?.elements,
+        let subsystems = decoded.subsystems?.elements
       else { return false }
       extensionHost.applyCatalog(
         entries: entries,
@@ -192,7 +211,7 @@ extension NativeWorkspace {
       if let sourceSubsystemID, !sourceSubsystemID.isEmpty,
         !prompt.localizedCaseInsensitiveContains(sourceSubsystemID)
       {
-        prefix = "[子系统 \(sourceSubsystemID)] "
+        prefix = L10n.t("workspace.extensionHost.subsystemPrefix", "\(sourceSubsystemID)")
       } else {
         prefix = ""
       }
@@ -207,7 +226,7 @@ extension NativeWorkspace {
       ForgeWindowRouter.shared.openSubsystem(targetId)
 
     case "__forge_emit_decision", "emit_decision":
-      let title = ((dict?["title"] as? String) ?? "子系统待确认事项")
+      let title = ((dict?["title"] as? String) ?? L10n.t("workspace.extensionHost.pendingConfirmationTitle"))
         .trimmingCharacters(in: .whitespacesAndNewlines)
       let summary = ((dict?["summary"] as? String) ?? (dict?["body"] as? String) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -216,9 +235,9 @@ extension NativeWorkspace {
       let detail = UserRequestDetail(
         requestId: reqId,
         kind: "subsystem_decision",
-        title: title.isEmpty ? "子系统待确认事项" : title,
-        summary: summary.isEmpty ? "来自子系统 \(sourceLabel) 的待确认决策。" : summary,
-        actionRequired: "请在下方输入或选择处理决定",
+        title: title.isEmpty ? L10n.t("workspace.extensionHost.pendingConfirmationTitle") : title,
+        summary: summary.isEmpty ? L10n.t("workspace.extensionHost.pendingDecisionFrom", "\(sourceLabel)") : summary,
+        actionRequired: L10n.t("workspace.extensionHost.enterOrSelectDecision"),
         status: "pending",
         targetRepoId: repoId,
         targetScopeKind: "subsystem",
@@ -242,7 +261,7 @@ extension NativeWorkspace {
           .trimmingCharacters(in: .whitespacesAndNewlines),
         !capability.isEmpty
       else {
-        throw ForgeExtensionDispatchError.invalidPayload("缺少能力标识 capability")
+        throw ForgeExtensionDispatchError.invalidPayload(L10n.t("workspace.extensionHost.missingCapability"))
       }
       let subAction = ((dict["action"] as? String) ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -254,7 +273,7 @@ extension NativeWorkspace {
         let allowed = subsystem.permissions?.allowedCapabilities ?? []
         guard allowed.contains(capability) else {
           throw ForgeExtensionDispatchError.extensionDisabled(
-            "子系统 \(sourceSubsystemID) 未获授权访问能力：\(capability)"
+            L10n.t("workspace.extensionHost.capabilityUnauthorized", "\(sourceSubsystemID)", "\(capability)")
           )
         }
       }
@@ -290,7 +309,7 @@ extension NativeWorkspace {
             params: pDict["params"]
           )
         default:
-          throw ForgeExtensionDispatchError.invalidPayload("不支持的扩展系统调用：\(subAction)")
+          throw ForgeExtensionDispatchError.invalidPayload(L10n.t("workspace.extensionHost.unsupportedSyscall", "\(subAction)"))
         }
 
       default:
@@ -326,7 +345,7 @@ extension NativeWorkspace {
       )
     }
 
-    throw ForgeExtensionDispatchError.invalidPayload("缺少目标子系统 ID")
+    throw ForgeExtensionDispatchError.invalidPayload(L10n.t("workspace.extensionHost.missingSubsystemId"))
   }
 
   func cancel(threadId: String? = nil) async {

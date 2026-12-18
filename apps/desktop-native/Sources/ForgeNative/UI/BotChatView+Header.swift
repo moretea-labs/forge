@@ -15,13 +15,13 @@ extension BotChatView {
         selection: $clientMode,
         title: { $0.rawValue }
       )
-      .help("切换 Bot / Agent 模式 (⌘⇧M)")
+      .help(L10n.t("agentSession.toggleBotAgentMode"))
       .accessibilityIdentifier("bot.header.modeToggle")
 
       if canStartNewThread {
         ForgeFlatIconButton(
           systemName: "square.and.pencil",
-          helpText: "新对话 (⌘N)"
+          helpText: L10n.t("nav.newChatShortcut")
         ) {
           model.newThread(botId: model.selectedBotId, switchToAgentPage: false)
         }
@@ -31,7 +31,7 @@ extension BotChatView {
       if !historyThreads.isEmpty {
         ForgeFlatIconButton(
           systemName: "clock",
-          helpText: "历史对话"
+          helpText: L10n.t("shell.threadHistory")
         ) {
           showThreadHistory.toggle()
         }
@@ -67,7 +67,7 @@ extension BotChatView {
       } label: {
         HStack(alignment: .center, spacing: 6) {
           ForgeBotMascotView(
-            isTyping: model.busy,
+            isTyping: model.runningBotIds.contains(model.selectedBotId),
             overrideStyle: model.activeBotMascotStyle,
             scale: 0.21
           )
@@ -111,12 +111,12 @@ extension BotChatView {
       .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: botSwitcherHovering)
       .help(
         hasPendingDecisionCards
-          ? "当前 Bot 有待确认决策（点击切换或管理 Bot）"
+          ? L10n.t("botChatHeader.currentBotPendingDecision")
           : (model.cachedPendingDecisionCards.isEmpty
-            ? "切换或管理 Bot 实例"
-            : "其他 Bot 有待确认决策（点击切换查看）")
+            ? L10n.t("botChatHeader.switchOrManageBot")
+            : L10n.t("botChatHeader.otherBotPendingDecision"))
       )
-      .accessibilityLabel("切换 Bot")
+      .accessibilityLabel(L10n.t("botChatHeader.switchBot"))
       .accessibilityIdentifier("bot.header.botSwitcher")
       .popover(isPresented: $showBotSwitcher, arrowEdge: .bottom) {
         botSwitcherPopover()

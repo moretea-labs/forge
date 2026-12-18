@@ -192,11 +192,11 @@ extension KnowledgeWorkspaceStore {
     refresh: @MainActor () async -> Void
   ) async -> (ok: Bool, errorMessage: String?) {
     guard let repoId, let checkoutId else {
-      return (false, "请先选择项目，再更新记忆状态。")
+      return (false, L10n.t("knowledge.memory.selectProjectFirst"))
     }
     let memory = item.memory
     guard memory.scope.kind != "unknown", !memory.scope.id.isEmpty else {
-      return (false, "无法确认记忆归属，未提交反馈。")
+      return (false, L10n.t("knowledge.memory.ownershipUnconfirmed"))
     }
     do {
       let response = try await ForgeBridge.request(
@@ -215,7 +215,7 @@ extension KnowledgeWorkspaceStore {
       await refresh()
       return (true, nil)
     } catch {
-      return (false, "记忆反馈未确认：\(error.localizedDescription)")
+      return (false, L10n.t("knowledge.memory.feedbackUnconfirmed", "\(error.localizedDescription)"))
     }
   }
 }

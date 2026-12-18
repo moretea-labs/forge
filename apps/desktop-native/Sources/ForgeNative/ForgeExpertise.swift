@@ -7,9 +7,9 @@ enum ForgeExpertise: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .product: return "产品"
-    case .design: return "设计"
-    case .architecture: return "架构"
+    case .product: return L10n.t("expertise.domain.product")
+    case .design: return L10n.t("expertise.domain.design")
+    case .architecture: return L10n.t("expertise.domain.architecture")
     }
   }
 
@@ -18,9 +18,9 @@ enum ForgeExpertise: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
       switch self {
-      case .automatic: return "自动"
-      case .preferred: return "优先"
-      case .manual: return "仅手动"
+      case .automatic: return L10n.t("expertise.mode.auto")
+      case .preferred: return L10n.t("expertise.priority.preferred")
+      case .manual: return L10n.t("expertise.mode.manualOnly")
       }
     }
   }
@@ -28,18 +28,22 @@ enum ForgeExpertise: String, CaseIterable, Identifiable, Sendable {
   var guidance: String {
     switch self {
     case .product:
-      return "产品：新增、删除功能、改变路径或反复返工时，从用户任务和完整业务链路核对真实消费者、收益与操作成本。比较保持现状、删除、复用；用关键路径和失败场景验证。"
+      return L10n.t("expertise.guide.product")
     case .design:
-      return "设计：交互或布局变化先核对已接受基线，从用户任务推导信息、状态、交互，再到页面族、布局和组件。局部修复只查受影响范围；对照真实截图、交互和共享页面，标明未验证项。"
+      return L10n.t("expertise.guide.design")
     case .architecture:
-      return "架构：公共抽象、持久化、权限、并发或反复故障影响边界时，追踪权威来源、消费者与失败路径。优先删除或复用，反证新增层的必要性，验证兼容性、隔离及回归。"
+      return L10n.t("expertise.guide.architecture")
     }
   }
 }
 
 extension ForgeBotProfile {
   func restoringDefaultName() -> Self {
-    guard isDefault, name == "默认助手" else { return self }
+    guard
+      isDefault,
+      name == L10n.t("expertise.assistant.default")
+        || name == L10n.t("expertise.assistant.default", language: .zhHans)
+    else { return self }
     var copy = self
     copy.name = Self.defaultName
     return copy
@@ -81,15 +85,15 @@ extension ForgeBotProfile {
     }
     var parts: [String] = []
     if activeMethods.isEmpty {
-      parts.append("共享方法：仅手动")
+      parts.append(L10n.t("expertise.sharedMethods.manualOnly"))
     } else {
-      parts.append("共享方法：\(activeMethods.joined(separator: " · "))")
+      parts.append(L10n.t("expertise.sharedMethods.value", "\(activeMethods.joined(separator: " · "))"))
     }
     if hasCustomInstructions {
-      parts.append("专属提示词")
+      parts.append(L10n.t("expertise.customPrompt"))
     }
-    parts.append(boundWorkspaceCount > 0 ? "限定 \(boundWorkspaceCount) 个空间" : "跟随当前项目")
-    parts.append("权限归控制层")
+    parts.append(boundWorkspaceCount > 0 ? L10n.t("expertise.scope.limitedSpaces", "\(boundWorkspaceCount)") : L10n.t("expertise.scope.followCurrentProject"))
+    parts.append(L10n.t("expertise.permission.controlLayer"))
     return parts.joined(separator: " · ")
   }
 
@@ -100,14 +104,12 @@ extension ForgeBotProfile {
       let preference = bot.effectiveExpertisePreference(for: method)
       switch preference {
       case .automatic: return method.guidance
-      case .preferred: return "优先考虑" + method.guidance
+      case .preferred: return L10n.t("expertise.priority.prioritize") + method.guidance
       case .manual: return nil
       }
     }
     guard !methods.isEmpty else { return bot.systemInstructions }
-    let scope = """
-      以下方法按需选用，尊重本轮范围和仅分析要求，不授予额外权限。明确小修直接处理并验证。按实际影响和新证据调整分析深度，重大取舍简述依据，区分事实、推断和未知。
-      """
+    let scope = L10n.t("expertise.scope.guide")
     return ([scope] + methods + [bot.systemInstructions].compactMap { $0 }).joined(separator: "\n")
   }
 }

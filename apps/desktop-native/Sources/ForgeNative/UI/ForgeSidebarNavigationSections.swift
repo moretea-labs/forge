@@ -144,7 +144,7 @@ struct ForgeSidebarToolsSection: View {
 struct ForgeSidebarProjectsSection: View {
   let projects: [ForgeProject]
   let activeRepoId: String?
-  let runningRepoId: String?
+  let runningRepoIds: Set<String>
   let destination: DetaillessDestination
   @Binding var projectsExpanded: Bool
   let onOpenProject: (String) -> Void
@@ -285,7 +285,7 @@ struct ForgeSidebarProjectsSection: View {
                   project: project,
                   displayName: metadataStore.effectiveName(for: project),
                   isSelected: project.repoId == activeRepoId && destination == .project,
-                  hasRunningThread: runningRepoId == project.repoId,
+                  hasRunningThread: runningRepoIds.contains(project.repoId),
                   showGroupHeaders: showGroupHeaders,
                   isActionOpen: Binding(
                     get: { activeActionProjectId == project.repoId },

@@ -17,10 +17,10 @@ enum ForgeBrowserSlashCommand: Equatable, Sendable {
 
 enum ForgeBrowserSlashCommandParser {
   private static let exactOpenPhrases: Set<String> = [
-    "打开浏览器", "打开内置浏览器", "打开右侧浏览器", "打开分屏浏览器", "分屏浏览器", "open browser",
+    L10n.t("bot.browser.open"), L10n.t("bot.browser.openBuiltIn"), L10n.t("bot.browser.openRight"), L10n.t("bot.browser.openSplit"), L10n.t("bot.browser.split"), "open browser",
   ]
   private static let exactClosePhrases: Set<String> = [
-    "关闭浏览器", "收起浏览器", "隐藏浏览器", "关闭右侧浏览器", "收起右侧浏览器", "close browser", "hide browser",
+    L10n.t("bot.browser.close"), L10n.t("bot.browser.collapse"), L10n.t("bot.browser.hide"), L10n.t("bot.browser.closeRight"), L10n.t("bot.browser.collapseRight"), "close browser", "hide browser",
   ]
 
   static func parse(_ input: String) -> ForgeBrowserSlashCommand? {
@@ -154,24 +154,24 @@ extension NativeWorkspace {
         guard let self else { return }
         do {
           let ctx = try await store.extractPageContext(tabId: tabId, maxChars: 3500)
-          var parts = ["请基于我当前在 Forge 内置浏览器打开的页面协助分析："]
-          if !ctx.title.isEmpty { parts.append("标题：\(ctx.title)") }
-          if !ctx.url.isEmpty { parts.append("链接：\(ctx.url)") }
+          var parts = [L10n.t("bot.browser.analyzeCurrentPagePrompt")]
+          if !ctx.title.isEmpty { parts.append(L10n.t("bot.browser.pageTitle", "\(ctx.title)")) }
+          if !ctx.url.isEmpty { parts.append(L10n.t("bot.browser.pageUrl", "\(ctx.url)")) }
           if !ctx.selection.isEmpty {
-            parts.append("选中内容：\n\(ctx.selection)")
+            parts.append(L10n.t("bot.browser.selectedContent", "\(ctx.selection)"))
           } else {
             let article = try? await store.extractReadableArticle(tabId: tabId, maxChars: 4000)
             let cleaned =
               (article?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let bodyText = cleaned.isEmpty ? ctx.text : cleaned
             if !bodyText.isEmpty {
-              parts.append("页面正文节选：\n\(bodyText)")
+              parts.append(L10n.t("bot.browser.pageBodyExcerpt", "\(bodyText)"))
             }
           }
           self.draft = parts.joined(separator: "\n\n")
           await self.send()
         } catch {
-          self.error = "读取浏览器页面失败：\(error.localizedDescription)"
+          self.error = L10n.t("bot.browser.readPageFailed", "\(error.localizedDescription)")
         }
       }
       return true

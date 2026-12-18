@@ -152,13 +152,13 @@ struct RequirementsProjectTreeView: View {
 
             ForgeStatusPill(status: status)
 
-            ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
+            ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: L10n.t("agentActivityStrip.viewActivity")) {
               ForgeWindowRouter.shared.openActivityPanel(
                 itemId: node.activity?.id ?? node.record.recordId)
             }
-            ForgeFlatIconButton(systemName: "arrow.up.right", helpText: "在对话中推进") {
+            ForgeFlatIconButton(systemName: "arrow.up.right", helpText: L10n.t("requirementsTree.advanceInChat")) {
               onContinueInBot(
-                "继续推进需求：\(node.record.title) (\(node.activity?.taskRef ?? node.record.recordId))"
+                L10n.t("requirementsTree.continueRequirement", "\(node.record.title)", "\(node.activity?.taskRef ?? node.record.recordId)")
               )
             }
           }
@@ -216,15 +216,15 @@ struct RequirementsCanvasProjectPickerView: View {
         HStack(spacing: 8) {
           ForgeIcon(.folder, size: 15)
             .foregroundStyle(theme.ink.secondary.color)
-          Text("选择一个项目以查看空间画布")
+          Text(L10n.t("requirementsTree.selectProjectForCanvas"))
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
         }
-        Text("空间画布展示单个项目内的需求层级与执行计划拓扑。请选择下方项目快速进入：")
+        Text(L10n.t("requirementsTree.spatialCanvasIntro"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
         if projects.isEmpty {
-          Button("前往工作区添加项目") {
+          Button(L10n.t("requirementsTree.goToWorkspaceAddProject")) {
             ForgeWindowRouter.shared.navigate(to: .project)
           }
           .buttonStyle(.forgeSecondary)

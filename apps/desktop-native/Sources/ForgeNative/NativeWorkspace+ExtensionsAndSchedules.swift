@@ -97,16 +97,16 @@ extension NativeWorkspace {
     refreshed: [PluginManagementItem]
   ) -> String? {
     guard let actual = refreshed.first(where: { $0.pluginId == target.pluginId }) else {
-      return "安装回执未包含目标插件，请刷新确认实际状态。"
+      return L10n.t("workspace.extensions.installReceiptMissingPlugin")
     }
     guard actual.installedVersion == target.version else {
-      return "目标插件尚未显示版本 \(target.version)，请刷新确认实际安装状态。"
+      return L10n.t("workspace.extensions.versionNotYetVisible", "\(target.version)")
     }
     return nil
   }
 
   nonisolated static func pluginManagementLoadErrorMessage(_ message: String) -> String {
-    message == "ENOENT" ? "插件列表无法加载，请重试。" : message
+    message == "ENOENT" ? L10n.t("workspace.extensions.loadListFailed") : message
   }
 
   nonisolated static func toolSurfaceDetail(_ result: [String: Any]) -> ToolSurfaceDetail? {
@@ -255,7 +255,7 @@ extension NativeWorkspace {
       _ = await refreshExtensionCatalog()
       return nil
     } catch {
-      return "状态切换失败：\(error.localizedDescription)"
+      return L10n.t("workspace.extensions.statusToggleFailed", "\(error.localizedDescription)")
     }
   }
 }

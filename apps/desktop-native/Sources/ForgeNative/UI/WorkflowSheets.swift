@@ -19,7 +19,7 @@ struct WorkflowConfigSheet: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
-          Text("配置工作流：\(workflow.displayTitle)")
+          Text(L10n.t("workflow.sheets.configureWorkflowTitle", "\(workflow.displayTitle)"))
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Text("\(workflow.workflowId) · v\(workflow.version)")
@@ -27,7 +27,7 @@ struct WorkflowConfigSheet: View {
             .foregroundStyle(theme.ink.tertiary.color)
         }
         Spacer()
-        Button("关闭") { dismiss() }
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
       }
@@ -39,7 +39,7 @@ struct WorkflowConfigSheet: View {
       }
 
       if loading {
-        ProgressView("正在加载工作流声明与配置…")
+        ProgressView(L10n.t("workflow.sheets.loadingManifestAndConfig"))
           .frame(maxWidth: .infinity, minHeight: 160)
       } else {
         ForgeScrollView {
@@ -47,11 +47,11 @@ struct WorkflowConfigSheet: View {
             if let sduiRaw = detail?.configUiJSON ?? workflow.configUiJSON,
               let sduiDoc = ForgeSDUIDocument.parse(payloadJSON: sduiRaw)
             {
-              ForgeOpenSection("工作流声明面板 (SDUI)") {
+              ForgeOpenSection(L10n.t("workflow.sheets.manifestPanelSdui")) {
                 ForgeSDUIRenderView(
                   document: sduiDoc,
                   onAction: { action, _ in
-                    onContinueInBot("针对工作流 `\(workflow.workflowId)` 执行面板动作：\(action)")
+                    onContinueInBot(L10n.t("workflow.sheets.panelActionPrompt", "\(workflow.workflowId)", "\(action)"))
                   },
                   onInvoke: { _, _ in nil }
                 )
@@ -60,7 +60,7 @@ struct WorkflowConfigSheet: View {
 
             let schema = detail?.configSchema ?? workflow.configSchema
             if !schema.isEmpty {
-              ForgeOpenSection("动态参数配置") {
+              ForgeOpenSection(L10n.t("workflow.sheets.dynamicParameters")) {
                 ForgeListContainer {
                   ForEach(Array(schema.enumerated()), id: \.element.id) { idx, field in
                     ForgeListRow(showDivider: idx < schema.count - 1, verticalPadding: 10) {
@@ -73,7 +73,7 @@ struct WorkflowConfigSheet: View {
 
             let bindingsContract = detail?.bindingsContract ?? workflow.bindingsContract
             if !bindingsContract.isEmpty {
-              ForgeOpenSection("凭据与资源绑定") {
+              ForgeOpenSection(L10n.t("workflow.sheets.credentialsAndBindings")) {
                 ForgeListContainer {
                   ForEach(Array(bindingsContract.enumerated()), id: \.element.id) { idx, spec in
                     ForgeListRow(showDivider: idx < bindingsContract.count - 1, verticalPadding: 10)
@@ -87,7 +87,7 @@ struct WorkflowConfigSheet: View {
 
             let perms = detail?.permissions ?? workflow.permissions
             if !perms.isEmpty {
-              ForgeOpenSection("声明权限", showTopDivider: true) {
+              ForgeOpenSection(L10n.t("workflow.sheets.declaredPermissions"), showTopDivider: true) {
                 LazyVGrid(
                   columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)],
                   alignment: .leading,
@@ -103,7 +103,7 @@ struct WorkflowConfigSheet: View {
             if schema.isEmpty && bindingsContract.isEmpty && perms.isEmpty
               && (detail?.configUiJSON ?? workflow.configUiJSON) == nil
             {
-              ForgeInlineEmptyNotice("该工作流包未声明额外的动态参数、绑定或权限项。")
+              ForgeInlineEmptyNotice(L10n.t("workflow.sheets.noExtraDeclarations"))
             }
           }
           .padding(.vertical, 4)
@@ -112,19 +112,19 @@ struct WorkflowConfigSheet: View {
       }
 
       HStack {
-        Button("让 Bot 协助配置") {
-          onContinueInBot("请检查并协助配置工作流 `\(workflow.workflowId)` 的参数、凭据绑定与权限。")
+        Button(L10n.t("workflow.sheets.askBotToConfigure")) {
+          onContinueInBot(L10n.t("workflow.sheets.assistConfigurePrompt", "\(workflow.workflowId)"))
         }
         .buttonStyle(.forgeGhost)
 
         Spacer()
 
-        Button(saving ? "保存中…" : "保存配置") {
+        Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("workflow.sheets.saveConfig")) {
           Task { await save() }
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)
-        .help("保存配置 (⌘↩)")
+        .help(L10n.t("workflow.sheets.saveConfigShortcut"))
         .disabled(loading || saving)
       }
     }
@@ -146,7 +146,7 @@ struct WorkflowConfigSheet: View {
           .font(.system(size: 10.5, design: .monospaced))
           .foregroundStyle(theme.ink.tertiary.color)
         if field.required {
-          ForgeMetaBadge(text: "必填", tone: .caution)
+          ForgeMetaBadge(text: L10n.t("workflow.runSheet.required"), tone: .caution)
         }
         Spacer()
         Text(field.type)
@@ -167,7 +167,7 @@ struct WorkflowConfigSheet: View {
             set: { draftValues[field.key] = .bool($0) }
           )
         ) {
-          Text("启用")
+          Text(L10n.t("activitySchedules.enable"))
             .font(.system(size: 12))
         }
         .toggleStyle(.switch)
@@ -189,7 +189,7 @@ struct WorkflowConfigSheet: View {
         .labelsHidden()
       } else if field.secret {
         SecureField(
-          "输入敏感值…",
+          L10n.t("workflow.sheets.enterSecretPlaceholder"),
           text: Binding(
             get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
             set: { draftValues[field.key] = .string($0) }
@@ -204,7 +204,7 @@ struct WorkflowConfigSheet: View {
           in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       } else {
         TextField(
-          field.type == "number" ? "输入数字…" : "输入值…",
+          field.type == "number" ? L10n.t("workflow.runSheet.numberInputPlaceholder") : L10n.t("workflow.sheets.enterValuePlaceholder"),
           text: Binding(
             get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
             set: { newValue in
@@ -236,7 +236,7 @@ struct WorkflowConfigSheet: View {
           .foregroundStyle(theme.ink.primary.color)
         ForgeMetaBadge(text: spec.kind, tone: .neutral)
         if spec.required {
-          ForgeMetaBadge(text: "必需", tone: .caution)
+          ForgeMetaBadge(text: L10n.t("workflow.sheets.required"), tone: .caution)
         }
         if let cap = spec.capability, !cap.isEmpty {
           Text(cap)
@@ -253,13 +253,13 @@ struct WorkflowConfigSheet: View {
         let credChoices = availableCredentialChoices
         if !credChoices.isEmpty {
           let currentRef = draftBindings[spec.key] ?? ""
-          let currentLabel = credChoices.first(where: { $0.id == currentRef })?.label ?? "选择已有凭据"
+          let currentLabel = credChoices.first(where: { $0.id == currentRef })?.label ?? L10n.t("workflow.sheets.selectExistingCredential")
           ForgeFlatMenuTrigger(
             systemName: "key",
-            helpText: "从已登记凭据中选择",
+            helpText: L10n.t("workflow.sheets.chooseRegisteredCredential"),
             title: currentLabel
           ) {
-            Button("清空选择") { draftBindings[spec.key] = "" }
+            Button(L10n.t("workflow.sheets.clearSelection")) { draftBindings[spec.key] = "" }
             Divider()
             ForEach(credChoices, id: \.id) { choice in
               Button("\(choice.label) (\(choice.tag))") {
@@ -269,7 +269,7 @@ struct WorkflowConfigSheet: View {
           }
         }
         TextField(
-          "或手动输入凭据 / 资源 ID…",
+          L10n.t("workflow.sheets.manualCredentialIdPlaceholder"),
           text: Binding(
             get: { draftBindings[spec.key] ?? "" },
             set: { draftBindings[spec.key] = $0 }
@@ -290,10 +290,10 @@ struct WorkflowConfigSheet: View {
     var items: [(id: String, label: String, tag: String)] = []
     for cred in model.brokeredCredentials {
       items.append(
-        (cred.credentialRef, "\(cred.provider) · \(cred.account ?? cred.origin)", "代理凭据"))
+        (cred.credentialRef, "\(cred.provider) · \(cred.account ?? cred.origin)", L10n.t("workflow.sheets.proxyCredential")))
     }
     for cred in model.managedApiCredentials {
-      items.append((cred.credentialRef, cred.label, "API 密钥"))
+      items.append((cred.credentialRef, cred.label, L10n.t("workflow.sheets.apiKey")))
     }
     return items
   }
@@ -327,7 +327,7 @@ struct WorkflowConfigSheet: View {
       if let converted = val.toAny(forType: field.type) {
         payloadValues[field.key] = converted
       } else {
-        errorNotice = "字段「\(field.title)」格式无效（期望 \(field.type)）。"
+        errorNotice = L10n.t("workflow.runSheet.invalidFieldFormat", "\(field.title)", "\(field.type)")
         return
       }
     }
@@ -343,7 +343,7 @@ struct WorkflowConfigSheet: View {
     if ok {
       dismiss()
     } else {
-      errorNotice = model.workflowGovernanceError ?? "保存失败"
+      errorNotice = model.workflowGovernanceError ?? L10n.t("workflow.sheets.saveFailed")
     }
   }
 }
@@ -359,16 +359,16 @@ struct InstallWorkflowPackageSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Text("安装工作流包 (JSON)")
+        Text(L10n.t("workflow.sheets.installPackageJson"))
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
-        Button("关闭") { dismiss() }
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
       }
 
-      Text("粘贴工作流包 JSON，安装后可按需启用。")
+      Text(L10n.t("workflow.sheets.pastePackageJsonHint"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
 
@@ -388,12 +388,12 @@ struct InstallWorkflowPackageSheet: View {
 
       HStack {
         Spacer()
-        Button(installing ? "安装中…" : "安装工作流包") {
+        Button(installing ? L10n.t("workflow.sheets.installing") : L10n.t("workflow.sheets.installPackage")) {
           Task { await install() }
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)
-        .help("安装工作流包 (⌘↩)")
+        .help(L10n.t("workflow.sheets.installPackageShortcut"))
         .disabled(installing || bundleJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
@@ -408,14 +408,14 @@ struct InstallWorkflowPackageSheet: View {
     guard let data = bundleJSON.data(using: .utf8),
       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else {
-      errorMessage = "JSON 格式无效：需要顶层 JSON 对象。"
+      errorMessage = L10n.t("workflow.sheets.invalidTopLevelJson")
       return
     }
     let ok = await model.installWorkflowPackage(bundle: obj)
     if ok {
       dismiss()
     } else {
-      errorMessage = model.workflowGovernanceError ?? "安装失败"
+      errorMessage = model.workflowGovernanceError ?? L10n.t("workflow.sheets.installFailed")
     }
   }
 }

@@ -222,7 +222,7 @@ extension NativeWorkspace {
       records = []
       selectedRecord = nil
       recordDetail = nil
-      error = "请先选择项目。"
+      error = L10n.t("workspace.autopilot.selectProjectFirst")
       return
     }
     let targetPage = page

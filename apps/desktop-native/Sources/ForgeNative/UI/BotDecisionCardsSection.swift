@@ -41,7 +41,7 @@ struct BotDecisionCardsSection: View {
       if !pendingDecisionCards.isEmpty {
         if !isBotMode {
           HStack(spacing: 6) {
-            Text("待决策事项")
+            Text(L10n.t("botDecisionCards.pendingDecisions"))
               .font(.system(size: 11, weight: .semibold))
               .foregroundStyle(theme.ink.tertiary.color)
             if pendingDecisionCards.count > 1 {
@@ -88,7 +88,7 @@ struct BotDecisionCardsSection: View {
               .forgeHoverFill(cornerRadius: 5)
           }
           .buttonStyle(.plain)
-          .help("收起已同步回执")
+          .help(L10n.t("botDecisionCards.collapseSyncedReceipts"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -135,7 +135,7 @@ struct BotDecisionCardsSection: View {
           Text(botName)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
-          ForgeMetaBadge(text: "需要你拍板", tone: tone)
+          ForgeMetaBadge(text: L10n.t("botDecisionCards.needsYourDecision"), tone: tone)
           Spacer()
         }
       }
@@ -155,7 +155,7 @@ struct BotDecisionCardsSection: View {
         }
         Spacer()
         if !isBotMode {
-          Button("查看活动") {
+          Button(L10n.t("agentActivityStrip.viewActivity")) {
             ForgeWindowRouter.shared.openActivityPanel()
           }
           .buttonStyle(.forgeGhost)
@@ -170,7 +170,7 @@ struct BotDecisionCardsSection: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if !req.actionRequired.isEmpty {
-        Text(isBotMode ? req.actionRequired : "需要操作：\(req.actionRequired)")
+        Text(isBotMode ? req.actionRequired : L10n.t("botDecisionCards.actionRequired", "\(req.actionRequired)"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.semantic.decision.color)
           .fixedSize(horizontal: false, vertical: true)
@@ -183,13 +183,13 @@ struct BotDecisionCardsSection: View {
         ) { decision in
           resolveDecision(
             req, decision: decision, dismiss: false,
-            outcomeLabel: decision == "approved" ? "已同意" : "已拒绝")
+            outcomeLabel: decision == "approved" ? L10n.t("workspace.inbox.statusApproved") : L10n.t("workspace.inbox.statusRejected"))
         }
 
         Spacer()
 
-        Button(isBotMode ? "先聊聊细节" : "在对话中跟进") {
-          model.draft = "跟进待确认事项「\(req.title)」：\(req.summary)"
+        Button(isBotMode ? L10n.t("botDecisionCards.discussDetails") : L10n.t("botDecisionCards.followUpInChat")) {
+          model.draft = L10n.t("botDecisionCards.followUpPrompt", "\(req.title)", "\(req.summary)")
         }
         .buttonStyle(.forgeGhost)
       }

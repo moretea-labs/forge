@@ -41,15 +41,15 @@ struct WorkflowCanvasScheduleStrip: View {
           .foregroundStyle(linked.isEmpty ? theme.ink.tertiary.color : theme.semantic.accent.color)
 
         if linked.isEmpty {
-          Text("未关联定时任务")
+          Text(L10n.t("workflow.schedule.noLinkedSchedules"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
-          Button("配置定时复用") {
+          Button(L10n.t("workflow.schedule.configureReuse")) {
             onCreateScheduleForWorkflow(workflow)
           }
           .buttonStyle(.forgeSecondary)
         } else {
-          Text("定时复用")
+          Text(L10n.t("workflow.schedule.scheduledReuse"))
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           ForgeMetaBadge(text: "\(linked.count)", tone: .accent)
@@ -65,14 +65,14 @@ struct WorkflowCanvasScheduleStrip: View {
         Spacer(minLength: 4)
 
         if !linked.isEmpty {
-          Button("新增定时") {
+          Button(L10n.t("workflow.schedule.addSchedule")) {
             onCreateScheduleForWorkflow(workflow)
           }
           .buttonStyle(.forgeGhost)
         }
 
         if !schedules.isEmpty {
-          Button("全部定时 (\(schedules.count))") {
+          Button(L10n.t("workflow.schedule.allSchedulesCount", "\(schedules.count)")) {
             onOpenAllSchedules()
           }
           .buttonStyle(.forgeGhost)
@@ -96,8 +96,8 @@ struct WorkflowCanvasScheduleStrip: View {
   private func scheduleChip(_ item: ProjectScheduleDetail) -> some View {
     let isBusy = busyScheduleId == item.scheduleId || schedulesLoading
     let lastRunHint =
-      item.lastTriggeredAt.map { "最近：\($0)" }
-      ?? (item.nextEligibleAt.map { "下次：\($0)" } ?? item.trigger)
+      item.lastTriggeredAt.map { L10n.t("workflow.schedule.lastRunFormat", "\($0)") }
+      ?? (item.nextEligibleAt.map { L10n.t("workflow.schedule.nextRunFormat", "\($0)") } ?? item.trigger)
 
     return HStack(spacing: 6) {
       Circle()
@@ -113,13 +113,13 @@ struct WorkflowCanvasScheduleStrip: View {
         .font(.system(size: 10, design: .monospaced))
         .foregroundStyle(theme.ink.tertiary.color)
         .lineLimit(1)
-      Button(item.enabled ? "暂停" : "启用") {
+      Button(item.enabled ? L10n.t("task.action.pause") : L10n.t("activitySchedules.enable")) {
         runAction(item, action: item.enabled ? .pause : .resume)
       }
       .buttonStyle(.forgeGhost)
       .disabled(isBusy)
 
-      Button("试跑") {
+      Button(L10n.t("workflow.schedule.dryRun")) {
         runAction(item, action: .trigger)
       }
       .buttonStyle(.forgeSecondary)
@@ -142,7 +142,7 @@ struct WorkflowCanvasScheduleStrip: View {
       } else {
         let label =
           action == .trigger
-          ? "已触发「\(item.name)」试跑" : (action == .pause ? "已暂停「\(item.name)」" : "已启用「\(item.name)」")
+          ? L10n.t("workflow.schedule.dryRunTriggeredToast", "\(item.name)") : (action == .pause ? L10n.t("workflow.schedule.pausedToast", "\(item.name)") : L10n.t("extensions.status.enabledNamed", "\(item.name)"))
         feedback = (label, false)
       }
     }

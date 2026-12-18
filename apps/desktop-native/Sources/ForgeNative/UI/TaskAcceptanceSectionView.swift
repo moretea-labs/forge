@@ -21,12 +21,12 @@ struct TaskAcceptanceSectionView: View {
 
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("验收与证据")
+        Text(L10n.t("task.acceptance.sectionTitle"))
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.secondary.color)
         Spacer(minLength: 6)
         if !criteria.isEmpty {
-          Text("\(evidence.count) 条证据 · \(criteria.count) 项标准")
+          Text(L10n.t("task.acceptance.evidenceCriteriaCount", "\(evidence.count)", "\(criteria.count)"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -35,7 +35,7 @@ struct TaskAcceptanceSectionView: View {
       if loading && detail == nil {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
-          Text("正在读取验收标准与证据…")
+          Text(L10n.t("task.acceptance.loadingCriteriaAndEvidence"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
         }
@@ -65,7 +65,7 @@ struct TaskAcceptanceSectionView: View {
 
         if !evidence.isEmpty {
           VStack(alignment: .leading, spacing: 5) {
-            Text("已记录证据")
+            Text(L10n.t("task.acceptance.recordedEvidence"))
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             ForEach(Array(evidence.enumerated()), id: \.offset) { _, ref in
@@ -89,7 +89,7 @@ struct TaskAcceptanceSectionView: View {
 
         if !remaining.isEmpty {
           VStack(alignment: .leading, spacing: 4) {
-            Text("尚未完成项（\(remaining.count)）")
+            Text(L10n.t("task.acceptance.incompleteItemsHeader", "\(remaining.count)"))
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.semantic.decision.color)
             ForEach(Array(remaining.enumerated()), id: \.offset) { _, work in
@@ -101,7 +101,7 @@ struct TaskAcceptanceSectionView: View {
         }
 
         if criteria.isEmpty && evidence.isEmpty && remaining.isEmpty {
-          Text("暂无结构化验收标准，可通过「编辑目标」补充。")
+          Text(L10n.t("task.acceptance.noStructuredCriteria"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -130,17 +130,17 @@ struct TaskAcceptanceSectionView: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       if !showAcceptComposer {
-        Button("确认验收并完成") {
+        Button(L10n.t("task.acceptance.confirmAndComplete")) {
           confirmClearRemaining = remaining.isEmpty
           showAcceptComposer = true
         }
         .buttonStyle(.forgeSecondary(size: .sm))
       } else {
         VStack(alignment: .leading, spacing: 8) {
-          Text("请基于已核查证据完成验收；可补充新的测试、构建或交付物记录：")
+          Text(L10n.t("task.acceptance.reviewEvidencePrompt"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
-          TextField("补充验收证据（例如：swift test 通过 / 真机验证完成）", text: $newEvidenceInput)
+          TextField(L10n.t("task.acceptance.evidenceInputPlaceholder"), text: $newEvidenceInput)
             .textFieldStyle(.plain)
             .font(.system(size: 12.5))
             .padding(.horizontal, 10)
@@ -160,7 +160,7 @@ struct TaskAcceptanceSectionView: View {
                     confirmClearRemaining
                       ? theme.semantic.accent.color
                       : theme.ink.tertiary.color)
-                Text("确认上述 \(remaining.count) 项剩余工作已全部核对解决")
+                Text(L10n.t("task.acceptance.confirmRemainingItemsResolved", "\(remaining.count)"))
                   .font(.system(size: 12))
                   .foregroundStyle(theme.ink.primary.color)
               }
@@ -173,7 +173,7 @@ struct TaskAcceptanceSectionView: View {
             let mergedEvidence =
               trimmedNew.isEmpty ? existingEvidence : (existingEvidence + [trimmedNew])
             let canSubmit = !mergedEvidence.isEmpty && (remaining.isEmpty || confirmClearRemaining)
-            Button("提交验收") {
+            Button(L10n.t("task.acceptance.submitAcceptance")) {
               onCompleteWithEvidence(mergedEvidence, confirmClearRemaining)
               showAcceptComposer = false
               newEvidenceInput = ""
@@ -181,7 +181,7 @@ struct TaskAcceptanceSectionView: View {
             .buttonStyle(.forgePrimary(size: .sm))
             .disabled(!canSubmit)
 
-            Button("取消") {
+            Button(L10n.t("browser.tab.cancel")) {
               showAcceptComposer = false
               newEvidenceInput = ""
             }

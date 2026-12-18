@@ -472,7 +472,7 @@ public final class ForgeBrowserRpcServer: @unchecked Sendable {
       return ["ok": true, "tabId": tabId, "accept": accept]
     case "handoff.request":
       let tabId = try requireString(params, "tabId")
-      let reason = params["reason"] as? String ?? "需要人工完成登录或验证"
+      let reason = params["reason"] as? String ?? L10n.t("browser.rpc.manualAuthRequired")
       let tab = try await MainActor.run {
         store.recordAction(tabId: tabId, action: "handoff", target: reason)
         return try store.requestHandoff(tabId: tabId, reason: reason)

@@ -309,7 +309,7 @@ final class NativeWorkspace: ObservableObject {
     Self.relevantUserRequestRows(userRequests, repoId: repoId)
   }
   var canNavigateBack: Bool { !navigationBackStack.isEmpty }
-  var navigationBackLabel: String? { navigationBackStack.last?.page.rawValue }
+  var navigationBackLabel: String? { navigationBackStack.last?.page.title }
 
   func clearProjectDetailReturnContext() {
     guard let context = projectDetailReturnContext else { return }

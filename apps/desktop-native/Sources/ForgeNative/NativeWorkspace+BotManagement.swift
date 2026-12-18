@@ -139,7 +139,7 @@ extension NativeWorkspace {
   func deleteBot(_ botId: String) -> Bool {
     guard !rejectConversationMutationDuringZenRefinement() else { return false }
     guard !executionRegistry.isBotRunning(botId) else {
-      self.error = "请先停止该 Bot 中正在运行的会话，再删除 Bot。"
+      self.error = L10n.t("workspace.bot.stopRunningBeforeDelete")
       return false
     }
     guard botId != ForgeBotProfile.defaultId, bots.count > 1,

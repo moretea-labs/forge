@@ -38,7 +38,7 @@ extension NativeWorkspace {
       var next: [String: AutopilotStatusDetail] = [:]
       for requirementId in requirementIds {
         guard let dictionary = raw[requirementId] as? [String: Any] else {
-          failed.append((requirementId, "未返回执行状态"))
+          failed.append((requirementId, L10n.t("workspace.autopilotLoading.emptyState")))
           continue
         }
         let payload = dictionary["data"] as? [String: Any] ?? dictionary
@@ -47,7 +47,7 @@ extension NativeWorkspace {
           continue
         }
         if let error = payload["error"] as? [String: Any] {
-          let message = error["message"] as? String ?? error["code"] as? String ?? "执行状态读取失败"
+          let message = error["message"] as? String ?? error["code"] as? String ?? L10n.t("workspace.autopilotLoading.readFailed")
           failed.append((requirementId, message))
           continue
         }
@@ -56,7 +56,7 @@ extension NativeWorkspace {
             dictionary, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
           )
         else {
-          failed.append((requirementId, "状态缺少有效 Requirement 修订或与当前工作区不匹配"))
+          failed.append((requirementId, L10n.t("workspace.autopilotLoading.invalidRevisionOrWorkspace")))
           continue
         }
         next[requirementId] = status
@@ -77,7 +77,7 @@ extension NativeWorkspace {
         let failure =
           failed.count == 1
           ? "\(first.0): \(first.1)"
-          : "部分执行态刷新失败（\(failed.count)）· \(first.0): \(first.1)"
+          : L10n.t("workspace.autopilotLoading.partialRefreshFailed", "\(failed.count)", "\(first.0)", "\(first.1)")
         planningAutopilotStatusError = failure
       } else {
         planningAutopilotStatusError = nil
@@ -154,7 +154,7 @@ extension NativeWorkspace {
       planningAutopilotStatuses.removeValue(forKey: requirementId)
       self.error =
         autopilotOutcomeUnknown(for: requirementId)
-        ? "操作结果未确认（\(requirementId)）。状态读回仍失败：\(error.localizedDescription)。请勿重复提交。"
+        ? L10n.t("workspace.autopilotLoading.readbackStillFailed", "\(requirementId)", "\(error.localizedDescription)")
         : error.localizedDescription
       return false
     }

@@ -53,24 +53,24 @@ struct ExtensionsWorkspaceView: View {
 
   var body: some View {
     ForgePageShell(
-      title: "扩展",
+      title: L10n.t("nav.plugins"),
       showHeaderDivider: true,
       leadingExtra: {
         ForgeInlineTabBar(
           options: ExtensionsHubTab.allCases,
           selection: $tab,
-          title: { $0.rawValue }
+          title: { $0.title }
         )
       },
       trailing: {
         HStack(spacing: 8) {
           if tab == .plugins {
-            ForgeSearchField(placeholder: "搜索插件", text: $pluginSearchQuery)
+            ForgeSearchField(placeholder: L10n.t("library.searchPlugins"), text: $pluginSearchQuery)
               .frame(width: 190)
           }
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
-            helpText: "刷新",
+            helpText: L10n.t("common.refresh"),
             isLoading: model.pluginManagementLoading || model.pluginsLoading
               || model.extensionCatalogLoading
           ) {
@@ -135,7 +135,7 @@ struct ExtensionsWorkspaceView: View {
               .foregroundStyle(theme.ink.secondary.color)
               .lineLimit(2)
             Spacer()
-            Button("重试") {
+            Button(L10n.t("task.action.retry")) {
               Task { await model.loadPluginsPage() }
             }
             .buttonStyle(.forgeSecondary)
@@ -176,7 +176,7 @@ struct ExtensionsWorkspaceView: View {
                               : theme.ink.tertiary.color.opacity(0.4))
                         )
                         .frame(width: 7, height: 7)
-                      ForgeFlatIconButton(systemName: "ellipsis", helpText: "详情") {
+                      ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("designSystem.action.details")) {
                         selectedConnectedPlugin = item
                       }
                     }
@@ -193,7 +193,7 @@ struct ExtensionsWorkspaceView: View {
 
         if !officialItems.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
-            Text("官方插件")
+            Text(L10n.t("libraryWorkspace.officialPlugin"))
               .font(.system(size: 13.5, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
               .padding(.horizontal, 12)
@@ -208,14 +208,14 @@ struct ExtensionsWorkspaceView: View {
 
                 ForgeOpenGridItem(
                   title: item.name,
-                  subtitle: item.description.isEmpty ? "官方能力插件" : item.description,
+                  subtitle: item.description.isEmpty ? L10n.t("library.officialPlugins") : item.description,
                   symbol: badge.symbol,
                   tone: badge.tone
                 ) {
                   HStack(spacing: 4) {
                     if !item.compatible {
-                      ForgeMetaBadge(text: "不兼容", tone: .caution)
-                      ForgeFlatIconButton(systemName: "ellipsis", helpText: "查看详情") {
+                      ForgeMetaBadge(text: L10n.t("libraryWorkspace.incompatible"), tone: .caution)
+                      ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("library.viewDetails")) {
                         selectedOfficialPlugin = item
                         Task { await model.loadPluginAuthorizations(for: item.pluginId) }
                       }
@@ -232,13 +232,13 @@ struct ExtensionsWorkspaceView: View {
                       }
                       .buttonStyle(.plain)
                       .disabled(model.pluginManagementLoading)
-                      .help(item.installedVersion == nil ? "安装" : "更新")
+                      .help(item.installedVersion == nil ? L10n.t("libraryWorkspace.install") : L10n.t("library.update"))
                     } else {
                       Circle()
                         .fill(theme.semantic.delivered.color)
                         .frame(width: 7, height: 7)
                         .padding(.trailing, 2)
-                      ForgeFlatIconButton(systemName: "ellipsis", helpText: "授权与详情") {
+                      ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("library.permissionsAndDetails")) {
                         selectedOfficialPlugin = item
                         Task { await model.loadPluginAuthorizations(for: item.pluginId) }
                       }
@@ -259,13 +259,13 @@ struct ExtensionsWorkspaceView: View {
           HStack(spacing: 12) {
             Text(
               !trimmedQuery.isEmpty
-                ? "未找到「\(trimmedQuery)」"
-                : "暂无可用插件"
+                ? L10n.t("library.notFound", "\(trimmedQuery)")
+                : L10n.t("library.noPluginsAvailable")
             )
             .font(.system(size: 13))
             .foregroundStyle(theme.ink.secondary.color)
             if !trimmedQuery.isEmpty {
-              Button("清空搜索") {
+              Button(L10n.t("common.clearSearch")) {
                 pluginSearchQuery = ""
               }
               .buttonStyle(.forgeSecondary)
@@ -313,9 +313,9 @@ struct ExtensionsWorkspaceView: View {
               .foregroundStyle(theme.ink.primary.color)
             ForgeMetaBadge(text: "v\(item.version)", tone: .neutral)
             if !item.compatible {
-              ForgeMetaBadge(text: "不兼容", tone: .caution)
+              ForgeMetaBadge(text: L10n.t("libraryWorkspace.incompatible"), tone: .caution)
             } else if item.installedVersion == item.version {
-              ForgeMetaBadge(text: "已安装", tone: .positive)
+              ForgeMetaBadge(text: L10n.t("library.installed"), tone: .positive)
             }
           }
           Text(item.pluginId)
@@ -323,7 +323,7 @@ struct ExtensionsWorkspaceView: View {
             .foregroundStyle(theme.ink.tertiary.color)
         }
         Spacer()
-        Button("关闭") { selectedOfficialPlugin = nil }
+        Button(L10n.t("botComposerRouting.close")) { selectedOfficialPlugin = nil }
           .buttonStyle(.forgeGhost)
       }
 
@@ -334,14 +334,14 @@ struct ExtensionsWorkspaceView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      ForgeOpenSection("生效授权") {
+      ForgeOpenSection(L10n.t("library.activePermissions")) {
         pluginAuthorizationsDetail(pluginId: item.pluginId)
       }
 
       if needsInstallOrUpdate {
         HStack {
           Spacer()
-          Button(item.installedVersion == nil ? "安装插件" : "更新到 v\(item.version)") {
+          Button(item.installedVersion == nil ? L10n.t("libraryWorkspace.installPlugin") : L10n.t("library.updateToVersion", "\(item.version)")) {
             Task { await model.installOfficialPlugin(item) }
           }
           .buttonStyle(.forgePrimary)
@@ -370,7 +370,7 @@ struct ExtensionsWorkspaceView: View {
             .foregroundStyle(theme.ink.tertiary.color)
         }
         Spacer()
-        Button("关闭") { selectedConnectedPlugin = nil }
+        Button(L10n.t("botComposerRouting.close")) { selectedConnectedPlugin = nil }
           .buttonStyle(.forgeGhost)
       }
 
@@ -390,7 +390,7 @@ struct ExtensionsWorkspaceView: View {
     VStack(alignment: .leading, spacing: 6) {
       if model.pluginAuthorizationLoading && model.pluginAuthorizationRequestedPluginId == pluginId
       {
-        Text("正在读取授权…")
+        Text(L10n.t("library.loadingPermissions"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       } else if let err = model.pluginAuthorizationError,
@@ -401,7 +401,7 @@ struct ExtensionsWorkspaceView: View {
           .foregroundStyle(theme.semantic.decision.color)
       } else if let snapshot = model.pluginAuthorizationSnapshot, snapshot.pluginId == pluginId {
         if snapshot.items.isEmpty {
-          Text("暂无生效授权")
+          Text(L10n.t("library.noActivePermissions"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
         } else {
@@ -416,7 +416,7 @@ struct ExtensionsWorkspaceView: View {
                   .foregroundStyle(theme.ink.tertiary.color)
               }
               Spacer()
-              Button("撤销") {
+              Button(L10n.t("botInlineCard.revoke")) {
                 Task { await model.revokePluginAuthorization(grant) }
               }
               .buttonStyle(.forgeDestructive)

@@ -130,14 +130,14 @@ struct RequirementDetailSheet: View {
             copiedId = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedId = false }
           } label: {
-            Text(copiedId ? "已复制编号" : item.record.recordId)
+            Text(copiedId ? L10n.t("requirementDetail.idCopied") : item.record.recordId)
               .font(.system(size: 10.5, design: .monospaced))
               .foregroundStyle(theme.ink.tertiary.color)
               .lineLimit(1)
               .truncationMode(.middle)
           }
           .buttonStyle(.plain)
-          .help("点击复制需求编号")
+          .help(L10n.t("requirementDetail.clickToCopyId"))
         }
         Text(detail?.title ?? item.record.title)
           .font(.system(size: 16, weight: .semibold))
@@ -146,10 +146,10 @@ struct RequirementDetailSheet: View {
       }
       Spacer()
       if onRevise != nil, detail != nil, !isEditing {
-        Button("编辑") { beginEditing() }
+        Button(L10n.t("requirementDetail.edit")) { beginEditing() }
           .buttonStyle(.forgeSecondary)
       }
-      Button("关闭") { dismiss() }
+      Button(L10n.t("botComposerRouting.close")) { dismiss() }
         .buttonStyle(.forgeGhost)
         .keyboardShortcut(.cancelAction)
     }
@@ -160,25 +160,25 @@ struct RequirementDetailSheet: View {
     if loadingDetail && detail == nil {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
-        Text("正在加载需求详情…")
+        Text(L10n.t("requirementDetail.loadingDetails"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
       .padding(.vertical, 6)
     } else if let detailError, detail == nil {
       HStack(spacing: 8) {
-        Text("详情读取失败：\(detailError)")
+        Text(L10n.t("requirementDetail.loadFailed", "\(detailError)"))
           .font(.system(size: 12))
           .foregroundStyle(theme.semantic.decision.color)
         Spacer()
-        Button("重试") { Task { await refreshDetail() } }
+        Button(L10n.t("task.action.retry")) { Task { await refreshDetail() } }
           .buttonStyle(.forgeSecondary)
       }
     }
 
     if let detail {
       if !detail.outcomeStatement.isEmpty {
-        detailSection("预期结果 (Outcome)") {
+        detailSection(L10n.t("requirementEdit.expectedOutcome")) {
           Text(detail.outcomeStatement)
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.primary.color)
@@ -188,7 +188,7 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.progressSummary.isEmpty {
-        detailSection("当前进度") {
+        detailSection(L10n.t("requirementDetail.currentProgress")) {
           Text(detail.progressSummary)
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.secondary.color)
@@ -198,7 +198,7 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.acceptanceCriteria.isEmpty {
-        detailSection("验收标准 (\(detail.acceptanceCriteria.count))") {
+        detailSection(L10n.t("requirementDetail.acceptanceCriteriaCount", "\(detail.acceptanceCriteria.count)")) {
           ForEach(Array(detail.acceptanceCriteria.enumerated()), id: \.offset) { _, criterion in
             HStack(alignment: .top, spacing: 6) {
               Text("•")
@@ -214,7 +214,7 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.remainingWork.isEmpty {
-        detailSection("剩余工作 (\(detail.remainingWork.count))") {
+        detailSection(L10n.t("requirementDetail.remainingWorkCount", "\(detail.remainingWork.count)")) {
           ForEach(Array(detail.remainingWork.enumerated()), id: \.offset) { _, work in
             HStack(alignment: .top, spacing: 6) {
               Text("◦")
@@ -230,7 +230,7 @@ struct RequirementDetailSheet: View {
       }
 
       if !detail.acceptedEvidenceRefs.isEmpty {
-        detailSection("已验收证据 (\(detail.acceptedEvidenceRefs.count))") {
+        detailSection(L10n.t("requirementDetail.acceptedEvidenceCount", "\(detail.acceptedEvidenceRefs.count)")) {
           ForEach(Array(detail.acceptedEvidenceRefs.enumerated()), id: \.offset) { _, ref in
             Text(ref)
               .font(.system(size: 11.5, design: .monospaced))
@@ -248,17 +248,17 @@ struct RequirementDetailSheet: View {
 
     HStack(spacing: 14) {
       if item.childCount > 0 {
-        Text("子需求：\(item.childCount)")
+        Text(L10n.t("requirementDetail.subRequirement", "\(item.childCount)"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
       if item.planCount > 0 {
-        Text("关联计划：\(item.planCount)")
+        Text(L10n.t("requirementDetail.linkedPlan", "\(item.planCount)"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
       if let state = detail?.state, !state.isEmpty {
-        Text("状态：\(state)")
+        Text(L10n.t("requirementDetail.statusValue", "\(state)"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
@@ -269,13 +269,13 @@ struct RequirementDetailSheet: View {
   private var footerBar: some View {
     HStack(spacing: 8) {
       if isEditing {
-        Button("取消编辑") {
+        Button(L10n.t("requirementDetail.cancelEditing")) {
           isEditing = false
           actionError = nil
         }
         .buttonStyle(.forgeGhost)
         Spacer()
-        Button(saving ? "保存中…" : "保存修改") { saveRevision() }
+        Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("requirementDetail.saveChanges")) { saveRevision() }
           .buttonStyle(.forgePrimary)
           .keyboardShortcut(.return, modifiers: .command)
           .disabled(
@@ -284,7 +284,7 @@ struct RequirementDetailSheet: View {
               || editOutcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           )
       } else {
-        Button("查看活动") {
+        Button(L10n.t("agentActivityStrip.viewActivity")) {
           dismiss()
           onOpenActivity(item.activity?.id ?? item.record.recordId)
         }
@@ -293,11 +293,11 @@ struct RequirementDetailSheet: View {
         if onTransition != nil, let detail {
           ForgeFlatMenuTrigger(
             systemName: nil,
-            helpText: "更改需求状态",
-            title: "状态"
+            helpText: L10n.t("requirementDetail.changeStatus"),
+            title: L10n.t("requirementDetail.status")
           ) {
             if detail.state != "completed" {
-              Button("标记为已完成…") {
+              Button(L10n.t("requirementDetail.markAsCompleted")) {
                 evidenceInput = detail.acceptedEvidenceRefs.joined(separator: "\n")
                 confirmClearRemaining = detail.remainingWork.isEmpty
                 completingMode = true
@@ -305,17 +305,17 @@ struct RequirementDetailSheet: View {
               }
             }
             if detail.state != "open" {
-              Button("重新打开") { submitStateTransition("open") }
+              Button(L10n.t("task.action.reopen")) { submitStateTransition("open") }
             }
             if detail.state != "cancelled" {
-              Button("取消该需求") { submitStateTransition("cancelled") }
+              Button(L10n.t("requirementDetail.cancelRequirement")) { submitStateTransition("cancelled") }
             }
           }
           .disabled(saving)
         }
 
         Spacer()
-        Button("让 Bot 推进") {
+        Button(L10n.t("requirementBoard.advanceWithBot")) {
           dismiss()
           onContinueInBot(item)
         }

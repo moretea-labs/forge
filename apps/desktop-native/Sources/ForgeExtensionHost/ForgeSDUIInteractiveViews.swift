@@ -90,7 +90,7 @@ struct ForgeSDUIDataTableView: View {
           Text(title)
             .font(.system(size: 12.5, weight: .semibold))
         }
-        Text("\(currentRows.count) 条")
+        Text(L10n.t("extension.sdui.itemCount", "\(currentRows.count)"))
           .font(.system(size: 10.5, design: .monospaced))
           .foregroundStyle(.secondary)
           .padding(.horizontal, 6)
@@ -98,7 +98,7 @@ struct ForgeSDUIDataTableView: View {
           .background(Color.primary.opacity(0.05), in: Capsule())
         Spacer()
         if spec.searchable {
-          TextField("筛选…", text: $searchQuery)
+          TextField(L10n.t("extension.sdui.filterPlaceholder"), text: $searchQuery)
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 11.5))
             .frame(maxWidth: 180)
@@ -111,15 +111,15 @@ struct ForgeSDUIDataTableView: View {
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .help("刷新数据")
+        .help(L10n.t("extension.sdui.refreshData"))
       }
 
       if loading && rows.isEmpty {
-        ProgressView("正在加载…")
+        ProgressView(L10n.t("extension.sdui.loading"))
           .controlSize(.small)
           .padding(.vertical, 8)
       } else if let errorText {
-        Text("加载失败：\(errorText)")
+        Text(L10n.t("extension.sdui.loadFailed", "\(errorText)"))
           .font(.system(size: 11.5))
           .foregroundStyle(.red)
       } else if currentRows.isEmpty {
@@ -252,7 +252,7 @@ struct ForgeSDUIFormView: View {
         Button {
           Task { await submit() }
         } label: {
-          Text(submitting ? "提交中…" : spec.submitLabel)
+          Text(submitting ? L10n.t("extension.sdui.submitting") : spec.submitLabel)
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
@@ -311,7 +311,7 @@ struct ForgeSDUIFormView: View {
   private func submit() async {
     guard let onInvoke else {
       isError = true
-      feedback = "当前上下文不支持提交子系统动作"
+      feedback = L10n.t("extension.sdui.subsystemActionUnsupported")
       return
     }
     var params: [Any] = []
@@ -325,7 +325,7 @@ struct ForgeSDUIFormView: View {
         in: .whitespacesAndNewlines)
       if field.required && raw.isEmpty {
         isError = true
-        feedback = "请填写：\(field.label)"
+        feedback = L10n.t("extension.sdui.requiredField", "\(field.label)")
         return
       }
       if field.kind == "number" {
@@ -335,7 +335,7 @@ struct ForgeSDUIFormView: View {
           params.append(n)
         } else {
           isError = true
-          feedback = "\(field.label) 需为有效数字"
+          feedback = L10n.t("extension.sdui.invalidNumber", "\(field.label)")
           return
         }
       } else {
@@ -350,14 +350,14 @@ struct ForgeSDUIFormView: View {
 
     do {
       _ = try await onInvoke(spec.actionName, params)
-      feedback = "已保存"
+      feedback = L10n.t("extension.renderer.saved")
       for field in spec.fields where field.kind != "select" && field.kind != "timestamp" {
         values[field.name] = field.defaultValue
       }
       onDidSubmit()
     } catch {
       isError = true
-      feedback = "提交失败：\(error.localizedDescription)"
+      feedback = L10n.t("extension.sdui.submitFailed", "\(error.localizedDescription)")
     }
   }
 }
@@ -381,7 +381,7 @@ struct ForgeSDUIChartView: View {
           .font(.system(size: 12.5, weight: .semibold))
       }
       if points.isEmpty {
-        Text("暂无图表数据")
+        Text(L10n.t("extension.sdui.noChartData"))
           .font(.system(size: 11.5))
           .foregroundStyle(.secondary)
       } else {

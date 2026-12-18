@@ -4,11 +4,9 @@ import SwiftUI
 
 struct BrowserPageToolsMenu: View {
   enum Panel: String, CaseIterable, Identifiable {
-    case tools = "工具"
-    case bookmarks = "书签"
-    case history = "历史"
-    case downloads = "下载"
+    case tools, bookmarks, history, downloads
     var id: String { rawValue }
+    var title: String { L10n.t("enum.browserToolsPanel.\(rawValue)") }
   }
 
   @ObservedObject var store: ForgeBrowserStore
@@ -27,7 +25,7 @@ struct BrowserPageToolsMenu: View {
   var body: some View {
     ForgeFlatIconButton(
       systemName: "ellipsis.circle",
-      helpText: "浏览器工具（书签、历史、下载、环境与页面操作）"
+      helpText: L10n.t("browser.pageTools.tooltip")
     ) {
       activePanel = .tools
       isPresented.toggle()
@@ -38,7 +36,7 @@ struct BrowserPageToolsMenu: View {
         ForgeSegmentedControl(
           options: Panel.allCases,
           selection: $activePanel,
-          title: { $0.rawValue }
+          title: { $0.title }
         )
         .padding(.horizontal, 10)
         .padding(.top, 10)
@@ -74,17 +72,17 @@ struct BrowserPageToolsMenu: View {
     VStack(alignment: .leading, spacing: 2) {
       if store.activeTab != nil {
         if let onToggleFindBar {
-          popoverRow(icon: .search, title: "页内查找 (⌘F)") {
+          popoverRow(icon: .search, title: L10n.t("browser.pageTools.findInPage")) {
             isPresented = false
             onToggleFindBar()
           }
         }
-        popoverRow(icon: .fileText, title: "导出当前页为 PDF") {
+        popoverRow(icon: .fileText, title: L10n.t("browser.pageTools.exportPdf")) {
           isPresented = false
           exportActivePagePDF()
         }
         if let urlStr = store.activeTab?.url, let url = URL(string: urlStr), urlStr != "about:blank" {
-          popoverRow(icon: .externalLink, title: "在默认浏览器中打开") {
+          popoverRow(icon: .externalLink, title: L10n.t("browser.pageTools.openInDefaultBrowser")) {
             isPresented = false
             NSWorkspace.shared.open(url)
           }
@@ -92,7 +90,7 @@ struct BrowserPageToolsMenu: View {
       }
 
       if !store.recentlyClosedTabs.isEmpty {
-        popoverRow(icon: .cornerUpLeft, title: "重新打开已关闭标签页 (⌘⇧T)") {
+        popoverRow(icon: .cornerUpLeft, title: L10n.t("browser.pageTools.reopenClosedTab")) {
           isPresented = false
           _ = try? store.reopenLastClosedTab()
         }
@@ -102,7 +100,7 @@ struct BrowserPageToolsMenu: View {
         sectionDivider
 
         HStack(spacing: 6) {
-          Text("缩放")
+          Text(L10n.t("browser.pageTools.zoom"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()
@@ -114,19 +112,19 @@ struct BrowserPageToolsMenu: View {
         .padding(.vertical, 5)
 
         HStack(spacing: 6) {
-          Text("视口")
+          Text(L10n.t("browser.pageTools.viewport"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()
-          compactChip("桌面") {
+          compactChip(L10n.t("browser.pageTools.viewportDesktop")) {
             isPresented = false
             applyViewport("desktop")
           }
-          compactChip("平板") {
+          compactChip(L10n.t("browser.pageTools.viewportTablet")) {
             isPresented = false
             applyViewport("tablet")
           }
-          compactChip("手机") {
+          compactChip(L10n.t("browser.pageTools.viewportMobile")) {
             isPresented = false
             applyViewport("mobile")
           }
@@ -138,7 +136,7 @@ struct BrowserPageToolsMenu: View {
       sectionDivider
 
       HStack {
-        Text("浏览器环境")
+        Text(L10n.t("browser.pageTools.profileSection"))
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
@@ -181,12 +179,12 @@ struct BrowserPageToolsMenu: View {
         .buttonStyle(.plain)
       }
 
-      popoverRow(icon: .trash2, title: "清除当前环境缓存与 Cookie", muted: true) {
+      popoverRow(icon: .trash2, title: L10n.t("browser.pageTools.clearProfileData"), muted: true) {
         isPresented = false
         Task {
           let cleared = await store.clearProfileData(store.activeProfile)
           notice = nil
-          infoNotice = "已清除「\(cleared)」环境的缓存与 Cookie"
+          infoNotice = L10n.t("browser.pageTools.clearedProfileData", "\(cleared)")
         }
       }
     }
@@ -246,7 +244,7 @@ struct BrowserPageToolsMenu: View {
         let res = try await store.exportPDF(tabId: tabId, filename: nil, asBase64: false)
         if let path = res["localPath"] as? String {
           notice = nil
-          infoNotice = "已导出 PDF：\(URL(fileURLWithPath: path).lastPathComponent)"
+          infoNotice = L10n.t("browser.pageTools.exportedPdf", "\(URL(fileURLWithPath: path).lastPathComponent)")
           NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
       } catch {

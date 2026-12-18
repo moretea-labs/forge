@@ -3,6 +3,7 @@ import Foundation
 public enum ForgeExtensionKind: String, Codable, Sendable, Equatable {
   case component
   case subsystem
+  case plugin
 }
 
 public enum ForgeExtensionTier: String, Codable, Sendable, Equatable {

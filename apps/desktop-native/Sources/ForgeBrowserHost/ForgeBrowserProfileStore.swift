@@ -7,10 +7,10 @@ import WebKit
 @MainActor
 public final class ForgeBrowserProfileStore {
   public nonisolated static let builtInProfiles: [(id: String, label: String)] = [
-    ("default", "默认"),
-    ("developer", "开发"),
-    ("growth", "推广"),
-    ("testing", "测试"),
+    ("default", L10n.t("browser.profile.default")),
+    ("developer", L10n.t("browser.profile.development")),
+    ("growth", L10n.t("browser.profile.marketing")),
+    ("testing", L10n.t("browser.profile.testing")),
   ]
 
   private var cache: [String: WKWebsiteDataStore] = [:]

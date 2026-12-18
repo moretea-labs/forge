@@ -1,32 +1,37 @@
 import SwiftUI
 
 enum ActivityFilterTab: String, CaseIterable, Identifiable {
-  case all = "全部"
-  case running = "推进中"
-  case delivered = "已交付"
+  case all, running, delivered
   var id: String { rawValue }
+  var title: String { L10n.t("enum.activityFilterTab.\(rawValue)") }
 }
 
 /// Compact floating task list shown on hovering the global top-right Activity icon.
 struct ActivityHoverTaskPopover: View {
   let items: [DetaillessActivityItem]
+  var isBusy: Bool = false
+  var liveActivityTitle: String? = nil
   let onSelectItem: (DetaillessActivityItem) -> Void
   let onOpenPanel: () -> Void
   @Environment(\.forgeTheme) private var theme
 
+  private var activeCount: Int {
+    items.count + (isBusy ? 1 : 0)
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 6) {
-        Text("活动任务")
+        Text(L10n.t("activity.executingTitle"))
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
-        if !items.isEmpty {
-          Text("\(items.count)")
+        if activeCount > 0 {
+          Text("\(activeCount)")
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
         }
         Spacer()
-        Button("全部面板") {
+        Button(L10n.t("activityCorner.allPanels")) {
           onOpenPanel()
         }
         .buttonStyle(.forgeGhost)
@@ -38,12 +43,12 @@ struct ActivityHoverTaskPopover: View {
         .fill(theme.strokes.hairline.color)
         .frame(height: 0.5)
 
-      if items.isEmpty {
+      if !isBusy && items.isEmpty {
         ForgeCard(style: .inset, horizontalPadding: 10, verticalPadding: 9) {
           HStack(spacing: 7) {
             ForgeIcon(systemName: "checkmark.circle", size: 11.5)
               .foregroundStyle(theme.ink.tertiary.color)
-            Text("当前暂无推进中或待确认的任务")
+            Text(L10n.t("activity.emptyRunning"))
               .font(.system(size: 11.5))
               .foregroundStyle(theme.ink.secondary.color)
           }
@@ -52,6 +57,25 @@ struct ActivityHoverTaskPopover: View {
       } else {
         ForgeScrollView {
           LazyVStack(alignment: .leading, spacing: 2) {
+            if isBusy {
+              Button {
+                onOpenPanel()
+              } label: {
+                HStack(alignment: .center, spacing: 8) {
+                  ProgressView().controlSize(.mini)
+                  Text(liveActivityTitle ?? L10n.t("activity.currentChatRunning"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.ink.primary.color)
+                    .lineLimit(1)
+                  Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .forgeHoverFill(cornerRadius: 7)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
             ForEach(items.prefix(12)) { item in
               Button {
                 onSelectItem(item)
@@ -149,7 +173,7 @@ struct ActivityCornerPanelView: View {
     self.onContinueInBot = onContinueInBot
   }
 
-  @State private var filter: ActivityFilterTab = .all
+  @State private var filter: ActivityFilterTab = .running
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
@@ -164,13 +188,17 @@ struct ActivityCornerPanelView: View {
     return globalExtra.isEmpty ? scoped : scoped + globalExtra
   }
 
+  private func isExecuting(_ item: DetaillessActivityItem) -> Bool {
+    item.actuallyRunning || item.status == .running || item.status == .queued
+  }
+
   private func filteredItems(from all: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
       switch filter {
       case .all:
         return all
       case .running:
-        return all.filter { $0.actuallyRunning }
+        return all.filter { isExecuting($0) }
       case .delivered:
         return all.filter { $0.status == .delivered }
       }
@@ -196,28 +224,28 @@ struct ActivityCornerPanelView: View {
     }()
     VStack(spacing: 0) {
       HStack(spacing: 6) {
-        Text("活动")
+        Text(L10n.t("shell.context.activity"))
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         if let onReturnToMessage {
-          Button("返回原消息") {
+          Button(L10n.t("activityCorner.backToOriginalMessage")) {
             onReturnToMessage()
           }
           .buttonStyle(.forgeGhost)
         }
-        Button("全部任务") {
+        Button(L10n.t("activityCorner.allTasks")) {
           onClose()
           ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
         }
         .buttonStyle(.forgeGhost)
-        ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切换到检查栏 (⌘⌥I)") {
+        ForgeFlatIconButton(systemName: "sidebar.right", helpText: L10n.t("activityCorner.switchToInspector")) {
           ForgeWindowRouter.shared.send(.toggleInspector)
         }
-        ForgeFlatIconButton(systemName: "globe", helpText: "切换到浏览器栏 (⌘⇧B)") {
+        ForgeFlatIconButton(systemName: "globe", helpText: L10n.t("activityCorner.switchToBrowser")) {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }
-        ForgeFlatIconButton(systemName: "xmark", helpText: "关闭活动面板") {
+        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("activityCorner.closePanel")) {
           onClose()
         }
       }
@@ -229,7 +257,7 @@ struct ActivityCornerPanelView: View {
         .frame(height: 0.5)
 
       VStack(alignment: .leading, spacing: 10) {
-        ForgeSearchField(placeholder: "筛选任务标题、编号或阻塞…", text: $searchQuery)
+        ForgeSearchField(placeholder: L10n.t("activityCorner.filterPlaceholder"), text: $searchQuery)
 
         HStack(spacing: 4) {
           ForEach(ActivityFilterTab.allCases, id: \.self) { tab in
@@ -237,7 +265,7 @@ struct ActivityCornerPanelView: View {
             Button {
               filter = tab
             } label: {
-              Text(tab.rawValue)
+              Text(tab.title)
                 .font(.system(size: 11.5, weight: active ? .medium : .regular))
                 .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
                 .padding(.horizontal, 8)
@@ -262,7 +290,7 @@ struct ActivityCornerPanelView: View {
 
       ForgeScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          if let live = liveActivity {
+          if let live = liveActivity, isBusy || filter != .running {
             VStack(alignment: .leading, spacing: 6) {
               HStack(spacing: 6) {
                 if isBusy {
@@ -270,7 +298,7 @@ struct ActivityCornerPanelView: View {
                 } else {
                   ForgeStatusDot(status: .delivered)
                 }
-                Text(live.lastActivity ?? live.phase ?? "当前对话执行")
+                Text(live.lastActivity ?? live.phase ?? L10n.t("activityCorner.currentChatExecution"))
                   .font(.system(size: 12, weight: .medium))
                   .foregroundStyle(theme.ink.primary.color)
                 Spacer()
@@ -306,10 +334,18 @@ struct ActivityCornerPanelView: View {
           }
 
           if filtered.isEmpty {
-            Text("当前筛选下暂无任务记录")
-              .font(.system(size: 12))
-              .foregroundStyle(theme.ink.tertiary.color)
-              .padding(.vertical, 16)
+            VStack(alignment: .leading, spacing: 8) {
+              Text(filter == .running ? L10n.t("activity.emptyRunningFilter") : L10n.t("activityCorner.noFilteredTasks"))
+                .font(.system(size: 12))
+                .foregroundStyle(theme.ink.tertiary.color)
+              if filter == .running && !all.isEmpty {
+                Button(L10n.t("activity.viewAllTasks")) {
+                  filter = .all
+                }
+                .buttonStyle(.forgeGhost)
+              }
+            }
+            .padding(.vertical, 16)
           } else {
             LazyVStack(alignment: .leading, spacing: 6) {
               ForEach(filtered) { item in
@@ -344,12 +380,12 @@ struct ActivityCornerPanelView: View {
                           .font(.system(size: 10.5, design: .monospaced))
                           .foregroundStyle(theme.ink.tertiary.color)
                         Spacer()
-                        Button("在任务中查看") {
+                        Button(L10n.t("activityCorner.viewInTasks")) {
                           onClose()
                           ForgeWindowRouter.shared.openTaskItem(item.requirementId)
                         }
                         .buttonStyle(.forgeGhost)
-                        Button("在对话中继续") {
+                        Button(L10n.t("activityCorner.continueInChat")) {
                           onContinueInBot(item.id)
                         }
                         .buttonStyle(.forgeGhost)
@@ -386,6 +422,22 @@ struct ActivityCornerPanelView: View {
       try? await Task.sleep(for: .milliseconds(100))
       guard !Task.isCancelled else { return }
       debouncedSearchQuery = trimmed
+    }
+    .onAppear {
+      if let selectedItemId,
+        let matched = allItems.first(where: { $0.id == selectedItemId }),
+        !isExecuting(matched)
+      {
+        filter = .all
+      }
+    }
+    .onChange(of: selectedItemId) { nextId in
+      if let nextId,
+        let matched = allItems.first(where: { $0.id == nextId }),
+        !isExecuting(matched)
+      {
+        filter = .all
+      }
     }
     .task {
       await onRefreshAutopilot()

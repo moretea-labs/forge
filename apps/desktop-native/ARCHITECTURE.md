@@ -34,7 +34,7 @@
 ## 双语国际化与禁止硬编码规范（`zh-Hans` / `en`）
 
 - **禁止新增硬编码 UI 文案**：所有用户可见字符串（标题、按钮、菜单、占位符、Tooltip、状态标签、空态、错误提示）必须通过 `L10n.t("domain.key")` 或带格式参数的 `L10n.t("domain.key", arg...)` 引用，严禁在 Swift 源码中直接写死中文或英文界面文案。
-- **双语资源 1:1 对齐**：新增或修改任何文案 Key 时，必须在 `Sources/ForgeNative/Resources/zh-Hans.lproj/Localizable.strings` 与 `Sources/ForgeNative/Resources/en.lproj/Localizable.strings` 中同步维护成对条目，禁止空值、重复 Key 或单语缺漏；Key 统一采用小写点分域命名（`common.*`、`nav.*`、`settings.*`、`sidebar.*`、`shell.*`、`palette.*`、`menubar.*`、`bot.*`、`agent.*`、`tasks.*`、`workflow.*`、`extensions.*`、`browser.*`）。
+- **双语资源 1:1 对齐**：新增或修改任何文案 Key 时，必须在 `Sources/ForgeLocalization/Resources/zh-Hans.lproj/Localizable.strings` 与 `Sources/ForgeLocalization/Resources/en.lproj/Localizable.strings` 中同步维护成对条目，禁止空值、重复 Key 或单语缺漏；Key 统一采用小写点分域命名（`common.*`、`nav.*`、`settings.*`、`sidebar.*`、`shell.*`、`palette.*`、`menubar.*`、`bot.*`、`agent.*`、`tasks.*`、`workflow.*`、`extensions.*`、`browser.*`）。
 - **实时语言切换与枚举设计**：界面语言由 `ForgeLanguageStore.shared`（支持「跟随系统 / 简体中文 / English」，经 `\.locale` 与 `\.forgeLocaleId` 环境值透传）实时驱动，切换无需重启；枚举类（如 `SettingsTab`、`CommandPaletteCategory`、`DetaillessDestination`）的 `rawValue` 必须使用稳定 ASCII 标识符，展示文案统一通过计算属性 `title` 读取 `L10n.t(...)`。
 - **测试写法与自动防回退门禁**：契约测试不得通过 `source.contains("中文文案")` 断言硬编码字面量，应改为校验本地化 Key 或运行时 `L10n.t(..., language: .zhHans / .en)` 解析结果。`ForgeLocalizationTests` 强制校验中英双表 100% 键一致性与运行时切换；`ForgeArchitectureGovernanceTests.testHardcodedChineseStringLiteralRatchet` 为只降不升棘轮门禁，每次存量迁移后必须同步下调上限直至清零。
 

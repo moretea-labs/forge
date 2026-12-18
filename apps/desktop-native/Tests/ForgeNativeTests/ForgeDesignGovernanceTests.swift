@@ -393,7 +393,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     XCTAssertTrue(workflowsSource.contains("uninstallWorkflow"))
     XCTAssertFalse(workflowsSource.contains("allowAutoLogin"))
     XCTAssertFalse(workflowSheetsSource.contains("allowAutoLogin"))
-    XCTAssertTrue(workflowsSource.contains("清空搜索"))
+    XCTAssertTrue(workflowsSource.contains("common.clearSearch"))
 
     XCTAssertFalse(settingsSource.contains("allowAutoLogin"))
     XCTAssertFalse(settingsSource.contains("requireApprovalBeforeExternalWrite"))
@@ -562,7 +562,7 @@ final class ForgeDesignGovernanceTests: XCTestCase {
     let knowledge = try String(
       contentsOf: sourceRoot.appendingPathComponent("UI/KnowledgeWorkspaceView.swift"),
       encoding: .utf8)
-    XCTAssertTrue(knowledge.contains(#"title: "知识""#))
+    XCTAssertTrue(knowledge.contains(#"title: L10n.t("nav.knowledge")"#))
     XCTAssertFalse(knowledge.contains(#"Text("记忆库")"#))
     XCTAssertTrue(knowledge.contains("localizedScopeLabel"))
   }

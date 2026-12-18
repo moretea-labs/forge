@@ -8,7 +8,7 @@ final class ForgeLocalizationTests: XCTestCase {
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
-      .appendingPathComponent("Sources/ForgeNative/Resources")
+      .appendingPathComponent("Sources/ForgeLocalization/Resources")
   }
 
   private func parseStringsFile(at url: URL) throws -> (dict: [String: String], duplicates: [String]) {

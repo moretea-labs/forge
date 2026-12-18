@@ -1,10 +1,9 @@
 import SwiftUI
 
 enum RequirementViewMode: String, CaseIterable, Identifiable {
-  case tree = "列表"
-  case board = "看板"
-  case canvas = "画布"
+  case tree, board, canvas
   var id: String { rawValue }
+  var title: String { L10n.t("enum.requirementViewMode.\(rawValue)") }
 }
 
 struct RequirementDisplayItem: Identifiable {
@@ -21,12 +20,10 @@ struct RequirementDisplayItem: Identifiable {
 }
 
 private enum RequirementBoardColumn: String, CaseIterable, Identifiable {
-  case backlog = "待规划"
-  case running = "推进中"
-  case attention = "待确认"
-  case delivered = "已交付"
+  case backlog, running, attention, delivered
 
   var id: String { rawValue }
+  var title: String { L10n.t("enum.requirementBoardColumn.\(rawValue)") }
 
   var statusTone: ForgeTaskStatus {
     switch self {
@@ -78,7 +75,7 @@ struct RequirementKanbanBoardView: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 7) {
         ForgeStatusDot(status: column.statusTone, size: 7)
-        Text(column.rawValue)
+        Text(column.title)
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Text("\(items.count)")
@@ -89,7 +86,7 @@ struct RequirementKanbanBoardView: View {
       .padding(.horizontal, 4)
 
       if items.isEmpty {
-        Text("暂无")
+        Text(L10n.t("requirementBoard.none"))
           .font(.system(size: 12))
           .foregroundStyle(theme.ink.tertiary.color)
           .frame(maxWidth: .infinity, minHeight: 72, alignment: .center)
@@ -139,12 +136,12 @@ struct RequirementKanbanBoardView: View {
 
       HStack(spacing: 8) {
         if item.childCount > 0 {
-          Text("\(item.childCount) 子任务")
+          Text(L10n.t("requirementBoard.subtasksCount", "\(item.childCount)"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
         if item.planCount > 0 {
-          Text("\(item.planCount) 计划")
+          Text(L10n.t("requirementBoard.plansCount", "\(item.planCount)"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -155,10 +152,10 @@ struct RequirementKanbanBoardView: View {
             .lineLimit(1)
         }
         Spacer()
-        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
+        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: L10n.t("agentActivityStrip.viewActivity")) {
           onOpenActivity(item.activity?.id ?? item.record.recordId)
         }
-        ForgeFlatIconButton(systemName: "arrow.up.right", helpText: "让 Bot 推进") {
+        ForgeFlatIconButton(systemName: "arrow.up.right", helpText: L10n.t("requirementBoard.advanceWithBot")) {
           onContinueInBot(item)
         }
       }

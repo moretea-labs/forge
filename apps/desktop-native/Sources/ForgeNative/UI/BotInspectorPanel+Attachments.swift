@@ -16,22 +16,22 @@ extension BotInspectorPanel {
     }()
     return VStack(alignment: .leading, spacing: 12) {
       HStack {
-        ForgeSectionHeader("待发送图片", count: pendingImages.count)
+        ForgeSectionHeader(L10n.t("botInspectorAttachments.pendingImages"), count: pendingImages.count)
         Spacer()
         if pendingImages.count > 1 {
-          Button("清空") {
+          Button(L10n.t("common.clearShort")) {
             model.pendingImageURLs = []
           }
           .buttonStyle(.forgeGhost)
         }
-        Button("添加图片") {
+        Button(L10n.t("botInspectorAttachments.addImage")) {
           onChooseImages()
         }
         .buttonStyle(.forgeGhost)
       }
 
       if pendingImages.isEmpty {
-        ForgeInlineEmptyNotice("暂无待发送图片")
+        ForgeInlineEmptyNotice(L10n.t("botInspectorAttachments.noPendingImages"))
       } else {
         ForgeListContainer {
           ForEach(Array(pendingImages.enumerated()), id: \.offset) { idx, url in
@@ -44,7 +44,7 @@ extension BotInspectorPanel {
                   .foregroundStyle(theme.ink.primary.color)
                   .lineLimit(1)
                 Spacer()
-                Button("移除") {
+                Button(L10n.t("botInspectorAttachments.remove")) {
                   model.removePendingImage(url)
                 }
                 .buttonStyle(.forgeGhost)
@@ -55,22 +55,22 @@ extension BotInspectorPanel {
       }
 
       HStack {
-        ForgeSectionHeader("待发送文件", count: pendingContexts.count)
+        ForgeSectionHeader(L10n.t("botInspectorAttachments.pendingFiles"), count: pendingContexts.count)
         Spacer()
         if pendingContexts.count > 1 {
-          Button("清空") {
+          Button(L10n.t("common.clearShort")) {
             model.pendingContextPaths = []
           }
           .buttonStyle(.forgeGhost)
         }
-        Button("添加文件") {
+        Button(L10n.t("botInspectorAttachments.addFile")) {
           onChooseContextFiles()
         }
         .buttonStyle(.forgeGhost)
       }
 
       if pendingContexts.isEmpty {
-        ForgeInlineEmptyNotice("暂无待发送文件")
+        ForgeInlineEmptyNotice(L10n.t("botInspectorAttachments.noPendingFiles"))
       } else {
         ForgeListContainer {
           ForEach(Array(pendingContexts.enumerated()), id: \.offset) { idx, path in
@@ -90,7 +90,7 @@ extension BotInspectorPanel {
                     .truncationMode(.middle)
                 }
                 Spacer()
-                Button("移除") {
+                Button(L10n.t("botInspectorAttachments.remove")) {
                   model.removePendingContextPath(path)
                 }
                 .buttonStyle(.forgeGhost)
@@ -101,7 +101,7 @@ extension BotInspectorPanel {
       }
 
       if !sentPaths.isEmpty {
-        ForgeSectionHeader("本对话已引用文件", count: sentPaths.count)
+        ForgeSectionHeader(L10n.t("botInspectorAttachments.referencedFiles"), count: sentPaths.count)
         ForgeListContainer {
           ForEach(Array(sentPaths.enumerated()), id: \.offset) { idx, path in
             let exists = existingSentPaths.contains(path)
@@ -114,7 +114,7 @@ extension BotInspectorPanel {
                       .foregroundStyle(theme.ink.primary.color)
                       .lineLimit(1)
                     if !exists {
-                      ForgeMetaBadge(text: "已失效", tone: .caution)
+                      ForgeMetaBadge(text: L10n.t("botInspectorAttachments.expired"), tone: .caution)
                     }
                   }
                   Text(path)
@@ -129,7 +129,7 @@ extension BotInspectorPanel {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                   }
                   .buttonStyle(.forgeGhost)
-                  Button("下载") {
+                  Button(L10n.t("enum.browserToolsPanel.downloads")) {
                     let src = URL(fileURLWithPath: path)
                     let panel = NSSavePanel()
                     panel.nameFieldStringValue = src.lastPathComponent

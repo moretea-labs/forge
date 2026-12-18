@@ -291,7 +291,7 @@ struct BotChatView: View {
                         Circle()
                           .fill(theme.semantic.accent.color.opacity(0.75))
                           .frame(width: 5, height: 5)
-                        Text("已追加 · 紧随当前回复送达")
+                        Text(L10n.t("agentSession.queuedAfterReply"))
                           .font(.system(size: 10.5, weight: .medium))
                           .foregroundStyle(theme.ink.tertiary.color)
                       }
@@ -391,7 +391,7 @@ struct BotChatView: View {
         .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: showProjectPopover)
         .task {
           if model.userRequests.isEmpty {
-            await model.loadUserRequests()
+            await model.loadUserRequests(includeAllProjects: true)
           }
         }
         .sheet(isPresented: $creatingBotSheet) {

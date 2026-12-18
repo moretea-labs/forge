@@ -11,11 +11,11 @@ enum UsageDateRange: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .today: return "今日"
-    case .last7Days: return "7天"
-    case .last30Days: return "30天"
-    case .all: return "全部"
-    case .custom: return "自定义"
+    case .today: return L10n.t("analytics.range.today")
+    case .last7Days: return L10n.t("analytics.range.days7")
+    case .last30Days: return L10n.t("analytics.range.days30")
+    case .all: return L10n.t("common.all")
+    case .custom: return L10n.t("appearance.preset.custom")
     }
   }
 }
@@ -31,16 +31,16 @@ enum UsageDimension: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .workMode: return "工作模式"
+    case .workMode: return L10n.t("analytics.dimension.workMode")
     case .bot: return "Bot"
-    case .model: return "模型"
-    case .provider: return "厂商"
-    case .date: return "日期"
+    case .model: return L10n.t("analytics.dimension.model")
+    case .provider: return L10n.t("analytics.dimension.provider")
+    case .date: return L10n.t("analytics.dimension.date")
     }
   }
 
   var breakdownLabel: String {
-    "按\(title)"
+    L10n.t("analytics.dimension.groupBy", "\(title)")
   }
 }
 
@@ -53,7 +53,7 @@ enum UsageChartMetric: String, CaseIterable, Identifiable, Sendable {
   var title: String {
     switch self {
     case .tokens: return "Token"
-    case .messages: return "请求"
+    case .messages: return L10n.t("analytics.metric.requests")
     }
   }
 }
@@ -68,10 +68,10 @@ enum UsageWorkMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 
   var title: String {
     switch self {
-    case .autoRoute: return "Auto 路由"
-    case .botMode: return "Bot 对话"
-    case .agentMode: return "Agent 执行"
-    case .preferencePin: return "偏好/锁定"
+    case .autoRoute: return L10n.t("analytics.engine.autoRouting")
+    case .botMode: return L10n.t("analytics.mode.botChat")
+    case .agentMode: return L10n.t("analytics.mode.agentRun")
+    case .preferencePin: return L10n.t("analytics.routing.preferredOrLocked")
     }
   }
 

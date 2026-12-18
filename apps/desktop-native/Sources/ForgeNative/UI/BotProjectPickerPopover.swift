@@ -114,7 +114,7 @@ struct BotProjectPickerPopover: View {
     return VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 6) {
         HStack(spacing: 6) {
-          TextField("搜索项目…", text: $projectSearchQuery)
+          TextField(L10n.t("botProjectPicker.searchProjects"), text: $projectSearchQuery)
             .textFieldStyle(.plain)
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.primary.color)
@@ -122,7 +122,7 @@ struct BotProjectPickerPopover: View {
             Button {
               projectSearchQuery = ""
             } label: {
-              Text("清空")
+              Text(L10n.t("common.clearShort"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(theme.ink.tertiary.color)
             }
@@ -151,7 +151,7 @@ struct BotProjectPickerPopover: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("添加本地工作区")
+        .help(L10n.t("sidebar.addLocalWorkspaceHelp"))
       }
       .padding(.bottom, 4)
 
@@ -164,10 +164,10 @@ struct BotProjectPickerPopover: View {
       } label: {
         HStack(spacing: 8) {
           VStack(alignment: .leading, spacing: 1) {
-            Text("助手模式")
+            Text(L10n.t("botProjectPicker.assistantMode"))
               .font(.system(size: 12, weight: activeRepoId == nil ? .medium : .regular))
               .foregroundStyle(theme.ink.primary.color)
-            Text("自动识别工作目录")
+            Text(L10n.t("botProjectPicker.autoDetectDirectory"))
               .font(.system(size: 10.5))
               .foregroundStyle(theme.ink.tertiary.color)
           }
@@ -195,7 +195,7 @@ struct BotProjectPickerPopover: View {
           .padding(.vertical, 4)
 
         if filteredProjects.isEmpty {
-          Text("无匹配项目")
+          Text(L10n.t("botProjectPicker.noMatchingProjects"))
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.horizontal, 9)
@@ -224,7 +224,7 @@ struct BotProjectPickerPopover: View {
                           )
                           .lineLimit(1)
                         if !proj.isGitRepository {
-                          Text("目录")
+                          Text(L10n.t("botProjectPicker.directory"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(theme.ink.tertiary.color)
                             .padding(.horizontal, 4)
@@ -303,7 +303,7 @@ struct BotProjectPickerPopover: View {
           Button {
             showHiddenProjects.toggle()
           } label: {
-            Text(showHiddenProjects ? "收起已隐藏项目" : "显示已隐藏 (\(hiddenCount))")
+            Text(showHiddenProjects ? L10n.t("botProjectPicker.hideHiddenProjects") : L10n.t("botProjectPicker.showHiddenCount", "\(hiddenCount)"))
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(.horizontal, 9)
@@ -325,7 +325,7 @@ struct BotProjectPickerPopover: View {
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
-    panel.prompt = "添加工作区"
+    panel.prompt = L10n.t("botProjectPicker.addWorkspace")
     if panel.runModal() == .OK, let url = panel.url {
       onRegisterFolder(url.path)
     }

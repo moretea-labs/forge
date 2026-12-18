@@ -124,13 +124,13 @@ extension NativeWorkspace {
       selectedProjectId == projectId, projectRepositoryId == repoId,
       checkoutId == targetCheckoutId
     else { return true }
-    let label = kind.rawValue == "requirement" ? "任务" : "计划"
+    let label = kind.rawValue == "requirement" ? L10n.t("nav.requirements") : L10n.t("workspace.semanticRecord.plan")
     guard
       let record = records.first(where: {
         $0.recordId == recordId && $0.kind.rawValue == kind.rawValue
       })
     else {
-      error = "\(label)写入已确认，但项目\(label)列表尚未读回。请刷新核对，不要重复提交。"
+      error = L10n.t("workspace.semanticRecord.writeConfirmedListPending", "\(label)", "\(label)")
       return false
     }
     await openRecord(record.id)
@@ -149,7 +149,7 @@ extension NativeWorkspace {
         contextStillCurrent: contextStillCurrent, readbackConfirmed: readbackConfirmed
       )
     else {
-      error = "\(label)写入已确认，但列表或详情尚未同步到新修订版本。请刷新核对，不要重复提交。"
+      error = L10n.t("workspace.semanticRecord.writeConfirmedSyncPending", "\(label)")
       return false
     }
     return true
@@ -172,13 +172,13 @@ extension NativeWorkspace {
   func openProjectTasks(projectId: String, repositoryId: String? = nil) async {
     clearProjectDetailReturnContext()
     guard !busy else {
-      error = "请先停止正在运行的会话，再切换项目。"
+      error = L10n.t("workspace.project.stopSessionBeforeSwitch")
       return
     }
     guard let project = semanticProjects.first(where: { $0.projectId == projectId }),
       Self.projectDetailRequirementScopeIsValid(project: project, repositoryId: repositoryId)
     else {
-      error = "项目或仓库范围已失效，请刷新项目详情后重试。"
+      error = L10n.t("workspace.semanticRecord.scopeInvalidated")
       return
     }
     let contextChanged = Self.projectNavigationContextChanged(
@@ -215,14 +215,14 @@ extension NativeWorkspace {
     )
     if zenRefinementActive && contextChanged {
       _ = rejectConversationMutationDuringZenRefinement()
-      return error ?? "自动精化进行中，请先按 Esc 停止后再切换项目。"
+      return error ?? L10n.t("workspace.semanticRecord.stopAutoRefineBeforeProjectSwitch")
     }
     clearProjectDetailReturnContext()
     let sourceEntry = currentNavigationEntry
     guard let project = semanticProjects.first(where: { $0.projectId == projectId }),
       Self.projectDetailRequirementScopeIsValid(project: project, repositoryId: repositoryId)
     else {
-      return "该任务不属于所选活动项目，或项目已归档。请刷新项目详情后重试。"
+      return L10n.t("workspace.semanticRecord.taskOutsideActiveProject")
     }
     let pushedOrigin = Self.shouldPushNavigationOrigin(
       currentPage: page, targetPage: .requirement, contextChanged: contextChanged,
@@ -242,7 +242,7 @@ extension NativeWorkspace {
     await selectSemanticProject(
       projectId, repositoryId: repositoryId, projectScope: repositoryId == nil)
     guard selectedProjectId == projectId, projectRepositoryId == repositoryId else {
-      return fail("项目或仓库范围切换未完成，请刷新项目详情后重试。")
+      return fail(L10n.t("workspace.semanticRecord.scopeSwitchIncomplete"))
     }
     if !contextChanged
       && !records.contains(where: { $0.kind == .requirement && $0.recordId == requirementId })
@@ -250,19 +250,19 @@ extension NativeWorkspace {
       await loadPage()
     }
     guard selectedProjectId == projectId, projectRepositoryId == repositoryId else {
-      return fail("项目范围在读取期间发生变化，请刷新项目详情后重试。")
+      return fail(L10n.t("workspace.semanticRecord.scopeChangedDuringRead"))
     }
     guard
       let record = records.first(where: { $0.kind == .requirement && $0.recordId == requirementId })
     else {
-      return fail("当前项目范围内暂时找不到该任务。请刷新项目详情后重试。")
+      return fail(L10n.t("workspace.semanticRecord.taskNotFoundInScope"))
     }
     await openRecord(record.id)
     guard selectedProjectId == projectId, projectRepositoryId == repositoryId,
       selectedRecord == record.id,
       case .requirement(let detail) = recordDetail, detail.requirementId == requirementId
     else {
-      return fail(error ?? "任务详情尚未成功读取。请保留项目详情并重试。")
+      return fail(error ?? L10n.t("workspace.semanticRecord.taskDetailsLoadFailed"))
     }
     if preserveSource {
       projectDetailReturnContext = NativeProjectDetailReturnContext(
@@ -322,11 +322,11 @@ extension NativeWorkspace {
       return projectId
     }
     if selectedProjectId == nil {
-      error = "请先选择项目。"
+      error = L10n.t("workspace.autopilot.selectProjectFirst")
     } else if semanticProject == nil {
-      error = "项目状态尚未确认，请刷新项目列表后重试。"
+      error = L10n.t("workspace.semanticRecord.projectStatusUnconfirmed")
     } else {
-      error = "当前项目已归档，不能修改任务。请先恢复项目或切换到活动项目。"
+      error = L10n.t("workspace.semanticRecord.projectArchivedReadOnly")
     }
     return nil
   }
@@ -377,7 +377,7 @@ extension NativeWorkspace {
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanTitle.isEmpty, !cleanOutcome.isEmpty else {
-      error = "Requirement 标题和目标不能为空。"
+      error = L10n.t("workspace.semanticRecord.requirementTitleAndGoalRequired")
       return nil
     }
     let id = Self.semanticRecordId(prefix: "REQ")
@@ -399,7 +399,7 @@ extension NativeWorkspace {
           createProjectRoot: createProjectRoot
         )
       else {
-        error = "项目根任务或上级任务状态已变化，请刷新项目后重试。"
+        error = L10n.t("workspace.semanticRecord.parentTaskStateChanged")
         _ = await refreshSemanticProjects()
         return nil
       }
@@ -443,7 +443,7 @@ extension NativeWorkspace {
       else { return id }
       guard let record = records.first(where: { $0.kind == .requirement && $0.recordId == id })
       else {
-        self.error = "Requirement 已创建并收到确认，但项目任务列表尚未回读该记录。请刷新核对，不要重复创建。"
+        self.error = L10n.t("workspace.semanticRecord.requirementCreatedReadbackPending")
         return id
       }
       await openRecord(record.id)

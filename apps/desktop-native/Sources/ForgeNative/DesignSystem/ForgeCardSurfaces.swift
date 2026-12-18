@@ -53,7 +53,7 @@ struct ForgeInlineNoticeBanner: View {
           .frame(width: 20, height: 20)
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("关闭提示")
+      .accessibilityLabel(L10n.t("designSystem.card.dismissNotice"))
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 7)

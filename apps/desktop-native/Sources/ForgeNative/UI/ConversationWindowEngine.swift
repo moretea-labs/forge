@@ -24,7 +24,7 @@ enum ConversationKeyNodeIndexer {
       let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
       if msg.role == "user" {
         guard !trimmed.isEmpty || !(msg.attachmentNames ?? []).isEmpty else { continue }
-        let label = trimmed.isEmpty ? "附件消息" : singleLineSummary(trimmed, limit: 42)
+        let label = trimmed.isEmpty ? L10n.t("conversationWindow.attachmentMessage") : singleLineSummary(trimmed, limit: 42)
         result.append(
           ConversationKeyNode(
             id: msg.id,
@@ -42,7 +42,7 @@ enum ConversationKeyNodeIndexer {
           || msg.requirementId != nil
           || trimmed.count >= 240
         guard isMilestone, !trimmed.isEmpty || tools > 0 else { continue }
-        let fallback = tools > 0 ? "完成 \(tools) 项工具执行" : "关键回复"
+        let fallback = tools > 0 ? L10n.t("conversationWindow.completedToolCalls", "\(tools)") : L10n.t("conversationWindow.keyReply")
         let label = trimmed.isEmpty ? fallback : singleLineSummary(trimmed, limit: 42)
         result.append(
           ConversationKeyNode(

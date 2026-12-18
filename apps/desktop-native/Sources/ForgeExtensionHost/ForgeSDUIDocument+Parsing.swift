@@ -224,7 +224,7 @@ extension ForgeSDUIDocument {
       return parseTableNode(dict)
 
     case "progress", "status_bar", "meter":
-      let label = stringValue(dict["label"]) ?? stringValue(dict["title"]) ?? "进度"
+      let label = stringValue(dict["label"]) ?? stringValue(dict["title"]) ?? L10n.t("enum.botInspectorTab.progress")
       let value = doubleValue(dict["value"]) ?? 0
       let maxVal = max(0.0001, doubleValue(dict["max"]) ?? 100)
       let detail = stringValue(dict["detail"]) ?? stringValue(dict["subtitle"])

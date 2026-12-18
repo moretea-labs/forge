@@ -70,7 +70,7 @@ struct WorkflowCanvasFlowView: View {
           onControlSchedule: onControlSchedule,
           onCreateScheduleForWorkflow: { wf in
             onContinueInBot(
-              "请为工作流 `\(wf.workflowId)`（\(wf.displayTitle)）创建一个定时任务（Schedule），先向我确认执行周期。")
+              L10n.t("workflow.canvas.createSchedulePrompt", "\(wf.workflowId)", "\(wf.displayTitle)"))
           },
           onOpenAllSchedules: {
             onOpenAllSchedules?()
@@ -103,14 +103,14 @@ struct WorkflowCanvasFlowView: View {
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(1)
-          Text("展开自节点 \(nodeId) → \(childWorkflowId)")
+          Text(L10n.t("workflow.canvas.expandedFromNode", "\(nodeId)", "\(childWorkflowId)"))
             .font(.system(size: 10.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(1)
         }
         Spacer()
         if let childWf = expandedChildWorkflow {
-          Button("切为主画布") {
+          Button(L10n.t("workflow.canvas.makeMainCanvas")) {
             onFocusWorkflow(childWf)
           }
           .buttonStyle(.forgeGhost)
@@ -126,7 +126,7 @@ struct WorkflowCanvasFlowView: View {
             .forgeHoverFill(cornerRadius: 6)
         }
         .buttonStyle(.plain)
-        .help("收起子工作流")
+        .help(L10n.t("workflow.canvas.collapseSubworkflow"))
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
@@ -153,15 +153,15 @@ struct WorkflowCanvasFlowView: View {
         VStack(spacing: 12) {
           ForgeIcon(.alertTriangle, size: 22)
             .foregroundStyle(theme.semantic.decision.color)
-          Text("子工作流尚未安装")
+          Text(L10n.t("workflow.canvas.subworkflowNotInstalled"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Text(childWorkflowId)
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.secondary.color)
-          Button("让 Bot 创建或安装") {
+          Button(L10n.t("workflow.canvas.askBotToCreateOrInstall")) {
             onContinueInBot(
-              "工作流 `\(workflow.workflowId)` 引用了子工作流 `\(childWorkflowId)`，请帮我检查并安装或生成该子工作流。")
+              L10n.t("workflow.canvas.installSubworkflowPrompt", "\(workflow.workflowId)", "\(childWorkflowId)"))
           }
           .buttonStyle(.forgePrimary)
         }

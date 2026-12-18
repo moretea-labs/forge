@@ -50,11 +50,11 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       .deletingLastPathComponent()
       .appendingPathComponent("Sources/ForgeNative/UI/BotInspectorCapabilitiesTab.swift")
     let source = try String(contentsOf: capPath, encoding: .utf8)
-    XCTAssertTrue(source.contains("Agents（自定义角色）"))
+    XCTAssertTrue(source.contains("botInspectorCapabilities.agentsCustomRoles"))
     XCTAssertTrue(source.contains("model.consultAgentProfile(profile)"))
-    XCTAssertTrue(source.contains("Hooks（钩子路由）"))
-    XCTAssertTrue(source.contains("执行器（Executors）"))
-    XCTAssertTrue(source.contains("MCP / 工具面"))
+    XCTAssertTrue(source.contains("botInspectorCapabilities.hooksRouting"))
+    XCTAssertTrue(source.contains("botInspectorCapabilities.executors"))
+    XCTAssertTrue(source.contains("botInspectorCapabilities.mcpToolsSurface"))
   }
 
   func testUsageWorkspaceIncludesProjectBreakdownAndReceiptCoverage() throws {
@@ -64,9 +64,9 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       .deletingLastPathComponent()
       .appendingPathComponent("Sources/ForgeNative/UI/UsageBreakdownSection.swift")
     let source = try String(contentsOf: libPath, encoding: .utf8)
-    XCTAssertTrue(source.contains("按项目用量分布"))
-    XCTAssertTrue(source.contains("回执覆盖"))
-    XCTAssertTrue(source.contains("无用量回执"))
+    XCTAssertTrue(source.contains("usage.breakdown.projectUsageDistribution"))
+    XCTAssertTrue(source.contains("usage.breakdown.receiptCoverageSummary"))
+    XCTAssertTrue(source.contains("usage.breakdown.withoutUsageReceiptCount"))
   }
 
   func testContentRendererAndAttachmentsSupportDownloadAndMissingCheck() throws {
@@ -91,7 +91,7 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       + (try String(
         contentsOf: uiDir.appendingPathComponent("BotInspectorPanel+Attachments.swift"),
         encoding: .utf8))
-    XCTAssertTrue(inspectorSource.contains("已失效"))
+    XCTAssertTrue(inspectorSource.contains("botInspectorAttachments.expired"))
     XCTAssertTrue(inspectorSource.contains("NSSavePanel"))
   }
 
@@ -105,7 +105,7 @@ final class ForgeClientDesktopFeaturesTests: XCTestCase {
       contentsOf: uiRoot.appendingPathComponent("TaskRuntimeObservationSection.swift"),
       encoding: .utf8)
     XCTAssertTrue(actSource.contains("Forge Autopilot"))
-    XCTAssertTrue(actSource.contains("未知 (Stale)"))
+    XCTAssertTrue(actSource.contains("task.runtime.unknownStale"))
     XCTAssertTrue(actSource.contains("pendingProcessId"))
   }
 

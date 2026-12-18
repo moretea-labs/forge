@@ -1596,16 +1596,16 @@ final class NativeWorkspaceTests: XCTestCase {
   }
 
   func testRetiredWorkIsNotANativeNavigationOrBridgeCapability() {
-    XCTAssertFalse(NativePage.allCases.contains { $0.rawValue == "Work" })
+    XCTAssertFalse(NativePage.allCases.contains { $0.title == "Work" })
     XCTAssertFalse(ForgeBridge.allowed.contains("read_project_work_list"))
     XCTAssertFalse(ForgeBridge.allowed.contains("read_work_detail"))
   }
 
   func testPrimaryWorkspaceNavigationKeepsRuntimeOutOfPeerDestinations() {
-    XCTAssertFalse(NativePage.allCases.contains { $0.rawValue.lowercased().contains("runtime") })
+    XCTAssertFalse(NativePage.allCases.contains { $0.title.lowercased().contains("runtime") })
     XCTAssertTrue(NativePage.allCases.contains(.schedule))
     XCTAssertTrue(NativePage.allCases.contains(.plugins))
-    XCTAssertEqual(NativePage.plugins.rawValue, "项目插件")
+    XCTAssertEqual(NativePage.plugins.title, L10n.t("enum.nativePage.plugins"))
     XCTAssertTrue(NativePage.allCases.contains(.knowledge))
     XCTAssertTrue(NativePage.allCases.contains(.settings))
   }
@@ -3021,7 +3021,7 @@ final class NativeWorkspaceTests: XCTestCase {
         NativeNavigationEntry(page: .agent, threadId: threadId, recordId: nil)
       ])
     XCTAssertTrue(model.canNavigateBack)
-    XCTAssertEqual(model.navigationBackLabel, NativePage.agent.rawValue)
+    XCTAssertEqual(model.navigationBackLabel, NativePage.agent.title)
 
     model.show(.requirement)
     XCTAssertEqual(
@@ -3172,7 +3172,7 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(model.navigationBackStack.last?.zenScreen, .canvas)
     XCTAssertEqual(model.navigationBackStack.last?.focusedRequirementId, "REQ-CURRENT")
     XCTAssertTrue(model.canNavigateBack)
-    XCTAssertEqual(model.navigationBackLabel, NativePage.requirement.rawValue)
+    XCTAssertEqual(model.navigationBackLabel, NativePage.requirement.title)
 
     model.goBack()
     XCTAssertFalse(model.canNavigateBack)
@@ -5467,7 +5467,7 @@ extension NativeWorkspaceTests {
     XCTAssertEqual(first.threadId, sourceThread.id)
     XCTAssertEqual(first.messageId, imageMessage.id)
     XCTAssertTrue(model.canNavigateBack)
-    XCTAssertEqual(model.navigationBackLabel, NativePage.assets.rawValue)
+    XCTAssertEqual(model.navigationBackLabel, NativePage.assets.title)
 
     model.consumeConversationScrollRequest(first)
     XCTAssertNil(model.conversationScrollRequest)

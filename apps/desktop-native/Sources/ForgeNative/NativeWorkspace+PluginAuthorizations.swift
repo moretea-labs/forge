@@ -16,7 +16,7 @@ extension NativeWorkspace {
         checkoutId == targetCheckoutId
       else { return }
       guard let inventory = Self.agentExtensionInventory(value) else {
-        agentExtensionsError = "扩展目录回执无效。"
+        agentExtensionsError = L10n.t("workspace.pluginAuth.invalidExtensionCatalogReceipt")
         return
       }
       agentExtensions = inventory
@@ -43,7 +43,7 @@ extension NativeWorkspace {
         checkoutId == targetCheckoutId
       else { return }
       guard let detail = Self.toolSurfaceDetail(value) else {
-        toolSurfaceError = "Controller 工具面回执无效。"
+        toolSurfaceError = L10n.t("workspace.pluginAuth.invalidToolSurfaceReceipt")
         return
       }
       toolSurface = detail
@@ -87,7 +87,7 @@ extension NativeWorkspace {
       guard let management = value["management"] as? [String: Any],
         management["plugins"] is [[String: Any]]
       else {
-        pluginManagementError = "安装请求已返回，但未提供插件目录回执，请刷新确认实际安装状态。"
+        pluginManagementError = L10n.t("workspace.pluginAuth.missingCatalogReceipt")
         return
       }
       let refreshed = Self.pluginManagementRows(management)
@@ -97,7 +97,7 @@ extension NativeWorkspace {
     } catch {
       // A request can have been admitted before transport failure.
       // Do not blindly reinstall, and do not erase the prior list.
-      pluginManagementError = "无法确认插件安装结果：\(error.localizedDescription)。请刷新核对后再操作。"
+      pluginManagementError = L10n.t("workspace.pluginAuth.installResultUnconfirmed", "\(error.localizedDescription)")
     }
   }
 
@@ -142,10 +142,10 @@ extension NativeWorkspace {
     grantId: String, refreshed: PluginAuthorizationSnapshot
   ) -> String? {
     if refreshed.items.contains(where: { $0.grantId == grantId }) {
-      return "授权仍然有效，请刷新核对后再操作。"
+      return L10n.t("workspace.pluginAuth.authStillActive")
     }
     guard !refreshed.truncated, refreshed.totalCount == refreshed.items.count else {
-      return "授权列表不完整，无法确认撤销结果；请刷新后核对。"
+      return L10n.t("workspace.pluginAuth.incompleteAuthList")
     }
     return nil
   }
@@ -198,7 +198,7 @@ extension NativeWorkspace {
       let value = try await ForgeBridge.request(
         "read_plugin_authorizations", ["pluginId": item.pluginId])
       guard let refreshed = Self.pluginAuthorizationSnapshot(value, pluginId: item.pluginId) else {
-        pluginAuthorizationError = "无法确认撤销结果，请刷新授权列表核对后再操作。"
+        pluginAuthorizationError = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
         pluginAuthorizationLoading = false
         await loadPluginsPage()
         return
@@ -208,7 +208,7 @@ extension NativeWorkspace {
         grantId: item.grantId, refreshed: refreshed
       )
     } catch {
-      pluginAuthorizationError = "无法确认撤销结果，请刷新授权列表核对后再操作。"
+      pluginAuthorizationError = L10n.t("workspace.pluginAuth.revokeResultUnconfirmed")
     }
     pluginAuthorizationLoading = false
     await loadPluginsPage()

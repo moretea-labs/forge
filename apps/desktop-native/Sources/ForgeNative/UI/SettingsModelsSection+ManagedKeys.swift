@@ -3,12 +3,12 @@ import SwiftUI
 extension SettingsModelsSection {
   var managedApiKeysSection: some View {
       ForgeOpenSection(
-        "受管 API 密钥",
-        subtitle: "由本地受管凭据存储安全保管的模型接口密钥，支持轮换、启停授权与删除。",
+        L10n.t("settings.managedKeys.title"),
+        subtitle: L10n.t("settings.managedKeys.sectionSubtitle"),
         showTopDivider: true
       ) {
         HStack {
-          Button(showNewKeyForm ? "收起新建表单" : "新建受管密钥") {
+          Button(showNewKeyForm ? L10n.t("settings.managedKeys.collapseForm") : L10n.t("settings.managedKeys.newKey")) {
             showNewKeyForm.toggle()
           }
           .buttonStyle(.forgeSecondary)
@@ -27,7 +27,7 @@ extension SettingsModelsSection {
               .font(.system(size: 11.5))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
-            Button("关闭") { managedKeyNotice = nil }
+            Button(L10n.t("botComposerRouting.close")) { managedKeyNotice = nil }
               .buttonStyle(.forgeGhost)
           }
           .padding(.horizontal, 12)
@@ -41,7 +41,7 @@ extension SettingsModelsSection {
         if showNewKeyForm {
           VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-              TextField("Endpoint URL（例如 https://api.openai.com/v1）", text: $newKeyEndpoint)
+              TextField(L10n.t("settings.managedKeys.endpointPlaceholder"), text: $newKeyEndpoint)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .padding(.horizontal, 10)
@@ -50,7 +50,7 @@ extension SettingsModelsSection {
                   theme.surfaces.input.color,
                   in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-              TextField("标签名称（可选）", text: $newKeyLabel)
+              TextField(L10n.t("settings.managedKeys.labelOptionalPlaceholder"), text: $newKeyLabel)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .padding(.horizontal, 10)
@@ -59,7 +59,7 @@ extension SettingsModelsSection {
                   theme.surfaces.input.color,
                   in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-              Button("创建并授权") {
+              Button(L10n.t("settings.managedKeys.createAndAuthorize")) {
                 let ep = newKeyEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !ep.isEmpty else { return }
                 managedKeyNotice = nil
@@ -68,12 +68,12 @@ extension SettingsModelsSection {
                     endpoint: ep,
                     label: newKeyLabel.isEmpty ? nil : newKeyLabel
                   ) {
-                    managedKeyNotice = ("已创建受管密钥：\(ref)", false)
+                    managedKeyNotice = (L10n.t("settings.managedKeys.createdSuccess", "\(ref)"), false)
                     newKeyEndpoint = ""
                     newKeyLabel = ""
                     showNewKeyForm = false
                   } else {
-                    managedKeyNotice = (model.error ?? "创建受管密钥失败，请重试。", true)
+                    managedKeyNotice = (model.error ?? L10n.t("settings.managedKeys.createFailed"), true)
                   }
                 }
               }
@@ -91,7 +91,7 @@ extension SettingsModelsSection {
         }
 
         if settingsStore.managedApiCredentials.isEmpty {
-          ForgeInlineEmptyNotice("暂无受管 API 密钥。")
+          ForgeInlineEmptyNotice(L10n.t("settings.managedKeys.emptyState"))
         } else {
           ForgeListContainer {
             ForEach(
@@ -108,7 +108,7 @@ extension SettingsModelsSection {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(theme.ink.primary.color)
                       ForgeMetaBadge(
-                        text: cred.authorized ? "已授权" : "未授权",
+                        text: cred.authorized ? L10n.t("botInlineCard.authorized") : L10n.t("botInlineCard.unauthorized"),
                         tone: cred.authorized ? .positive : .neutral,
                         showDot: true
                       )
@@ -120,7 +120,7 @@ extension SettingsModelsSection {
                       .truncationMode(.middle)
                   }
                   Spacer()
-                  Button(cred.authorized ? "撤销授权" : "授权") {
+                  Button(cred.authorized ? L10n.t("settings.managedKeys.revokeAuthorization") : L10n.t("botInlineCard.authorize")) {
                     let targetAuthorized = !cred.authorized
                     managedKeyNotice = nil
                     Task {
@@ -129,14 +129,14 @@ extension SettingsModelsSection {
                       if ok {
                         managedKeyNotice = (
                           targetAuthorized
-                            ? "已授权受管密钥「\(cred.label)」。"
-                            : "已撤销受管密钥「\(cred.label)」授权。",
+                            ? L10n.t("settings.managedKeys.authorizedSuccess", "\(cred.label)")
+                            : L10n.t("settings.managedKeys.revokedSuccess", "\(cred.label)"),
                           false
                         )
                       } else {
                         managedKeyNotice = (
                           model.error
-                            ?? (targetAuthorized ? "授权受管密钥失败，请重试。" : "撤销授权失败，请重试。"),
+                            ?? (targetAuthorized ? L10n.t("settings.managedKeys.authorizeFailed") : L10n.t("settings.managedKeys.revokeFailed")),
                           true
                         )
                       }
@@ -144,27 +144,27 @@ extension SettingsModelsSection {
                   }
                   .buttonStyle(.forgeGhost)
                   .disabled(settingsStore.loading)
-                  Button("轮换") {
+                  Button(L10n.t("settings.managedKeys.rotate")) {
                     managedKeyNotice = nil
                     Task {
                       let ok = await model.rotateManagedApiCredential(cred.credentialRef)
                       if ok {
-                        managedKeyNotice = ("已轮换受管密钥「\(cred.label)」。", false)
+                        managedKeyNotice = (L10n.t("settings.managedKeys.rotatedSuccess", "\(cred.label)"), false)
                       } else {
-                        managedKeyNotice = (model.error ?? "轮换受管密钥失败，请重试。", true)
+                        managedKeyNotice = (model.error ?? L10n.t("settings.managedKeys.rotateFailed"), true)
                       }
                     }
                   }
                   .buttonStyle(.forgeGhost)
                   .disabled(settingsStore.loading)
-                  Button("删除") {
+                  Button(L10n.t("historyCleanup.delete")) {
                     managedKeyNotice = nil
                     Task {
                       let ok = await model.deleteManagedApiCredential(cred.credentialRef)
                       if ok {
-                        managedKeyNotice = ("已删除受管密钥「\(cred.label)」。", false)
+                        managedKeyNotice = (L10n.t("settings.managedKeys.deletedSuccess", "\(cred.label)"), false)
                       } else {
-                        managedKeyNotice = (model.error ?? "删除受管密钥失败，请重试。", true)
+                        managedKeyNotice = (model.error ?? L10n.t("settings.managedKeys.deleteFailed"), true)
                       }
                     }
                   }

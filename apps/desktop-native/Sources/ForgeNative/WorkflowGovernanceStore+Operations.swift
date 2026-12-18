@@ -219,14 +219,14 @@ extension WorkflowGovernanceStore {
       workflowCatalog = Self.mergeWorkflowCatalogs(
         controller: controllerItems, project: projectItems)
     case .failure(let error):
-      errors.append("Workflow 目录暂不可用：\(error.localizedDescription)")
+      errors.append(L10n.t("workflow.governance.catalogUnavailable", "\(error.localizedDescription)"))
     }
 
     switch rulesOutcome {
     case .success(let dict):
       eventRules = Self.eventAutomationRules(dict)
     case .failure(let error):
-      if errors.isEmpty { errors.append("事件规则暂不可用：\(error.localizedDescription)") }
+      if errors.isEmpty { errors.append(L10n.t("workflow.governance.eventRulesUnavailable", "\(error.localizedDescription)")) }
     }
 
     error = errors.isEmpty ? nil : errors.joined(separator: " · ")
@@ -250,7 +250,7 @@ extension WorkflowGovernanceStore {
       error = nil
       await loadWorkflowGovernance(projectId: projectId)
     } catch {
-      self.error = "切换 Workflow 状态失败：\(error.localizedDescription)"
+      self.error = L10n.t("workflow.governance.toggleStatusFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -272,7 +272,7 @@ extension WorkflowGovernanceStore {
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = "卸载 Workflow 失败：\(error.localizedDescription)"
+      self.error = L10n.t("workflow.governance.uninstallFailed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -288,7 +288,7 @@ extension WorkflowGovernanceStore {
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = "安装 Workflow 包失败：\(error.localizedDescription)"
+      self.error = L10n.t("workflow.governance.installPackageFailed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -313,7 +313,7 @@ extension WorkflowGovernanceStore {
         config: config
       )
     } catch {
-      self.error = "读取 Workflow 配置失败：\(error.localizedDescription)"
+      self.error = L10n.t("workflow.governance.loadConfigFailed", "\(error.localizedDescription)")
       return nil
     }
   }
@@ -332,10 +332,10 @@ extension WorkflowGovernanceStore {
       let run = dict["run"] as? [String: Any]
       let status = (run?["status"] as? String) ?? (dict["status"] as? String) ?? "completed"
       let runId = (run?["runId"] as? String) ?? (dict["runId"] as? String) ?? ""
-      let detail = runId.isEmpty ? "状态：\(status)" : "运行 \(runId) · 状态：\(status)"
+      let detail = runId.isEmpty ? L10n.t("requirementDetail.statusValue", "\(status)") : L10n.t("workflow.governance.runStatusSummary", "\(runId)", "\(status)")
       return (true, detail)
     } catch {
-      return (false, "执行失败：\(error.localizedDescription)")
+      return (false, L10n.t("workflow.governance.executionFailed", "\(error.localizedDescription)"))
     }
   }
 
@@ -359,7 +359,7 @@ extension WorkflowGovernanceStore {
       await loadWorkflowGovernance(projectId: projectId)
       return true
     } catch {
-      self.error = "保存 Workflow 配置失败：\(error.localizedDescription)"
+      self.error = L10n.t("workflow.governance.saveConfigFailed", "\(error.localizedDescription)")
       return false
     }
   }

@@ -45,11 +45,11 @@ struct AgentOnboardingState: Equatable {
 
     let loadingLabel: String?
     if registeringProject {
-      loadingLabel = "正在添加本地项目并初始化工作区…"
+      loadingLabel = L10n.t("onboarding.addingLocalProject")
     } else if awaitingCheckout {
-      loadingLabel = "正在验证当前工作区…"
+      loadingLabel = L10n.t("onboarding.verifyingWorkspace")
     } else if awaitingInitialLoad || awaitingSettings {
-      loadingLabel = "正在检查模型与工作区配置…"
+      loadingLabel = L10n.t("onboarding.checkingModelAndWorkspace")
     } else {
       loadingLabel = nil
     }
@@ -96,7 +96,7 @@ struct ConnectionSetupGuidance: Equatable {
       !summary.isEmpty
     {
       return ConnectionSetupGuidance(
-        title: setup.requiresUser ? "需要你的操作" : "下一步",
+        title: setup.requiresUser ? L10n.t("onboarding.actionRequired") : L10n.t("onboarding.next"),
         summary: summary,
         risk: setup.risk,
         requiresUser: setup.requiresUser,
@@ -105,14 +105,14 @@ struct ConnectionSetupGuidance: Equatable {
     }
     let fallbackSummary: String
     if !status.controller.ready {
-      fallbackSummary = "本机服务尚未就绪；请点击「重新检测」或重新选择连接方式。"
+      fallbackSummary = L10n.t("onboarding.localServiceNotReady")
     } else if !status.tunnel.ready {
-      fallbackSummary = "远程连接尚未就绪；请点击「重新检测」或重新选择连接方式。"
+      fallbackSummary = L10n.t("onboarding.remoteConnectionNotReady")
     } else {
-      fallbackSummary = "连接配置已保存但尚未就绪；请点击「重新检测」或重新选择连接方式。"
+      fallbackSummary = L10n.t("onboarding.connectionSavedNotReady")
     }
     return ConnectionSetupGuidance(
-      title: "下一步",
+      title: L10n.t("onboarding.next"),
       summary: fallbackSummary,
       risk: nil,
       requiresUser: true,

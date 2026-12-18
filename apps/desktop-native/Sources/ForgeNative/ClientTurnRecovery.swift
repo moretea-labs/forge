@@ -23,11 +23,11 @@ struct PendingClientTurn: Codable {
 
   func recoveredMessage() -> ChatMessage {
     let context = [
-      requirementId.map { "任务：\($0)" },
-      repositoryId.map { "仓库：\($0)" },
+      requirementId.map { L10n.t("recovery.turn.task", "\($0)") },
+      repositoryId.map { L10n.t("recovery.turn.repository", "\($0)") },
       checkoutId.map { "Checkout：\($0)" },
     ].compactMap { $0 }.joined(separator: " · ")
-    let note = "客户端在收到并保存终态前中断。执行效果未知，必须核对原请求、当前状态和已有回执，不得自动重放。"
+    let note = L10n.t("recovery.turn.interruptedBeforeTerminalState")
     return ChatMessage(
       role: "assistant", text: context.isEmpty ? note : note + "\n" + context,
       toolActivityCount: toolActivityCount, activityEvents: events.isEmpty ? nil : events,
@@ -79,7 +79,7 @@ extension NativeWorkspace {
     guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       pendingImageURLs.isEmpty, pendingContextPaths.isEmpty
     else {
-      error = "当前输入尚未发送，已保留。请处理草稿后再填入核对指令。"
+      error = L10n.t("recovery.turn.unsentDraftPreserved")
       return false
     }
     draft = Self.incompleteTurnContinuationPrompt

@@ -89,10 +89,10 @@ public struct ForgeMermaidBlockView: View {
           Image(systemName: "point.3.connected.trianglepath.dotted")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Color.accentColor)
-          Text("Mermaid 图表")
+          Text(L10n.t("extension.component.mermaidDiagram"))
             .font(.system(size: 11.5, weight: .semibold))
         }
-        Text("Tier 1 · 热渲染")
+        Text(L10n.t("extension.component.tier1HotRender"))
           .font(.system(size: 9.5, weight: .medium))
           .foregroundStyle(.secondary)
           .padding(.horizontal, 6)
@@ -105,7 +105,7 @@ public struct ForgeMermaidBlockView: View {
           showSource.toggle()
         } label: {
           Label(
-            showSource ? "预览" : "源码",
+            showSource ? L10n.t("extension.component.preview") : L10n.t("extension.component.source"),
             systemImage: showSource ? "eye" : "chevron.left.forwardslash.chevron.right"
           )
           .font(.system(size: 10.5, weight: .medium))
@@ -120,7 +120,7 @@ public struct ForgeMermaidBlockView: View {
           Button {
             onPinToLibrary(diagram)
           } label: {
-            Label("加入组件库", systemImage: "pin")
+            Label(L10n.t("extension.component.addToLibrary"), systemImage: "pin")
               .font(.system(size: 10.5, weight: .semibold))
               .foregroundStyle(Color.accentColor)
               .padding(.horizontal, 8)
@@ -207,7 +207,7 @@ public struct ForgeComponentHostBlockView: View {
   private func headerTitle(for sduiDocument: ForgeSDUIDocument?) -> String {
     if let title = manifest?.title, !title.isEmpty { return title }
     if let docTitle = sduiDocument?.title, !docTitle.isEmpty { return docTitle }
-    if payload.componentId == "declarative_json" { return "结构化卡片" }
+    if payload.componentId == "declarative_json" { return L10n.t("extension.component.structuredCard") }
     return payload.componentId
   }
 
@@ -229,14 +229,14 @@ public struct ForgeComponentHostBlockView: View {
               .padding(.vertical, 2)
               .background(Color.secondary.opacity(0.12), in: Capsule())
           } else if resolvedSDUIDocument != nil {
-            Text("SDUI 原生")
+            Text(L10n.t("extension.component.sduiNative"))
               .font(.system(size: 10, weight: .medium))
               .foregroundStyle(.secondary)
               .padding(.horizontal, 6)
               .padding(.vertical, 2)
               .background(Color.secondary.opacity(0.12), in: Capsule())
           } else {
-            Text("降级预览")
+            Text(L10n.t("extension.component.fallbackPreview"))
               .font(.system(size: 10, weight: .medium))
               .foregroundStyle(.orange)
               .padding(.horizontal, 6)
@@ -247,7 +247,7 @@ public struct ForgeComponentHostBlockView: View {
           Button {
             showSource.toggle()
           } label: {
-            Text(showSource ? "视图" : "数据")
+            Text(showSource ? L10n.t("extension.component.view") : L10n.t("extension.component.data"))
               .font(.system(size: 10.5, weight: .medium))
               .foregroundStyle(.secondary)
               .padding(.horizontal, 7)
@@ -260,7 +260,7 @@ public struct ForgeComponentHostBlockView: View {
             Button {
               onAskAgentRestyle(payload.componentId)
             } label: {
-              Label("调样式", systemImage: "sparkles")
+              Label(L10n.t("extension.component.adjustStyle"), systemImage: "sparkles")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 8)
@@ -303,8 +303,8 @@ public struct ForgeComponentHostBlockView: View {
           HStack(spacing: 8) {
             Text(
               manifest != nil
-                ? "组件模板渲染降级（v\(manifest!.version)），字段或模板格式可能不匹配。"
-                : "尚未安装该组件或无法解析为声明式视图，已保留原始结构化数据。"
+                ? L10n.t("extension.component.templateRenderFallback", "\(manifest!.version)")
+                : L10n.t("extension.component.fallbackStructuredDataNotice")
             )
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary)
@@ -320,7 +320,7 @@ public struct ForgeComponentHostBlockView: View {
                 HStack(spacing: 4) {
                   Image(systemName: "sparkles")
                     .font(.system(size: 10, weight: .semibold))
-                  Text("让 Bot 修复")
+                  Text(L10n.t("extension.component.askBotToFix"))
                     .font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundStyle(Color.white)

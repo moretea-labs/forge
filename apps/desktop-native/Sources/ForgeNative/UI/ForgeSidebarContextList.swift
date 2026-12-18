@@ -108,10 +108,13 @@ struct ForgeSidebarContextList: View {
           pinnedThreadsSection(pinned)
         }
         if showProjectsInSidebar {
+          let runningRepoIds = Set(
+            model.threads.compactMap { model.isThreadRunning($0.id) ? $0.repoId : nil }
+          )
           ForgeSidebarProjectsSection(
             projects: model.projects,
             activeRepoId: model.repoId,
-            runningRepoId: model.threads.first(where: { model.isThreadRunning($0.id) })?.repoId,
+            runningRepoIds: runningRepoIds,
             destination: destination,
             projectsExpanded: $projectsExpanded,
             onOpenProject: { repoId in

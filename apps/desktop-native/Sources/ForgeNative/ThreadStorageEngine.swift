@@ -263,9 +263,9 @@ enum ThreadStorageEngine {
       let quarantined = quarantineCorruptStore(at: storeURL)
       let note: String
       if let quarantined {
-        note = "会话索引文件无法读取，已隔离备份至 \(quarantined.lastPathComponent)，避免覆盖历史记录。"
+        note = L10n.t("threadStorage.indexQuarantined", "\(quarantined.lastPathComponent)")
       } else {
-        note = "会话索引文件无法读取，请检查磁盘权限与历史文件完整性。"
+        note = L10n.t("threadStorage.indexUnreadable")
       }
       return LoadResult(
         threads: [],
@@ -355,9 +355,9 @@ enum ThreadStorageEngine {
     let quarantined = quarantineCorruptStore(at: storeURL)
     let note: String
     if let quarantined {
-      note = "检测到会话索引文件已损坏，已隔离备份至 \(quarantined.lastPathComponent)，避免静默清空历史记录。"
+      note = L10n.t("threadStorage.corruptIndexQuarantined", "\(quarantined.lastPathComponent)")
     } else {
-      note = "检测到会话索引文件已损坏且无法自动隔离，请检查应用数据目录。"
+      note = L10n.t("threadStorage.corruptIndexUnrecoverable")
     }
     return LoadResult(
       threads: [],

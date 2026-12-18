@@ -39,10 +39,10 @@ struct ForgeInstalledComponentPreview: View {
           .lineLimit(1)
 
         ForgeMetaBadge(
-          text: "v\(entry.activeVersion) · 合成预览",
+          text: L10n.t("componentPreview.versionSyntheticPreview", "\(entry.activeVersion)"),
           tone: .neutral
         )
-        .help("预览仅使用合成数据，组件操作不会执行，也不会改变安装状态")
+        .help(L10n.t("componentPreview.syntheticSafetyNotice"))
 
         Spacer()
 
@@ -64,8 +64,8 @@ struct ForgeInstalledComponentPreview: View {
         .buttonStyle(.plain)
         .onHover { closeHovering = $0 }
         .keyboardShortcut(.cancelAction)
-        .help("关闭预览 (Esc)")
-        .accessibilityLabel("关闭预览")
+        .help(L10n.t("botComponentSuggestion.closePreview"))
+        .accessibilityLabel(L10n.t("componentPreview.closePreview"))
       }
 
       // Middle: Direct component card (no outer elevated card wrapping it)
@@ -90,7 +90,7 @@ struct ForgeInstalledComponentPreview: View {
       HStack(spacing: 8) {
         Spacer()
         if entry.activeVersion > 1, let onRollback {
-          Button(rollingBack ? "回退中…" : "回退至 v\(entry.activeVersion - 1)") {
+          Button(rollingBack ? L10n.t("extensionDetail.rollingBack") : L10n.t("componentPreview.rollbackToVersion", "\(entry.activeVersion - 1)")) {
             rollingBack = true
             Task {
               await onRollback(entry.activeVersion - 1)
@@ -102,14 +102,14 @@ struct ForgeInstalledComponentPreview: View {
           .disabled(rollingBack)
         }
         if let onAskBotRepair {
-          Button("AI 迭代优化") {
+          Button(L10n.t("componentPreview.aiIterate")) {
             dismiss()
             onAskBotRepair(
-              "请优化已安装组件 `\(entry.id)`（\(entry.title) v\(entry.activeVersion)）的视觉层级与布局，并保持现有字段兼容。")
+              L10n.t("componentPreview.promptImproveLayout", "\(entry.id)", "\(entry.title)", "\(entry.activeVersion)"))
           }
           .buttonStyle(.forgeSecondary)
         }
-        Button("关闭预览") { dismiss() }
+        Button(L10n.t("componentPreview.closePreview")) { dismiss() }
           .buttonStyle(.forgeSecondary)
       }
     }
@@ -122,11 +122,11 @@ struct ForgeInstalledComponentPreview: View {
   private var previewContent: some View {
     if let manifest {
       if manifest.version != entry.activeVersion {
-        ForgeInlineEmptyNotice("当前目录与组件版本不一致，请刷新后重试。") {
-          repairButton(reason: "目录版本 v\(entry.activeVersion) 与模板版本 v\(manifest.version) 不一致")
+        ForgeInlineEmptyNotice(L10n.t("componentPreview.versionMismatchRetry")) {
+          repairButton(reason: L10n.t("componentPreview.catalogTemplateMismatch", "\(entry.activeVersion)", "\(manifest.version)"))
         }
       } else if manifest.renderer != .declarativeJSON {
-        ForgeInlineEmptyNotice("此渲染类型暂不支持安全预览。")
+        ForgeInlineEmptyNotice(L10n.t("componentPreview.unsupportedRenderer"))
       } else if let payload = Self.syntheticPayload(for: manifest) {
         ForgeComponentHostBlockView(
           payload: payload,
@@ -136,22 +136,22 @@ struct ForgeInstalledComponentPreview: View {
         .fixedSize(horizontal: false, vertical: true)
         .allowsHitTesting(false)
       } else {
-        ForgeInlineEmptyNotice("这个模板无法用合成数据预览。") {
-          repairButton(reason: "声明式模板无法通过合成数据校验与渲染")
+        ForgeInlineEmptyNotice(L10n.t("componentPreview.cannotPreviewTemplate")) {
+          repairButton(reason: L10n.t("componentPreview.declarativeValidationFailed"))
         }
       }
     } else {
-      ForgeInlineEmptyNotice("未读到已安装组件的定义，请刷新扩展目录。")
+      ForgeInlineEmptyNotice(L10n.t("componentPreview.definitionNotFound"))
     }
   }
 
   @ViewBuilder
   private func repairButton(reason: String) -> some View {
     if let onAskBotRepair {
-      Button("让 Bot 修复") {
+      Button(L10n.t("extension.component.askBotToFix")) {
         dismiss()
         onAskBotRepair(
-          "组件 `\(entry.id)`（\(entry.title) v\(entry.activeVersion)）预览异常（\(reason)），请检查并修复模板后保存新版本。")
+          L10n.t("componentPreview.promptFixPreview", "\(entry.id)", "\(entry.title)", "\(entry.activeVersion)", "\(reason)"))
       }
       .buttonStyle(.forgePrimary)
     }
@@ -193,7 +193,7 @@ struct ForgeInstalledComponentPreview: View {
       return title
     }
     if lower.contains("subtitle") || lower.contains("summary") || lower.contains("desc") {
-      return "12/09 – 12/15 · 已核对 4 项"
+      return L10n.t("componentPreview.sampleDateChecked")
     }
     if lower.contains("date") || lower.contains("time") || lower.contains("week")
       || lower.contains("period")
@@ -214,28 +214,28 @@ struct ForgeInstalledComponentPreview: View {
       return "196"
     }
     if lower.contains("status") || lower.contains("state") || lower.contains("badge") {
-      return "进行中"
+      return L10n.t("componentPreview.statusInProgress")
     }
     if lower.contains("task") || lower.contains("code") || lower == "id" {
       return "REL-248"
     }
     if lower.contains("rows") {
       return [
-        ["核对版本与构建产物", "已完成"],
-        ["验证核心回归用例", "进行中"],
+        [L10n.t("componentPreview.sampleBuildCheck"), L10n.t("task.status.completed")],
+        [L10n.t("componentPreview.sampleRegressionCheck"), L10n.t("componentPreview.statusInProgress")],
       ]
     }
     if lower.contains("items") || lower.contains("checklist") || lower.contains("list") {
       return [
-        ["label": "核心流程冒烟测试", "status": "已通过"],
-        ["label": "发布说明与版本号核对", "status": "待确认"],
+        ["label": L10n.t("componentPreview.sampleSmokeTest"), "status": L10n.t("componentPreview.statusPassed")],
+        ["label": L10n.t("componentPreview.sampleReleaseNotesCheck"), "status": L10n.t("enum.requirementBoardColumn.attention")],
       ]
     }
     if lower.contains("advice") || lower.contains("action") || lower.contains("decision")
       || lower.contains("recommend")
     {
-      return "建议先核对到期日与自动续费状态"
+      return L10n.t("componentPreview.sampleRenewalTip")
     }
-    return "示例数据"
+    return L10n.t("componentPreview.sampleData")
   }
 }

@@ -84,12 +84,12 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
   }
   var statusLabel: String {
     switch status {
-    case "running": return "执行中"
-    case "output": return "输出中"
-    case "completed": return "已完成"
-    case "failed": return "失败"
-    case "unknown": return "结果未知"
-    case "cancelled": return "已取消"
+    case "running": return L10n.t("menubar.status.running")
+    case "output": return L10n.t("workspace.activity.streamingOutput")
+    case "completed": return L10n.t("task.status.completed")
+    case "failed": return L10n.t("designSystem.status.failed")
+    case "unknown": return L10n.t("workspace.activity.unknownResult")
+    case "cancelled": return L10n.t("designSystem.status.canceled")
     default: return status
     }
   }
@@ -120,11 +120,11 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
       if let serverDurationMs, serverDurationMs > canonicalDurationMs,
         let forwarding = Self.durationLabel(milliseconds: serverDurationMs - canonicalDurationMs)
       {
-        return "内核 \(canonical) · 转发 \(forwarding)"
+        return L10n.t("workspace.metrics.coreAndForwardTime", "\(canonical)", "\(forwarding)")
       }
-      return "内核 \(canonical)"
+      return L10n.t("workspace.metrics.coreTime", "\(canonical)")
     }
-    return server.map { "内核 \($0)" }
+    return server.map { L10n.t("workspace.metrics.coreTime", "\($0)") }
   }
 
   static func displayTitle(for label: String) -> String {
@@ -145,35 +145,35 @@ struct AgentLiveActivityEvent: Codable, Identifiable {
   }
 
   private static let toolDisplayTitles: [String: String] = [
-    "read_repository_file": "读取文件",
-    "repository_git_status": "检查 Git 状态",
-    "repository_git_diff": "查看代码差异",
-    "git_diff_paths": "查看代码差异",
-    "execute_command": "执行命令",
-    "run_command": "运行命令",
-    "repository_safe_patch_apply": "修改源码",
-    "apply_patch": "修改源码",
-    "repository_git_commit": "提交代码",
-    "git_commit_paths": "提交代码",
-    "rh_status": "读取运行状态",
-    "rh_context": "读取项目上下文",
-    "requirement_get": "读取任务要求",
-    "ios.xcode_test": "运行 iOS 测试",
-    "forge_ext_save_component": "保存私有组件",
-    "forge_ext_catalog": "读取组件目录",
-    "forge_task_list": "读取任务清单",
-    "forge_task_admit": "登记任务要求",
-    "forge_task_revise": "更新任务要求",
-    "rh_project": "更新任务记录",
-    "forge_project": "读取 Forge 项目上下文",
-    "forge_context": "发现 Forge 能力",
-    "forge_status": "读取 Forge 运行状态",
-    "forge_capability_execute": "执行 Forge 能力",
-    "mcp_doctor": "检查 MCP 连接",
-    "process_get": "查询执行状态",
-    "process_wait": "等待执行结果",
-    "plugin_action_execute": "调用插件",
-    "computer": "桌面操作",
+    "read_repository_file": L10n.t("workspace.activity.readFile"),
+    "repository_git_status": L10n.t("workspace.activity.checkGitStatus"),
+    "repository_git_diff": L10n.t("workspace.activity.viewCodeDiff"),
+    "git_diff_paths": L10n.t("workspace.activity.viewCodeDiff"),
+    "execute_command": L10n.t("workspace.activity.executeCommand"),
+    "run_command": L10n.t("workspace.activity.runCommand"),
+    "repository_safe_patch_apply": L10n.t("workspace.activity.editSourceCode"),
+    "apply_patch": L10n.t("workspace.activity.editSourceCode"),
+    "repository_git_commit": L10n.t("workspace.activity.commitCode"),
+    "git_commit_paths": L10n.t("workspace.activity.commitCode"),
+    "rh_status": L10n.t("workspace.activity.readRuntimeStatus"),
+    "rh_context": L10n.t("feedback.live.readProjectContext"),
+    "requirement_get": L10n.t("feedback.live.readTaskRequirements"),
+    "ios.xcode_test": L10n.t("feedback.live.runIosTests"),
+    "forge_ext_save_component": L10n.t("feedback.live.savePrivateComponent"),
+    "forge_ext_catalog": L10n.t("feedback.live.readComponentCatalog"),
+    "forge_task_list": L10n.t("feedback.live.readTaskList"),
+    "forge_task_admit": L10n.t("feedback.live.registerTaskRequirements"),
+    "forge_task_revise": L10n.t("feedback.live.updateTaskRequirements"),
+    "rh_project": L10n.t("feedback.live.updateTaskRecord"),
+    "forge_project": L10n.t("workspace.activity.readForgeProjectContext"),
+    "forge_context": L10n.t("workspace.activity.discoverForgeCapabilities"),
+    "forge_status": L10n.t("workspace.activity.readForgeRuntimeStatus"),
+    "forge_capability_execute": L10n.t("workspace.activity.executeForgeCapability"),
+    "mcp_doctor": L10n.t("workspace.activity.checkMcpConnection"),
+    "process_get": L10n.t("workspace.activity.checkExecutionStatus"),
+    "process_wait": L10n.t("feedback.live.awaitingExecutionResult"),
+    "plugin_action_execute": L10n.t("workspace.activity.invokePlugin"),
+    "computer": L10n.t("workspace.activity.desktopAction"),
   ]
 }
 
@@ -185,28 +185,28 @@ struct AgentActivitySummary: Equatable {
   let slowestDurationMs: Double?
 
   var compactLabel: String {
-    if totalCount == 0 { return "执行过程" }
-    if runningCount > 0 { return "调用 \(totalCount) · \(runningCount) 运行中" }
-    if issueCount > 0 { return "调用 \(totalCount) · \(issueCount) 异常" }
+    if totalCount == 0 { return L10n.t("workspace.activity.executionProcess") }
+    if runningCount > 0 { return L10n.t("workspace.metrics.callsRunning", "\(totalCount)", "\(runningCount)") }
+    if issueCount > 0 { return L10n.t("workspace.metrics.callsWithErrors", "\(totalCount)", "\(issueCount)") }
     if let slowestDurationMs,
       let duration = AgentLiveActivityEvent.durationLabel(milliseconds: slowestDurationMs)
     {
-      return "调用 \(totalCount) · 最慢 \(duration)"
+      return L10n.t("workspace.metrics.callsWithSlowest", "\(totalCount)", "\(duration)")
     }
-    return "调用 \(totalCount)"
+    return L10n.t("workspace.metrics.callsCount", "\(totalCount)")
   }
 
   var accessibilityLabel: String {
-    if totalCount == 0 { return "有执行记录" }
-    var parts = ["共 \(totalCount) 次工具调用"]
-    if runningCount > 0 { parts.append("\(runningCount) 次正在运行") }
-    if issueCount > 0 { parts.append("\(issueCount) 次失败或结果未知") }
+    if totalCount == 0 { return L10n.t("workspace.activity.hasExecutionRecords") }
+    var parts = [L10n.t("workspace.metrics.totalToolCalls", "\(totalCount)")]
+    if runningCount > 0 { parts.append(L10n.t("workspace.metrics.runningCalls", "\(runningCount)")) }
+    if issueCount > 0 { parts.append(L10n.t("workspace.metrics.failedOrUnknownCalls", "\(issueCount)")) }
     if let slowestDurationMs,
       let duration = AgentLiveActivityEvent.durationLabel(milliseconds: slowestDurationMs)
     {
-      parts.append("最慢已知调用 \(duration)")
+      parts.append(L10n.t("workspace.metrics.slowestKnownCall", "\(duration)"))
     }
-    if retainedCount < totalCount { parts.append("保留最近 \(retainedCount) 条调用记录") }
+    if retainedCount < totalCount { parts.append(L10n.t("workspace.metrics.retainingRecentCalls", "\(retainedCount)")) }
     return parts.joined(separator: "，")
   }
 }
@@ -296,43 +296,43 @@ struct AgentProviderTiming: Codable, Equatable {
     if totalRounds == 1 {
       let round =
         finalRoundDurationMs.flatMap(AgentLiveActivityEvent.durationLabel(milliseconds:)) ?? total
-      if let first, let round { return "首 token \(first) · 本轮 \(round)" }
-      if let round { return "本轮 \(round)" }
-      return "模型 1 轮"
+      if let first, let round { return L10n.t("workspace.metrics.firstTokenWithCurrentTurn", "\(first)", "\(round)") }
+      if let round { return L10n.t("workspace.metrics.currentTurn", "\(round)") }
+      return L10n.t("workspace.metrics.modelSingleTurn")
     }
-    if let first, let total { return "首 token \(first) · \(totalRounds) 轮 \(total)" }
-    if let total { return "模型 \(totalRounds) 轮 · \(total)" }
-    return "模型 \(totalRounds) 轮"
+    if let first, let total { return L10n.t("workspace.metrics.firstTokenWithTurns", "\(first)", "\(totalRounds)", "\(total)") }
+    if let total { return L10n.t("workspace.metrics.modelTurnsWithDetail", "\(totalRounds)", "\(total)") }
+    return L10n.t("workspace.metrics.modelTurns", "\(totalRounds)")
   }
 
   var accessibilityLabel: String {
-    var parts = ["Provider 共 \(totalRounds) 轮"]
+    var parts = [L10n.t("workspace.metrics.providerTotalTurns", "\(totalRounds)")]
     if let first = finalRoundTimeToFirstTokenMs.flatMap(
       AgentLiveActivityEvent.durationLabel(milliseconds:))
     {
-      parts.append("最终回复首 token \(first)")
+      parts.append(L10n.t("workspace.metrics.finalReplyFirstToken", "\(first)"))
     }
     if let duration = AgentLiveActivityEvent.durationLabel(milliseconds: totalDurationMs) {
-      parts.append("Provider 累计响应 \(duration)")
+      parts.append(L10n.t("workspace.metrics.providerCumulativeResponse", "\(duration)"))
     }
     if firstTokenReportedRounds < totalRounds {
-      parts.append("\(firstTokenReportedRounds) 轮报告了可见首 token")
+      parts.append(L10n.t("workspace.metrics.turnsWithVisibleFirstToken", "\(firstTokenReportedRounds)"))
     }
     return parts.joined(separator: "，")
   }
 
   static func progressLabel(_ payload: [String: Any]) -> String? {
     guard let round = payload["round"] as? Int, round > 0 else { return nil }
-    var parts = ["模型第 \(round) 轮"]
+    var parts = [L10n.t("workspace.metrics.modelTurnIndex", "\(round)")]
     if let first = (payload["timeToFirstTokenMs"] as? NSNumber)?.doubleValue,
       let label = AgentLiveActivityEvent.durationLabel(milliseconds: first)
     {
-      parts.append("首 token \(label)")
+      parts.append(L10n.t("workspace.metrics.firstToken", "\(label)"))
     }
     if let duration = (payload["roundDurationMs"] as? NSNumber)?.doubleValue,
       let label = AgentLiveActivityEvent.durationLabel(milliseconds: duration)
     {
-      parts.append("本轮 \(label)")
+      parts.append(L10n.t("workspace.metrics.currentTurn", "\(label)"))
     }
     return parts.joined(separator: " · ")
   }

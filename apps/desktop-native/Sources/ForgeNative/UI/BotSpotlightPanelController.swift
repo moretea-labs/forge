@@ -226,6 +226,7 @@ final class BotSpotlightPanelController: NSObject {
 private struct BotSpotlightHostView: View {
   let workspace: NativeWorkspace
   @ObservedObject var appearanceStore: ForgeAppearanceStore
+  @ObservedObject private var languageStore: ForgeLanguageStore = .shared
   let focusTrigger: PassthroughSubject<Void, Never>
   @Environment(\.colorScheme) private var systemColorScheme
   @State private var isInputFocused = false
@@ -253,7 +254,10 @@ private struct BotSpotlightHostView: View {
       isFocused: isInputFocused
     )
     .environment(\.forgeTheme, activeTheme)
+    .environment(\.forgeLocaleId, languageStore.resolvedLocaleId)
+    .environment(\.locale, languageStore.resolvedLocale)
     .environmentObject(appearanceStore)
+    .environmentObject(languageStore)
     .preferredColorScheme(appearanceStore.mode.colorScheme)
   }
 }

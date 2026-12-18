@@ -24,25 +24,25 @@ struct HistoryCleanupSheet: View {
   @State private var showDeleteConfirm = false
 
   private let dayOptions: [(days: Int, label: String)] = [
-    (7, "7 天前"),
-    (30, "30 天前"),
-    (90, "90 天前"),
-    (180, "180 天前"),
+    (7, L10n.t("historyCleanup.range7Days")),
+    (30, L10n.t("historyCleanup.range30Days")),
+    (90, L10n.t("historyCleanup.range90Days")),
+    (180, L10n.t("historyCleanup.range180Days")),
   ]
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
-          Text("一键清理历史数据")
+          Text(L10n.t("historyCleanup.sheetTitle"))
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
-          Text("直接针对本地 SQLite 数据库清理已完成需求与过期运行记录，不依赖 MCP 服务。")
+          Text(L10n.t("historyCleanup.localSqliteNotice"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
         }
         Spacer()
-        Button("关闭") { dismiss() }
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
           .buttonStyle(.forgeGhost)
       }
 
@@ -50,7 +50,7 @@ struct HistoryCleanupSheet: View {
 
       VStack(alignment: .leading, spacing: 14) {
         VStack(alignment: .leading, spacing: 6) {
-          Text("清理时间范围")
+          Text(L10n.t("historyCleanup.timeRangeLabel"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.secondary.color)
           HStack(spacing: 6) {
@@ -66,24 +66,24 @@ struct HistoryCleanupSheet: View {
         }
 
         VStack(alignment: .leading, spacing: 6) {
-          Text("已完成 / 已取消需求处理方式")
+          Text(L10n.t("historyCleanup.completedPolicyLabel"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.secondary.color)
           HStack(spacing: 6) {
             optionChip(
-              title: "归档（推荐，可随时恢复）",
+              title: L10n.t("historyCleanup.archiveRecommended"),
               selected: requirementAction == "archive"
             ) {
               requirementAction = "archive"
             }
             optionChip(
-              title: "永久删除",
+              title: L10n.t("historyCleanup.permanentDelete"),
               selected: requirementAction == "delete"
             ) {
               requirementAction = "delete"
             }
             optionChip(
-              title: "暂不处理",
+              title: L10n.t("historyCleanup.keepUntouched"),
               selected: requirementAction == "none"
             ) {
               requirementAction = "none"
@@ -91,11 +91,11 @@ struct HistoryCleanupSheet: View {
           }
         }
 
-        Toggle("同时清理过期运行历史（进程句柄、执行会话、交互目标缓存）", isOn: $pruneRuntimeHistory)
+        Toggle(L10n.t("historyCleanup.cleanExpiredRuns"), isOn: $pruneRuntimeHistory)
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.primary.color)
 
-        Toggle("清理后执行 SQLite 压缩（WAL Checkpoint + VACUUM 释放磁盘空间）", isOn: $vacuumDatabase)
+        Toggle(L10n.t("historyCleanup.vacuumSqlite"), isOn: $vacuumDatabase)
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.primary.color)
       }
@@ -103,7 +103,7 @@ struct HistoryCleanupSheet: View {
       // Live preview card
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text("扫描预览（\(olderThanDays) 天前）")
+          Text(L10n.t("historyCleanup.scanPreview", "\(olderThanDays)"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()
@@ -113,12 +113,12 @@ struct HistoryCleanupSheet: View {
         }
         HStack(spacing: 16) {
           metricPill(
-            label: requirementAction == "archive" ? "待归档已完成需求" : "匹配已完成需求",
-            value: "\(requirementAction == "archive" ? unarchivedCompleted : matchedRequirements) 条"
+            label: requirementAction == "archive" ? L10n.t("historyCleanup.pendingArchive") : L10n.t("historyCleanup.matchedCompleted"),
+            value: L10n.t("extension.sdui.itemCount", "\(requirementAction == "archive" ? unarchivedCompleted : matchedRequirements)")
           )
-          metricPill(label: "过期运行历史记录", value: "\(matchedRuntimeRows) 条")
+          metricPill(label: L10n.t("historyCleanup.expiredRunHistory"), value: L10n.t("extension.sdui.itemCount", "\(matchedRuntimeRows)"))
           metricPill(
-            label: "当前数据库体积",
+            label: L10n.t("historyCleanup.databaseSize"),
             value: ByteCountFormatter.string(fromByteCount: databaseBytes, countStyle: .file)
           )
         }
@@ -141,7 +141,7 @@ struct HistoryCleanupSheet: View {
       }
 
       HStack {
-        Button("重新扫描") {
+        Button(L10n.t("historyCleanup.rescan")) {
           Task { await loadPreview() }
         }
         .buttonStyle(.forgeSecondary)
@@ -149,7 +149,7 @@ struct HistoryCleanupSheet: View {
 
         Spacer()
 
-        Button(applying ? "清理中…" : "立即执行清理") {
+        Button(applying ? L10n.t("historyCleanup.cleaning") : L10n.t("historyCleanup.runCleanupNow")) {
           if requirementAction == "delete" && matchedRequirements > 0 {
             showDeleteConfirm = true
           } else {
@@ -166,13 +166,13 @@ struct HistoryCleanupSheet: View {
     .task(id: olderThanDays) {
       await loadPreview()
     }
-    .alert("确认永久删除已完成需求？", isPresented: $showDeleteConfirm) {
-      Button("取消", role: .cancel) {}
-      Button("永久删除", role: .destructive) {
+    .alert(L10n.t("historyCleanup.confirmPermanentDeleteTitle"), isPresented: $showDeleteConfirm) {
+      Button(L10n.t("browser.tab.cancel"), role: .cancel) {}
+      Button(L10n.t("historyCleanup.permanentDelete"), role: .destructive) {
         Task { await applyCleanup() }
       }
     } message: {
-      Text("将永久删除 \(matchedRequirements) 条 \(olderThanDays) 天前的已完成/已取消需求及其修订历史，此操作不可恢复。")
+      Text(L10n.t("historyCleanup.permanentDeleteWarning", "\(matchedRequirements)", "\(olderThanDays)"))
     }
   }
 
@@ -209,7 +209,7 @@ struct HistoryCleanupSheet: View {
       matchedRuntimeRows = raw["matchedRuntimeRows"] as? Int ?? 0
       databaseBytes = (raw["databaseBytes"] as? NSNumber)?.int64Value ?? 0
     } catch {
-      errorMessage = "扫描失败：\(error.localizedDescription)"
+      errorMessage = L10n.t("historyCleanup.scanFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -232,13 +232,13 @@ struct HistoryCleanupSheet: View {
       let deletedRuntime = raw["deletedRuntimeRows"] as? Int ?? 0
       let reclaimed = (raw["reclaimedBytes"] as? NSNumber)?.int64Value ?? 0
       let reclaimedStr = ByteCountFormatter.string(fromByteCount: reclaimed, countStyle: .file)
-      let actionWord = requirementAction == "delete" ? "删除" : "归档"
+      let actionWord = requirementAction == "delete" ? L10n.t("historyCleanup.delete") : L10n.t("historyCleanup.archive")
       resultSummary =
-        "清理完成：已\(actionWord) \(affectedReqs) 条已完成需求，清理 \(deletedRuntime) 条过期运行记录，释放 \(reclaimedStr) 空间。"
+        L10n.t("historyCleanup.cleanupComplete", "\(actionWord)", "\(affectedReqs)", "\(deletedRuntime)", "\(reclaimedStr)")
       await loadPreview()
       onCompleted()
     } catch {
-      errorMessage = "清理失败：\(error.localizedDescription)"
+      errorMessage = L10n.t("historyCleanup.cleanupFailed", "\(error.localizedDescription)")
     }
   }
   @ViewBuilder

@@ -115,7 +115,6 @@ struct ForgeShellView: View {
     Binding(
       get: { clientMode },
       set: { nextMode in
-        if clientMode == .bot && nextMode == .agent { captureBotReturnAnchor() }
         if nextMode == .bot { navigationStore.botReturnAnchor = nil }
         clientModeRaw = nextMode.rawValue
         if nextMode == .bot && rightRailPane == .inspector { rightRailPane = .none }
@@ -124,10 +123,14 @@ struct ForgeShellView: View {
     )
   }
 
+  private var activeLiveActivity: AgentLiveActivity? {
+    model.streamState(for: model.activeConversationId).liveActivity ?? model.liveActivity
+  }
+
   private var showsGlobalActivityCorner: Bool {
     guard !isSettingsSurface else { return false }
     if clientMode == .agent || activeSubsystemId != nil || quickComposerTriggeredActivity { return true }
-    return model.busy || model.cachedGlobalHasActiveOrWaiting
+    return model.hasAnyRunningExecution || model.cachedGlobalHasActiveOrWaiting
   }
 
   private var enabledSubsystems: [ForgeExtensionRegistryEntry] {
@@ -188,8 +191,8 @@ struct ForgeShellView: View {
             automationStore: model.automationStore,
             scopedActivityItems: model.cachedScopedActivityItems,
             globalActivityItems: model.globalActivityItems,
-            liveActivity: model.liveActivity,
-            isBusy: model.busy,
+            liveActivity: activeLiveActivity,
+            isBusy: model.hasAnyRunningExecution,
             selectedItemId: $activityPanelSelectedId,
             onRefreshAutopilot: { await model.refreshPlanningAutopilotStatuses() },
             onClose: {
@@ -306,7 +309,6 @@ struct ForgeShellView: View {
       if destination != .bot || activeSubsystemId != nil { selectDestination(.bot) }
       withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
         if clientMode == .bot {
-          captureBotReturnAnchor()
           clientModeRaw = ForgeClientMode.agent.rawValue
           rightRailPane = .inspector
         } else {
@@ -352,9 +354,13 @@ struct ForgeShellView: View {
     navigationSurface
       .overlay(alignment: .topTrailing) {
         if rightRailPane == .none && showsGlobalActivityCorner {
+          let runningItems = model.globalActivityItems.filter {
+            $0.actuallyRunning || $0.status == .running || $0.status == .queued
+          }
           ForgeShellActivityCornerView(
-            items: model.globalActivityItems,
-            busy: model.busy,
+            items: runningItems,
+            busy: model.hasAnyRunningExecution,
+            liveActivityTitle: activeLiveActivity?.lastActivity ?? activeLiveActivity?.phase,
             onSelectItem: { item in
               activityPanelSelectedId = item.id
               rightRailPane = .activity
@@ -385,7 +391,7 @@ struct ForgeShellView: View {
         ForgeBotQuickComposerOverlay(
           bots: model.bots,
           initialBotId: model.selectedBotId,
-          isBusy: model.busy,
+          runningBotIds: model.runningBotIds,
           rightRailReservedWidth: rightRailReservedWidth,
           request: req,
           onSend: { botId, trimmed in
@@ -427,7 +433,7 @@ struct ForgeShellView: View {
   private var fixedSidebarToggleButton: some View {
     SidebarModeToggleButton(
       sidebarCollapsed: sidebarCollapsed,
-      hasIndicator: sidebarCollapsed && (model.busy || !model.cachedPendingDecisionCards.isEmpty),
+      hasIndicator: sidebarCollapsed && (model.hasAnyRunningExecution || !model.cachedPendingDecisionCards.isEmpty),
       action: toggleSidebarMode
     )
   }

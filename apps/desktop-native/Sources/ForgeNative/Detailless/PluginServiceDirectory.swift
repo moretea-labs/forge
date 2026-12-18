@@ -12,19 +12,19 @@ enum PluginServiceCategory: String, CaseIterable, Identifiable, Hashable, Sendab
 
   var title: String {
     switch self {
-    case .connectedServices: return "已连接服务"
-    case .developmentEnvironment: return "开发环境"
-    case .knowledgeSources: return "知识来源"
-    case .automation: return "自动化"
+    case .connectedServices: return L10n.t("plugin.service.connectedTitle")
+    case .developmentEnvironment: return L10n.t("plugin.service.devEnvTitle")
+    case .knowledgeSources: return L10n.t("plugin.service.knowledgeSourcesTitle")
+    case .automation: return L10n.t("nav.workflows")
     }
   }
 
   var subtitle: String {
     switch self {
-    case .connectedServices: return "外部账号、代码托管、邮件与发布服务"
-    case .developmentEnvironment: return "本地构建、设备调试与工程执行环境"
-    case .knowledgeSources: return "项目知识库、记忆与文档检索来源"
-    case .automation: return "浏览器、桌面操作与事件感知能力"
+    case .connectedServices: return L10n.t("plugin.service.connectedDescription")
+    case .developmentEnvironment: return L10n.t("plugin.service.devEnvDescription")
+    case .knowledgeSources: return L10n.t("plugin.service.knowledgeSourcesDescription")
+    case .automation: return L10n.t("plugin.service.automationDescription")
     }
   }
 
@@ -111,9 +111,9 @@ enum PluginServiceDirectory {
 
     if !plugin.enabled || normalizedLifecycle == "disabled" {
       return PluginServiceActionableStatus(
-        badge: "已禁用",
-        summary: "服务已停用 · 模型自动路由不会调用此能力",
-        repairActionTitle: "重新检查",
+        badge: L10n.t("plugin.service.disabled"),
+        summary: L10n.t("plugin.service.disabledHint"),
+        repairActionTitle: L10n.t("plugin.service.recheck"),
         taskStatus: .idleRequirement,
         needsAttention: false
       )
@@ -121,8 +121,8 @@ enum PluginServiceDirectory {
 
     if plugin.ready {
       return PluginServiceActionableStatus(
-        badge: "已就绪",
-        summary: "模型按需自动路由 · 健康正常",
+        badge: L10n.t("plugin.service.ready"),
+        summary: L10n.t("plugin.service.healthyHint"),
         repairActionTitle: nil,
         taskStatus: .delivered,
         needsAttention: false
@@ -131,9 +131,9 @@ enum PluginServiceDirectory {
 
     if normalizedHealth.contains("auth") || normalizedHealth.contains("unauth") || normalizedLifecycle.contains("auth") {
       return PluginServiceActionableStatus(
-        badge: "需要授权",
-        summary: "缺少有效授权或凭据 · 完成授权后自动恢复",
-        repairActionTitle: "刷新诊断",
+        badge: L10n.t("plugin.service.needsAuthorization"),
+        summary: L10n.t("plugin.service.authMissingHint"),
+        repairActionTitle: L10n.t("plugin.service.refreshDiagnostics"),
         taskStatus: .waitingDecision,
         needsAttention: true
       )
@@ -141,18 +141,18 @@ enum PluginServiceDirectory {
 
     if normalizedHealth.contains("fail") || normalizedHealth.contains("error") || normalizedHealth.contains("unhealthy") || normalizedHealth.contains("degraded") {
       return PluginServiceActionableStatus(
-        badge: "需要修复",
-        summary: "健康检查异常（\(plugin.health)）· 可重新探测或检查运行时",
-        repairActionTitle: "重新诊断",
+        badge: L10n.t("plugin.service.needsRepair"),
+        summary: L10n.t("plugin.service.healthCheckAbnormal", "\(plugin.health)"),
+        repairActionTitle: L10n.t("plugin.service.rediagnose"),
         taskStatus: .failed,
         needsAttention: true
       )
     }
 
     return PluginServiceActionableStatus(
-      badge: "未就绪",
-      summary: "当前状态（\(plugin.lifecycle) / \(plugin.health)）· 检查配置或重新探测",
-      repairActionTitle: "重新探测",
+      badge: L10n.t("plugin.service.notReady"),
+      summary: L10n.t("plugin.service.currentStateHint", "\(plugin.lifecycle)", "\(plugin.health)"),
+      repairActionTitle: L10n.t("plugin.service.reprobe"),
       taskStatus: .blocked,
       needsAttention: true
     )

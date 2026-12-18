@@ -81,7 +81,7 @@ extension NativeWorkspace {
           guard let self else { return }
           self.restoreDirtyState(from: snapshot)
           if surfaceErrors {
-            self.error = "无法保存会话：\(error.localizedDescription)"
+            self.error = L10n.t("workspace.persistence.saveThreadFailed", "\(error.localizedDescription)")
           }
         }
       }
@@ -117,7 +117,7 @@ extension NativeWorkspace {
     lastPersistenceTask = Task { _ = await durableTask.value }
     if let message = await durableTask.value {
       restoreDirtyState(from: snapshot)
-      self.error = "无法保存会话：\(message)"
+      self.error = L10n.t("workspace.persistence.saveThreadFailed", "\(message)")
       return false
     }
     return true

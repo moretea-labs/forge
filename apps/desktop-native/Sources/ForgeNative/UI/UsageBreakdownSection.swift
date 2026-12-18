@@ -25,7 +25,7 @@ struct UsageBreakdownSection: View {
       // Left: Work Mode & Auto Routing Distribution
       VStack(alignment: .leading, spacing: 12) {
         HStack {
-          Text("工作模式分布")
+          Text(L10n.t("usage.breakdown.workModeDistribution"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Spacer()
@@ -39,7 +39,7 @@ struct UsageBreakdownSection: View {
         }
 
         if data.workModeRows.isEmpty {
-          ForgeInlineEmptyNotice("暂无工作模式记录。")
+          ForgeInlineEmptyNotice(L10n.t("usage.breakdown.noWorkModeRecords"))
         } else {
           // Segmented proportion bar
           GeometryReader { geo in
@@ -70,7 +70,7 @@ struct UsageBreakdownSection: View {
                     .font(.system(size: 12))
                     .foregroundStyle(theme.ink.primary.color)
                   Spacer()
-                  Text("\(row.messages) 次")
+                  Text(L10n.t("usage.breakdown.callsCount", "\(row.messages)"))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.ink.secondary.color)
                   Text(
@@ -94,7 +94,7 @@ struct UsageBreakdownSection: View {
       // Right: Provider / Model / Bot Distribution Bar Chart
       VStack(alignment: .leading, spacing: 12) {
         HStack {
-          Text("\(distributionMode.title)排行")
+          Text(L10n.t("usage.breakdown.rankingTitle", "\(distributionMode.title)"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Spacer()
@@ -123,7 +123,7 @@ struct UsageBreakdownSection: View {
 
         let rows = data.rows(for: distributionMode)
         if rows.isEmpty {
-          ForgeInlineEmptyNotice("暂无\(distributionMode.title)分布数据。")
+          ForgeInlineEmptyNotice(L10n.t("usage.breakdown.noCategoryDistributionData", "\(distributionMode.title)"))
         } else {
           VStack(spacing: 9) {
             ForEach(Array(rows.prefix(5).enumerated()), id: \.element.id) { _, row in
@@ -140,7 +140,7 @@ struct UsageBreakdownSection: View {
                       .foregroundStyle(theme.ink.primary.color)
                       .lineLimit(1)
                     Spacer()
-                    Text("\(row.messages) 次")
+                    Text(L10n.t("usage.breakdown.callsCount", "\(row.messages)"))
                       .font(.system(size: 11))
                       .foregroundStyle(theme.ink.secondary.color)
                     if row.tokens > 0 {
@@ -228,7 +228,7 @@ struct UsageBreakdownSection: View {
       accByRepo[key] = acc
     }
     return accByRepo.map { repoId, acc in
-      let name = repoId.isEmpty ? "未绑定项目" : (projectNameByRepoId[repoId] ?? repoId)
+      let name = repoId.isEmpty ? L10n.t("workspace.readiness.noProjectBound") : (projectNameByRepoId[repoId] ?? repoId)
       return ProjectUsageRow(
         id: repoId, name: name, count: acc.count, tokens: acc.tokens, missing: acc.missing)
     }.sorted { $0.tokens > $1.tokens }
@@ -241,16 +241,16 @@ struct UsageBreakdownSection: View {
 
     return VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("按项目用量分布")
+        Text(L10n.t("usage.breakdown.projectUsageDistribution"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
-        Text("回执覆盖 \(totalReceipts)/\(data.assistantMessages) · \(missingReceipts) 无用量回执")
+        Text(L10n.t("usage.breakdown.receiptCoverageSummary", "\(totalReceipts)", "\(data.assistantMessages)", "\(missingReceipts)"))
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
       }
       if projectRows.isEmpty {
-        ForgeInlineEmptyNotice("暂无项目用量分布。")
+        ForgeInlineEmptyNotice(L10n.t("usage.breakdown.noProjectUsageData"))
       } else {
         ForgeListContainer {
           ForEach(Array(projectRows.prefix(6).enumerated()), id: \.element.id) { idx, row in
@@ -261,9 +261,9 @@ struct UsageBreakdownSection: View {
                 .lineLimit(1)
               Spacer()
               if row.missing > 0 {
-                ForgeMetaBadge(text: "\(row.missing) 无用量回执", tone: .caution)
+                ForgeMetaBadge(text: L10n.t("usage.breakdown.withoutUsageReceiptCount", "\(row.missing)"), tone: .caution)
               }
-              Text("\(row.count) 会话")
+              Text(L10n.t("usage.breakdown.sessionsCount", "\(row.count)"))
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.tertiary.color)
               Text(row.tokens > 0 ? UsageAnalyticsEngine.formatCompact(row.tokens) : "—")
@@ -286,7 +286,7 @@ struct UsageBreakdownSection: View {
     let rows = data.rows(for: breakdownDimension)
     return VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("多维明细")
+        Text(L10n.t("usage.breakdown.multiDimensionalDetails"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
@@ -314,7 +314,7 @@ struct UsageBreakdownSection: View {
       }
 
       if rows.isEmpty {
-        ForgeInlineEmptyNotice("当前筛选条件下暂无明细记录。")
+        ForgeInlineEmptyNotice(L10n.t("usage.breakdown.noMatchingDetails"))
       } else {
         ForgeListContainer {
           ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
@@ -350,7 +350,7 @@ struct UsageBreakdownSection: View {
 
   private func breakdownRowSummary(row: UsageBreakdownRow) -> some View {
     let tokenText =
-      row.tokens > 0 ? "\(UsageAnalyticsEngine.formatCompact(row.tokens)) tok" : "未上报"
+      row.tokens > 0 ? "\(UsageAnalyticsEngine.formatCompact(row.tokens)) tok" : L10n.t("settings.usage.notReported")
     return HStack(spacing: 10) {
       ForgeIcon(systemName: row.iconSystemName, size: ForgeRhythm.compactIconSize)
         .foregroundStyle(theme.ink.secondary.color)
@@ -373,9 +373,9 @@ struct UsageBreakdownSection: View {
       }
       Spacer()
       if row.missingReceipts > 0 {
-        ForgeMetaBadge(text: "\(row.missingReceipts) 无回执", tone: .caution)
+        ForgeMetaBadge(text: L10n.t("usage.breakdown.noReceiptCount", "\(row.missingReceipts)"), tone: .caution)
       }
-      Text("\(row.messages) 次")
+      Text(L10n.t("usage.breakdown.callsCount", "\(row.messages)"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.secondary.color)
         .frame(minWidth: 44, alignment: .trailing)
@@ -392,7 +392,7 @@ struct UsageBreakdownSection: View {
     let shareStr = String(format: "%.1f%%", row.share * 100.0)
     return VStack(alignment: .leading, spacing: 6) {
       if row.tokens > 0 {
-        Text("输入 \(inputStr) · 输出 \(outputStr) · 占比 \(shareStr)")
+        Text(L10n.t("usage.breakdown.inOutShareSummary", "\(inputStr)", "\(outputStr)", "\(shareStr)"))
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
       }

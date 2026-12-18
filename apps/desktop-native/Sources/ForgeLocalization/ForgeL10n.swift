@@ -2,14 +2,14 @@ import Foundation
 import SwiftUI
 
 /// User-selectable display language for Forge Desktop.
-enum ForgeAppLanguage: String, CaseIterable, Identifiable, Sendable {
+public enum ForgeAppLanguage: String, CaseIterable, Identifiable, Sendable {
   case system
   case zhHans = "zh-Hans"
   case en
 
-  var id: String { rawValue }
+  public var id: String { rawValue }
 
-  var title: String {
+  public var title: String {
     switch self {
     case .system: return L10n.t("language.system")
     case .zhHans: return "简体中文"
@@ -18,7 +18,7 @@ enum ForgeAppLanguage: String, CaseIterable, Identifiable, Sendable {
   }
 
   /// Resolves `.system` against `Locale.preferredLanguages` into `"zh-Hans"` or `"en"`.
-  var resolvedBundleCode: String {
+  public var resolvedBundleCode: String {
     switch self {
     case .zhHans:
       return "zh-Hans"
@@ -30,31 +30,29 @@ enum ForgeAppLanguage: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
-  var locale: Locale {
+  public var locale: Locale {
     Locale(identifier: resolvedBundleCode)
   }
 }
 
 /// Persistent observable language preference store supporting live in-app switching without restart.
 @MainActor
-final class ForgeLanguageStore: ObservableObject {
-  static let shared = ForgeLanguageStore()
+public final class ForgeLanguageStore: ObservableObject {
+  public static let shared = ForgeLanguageStore()
   private static let storageKey = "forge.app.language"
 
-  @Published var language: ForgeAppLanguage {
+  @Published public var language: ForgeAppLanguage {
     didSet {
       UserDefaults.standard.set(language.rawValue, forKey: Self.storageKey)
       L10n.setActiveLanguage(language)
     }
   }
 
-  var resolvedLocale: Locale { language.locale }
-  var resolvedLocaleId: String { language.resolvedBundleCode }
+  public var resolvedLocale: Locale { language.locale }
+  public var resolvedLocaleId: String { language.resolvedBundleCode }
 
-  init() {
-    let raw =
-      UserDefaults.standard.string(forKey: Self.storageKey) ?? ForgeAppLanguage.system.rawValue
-    let resolved = ForgeAppLanguage(rawValue: raw) ?? .system
+  public init() {
+    let resolved = L10n.defaultInitialLanguage()
     self.language = resolved
     L10n.setActiveLanguage(resolved)
   }
@@ -64,7 +62,7 @@ private struct ForgeLocaleIdKey: EnvironmentKey {
   static let defaultValue: String = L10n.activeBundleCode
 }
 
-extension EnvironmentValues {
+public extension EnvironmentValues {
   /// Propagates live language changes across SwiftUI views without resetting `@State`.
   var forgeLocaleId: String {
     get { self[ForgeLocaleIdKey.self] }
@@ -74,44 +72,58 @@ extension EnvironmentValues {
 
 /// Thread-safe localization lookup backed by `zh-Hans.lproj` / `en.lproj` resource bundles.
 /// Resolves resources cleanly both inside packaged `Forge.app/Contents/Resources` and `swift test`.
-enum L10n {
+public enum L10n {
+  private static let bundleName = "ForgeLocalization_ForgeLocalization.bundle"
   private static let lock = NSLock()
-  private static var _activeLanguage: ForgeAppLanguage = {
+  static func defaultInitialLanguage() -> ForgeAppLanguage {
+    if let env = ProcessInfo.processInfo.environment["FORGE_APP_LANGUAGE"],
+      let override = ForgeAppLanguage(rawValue: env)
+    {
+      return override
+    }
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+      || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+      || NSClassFromString("XCTestCase") != nil
+    {
+      return .zhHans
+    }
     let raw =
       UserDefaults.standard.string(forKey: "forge.app.language") ?? ForgeAppLanguage.system.rawValue
     return ForgeAppLanguage(rawValue: raw) ?? .system
-  }()
+  }
+
+  private static var _activeLanguage: ForgeAppLanguage = defaultInitialLanguage()
   private static var cachedBundles: [String: Bundle] = [:]
 
-  static var currentLanguage: ForgeAppLanguage {
+  public static var currentLanguage: ForgeAppLanguage {
     lock.lock()
     defer { lock.unlock() }
     return _activeLanguage
   }
 
-  static var activeBundleCode: String {
+  public static var activeBundleCode: String {
     currentLanguage.resolvedBundleCode
   }
 
-  static func setActiveLanguage(_ language: ForgeAppLanguage) {
+  public static func setActiveLanguage(_ language: ForgeAppLanguage) {
     lock.lock()
     _activeLanguage = language
     lock.unlock()
   }
 
   /// Looks up a localized string for `key` in the current active language.
-  static func t(_ key: String) -> String {
+  public static func t(_ key: String) -> String {
     t(key, language: currentLanguage)
   }
 
   /// Looks up a localized format string for `key` and interpolates `args`.
-  static func t(_ key: String, _ args: CVarArg...) -> String {
+  public static func t(_ key: String, _ args: CVarArg...) -> String {
     let format = t(key, language: currentLanguage)
     return String(format: format, locale: currentLanguage.locale, arguments: args)
   }
 
   /// Looks up a localized string for `key` in an explicit language (useful for tests).
-  static func t(_ key: String, language: ForgeAppLanguage) -> String {
+  public static func t(_ key: String, language: ForgeAppLanguage) -> String {
     let code = language.resolvedBundleCode
     if let bundle = localizedBundle(for: code) {
       let value = bundle.localizedString(forKey: key, value: nil, table: "Localizable")
@@ -125,7 +137,7 @@ enum L10n {
   }
 
   /// Looks up a localized format string for `key` in an explicit language and interpolates `args`.
-  static func t(_ key: String, language: ForgeAppLanguage, _ args: CVarArg...) -> String {
+  public static func t(_ key: String, language: ForgeAppLanguage, _ args: CVarArg...) -> String {
     let format = t(key, language: language)
     return String(format: format, locale: language.locale, arguments: args)
   }
@@ -151,9 +163,9 @@ enum L10n {
   }
 
   private static func resolveBaseResourceBundle() -> Bundle? {
-    // 1. Packaged Forge.app/Contents/Resources/ForgeNative_ForgeNative.bundle
+    // 1. Packaged Forge.app/Contents/Resources/ForgeLocalization_ForgeLocalization.bundle
     if let resourceURL = Bundle.main.resourceURL {
-      let embedded = resourceURL.appendingPathComponent("ForgeNative_ForgeNative.bundle")
+      let embedded = resourceURL.appendingPathComponent(bundleName)
       if let bundle = Bundle(url: embedded) {
         return bundle
       }
@@ -167,11 +179,11 @@ enum L10n {
 
     // 3. Any already-loaded bundle matching SwiftPM's resource bundle name
     for bundle in Bundle.allBundles + Bundle.allFrameworks {
-      if bundle.bundleURL.lastPathComponent == "ForgeNative_ForgeNative.bundle" {
+      if bundle.bundleURL.lastPathComponent == bundleName {
         return bundle
       }
       if let nested = bundle.url(
-        forResource: "ForgeNative_ForgeNative", withExtension: "bundle"
+        forResource: "ForgeLocalization_ForgeLocalization", withExtension: "bundle"
       ), let nestedBundle = Bundle(url: nested) {
         return nestedBundle
       }

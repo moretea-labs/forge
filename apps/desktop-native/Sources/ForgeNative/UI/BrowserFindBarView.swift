@@ -18,7 +18,7 @@ struct BrowserFindBarView: View {
     HStack(spacing: 8) {
       ForgeIcon(systemName: "magnifyingglass", size: 11.5)
         .foregroundStyle(theme.ink.tertiary.color)
-      TextField("页内查找…", text: $query)
+      TextField(L10n.t("browser.findBar.placeholder"), text: $query)
         .textFieldStyle(.plain)
         .font(.system(size: 12))
         .foregroundStyle(theme.ink.primary.color)
@@ -47,11 +47,11 @@ struct BrowserFindBarView: View {
             .foregroundStyle(theme.ink.tertiary.color)
         }
         .buttonStyle(.plain)
-        .help("清除查找词")
+        .help(L10n.t("browser.findBar.clearQuery"))
       }
 
       if let lastMatched {
-        Text(lastMatched ? "已匹配" : "无结果")
+        Text(lastMatched ? L10n.t("browser.findBar.matched") : L10n.t("browser.findBar.noResults"))
           .font(.system(size: 10.5, weight: .medium))
           .foregroundStyle(lastMatched ? theme.semantic.running.color : theme.semantic.failed.color)
           .fixedSize()
@@ -67,7 +67,7 @@ struct BrowserFindBarView: View {
       .buttonStyle(.plain)
       .disabled(!hasQuery)
       .opacity(hasQuery ? 1 : 0.4)
-      .help("上一个 (⇧⌘G)")
+      .help(L10n.t("browser.findBar.previous"))
       .keyboardShortcut("g", modifiers: [.command, .shift])
 
       Button {
@@ -80,7 +80,7 @@ struct BrowserFindBarView: View {
       .buttonStyle(.plain)
       .disabled(!hasQuery)
       .opacity(hasQuery ? 1 : 0.4)
-      .help("下一个 (⌘G)")
+      .help(L10n.t("browser.findBar.next"))
       .keyboardShortcut("g", modifiers: .command)
 
       Spacer(minLength: 4)
@@ -95,7 +95,7 @@ struct BrowserFindBarView: View {
           .frame(width: 22, height: 22)
       }
       .buttonStyle(.plain)
-      .help("关闭查找 (Esc)")
+      .help(L10n.t("browser.findBar.close"))
       .keyboardShortcut(.escape, modifiers: [])
     }
     .padding(.horizontal, 12)

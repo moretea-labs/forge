@@ -10,7 +10,7 @@ struct BotParallelActivityBarView: View {
     let branches = activeItems.map(ActivityExecutionBranch.init(from:))
     let first = activeItems.first
     let snapshot = ActivityTopologySnapshot.build(
-      goalTitle: first?.title ?? "并行活动",
+      goalTitle: first?.title ?? L10n.t("botActivityStrip.parallelActivity"),
       goalRef: first?.taskRef ?? "",
       primaryStatus: first?.status ?? .running,
       branches: branches
@@ -28,14 +28,14 @@ struct BotParallelActivityBarView: View {
         Text(
           snapshot.isParallel
             ? snapshot.summaryLine
-            : "\(first?.dimensions.primaryStatusLabel ?? "执行中") · \(first?.title ?? "")"
+            : "\(first?.dimensions.primaryStatusLabel ?? L10n.t("menubar.status.running")) · \(first?.title ?? "")"
         )
         .font(.system(size: 11.5, weight: .medium))
         .foregroundStyle(theme.ink.primary.color)
         .monospacedDigit()
         .lineLimit(1)
         Spacer(minLength: 8)
-        Text("打开活动")
+        Text(L10n.t("botActivityStrip.openActivity"))
           .font(.system(size: 11, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         ForgeIcon(systemName: "chevron.right", size: 9.5)
@@ -89,7 +89,7 @@ struct BotMessageActivityLinkView: View {
             .lineLimit(1)
         }
         Spacer(minLength: 8)
-        Text("查看进展")
+        Text(L10n.t("task.action.viewProgress"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         ForgeIcon(systemName: "chevron.right", size: 9.5)
@@ -133,11 +133,11 @@ struct AgentSessionStreamingRow: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
-        Text(streamState.liveActivity?.lastActivity ?? streamState.liveActivity?.phase ?? "处理中…")
+        Text(streamState.liveActivity?.lastActivity ?? streamState.liveActivity?.phase ?? L10n.t("botActivityStrip.processing"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
           .lineLimit(1)
-        Button("查看活动") {
+        Button(L10n.t("agentActivityStrip.viewActivity")) {
           ForgeWindowRouter.shared.openActivityPanel(itemId: requirementId)
         }
         .buttonStyle(.forgeGhost)

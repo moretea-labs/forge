@@ -24,8 +24,8 @@ struct SettingsLocalVaultSection: View {
 
   var body: some View {
     ForgeOpenSection(
-      "本地加密凭据库（Local Vault）",
-      subtitle: "密码通过 macOS Keychain 主密钥加密存储在本地，Runtime 启动或 TTL 到期时自动续期解锁；可在此直接更新密码或手动锁定。"
+      L10n.t("settings.localVault.title"),
+      subtitle: L10n.t("settings.localVault.sectionSubtitle")
     ) {
       statusBadgesRow
       controlButtonsRow
@@ -42,7 +42,7 @@ struct SettingsLocalVaultSection: View {
     HStack(spacing: 8) {
       if let status = settingsStore.localVaultStatus {
         ForgeMetaBadge(
-          text: status.unlocked ? "已解锁" : (status.nativeOwnerAttached ? "已锁定" : "未连接"),
+          text: status.unlocked ? L10n.t("settings.localVault.unlocked") : (status.nativeOwnerAttached ? L10n.t("settings.localVault.locked") : L10n.t("settings.localVault.disconnected")),
           tone: status.unlocked ? .positive : (status.nativeOwnerAttached ? .caution : .neutral),
           showDot: true
         )
@@ -50,10 +50,10 @@ struct SettingsLocalVaultSection: View {
         if let expires = status.expiresSummary {
           ForgeMetaBadge(text: expires, tone: .neutral)
         }
-        ForgeMetaBadge(text: "\(settingsStore.localVaultEntries.count) 条凭据", tone: .neutral)
+        ForgeMetaBadge(text: L10n.t("settings.localVault.credentialsCount", "\(settingsStore.localVaultEntries.count)"), tone: .neutral)
       } else {
         ForgeMetaBadge(
-          text: settingsStore.localVaultLoading ? "检测状态中…" : "状态未知",
+          text: settingsStore.localVaultLoading ? L10n.t("settings.localVault.checkingStatus") : L10n.t("designSystem.status.unknown"),
           tone: .neutral
         )
       }
@@ -64,7 +64,7 @@ struct SettingsLocalVaultSection: View {
   @ViewBuilder
   private var controlButtonsRow: some View {
     HStack(spacing: 8) {
-      Button(showVaultForm ? "收起密码表单" : "新增 / 更新密码") {
+      Button(showVaultForm ? L10n.t("settings.localVault.collapsePasswordForm") : L10n.t("settings.localVault.addOrUpdatePassword")) {
         if showVaultForm {
           resetVaultForm()
         } else {
@@ -76,13 +76,13 @@ struct SettingsLocalVaultSection: View {
 
       if let status = settingsStore.localVaultStatus, status.nativeOwnerAttached {
         if status.unlocked {
-          Button("手动锁定") {
+          Button(L10n.t("settings.localVault.lockManually")) {
             Task { await model.lockLocalVault() }
           }
           .buttonStyle(.forgeSecondary)
           .disabled(settingsStore.localVaultLoading)
         } else {
-          Button("立即解锁") {
+          Button(L10n.t("settings.localVault.unlockNow")) {
             Task { await model.unlockLocalVault(ttlMinutes: 60) }
           }
           .buttonStyle(.forgeSecondary)
@@ -90,7 +90,7 @@ struct SettingsLocalVaultSection: View {
         }
       }
 
-      Button("刷新状态") {
+      Button(L10n.t("settings.localVault.refreshStatus")) {
         Task { await model.loadLocalVaultState() }
       }
       .buttonStyle(.forgeSecondary)
@@ -120,13 +120,13 @@ struct SettingsLocalVaultSection: View {
     if settingsStore.localVaultLoading && settingsStore.localVaultEntries.isEmpty {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small)
-        Text("正在读取本地加密凭据库…")
+        Text(L10n.t("settings.localVault.loadingVault"))
           .font(.system(size: 12))
           .foregroundStyle(theme.ink.secondary.color)
       }
       .padding(.vertical, 6)
     } else if settingsStore.localVaultEntries.isEmpty {
-      ForgeInlineEmptyNotice("本地加密凭据库暂无记录。点击「新增 / 更新密码」可直接录入账号密码。")
+      ForgeInlineEmptyNotice(L10n.t("settings.localVault.emptyState"))
     } else {
       ForgeListContainer {
         ForEach(Array(settingsStore.localVaultEntries.enumerated()), id: \.element.id) {
@@ -155,7 +155,7 @@ struct SettingsLocalVaultSection: View {
         }
         Spacer()
         HStack(spacing: 6) {
-          Button("更新密码") {
+          Button(L10n.t("settings.localVault.updatePassword")) {
             pendingDeleteEntryId = nil
             vaultOrigin = entry.origin
             vaultAccount = entry.account
@@ -169,19 +169,19 @@ struct SettingsLocalVaultSection: View {
           .disabled(settingsStore.localVaultLoading)
 
           if pendingDeleteEntryId == entry.id {
-            Button("确认删除") {
+            Button(L10n.t("botManagement.confirmDelete")) {
               pendingDeleteEntryId = nil
               Task { await model.deleteLocalVaultEntry(id: entry.id) }
             }
             .buttonStyle(.forgeDestructive)
             .disabled(settingsStore.localVaultLoading)
 
-            Button("取消") {
+            Button(L10n.t("browser.tab.cancel")) {
               pendingDeleteEntryId = nil
             }
             .buttonStyle(.forgeGhost)
           } else {
-            Button("删除") {
+            Button(L10n.t("historyCleanup.delete")) {
               pendingDeleteEntryId = entry.id
             }
             .buttonStyle(.forgeGhost)
@@ -206,7 +206,7 @@ struct SettingsLocalVaultSection: View {
   private var localVaultUpsertForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
-        TextField("站点 Origin（如 https://example.com）", text: $vaultOrigin)
+        TextField(L10n.t("settings.localVault.siteOriginPlaceholder"), text: $vaultOrigin)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
@@ -216,7 +216,7 @@ struct SettingsLocalVaultSection: View {
           .disabled(vaultEditingExisting)
           .opacity(vaultEditingExisting ? 0.68 : 1.0)
 
-        TextField("登录账号（如 user@example.com）", text: $vaultAccount)
+        TextField(L10n.t("settings.localVault.loginAccountPlaceholder"), text: $vaultAccount)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
@@ -230,9 +230,9 @@ struct SettingsLocalVaultSection: View {
       HStack(spacing: 8) {
         Group {
           if vaultSecretVisible {
-            TextField(vaultEditingExisting ? "输入新密码以覆盖旧值" : "输入密码或密钥", text: $vaultSecret)
+            TextField(vaultEditingExisting ? L10n.t("settings.localVault.enterNewPasswordOverwrite") : L10n.t("settings.localVault.enterPasswordOrKey"), text: $vaultSecret)
           } else {
-            SecureField(vaultEditingExisting ? "输入新密码以覆盖旧值" : "输入密码或密钥", text: $vaultSecret)
+            SecureField(vaultEditingExisting ? L10n.t("settings.localVault.enterNewPasswordOverwrite") : L10n.t("settings.localVault.enterPasswordOrKey"), text: $vaultSecret)
           }
         }
         .textFieldStyle(.plain)
@@ -248,15 +248,15 @@ struct SettingsLocalVaultSection: View {
           ForgeIcon(vaultSecretVisible ? .eyeOff : .eye, size: 13)
         }
         .buttonStyle(.forgeGhost)
-        .help(vaultSecretVisible ? "隐藏密码" : "显示密码")
+        .help(vaultSecretVisible ? L10n.t("settings.localVault.hidePassword") : L10n.t("settings.localVault.showPassword"))
       }
 
       HStack(spacing: 8) {
-        Text("凭据类型")
+        Text(L10n.t("settings.localVault.credentialType"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         ForEach(
-          [("password", "密码"), ("totp_seed", "TOTP 密钥"), ("api_token", "API Token")],
+          [("password", L10n.t("credential.vault.password")), ("totp_seed", L10n.t("credential.vault.totpSecret")), ("api_token", "API Token")],
           id: \.0
         ) { kindId, label in
           Button(label) { vaultKind = kindId }
@@ -266,7 +266,7 @@ struct SettingsLocalVaultSection: View {
 
         Spacer()
 
-        Button(vaultAuthorize ? "同步授权自动填充：开启" : "同步授权自动填充：关闭") {
+        Button(vaultAuthorize ? L10n.t("settings.localVault.syncAutofillOn") : L10n.t("settings.localVault.syncAutofillOff")) {
           vaultAuthorize.toggle()
         }
         .buttonStyle(.forgeGhost)
@@ -274,12 +274,12 @@ struct SettingsLocalVaultSection: View {
 
       HStack {
         Spacer()
-        Button("取消") {
+        Button(L10n.t("browser.tab.cancel")) {
           resetVaultForm()
         }
         .buttonStyle(.forgeGhost)
 
-        Button(vaultEditingExisting ? "确认覆盖更新" : "加密保存") {
+        Button(vaultEditingExisting ? L10n.t("settings.localVault.confirmOverwrite") : L10n.t("settings.localVault.encryptAndSave")) {
           let currentOrigin = vaultOrigin
           let currentAccount = vaultAccount
           let currentKind = vaultKind

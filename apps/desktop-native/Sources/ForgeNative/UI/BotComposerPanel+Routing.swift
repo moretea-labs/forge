@@ -37,23 +37,23 @@ extension BotComposerPanel {
     )
     if let override = oneOffModelOverride, !override.isEmpty {
       if let profile = profiles.first(where: { $0.model == override }) {
-        return "单次 · \(profile.label)"
+        return L10n.t("botComposerRouting.oneTime", "\(profile.label)")
       }
-      return "单次 · \(override)"
+      return L10n.t("botComposerRouting.oneTime", "\(override)")
     }
     switch routingStore.policy.selectionMode {
     case .auto:
       return "Auto · \(routingStore.policy.optimizeFor.label)"
     case .preference:
       if let chosen = resolved.modelId, !chosen.isEmpty {
-        return resolved.fellBack ? "降级 · \(chosen)" : "偏好 · \(chosen)"
+        return resolved.fellBack ? L10n.t("botComposerRouting.fallback", "\(chosen)") : L10n.t("botComposerRouting.preferred", "\(chosen)")
       }
       return "Auto"
     case .strictPin:
       if let chosen = resolved.modelId, !chosen.isEmpty {
-        return "锁定 · \(chosen)"
+        return L10n.t("botComposerRouting.locked", "\(chosen)")
       }
-      return "锁定不可用"
+      return L10n.t("botComposerRouting.lockUnavailable")
     }
   }
 
@@ -65,13 +65,13 @@ extension BotComposerPanel {
         .lineLimit(2)
         .textSelection(.enabled)
       Spacer()
-      if message.contains("额度") || message.contains("Provider") || message.contains("API") {
-        Button("切换模型") {
+      if message.contains(L10n.t("botComposerRouting.quota")) || message.contains("Provider") || message.contains("API") {
+        Button(L10n.t("bot.intent.switchModel.title")) {
           showRoutingPopover = true
         }
         .buttonStyle(.forgeGhost)
       }
-      Button("关闭") {
+      Button(L10n.t("botComposerRouting.close")) {
         if voiceDictation.error != nil {
           voiceDictation.cancel()
         }
@@ -125,7 +125,7 @@ extension BotComposerPanel {
         .frame(height: 0.5)
         .padding(.vertical, 4)
 
-      routingMenuItem(title: "全局路由策略…", isSelected: false, muted: true) {
+      routingMenuItem(title: L10n.t("botComposerRouting.globalPolicy"), isSelected: false, muted: true) {
         showRoutingPopover = false
         ForgeWindowRouter.shared.openSettings(SettingsTab.models)
       }
@@ -136,7 +136,7 @@ extension BotComposerPanel {
         .padding(.vertical, 4)
 
       routingMenuItem(
-        title: "权限：请求确认",
+        title: L10n.t("botComposerRouting.permissionAskConfirm"),
         isSelected: model.repositoryAccessMode == "request"
       ) {
         showRoutingPopover = false
@@ -144,7 +144,7 @@ extension BotComposerPanel {
       }
 
       routingMenuItem(
-        title: "权限：完全访问",
+        title: L10n.t("botComposerRouting.permissionFullAccess"),
         isSelected: model.repositoryAccessMode == "full_access"
       ) {
         showRoutingPopover = false
@@ -175,7 +175,7 @@ extension BotComposerPanel {
           .lineLimit(1)
         Spacer()
         if isSelected {
-          Text("当前")
+          Text(L10n.t("common.current"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }

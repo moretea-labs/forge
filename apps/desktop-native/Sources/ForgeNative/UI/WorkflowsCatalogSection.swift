@@ -33,7 +33,7 @@ struct WorkflowsCatalogSection: View {
     VStack(alignment: .leading, spacing: 24) {
       if !activeAutopilotItems.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
-          Text("运行中")
+          Text(L10n.t("designSystem.status.running"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           LazyVGrid(
@@ -52,7 +52,7 @@ struct WorkflowsCatalogSection: View {
                 )
               ) {
                 Button {
-                  onContinueInBot("继续跟进工作流任务 \(item.title) (\(item.taskRef))")
+                  onContinueInBot(L10n.t("workflow.catalog.followUpTaskPrompt", "\(item.title)", "\(item.taskRef)"))
                 } label: {
                   ForgeIcon(.arrowUpRight, size: ForgeRhythm.toolbarIconSize)
                     .foregroundStyle(theme.ink.secondary.color)
@@ -62,7 +62,7 @@ struct WorkflowsCatalogSection: View {
                     .forgeHoverFill(cornerRadius: 14)
                 }
                 .buttonStyle(.plain)
-                .help("在对话中跟进")
+                .help(L10n.t("botDecisionCards.followUpInChat"))
               }
             }
           }
@@ -72,7 +72,7 @@ struct WorkflowsCatalogSection: View {
       if filteredWorkflows.isEmpty && governanceLoading {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
-          Text("正在加载工作流…").font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
+          Text(L10n.t("workflow.catalog.loadingWorkflows")).font(.system(size: 13)).foregroundStyle(theme.ink.tertiary.color)
         }
         .padding(.vertical, 10)
       } else if filteredWorkflows.isEmpty {
@@ -81,13 +81,13 @@ struct WorkflowsCatalogSection: View {
         HStack(spacing: 12) {
           Text(
             catalog.isEmpty
-              ? "暂无已安装工作流"
-              : (trimmed.isEmpty ? "当前筛选下无匹配工作流" : "未找到「\(trimmed)」")
+              ? L10n.t("workflow.catalog.noInstalledWorkflows")
+              : (trimmed.isEmpty ? L10n.t("workflow.catalog.noMatchingWorkflows") : L10n.t("library.notFound", "\(trimmed)"))
           )
           .font(.system(size: 13))
           .foregroundStyle(theme.ink.secondary.color)
           if hasActiveFilter {
-            Button("清空搜索", action: onClearSearchAndFilter)
+            Button(L10n.t("common.clearSearch"), action: onClearSearchAndFilter)
               .buttonStyle(.forgeSecondary)
           }
           Spacer()
@@ -138,7 +138,7 @@ struct WorkflowsCatalogSection: View {
         }
       } else {
         VStack(alignment: .leading, spacing: 10) {
-          Text("已安装")
+          Text(L10n.t("library.installed"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           LazyVGrid(
@@ -154,7 +154,7 @@ struct WorkflowsCatalogSection: View {
 
       if !eventRules.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
-          Text("事件触发")
+          Text(L10n.t("workflow.catalog.eventTriggered"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           LazyVGrid(
@@ -190,7 +190,7 @@ struct WorkflowsCatalogSection: View {
       if wf.hasMissingDependencies {
         let missing = (wf.missingCapabilityBindings + wf.missingChildWorkflows).joined(
           separator: ", ")
-        return "缺少依赖：\(missing)"
+        return L10n.t("workflow.catalog.missingDependencyFormat", "\(missing)")
       }
       if let desc = wf.description, !desc.isEmpty { return desc }
       return wf.scopeLabel
@@ -200,11 +200,11 @@ struct WorkflowsCatalogSection: View {
       subtitle: subtitleText,
       symbol: "point.3.connected.trianglepath.dotted",
       tone: wf.isActive ? .accent : .neutral,
-      badge: wf.hasMissingDependencies ? ("需绑定", .caution) : nil
+      badge: wf.hasMissingDependencies ? (L10n.t("workflow.catalog.bindingRequired"), .caution) : nil
     ) {
       HStack(spacing: 2) {
         ForgeFlatIconButton(
-          systemName: "point.3.connected.trianglepath.dotted", helpText: "在画布中查看流程图"
+          systemName: "point.3.connected.trianglepath.dotted", helpText: L10n.t("workflow.catalog.viewFlowInCanvas")
         ) {
           canvasWorkflowId = wf.workflowId
           withAnimation(ForgeTheme.interactiveSpring) {
@@ -212,21 +212,21 @@ struct WorkflowsCatalogSection: View {
           }
         }
         if wf.isActive {
-          ForgeFlatIconButton(systemName: "play.fill", helpText: "运行") {
+          ForgeFlatIconButton(systemName: "play.fill", helpText: L10n.t("workflow.flowPane.run")) {
             onRunWorkflow(wf)
           }
         }
-        ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: "更多操作") {
-          Button("配置…") {
+        ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: L10n.t("common.moreActions")) {
+          Button(L10n.t("workflow.catalog.configureEllipsis")) {
             onConfigureWorkflow(wf)
           }
-          Button(wf.isActive ? "停用" : "启用") {
+          Button(wf.isActive ? L10n.t("botInlineCard.disable") : L10n.t("activitySchedules.enable")) {
             onToggleWorkflowLifecycle(wf)
           }
           .disabled(isBusy)
           if !wf.isActive {
             Divider()
-            Button("卸载", role: .destructive) {
+            Button(L10n.t("extensionsHub.uninstall"), role: .destructive) {
               onRequestUninstallWorkflow(wf)
             }
             .disabled(isBusy)

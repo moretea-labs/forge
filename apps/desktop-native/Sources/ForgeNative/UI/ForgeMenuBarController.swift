@@ -105,7 +105,9 @@ final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
             }
             mainWindow.makeKeyAndOrderFront(nil)
           }
-          if let itemId = activityItemId, !itemId.isEmpty {
+          if destination == .requirements, let itemId = activityItemId, !itemId.isEmpty {
+            ForgeWindowRouter.shared.openTaskItem(itemId)
+          } else if let itemId = activityItemId, !itemId.isEmpty {
             ForgeWindowRouter.shared.openActivityPanel(itemId: itemId)
           } else {
             ForgeWindowRouter.shared.navigate(to: destination)
@@ -132,9 +134,10 @@ final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
     }
     .store(in: &cancellables)
 
-    Publishers.Merge(
+    Publishers.Merge3(
       workspace.$repoId.dropFirst().map { _ in () },
-      workspace.$selectedProjectId.dropFirst().map { _ in () }
+      workspace.$selectedProjectId.dropFirst().map { _ in () },
+      workspace.globalActivityStore.$records.dropFirst().map { _ in () }
     )
     .receive(on: RunLoop.main)
     .sink { [weak self] _ in
@@ -151,8 +154,9 @@ final class ForgeMenuBarController: NSObject, NSPopoverDelegate {
   }
 
   private func computeRunningAndPending() -> (running: Bool, pendingCount: Int) {
-    let activeItems = workspace.cachedScopedActivityItems
-    let hasActiveTask = activeItems.contains(where: { $0.actuallyRunning })
+    let hasActiveTask =
+      workspace.cachedScopedActivityItems.contains(where: { $0.actuallyRunning })
+      || workspace.globalActivityItems.contains(where: { $0.actuallyRunning })
     let pending = workspace.cachedPendingDecisionCards.count
     return (workspace.hasAnyRunningExecution || hasActiveTask, pending)
   }

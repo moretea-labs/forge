@@ -11,21 +11,21 @@ struct GlobalTaskRuntimeObservation {
   let observedAt: Date
 
   var summary: String {
-    guard let status else { return "无仓库绑定；尚无可核对的仓库 Autopilot 执行" }
-    if status.runtimeActive { return "Runtime 已确认正在执行" }
-    if status.hasPendingProcessRecovery { return "原执行结果待核对" }
-    if status.requiresReapproval { return "需要重新授权" }
+    guard let status else { return L10n.t("runtime.observation.noRepoBoundAutopilot") }
+    if status.runtimeActive { return L10n.t("runtime.observation.confirmedRunning") }
+    if status.hasPendingProcessRecovery { return L10n.t("runtime.observation.originalResultPendingReview") }
+    if status.requiresReapproval { return L10n.t("runtime.observation.reauthRequired") }
     if !status.providerReady {
       switch status.providerBlocker {
-      case "codex_transport_unsupported": return "Codex 尚未接入持久化 Runtime 执行"
-      case "managed_credential_transport_unsupported": return "Runtime 尚未接入当前受管理凭据"
-      case "endpoint_credential_missing": return "原执行模型凭据未就绪"
-      default: return "模型服务未就绪 · 当前未运行"
+      case "codex_transport_unsupported": return L10n.t("runtime.observation.codexNotConnected")
+      case "managed_credential_transport_unsupported": return L10n.t("runtime.observation.credentialsNotConnected")
+      case "endpoint_credential_missing": return L10n.t("runtime.observation.originalCredentialsNotReady")
+      default: return L10n.t("runtime.observation.modelServiceNotReady")
       }
     }
-    if !status.authorized { return "尚无有效执行授权 · 当前未运行" }
-    if status.runStatus == "running" { return "历史运行记录未确认仍在执行" }
-    return "当前未运行"
+    if !status.authorized { return L10n.t("runtime.observation.noActiveAuthNotRunning") }
+    if status.runStatus == "running" { return L10n.t("runtime.observation.historyNotConfirmedRunning") }
+    return L10n.t("runtime.observation.notRunning")
   }
 }
 

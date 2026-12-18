@@ -14,7 +14,7 @@ struct ForgeBotQuickComposerOverlay: View {
 
   let bots: [ForgeBotProfile]
   let initialBotId: String
-  let isBusy: Bool
+  let runningBotIds: Set<String>
   var rightRailReservedWidth: CGFloat = 0
   let request: ForgeBotSummonRequest
   let onSend: (_ botId: String, _ prompt: String) -> Void
@@ -48,21 +48,30 @@ struct ForgeBotQuickComposerOverlay: View {
       )
   }
 
+  private var isSelectedBotBusy: Bool {
+    runningBotIds.contains(selectedBot.id)
+  }
+
   private var botMessage: String {
     switch sendPhase {
     case .composing:
-      if isBusy {
-        return "当前任务进行中，发送后会自动追加排队。"
+      if let custom = request.assistantPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !custom.isEmpty
+      {
+        return custom
+      }
+      if isSelectedBotBusy {
+        return L10n.t("quickComposer.busyQueueNotice")
       }
       if let ctx = request.contextTitle, !ctx.isEmpty {
-        return "我在看「\(ctx)」，想怎么调整或优化？"
+        return L10n.t("quickComposer.contextGreeting", "\(ctx)")
       }
-      return "嗨，想让我帮你做什么？"
+      return L10n.t("quickComposer.greeting")
     case .botAcknowledged, .flyingToActivity:
       if let ctx = request.contextTitle, !ctx.isEmpty {
-        return "收到，我已经开始处理「\(ctx)」，进度可在右上角「活动」中查看。"
+        return L10n.t("quickComposer.startedWithTitle", "\(ctx)")
       }
-      return "收到，我已经开始处理了，进度可在右上角「活动」中查看。"
+      return L10n.t("quickComposer.startedGeneric")
     }
   }
 
@@ -140,7 +149,7 @@ struct ForgeBotQuickComposerOverlay: View {
               .shadow(color: theme.elevatedShadow.key.color.color, radius: theme.elevatedShadow.key.radius, x: 0, y: theme.elevatedShadow.key.y)
 
             ForgeBotMascotView(
-              state: sendPhase != .composing ? .thinking : (isBusy ? .thinking : .idle),
+              state: sendPhase != .composing ? .thinking : (isSelectedBotBusy ? .thinking : .idle),
               overrideStyle: selectedBot.mascotStyle,
               scale: 0.42
             )
@@ -148,7 +157,7 @@ struct ForgeBotQuickComposerOverlay: View {
         }
         .buttonStyle(.plain)
         .onHover { mascotHovering = $0 }
-        .help("点击切换助手（当前：\(selectedBot.name)）")
+        .help(L10n.t("quickComposer.switchAssistantTooltip", "\(selectedBot.name)"))
         .popover(isPresented: $botSwitcherPresented, arrowEdge: .leading) {
           botSwitcherPopover
         }
@@ -178,7 +187,7 @@ struct ForgeBotQuickComposerOverlay: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
-            .help("收起 (Esc)")
+            .help(L10n.t("quickComposer.collapse"))
           }
 
           Text(botMessage)
@@ -198,7 +207,7 @@ struct ForgeBotQuickComposerOverlay: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .gesture(clusterDragGesture)
-        .help("可拖动调整位置")
+        .help(L10n.t("quickComposer.dragToMove"))
       }
       .frame(maxWidth: clusterWidth, alignment: .leading)
 
@@ -207,7 +216,7 @@ struct ForgeBotQuickComposerOverlay: View {
         VStack(alignment: .trailing, spacing: 8) {
           ZStack(alignment: .topLeading) {
             if promptText.isEmpty {
-              Text("和 \(selectedBot.name) 聊聊你的想法…")
+              Text(L10n.t("quickComposer.inputPlaceholder", "\(selectedBot.name)"))
                 .font(.system(size: 13))
                 .foregroundStyle(theme.ink.tertiary.color)
                 .padding(.horizontal, 4)
@@ -224,7 +233,7 @@ struct ForgeBotQuickComposerOverlay: View {
           }
 
           HStack(spacing: 8) {
-            Text("可拖动顶部卡片 · ⌘↩ 发送")
+            Text(L10n.t("quickComposer.headerHint"))
               .font(.system(size: 10.5))
               .foregroundStyle(theme.ink.tertiary.color)
 
@@ -233,7 +242,7 @@ struct ForgeBotQuickComposerOverlay: View {
             Button(action: triggerSend) {
               HStack(spacing: 5) {
                 ForgeIcon(systemName: "arrow.up", size: 11)
-                Text(isBusy ? "排队发送" : "发送")
+                Text(isSelectedBotBusy ? L10n.t("quickComposer.queueSend") : L10n.t("botComposer.send"))
               }
             }
             .buttonStyle(.forgePrimary)
@@ -260,12 +269,12 @@ struct ForgeBotQuickComposerOverlay: View {
             HStack(spacing: 4) {
               ForgeIcon(systemName: "checkmark.circle.fill", size: 10.5)
                 .foregroundStyle(theme.semantic.delivered.color)
-              Text(isBusy ? "已加入 \(selectedBot.name) 队列" : "已发送给 \(selectedBot.name)")
+              Text(isSelectedBotBusy ? L10n.t("quickComposer.queuedForBot", "\(selectedBot.name)") : L10n.t("quickComposer.sentToBot", "\(selectedBot.name)"))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(theme.ink.tertiary.color)
             }
             if let onOpenConversation {
-              Button("查看对话 →") {
+              Button(L10n.t("quickComposer.viewConversation")) {
                 onOpenConversation()
               }
               .buttonStyle(.plain)
@@ -398,7 +407,7 @@ struct ForgeBotQuickComposerOverlay: View {
         selectedBotId = id
         botSwitcherPresented = false
       },
-      manageTitle: "管理 Bot…",
+      manageTitle: L10n.t("botSpotlight.manageBots"),
       onManageBots: {
         botSwitcherPresented = false
         onDismiss()

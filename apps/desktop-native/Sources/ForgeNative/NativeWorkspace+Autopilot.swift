@@ -190,11 +190,11 @@ extension NativeWorkspace {
   }
 
   func clearAutopilotOutcomeUnknownMessage(for requirementId: String) {
-    if let message = error, message.contains("操作结果未确认"), message.contains(requirementId) {
+    if let message = error, message.contains(L10n.t("workspace.autopilot.resultUnconfirmed")), message.contains(requirementId) {
       error = nil
     }
     if let message = planningAutopilotStatusError,
-      message.contains("操作结果未确认"), message.contains(requirementId)
+      message.contains(L10n.t("workspace.autopilot.resultUnconfirmed")), message.contains(requirementId)
     {
       planningAutopilotStatusError = nil
     }
@@ -286,25 +286,25 @@ extension NativeWorkspace {
     checkpointPlanIds: [String] = []
   ) async -> Bool {
     guard let repoId else {
-      error = "请先选择项目。"
+      error = L10n.t("workspace.autopilot.selectProjectFirst")
       return false
     }
     guard let checkoutId else {
-      error = "当前项目没有 checkout。"
+      error = L10n.t("workspace.autopilot.noCheckout")
       return false
     }
     guard !autopilotOutcomeUnknown(for: requirementId) else {
-      error = "操作结果未确认（\(requirementId)）。请先刷新执行状态，不要重复提交。"
+      error = L10n.t("workspace.autopilot.refreshBeforeResubmit", "\(requirementId)")
       return false
     }
     guard let readback = planningAutopilotStatuses[requirementId],
       let readbackRevision = readback.requirementRevision, readbackRevision > 0
     else {
-      error = "执行状态尚未通过当前 Requirement 的有效读回确认（\(requirementId)）。请先刷新执行状态。"
+      error = L10n.t("workspace.autopilot.readbackUnconfirmed", "\(requirementId)")
       return false
     }
     guard operation != "authorize" || readbackRevision == expectedRequirementRevision else {
-      error = "执行状态与当前 Requirement 修订不一致，请刷新后重新批准。"
+      error = L10n.t("workspace.autopilot.revisionMismatch")
       return false
     }
     let projectId = selectedProjectId
@@ -375,7 +375,7 @@ extension NativeWorkspace {
           )
         else { return false }
         self.error =
-          "操作结果未确认（\(requirementId)）。操作可能已提交，但执行状态未能通过有效读回确认：\(error.localizedDescription)。请刷新执行状态，不要重复提交。"
+          L10n.t("workspace.autopilot.resultUnconfirmedWithReason", "\(requirementId)", "\(error.localizedDescription)")
         return false
       }
       return true
@@ -390,7 +390,7 @@ extension NativeWorkspace {
           requestGeneration, repoId: repoId, checkoutId: checkoutId,
           contextGeneration: contextGeneration
         ) {
-          self.error = "操作结果未确认（\(requirementId)）。操作提交结果不确定；请刷新执行状态，不要重复提交。"
+          self.error = L10n.t("workspace.autopilot.submissionUncertain", "\(requirementId)")
         }
       } else {
         guard

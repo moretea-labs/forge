@@ -25,15 +25,15 @@ struct ForgeThreadActionPopover: View {
 
   @ViewBuilder
   private var menuBody: some View {
-    actionRow(icon: .sparkles, title: isPinned ? "取消置顶" : "置顶对话") {
+    actionRow(icon: .sparkles, title: isPinned ? L10n.t("threadAction.unpin") : L10n.t("threadAction.pinThread")) {
       onTogglePin()
       onDismiss()
     }
-    actionRow(icon: .squarePen, title: "重命名对话") {
+    actionRow(icon: .squarePen, title: L10n.t("threadAction.renameThread")) {
       onDismiss()
       onRename()
     }
-    actionRow(icon: .externalLink, title: "导出 Markdown…") {
+    actionRow(icon: .externalLink, title: L10n.t("threadAction.exportMarkdown")) {
       onDismiss()
       onExportMarkdown()
     }
@@ -44,29 +44,29 @@ struct ForgeThreadActionPopover: View {
       .padding(.horizontal, 8)
       .padding(.vertical, 4)
 
-    actionRow(icon: .trash2, title: "删除对话", destructive: true) {
+    actionRow(icon: .trash2, title: L10n.t("threadAction.deleteThread"), destructive: true) {
       confirmDelete = true
     }
   }
 
   @ViewBuilder
   private var confirmDeleteBody: some View {
-    Text("确认删除对话？")
+    Text(L10n.t("threadAction.confirmDeleteTitle"))
       .font(.system(size: 12.5, weight: .semibold))
       .foregroundStyle(theme.ink.primary.color)
 
-    Text("删除后将从本地历史记录中移除该对话。")
+    Text(L10n.t("threadAction.deleteConfirmNotice"))
       .font(.system(size: 11.5))
       .foregroundStyle(theme.ink.secondary.color)
       .fixedSize(horizontal: false, vertical: true)
 
     HStack(spacing: 8) {
       Spacer()
-      Button("取消") {
+      Button(L10n.t("browser.tab.cancel")) {
         confirmDelete = false
       }
       .buttonStyle(.forgeGhost)
-      Button("确认删除") {
+      Button(L10n.t("botManagement.confirmDelete")) {
         onDelete()
         onDismiss()
       }

@@ -281,6 +281,20 @@ enum ForgeBridge {
         try setLocalMcpServiceEnabled(enabled: enabled, includeTunnel: includeTunnel)
       }.value
 
+    case "ext_catalog", "ext_subsystem_ui", "read_user_requests":
+      return await Task.detached(priority: .userInitiated) {
+        LocalControlPlaneStore.tryHandleLocalFilesystemOperation(name, arguments: arguments)
+      }.value
+
+    case "ext_mutate_def", "control_user_request":
+      let result = await Task.detached(priority: .userInitiated) {
+        LocalControlPlaneStore.tryHandleLocalFilesystemOperation(name, arguments: arguments)
+      }.value
+      if result != nil {
+        await ForgeBridgeReadCoalescer.shared.invalidateAll()
+      }
+      return result
+
     default:
       return nil
     }

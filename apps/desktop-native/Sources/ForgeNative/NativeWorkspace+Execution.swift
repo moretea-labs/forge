@@ -22,12 +22,12 @@ extension NativeWorkspace {
       !zenRefinementActive
         || (zenRefinementContinuation && zenRefinementThreadId == id)
     else {
-      error = "自动精化进行中，请先停止当前精化再发送。"
+      error = L10n.t("workspace.execution.stopAutoRefineFirst")
       return
     }
     if threads[initialIndex].canonicalTaskBinding == true {
       guard let taskId = threads[initialIndex].requirementId else {
-        self.error = "缺少已绑定的任务 ID，请从任务列表重新进入。"
+        self.error = L10n.t("workspace.execution.missingBoundTaskId")
         return
       }
       let generation = projectContextGeneration
@@ -43,7 +43,7 @@ extension NativeWorkspace {
           currentPrompt == prompt
         else {
           if selectedThreadId == id {
-            self.error = "任务归属、checkout 或输入已改变，请从任务列表重新核对。"
+            self.error = L10n.t("workspace.execution.taskContextChanged")
           }
           return
         }
@@ -123,7 +123,7 @@ extension NativeWorkspace {
       selectedSkills = try await loadSelectedSkillContexts(for: item)
     } catch {
       if session.cancelRequestedBeforeTurn || Task.isCancelled { return }
-      self.error = "已选择的 Skill 无法确认或已失效，请刷新 Skills 后重新选择。"
+      self.error = L10n.t("workspace.execution.selectedSkillInvalid")
       return
     }
     if session.cancelRequestedBeforeTurn || Task.isCancelled { return }
@@ -132,7 +132,7 @@ extension NativeWorkspace {
       invokedCommand = try await loadInvokedAgentCommand(for: item, prompt: prompt)
     } catch {
       if session.cancelRequestedBeforeTurn || Task.isCancelled { return }
-      self.error = "这个 Command 无法确认或模板已失效，请刷新 Commands 后重试。"
+      self.error = L10n.t("workspace.execution.commandTemplateInvalid")
       return
     }
     guard !session.cancelRequestedBeforeTurn, !Task.isCancelled,
@@ -147,7 +147,7 @@ extension NativeWorkspace {
     let turnId = UUID().uuidString
     let previousThread = threads[indexAfterLoad]
     guard previousThread.pendingClientTurn == nil else {
-      error = "原执行尚未确认，请先核对原回执。"
+      error = L10n.t("workspace.execution.originalUnconfirmed")
       return
     }
     draftSaveTask?.cancel()
@@ -204,7 +204,7 @@ extension NativeWorkspace {
       var advisoryKnowledge: String?
       if shouldRecallContext {
         session.knowledgeRecallPending = true
-        executionRegistry.updateLiveActivityText("正在读取项目上下文", threadId: id)
+        executionRegistry.updateLiveActivityText(L10n.t("workspace.execution.loadingProjectContext"), threadId: id)
         let recallQuery = [item.requirementId, prompt]
           .compactMap { $0 }.joined(separator: " ")
         let recallTask = Task {
@@ -354,11 +354,11 @@ extension NativeWorkspace {
         )
       let recoveryNote: String
       if requiresReview {
-        recoveryNote = "上次请求与工具回执已保留在历史中，不会自动重试。请先查看改动，再点击「填入核对指令」检查原执行结果。"
+        recoveryNote = L10n.t("workspace.execution.previousReceiptPreserved")
       } else if restored {
-        recoveryNote = "原请求已恢复到输入框；可修改后重试。"
+        recoveryNote = L10n.t("workspace.execution.requestRestored")
       } else {
-        recoveryNote = "未覆盖当前输入；如需修改原请求，可从历史消息选择「重新编辑」。"
+        recoveryNote = L10n.t("workspace.execution.inputPreserved")
       }
       self.error = recoveryNote
     }

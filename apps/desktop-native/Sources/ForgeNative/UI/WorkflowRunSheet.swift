@@ -46,7 +46,7 @@ struct WorkflowRunSheet: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
-        .help("关闭 (Esc)")
+        .help(L10n.t("workflow.runSheet.closeShortcut"))
       }
 
       if let desc = workflow.description, !desc.isEmpty {
@@ -59,7 +59,7 @@ struct WorkflowRunSheet: View {
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
       if workflow.inputContract.isEmpty {
-        ForgeInlineEmptyNotice("该工作流无需额外输入参数，可直接运行。")
+        ForgeInlineEmptyNotice(L10n.t("workflow.runSheet.noInputsNeeded"))
       } else {
         ForgeScrollView {
           LazyVStack(alignment: .leading, spacing: 12) {
@@ -92,7 +92,7 @@ struct WorkflowRunSheet: View {
       }
 
       HStack(spacing: 8) {
-        Button("交给 Bot 协办") {
+        Button(L10n.t("workflow.runSheet.delegateToBot")) {
           let summary = buildBotHandoffPrompt()
           dismiss()
           onContinueInBot(summary)
@@ -101,10 +101,10 @@ struct WorkflowRunSheet: View {
 
         Spacer()
 
-        Button("取消") { dismiss() }
+        Button(L10n.t("browser.tab.cancel")) { dismiss() }
           .buttonStyle(.forgeSecondary)
 
-        Button(running ? "执行中…" : "立即执行") {
+        Button(running ? L10n.t("workflow.runSheet.running") : L10n.t("workflow.runSheet.runNow")) {
           Task { await triggerExecute() }
         }
         .buttonStyle(.forgePrimary)
@@ -112,7 +112,7 @@ struct WorkflowRunSheet: View {
         .disabled(running || !missingRequiredFields.isEmpty)
         .help(
           missingRequiredFields.isEmpty
-            ? "直接触发工作流运行" : "请先填写必填项：\(missingRequiredFields.joined(separator: "、"))")
+            ? L10n.t("workflow.runSheet.triggerDirectly") : L10n.t("workflow.runSheet.fillRequiredFields", "\(missingRequiredFields.joined(separator: "、"))"))
       }
     }
     .padding(18)
@@ -128,7 +128,7 @@ struct WorkflowRunSheet: View {
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.primary.color)
         if field.required {
-          ForgeMetaBadge(text: "必填", tone: .caution)
+          ForgeMetaBadge(text: L10n.t("workflow.runSheet.required"), tone: .caution)
         }
         Spacer()
         Text(field.type)
@@ -143,13 +143,13 @@ struct WorkflowRunSheet: View {
             set: { draftValues[field.key] = .bool($0) }
           )
         ) {
-          Text("启用").font(.system(size: 12))
+          Text(L10n.t("activitySchedules.enable")).font(.system(size: 12))
         }
         .toggleStyle(.switch)
       } else {
         TextField(
           field.type == "json"
-            ? "输入 JSON 对象或数组…" : (field.type == "number" ? "输入数字…" : "输入 \(field.key)…"),
+            ? L10n.t("workflow.runSheet.jsonInputPlaceholder") : (field.type == "number" ? L10n.t("workflow.runSheet.numberInputPlaceholder") : L10n.t("workflow.runSheet.inputPlaceholderFormat", "\(field.key)")),
           text: Binding(
             get: { (draftValues[field.key] ?? field.defaultValue)?.stringValue ?? "" },
             set: { newValue in
@@ -190,7 +190,7 @@ struct WorkflowRunSheet: View {
       if let converted = val.toAny(forType: field.type) {
         inputs[field.key] = converted
       } else {
-        resultBanner = (false, "字段「\(field.title)」格式无效（期望 \(field.type)）。")
+        resultBanner = (false, L10n.t("workflow.runSheet.invalidFieldFormat", "\(field.title)", "\(field.type)"))
         return
       }
     }
@@ -210,9 +210,9 @@ struct WorkflowRunSheet: View {
       }
     }
     if parts.isEmpty {
-      return "请按当前配置协助执行工作流 `\(workflow.workflowId)`（\(workflow.displayTitle)）并汇报结果。"
+      return L10n.t("workflow.runSheet.assistRunPrompt", "\(workflow.workflowId)", "\(workflow.displayTitle)")
     }
     return
-      "请使用参数 \(parts.joined(separator: ", ")) 执行工作流 `\(workflow.workflowId)`（\(workflow.displayTitle)）并汇报结果。"
+      L10n.t("workflow.runSheet.runWithParamsPrompt", "\(parts.joined(separator: ", "))", "\(workflow.workflowId)", "\(workflow.displayTitle)")
   }
 }

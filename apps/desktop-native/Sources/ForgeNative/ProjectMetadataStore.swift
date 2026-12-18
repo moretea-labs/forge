@@ -83,7 +83,7 @@ final class ForgeProjectMetadataStore: ObservableObject {
       let rawRoot = proj.localRoot?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       if rawRoot.isEmpty {
         let key = "__other__"
-        var entry = buckets[key] ?? (title: "其他位置", subtitle: "未关联本地目录", parentPath: "", items: [])
+        var entry = buckets[key] ?? (title: L10n.t("project.metadata.otherLocation"), subtitle: L10n.t("project.metadata.noLocalDirectory"), parentPath: "", items: [])
         entry.items.append(proj)
         buckets[key] = entry
       } else {

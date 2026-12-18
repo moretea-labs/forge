@@ -28,12 +28,12 @@ struct BrokeredCredentialConnectionItem: Identifiable, Equatable {
 
   var protocolLabel: String {
     switch protocolKind {
-    case "browser_session": return "浏览器会话"
+    case "browser_session": return L10n.t("credential.vault.browserSession")
     case "oauth2": return "OAuth 2.0"
     case "api_key": return "API Key"
     case "imap_smtp": return "IMAP / SMTP"
-    case "local_vault": return "本地凭据库"
-    case "totp": return "TOTP 双因素"
+    case "local_vault": return L10n.t("credential.vault.localVault")
+    case "totp": return L10n.t("credential.vault.totp2fa")
     default: return protocolKind
     }
   }
@@ -41,7 +41,7 @@ struct BrokeredCredentialConnectionItem: Identifiable, Equatable {
   var expirySummary: String? {
     guard let expiresAtMs else { return nil }
     let date = Date(timeIntervalSince1970: Double(expiresAtMs) / 1000.0)
-    return "有效期至 \(LocalVaultDateFormat.string(date, pattern: "yyyy-MM-dd"))"
+    return L10n.t("credential.vault.validUntil", "\(LocalVaultDateFormat.string(date, pattern: "yyyy-MM-dd"))")
   }
 }
 
@@ -86,9 +86,9 @@ struct LocalSecurityScanReport: Equatable {
 
   var statusLabel: String {
     switch status {
-    case "ok": return "检查通过"
-    case "warn": return "发现中低风险项"
-    case "fail": return "发现高风险项"
+    case "ok": return L10n.t("credential.vault.checkPassed")
+    case "warn": return L10n.t("credential.vault.mediumLowRisksFound")
+    case "fail": return L10n.t("credential.vault.highRisksFound")
     default: return status
     }
   }
@@ -188,7 +188,7 @@ extension NativeWorkspace {
       brokeredCredentials = Self.brokeredCredentialConnections(dict)
       brokeredCredentialsError = nil
     } catch {
-      brokeredCredentialsError = "凭据库读取失败：\(error.localizedDescription)"
+      brokeredCredentialsError = L10n.t("credential.vault.readFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -221,7 +221,7 @@ extension NativeWorkspace {
       brokeredCredentialsError = nil
       return true
     } catch {
-      brokeredCredentialsError = "登记凭据连接失败：\(error.localizedDescription)"
+      brokeredCredentialsError = L10n.t("credential.vault.registerConnectionFailed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -238,7 +238,7 @@ extension NativeWorkspace {
       brokeredCredentials = Self.brokeredCredentialConnections(dict)
       brokeredCredentialsError = nil
     } catch {
-      brokeredCredentialsError = "续期凭据连接失败：\(error.localizedDescription)"
+      brokeredCredentialsError = L10n.t("credential.vault.renewConnectionFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -255,7 +255,7 @@ extension NativeWorkspace {
       brokeredCredentials = Self.brokeredCredentialConnections(dict)
       brokeredCredentialsError = nil
     } catch {
-      brokeredCredentialsError = "吊销凭据连接失败：\(error.localizedDescription)"
+      brokeredCredentialsError = L10n.t("credential.vault.revokeConnectionFailed", "\(error.localizedDescription)")
     }
   }
 }
@@ -270,15 +270,15 @@ struct LocalVaultStatusSnapshot: Equatable {
   var expiresSummary: String? {
     guard unlocked, let expiresAt, !expiresAt.isEmpty, let date = ForgeISO8601.parse(expiresAt)
     else { return nil }
-    return "有效至 \(LocalVaultDateFormat.string(date, pattern: "HH:mm"))"
+    return L10n.t("credential.vault.expiresAt", "\(LocalVaultDateFormat.string(date, pattern: "HH:mm"))")
   }
 
   var keychainLabel: String {
     switch keychainStatus.lowercased() {
-    case "ready": return "Keychain 就绪"
-    case "locked": return "Keychain 已锁定"
-    case "not_initialized": return "Keychain 未初始化"
-    case "access_denied": return "Keychain 访问受限"
+    case "ready": return L10n.t("credential.vault.keychainReady")
+    case "locked": return L10n.t("credential.vault.keychainLocked")
+    case "not_initialized": return L10n.t("credential.vault.keychainUninitialized")
+    case "access_denied": return L10n.t("credential.vault.keychainRestricted")
     default: return keychainStatus
     }
   }
@@ -294,8 +294,8 @@ struct LocalVaultEntryItem: Identifiable, Equatable {
 
   var kindLabel: String {
     switch kind {
-    case "password": return "密码"
-    case "totp_seed": return "TOTP 密钥"
+    case "password": return L10n.t("credential.vault.password")
+    case "totp_seed": return L10n.t("credential.vault.totpSecret")
     case "api_token": return "API Token"
     default: return kind
     }
@@ -304,7 +304,7 @@ struct LocalVaultEntryItem: Identifiable, Equatable {
   var updatedSummary: String? {
     guard let updatedAt, !updatedAt.isEmpty, let date = ForgeISO8601.parse(updatedAt)
     else { return nil }
-    return "更新于 \(LocalVaultDateFormat.string(date, pattern: "yyyy-MM-dd HH:mm"))"
+    return L10n.t("credential.vault.updatedAt", "\(LocalVaultDateFormat.string(date, pattern: "yyyy-MM-dd HH:mm"))")
   }
 }
 
@@ -367,7 +367,7 @@ extension NativeWorkspace {
       localVaultEntries = parsed.entries
       localVaultError = nil
     } catch {
-      localVaultError = "读取本地凭据库状态失败：\(error.localizedDescription)"
+      localVaultError = L10n.t("credential.vault.readStatusFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -384,9 +384,9 @@ extension NativeWorkspace {
       localVaultStatus = parsed.status
       localVaultEntries = parsed.entries
       localVaultError = nil
-      localVaultNotice = "本地凭据库已解锁"
+      localVaultNotice = L10n.t("credential.vault.unlocked")
     } catch {
-      localVaultError = "解锁本地凭据库失败：\(error.localizedDescription)"
+      localVaultError = L10n.t("credential.vault.unlockFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -403,9 +403,9 @@ extension NativeWorkspace {
       localVaultStatus = parsed.status
       localVaultEntries = parsed.entries
       localVaultError = nil
-      localVaultNotice = "本地凭据库已手动锁定"
+      localVaultNotice = L10n.t("credential.vault.manuallyLocked")
     } catch {
-      localVaultError = "锁定本地凭据库失败：\(error.localizedDescription)"
+      localVaultError = L10n.t("credential.vault.lockFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -436,13 +436,13 @@ extension NativeWorkspace {
       localVaultEntries = parsed.entries
       localVaultError = nil
       let wasUpdated = (dict["updated"] as? Bool) ?? false
-      localVaultNotice = wasUpdated ? "已覆盖更新本地凭据" : "已保存至本地凭据库"
+      localVaultNotice = wasUpdated ? L10n.t("credential.vault.overwroteLocal") : L10n.t("credential.vault.savedToLocal")
       if authorize {
         await loadBrokeredCredentials()
       }
       return true
     } catch {
-      localVaultError = "保存本地凭据失败：\(error.localizedDescription)"
+      localVaultError = L10n.t("credential.vault.saveLocalFailed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -460,9 +460,9 @@ extension NativeWorkspace {
       localVaultStatus = parsed.status
       localVaultEntries = parsed.entries
       localVaultError = nil
-      localVaultNotice = "已删除本地凭据条目"
+      localVaultNotice = L10n.t("credential.vault.deletedLocalEntry")
     } catch {
-      localVaultError = "删除本地凭据失败：\(error.localizedDescription)"
+      localVaultError = L10n.t("credential.vault.deleteLocalFailed", "\(error.localizedDescription)")
     }
   }
 
@@ -483,7 +483,7 @@ extension NativeWorkspace {
       securityScanReport = report
       securityScanError = nil
     } catch {
-      securityScanError = "安全配置扫描失败：\(error.localizedDescription)"
+      securityScanError = L10n.t("credential.vault.securityScanFailed", "\(error.localizedDescription)")
     }
   }
 }

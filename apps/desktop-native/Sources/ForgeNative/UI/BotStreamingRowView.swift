@@ -21,7 +21,7 @@ struct BotStreamingRowView: View {
       hasPendingDecision: hasPendingDecision,
       hasStreamedAnswer: !streamState.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         .isEmpty
-    ) ?? "正在等待模型"
+    ) ?? L10n.t("feedback.live.waitingForModel")
   }
 
   var body: some View {

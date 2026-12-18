@@ -305,14 +305,14 @@ extension NativeWorkspace {
         identity["repoId"] as? String == repo,
         let checkout = context.checkoutId,
         Self.checkoutPathIsGitWorktree(context.checkoutRoot)
-      else { throw ForgeBridgeError.remote("任务仓库没有可确认的活动 checkout。") }
+      else { throw ForgeBridgeError.remote(L10n.t("requirement.activity.noActiveCheckout")) }
       resolvedCheckoutId = checkout
     }
     guard
       let binding = Self.taskConversationBinding(
         requirementId: requirementId, requirement: requirement, checkoutId: resolvedCheckoutId
       )
-    else { throw ForgeBridgeError.remote("任务已经结束，或执行上下文无法确认。") }
+    else { throw ForgeBridgeError.remote(L10n.t("requirement.activity.endedOrUnverifiable")) }
     return (binding, requirement["title"] as? String ?? requirementId)
   }
 
@@ -344,7 +344,7 @@ extension NativeWorkspace {
         threads[selected].canonicalTaskBinding == true
       else { return false }
       if !threads[selected].hasUnsentContent {
-        draft = "继续处理任务：\(target.title)（\(requirementId)）。读取当前 Forge 原生需求及已有成果，按实际授权继续，不重复执行已完成工作。"
+        draft = L10n.t("requirement.activity.continuePrompt", "\(target.title)", "\(requirementId)")
       }
       error = nil
       persist()
@@ -366,7 +366,7 @@ extension NativeWorkspace {
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanTitle.isEmpty, !cleanOutcome.isEmpty else {
-      error = "任务标题和目标不能为空。"
+      error = L10n.t("requirement.activity.titleAndGoalRequired")
       return nil
     }
     let id = Self.semanticRecordId(prefix: "REQ")
@@ -406,13 +406,13 @@ extension NativeWorkspace {
     remainingWork: [String]? = nil
   ) async -> Bool {
     guard expectedRevision > 0 else {
-      error = "无法确认当前任务的版本，请刷新后重试。"
+      error = L10n.t("requirement.activity.versionUnconfirmed")
       return false
     }
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanTitle.isEmpty, !cleanOutcome.isEmpty else {
-      error = "任务标题和目标不能为空。"
+      error = L10n.t("requirement.activity.titleAndGoalRequired")
       return false
     }
     var arguments: [String: Any] = [
@@ -436,7 +436,7 @@ extension NativeWorkspace {
       await loadGlobalActivity()
       return true
     } catch {
-      self.error = "任务修改未确认：\(error.localizedDescription)"
+      self.error = L10n.t("requirement.activity.updateUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }

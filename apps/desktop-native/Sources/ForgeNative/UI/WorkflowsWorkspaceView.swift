@@ -91,21 +91,21 @@ struct WorkflowsWorkspaceView: View {
       filtered: filteredWorkflows, catalog: catalog)
     let selectedCanvasId = selectedCanvasWorkflow?.workflowId
     ForgePageShell(
-      title: "自动化",
+      title: L10n.t("nav.workflows"),
       showHeaderDivider: true,
       leadingExtra: {
-        ForgeInlineTabBar(options: AutomationTab.allCases, selection: $tab, title: { $0.rawValue })
+        ForgeInlineTabBar(options: AutomationTab.allCases, selection: $tab, title: { $0.title })
       },
       trailing: {
         HStack(spacing: 8) {
           if tab == .workflows {
-            ForgeSearchField(placeholder: "搜索工作流", text: $searchQuery)
+            ForgeSearchField(placeholder: L10n.t("workflow.workspace.searchWorkflows"), text: $searchQuery)
               .frame(width: 180)
             Button {
               showAddPopover.toggle()
             } label: {
               HStack(alignment: .center, spacing: 5) {
-                Text("添加")
+                Text(L10n.t("workflow.workspace.add"))
                   .font(.system(size: 12, weight: .medium))
                 ForgeIcon(.chevronDown, size: ForgeRhythm.chevronSize)
               }
@@ -119,11 +119,11 @@ struct WorkflowsWorkspaceView: View {
             .fixedSize()
             .popover(isPresented: $showAddPopover, arrowEdge: .bottom) {
               VStack(alignment: .leading, spacing: 2) {
-                workflowAddRow(icon: .sparkles, title: "让 Bot 创建工作流") {
+                workflowAddRow(icon: .sparkles, title: L10n.t("workflow.workspace.askBotToCreate")) {
                   showAddPopover = false
-                  onContinueInBot("请根据我当前的项目或需求，帮我设计、安装并配置一个新的工作流。")
+                  onContinueInBot(L10n.t("workflow.workspace.createWorkflowPrompt"))
                 }
-                workflowAddRow(icon: .plus, title: "安装工作流包…") {
+                workflowAddRow(icon: .plus, title: L10n.t("workflow.workspace.installPackageEllipsis")) {
                   showAddPopover = false
                   showInstallSheet = true
                 }
@@ -134,7 +134,7 @@ struct WorkflowsWorkspaceView: View {
           }
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
-            helpText: "刷新",
+            helpText: L10n.t("common.refresh"),
             isLoading: tab == .schedules
               ? (automationStore.schedulesReadLoading || automationStore.schedulesActionLoading)
               : governanceStore.loading
@@ -155,27 +155,27 @@ struct WorkflowsWorkspaceView: View {
             HStack(spacing: 12) {
               ForgeFlatMenuTrigger(
                 systemName: "line.3.horizontal.decrease.circle",
-                helpText: "按状态筛选工作流",
-                title: filter.rawValue
+                helpText: L10n.t("workflow.workspace.filterByStatus"),
+                title: filter.title
               ) {
                 ForEach(WorkflowFilterTab.allCases) { option in
                   Button {
                     filter = option
                   } label: {
-                    Text(filter == option ? "✓ \(option.rawValue)" : option.rawValue)
+                    Text(filter == option ? "✓ \(option.title)" : option.title)
                   }
                 }
               }
               Spacer()
               if !catalog.isEmpty {
-                Text("\(activeCount) / \(catalog.count) 已启用")
+                Text(L10n.t("workflow.workspace.enabledRatio", "\(activeCount)", "\(catalog.count)"))
                   .font(.system(size: 11.5))
                   .foregroundStyle(theme.ink.tertiary.color)
               }
               ForgeSegmentedControl(
                 options: WorkflowViewMode.allCases,
                 selection: viewModeBinding,
-                title: { $0.rawValue }
+                title: { $0.title }
               )
             }
             if let err = governanceStore.error, !err.isEmpty {
@@ -185,7 +185,7 @@ struct WorkflowsWorkspaceView: View {
                 Text(err).font(.system(size: 12)).foregroundStyle(theme.ink.secondary.color)
                   .lineLimit(2)
                 Spacer()
-                Button("重试") { Task { await reload() } }.buttonStyle(.forgeSecondary)
+                Button(L10n.t("task.action.retry")) { Task { await reload() } }.buttonStyle(.forgeSecondary)
               }
               .padding(.horizontal, 12).padding(.vertical, 8).background(
                 theme.surfaces.canvasRecessed.color, in: Capsule())
@@ -273,14 +273,14 @@ struct WorkflowsWorkspaceView: View {
       InstallWorkflowPackageSheet(model: model)
     }
     .confirmationDialog(
-      "确认卸载工作流「\(pendingUninstallWorkflow?.displayTitle ?? "")」？",
+      L10n.t("workflow.workspace.confirmUninstallTitle", "\(pendingUninstallWorkflow?.displayTitle ?? "")"),
       isPresented: Binding(
         get: { pendingUninstallWorkflow != nil },
         set: { if !$0 { pendingUninstallWorkflow = nil } }
       ),
       titleVisibility: .visible
     ) {
-      Button("确认卸载", role: .destructive) {
+      Button(L10n.t("extensionsHub.confirmUninstall"), role: .destructive) {
         guard let wf = pendingUninstallWorkflow else { return }
         pendingUninstallWorkflow = nil
         togglingWorkflowId = wf.workflowId
@@ -292,11 +292,11 @@ struct WorkflowsWorkspaceView: View {
           togglingWorkflowId = nil
         }
       }
-      Button("取消", role: .cancel) {
+      Button(L10n.t("browser.tab.cancel"), role: .cancel) {
         pendingUninstallWorkflow = nil
       }
     } message: {
-      Text("卸载后将移除该工作流包配置，相关定时任务需单独处理。")
+      Text(L10n.t("workflow.workspace.uninstallWarning"))
     }
     .accessibilityIdentifier("forge.unified.workflows.hub")
   }

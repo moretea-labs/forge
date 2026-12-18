@@ -10,7 +10,7 @@ extension NativeWorkspace {
       && thread.pendingDraft?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
       && (thread.pendingImagePaths ?? []).isEmpty
       && (thread.pendingContextPaths ?? []).isEmpty
-      && thread.title == "新会话"
+      && thread.title == L10n.t("chat.model.newSession")
       && thread.requirementId == nil
       && thread.planId == nil
       && thread.readOnly != true
@@ -152,14 +152,14 @@ extension NativeWorkspace {
   ) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !isActiveThreadBusy else {
-      self.error = "请先停止正在运行的会话，再更改规划上下文。"
+      self.error = L10n.t("workspace.thread.stopBeforeChangePlanContext")
       return
     }
     guard let index = threads.firstIndex(where: { $0.id == selectedThreadId }) else { return }
     if requirementId != nil || planId != nil,
       threads[index].projectId != projectId || threads[index].repoId != repoId
     {
-      self.error = "当前会话属于其他项目或仓库，请切换到该范围内的会话或新建会话。"
+      self.error = L10n.t("workspace.thread.belongsToOtherProject")
       return
     }
     let requirement = requirementId?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -180,17 +180,17 @@ extension NativeWorkspace {
     _ memory: KnowledgeMemoryDetail, expectedThreadId: String? = nil
   ) {
     if let expectedThreadId, expectedThreadId != selectedThreadId {
-      self.error = "当前会话已切换，请重新选择记忆。"
+      self.error = L10n.t("workspace.thread.sessionSwitchedReselectMemory")
       return
     }
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !isActiveThreadBusy else {
-      self.error = "请先停止正在运行的会话，再添加记忆上下文。"
+      self.error = L10n.t("workspace.thread.stopBeforeAddMemoryContext")
       return
     }
     let text = memory.canonicalText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
-    let addition = "请参考这条 Forge 记忆继续当前任务：\n\(text)"
+    let addition = L10n.t("workspace.thread.continueWithMemoryPrompt", "\(text)")
     if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       draft = addition
     } else if !draft.contains(text) {
@@ -258,11 +258,11 @@ extension NativeWorkspace {
     guard !executionRegistry.isRunning(threadId: id),
       let source = threads.first(where: { $0.id == id })
     else {
-      if executionRegistry.isRunning(threadId: id) { error = "请先停止正在运行的会话。" }
+      if executionRegistry.isRunning(threadId: id) { error = L10n.t("workspace.composer.stopRunningSessionFirst") }
       return nil
     }
     guard source.pendingClientTurn == nil else {
-      error = "原会话执行结果尚未确认，不能复制运行中的会话。"
+      error = L10n.t("workspace.thread.cannotDuplicateRunning")
       return nil
     }
     var copy = source
@@ -272,7 +272,7 @@ extension NativeWorkspace {
       cloned.id = UUID().uuidString
       return cloned
     }
-    copy.title = String(source.title.prefix(76)) + "（副本）"
+    copy.title = String(source.title.prefix(76)) + L10n.t("workspace.thread.copySuffix")
     if copy.provider == "codex" {
       let fallback = localApiSettings?.defaultProvider ?? "api"
       let migratedProvider =
@@ -346,12 +346,12 @@ extension NativeWorkspace {
       let index = threads.firstIndex(where: { $0.id == selectedThreadId })
     else { return }
     if threads[index].readOnly == true && !Self.matchesExternalProvider(value) {
-      self.error = "只读分析会话只能使用 API Provider。"
+      self.error = L10n.t("workspace.thread.readOnlyApiProviderOnly")
       return
     }
     if value.hasPrefix("api:") {
       guard let profile = localApiSettings?.profile(providerId: value), profile.endpointReady else {
-        self.error = "请先在设置中完成这个 API Profile 的 Endpoint、Key 与模型配置。"
+        self.error = L10n.t("workspace.thread.completeApiProfileInSettings")
         return
       }
       threads[index].model = profile.model
@@ -377,8 +377,8 @@ extension NativeWorkspace {
   nonisolated static func initialAgentActivityText(
     provider: String, requiresKnowledgeRecall: Bool
   ) -> String {
-    if requiresKnowledgeRecall { return "正在读取项目上下文" }
-    return "正在连接模型服务"
+    if requiresKnowledgeRecall { return L10n.t("workspace.execution.loadingProjectContext") }
+    return L10n.t("workspace.thread.connectingModelService")
   }
 
   func updateLiveActivityText(_ text: String) {
@@ -428,7 +428,7 @@ extension NativeWorkspace {
       return
     }
     guard !executionRegistry.isRunning(threadId: id) else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     let removedSelectedThread = selectedThreadId == id
@@ -454,7 +454,7 @@ extension NativeWorkspace {
   func reeditMessage(_ message: ChatMessage) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !isActiveThreadBusy else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     draft = message.text
@@ -467,7 +467,7 @@ extension NativeWorkspace {
         addPendingContextFiles(paths.map { checkoutRoot.appendingPathComponent($0) })
         if let error { notes.append(error) }
       } else {
-        notes.append("当前 checkout 不可用，文件上下文未恢复。")
+        notes.append(L10n.t("workspace.thread.checkoutUnavailableFilesNotRestored"))
       }
     }
     let storedImagePaths = message.attachmentPaths ?? []
@@ -481,16 +481,16 @@ extension NativeWorkspace {
       }
       pendingImageURLs = Array(availableURLs.prefix(4))
       if availableURLs.count < storedURLs.count {
-        notes.append("部分历史图片已移动、删除或格式不再支持，请重新附加。")
+        notes.append(L10n.t("workspace.thread.someHistoryImagesUnavailable"))
       }
       if storedURLs.count > 4 {
-        notes.append("历史消息图片超过当前限制，仅恢复前 4 张。")
+        notes.append(L10n.t("workspace.thread.historyImagesTruncated"))
       }
       if !pendingImageURLs.isEmpty && !selectedProviderSupportsImages {
-        notes.append("Forge Native Agent 暂不支持图片输入，请移除图片后发送。")
+        notes.append(L10n.t("workspace.composer.nativeAgentNoImages"))
       }
     } else if message.attachmentNames?.isEmpty == false {
-      notes.append("历史图片没有保存原始路径，请重新附加图片后再发送。")
+      notes.append(L10n.t("workspace.thread.historyImageNoOriginalPath"))
     }
     self.error = notes.isEmpty ? nil : Array(Set(notes)).sorted().joined(separator: " ")
   }

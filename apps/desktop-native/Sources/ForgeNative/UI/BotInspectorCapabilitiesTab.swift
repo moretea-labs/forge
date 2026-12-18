@@ -25,12 +25,12 @@ struct BotInspectorCapabilitiesTab: View {
     VStack(alignment: .leading, spacing: 14) {
       if let surface = model.toolSurface {
         VStack(alignment: .leading, spacing: 4) {
-          ForgeSectionHeader("MCP / 工具面")
+          ForgeSectionHeader(L10n.t("botInspectorCapabilities.mcpToolsSurface"))
           HStack(spacing: 6) {
-            ForgeMetaBadge(text: "\(surface.exposedToolCount) 工具", tone: .positive)
-            ForgeMetaBadge(text: "\(surface.capabilityCount) 能力", tone: .neutral)
+            ForgeMetaBadge(text: L10n.t("botInspectorCapabilities.toolCount", "\(surface.exposedToolCount)"), tone: .positive)
+            ForgeMetaBadge(text: L10n.t("botInspectorCapabilities.capabilityCount", "\(surface.capabilityCount)"), tone: .neutral)
             if surface.staleConnector {
-              ForgeMetaBadge(text: "连接待刷新", tone: .caution)
+              ForgeMetaBadge(text: L10n.t("botInspectorCapabilities.connectionNeedsRefresh"), tone: .caution)
             }
             Text("v\(surface.version)")
               .font(.system(size: 10.5, design: .monospaced))
@@ -38,15 +38,15 @@ struct BotInspectorCapabilitiesTab: View {
           }
         }
       } else if let toolErr = model.toolSurfaceError, !toolErr.isEmpty {
-        ForgeInlineEmptyNotice("工具面读取失败：\(toolErr)") {
-          Button("重试") { Task { await model.loadAgentCapabilities() } }
+        ForgeInlineEmptyNotice(L10n.t("botInspectorCapabilities.toolSurfaceLoadFailed", "\(toolErr)")) {
+          Button(L10n.t("task.action.retry")) { Task { await model.loadAgentCapabilities() } }
             .buttonStyle(.forgeGhost)
         }
       }
 
       if let extErr = model.agentExtensionsError, !extErr.isEmpty {
-        ForgeInlineEmptyNotice("扩展目录读取失败：\(extErr)") {
-          Button("重试") { Task { await model.loadAgentCapabilities() } }
+        ForgeInlineEmptyNotice(L10n.t("botInspectorCapabilities.extensionCatalogLoadFailed", "\(extErr)")) {
+          Button(L10n.t("task.action.retry")) { Task { await model.loadAgentCapabilities() } }
             .buttonStyle(.forgeGhost)
         }
       }
@@ -54,7 +54,7 @@ struct BotInspectorCapabilitiesTab: View {
       if let skills = model.agentExtensions?.skills, !skills.isEmpty {
         let selectedSkillSet = Set(selectedSkillIds)
         let visibleSkills = Array(skills.prefix(12))
-        ForgeSectionHeader("Skills（最多启用 4 项）", count: skills.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.skillsLimit"), count: skills.count)
         ForgeListContainer {
           ForEach(Array(visibleSkills.enumerated()), id: \.element.id) { idx, skill in
             let isSelected = selectedSkillSet.contains(skill.id)
@@ -75,7 +75,7 @@ struct BotInspectorCapabilitiesTab: View {
                         .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(theme.ink.primary.color)
                       ForgeMetaBadge(
-                        text: skill.scope == "project" ? "项目" : "个人",
+                        text: skill.scope == "project" ? L10n.t("sidebar.projects") : L10n.t("botInspectorCapabilities.personal"),
                         tone: skill.scope == "project" ? .accent : .neutral
                       )
                     }
@@ -98,7 +98,7 @@ struct BotInspectorCapabilitiesTab: View {
       let profiles = model.currentAgentProfiles
       if !profiles.isEmpty {
         let visibleProfiles = Array(profiles.prefix(8))
-        ForgeSectionHeader("Agents（自定义角色）", count: profiles.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.agentsCustomRoles"), count: profiles.count)
         ForgeListContainer {
           ForEach(Array(visibleProfiles.enumerated()), id: \.element.id) {
             idx, profile in
@@ -117,7 +117,7 @@ struct BotInspectorCapabilitiesTab: View {
                         .foregroundStyle(theme.ink.primary.color)
                         .lineLimit(1)
                       ForgeMetaBadge(
-                        text: profile.scope == "project" ? "项目" : "个人",
+                        text: profile.scope == "project" ? L10n.t("sidebar.projects") : L10n.t("botInspectorCapabilities.personal"),
                         tone: profile.scope == "project" ? .accent : .neutral
                       )
                       if let modelName = profile.model, !modelName.isEmpty {
@@ -135,7 +135,7 @@ struct BotInspectorCapabilitiesTab: View {
                   if consulting {
                     ProgressView().controlSize(.small)
                   } else {
-                    Text("咨询")
+                    Text(L10n.t("botInspectorCapabilities.consult"))
                       .font(.system(size: 10.5))
                       .foregroundStyle(theme.semantic.accent.color)
                   }
@@ -151,7 +151,7 @@ struct BotInspectorCapabilitiesTab: View {
       let commands = model.currentAgentCommands
       if !commands.isEmpty {
         let visibleCommands = Array(commands.prefix(8))
-        ForgeSectionHeader("快捷命令", count: commands.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.quickCommands"), count: commands.count)
         ForgeListContainer {
           ForEach(Array(visibleCommands.enumerated()), id: \.element.id) {
             idx, cmd in
@@ -168,7 +168,7 @@ struct BotInspectorCapabilitiesTab: View {
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(theme.semantic.accent.color)
                       ForgeMetaBadge(
-                        text: cmd.scope == "project" ? "项目" : "个人",
+                        text: cmd.scope == "project" ? L10n.t("sidebar.projects") : L10n.t("botInspectorCapabilities.personal"),
                         tone: cmd.scope == "project" ? .accent : .neutral
                       )
                     }
@@ -185,7 +185,7 @@ struct BotInspectorCapabilitiesTab: View {
                     }
                   }
                   Spacer()
-                  Text("填入")
+                  Text(L10n.t("botInspectorCapabilities.insert"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(theme.ink.tertiary.color)
                 }
@@ -197,7 +197,7 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if let hooks = model.agentExtensions?.hooks, !hooks.isEmpty {
-        ForgeSectionHeader("Hooks（钩子路由）", count: hooks.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.hooksRouting"), count: hooks.count)
         ForgeListContainer {
           ForEach(Array(hooks.prefix(8).enumerated()), id: \.element.id) { idx, hook in
             ForgeListRow(showDivider: idx < min(hooks.count, 8) - 1, verticalPadding: 6) {
@@ -212,14 +212,14 @@ struct BotInspectorCapabilitiesTab: View {
                       .foregroundStyle(theme.ink.tertiary.color)
                       .lineLimit(1)
                   }
-                  Text("\(hook.presentScriptCount)/\(hook.scripts.count) 脚本 · \(hook.source)")
+                  Text(L10n.t("botInspectorCapabilities.scriptsStatus", "\(hook.presentScriptCount)", "\(hook.scripts.count)", "\(hook.source)"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(theme.ink.tertiary.color)
                     .lineLimit(1)
                 }
                 Spacer()
                 ForgeMetaBadge(
-                  text: hook.configured ? "已配置" : "未配置",
+                  text: hook.configured ? L10n.t("botInspectorCapabilities.configured") : L10n.t("botInspectorCapabilities.notConfigured"),
                   tone: hook.configured ? .positive : .neutral
                 )
               }
@@ -229,7 +229,7 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if let executors = model.agentExtensions?.agents, !executors.isEmpty {
-        ForgeSectionHeader("执行器（Executors）", count: executors.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.executors"), count: executors.count)
         ForgeListContainer {
           ForEach(Array(executors.enumerated()), id: \.element.id) { idx, exec in
             ForgeListRow(showDivider: idx < executors.count - 1, verticalPadding: 6) {
@@ -245,7 +245,7 @@ struct BotInspectorCapabilitiesTab: View {
                 }
                 Spacer()
                 ForgeMetaBadge(
-                  text: exec.ready ? "就绪" : (exec.found ? "未认证" : "未安装"),
+                  text: exec.ready ? L10n.t("botInspectorCapabilities.ready") : (exec.found ? L10n.t("botInspectorCapabilities.unauthenticated") : L10n.t("botInspectorCapabilities.notInstalled")),
                   tone: exec.ready ? .positive : (exec.found ? .caution : .neutral)
                 )
               }
@@ -269,7 +269,7 @@ struct BotInspectorCapabilitiesTab: View {
         }()
       if !components.isEmpty {
         let visibleComponents = Array(components.prefix(8))
-        ForgeSectionHeader("组件库（Components）", count: components.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.components"), count: components.count)
         ForgeListContainer {
           ForEach(Array(visibleComponents.enumerated()), id: \.element.id) { idx, entry in
             Button {
@@ -292,7 +292,7 @@ struct BotInspectorCapabilitiesTab: View {
                   }
                   Spacer()
                   ForgeMetaBadge(
-                    text: entry.enabled ? "已启用" : "已停用",
+                    text: entry.enabled ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive"),
                     tone: entry.enabled ? .positive : .neutral
                   )
                 }
@@ -304,7 +304,7 @@ struct BotInspectorCapabilitiesTab: View {
       }
 
       if !subsystems.isEmpty {
-        ForgeSectionHeader("内嵌子系统（Subsystems）", count: subsystems.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.subsystems"), count: subsystems.count)
         ForgeListContainer {
           ForEach(Array(subsystems.prefix(8).enumerated()), id: \.element.id) { idx, entry in
             Button {
@@ -331,7 +331,7 @@ struct BotInspectorCapabilitiesTab: View {
                   }
                   Spacer()
                   ForgeMetaBadge(
-                    text: entry.enabled ? "打开" : "已停用",
+                    text: entry.enabled ? L10n.t("extension.renderer.open") : L10n.t("enum.workflowFilterTab.inactive"),
                     tone: entry.enabled ? .positive : .neutral
                   )
                 }
@@ -344,9 +344,9 @@ struct BotInspectorCapabilitiesTab: View {
 
       let items = model.pluginManagement
       if model.pluginManagementLoading {
-        ForgeInlineEmptyNotice("正在读取能力状态…")
+        ForgeInlineEmptyNotice(L10n.t("botInspectorCapabilities.loadingStatus"))
       } else if !items.isEmpty {
-        ForgeSectionHeader("插件能力", count: items.count)
+        ForgeSectionHeader(L10n.t("botInspectorCapabilities.pluginCapabilities"), count: items.count)
         ForgeListContainer {
           ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
             ForgeListRow(showDivider: idx < items.count - 1, verticalPadding: 7) {
@@ -361,7 +361,7 @@ struct BotInspectorCapabilitiesTab: View {
                 }
                 Spacer()
                 ForgeMetaBadge(
-                  text: (item.enabled ?? false) ? "已启用" : "未启用",
+                  text: (item.enabled ?? false) ? L10n.t("enum.workflowFilterTab.active") : L10n.t("botInspectorCapabilities.disabled"),
                   tone: (item.enabled ?? false) ? .positive : .neutral
                 )
               }
@@ -369,14 +369,14 @@ struct BotInspectorCapabilitiesTab: View {
           }
         }
       } else if model.agentExtensions == nil && model.toolSurface == nil {
-        ForgeInlineEmptyNotice("暂无已加载的能力信息") {
-          Button("刷新") { Task { await model.loadAgentCapabilities() } }
+        ForgeInlineEmptyNotice(L10n.t("botInspectorCapabilities.noCapabilitiesLoaded")) {
+          Button(L10n.t("common.refresh")) { Task { await model.loadAgentCapabilities() } }
             .buttonStyle(.forgeGhost)
         }
       }
 
       HStack {
-        Button("管理插件与授权 →") {
+        Button(L10n.t("botInspectorCapabilities.managePluginsAndAuth")) {
           ForgeWindowRouter.shared.openExtensions(ExtensionsHubTab.plugins)
         }
         .buttonStyle(.forgeGhost)

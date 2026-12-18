@@ -43,7 +43,7 @@ extension AgentSessionView {
           },
           onComponentRepair: { componentId, payloadJSON in
             model.draft =
-              "组件 `\(componentId)` 渲染降级，请检查并修复其声明式模板以兼容当前数据结构，保存新版本并刷新组件目录：\n```json\n\(String(payloadJSON.prefix(600)))\n```"
+              L10n.t("agentMessageRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(600)))")
             Task { await model.send() }
           }
         )
@@ -71,11 +71,11 @@ extension AgentSessionView {
           if !toolEvents.isEmpty {
             ForgeDisclosureRow(showDivider: false) {
               HStack(spacing: 6) {
-                Text("已执行 \(message.toolActivityCount ?? toolEvents.count) 项工具调用")
+                Text(L10n.t("agentMessageRow.toolCallsExecuted", "\(message.toolActivityCount ?? toolEvents.count)"))
                   .font(.system(size: 11.5))
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
-                Button("会话检查器") {
+                Button(L10n.t("agentMessageRow.sessionInspector")) {
                   inspectorVisible = true
                 }
                 .buttonStyle(.forgeGhost)
@@ -105,7 +105,7 @@ extension AgentSessionView {
                   sourceMessageId: message.id
                 )))
           } label: {
-            Text("已执行 \(count) 项工具调用 · 查看活动")
+            Text(L10n.t("agentMessageRow.toolCallsViewActivity", "\(count)"))
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.tertiary.color)
           }
@@ -116,7 +116,7 @@ extension AgentSessionView {
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.tertiary.color)
             if let messageActivityId {
-              Button("查看进展") {
+              Button(L10n.t("task.action.viewProgress")) {
                 ForgeWindowRouter.shared.send(
                   .openActivityPanel(
                     ForgeActivityOpenRequest(
@@ -132,7 +132,7 @@ extension AgentSessionView {
         }
 
         HStack(spacing: 8) {
-          Button(copiedMessageId == message.id ? "✓ 已复制" : "复制") {
+          Button(copiedMessageId == message.id ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("agentMessageRow.copy")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(message.text, forType: .string)
             copiedMessageId = message.id
@@ -144,7 +144,7 @@ extension AgentSessionView {
           .buttonStyle(.forgeGhost)
 
           if message.incomplete == true {
-            Button(message.effectOutcomeUnknown == true ? "核对原执行" : "填入核对指令") {
+            Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("agentMessageRow.insertVerifyPrompt")) {
               _ = model.prepareInterruptedTurnReview(message)
             }
             .buttonStyle(.forgeSecondary)

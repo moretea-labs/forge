@@ -14,8 +14,12 @@ extension ForgeSDUIDocument {
           ?? stringValue(colDict["key"])
           ?? ""
         let key = stringValue(colDict["key"]) ?? stringValue(colDict["field"]) ?? label
-        if !label.isEmpty { headers.append(label) }
-        if !key.isEmpty { colKeys.append(key) }
+        let resolvedLabel = label.isEmpty ? key : label
+        let resolvedKey = key.isEmpty ? label : key
+        if !resolvedLabel.isEmpty {
+          headers.append(resolvedLabel)
+          colKeys.append(resolvedKey)
+        }
       } else {
         let s = stringify(col)
         if !s.isEmpty {

@@ -11,30 +11,30 @@ struct UserRequestDecisionActions: View {
   var body: some View {
     if request.status == "pending" {
       if request.supportsGenericDecision {
-        Button(isBusy ? "处理中…" : "同意") { onDecision("approved") }
+        Button(isBusy ? L10n.t("botActivityStrip.processing") : L10n.t("userRequest.decision.approve")) { onDecision("approved") }
           .buttonStyle(.forgePrimary)
           .disabled(isBusy)
-        Button("拒绝") { onDecision("rejected") }
+        Button(L10n.t("userRequest.decision.reject")) { onDecision("rejected") }
           .buttonStyle(.forgeSecondary)
           .disabled(isBusy)
       } else {
         switch request.actionRequired {
         case "login":
-          Button("前往连接设置") {
+          Button(L10n.t("userRequest.decision.openConnectionSettings")) {
             ForgeWindowRouter.shared.openSettings(SettingsTab.credentials)
           }
           .buttonStyle(.forgeSecondary)
         case "grant_permission":
-          Button("前往权限设置") {
+          Button(L10n.t("userRequest.decision.openPermissionSettings")) {
             ForgeWindowRouter.shared.openSettings(SettingsTab.security)
           }
           .buttonStyle(.forgeSecondary)
         case "confirm_destructive":
-          Text("请在原操作中核对影响并确认")
+          Text(L10n.t("userRequest.decision.verifyInOriginalAction"))
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.secondary.color)
         default:
-          Text("请在对应的可信操作界面处理")
+          Text(L10n.t("userRequest.decision.handleInTrustedSurface"))
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.secondary.color)
         }

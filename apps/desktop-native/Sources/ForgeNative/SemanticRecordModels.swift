@@ -82,7 +82,7 @@ enum NativeWorkspaceReadbackError: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .invalidAutopilotStatusScope:
-      return "Autopilot 执行状态与当前 Repository、Checkout 或 Requirement 不匹配，已拒绝显示。"
+      return L10n.t("semanticRecord.model.autopilotMismatchHidden")
     }
   }
 }
@@ -136,18 +136,18 @@ struct AutopilotStatusDetail {
   var pendingProcessRecoverySummary: String? {
     guard hasPendingProcessRecovery else { return nil }
     if checkpointPlanId != nil {
-      return "原命令结果尚未确认，当前检查点暂不可验收。"
+      return L10n.t("semanticRecord.model.checkpointBlockedUnconfirmed")
     }
     if !authorized || requiresReapproval || needsBudgetRenewal {
-      return "原命令结果尚未确认，暂不可重新批准或启动新的执行。"
+      return L10n.t("semanticRecord.model.reapproveBlockedUnconfirmed")
     }
     if !providerReady {
-      return "原命令结果尚未确认，模型服务恢复后才能继续核对；不会重放命令。"
+      return L10n.t("semanticRecord.model.verifyAfterServiceRecovery")
     }
     if pendingProcessId != nil {
-      return "恢复会先核对原 Process 并读取终态回执，不会重放命令。"
+      return L10n.t("semanticRecord.model.recoveryReadTerminalReceipt")
     }
-    return "恢复会先按原始请求 ID 找回 Process 并核对结果，不会重放命令。"
+    return L10n.t("semanticRecord.model.recoveryLookupByRequestId")
   }
 
   // One status-derived decision shared by Zen and the traditional Planning view.

@@ -3,17 +3,15 @@ import ForgeExtensionHost
 import SwiftUI
 
 enum ExtensionGalleryFilter: String, CaseIterable, Identifiable {
-  case all = "全部"
-  case active = "已启用"
-  case inactive = "已停用"
+  case all, active, inactive
   var id: String { rawValue }
+  var title: String { L10n.t("enum.extensionGalleryFilter.\(rawValue)") }
 }
 
 private enum ExtensionGallerySort: String, CaseIterable, Identifiable {
-  case status = "启用优先"
-  case name = "按名称"
-  case version = "按版本"
+  case status, name, version
   var id: String { rawValue }
+  var title: String { L10n.t("enum.extensionGallerySort.\(rawValue)") }
 }
 
 /// Borderless visual-preview gallery for Components & Subsystems.
@@ -103,7 +101,7 @@ struct ForgeExtensionsGalleryView: View {
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
             if let undo = undoToggle {
-              Button("撤销") {
+              Button(L10n.t("botInlineCard.revoke")) {
                 undoToggle = nil
                 statusBanner = nil
                 Task {
@@ -112,7 +110,7 @@ struct ForgeExtensionsGalleryView: View {
               }
               .buttonStyle(.forgeGhost)
             }
-            Button("关闭") {
+            Button(L10n.t("botComposerRouting.close")) {
               undoToggle = nil
               statusBanner = nil
             }
@@ -127,8 +125,8 @@ struct ForgeExtensionsGalleryView: View {
         }
 
         if catalogReadFailed {
-          ForgeInlineEmptyNotice("扩展目录刷新失败。若有缓存，仍可查看上次读到的组件。") {
-            Button("重试") { Task { await loadCatalog() } }
+          ForgeInlineEmptyNotice(L10n.t("extensionsHub.refreshFailed")) {
+            Button(L10n.t("task.action.retry")) { Task { await loadCatalog() } }
               .buttonStyle(.forgeSecondary)
           }
         }
@@ -157,10 +155,10 @@ struct ForgeExtensionsGalleryView: View {
         subsystem: coordinator.subsystemsByID[entry.id],
         loading: loading,
         onAskBot: {
-          let kindLabel = entry.kind == .component ? "组件" : "子系统"
+          let kindLabel = entry.kind == .component ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
           detailEntry = nil
           openInBotDraft(
-            "请帮我优化\(kindLabel) `\(entry.id)`（\(entry.title)）的展示风格或功能：",
+            L10n.t("extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(entry.id)", "\(entry.title)"),
             contextTitle: entry.title
           )
         },
@@ -185,21 +183,21 @@ struct ForgeExtensionsGalleryView: View {
   private var toolbarStrip: some View {
     HStack(spacing: 10) {
       ForgeSearchField(
-        placeholder: filterKind == .component ? "搜索组件名称或触发词…" : "搜索子系统名称…",
+        placeholder: filterKind == .component ? L10n.t("extensionsHub.searchComponentsPlaceholder") : L10n.t("extensionsHub.searchSubsystemsPlaceholder"),
         text: $searchQuery
       )
       .frame(width: 220)
 
       ForgeFlatMenuTrigger(
         systemName: "line.3.horizontal.decrease.circle",
-        helpText: "按启用状态筛选",
-        title: filter.rawValue
+        helpText: L10n.t("extensionsHub.filterByStatus"),
+        title: filter.title
       ) {
         ForEach(ExtensionGalleryFilter.allCases) { option in
           Button {
             filter = option
           } label: {
-            Text(filter == option ? "✓ \(option.rawValue)" : option.rawValue)
+            Text(filter == option ? "✓ \(option.title)" : option.title)
           }
         }
       }
@@ -209,7 +207,7 @@ struct ForgeExtensionsGalleryView: View {
       } label: {
         HStack(spacing: 4) {
           ForgeIcon(systemName: "arrow.up.arrow.down", size: 11)
-          Text(sortOrder.rawValue)
+          Text(sortOrder.title)
             .font(.system(size: 11.5, weight: .medium))
         }
         .foregroundStyle(theme.ink.secondary.color)
@@ -220,12 +218,12 @@ struct ForgeExtensionsGalleryView: View {
       }
       .buttonStyle(.plain)
       .fixedSize()
-      .help("调整列表排序")
+      .help(L10n.t("extensionsHub.sortOrder"))
       .popover(isPresented: $showSortPopover, arrowEdge: .bottom) {
         ForgeSelectionMenuPopover(
           options: ExtensionGallerySort.allCases,
           isSelected: { $0 == sortOrder },
-          title: { $0.rawValue },
+          title: { $0.title },
           onSelect: {
             sortOrder = $0
             showSortPopover = false
@@ -238,12 +236,12 @@ struct ForgeExtensionsGalleryView: View {
       Button {
         openInBotDraft(
           filterKind == .component
-            ? "帮我创建一个新的展示组件并加入组件库："
-            : "帮我创建一个新的内嵌子系统并加入扩展库：",
-          contextTitle: filterKind == .component ? "组件库" : "子系统"
+            ? L10n.t("extensionsHub.promptCreateComponent")
+            : L10n.t("extensionsHub.promptCreateSubsystem"),
+          contextTitle: filterKind == .component ? L10n.t("enum.extensionsHubTab.components") : L10n.t("sidebar.subsystems")
         )
       } label: {
-        Label("让 Bot 创建", systemImage: "sparkles")
+        Label(L10n.t("extensionsHub.createWithBot"), systemImage: "sparkles")
       }
       .buttonStyle(.forgePrimary)
     }
@@ -251,24 +249,24 @@ struct ForgeExtensionsGalleryView: View {
 
   private var installedGallerySection: some View {
     ForgeOpenSection(
-      filterKind == .component ? "已安装组件" : "已安装子系统"
+      filterKind == .component ? L10n.t("extensionsHub.installedComponents") : L10n.t("extensionsHub.installedSubsystems")
     ) {
       if loading && kindEntries.isEmpty {
-        ProgressView("正在读取扩展目录…")
+        ProgressView(L10n.t("extensionsHub.loadingCatalog"))
       } else if filteredEntries.isEmpty && !catalogReadFailed {
         ForgeInlineEmptyNotice(
           kindEntries.isEmpty
             ? (filterKind == .component
-              ? "尚未安装展示组件，可通过「让 Bot 创建」或导入扩展包添加。"
-              : "尚未安装内嵌子系统，可通过「让 Bot 创建」或导入扩展包添加。")
-            : "当前筛选条件下没有匹配项。"
+              ? L10n.t("extensionsHub.emptyComponents")
+              : L10n.t("extensionsHub.emptySubsystems"))
+            : L10n.t("extensionsHub.noFilterMatches")
         ) {
           if kindEntries.isEmpty {
-            Button("让 Bot 创建") {
+            Button(L10n.t("extensionsHub.createWithBot")) {
               openInBotDraft(
                 filterKind == .component
-                  ? "帮我创建一个新的展示组件并加入组件库："
-                  : "帮我创建一个新的内嵌子系统并加入扩展库："
+                  ? L10n.t("extensionsHub.promptCreateComponent")
+                  : L10n.t("extensionsHub.promptCreateSubsystem")
               )
             }
             .buttonStyle(.forgeSecondary)
@@ -295,7 +293,7 @@ struct ForgeExtensionsGalleryView: View {
           Circle()
             .fill(theme.semantic.delivered.color)
             .frame(width: 6, height: 6)
-            .help("已启用")
+            .help(L10n.t("enum.workflowFilterTab.active"))
         }
 
         Text(entry.title)
@@ -304,9 +302,9 @@ struct ForgeExtensionsGalleryView: View {
           .lineLimit(1)
 
         if entry.pendingRestart {
-          ForgeMetaBadge(text: "待重启", tone: .caution, showDot: true)
+          ForgeMetaBadge(text: L10n.t("extensionsHub.restartRequired"), tone: .caution, showDot: true)
         } else if !entry.enabled {
-          ForgeMetaBadge(text: "已停用", tone: .neutral, showDot: true)
+          ForgeMetaBadge(text: L10n.t("enum.workflowFilterTab.inactive"), tone: .neutral, showDot: true)
         }
 
         Spacer(minLength: 4)
@@ -324,7 +322,7 @@ struct ForgeExtensionsGalleryView: View {
         .labelsHidden()
         .controlSize(.mini)
         .disabled(loading)
-        .help(entry.enabled ? "停用" : "启用")
+        .help(entry.enabled ? L10n.t("botInlineCard.disable") : L10n.t("activitySchedules.enable"))
       }
 
       // Middle: Direct clickable component preview (no redundant 预览 button)
@@ -340,7 +338,7 @@ struct ForgeExtensionsGalleryView: View {
                 : "arrow.up.right.square",
               size: 10.5
             )
-            Text(filterKind == .component ? "预览" : "打开")
+            Text(filterKind == .component ? L10n.t("extension.component.preview") : L10n.t("extension.renderer.open"))
               .font(.system(size: 10.5, weight: .medium))
           }
           .foregroundStyle(theme.ink.primary.color)
@@ -370,45 +368,45 @@ struct ForgeExtensionsGalleryView: View {
 
         let uninstallKey = "\(entry.kind.rawValue):\(entry.id)"
         if confirmingUninstallKey == uninstallKey {
-          Button("确认卸载") {
+          Button(L10n.t("extensionsHub.confirmUninstall")) {
             confirmingUninstallKey = nil
             Task { await uninstallExtension(entry) }
           }
           .buttonStyle(.forgeDestructive)
           .disabled(loading)
 
-          Button("取消") {
+          Button(L10n.t("browser.tab.cancel")) {
             confirmingUninstallKey = nil
           }
           .buttonStyle(.forgeGhost)
         } else {
-          ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: "更多扩展操作") {
-            Button("详情与说明…") {
+          ForgeFlatMenuTrigger(systemName: "ellipsis", helpText: L10n.t("extensionsHub.moreActions")) {
+            Button(L10n.t("extensionsHub.detailsAndNotes")) {
               detailEntry = entry
             }
-            Button("AI 调整") {
-              let kindLabel = filterKind == .component ? "组件" : "子系统"
+            Button(L10n.t("extensionsHub.aiTune")) {
+              let kindLabel = filterKind == .component ? L10n.t("extensionsHub.action.component") : L10n.t("sidebar.subsystems")
               openInBotDraft(
-                "请帮我优化\(kindLabel) `\(entry.id)`（\(entry.title)）的展示风格或功能：",
+                L10n.t("extensionsHub.promptOptimizeExtension", "\(kindLabel)", "\(entry.id)", "\(entry.title)"),
                 contextTitle: entry.title
               )
             }
-            Button("导出蓝图") {
+            Button(L10n.t("extensionsHub.exportBlueprint")) {
               Task { await exportBlueprint(kind: entry.kind, id: entry.id) }
             }
             if entry.activeVersion > 1 {
-              Button("回退 v\(entry.activeVersion - 1)") {
+              Button(L10n.t("botStream.rollbackVersion", "\(entry.activeVersion - 1)")) {
                 Task { await rollbackExtension(entry, targetVersion: entry.activeVersion - 1) }
               }
             }
             Divider()
-            Button("卸载", role: .destructive) {
+            Button(L10n.t("extensionsHub.uninstall"), role: .destructive) {
               confirmingUninstallKey = uninstallKey
             }
           }
 
           if filterKind == .subsystem && entry.enabled {
-            Button("打开") {
+            Button(L10n.t("extension.renderer.open")) {
               ForgeWindowRouter.shared.openSubsystem(entry.id)
             }
             .buttonStyle(.forgeSecondary)

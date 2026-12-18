@@ -21,7 +21,7 @@ struct SubsystemDirectWorkspaceView: View {
     model: NativeWorkspace,
     subsystemId: String,
     sidebarCollapsed: Binding<Bool>,
-    returnLabel: String = "关闭子系统",
+    returnLabel: String = L10n.t("nav.closeSubsystem"),
     onClose: @escaping () -> Void
   ) {
     self.model = model
@@ -66,7 +66,7 @@ struct SubsystemDirectWorkspaceView: View {
   var body: some View {
     ForgePageShell(
       title: manifest?.title ?? subsystemId,
-      metaBadge: manifest.map { (.positive, "子系统 v\($0.version)") } ?? (.neutral, "未加载"),
+      metaBadge: manifest.map { (.positive, L10n.t("subsystem.workspace.versionBadge", "\($0.version)")) } ?? (.neutral, L10n.t("subsystem.workspace.notLoaded")),
       headerHeight: 44,
       leadingExtra: {
       },
@@ -80,36 +80,36 @@ struct SubsystemDirectWorkspaceView: View {
           }
           ForgeFlatIconButton(
             systemName: "sparkles",
-            helpText: showBotDock ? "收起子系统助手" : "召唤子系统助手"
+            helpText: showBotDock ? L10n.t("subsystem.workspace.collapseAssistant") : L10n.t("subsystem.workspace.summonAssistant")
           ) {
             withAnimation(.easeInOut(duration: 0.16)) {
               showBotDock.toggle()
             }
           }
           ForgeFlatIconButton(
-            systemName: "arrow.clockwise", helpText: "重新加载子系统界面", isLoading: loadingUI
+            systemName: "arrow.clockwise", helpText: L10n.t("subsystem.workspace.reloadUI"), isLoading: loadingUI
           ) {
             Task { await reloadUI(force: true) }
           }
           if let manifest {
             ForgeFlatMenuTrigger(
               systemName: "ellipsis.circle",
-              helpText: "更多子系统操作"
+              helpText: L10n.t("subsystem.workspace.moreActions")
             ) {
               Button {
                 showInfoPopover.toggle()
               } label: {
-                Label("子系统信息 (v\(manifest.version))", systemImage: "info.circle")
+                Label(L10n.t("subsystem.workspace.infoTitle", "\(manifest.version)"), systemImage: "info.circle")
               }
               Button {
                 askAgentModify(target: manifest.id)
               } label: {
-                Label("AI 调整功能与视图", systemImage: "wand.and.stars")
+                Label(L10n.t("subsystem.workspace.aiAdjustFeatureAndView"), systemImage: "wand.and.stars")
               }
               Button {
                 exportSubsystemBackup()
               } label: {
-                Label("导出设计蓝图备份", systemImage: "square.and.arrow.up")
+                Label(L10n.t("subsystem.workspace.exportBlueprintBackup"), systemImage: "square.and.arrow.up")
               }
             }
             .popover(isPresented: $showInfoPopover, arrowEdge: .bottom) {
@@ -119,7 +119,7 @@ struct SubsystemDirectWorkspaceView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                   ForgeMetaBadge(text: "v\(manifest.version)", tone: .neutral)
                   ForgeMetaBadge(
-                    text: manifest.tier == .tier2Restart ? "Tier 2 · 重启加载" : "Tier 1 · 热生效",
+                    text: manifest.tier == .tier2Restart ? L10n.t("subsystem.workspace.tier2RestartRequired") : L10n.t("subsystem.workspace.tier1HotReload"),
                     tone: manifest.tier == .tier2Restart ? .neutral : .positive
                   )
                 }
@@ -174,7 +174,7 @@ struct SubsystemDirectWorkspaceView: View {
               subsystemTitle: manifest?.title ?? subsystemId,
               onSubmitQuestion: { question in
                 let title = manifest?.title ?? subsystemId
-                model.draft = "【子系统 \(title) (`\(subsystemId)`) 反馈/提问】\(question)"
+                model.draft = L10n.t("subsystem.workspace.feedbackPromptPrefix", "\(title)", "\(subsystemId)", "\(question)")
                 Task { await model.sendOrAppendInBot() }
               },
               onReturnToChat: onClose,
@@ -194,7 +194,7 @@ struct SubsystemDirectWorkspaceView: View {
     ForgeWindowRouter.shared.summonBot(
       ForgeBotSummonRequest(
         prompt:
-          "请调整子系统 `\(target)` 的功能或视图设计（保留现有 SQLite 历史数据，采用增量迁移；界面遵循 Forge 去 SaaS 化开放画布规范，禁止重复顶部信息横幅或卡片墙，优先使用 var(--forge-bg)/var(--forge-surface)/var(--forge-ink)/var(--forge-accent)/var(--forge-hairline) 主题变量或原生 SDUI 组件）：",
+          L10n.t("subsystem.workspace.aiAdjustPrompt", "\(target)"),
         contextTitle: manifest?.title ?? target
       ))
   }
@@ -211,9 +211,9 @@ struct SubsystemDirectWorkspaceView: View {
             "id": subsystemId,
           ]
         )
-        statusText = (raw["bundleDir"] as? String).map { "已导出蓝图：\($0)" } ?? "已导出蓝图"
+        statusText = (raw["bundleDir"] as? String).map { L10n.t("subsystem.workspace.blueprintExportedPath", "\($0)") } ?? L10n.t("subsystem.workspace.blueprintExported")
       } catch {
-        statusText = "导出蓝图失败：\(error.localizedDescription)"
+        statusText = L10n.t("extensionsHub.action.exportBlueprintFailed", "\(error.localizedDescription)")
       }
     }
   }
@@ -256,7 +256,7 @@ struct SubsystemDirectWorkspaceView: View {
         guard !Task.isCancelled, subsystemId == targetId else { return }
         htmlContent = nil
         loadedSubsystemId = nil
-        statusText = "界面加载失败"
+        statusText = L10n.t("subsystem.workspace.uiLoadFailed")
       }
     } else {
       htmlContent = nil

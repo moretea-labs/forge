@@ -203,10 +203,11 @@ struct BotSwitcherPopoverView: View {
   }
 }
 
-/// Top-trailing activity corner entry with hover preview popover for Agent workbench mode.
+/// Top-trailing activity corner entry with hover preview popover showing currently executing tasks.
 struct ForgeShellActivityCornerView: View {
   let items: [DetaillessActivityItem]
   let busy: Bool
+  var liveActivityTitle: String? = nil
   let onSelectItem: (DetaillessActivityItem) -> Void
   let onOpenPanel: () -> Void
 
@@ -216,10 +217,7 @@ struct ForgeShellActivityCornerView: View {
   @Environment(\.forgeTheme) private var theme
 
   private var hasAttention: Bool {
-    busy
-      || items.contains {
-        $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
-      }
+    busy || !items.isEmpty
   }
 
   var body: some View {
@@ -258,6 +256,8 @@ struct ForgeShellActivityCornerView: View {
       if hoverVisible {
         ActivityHoverTaskPopover(
           items: items,
+          isBusy: busy,
+          liveActivityTitle: liveActivityTitle,
           onSelectItem: { item in
             hoverVisible = false
             hoveringIcon = false

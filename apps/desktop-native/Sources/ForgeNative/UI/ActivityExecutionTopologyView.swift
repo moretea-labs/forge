@@ -83,14 +83,14 @@ struct ActivityTopologySnapshot: Equatable, Sendable {
       }
       return TaskSemanticDimensions.derive(status: overallStatus).primaryStatusLabel
     }
-    var parts = ["\(branches.count) 项并行"]
+    var parts = [L10n.t("activityTopology.parallelCount", "\(branches.count)")]
     if completedCount > 0 {
-      parts.append("\(completedCount) 项完成")
+      parts.append(L10n.t("activityTopology.completedCount", "\(completedCount)"))
     } else if runningCount > 0 {
-      parts.append("\(runningCount) 项推进中")
+      parts.append(L10n.t("activityTopology.inProgressCount", "\(runningCount)"))
     }
     if attentionCount > 0 {
-      parts.append("\(attentionCount) 项需关注")
+      parts.append(L10n.t("activityTopology.needsAttentionCount", "\(attentionCount)"))
     }
     return parts.joined(separator: " · ")
   }
@@ -199,7 +199,7 @@ struct ActivityExecutionTopologyView: View {
   private var goalHeaderNode: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
-        Text(snapshot.isParallel ? "并行目标" : "执行目标")
+        Text(snapshot.isParallel ? L10n.t("activityTopology.parallelTarget") : L10n.t("activityTopology.executionTarget"))
           .font(.system(size: 10.5, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         Text(snapshot.goalRef)
@@ -348,7 +348,7 @@ struct ActivityExecutionTopologyView: View {
   private func sequentialRail(_ branch: ActivityExecutionBranch) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       sequentialStep(
-        title: "阶段推进",
+        title: L10n.t("activityTopology.stageProgress"),
         detail: branch.stageSummary,
         color: branch.actuallyRunning
           ? theme.semantic.accent.color
@@ -358,15 +358,15 @@ struct ActivityExecutionTopologyView: View {
       )
       if let blocker = branch.blocker, !blocker.isEmpty {
         sequentialStep(
-          title: "阻塞 / 待确认",
+          title: L10n.t("activityTopology.blockedOrPending"),
           detail: blocker,
           color: theme.semantic.decision.color,
           connectNext: false
         )
       } else {
         sequentialStep(
-          title: branch.status == .delivered ? "已交付结果" : "待交付",
-          detail: branch.status == .delivered ? "已完成输出并同步状态" : "顺序推进中，完成后自动收敛",
+          title: branch.status == .delivered ? L10n.t("activityTopology.deliveredResult") : L10n.t("activityTopology.pendingDelivery"),
+          detail: branch.status == .delivered ? L10n.t("activityTopology.outputSynced") : L10n.t("activityTopology.sequentialProgressing"),
           color: branch.status == .delivered
             ? theme.semantic.delivered.color : theme.ink.tertiary.color,
           connectNext: false

@@ -48,7 +48,7 @@ enum UsageAnalyticsEngine {
 
   static func displayProviderName(_ raw: String?) -> String {
     let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard !trimmed.isEmpty else { return "未知厂商" }
+    guard !trimmed.isEmpty else { return L10n.t("analytics.engine.unknownProvider") }
     switch trimmed.lowercased() {
     case "openai": return "OpenAI"
     case "anthropic": return "Anthropic"
@@ -57,7 +57,7 @@ enum UsageAnalyticsEngine {
     case "openrouter": return "OpenRouter"
     case "deepseek": return "DeepSeek"
     case "ollama": return "Ollama"
-    case "auto": return "Auto 路由"
+    case "auto": return L10n.t("analytics.engine.autoRouting")
     default: return trimmed
     }
   }
@@ -75,7 +75,7 @@ enum UsageAnalyticsEngine {
       botLookup[bot.id] = bot.name
     }
     if botLookup[ForgeBotProfile.defaultId] == nil {
-      botLookup[ForgeBotProfile.defaultId] = bots.first?.name ?? "默认 Bot"
+      botLookup[ForgeBotProfile.defaultId] = bots.first?.name ?? L10n.t("analytics.engine.defaultBot")
     }
 
     let bounds = dateBounds(for: filter, now: now, calendar: calendar)
@@ -105,7 +105,7 @@ enum UsageAnalyticsEngine {
         let modelName =
           (msg.modelUsed?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue)
           ?? threadModel?.nonEmptyValue
-          ?? "未记录模型"
+          ?? L10n.t("analytics.engine.unrecordedModel")
         let workMode = UsageWorkMode.resolve(message: msg, thread: thread)
 
         let bucketDate: Date
@@ -202,7 +202,7 @@ enum UsageAnalyticsEngine {
       keySelector: { $0.workMode.rawValue },
       titleSelector: { $0.workMode.title },
       subtitleSelector: { ev in
-        ev.workMode == .autoRoute ? "智能路由分流" : "显式模式"
+        ev.workMode == .autoRoute ? L10n.t("analytics.engine.smartRouting") : L10n.t("analytics.engine.explicitMode")
       },
       iconSelector: { $0.workMode.iconSystemName },
       childSelector: { "\($0.provider) · \($0.model)" }
@@ -214,7 +214,7 @@ enum UsageAnalyticsEngine {
       totalMessages: assistantMessages,
       keySelector: { $0.botId },
       titleSelector: { $0.botName },
-      subtitleSelector: { _ in "Bot 实例" },
+      subtitleSelector: { _ in L10n.t("shell.botInstances") },
       iconSelector: { _ in "sparkles" },
       childSelector: { "\($0.workMode.title) · \($0.model)" }
     )
@@ -236,7 +236,7 @@ enum UsageAnalyticsEngine {
       totalMessages: assistantMessages,
       keySelector: { $0.provider },
       titleSelector: { $0.provider },
-      subtitleSelector: { _ in "模型服务商" },
+      subtitleSelector: { _ in L10n.t("analytics.engine.modelProvider") },
       iconSelector: { _ in "globe" },
       childSelector: { "\($0.model) · \($0.workMode.title)" }
     )
@@ -392,7 +392,7 @@ enum UsageAnalyticsEngine {
             label: meta.label,
             bucketDate: meta.date,
             seriesKey: "empty",
-            seriesLabel: "暂无数据",
+            seriesLabel: L10n.t("extension.sdui.noData"),
             tokens: 0,
             inputTokens: 0,
             outputTokens: 0,

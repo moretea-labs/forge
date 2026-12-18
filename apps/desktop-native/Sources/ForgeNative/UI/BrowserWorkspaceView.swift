@@ -34,7 +34,7 @@ struct BrowserWorkspaceView: View {
             } label: {
               HStack(spacing: 4) {
                 ForgeIcon(systemName: "sparkles", size: 11.5)
-                Text(sendingToBot ? "提取中…" : "发给 Bot")
+                Text(sendingToBot ? L10n.t("browser.workspace.extracting") : L10n.t("browser.workspace.sendToBot"))
                   .font(.system(size: 11.5, weight: .medium))
                   .lineLimit(1)
               }
@@ -47,7 +47,7 @@ struct BrowserWorkspaceView: View {
             .fixedSize()
             .disabled(sendingToBot)
           }
-          ForgeFlatIconButton(systemName: "plus", helpText: "新建标签页 (⌘T)") {
+          ForgeFlatIconButton(systemName: "plus", helpText: L10n.t("browser.workspace.newTabShortcut")) {
             openBlankOrDefaultTab()
           }
           .keyboardShortcut("t", modifiers: .command)
@@ -57,7 +57,7 @@ struct BrowserWorkspaceView: View {
             infoNotice: $infoNotice,
             onToggleFindBar: { findBarShown.toggle() }
           )
-          ForgeFlatIconButton(systemName: "sidebar.right", helpText: "切回右侧浏览器栏 (⌘⇧B)") {
+          ForgeFlatIconButton(systemName: "sidebar.right", helpText: L10n.t("browser.workspace.switchToDrawer")) {
             ForgeWindowRouter.shared.send(.toggleBrowserSplit)
           }
         }
@@ -120,7 +120,7 @@ struct BrowserWorkspaceView: View {
               .foregroundStyle(
                 isError ? theme.semantic.failed.color : theme.semantic.delivered.color)
             Spacer()
-            Button("关闭") {
+            Button(L10n.t("botComposerRouting.close")) {
               self.errorNotice = nil
               self.infoNotice = nil
             }
@@ -150,19 +150,19 @@ struct BrowserWorkspaceView: View {
 
   private var navigationControls: some View {
     HStack(spacing: 4) {
-      ForgeFlatIconButton(systemName: "chevron.left", helpText: "后退 (⌘[)") {
+      ForgeFlatIconButton(systemName: "chevron.left", helpText: L10n.t("browser.workspace.backShortcut")) {
         if let id = store.activeTab?.id { _ = try? store.goBack(tabId: id) }
       }
       .keyboardShortcut("[", modifiers: .command)
       .disabled(!(store.activeTab?.canGoBack ?? false))
 
-      ForgeFlatIconButton(systemName: "chevron.right", helpText: "前进 (⌘])") {
+      ForgeFlatIconButton(systemName: "chevron.right", helpText: L10n.t("browser.workspace.forwardShortcut")) {
         if let id = store.activeTab?.id { _ = try? store.goForward(tabId: id) }
       }
       .keyboardShortcut("]", modifiers: .command)
       .disabled(!(store.activeTab?.canGoForward ?? false))
 
-      ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "刷新 (⌘R)") {
+      ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("browser.workspace.reloadShortcut")) {
         if let id = store.activeTab?.id { _ = try? store.reload(tabId: id) }
       }
       .keyboardShortcut("r", modifiers: .command)
@@ -176,12 +176,12 @@ struct BrowserWorkspaceView: View {
         Circle()
           .fill(theme.semantic.running.color)
           .frame(width: 6, height: 6)
-          .help("已接入 Forge 控制器")
+          .help(L10n.t("browser.workspace.connectedToController"))
       } else {
         ForgeIcon(systemName: "globe", size: 12)
           .foregroundStyle(theme.ink.tertiary.color)
       }
-      TextField("输入网址或搜索内容（⌘L）", text: $store.addressInput)
+      TextField(L10n.t("browser.workspace.addressPlaceholder"), text: $store.addressInput)
         .focused($addressFocused)
         .textFieldStyle(.plain)
         .font(.system(size: 12.5))
@@ -239,7 +239,7 @@ struct BrowserWorkspaceView: View {
                 .forgeHoverFill(cornerRadius: 4)
             }
             .buttonStyle(.plain)
-            .help("关闭标签页")
+            .help(L10n.t("browser.splitDrawer.closeTab"))
           }
           .padding(.horizontal, 10)
           .frame(height: 28)
@@ -254,22 +254,22 @@ struct BrowserWorkspaceView: View {
             store.selectTab(tab.id)
           }
           .contextMenu {
-            Button("重新加载") { _ = try? store.reload(tabId: tab.id) }
-            Button("复制标签页") { _ = try? store.duplicateTab(tabId: tab.id) }
-            Button("复制链接") {
+            Button(L10n.t("browser.splitDrawer.reload")) { _ = try? store.reload(tabId: tab.id) }
+            Button(L10n.t("browser.splitDrawer.duplicateTab")) { _ = try? store.duplicateTab(tabId: tab.id) }
+            Button(L10n.t("browser.splitDrawer.copyLink")) {
               NSPasteboard.general.clearContents()
               NSPasteboard.general.setString(tab.url, forType: .string)
             }
             if let url = URL(string: tab.url), tab.url != "about:blank" {
-              Button("在默认浏览器打开") { NSWorkspace.shared.open(url) }
+              Button(L10n.t("browser.workspace.openDefaultBrowser")) { NSWorkspace.shared.open(url) }
             }
             Divider()
-            Button("关闭其他标签页") {
+            Button(L10n.t("browser.workspace.closeOtherTabs")) {
               for other in store.tabs where other.id != tab.id {
                 try? store.closeTab(other.id)
               }
             }
-            Button("关闭此标签页") { try? store.closeTab(tab.id) }
+            Button(L10n.t("browser.splitDrawer.closeThisTab")) { try? store.closeTab(tab.id) }
           }
         }
       }
@@ -288,14 +288,14 @@ struct BrowserWorkspaceView: View {
         .frame(width: 7, height: 7)
       Text(
         tab.controlState == .awaitingHandoff
-          ? (tab.handoffReason ?? "Forge 等待你完成人工登录或验证")
-          : (tab.lastActionSummary.map { "Forge 正在静默控制 · \($0)" } ?? "Forge 正在静默控制此标签页")
+          ? (tab.handoffReason ?? L10n.t("browser.workspace.awaitingManualLogin"))
+          : (tab.lastActionSummary.map { L10n.t("browser.workspace.silentControl", "\($0)") } ?? L10n.t("browser.workspace.silentControlTab"))
       )
       .font(.system(size: 12, weight: .medium))
       .foregroundStyle(theme.ink.primary.color)
       Spacer()
       if tab.controlState == .awaitingHandoff {
-        Button("已完成，交回 Forge") {
+        Button(L10n.t("browser.workspace.handBackToForge")) {
           _ = try? store.resolveHandoff(tabId: tab.id)
         }
         .buttonStyle(.plain)
@@ -305,7 +305,7 @@ struct BrowserWorkspaceView: View {
         .padding(.vertical, 4)
         .background(theme.surfaces.controlSecondary.color, in: Capsule())
       } else {
-        Button("人工接管") {
+        Button(L10n.t("browser.splitDrawer.takeOver")) {
           _ = try? store.setControlState(tabId: tab.id, state: .idle)
         }
         .buttonStyle(.plain)
@@ -325,10 +325,10 @@ struct BrowserWorkspaceView: View {
     VStack(spacing: 12) {
       ForgeIcon(systemName: "globe", size: 28)
         .foregroundStyle(theme.ink.tertiary.color)
-      Text("Forge 内置浏览器")
+      Text(L10n.t("browser.workspace.title"))
         .font(.system(size: 15, weight: .semibold))
         .foregroundStyle(theme.ink.primary.color)
-      Text("受控网页会在这里以持久化登录态运行，支持后台静默操作与一键人工接管，不干扰你的日常浏览器。")
+      Text(L10n.t("browser.workspace.emptyDescription"))
         .font(.system(size: 12.5))
         .foregroundStyle(theme.ink.secondary.color)
         .multilineTextAlignment(.center)
@@ -336,7 +336,7 @@ struct BrowserWorkspaceView: View {
       Button {
         openBlankOrDefaultTab()
       } label: {
-        Text("新建标签页")
+        Text(L10n.t("browser.splitDrawer.newTab"))
           .font(.system(size: 12.5, weight: .medium))
           .foregroundStyle(theme.ink.primary.color)
           .padding(.horizontal, 14)
@@ -393,18 +393,18 @@ struct BrowserWorkspaceView: View {
       defer { sendingToBot = false }
       do {
         let ctx = try await store.extractPageContext(tabId: tabId, maxChars: 3500)
-        var parts = ["请基于我当前在 Forge 内置浏览器打开的页面协助分析："]
-        if !ctx.title.isEmpty { parts.append("标题：\(ctx.title)") }
-        if !ctx.url.isEmpty { parts.append("链接：\(ctx.url)") }
+        var parts = [L10n.t("bot.browser.analyzeCurrentPagePrompt")]
+        if !ctx.title.isEmpty { parts.append(L10n.t("bot.browser.pageTitle", "\(ctx.title)")) }
+        if !ctx.url.isEmpty { parts.append(L10n.t("bot.browser.pageUrl", "\(ctx.url)")) }
         if !ctx.selection.isEmpty {
-          parts.append("选中内容：\n\(ctx.selection)")
+          parts.append(L10n.t("bot.browser.selectedContent", "\(ctx.selection)"))
         } else {
           let article = try? await store.extractReadableArticle(tabId: tabId, maxChars: 4000)
           let cleaned =
             (article?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
           let bodyText = cleaned.isEmpty ? ctx.text : cleaned
           if !bodyText.isEmpty {
-            parts.append("页面正文节选：\n\(bodyText)")
+            parts.append(L10n.t("bot.browser.pageBodyExcerpt", "\(bodyText)"))
           }
         }
         onContinueInBot(parts.joined(separator: "\n\n"))

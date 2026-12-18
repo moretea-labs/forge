@@ -13,14 +13,14 @@ enum BotInlineCardKind: String, CaseIterable, Codable, Sendable {
 
   var displayTitle: String {
     switch self {
-    case .providerSetup: return "配置模型 Provider"
-    case .modelSwitcher: return "切换当前模型"
-    case .appearanceAndButtonColor: return "外观与主按钮配色"
-    case .credentialVault: return "凭据管理"
-    case .scheduleOverview: return "定时任务 (Schedule)"
-    case .workflowCatalog: return "工作流画布与目录"
-    case .extensionCatalog: return "扩展与组件库"
-    case .usageSummary: return "用量与路由概览"
+    case .providerSetup: return L10n.t("bot.intent.configureProvider.fullTitle")
+    case .modelSwitcher: return L10n.t("bot.intent.switchModel.subtitle")
+    case .appearanceAndButtonColor: return L10n.t("bot.intent.appearance.fullTitle")
+    case .credentialVault: return L10n.t("bot.intent.credentials.title")
+    case .scheduleOverview: return L10n.t("bot.intent.schedule.title")
+    case .workflowCatalog: return L10n.t("bot.intent.workflows.title")
+    case .extensionCatalog: return L10n.t("bot.intent.extensions.title")
+    case .usageSummary: return L10n.t("bot.intent.usage.overviewTitle")
     }
   }
 
@@ -63,56 +63,56 @@ enum BotLocalIntentRouter {
   static let builtInCommands: [BotSlashCommandSpec] = [
     BotSlashCommandSpec(
       command: "/model",
-      title: "切换模型",
-      description: "在消息流中直接切换当前会话模型或 Provider",
+      title: L10n.t("bot.intent.switchModel.title"),
+      description: L10n.t("bot.intent.switchModel.description"),
       kind: .modelSwitcher
     ),
     BotSlashCommandSpec(
       command: "/theme",
-      title: "外观与按钮配色",
-      description: "调整全局主按钮颜色与明暗外观",
+      title: L10n.t("bot.intent.appearance.title"),
+      description: L10n.t("bot.intent.appearance.description"),
       kind: .appearanceAndButtonColor
     ),
     BotSlashCommandSpec(
       command: "/vault",
-      title: "凭据管理",
-      description: "查看、登记或管理受管凭据连接",
+      title: L10n.t("bot.intent.credentials.title"),
+      description: L10n.t("bot.intent.credentials.description"),
       kind: .credentialVault
     ),
     BotSlashCommandSpec(
       command: "/schedule",
-      title: "定时任务",
-      description: "查看或管理 Schedule 定时自动化任务",
+      title: L10n.t("enum.automationTab.schedules"),
+      description: L10n.t("bot.intent.schedule.description"),
       kind: .scheduleOverview
     ),
     BotSlashCommandSpec(
       command: "/workflow",
-      title: "工作流",
-      description: "查看工作流列表或打开画布流程图",
+      title: L10n.t("shell.context.workflow"),
+      description: L10n.t("bot.intent.workflows.description"),
       kind: .workflowCatalog
     ),
     BotSlashCommandSpec(
       command: "/provider",
-      title: "配置 Provider",
-      description: "在消息流中直接配置 API 或 Codex 模型连接",
+      title: L10n.t("bot.intent.configureProvider.title"),
+      description: L10n.t("bot.intent.configureProvider.description"),
       kind: .providerSetup
     ),
     BotSlashCommandSpec(
-      command: "/browser", title: "内置浏览器",
-      description: "右侧打开浏览器，支持 /browser <网址|搜索|new|close|full|read>", kind: .extensionCatalog),
+      command: "/browser", title: L10n.t("shell.context.builtinBrowser"),
+      description: L10n.t("bot.intent.browser.description"), kind: .extensionCatalog),
     BotSlashCommandSpec(
-      command: "/subs", title: "打开子系统", description: "输入 /subs 或 /subs(名称) 快速打开已启用子系统",
+      command: "/subs", title: L10n.t("bot.intent.subsystems.title"), description: L10n.t("bot.intent.subsystems.description"),
       kind: .extensionCatalog),
     BotSlashCommandSpec(
       command: "/extensions",
-      title: "扩展与组件库",
-      description: "查看已安装组件与子系统，并支持快捷启停",
+      title: L10n.t("bot.intent.extensions.title"),
+      description: L10n.t("bot.intent.extensions.description"),
       kind: .extensionCatalog
     ),
     BotSlashCommandSpec(
       command: "/usage",
-      title: "用量与路由",
-      description: "查看当前会话模型路由与近期用量概况",
+      title: L10n.t("bot.intent.usage.title"),
+      description: L10n.t("bot.intent.usage.description"),
       kind: .usageSummary
     ),
   ]

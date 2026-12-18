@@ -94,7 +94,7 @@ struct BotInlineSystemCardView: View {
           HStack(spacing: 6) {
             ForgeIcon(.cornerDownRight, size: 11.5)
               .foregroundStyle(theme.ink.tertiary.color)
-            Text("已转交模型重新理解")
+            Text(L10n.t("botSystemCard.handedOffToModel"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.tertiary.color)
           }
@@ -112,12 +112,12 @@ struct BotInlineSystemCardView: View {
             if let retryPrompt = item.retryPromptOnResolve,
               let onRetry = context.onRetryWithNewModel
             {
-              Button("用新模型继续") {
+              Button(L10n.t("botSystemCard.continueWithNewModel")) {
                 onRetry(retryPrompt)
               }
               .buttonStyle(.forgePrimary)
             }
-            Button("再次调整") {
+            Button(L10n.t("botSystemCard.adjustAgain")) {
               withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                 context.onReopen()
               }
@@ -135,10 +135,10 @@ struct BotInlineSystemCardView: View {
             Text(item.kind.displayTitle)
               .font(.system(size: 12, weight: .semibold))
               .foregroundStyle(theme.ink.secondary.color)
-            ForgeMetaBadge(text: "本地直出", tone: .accent, showDot: true)
-              .help("未请求大模型，在本地即时响应")
+            ForgeMetaBadge(text: L10n.t("botSystemCard.localDirect"), tone: .accent, showDot: true)
+              .help(L10n.t("botSystemCard.localInstantResponse"))
             if item.resolvedSummary != nil {
-              Button("收起") {
+              Button(L10n.t("designSystem.action.collapse")) {
                 withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                   context.onCollapse()
                 }
@@ -169,7 +169,7 @@ struct BotInlineSystemCardView: View {
                 HStack(spacing: 5) {
                   ForgeIcon(.sparkles, size: 11)
                     .foregroundStyle(theme.semantic.accent.color)
-                  Text("再想想")
+                  Text(L10n.t("botSystemCard.rethink"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(theme.ink.secondary.color)
                 }
@@ -185,7 +185,7 @@ struct BotInlineSystemCardView: View {
                 )
               }
               .buttonStyle(.plain)
-              .help("意图误判？点此转交真实模型回复，本地识别会记住你的偏好")
+              .help(L10n.t("botSystemCard.intentMismatchTooltip"))
               .accessibilityIdentifier("bot.localCard.bypass")
             }
           }
@@ -242,7 +242,7 @@ extension NativeWorkspace {
           id: "codex_chatgpt",
           providerId: "codex_chatgpt",
           title: "ChatGPT · Codex",
-          subtitle: "Codex OAuth 会话",
+          subtitle: L10n.t("botProviderSetup.codexOAuthSession"),
           isActive: model.selectedProvider == "codex_chatgpt",
           cooldownSeconds: ModelStabilityRouter.shared.cooldownRemainingSeconds(
             for: "codex_chatgpt")
@@ -265,7 +265,7 @@ extension NativeWorkspace {
         BotStreamStore.shared.markResolved(
           itemId: item.id,
           threadId: item.threadId,
-          summary: "已切换至 \(option.title)（\(option.subtitle)）"
+          summary: L10n.t("botSystemCard.switchedToModel", "\(option.title)", "\(option.subtitle)")
         )
       },
       onSaveQuickProvider: { label, endpoint, modelId, apiProtocol, credRef in
@@ -292,11 +292,11 @@ extension NativeWorkspace {
           BotStreamStore.shared.markResolved(
             itemId: item.id,
             threadId: item.threadId,
-            summary: "已配置并启用 \(label)（\(modelId)）"
+            summary: L10n.t("botSystemCard.configuredAndEnabled", "\(label)", "\(modelId)")
           )
           return nil
         }
-        return model.error ?? "保存模型配置失败，请检查 Endpoint 或凭据。"
+        return model.error ?? L10n.t("botSystemCard.saveModelConfigFailed")
       },
       onCheckCodexStatus: {
         await model.refreshCodexChatgptStatus()
@@ -309,13 +309,13 @@ extension NativeWorkspace {
             BotStreamStore.shared.markResolved(
               itemId: item.id,
               threadId: item.threadId,
-              summary: "已登录并启用 ChatGPT · Codex"
+              summary: L10n.t("botSystemCard.codexSignedInEnabled")
             )
             return nil
           }
-          return "未能确认登录态，请重试或前往设置检查。"
+          return L10n.t("botSystemCard.loginStatusUnconfirmed")
         } catch {
-          return "登录失败：\(error.localizedDescription)"
+          return L10n.t("botSystemCard.loginFailed", "\(error.localizedDescription)")
         }
       },
       onTestProvider: { providerId in
@@ -328,7 +328,7 @@ extension NativeWorkspace {
           ModelStabilityRouter.shared.recordSuccess(providerId: providerId)
           return nil
         } catch {
-          return "探测失败：\(error.localizedDescription)"
+          return L10n.t("botSystemCard.probeFailed", "\(error.localizedDescription)")
         }
       },
       onOpenSettingsModels: {
@@ -359,18 +359,18 @@ extension NativeWorkspace {
       onRunWorkflowInBot: { wf in
         let title = wf.title ?? wf.workflowId
         BotStreamStore.shared.markResolved(
-          itemId: item.id, threadId: item.threadId, summary: "已发起工作流「\(title)」"
+          itemId: item.id, threadId: item.threadId, summary: L10n.t("botSystemCard.workflowStarted", "\(title)")
         )
-        model.draft = "请帮我执行工作流「\(title)」（\(wf.workflowId)），如需要参数请先向我确认。"
+        model.draft = L10n.t("botSystemCard.runWorkflowPrompt", "\(title)", "\(wf.workflowId)")
         Task { await model.sendOrAppendInBot() }
       },
       onToggleExtension: { entry in
         if let err = await model.toggleExtensionEnabledForBot(entry) {
           model.error = err
         } else {
-          let stateLabel = entry.enabled ? "已停用" : "已启用"
+          let stateLabel = entry.enabled ? L10n.t("enum.workflowFilterTab.inactive") : L10n.t("enum.workflowFilterTab.active")
           BotStreamStore.shared.markResolved(
-            itemId: item.id, threadId: item.threadId, summary: "\(stateLabel)扩展「\(entry.title)」"
+            itemId: item.id, threadId: item.threadId, summary: L10n.t("botSystemCard.extensionAction", "\(stateLabel)", "\(entry.title)")
           )
         }
       },

@@ -12,7 +12,7 @@ struct VoiceRecordingStrip: View {
         ForgeStatusDot(status: .waitingDecision)
       }
       VStack(alignment: .leading, spacing: 1) {
-        Text(voiceDictation.isStarting ? "正在准备麦克风与语音识别…" : "正在听写")
+        Text(voiceDictation.isStarting ? L10n.t("voice.recording.preparingMicrophone") : L10n.t("voice.recording.dictating"))
           .font(.system(size: 11.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
           .accessibilityIdentifier("agent.voice.recording")
@@ -22,19 +22,19 @@ struct VoiceRecordingStrip: View {
             .foregroundStyle(theme.ink.secondary.color)
             .lineLimit(2)
         } else {
-          Text("仅转写到输入框草稿，不会自动发送或调用工具。")
+          Text(L10n.t("voice.recording.draftOnlyNotice"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
       }
       Spacer()
-      Button("完成") {
+      Button(L10n.t("botStream.done")) {
         finishVoiceDictation()
       }
       .buttonStyle(.forgePrimary)
       .disabled(!voiceDictation.isRecording)
       .accessibilityIdentifier("agent.voice.finish")
-      Button("取消") {
+      Button(L10n.t("browser.tab.cancel")) {
         voiceDictation.cancel()
       }
       .buttonStyle(.forgeGhost)

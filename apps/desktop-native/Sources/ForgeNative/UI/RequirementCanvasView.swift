@@ -249,12 +249,12 @@ struct RequirementSpatialCanvasView: View {
             HStack(spacing: 6) {
               ForgeIcon(systemName: "scope", size: 11.5)
                 .foregroundStyle(theme.semantic.accent.color)
-              Text("聚焦子树：\(focused.item.record.title)")
+              Text(L10n.t("requirementCanvas.focusSubtree", "\(focused.item.record.title)"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(theme.ink.primary.color)
                 .lineLimit(1)
               if let onClearFocus {
-                Button("显示全部") {
+                Button(L10n.t("requirementCanvas.showAll")) {
                   onClearFocus()
                 }
                 .buttonStyle(.forgeGhost)
@@ -265,7 +265,7 @@ struct RequirementSpatialCanvasView: View {
             .background(theme.surfaces.cardElevated.color.opacity(0.94), in: Capsule())
             .overlay(Capsule().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
           } else {
-            Text("\(nodes.count) 个任务节点 · 双指拖动平移 / ⌘滚轮或捏合缩放")
+            Text(L10n.t("requirementCanvas.nodesNavigationHint", "\(nodes.count)"))
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(.horizontal, 10)
@@ -283,15 +283,15 @@ struct RequirementSpatialCanvasView: View {
               .font(.system(size: 12.5, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)
-            Button("居中") {
+            Button(L10n.t("requirementCanvas.center")) {
               viewport.center(on: active.center, animated: true)
             }
             .buttonStyle(.forgeGhost)
-            Button("详情") {
+            Button(L10n.t("designSystem.action.details")) {
               onInspect(active.item)
             }
             .buttonStyle(.forgeSecondary(size: .sm))
-            Button("让 Bot 推进") {
+            Button(L10n.t("requirementBoard.advanceWithBot")) {
               onContinueInBot(active.item)
             }
             .buttonStyle(.forgePrimary(size: .sm))
@@ -370,7 +370,7 @@ struct RequirementSpatialCanvasView: View {
         if !node.linkedPlans.isEmpty {
           HStack(spacing: 3) {
             ForgeIcon(.fileText, size: 10.5)
-            Text("\(node.linkedPlans.count) 计划")
+            Text(L10n.t("requirementBoard.plansCount", "\(node.linkedPlans.count)"))
               .font(.system(size: 10.5))
           }
           .foregroundStyle(theme.ink.tertiary.color)
@@ -389,8 +389,8 @@ struct RequirementSpatialCanvasView: View {
               ForgeIcon(node.isCollapsed ? .chevronRight : .chevronDown, size: 9.5)
               Text(
                 node.isCollapsed
-                  ? "展开 \(node.totalDescendantCount)"
-                  : "\(node.item.childCount) 子任务"
+                  ? L10n.t("requirementCanvas.expandNode", "\(node.totalDescendantCount)")
+                  : L10n.t("requirementBoard.subtasksCount", "\(node.item.childCount)")
               )
               .font(.system(size: 10.5, weight: .medium))
             }
@@ -407,13 +407,13 @@ struct RequirementSpatialCanvasView: View {
             )
           }
           .buttonStyle(.plain)
-          .help(node.isCollapsed ? "展开子树" : "折叠子树")
+          .help(node.isCollapsed ? L10n.t("requirementCanvas.expandSubtree") : L10n.t("requirementCanvas.collapseSubtree"))
         }
         Spacer()
-        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: "查看活动") {
+        ForgeFlatIconButton(systemName: "waveform.path.ecg", helpText: L10n.t("agentActivityStrip.viewActivity")) {
           onOpenActivity(node.item.activity?.id ?? node.item.record.recordId)
         }
-        ForgeFlatIconButton(systemName: "arrow.up.right.square", helpText: "打开详情") {
+        ForgeFlatIconButton(systemName: "arrow.up.right.square", helpText: L10n.t("requirementCanvas.openDetails")) {
           selectedId = node.id
           onInspect(node.item)
         }

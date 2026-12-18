@@ -153,7 +153,7 @@ final class ModelStabilityRouter: ObservableObject {
         primaryModel: healthy.model,
         fallbackProvider: primaryProvider,
         fallbackModel: primaryModel,
-        routeNote: "主模型处于冷却期，已自动切换至 \(healthy.model ?? healthy.providerId)"
+        routeNote: L10n.t("routing.stability.primaryCooldownSwitched", "\(healthy.model ?? healthy.providerId)")
       )
     }
 

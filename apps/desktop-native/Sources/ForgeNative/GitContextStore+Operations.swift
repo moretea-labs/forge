@@ -64,7 +64,7 @@ extension GitContextStore {
       throw NSError(
         domain: "ForgeNative", code: 1,
         userInfo: [
-          NSLocalizedDescriptionKey: "当前会话未绑定 repository / checkout。"
+          NSLocalizedDescriptionKey: L10n.t("git.error.noCheckoutBound")
         ])
     }
     var arguments: [String: Any] = [
@@ -125,7 +125,7 @@ extension GitContextStore {
       )
       guard isCurrent(requestGeneration, targetRepoId, targetCheckoutId) else { return }
       guard changes.repoId == targetRepoId, changes.checkoutId == targetCheckoutId else {
-        onError("当前工作区已切换，请重新读取改动。")
+        onError(L10n.t("git.error.workspaceSwitched"))
         return
       }
       agentChanges = changes
@@ -144,7 +144,7 @@ extension GitContextStore {
     onError: @MainActor (String) -> Void
   ) async -> AgentGitDiff? {
     guard let targetRepoId, let targetCheckoutId else {
-      onError("当前会话未绑定 repository / checkout。")
+      onError(L10n.t("git.error.noCheckoutBound"))
       return nil
     }
     guard !changesLoading else { return nil }
@@ -167,7 +167,7 @@ extension GitContextStore {
           paths: paths
         )
       else {
-        onError("文件改动已变化，请刷新后重新查看。")
+        onError(L10n.t("git.error.changesUpdated"))
         return nil
       }
       return changes
@@ -193,7 +193,7 @@ extension GitContextStore {
         changes, repoId: targetRepoId, checkoutId: targetCheckoutId
       )
     else {
-      onError("这些改动已变化或不再可放弃，请刷新后重试。")
+      onError(L10n.t("git.error.cannotDiscard"))
       return false
     }
     let requestGeneration = agentChangesRequestGeneration
@@ -241,7 +241,7 @@ extension GitContextStore {
       Self.reviewedChangesMatchSnapshot(changes, current: currentChanges),
       !changes.truncated, !changes.nameOnly.isEmpty, !changes.patch.isEmpty
     else {
-      onError("这些改动已变化或无法提交，请刷新后重试。")
+      onError(L10n.t("git.error.cannotCommit"))
       return false
     }
     let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)

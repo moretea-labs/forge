@@ -18,7 +18,7 @@ struct ForgeExtensionDetailSheet: View {
   private var descriptionText: String {
     if let c = component, !c.description.isEmpty { return c.description }
     if let s = subsystem, !s.description.isEmpty { return s.description }
-    return "暂无额外说明。"
+    return L10n.t("extensionDetail.noAdditionalNotes")
   }
 
   private var versionNodes: [Int] {
@@ -29,7 +29,7 @@ struct ForgeExtensionDetailSheet: View {
 
   private var formattedUpdatedAt: String {
     let raw = entry.updatedAt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !raw.isEmpty else { return "最近更新" }
+    guard !raw.isEmpty else { return L10n.t("extensionDetail.lastUpdated") }
     return raw.replacingOccurrences(of: "T", with: " ").prefix(16).description
   }
 
@@ -41,12 +41,12 @@ struct ForgeExtensionDetailSheet: View {
           .foregroundStyle(theme.ink.primary.color)
         ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .neutral)
         ForgeMetaBadge(
-          text: entry.pendingRestart ? "待重启" : (entry.enabled ? "已启用" : "已停用"),
+          text: entry.pendingRestart ? L10n.t("extensionsHub.restartRequired") : (entry.enabled ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive")),
           tone: entry.pendingRestart ? .caution : (entry.enabled ? .positive : .neutral),
           showDot: true
         )
         Spacer()
-        Button("关闭") { dismiss() }
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
       }
@@ -64,7 +64,7 @@ struct ForgeExtensionDetailSheet: View {
 
       if let hints = component?.triggerHints, !hints.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
-          Text("触发词")
+          Text(L10n.t("extensionDetail.triggers"))
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
           Text(hints.joined(separator: " · "))
@@ -75,7 +75,7 @@ struct ForgeExtensionDetailSheet: View {
 
       if let caps = subsystem?.permissions?.allowedCapabilities, !caps.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
-          Text("已授予权限（点击可撤销）")
+          Text(L10n.t("extensionDetail.grantedPermissions"))
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
           LazyVGrid(
@@ -100,10 +100,10 @@ struct ForgeExtensionDetailSheet: View {
       HStack(spacing: 8) {
         Spacer()
         if let onPreview {
-          Button("合成数据预览", action: onPreview)
+          Button(L10n.t("extensionDetail.syntheticPreview"), action: onPreview)
             .buttonStyle(.forgeSecondary)
         }
-        Button("让 Bot 调整", action: onAskBot)
+        Button(L10n.t("extensionDetail.refineWithBot"), action: onAskBot)
           .buttonStyle(.forgePrimary)
       }
     }
@@ -115,12 +115,12 @@ struct ForgeExtensionDetailSheet: View {
   private var versionTimelineSection: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 6) {
-        Text("版本变更节点")
+        Text(L10n.t("extensionDetail.versionHistory"))
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
         if entry.activeVersion > 1 {
-          Text("仅支持回退上一版本")
+          Text(L10n.t("extensionDetail.rollbackPreviousOnly"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -160,7 +160,7 @@ struct ForgeExtensionDetailSheet: View {
               Spacer(minLength: 8)
 
               if isPrevious, let onRollback {
-                Button(rollingBack ? "回退中…" : "回退到此版本") {
+                Button(rollingBack ? L10n.t("extensionDetail.rollingBack") : L10n.t("extensionDetail.rollbackToVersion")) {
                   rollingBack = true
                   Task {
                     await onRollback(ver)
@@ -177,7 +177,7 @@ struct ForgeExtensionDetailSheet: View {
         }
 
         if entry.activeVersion > 5 {
-          Text("更早版本（v1 – v\(entry.activeVersion - 5)）已归档")
+          Text(L10n.t("extensionDetail.earlierVersionsArchived", "\(entry.activeVersion - 5)"))
             .font(.system(size: 10.5))
             .foregroundStyle(theme.ink.tertiary.color)
             .padding(.top, 6)
@@ -193,11 +193,11 @@ struct ForgeExtensionDetailSheet: View {
 
   private func nodeLabel(version: Int, isCurrent: Bool, isPrevious: Bool) -> String {
     if isCurrent {
-      return "当前生效 · \(formattedUpdatedAt)"
+      return L10n.t("extensionDetail.activeVersion", "\(formattedUpdatedAt)")
     }
     if isPrevious {
-      return "上一版本快照"
+      return L10n.t("extensionDetail.previousSnapshot")
     }
-    return version == 1 ? "初始版本" : "历史节点"
+    return version == 1 ? L10n.t("extensionDetail.initialVersion") : L10n.t("extensionDetail.historyNode")
   }
 }

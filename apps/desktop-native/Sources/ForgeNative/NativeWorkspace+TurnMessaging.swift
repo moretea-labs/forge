@@ -148,7 +148,7 @@ extension NativeWorkspace {
   // into a new user prompt. apiTurnMessages separately attaches structured
   // tool receipts and canonical Process IDs from the incomplete turn.
   nonisolated static let incompleteTurnContinuationPrompt =
-    "继续执行上一次未完成的任务。请先核对当前 checkout 和已有工具回执；若存在未确认的 Process，先查询同一 Process 的终态。不要重放未知或仍在运行的写操作；确认后继续实施和验证。"
+    L10n.t("workspace.turn.resumeIncompletePrompt")
 
   nonisolated static func apiTurnMessages(
     _ thread: ChatThread,
@@ -297,7 +297,7 @@ extension NativeWorkspace {
     guard !partial.isEmpty else { return failureMessage }
     let failure = failureMessage.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !failure.isEmpty else { return partial }
-    return "\(partial)\n\n**回复未完成：** \(failure)"
+    return L10n.t("workspace.turn.incompleteReplyAppend", "\(partial)", "\(failure)")
   }
 
   nonisolated static func agentTurnFailure(
@@ -305,51 +305,51 @@ extension NativeWorkspace {
     toolName: String? = nil
   ) -> (message: String, effectReviewRequired: Bool) {
     if raw == "FORGE_DESKTOP_API_TURN_CANCELLED" {
-      return ("请求已取消。", false)
+      return (L10n.t("workspace.turn.requestCancelled"), false)
     }
     let cancelledAfterTool = "FORGE_DESKTOP_API_TURN_CANCELLED_AFTER_TOOL:"
     if raw.hasPrefix(cancelledAfterTool) {
       let requestId =
         String(raw.dropFirst(cancelledAfterTool.count)).split(separator: ":", maxSplits: 1).first
         .map(String.init) ?? "unknown"
-      return ("请求已取消，但最近一次写操作已返回结果。操作请求：\(requestId)", true)
+      return (L10n.t("workspace.turn.cancelledAfterWrite", "\(requestId)"), true)
     }
     let failedAfterTool = "FORGE_DESKTOP_API_TURN_FAILED_AFTER_TOOL:"
     if raw.hasPrefix(failedAfterTool) {
       let requestId =
         String(raw.dropFirst(failedAfterTool.count)).split(separator: ":", maxSplits: 1).first.map(
           String.init) ?? "unknown"
-      return ("模型请求未完成，但最近一次写操作已返回结果。操作请求：\(requestId)", true)
+      return (L10n.t("workspace.turn.incompleteAfterWrite", "\(requestId)"), true)
     }
     let reconciliation = "FORGE_DESKTOP_LOCAL_EFFECT_RECONCILIATION_REQUIRED:"
     if raw.hasPrefix(reconciliation) {
       let requestId =
         String(raw.dropFirst(reconciliation.count)).split(separator: ":", maxSplits: 1).first.map(
           String.init) ?? "unknown"
-      return ("写操作结果需要核对，未自动重试。操作请求：\(requestId)", true)
+      return (L10n.t("workspace.turn.writeNeedsVerification", "\(requestId)"), true)
     }
-    let tool = toolName.map { "「\($0)」" } ?? "本地工具"
+    let tool = toolName.map { "「\($0)」" } ?? L10n.t("workspace.turn.localTools")
     switch raw {
     case "FORGE_DESKTOP_LOCAL_TOOL_TIMEOUT":
-      return ("\(tool) 的只读查询超时；没有执行写入，可以缩小查询范围后重试。", false)
+      return (L10n.t("workspace.turn.readOnlyTimeout", "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_OUTCOME_UNKNOWN":
-      return ("\(tool) 的执行结果未确认；本次未自动重试。", false)
+      return (L10n.t("workspace.turn.resultUnconfirmedNoRetry", "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_DELIVERY_UNKNOWN":
-      return ("\(tool) 的请求传递状态未知；本次未自动重试。", false)
+      return (L10n.t("workspace.turn.deliveryStatusUnknown", "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RESULT_INVALID":
-      return ("\(tool) 返回的结果无法解析；本次未自动重试。", false)
+      return (L10n.t("workspace.turn.unparseableResult", "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RESULT_TOO_LARGE":
-      return ("\(tool) 返回的数据超过本地上限；请缩小读取范围后重试。", false)
+      return (L10n.t("workspace.turn.responseExceededLimit", "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_FAILED":
-      return ("\(tool) 的本地运行器异常退出；本次未自动重试。", false)
+      return (L10n.t("workspace.turn.localRunnerExited", "\(tool)"), false)
     case "FORGE_DESKTOP_LOCAL_TOOL_RUNNER_UNAVAILABLE":
-      return ("本地 Forge 工具运行器不可用；请检查已安装的 Forge Helper。", false)
+      return (L10n.t("workspace.turn.localRunnerUnavailable"), false)
     case "FORGE_DESKTOP_CHATGPT_SIGNIN_REQUIRED":
-      return ("未检测到 ChatGPT 登录态；请前往「设置 → 模型服务」点击「登录 ChatGPT」，或运行 forge chatgpt login。", false)
+      return (L10n.t("workspace.turn.chatgptLoginMissing"), false)
     case "FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING":
-      return ("未找到本地 codex 可执行文件；请先安装 Codex CLI 或设置 FORGE_CODEX_EXECUTABLE。", false)
+      return (L10n.t("workspace.turn.codexExecutableNotFound"), false)
     case "FORGE_DESKTOP_CODEX_DISCONNECTED":
-      return ("Codex App Server 连接中断；请重试，若持续出现请重新登录 ChatGPT。", false)
+      return (L10n.t("workspace.turn.codexServerDisconnected"), false)
     default:
       return (raw, true)
     }

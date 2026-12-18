@@ -46,12 +46,12 @@ struct SettingsModelsSection: View {
 
     VStack(alignment: .leading, spacing: 26) {
       VStack(alignment: .leading, spacing: 14) {
-        Text("路由策略")
+        Text(L10n.t("settings.models.routingPolicy"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
         HStack(spacing: 12) {
-          Text("模式")
+          Text(L10n.t("settings.models.mode"))
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()
@@ -60,9 +60,9 @@ struct SettingsModelsSection: View {
             selection: $routingStore.policy.selectionMode,
             title: { mode in
               switch mode {
-              case .auto: return "自动"
-              case .preference: return "偏好"
-              case .strictPin: return "锁定"
+              case .auto: return L10n.t("expertise.mode.auto")
+              case .preference: return L10n.t("settings.models.preference")
+              case .strictPin: return L10n.t("settings.models.locked")
               }
             }
           )
@@ -70,7 +70,7 @@ struct SettingsModelsSection: View {
 
         if routingStore.policy.selectionMode == .auto {
           HStack(spacing: 12) {
-            Text("目标")
+            Text(L10n.t("settings.models.objective"))
               .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
@@ -79,26 +79,26 @@ struct SettingsModelsSection: View {
               selection: $routingStore.policy.optimizeFor,
               title: { target in
                 switch target {
-                case .balanced: return "均衡"
-                case .quality: return "质量"
-                case .speed: return "速度"
-                case .cost: return "成本"
+                case .balanced: return L10n.t("routing.policy.balanced")
+                case .quality: return L10n.t("settings.models.quality")
+                case .speed: return L10n.t("settings.models.speed")
+                case .cost: return L10n.t("settings.models.cost")
                 }
               }
             )
           }
         } else {
           HStack(spacing: 12) {
-            Text("首选模型")
+            Text(L10n.t("settings.models.preferredModel"))
               .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
             ForgeFlatMenuTrigger(
               systemName: "cpu",
-              helpText: "选择全局首选模型",
-              title: routingStore.policy.preferredModelId ?? "自动"
+              helpText: L10n.t("settings.models.selectGlobalPreferred"),
+              title: routingStore.policy.preferredModelId ?? L10n.t("expertise.mode.auto")
             ) {
-              Button("自动") {
+              Button(L10n.t("expertise.mode.auto")) {
                 routingStore.policy.preferredModelId = nil
               }
               if !availableModelIds.isEmpty {
@@ -120,16 +120,16 @@ struct SettingsModelsSection: View {
 
           if routingStore.policy.selectionMode == .preference {
             HStack(spacing: 12) {
-              Text("备选模型")
+              Text(L10n.t("settings.models.fallbackModel"))
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
               ForgeFlatMenuTrigger(
                 systemName: "arrow.triangle.branch",
-                helpText: "降级备选模型",
-                title: routingStore.policy.fallbackModelId ?? "自动"
+                helpText: L10n.t("settings.models.degradedFallbackModel"),
+                title: routingStore.policy.fallbackModelId ?? L10n.t("expertise.mode.auto")
               ) {
-                Button("自动") {
+                Button(L10n.t("expertise.mode.auto")) {
                   routingStore.policy.fallbackModelId = nil
                 }
                 if !availableModelIds.isEmpty {
@@ -152,7 +152,7 @@ struct SettingsModelsSection: View {
         }
 
         HStack(spacing: 8) {
-          Text("当前生效")
+          Text(L10n.t("settings.models.currentlyActive"))
             .font(.system(size: 12.5))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()
@@ -162,7 +162,7 @@ struct SettingsModelsSection: View {
               tone: effectiveRouting.fellBack ? .caution : .positive
             )
           } else if routingStore.policy.selectionMode == .strictPin {
-            ForgeMetaBadge(text: "无匹配模型", tone: .critical)
+            ForgeMetaBadge(text: L10n.t("settings.models.noMatchingModels"), tone: .critical)
           }
           Text(effectiveRouting.precedence)
             .font(.system(size: 11.5, design: .monospaced))
@@ -181,7 +181,7 @@ struct SettingsModelsSection: View {
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.secondary.color)
           Spacer()
-          Button("关闭") { modelStatusNotice = nil }
+          Button(L10n.t("botComposerRouting.close")) { modelStatusNotice = nil }
             .buttonStyle(.forgeGhost)
         }
         .padding(.horizontal, 12)
@@ -197,7 +197,7 @@ struct SettingsModelsSection: View {
         .frame(height: 0.5)
 
       VStack(alignment: .leading, spacing: 10) {
-        Text("模型服务")
+        Text(L10n.t("settings.models.providers"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
@@ -205,21 +205,21 @@ struct SettingsModelsSection: View {
           let isCodexSelected = selectedProviderId == "codex_chatgpt"
           let codexStatus = settingsStore.codexChatgptStatus
           let codexBadge: (text: String, tone: ForgeNeutralTone) = {
-            if settingsStore.codexChatgptChecking { return ("检测中", .neutral) }
-            guard let codexStatus else { return ("未检测", .neutral) }
+            if settingsStore.codexChatgptChecking { return (L10n.t("settings.models.detecting"), .neutral) }
+            guard let codexStatus else { return (L10n.t("botProviderSetup.unchecked"), .neutral) }
             if codexStatus.signedIn {
               if let plan = codexStatus.planType, !plan.isEmpty {
                 return (plan, .positive)
               }
-              return ("已登录", .positive)
+              return (L10n.t("botProviderSetup.signedIn"), .positive)
             }
-            return codexStatus.installed ? ("未登录", .caution) : ("未安装", .neutral)
+            return codexStatus.installed ? (L10n.t("botProviderSetup.signedOut"), .caution) : (L10n.t("botInspectorCapabilities.notInstalled"), .neutral)
           }()
           let codexSubtitle: String = {
             if let email = codexStatus?.email, !email.isEmpty, codexStatus?.signedIn == true {
               return email
             }
-            return "Codex 订阅额度"
+            return L10n.t("settings.models.codexSubscriptionQuota")
           }()
           ForgeListRow(showDivider: false, selected: isCodexSelected, verticalPadding: 10) {
             HStack(spacing: 10) {
@@ -235,24 +235,24 @@ struct SettingsModelsSection: View {
               }
               Spacer(minLength: 8)
               ForgeMetaBadge(text: codexBadge.text, tone: codexBadge.tone, showDot: true)
-              Button(settingsStore.codexChatgptChecking ? "检查中" : "检查") {
+              Button(settingsStore.codexChatgptChecking ? L10n.t("settings.models.checking") : L10n.t("botProviderSetup.check")) {
                 Task { await model.refreshCodexChatgptStatus() }
               }
               .buttonStyle(.forgeGhost)
               .disabled(settingsStore.codexChatgptChecking || settingsStore.codexChatgptLoggingIn)
 
               if codexStatus?.installed == true && codexStatus?.signedIn != true {
-                Button(settingsStore.codexChatgptLoggingIn ? "登录中" : "登录") {
+                Button(settingsStore.codexChatgptLoggingIn ? L10n.t("settings.models.signingIn") : L10n.t("botProviderSetup.signIn")) {
                   Task {
                     do {
                       try await model.loginCodexChatgpt()
                       if settingsStore.codexChatgptStatus?.signedIn == true {
-                        modelStatusNotice = ("ChatGPT · Codex 已登录就绪。", false)
+                        modelStatusNotice = (L10n.t("settings.models.codexSignedInReady"), false)
                       } else {
-                        modelStatusNotice = ("未能确认登录态，请重试。", true)
+                        modelStatusNotice = (L10n.t("settings.models.loginStatusUnconfirmed"), true)
                       }
                     } catch {
-                      modelStatusNotice = ("登录失败：\(error.localizedDescription)", true)
+                      modelStatusNotice = (L10n.t("botSystemCard.loginFailed", "\(error.localizedDescription)"), true)
                     }
                   }
                 }
@@ -261,14 +261,14 @@ struct SettingsModelsSection: View {
               }
 
               if codexStatus?.signedIn == true {
-                Button(testingProviderId == "codex_chatgpt" ? "测试中…" : "测试") {
+                Button(testingProviderId == "codex_chatgpt" ? L10n.t("settings.models.testing") : L10n.t("settings.models.test")) {
                   testingProviderId = "codex_chatgpt"
                   Task {
                     do {
                       try await model.testCodexChatgpt()
-                      modelStatusNotice = ("模型服务「ChatGPT（Codex 订阅额度）」连通性探测通过。", false)
+                      modelStatusNotice = (L10n.t("settings.models.codexProbePassed"), false)
                     } catch {
-                      modelStatusNotice = ("测试失败：\(error.localizedDescription)", true)
+                      modelStatusNotice = (L10n.t("settings.models.testFailed", "\(error.localizedDescription)"), true)
                     }
                     testingProviderId = nil
                   }
@@ -278,7 +278,7 @@ struct SettingsModelsSection: View {
               }
 
               if !isCodexSelected {
-                Button("选用") {
+                Button(L10n.t("settings.models.useModel")) {
                   model.selectThreadProvider("codex_chatgpt")
                 }
                 .buttonStyle(.forgeSecondary)
@@ -287,7 +287,7 @@ struct SettingsModelsSection: View {
           }
         }
         if profiles.isEmpty {
-          ForgeInlineEmptyNotice("暂无本地模型服务配置。")
+          ForgeInlineEmptyNotice(L10n.t("settings.models.noLocalProviders"))
         } else {
           ForgeListContainer {
             ForEach(Array(profiles.enumerated()), id: \.element.id) { idx, profile in
@@ -308,18 +308,18 @@ struct SettingsModelsSection: View {
                   }
                   Spacer()
                   ForgeMetaBadge(
-                    text: profile.endpointReady ? "可用" : "未就绪",
+                    text: profile.endpointReady ? L10n.t("settings.models.available") : L10n.t("plugin.service.notReady"),
                     tone: profile.endpointReady ? .positive : .neutral,
                     showDot: true
                   )
-                  Button(testingProviderId == profile.providerId ? "测试中…" : "测试") {
+                  Button(testingProviderId == profile.providerId ? L10n.t("settings.models.testing") : L10n.t("settings.models.test")) {
                     testingProviderId = profile.providerId
                     Task {
                       do {
                         try await model.testSavedApiProfile(providerId: profile.providerId)
-                        modelStatusNotice = ("模型服务「\(profile.label)」连通性探测通过。", false)
+                        modelStatusNotice = (L10n.t("settings.models.probePassed", "\(profile.label)"), false)
                       } catch {
-                        modelStatusNotice = ("测试失败：\(error.localizedDescription)", true)
+                        modelStatusNotice = (L10n.t("settings.models.testFailed", "\(error.localizedDescription)"), true)
                       }
                       testingProviderId = nil
                     }
@@ -328,7 +328,7 @@ struct SettingsModelsSection: View {
                   .disabled(!profile.endpointReady || testingProviderId != nil)
 
                   if !isSelected {
-                    Button("选用") {
+                    Button(L10n.t("settings.models.useModel")) {
                       model.selectThreadProvider(profile.providerId)
                     }
                     .buttonStyle(.forgeSecondary)

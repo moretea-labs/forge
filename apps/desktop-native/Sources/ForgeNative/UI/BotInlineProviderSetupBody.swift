@@ -62,25 +62,25 @@ struct BotInlineProviderSetupBody: View {
               .foregroundStyle(theme.ink.primary.color)
             if context.codexStatus?.signedIn == true {
               ForgeMetaBadge(
-                text: context.codexStatus?.planType ?? "已登录",
+                text: context.codexStatus?.planType ?? L10n.t("botProviderSetup.signedIn"),
                 tone: .positive,
                 showDot: true
               )
             } else {
               ForgeMetaBadge(
-                text: context.codexStatus?.installed == true ? "未登录" : "未检测",
+                text: context.codexStatus?.installed == true ? L10n.t("botProviderSetup.signedOut") : L10n.t("botProviderSetup.unchecked"),
                 tone: .caution,
                 showDot: true
               )
             }
           }
-          Text(context.codexStatus?.email ?? "使用 Codex 订阅额度直接对话")
+          Text(context.codexStatus?.email ?? L10n.t("botProviderSetup.useCodexSubscription"))
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(1)
         }
         Spacer(minLength: 4)
-        Button(codexBusy ? "处理中…" : "检查") {
+        Button(codexBusy ? L10n.t("botActivityStrip.processing") : L10n.t("botProviderSetup.check")) {
           codexBusy = true
           Task {
             await context.onCheckCodexStatus()
@@ -91,22 +91,22 @@ struct BotInlineProviderSetupBody: View {
         .disabled(codexBusy)
 
         if context.codexStatus?.signedIn == true {
-          Button("启用") {
+          Button(L10n.t("activitySchedules.enable")) {
             context.onSelectModelRoute(
               BotModelRouteOption(
                 id: "codex_chatgpt",
                 providerId: "codex_chatgpt",
                 title: "ChatGPT · Codex",
-                subtitle: "Codex OAuth 会话",
+                subtitle: L10n.t("botProviderSetup.codexOAuthSession"),
                 isActive: true,
                 cooldownSeconds: nil
               )
             )
-            feedback = ("已切换为 ChatGPT · Codex 会话。", false)
+            feedback = (L10n.t("botProviderSetup.switchedToCodex"), false)
           }
           .buttonStyle(.forgeSecondary)
         } else if context.codexStatus?.installed == true {
-          Button(codexBusy ? "登录中…" : "登录") {
+          Button(codexBusy ? L10n.t("botProviderSetup.signingIn") : L10n.t("botProviderSetup.signIn")) {
             codexBusy = true
             Task {
               let err = await context.onLoginCodex()
@@ -114,7 +114,7 @@ struct BotInlineProviderSetupBody: View {
               if let err {
                 feedback = (err, true)
               } else {
-                feedback = ("ChatGPT · Codex 登录成功。", false)
+                feedback = (L10n.t("botProviderSetup.codexLoginSuccess"), false)
               }
             }
           }
@@ -130,12 +130,12 @@ struct BotInlineProviderSetupBody: View {
 
       // 2. Quick API Provider inline form
       VStack(alignment: .leading, spacing: 7) {
-        Text("快速配置 API Provider")
+        Text(L10n.t("botProviderSetup.quickSetupApiProvider"))
           .font(.system(size: 11.5, weight: .semibold))
           .foregroundStyle(theme.ink.secondary.color)
 
         HStack(spacing: 6) {
-          TextField("名称（如 OpenAI）", text: $labelText)
+          TextField(L10n.t("botProviderSetup.namePlaceholder"), text: $labelText)
             .textFieldStyle(.plain)
             .font(.system(size: 12))
             .padding(.horizontal, 9)
@@ -143,7 +143,7 @@ struct BotInlineProviderSetupBody: View {
             .background(
               theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-          TextField("模型（如 gpt-4o）", text: $modelText)
+          TextField(L10n.t("botProviderSetup.modelPlaceholder"), text: $modelText)
             .textFieldStyle(.plain)
             .font(.system(size: 12, design: .monospaced))
             .padding(.horizontal, 9)
@@ -152,7 +152,7 @@ struct BotInlineProviderSetupBody: View {
               theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
 
-        TextField("Endpoint URL（如 https://api.openai.com/v1）", text: $endpointText)
+        TextField(L10n.t("botProviderSetup.endpointUrlPlaceholder"), text: $endpointText)
           .textFieldStyle(.plain)
           .font(.system(size: 11.5, design: .monospaced))
           .padding(.horizontal, 9)
@@ -183,36 +183,36 @@ struct BotInlineProviderSetupBody: View {
 
         if !context.managedCredentials.isEmpty {
           HStack(spacing: 6) {
-            Text("关联凭据：")
+            Text(L10n.t("botProviderSetup.linkedCredential"))
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.tertiary.color)
             ForgeFlatMenuTrigger(
               systemName: "key",
-              helpText: "选择已登记的受管 API 密钥",
+              helpText: L10n.t("botProviderSetup.selectManagedApiKey"),
               title: context.managedCredentials.first(where: {
                 $0.credentialRef == selectedCredentialRef
-              })?.label ?? "暂不绑定（仅本机）"
+              })?.label ?? L10n.t("botProviderSetup.noBindingLocalOnly")
             ) {
-              Button("暂不绑定（仅本机）") { selectedCredentialRef = "" }
+              Button(L10n.t("botProviderSetup.noBindingLocalOnly")) { selectedCredentialRef = "" }
               Divider()
               ForEach(context.managedCredentials, id: \.credentialRef) { cred in
                 Button(cred.label) { selectedCredentialRef = cred.credentialRef }
               }
             }
             Spacer(minLength: 0)
-            Button("凭据管理") { context.onOpenCredentialVault() }
+            Button(L10n.t("bot.intent.credentials.title")) { context.onOpenCredentialVault() }
               .buttonStyle(.forgeGhost)
           }
         }
       }
 
       HStack(spacing: 8) {
-        Button(saving ? "保存中…" : "保存并启用") {
+        Button(saving ? L10n.t("botProviderSetup.saving") : L10n.t("botProviderSetup.saveAndEnable")) {
           let label = labelText.trimmingCharacters(in: .whitespacesAndNewlines)
           let ep = endpointText.trimmingCharacters(in: .whitespacesAndNewlines)
           let mod = modelText.trimmingCharacters(in: .whitespacesAndNewlines)
           guard !ep.isEmpty, !mod.isEmpty else {
-            feedback = ("请填写 Endpoint URL 和模型名称。", true)
+            feedback = (L10n.t("botProviderSetup.missingEndpointOrModel"), true)
             return
           }
           saving = true
@@ -228,14 +228,14 @@ struct BotInlineProviderSetupBody: View {
             if let err {
               feedback = (err, true)
             } else {
-              feedback = ("已保存并启用 \(label.isEmpty ? mod : label)（\(mod)）。", false)
+              feedback = (L10n.t("botProviderSetup.savedAndEnabled", "\(label.isEmpty ? mod : label)", "\(mod)"), false)
             }
           }
         }
         .buttonStyle(.forgePrimary)
         .disabled(saving)
 
-        Button("前往设置详细配置 →") {
+        Button(L10n.t("botProviderSetup.goToAdvancedSettings")) {
           context.onOpenSettingsModels()
         }
         .buttonStyle(.forgeSecondary)

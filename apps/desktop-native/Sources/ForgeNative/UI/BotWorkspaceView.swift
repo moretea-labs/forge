@@ -59,7 +59,7 @@ struct BotWorkspaceView: View {
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = true
     panel.directoryURL = model.checkoutRoot
-    panel.prompt = "附加文件"
+    panel.prompt = L10n.t("botWorkspace.attachFile")
     if panel.runModal() == .OK {
       model.addPendingContextFiles(panel.urls)
     }
@@ -71,7 +71,7 @@ struct BotWorkspaceView: View {
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = true
     panel.allowedContentTypes = [.image]
-    panel.prompt = "附加图片"
+    panel.prompt = L10n.t("botWorkspace.attachImage")
     if panel.runModal() == .OK {
       model.addPendingImages(panel.urls)
     }

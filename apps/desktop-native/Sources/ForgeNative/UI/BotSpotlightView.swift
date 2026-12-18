@@ -54,7 +54,7 @@ struct BotSpotlightView: View {
         )
         .frame(width: 28, height: 28)
 
-        TextField("向 Forge Bot 提问或下达指令… (Enter 发送 · Esc 收起)", text: $composerState.text)
+        TextField(L10n.t("botSpotlight.inputPlaceholder"), text: $composerState.text)
           .textFieldStyle(.plain)
           .font(.system(size: 14.5, weight: .regular))
           .foregroundStyle(theme.ink.primary.color)
@@ -62,6 +62,20 @@ struct BotSpotlightView: View {
           .onSubmit {
             submitDraft()
           }
+
+        if workspace.isActiveThreadBusy {
+          Button {
+            Task { await workspace.cancel() }
+          } label: {
+            ForgeIcon(systemName: "stop.fill", size: 10)
+              .foregroundStyle(theme.semantic.failed.color)
+              .frame(width: ForgeRhythm.toolbarTarget, height: ForgeRhythm.toolbarTarget)
+              .background(theme.semantic.failed.color.opacity(0.14), in: Circle())
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("botComposer.stopGenerating"))
+          .accessibilityLabel(L10n.t("botComposer.stop"))
+        }
 
         Button {
           submitDraft()
@@ -78,7 +92,7 @@ struct BotSpotlightView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
-        .help(workspace.busy ? "追加消息 (Enter)" : "发送 (Enter)")
+        .help(workspace.busy ? L10n.t("botSpotlight.appendMessage") : L10n.t("botSpotlight.sendEnter"))
 
         Button {
           onExpandToMain()
@@ -89,7 +103,7 @@ struct BotSpotlightView: View {
             .forgeHoverFill(cornerRadius: 14)
         }
         .buttonStyle(.plain)
-        .help("在主窗口继续处理")
+        .help(L10n.t("botSpotlight.continueHandlingInMainWindow"))
       }
       .padding(.horizontal, 18)
       .frame(height: 58)
@@ -200,13 +214,13 @@ struct BotSpotlightView: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("切换 Spotlight 当前使用的 Bot")
+        .help(L10n.t("botSpotlight.switchBotTooltip"))
         .popover(isPresented: $botSwitcherPresented, arrowEdge: .top) {
           ForgeCompactBotMenuPopover(
             bots: workspace.bots,
             selectedBotId: workspace.selectedBotId,
             onSelectBot: { workspace.selectBot($0) },
-            manageTitle: "管理 Bot…",
+            manageTitle: L10n.t("botSpotlight.manageBots"),
             onManageBots: {
               onExpandToMain()
               ForgeWindowRouter.shared.openSettings(SettingsTab.bot)
@@ -215,17 +229,17 @@ struct BotSpotlightView: View {
           )
         }
 
-        Text("⌥Space 唤醒 · Esc 收起")
+        Text(L10n.t("botSpotlight.shortcutHint"))
           .font(.system(size: 11))
           .foregroundStyle(theme.ink.tertiary.color)
         Spacer()
         if !messages.isEmpty {
-          Button("新对话") {
+          Button(L10n.t("nav.newChat")) {
             workspace.newThread(switchToAgentPage: false)
           }
           .buttonStyle(.forgeGhost)
         }
-        Button("在主窗口继续") {
+        Button(L10n.t("botSpotlight.continueInMainWindow")) {
           onExpandToMain()
         }
         .buttonStyle(.forgeSecondary)
@@ -272,12 +286,12 @@ private struct BotSpotlightStreamingRow: View {
 
   private var humanizedStatus: String {
     if !streamState.streamedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return "正在回复…"
+      return L10n.t("botSpotlight.replying")
     }
     switch streamState.liveActivity?.phase {
-    case "tool": return "正在核对…"
-    case "thinking", "model": return "正在整理…"
-    default: return "正在思考…"
+    case "tool": return L10n.t("botSpotlight.verifying")
+    case "thinking", "model": return L10n.t("botSpotlight.organizing")
+    default: return L10n.t("botSpotlight.thinking")
     }
   }
 

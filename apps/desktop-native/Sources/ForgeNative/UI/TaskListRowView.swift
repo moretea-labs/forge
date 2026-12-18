@@ -31,7 +31,7 @@ struct TaskListRowView: View, Equatable {
       if let project = item.projectName, !project.isEmpty {
         parts.append(project)
       } else if item.isStandalone {
-        parts.append("独立任务")
+        parts.append(L10n.t("requirements.action.standaloneTask"))
       }
     }
     let summary = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,9 +105,9 @@ struct TaskListRowView: View, Equatable {
     .animation(.easeOut(duration: 0.12), value: hovering)
     .contextMenu {
       Button(actionPlan.primary.title, action: onTriggerPrimary)
-      Button("查看实时活动", action: onOpenActivity)
+      Button(L10n.t("task.detail.viewLiveActivity"), action: onOpenActivity)
       Divider()
-      Button("复制任务编号") {
+      Button(L10n.t("task.list.copyTaskId")) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(item.requirementId, forType: .string)
       }
@@ -166,7 +166,7 @@ struct TaskListRowView: View, Equatable {
           )
       }
       .buttonStyle(.plain)
-      .help("查看实时活动")
+      .help(L10n.t("task.detail.viewLiveActivity"))
     }
   }
 }

@@ -10,7 +10,7 @@ struct ForgeCompactBotMenuPopover: View {
   let onSelectBot: (String) -> Void
   var onCreateBot: (() -> Void)? = nil
   var onEditActiveBot: (() -> Void)? = nil
-  var manageTitle: String = "管理 Bot…"
+  var manageTitle: String = L10n.t("botSpotlight.manageBots")
   let onManageBots: () -> Void
   let onDismiss: () -> Void
 
@@ -67,13 +67,13 @@ struct ForgeCompactBotMenuPopover: View {
         .padding(.vertical, 4)
 
       if let onCreateBot {
-        menuActionRow(icon: .plus, tint: theme.semantic.accent.color, title: "新建 Bot…") {
+        menuActionRow(icon: .plus, tint: theme.semantic.accent.color, title: L10n.t("menuPopover.newBot")) {
           onDismiss()
           onCreateBot()
         }
       }
       if let onEditActiveBot {
-        menuActionRow(icon: .slidersHorizontal, tint: theme.ink.secondary.color, title: "编辑当前 Bot…")
+        menuActionRow(icon: .slidersHorizontal, tint: theme.ink.secondary.color, title: L10n.t("menuPopover.editCurrentBot"))
         {
           onDismiss()
           onEditActiveBot()

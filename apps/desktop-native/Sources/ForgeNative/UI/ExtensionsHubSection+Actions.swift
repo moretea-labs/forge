@@ -39,7 +39,7 @@ extension ForgeExtensionsGalleryView {
       await loadCatalog()
       if recordUndo {
         undoToggle = (entry, previous)
-        statusBanner = ("已\(enabled ? "启用" : "停用")「\(entry.title)」", false)
+        statusBanner = (L10n.t(enabled ? "extensions.status.enabledNamed" : "extensions.status.disabledNamed", entry.title), false)
       }
       if filter != .all {
         let targetId = entry.id
@@ -55,7 +55,7 @@ extension ForgeExtensionsGalleryView {
     } catch {
       graceVisibleIDs.remove(entry.id)
       undoToggle = nil
-      statusBanner = ("状态切换失败：\(error.localizedDescription)", true)
+      statusBanner = (L10n.t("workspace.extensions.statusToggleFailed", "\(error.localizedDescription)"), true)
     }
   }
 
@@ -63,23 +63,23 @@ extension ForgeExtensionsGalleryView {
     loading = true
     defer { loading = false }
     let action = entry.kind == .subsystem ? "rollback_subsystem" : "rollback_component"
-    let kindLabel = entry.kind == .subsystem ? "子系统" : "组件"
+    let kindLabel = entry.kind == .subsystem ? L10n.t("sidebar.subsystems") : L10n.t("extensionsHub.action.component")
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
         ["action": action, "id": entry.id, "targetVersion": targetVersion]
       )
-      statusBanner = ("已将\(kindLabel) \(entry.id) 回退至 v\(targetVersion)", false)
+      statusBanner = (L10n.t("extensionsHub.action.rolledBack", "\(kindLabel)", "\(entry.id)", "\(targetVersion)"), false)
       await loadCatalog()
     } catch {
-      statusBanner = ("版本回退失败：\(error.localizedDescription)", true)
+      statusBanner = (L10n.t("extensionsHub.action.rollbackFailed", "\(error.localizedDescription)"), true)
     }
   }
 
   func uninstallExtension(_ entry: ForgeExtensionRegistryEntry) async {
     loading = true
     defer { loading = false }
-    let kindLabel = entry.kind == .subsystem ? "子系统" : "组件"
+    let kindLabel = entry.kind == .subsystem ? L10n.t("sidebar.subsystems") : L10n.t("extensionsHub.action.component")
     do {
       _ = try await ForgeBridge.request(
         "ext_mutate_def",
@@ -89,10 +89,10 @@ extension ForgeExtensionsGalleryView {
           "id": entry.id,
         ]
       )
-      statusBanner = ("已卸载\(kindLabel)：\(entry.title)", false)
+      statusBanner = (L10n.t("extensionsHub.action.uninstalled", "\(kindLabel)", "\(entry.title)"), false)
       await loadCatalog()
     } catch {
-      statusBanner = ("卸载失败：\(error.localizedDescription)", true)
+      statusBanner = (L10n.t("extensionsHub.action.uninstallFailed", "\(error.localizedDescription)"), true)
     }
   }
 
@@ -108,10 +108,10 @@ extension ForgeExtensionsGalleryView {
           "capabilities": [capability],
         ]
       )
-      statusBanner = ("已撤销子系统 \(id) 权限：\(capability)", false)
+      statusBanner = (L10n.t("extensionsHub.action.permissionRevoked", "\(id)", "\(capability)"), false)
       await loadCatalog()
     } catch {
-      statusBanner = ("撤销权限失败：\(error.localizedDescription)", true)
+      statusBanner = (L10n.t("extensionsHub.action.revokePermissionFailed", "\(error.localizedDescription)"), true)
     }
   }
 
@@ -124,12 +124,12 @@ extension ForgeExtensionsGalleryView {
         ["action": "export_backup", "mode": "design_only", "kind": kind.rawValue, "id": id]
       )
       if let path = raw["bundleDir"] as? String {
-        statusBanner = ("已导出单品蓝图（不含隐私数据）：\(path)", false)
+        statusBanner = (L10n.t("extensionsHub.action.blueprintExportedPath", "\(path)"), false)
       } else {
-        statusBanner = ("单品蓝图导出完成", false)
+        statusBanner = (L10n.t("extensionsHub.action.blueprintExportedTitle"), false)
       }
     } catch {
-      statusBanner = ("导出蓝图失败：\(error.localizedDescription)", true)
+      statusBanner = (L10n.t("extensionsHub.action.exportBlueprintFailed", "\(error.localizedDescription)"), true)
     }
   }
 }

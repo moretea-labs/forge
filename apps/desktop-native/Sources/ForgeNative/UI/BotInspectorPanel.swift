@@ -52,7 +52,7 @@ struct BotInspectorPanel: View {
           Button {
             inspectorTab = tab
           } label: {
-            Text(tab.rawValue)
+            Text(tab.title)
               .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
               .foregroundStyle(isSelected ? theme.ink.primary.color : theme.ink.tertiary.color)
               .padding(.horizontal, 9)
@@ -66,10 +66,10 @@ struct BotInspectorPanel: View {
           .buttonStyle(.plain)
         }
         Spacer()
-        ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: "刷新检查栏") {
+        ForgeFlatIconButton(systemName: "arrow.clockwise", helpText: L10n.t("botInspector.refreshInspector")) {
           loadInspectorData(for: inspectorTab)
         }
-        ForgeFlatIconButton(systemName: "xmark", helpText: "关闭检查栏") {
+        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("botInspector.closeInspector")) {
           inspectorVisible = false
         }
       }
@@ -118,7 +118,7 @@ struct BotInspectorPanel: View {
             Button {
               progressDisplayMode = mode
             } label: {
-              Text(mode.rawValue)
+              Text(mode.title)
                 .font(.system(size: 11.5, weight: active ? .medium : .regular))
                 .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
                 .padding(.horizontal, 8)
@@ -133,7 +133,7 @@ struct BotInspectorPanel: View {
           }
         }
         Spacer()
-        Button("全局活动") {
+        Button(L10n.t("botInspector.globalActivity")) {
           ForgeWindowRouter.shared.openActivityPanel()
         }
         .buttonStyle(.forgeGhost)
@@ -200,7 +200,7 @@ struct BotInspectorPanel: View {
   private var inspectorProgressTimelineView: some View {
     let turnEvents = model.liveActivity == nil ? latestTurnActivityEvents : []
     if let live = model.liveActivity {
-      ForgeSectionHeader("当前对话执行", count: live.events?.count ?? live.toolActivityCount)
+      ForgeSectionHeader(L10n.t("activityCorner.currentChatExecution"), count: live.events?.count ?? live.toolActivityCount)
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 6) {
           if model.busy {
@@ -208,7 +208,7 @@ struct BotInspectorPanel: View {
           } else {
             ForgeStatusDot(status: .delivered)
           }
-          Text(live.lastActivity ?? live.phase ?? "执行中")
+          Text(live.lastActivity ?? live.phase ?? L10n.t("menubar.status.running"))
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(theme.ink.primary.color)
         }
@@ -224,7 +224,7 @@ struct BotInspectorPanel: View {
     }
 
     if !activeAutopilotItems.isEmpty {
-      ForgeSectionHeader("关联推进项", count: activeAutopilotItems.count)
+      ForgeSectionHeader(L10n.t("botInspector.linkedWorkItems"), count: activeAutopilotItems.count)
       ForgeListContainer {
         ForEach(Array(activeAutopilotItems.enumerated()), id: \.element.id) { idx, item in
           ForgeListRow(showDivider: idx < activeAutopilotItems.count - 1, verticalPadding: 7) {
@@ -252,7 +252,7 @@ struct BotInspectorPanel: View {
 
     if model.liveActivity == nil && !turnEvents.isEmpty {
       let recentEvents = Array(turnEvents.suffix(12))
-      ForgeSectionHeader("上一轮执行记录", count: turnEvents.count)
+      ForgeSectionHeader(L10n.t("botInspector.previousRunLog"), count: turnEvents.count)
       ForgeListContainer {
         ForEach(Array(recentEvents.enumerated()), id: \.element.id) { idx, ev in
           activityEventRow(ev, showDivider: idx < recentEvents.count - 1)
@@ -261,8 +261,8 @@ struct BotInspectorPanel: View {
     }
 
     if model.liveActivity == nil && turnEvents.isEmpty && activeAutopilotItems.isEmpty {
-      ForgeInlineEmptyNotice("当前对话暂无进行中的活动") {
-        Button("刷新") { Task { await model.refreshPlanningAutopilotStatuses() } }
+      ForgeInlineEmptyNotice(L10n.t("botInspector.noActiveChatActivity")) {
+        Button(L10n.t("common.refresh")) { Task { await model.refreshPlanningAutopilotStatuses() } }
           .buttonStyle(.forgeGhost)
       }
     }
@@ -272,12 +272,12 @@ struct BotInspectorPanel: View {
   private var inspectorProgressTreeView: some View {
     let liveEvents = latestTurnActivityEvents
     if liveEvents.isEmpty && activeAutopilotItems.isEmpty {
-      ForgeInlineEmptyNotice("暂无可展示的执行树节点")
+      ForgeInlineEmptyNotice(L10n.t("botInspector.noExecutionTreeNodes"))
     } else {
       VStack(spacing: 8) {
         progressTreeNode(
-          title: model.thread?.title.isEmpty == false ? (model.thread?.title ?? "当前会话") : "当前会话",
-          subtitle: model.busy ? "实时执行中" : "已就绪",
+          title: model.thread?.title.isEmpty == false ? (model.thread?.title ?? L10n.t("botInspector.currentSession")) : L10n.t("botInspector.currentSession"),
+          subtitle: model.busy ? L10n.t("botInspector.runningLive") : L10n.t("plugin.service.ready"),
           tone: model.busy ? .caution : .accent
         )
         if !liveEvents.isEmpty {
@@ -344,12 +344,12 @@ struct BotInspectorPanel: View {
     let changedPaths =
       (model.agentChanges?.nameOnly ?? []) + (model.agentChanges?.untrackedFiles ?? [])
     if model.changesLoading {
-      ForgeInlineEmptyNotice("正在读取工作区改动…")
+      ForgeInlineEmptyNotice(L10n.t("botInspector.loadingWorkspaceChanges"))
     } else if !changedPaths.isEmpty {
       if let branch = model.agentChanges?.branch, !branch.isEmpty {
-        ForgeMetaBadge(text: "分支 · \(branch)", tone: .neutral)
+        ForgeMetaBadge(text: L10n.t("botInspector.branchName", "\(branch)"), tone: .neutral)
       }
-      ForgeSectionHeader("变更文件", count: changedPaths.count)
+      ForgeSectionHeader(L10n.t("botInspector.changedFiles"), count: changedPaths.count)
       ForgeListContainer {
         ForEach(Array(changedPaths.enumerated()), id: \.offset) { idx, path in
           ForgeListRow(showDivider: idx < changedPaths.count - 1, verticalPadding: 7) {
@@ -363,7 +363,7 @@ struct BotInspectorPanel: View {
       }
       if let patch = model.agentChanges?.patch, !patch.isEmpty {
         ForgeDisclosureRow(showDivider: false) {
-          Text("查看 Patch 预览")
+          Text(L10n.t("botInspector.viewPatchPreview"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
         } detail: {
@@ -381,8 +381,8 @@ struct BotInspectorPanel: View {
         }
       }
     } else {
-      ForgeInlineEmptyNotice("当前工作区没有未提交改动") {
-        Button("刷新") { Task { await model.refreshAgentChanges() } }
+      ForgeInlineEmptyNotice(L10n.t("botInspector.noUncommittedChanges")) {
+        Button(L10n.t("common.refresh")) { Task { await model.refreshAgentChanges() } }
           .buttonStyle(.forgeGhost)
       }
     }
@@ -405,17 +405,17 @@ struct BotInspectorPanel: View {
   private var inspectorKnowledgeBody: some View {
     let items = model.knowledgeResult?.items.map(\.memory) ?? []
     if model.knowledgeLoading {
-      ForgeInlineEmptyNotice("正在检索记忆…")
+      ForgeInlineEmptyNotice(L10n.t("botInspector.searchingMemories"))
     } else if items.isEmpty {
-      ForgeInlineEmptyNotice("暂无关联记忆") {
-        Button("检索") {
+      ForgeInlineEmptyNotice(L10n.t("botInspector.noLinkedMemories")) {
+        Button(L10n.t("botInspector.search")) {
           model.page = .knowledge
           Task { await model.searchKnowledge() }
         }
         .buttonStyle(.forgeGhost)
       }
     } else {
-      ForgeSectionHeader("项目记忆", count: items.count)
+      ForgeSectionHeader(L10n.t("botInspector.projectMemory"), count: items.count)
       ForgeListContainer {
         ForEach(Array(items.prefix(12).enumerated()), id: \.element.id) { idx, item in
           ForgeListRow(showDivider: idx < min(items.count, 12) - 1, verticalPadding: 7) {
@@ -424,7 +424,7 @@ struct BotInspectorPanel: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(theme.ink.primary.color)
                 .lineLimit(3)
-              Button("引用到输入框") {
+              Button(L10n.t("botInspector.quoteToInput")) {
                 model.useKnowledgeInCurrentConversation(item)
               }
               .buttonStyle(.forgeGhost)

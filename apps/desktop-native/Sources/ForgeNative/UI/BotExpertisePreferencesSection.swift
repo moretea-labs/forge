@@ -19,11 +19,11 @@ struct BotExpertisePreferencesSection: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("共享专业方法")
+        Text(L10n.t("botExpertise.sharedMethods"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         Spacer()
-        ForgeMetaBadge(text: isDefaultBot ? "默认按需" : "按需开启", tone: .neutral)
+        ForgeMetaBadge(text: isDefaultBot ? L10n.t("botExpertise.defaultOnDemand") : L10n.t("botExpertise.onDemand"), tone: .neutral)
       }
 
       VStack(spacing: 8) {

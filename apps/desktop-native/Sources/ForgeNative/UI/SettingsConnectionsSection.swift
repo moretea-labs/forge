@@ -21,20 +21,20 @@ struct SettingsConnectionsSection: View {
   @State private var pendingRevokeCredentialRef: String?
 
   private let availableProtocols: [(id: String, label: String)] = [
-    ("browser_session", "浏览器会话"),
+    ("browser_session", L10n.t("credential.vault.browserSession")),
     ("oauth2", "OAuth 2.0"),
     ("api_key", "API Key"),
     ("imap_smtp", "IMAP / SMTP"),
-    ("local_vault", "本地凭据库"),
-    ("totp", "TOTP 双因素"),
+    ("local_vault", L10n.t("credential.vault.localVault")),
+    ("totp", L10n.t("credential.vault.totp2fa")),
   ]
 
   private let availableScopes: [(id: String, label: String)] = [
-    ("read", "读取"),
-    ("draft", "草稿"),
-    ("publish", "发布"),
-    ("delete", "删除"),
-    ("payment", "支付"),
+    ("read", L10n.t("settings.connections.read")),
+    ("draft", L10n.t("settings.connections.draft")),
+    ("publish", L10n.t("settings.connections.publish")),
+    ("delete", L10n.t("historyCleanup.delete")),
+    ("payment", L10n.t("settings.connections.payment")),
   ]
 
   private var enrollHasHighRisk: Bool {
@@ -47,11 +47,11 @@ struct SettingsConnectionsSection: View {
       SettingsLocalVaultSection(model: model)
 
       ForgeOpenSection(
-        "代理凭据库（Brokered Credential Vault）",
-        subtitle: "统一管理外部服务的身份连接与会话绑定；明文密码与会话 Cookie 隔离在本地代理层，模型与工作流无法读取。"
+        L10n.t("settings.connections.brokeredVaultTitle"),
+        subtitle: L10n.t("settings.connections.sectionSubtitle")
       ) {
         HStack(spacing: 8) {
-          Button(showEnrollForm ? "收起登记表单" : "登记新凭据连接") {
+          Button(showEnrollForm ? L10n.t("settings.connections.collapseForm") : L10n.t("settings.connections.registerNew")) {
             showEnrollForm.toggle()
           }
           .buttonStyle(.forgePrimary)
@@ -72,13 +72,13 @@ struct SettingsConnectionsSection: View {
         if settingsStore.brokeredCredentialsLoading && settingsStore.brokeredCredentials.isEmpty {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("正在加载凭据列表…")
+            Text(L10n.t("settings.connections.loadingCredentials"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
           }
           .padding(.vertical, 8)
         } else if settingsStore.brokeredCredentials.isEmpty {
-          ForgeInlineEmptyNotice("尚未登记代理凭据连接。点击上方「登记新凭据连接」添加 OAuth、浏览器会话或邮箱连接。")
+          ForgeInlineEmptyNotice(L10n.t("settings.connections.emptyState"))
         } else {
           ForgeListContainer {
             ForEach(Array(settingsStore.brokeredCredentials.enumerated()), id: \.element.id) {
@@ -94,13 +94,13 @@ struct SettingsConnectionsSection: View {
                         .foregroundStyle(theme.ink.primary.color)
                         .lineLimit(1)
                       ForgeMetaBadge(
-                        text: item.isActive ? "生效中" : "已吊销",
+                        text: item.isActive ? L10n.t("settings.connections.active") : L10n.t("settings.connections.revoked"),
                         tone: item.isActive ? .positive : .neutral,
                         showDot: true
                       )
                       ForgeMetaBadge(text: item.protocolLabel, tone: .neutral)
                       if item.mfaOrHumanGateRequiredForHighRisk {
-                        ForgeMetaBadge(text: "高危需人工确认", tone: .caution)
+                        ForgeMetaBadge(text: L10n.t("settings.connections.highRiskRequiresHuman"), tone: .caution)
                       }
                     }
 
@@ -114,7 +114,7 @@ struct SettingsConnectionsSection: View {
                     .truncationMode(.middle)
 
                     if !item.allowedBusinessScopes.isEmpty {
-                      Text("允许范围：\(item.allowedBusinessScopes.joined(separator: ", "))")
+                      Text(L10n.t("settings.connections.allowedScope", "\(item.allowedBusinessScopes.joined(separator: ", "))"))
                         .font(.system(size: 11))
                         .foregroundStyle(theme.ink.tertiary.color)
                         .lineLimit(1)
@@ -123,7 +123,7 @@ struct SettingsConnectionsSection: View {
                   Spacer(minLength: 8)
                   if item.isActive {
                     HStack(spacing: 6) {
-                      Button("续期 90 天") {
+                      Button(L10n.t("settings.connections.renew90Days")) {
                         pendingRevokeCredentialRef = nil
                         Task {
                           await model.refreshBrokeredCredential(item.credentialRef, ttlDays: 90)
@@ -133,7 +133,7 @@ struct SettingsConnectionsSection: View {
                       .disabled(settingsStore.brokeredCredentialsLoading)
 
                       if pendingRevokeCredentialRef == item.credentialRef {
-                        Button("确认吊销") {
+                        Button(L10n.t("settings.connections.confirmRevoke")) {
                           pendingRevokeCredentialRef = nil
                           Task {
                             await model.revokeBrokeredCredential(
@@ -143,12 +143,12 @@ struct SettingsConnectionsSection: View {
                         .buttonStyle(.forgeDestructive)
                         .disabled(settingsStore.brokeredCredentialsLoading)
 
-                        Button("取消") {
+                        Button(L10n.t("browser.tab.cancel")) {
                           pendingRevokeCredentialRef = nil
                         }
                         .buttonStyle(.forgeGhost)
                       } else {
-                        Button("吊销") {
+                        Button(L10n.t("settings.connections.revoke")) {
                           pendingRevokeCredentialRef = item.credentialRef
                         }
                         .buttonStyle(.forgeGhost)
@@ -168,7 +168,7 @@ struct SettingsConnectionsSection: View {
   private var enrollCredentialForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
-        TextField("服务商名称（如 GitHub、Gmail、Notion）", text: $enrollProvider)
+        TextField(L10n.t("settings.connections.providerNamePlaceholder"), text: $enrollProvider)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
@@ -176,7 +176,7 @@ struct SettingsConnectionsSection: View {
           .background(
             theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-        TextField("账号标识（可选）", text: $enrollAccount)
+        TextField(L10n.t("settings.connections.accountIdentifierOptional"), text: $enrollAccount)
           .textFieldStyle(.plain)
           .font(.system(size: 12))
           .padding(.horizontal, 10)
@@ -185,7 +185,7 @@ struct SettingsConnectionsSection: View {
             theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       }
 
-      TextField("目标站点 Origin（如 https://github.com）", text: $enrollOrigin)
+      TextField(L10n.t("settings.connections.targetOriginPlaceholder"), text: $enrollOrigin)
         .textFieldStyle(.plain)
         .font(.system(size: 12))
         .padding(.horizontal, 10)
@@ -194,7 +194,7 @@ struct SettingsConnectionsSection: View {
           theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
       VStack(alignment: .leading, spacing: 6) {
-        Text("接入协议")
+        Text(L10n.t("settings.connections.protocol"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         LazyVGrid(
@@ -213,7 +213,7 @@ struct SettingsConnectionsSection: View {
 
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
-          Text("业务范围")
+          Text(L10n.t("settings.connections.businessScope"))
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
           ForEach(availableScopes, id: \.id) { scope in
@@ -233,9 +233,9 @@ struct SettingsConnectionsSection: View {
 
         HStack(spacing: 8) {
           if enrollHasHighRisk {
-            ForgeMetaBadge(text: "含高危操作 · 已锁定人工确认门禁", tone: .caution)
+            ForgeMetaBadge(text: L10n.t("settings.connections.highRiskGateLocked"), tone: .caution)
           } else {
-            Button(enrollMfaRequired ? "高危确认：开启" : "高危确认：关闭") {
+            Button(enrollMfaRequired ? L10n.t("settings.connections.highRiskConfirmOn") : L10n.t("settings.connections.highRiskConfirmOff")) {
               enrollMfaRequired.toggle()
             }
             .buttonStyle(.forgeGhost)
@@ -246,9 +246,9 @@ struct SettingsConnectionsSection: View {
 
       HStack {
         Spacer()
-        Button("取消") { showEnrollForm = false }
+        Button(L10n.t("browser.tab.cancel")) { showEnrollForm = false }
           .buttonStyle(.forgeGhost)
-        Button("确认登记") {
+        Button(L10n.t("settings.connections.confirmRegister")) {
           Task {
             let ok = await model.enrollBrokeredCredential(
               origin: enrollOrigin,
@@ -302,18 +302,18 @@ struct CredentialVaultSheet: View {
       HStack(spacing: 10) {
         ForgeIcon(.key, size: 16)
           .foregroundStyle(theme.ink.primary.color)
-        Text("凭据管理")
+        Text(L10n.t("bot.intent.credentials.title"))
           .font(.system(size: 16, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         let totalCredentials =
           settingsStore.localVaultEntries.count + settingsStore.brokeredCredentials.count
         if totalCredentials > 0 {
-          ForgeMetaBadge(text: "\(totalCredentials) 项", tone: .neutral)
+          ForgeMetaBadge(text: L10n.t("settings.backup.itemCount", "\(totalCredentials)"), tone: .neutral)
         }
         Spacer()
         ForgeFlatIconButton(
           systemName: "arrow.clockwise",
-          helpText: "刷新凭据",
+          helpText: L10n.t("settings.connections.refreshCredentials"),
           isLoading: settingsStore.localVaultLoading || settingsStore.brokeredCredentialsLoading
         ) {
           Task {
@@ -322,12 +322,12 @@ struct CredentialVaultSheet: View {
             _ = await (vaultTask, brokeredTask)
           }
         }
-        Button("前往设置页") {
+        Button(L10n.t("settings.connections.goToSettings")) {
           dismiss()
           ForgeWindowRouter.shared.openSettings(SettingsTab.credentials)
         }
         .buttonStyle(.forgeGhost)
-        Button("关闭") { dismiss() }
+        Button(L10n.t("botComposerRouting.close")) { dismiss() }
           .buttonStyle(.forgeSecondary)
       }
 

@@ -36,21 +36,21 @@ struct ForgeProjectActionPopover: View {
 
   @ViewBuilder
   private var menuBody: some View {
-    actionRow(icon: .squarePen, title: "重命名显示名…") {
+    actionRow(icon: .squarePen, title: L10n.t("projectAction.renameDisplayMenu")) {
       renameDraft = metadataStore.effectiveName(for: project)
       mode = .rename
     }
 
     if let root = project.localRoot, !root.isEmpty {
-      actionRow(icon: .copy, title: "复制路径") {
+      actionRow(icon: .copy, title: L10n.t("projectAction.copyPath")) {
         ForgeProjectMetadataStore.copyPath(root)
         onDismiss()
       }
-      actionRow(icon: .externalLink, title: "在 Finder 中显示") {
+      actionRow(icon: .externalLink, title: L10n.t("projectAction.revealInFinder")) {
         ForgeProjectMetadataStore.revealInFinder(root)
         onDismiss()
       }
-      actionRow(icon: .code2, title: "在终端中打开") {
+      actionRow(icon: .code2, title: L10n.t("projectAction.openInTerminal")) {
         ForgeProjectMetadataStore.openInTerminal(root)
         onDismiss()
       }
@@ -64,14 +64,14 @@ struct ForgeProjectActionPopover: View {
         .padding(.vertical, 4)
 
       if let onToggleHidden {
-        actionRow(icon: isHidden ? .eye : .eyeOff, title: isHidden ? "取消隐藏" : "隐藏此项目") {
+        actionRow(icon: isHidden ? .eye : .eyeOff, title: isHidden ? L10n.t("projectAction.unhide") : L10n.t("projectAction.hideProject")) {
           onToggleHidden()
           onDismiss()
         }
       }
 
       if onRemove != nil {
-        actionRow(icon: .trash2, title: "从列表移除", destructive: true) {
+        actionRow(icon: .trash2, title: L10n.t("projectAction.removeFromList"), destructive: true) {
           mode = .confirmRemove
         }
       }
@@ -80,11 +80,11 @@ struct ForgeProjectActionPopover: View {
 
   @ViewBuilder
   private var renameBody: some View {
-    Text("重命名显示名")
+    Text(L10n.t("projectAction.renameDisplayTitle"))
       .font(.system(size: 12.5, weight: .semibold))
       .foregroundStyle(theme.ink.primary.color)
 
-    TextField("显示名称（留空恢复默认）", text: $renameDraft)
+    TextField(L10n.t("projectAction.displayNamePlaceholder"), text: $renameDraft)
       .textFieldStyle(.plain)
       .font(.system(size: 12.5))
       .padding(.horizontal, 9)
@@ -102,17 +102,17 @@ struct ForgeProjectActionPopover: View {
         onDismiss()
       }
 
-    Text("仅修改客户端展示名称，不重命名磁盘目录。")
+    Text(L10n.t("projectAction.renameDisplayNotice"))
       .font(.system(size: 11))
       .foregroundStyle(theme.ink.tertiary.color)
 
     HStack(spacing: 8) {
       Spacer()
-      Button("取消") {
+      Button(L10n.t("browser.tab.cancel")) {
         mode = .menu
       }
       .buttonStyle(.forgeGhost)
-      Button("保存") {
+      Button(L10n.t("botManagement.save")) {
         metadataStore.setCustomName(renameDraft, for: project.repoId)
         onDismiss()
       }
@@ -123,22 +123,22 @@ struct ForgeProjectActionPopover: View {
 
   @ViewBuilder
   private var confirmRemoveBody: some View {
-    Text("确认从列表移除？")
+    Text(L10n.t("projectAction.confirmRemoveTitle"))
       .font(.system(size: 12.5, weight: .semibold))
       .foregroundStyle(theme.ink.primary.color)
 
-    Text("仅从 Forge 客户端列表中移除，不会删除本地目录或文件。")
+    Text(L10n.t("projectAction.removeFromListNotice"))
       .font(.system(size: 11.5))
       .foregroundStyle(theme.ink.secondary.color)
       .fixedSize(horizontal: false, vertical: true)
 
     HStack(spacing: 8) {
       Spacer()
-      Button("取消") {
+      Button(L10n.t("browser.tab.cancel")) {
         mode = .menu
       }
       .buttonStyle(.forgeGhost)
-      Button("确认移除") {
+      Button(L10n.t("projectAction.confirmRemove")) {
         onRemove?()
         onDismiss()
       }

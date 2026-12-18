@@ -27,7 +27,7 @@ struct WorkflowFlowCanvasPane: View {
       VStack(spacing: 8) {
         ForgeIcon(.network, size: 22)
           .foregroundStyle(theme.ink.tertiary.color)
-        Text("该工作流暂无节点拓扑声明")
+        Text(L10n.t("workflow.flowPane.noNodeTopology"))
           .font(.system(size: 13))
           .foregroundStyle(theme.ink.secondary.color)
       }
@@ -154,13 +154,13 @@ struct WorkflowFlowCanvasPane: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(theme.ink.primary.color)
               ForgeMetaBadge(
-                text: workflow.isActive ? "已启用" : "已停用",
+                text: workflow.isActive ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive"),
                 tone: workflow.isActive ? .positive : .neutral,
                 showDot: true
               )
               if !workflow.childWorkflowDependencies.isEmpty {
                 ForgeMetaBadge(
-                  text: "含 \(workflow.childWorkflowDependencies.count) 个子工作流",
+                  text: L10n.t("workflow.flowPane.subworkflowCount", "\(workflow.childWorkflowDependencies.count)"),
                   tone: .accent
                 )
               }
@@ -173,7 +173,7 @@ struct WorkflowFlowCanvasPane: View {
         },
         topTrailingOverlay: {
           HStack(spacing: 6) {
-            Button("配置") { onOpenConfig() }
+            Button(L10n.t("workflow.flowPane.configure")) { onOpenConfig() }
               .buttonStyle(.forgeSecondary)
             if workflow.isActive {
               Button {
@@ -181,7 +181,7 @@ struct WorkflowFlowCanvasPane: View {
               } label: {
                 HStack(spacing: 4) {
                   ForgeIcon(.play, size: 10.5)
-                  Text("运行")
+                  Text(L10n.t("workflow.flowPane.run"))
                 }
               }
               .buttonStyle(.forgePrimary)
@@ -192,7 +192,7 @@ struct WorkflowFlowCanvasPane: View {
           if let inspectedNode {
             nodeInspectorPill(inspectedNode)
           } else if !isSecondaryPane && !workflow.childWorkflowDependencies.isEmpty {
-            Text("点击「子工作流」展开联动 · 点击节点查看详情")
+            Text(L10n.t("workflow.flowPane.interactionHint"))
               .font(.system(size: 11))
               .foregroundStyle(theme.ink.tertiary.color)
               .padding(.horizontal, 10)
@@ -219,11 +219,11 @@ struct WorkflowFlowCanvasPane: View {
           .lineLimit(1)
         let detailSubtitle: String = {
           if let prompt = node.approvalPrompt, !prompt.isEmpty { return prompt }
-          if !node.waitSources.isEmpty { return "等待事件：\(node.waitSources.joined(separator: ", "))" }
-          if let join = node.joinPolicy, !join.isEmpty { return "汇聚策略：\(join)" }
-          if let script = node.scriptRef, !script.isEmpty { return "脚本：\(script)" }
-          if let cap = node.capabilityId, !cap.isEmpty { return "能力：\(cap)" }
-          return "节点 ID：\(node.nodeId)"
+          if !node.waitSources.isEmpty { return L10n.t("workflow.flowPane.waitEventFormat", "\(node.waitSources.joined(separator: ", "))") }
+          if let join = node.joinPolicy, !join.isEmpty { return L10n.t("workflow.flowPane.joinPolicyFormat", "\(join)") }
+          if let script = node.scriptRef, !script.isEmpty { return L10n.t("workflow.flowPane.scriptFormat", "\(script)") }
+          if let cap = node.capabilityId, !cap.isEmpty { return L10n.t("workflow.flowPane.capabilityFormat", "\(cap)") }
+          return L10n.t("workflow.flowPane.nodeIdFormat", "\(node.nodeId)")
         }()
         Text(detailSubtitle)
           .font(.system(size: 10.5))
@@ -240,7 +240,7 @@ struct WorkflowFlowCanvasPane: View {
           .frame(width: 20, height: 20)
       }
       .buttonStyle(.plain)
-      .help("关闭节点详情")
+      .help(L10n.t("workflow.flowPane.closeNodeDetails"))
     }
     .padding(.horizontal, 11)
     .padding(.vertical, 7)
@@ -281,7 +281,7 @@ struct WorkflowFlowCanvasPane: View {
         Spacer()
         if node.isChildWorkflow {
           HStack(spacing: 3) {
-            Text(isExpanded ? "已展开" : "展开")
+            Text(isExpanded ? L10n.t("workflow.flowPane.expanded") : L10n.t("agentActivityStrip.expand"))
               .font(.system(size: 9.5, weight: .medium))
             ForgeIcon(.chevronRight, size: 9)
           }
@@ -337,8 +337,8 @@ struct WorkflowFlowCanvasPane: View {
     .buttonStyle(.plain)
     .help(
       node.isChildWorkflow
-        ? "点击在右侧展开子工作流「\(node.workflowId ?? "")」"
-        : "点击查看节点「\(node.displayTitle)」详情"
+        ? L10n.t("workflow.flowPane.clickToExpandSubworkflow", "\(node.workflowId ?? "")")
+        : L10n.t("workflow.flowPane.clickToViewNodeDetails", "\(node.displayTitle)")
     )
   }
 }

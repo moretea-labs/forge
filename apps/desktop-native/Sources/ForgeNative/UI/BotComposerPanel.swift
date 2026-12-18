@@ -175,8 +175,8 @@ struct BotComposerPanel: View {
 
       TextField(
         clientMode == .bot
-          ? "聊点什么，或输入 / 调出快捷指令…"
-          : "输入目标或指令，输入 / 可调用快捷命令，回车发送…",
+          ? L10n.t("botComposer.botInputPlaceholder")
+          : L10n.t("botComposer.agentInputPlaceholder"),
         text: $composerState.text,
         axis: .vertical
       )
@@ -226,20 +226,20 @@ struct BotComposerPanel: View {
         ForgeFlatMenuTrigger(
           systemName: "plus",
           helpText: clientMode == .bot
-            ? (model.selectedProviderSupportsImages ? "附加文件、图片或切换工作区" : "附加文件或切换工作区")
-            : (model.selectedProviderSupportsImages ? "附加文件或图片" : "附加工作区文件")
+            ? (model.selectedProviderSupportsImages ? L10n.t("botComposer.attachFilesImagesOrWorkspace") : L10n.t("botComposer.attachFilesOrWorkspace"))
+            : (model.selectedProviderSupportsImages ? L10n.t("botComposer.attachFilesOrImages") : L10n.t("botComposer.attachWorkspaceFile"))
         ) {
-          Button("附加工作区文件…") {
+          Button(L10n.t("botComposer.attachWorkspaceFileEllipsis")) {
             onChooseContextFiles()
           }
           if model.selectedProviderSupportsImages {
-            Button("附加图片（最多 4 张）…") {
+            Button(L10n.t("botComposer.attachImagesLimit")) {
               onChooseImages()
             }
           }
           if clientMode == .bot {
             Divider()
-            Button("切换工作区…") {
+            Button(L10n.t("botComposer.switchWorkspace")) {
               showRoutingPopover = false
               withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
                 showProjectPopover = true
@@ -279,7 +279,7 @@ struct BotComposerPanel: View {
           .buttonStyle(.plain)
           .onHover { routingTriggerHover = $0 }
           .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: routingTriggerHover)
-          .help("模型路由、权限与模式设置")
+          .help(L10n.t("botComposer.routingPermissionsModeTooltip"))
           .popover(isPresented: $showRoutingPopover, arrowEdge: .top) {
             routingPopoverCard
           }
@@ -289,12 +289,12 @@ struct BotComposerPanel: View {
 
         ForgeFlatIconButton(
           systemName: voiceDictation.isRecording ? "mic.fill" : "mic",
-          helpText: voiceDictation.isRecording ? "完成语音输入" : "开始语音输入",
+          helpText: voiceDictation.isRecording ? L10n.t("botComposer.finishVoiceInput") : L10n.t("botComposer.startVoiceInput"),
           isLoading: voiceDictation.isStarting
         ) {
           toggleVoiceDictation()
         }
-        .accessibilityLabel(voiceDictation.isRecording ? "完成语音输入" : "开始语音输入")
+        .accessibilityLabel(voiceDictation.isRecording ? L10n.t("botComposer.finishVoiceInput") : L10n.t("botComposer.startVoiceInput"))
         .accessibilityIdentifier("agent.voice.toggle")
 
         let actionButtonSize: CGFloat = clientMode == .bot ? 30 : 28
@@ -313,8 +313,8 @@ struct BotComposerPanel: View {
               .background(theme.semantic.failed.color.opacity(0.14), in: Circle())
           }
           .buttonStyle(.plain)
-          .help("停止生成")
-          .accessibilityLabel("停止")
+          .help(L10n.t("botComposer.stopGenerating"))
+          .accessibilityLabel(L10n.t("botComposer.stop"))
           .accessibilityIdentifier("agent.stop")
         }
         if !isStreaming || (clientMode == .bot && canSend) {
@@ -343,9 +343,9 @@ struct BotComposerPanel: View {
           }
           .buttonStyle(.plain)
           .disabled(!canSend)
-          .help(clientMode == .bot && isStreaming ? "追加消息 (Return)" : "发送 (Return)")
-          .accessibilityLabel(clientMode == .bot && isStreaming ? "追加消息" : "发送")
-          .accessibilityValue(canSend ? "可发送" : "不可发送")
+          .help(clientMode == .bot && isStreaming ? L10n.t("botComposer.queueMessageReturn") : L10n.t("botComposer.sendReturn"))
+          .accessibilityLabel(clientMode == .bot && isStreaming ? L10n.t("botComposer.queueMessage") : L10n.t("botComposer.send"))
+          .accessibilityValue(canSend ? L10n.t("botComposer.readyToSend") : L10n.t("botComposer.cannotSend"))
           .accessibilityIdentifier("agent.send")
         }
       }
@@ -360,7 +360,7 @@ struct BotComposerPanel: View {
     .overlay(alignment: .topTrailing) {
       if isDropTargeted {
         ForgeMetaBadge(
-          text: model.selectedProviderSupportsImages ? "松开以添加图片或文件上下文" : "松开以添加文件上下文",
+          text: model.selectedProviderSupportsImages ? L10n.t("botComposer.dropImageOrFile") : L10n.t("botComposer.dropFile"),
           tone: .accent
         )
         .padding(8)

@@ -45,25 +45,25 @@ struct ProjectWorkspaceView: View {
 
   var body: some View {
     ForgePageShell(
-      title: "工作区",
+      title: L10n.t("nav.project"),
       metaBadge: (.neutral, "\(projects.count)"),
       showHeaderDivider: true,
       leadingExtra: {},
       trailing: {
         HStack(spacing: 8) {
           if projects.count > 2 {
-            ForgeSearchField(placeholder: "搜索工作区、项目或标签", text: $searchQuery)
+            ForgeSearchField(placeholder: L10n.t("projectWorkspace.searchPlaceholder"), text: $searchQuery)
               .frame(width: 190)
           }
-          Button("查看任务") {
+          Button(L10n.t("agentActivityStrip.viewTasks")) {
             ForgeWindowRouter.shared.navigate(to: .requirements)
           }
           .buttonStyle(.forgeGhost)
-          Button("添加工作区", action: onAddLocalProject)
+          Button(L10n.t("botProjectPicker.addWorkspace"), action: onAddLocalProject)
             .buttonStyle(.forgePrimary(size: .sm))
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
-            helpText: "刷新工作区",
+            helpText: L10n.t("nav.refreshWorkspace"),
             isLoading: projectCatalogStore.projectsLoading
           ) {
             Task { await onRefresh() }
@@ -86,7 +86,7 @@ struct ProjectWorkspaceView: View {
                       Text(activeProjectDisplayName ?? activeProject.displayName)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(theme.ink.primary.color)
-                      ForgeMetaBadge(text: "当前工作区", tone: .neutral)
+                      ForgeMetaBadge(text: L10n.t("projectWorkspace.currentWorkspace"), tone: .neutral)
                     }
                     if !activeProject.abbreviatedPath.isEmpty {
                       Text(activeProject.abbreviatedPath)
@@ -97,7 +97,7 @@ struct ProjectWorkspaceView: View {
                     }
                   }
                   Spacer(minLength: 8)
-                  Button("在对话中协作") {
+                  Button(L10n.t("projectWorkspace.collaborateInChat")) {
                     onContinueInBot("")
                   }
                   .buttonStyle(.forgeSecondary)

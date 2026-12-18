@@ -15,17 +15,17 @@ extension NativeWorkspace {
     let label: String
     let detail: String
     if stale {
-      label = "运行时状态已过期"
-      detail = "独立恢复能够读取状态，但最近的运行时投影已经过期。"
+      label = L10n.t("workspace.runtime.statusStale")
+      detail = L10n.t("workspace.runtime.projectionStale")
     } else if ready {
-      label = "运行时正常"
-      detail = "主运行时正在运行并通过就绪检查。"
+      label = L10n.t("workspace.runtime.healthy")
+      detail = L10n.t("workspace.runtime.primaryHealthy")
     } else if running {
-      label = "运行时未就绪"
-      detail = "主运行时进程存在，但尚未通过完整就绪检查。"
+      label = L10n.t("workspace.runtime.notReady")
+      detail = L10n.t("workspace.runtime.primaryNotFullyReady")
     } else {
-      label = "运行时未运行"
-      detail = "主运行时当前未运行；客户端仍只通过独立恢复读取状态。"
+      label = L10n.t("workspace.runtime.notRunning")
+      detail = L10n.t("workspace.runtime.primaryNotRunningRecoveryOnly")
     }
     return RuntimeStatusDetail(
       running: running, ready: ready, stale: stale, label: label, detail: detail,
@@ -52,12 +52,12 @@ extension NativeWorkspace {
   {
     let raw = result["data"] as? [String: Any] ?? result
     let labels = [
-      "runtime_status": "运行时状态", "active_gateway": "活动网关",
-      "runtime_execution_surface": "运行时执行面", "primary_tunnel_runtime": "主隧道",
-      "primary_connector_local": "主连接器", "recovery_gateway": "恢复网关",
-      "recovery_watchdog": "恢复看门狗", "mcp_initialize": "MCP 初始化",
-      "mcp_tools_list": "MCP 工具列表", "mcp_read_only_call": "MCP 只读调用",
-      "mcp_session_close": "MCP 会话关闭",
+      "runtime_status": L10n.t("workspace.runtime.status"), "active_gateway": L10n.t("workspace.runtime.activeGateway"),
+      "runtime_execution_surface": L10n.t("workspace.runtime.executionSurface"), "primary_tunnel_runtime": L10n.t("workspace.runtime.primaryTunnel"),
+      "primary_connector_local": L10n.t("workspace.runtime.primaryConnector"), "recovery_gateway": L10n.t("workspace.runtime.recoveryGateway"),
+      "recovery_watchdog": L10n.t("workspace.runtime.recoveryWatchdog"), "mcp_initialize": L10n.t("workspace.runtime.mcpInit"),
+      "mcp_tools_list": L10n.t("workspace.runtime.mcpToolList"), "mcp_read_only_call": L10n.t("workspace.runtime.mcpReadOnlyCall"),
+      "mcp_session_close": L10n.t("workspace.runtime.mcpSessionClose"),
     ]
     let probeMap = raw["probes"] as? [String: [String: Any]] ?? [:]
     let probes = probeMap.keys.sorted().map { id in
@@ -87,16 +87,16 @@ extension NativeWorkspace {
       ready: value["ready"] as? Bool == true,
       controller: ConnectionComponentDetail(
         ready: controller["ready"] as? Bool == true,
-        title: controller["title"] as? String ?? "控制器",
+        title: controller["title"] as? String ?? L10n.t("workspace.runtime.controller"),
         detail: controller["detail"] as? String ?? ""
       ),
       tunnel: ConnectionComponentDetail(
         ready: tunnel["ready"] as? Bool == true,
-        title: tunnel["title"] as? String ?? "隧道",
+        title: tunnel["title"] as? String ?? L10n.t("workspace.runtime.tunnel"),
         detail: tunnel["detail"] as? String ?? ""
       ),
       repairAvailable: repair["available"] as? Bool == true,
-      repairLabel: repair["label"] as? String ?? "重新连接",
+      repairLabel: repair["label"] as? String ?? L10n.t("workspace.runtime.reconnect"),
       setup: setupRaw.map { setup in
         ConnectionSetupNextDetail(
           status: setup["status"] as? String ?? "open",
@@ -110,7 +110,7 @@ extension NativeWorkspace {
   }
 
   nonisolated static func runtimeLabel(_ detail: RuntimeStatusDetail?, loading: Bool) -> String {
-    guard let detail else { return loading ? "正在读取运行时" : "Runtime 暂不可用" }
+    guard let detail else { return loading ? L10n.t("workspace.runtime.readingRuntime") : L10n.t("workspace.runtime.unavailable") }
     return detail.label
   }
 
@@ -118,7 +118,7 @@ extension NativeWorkspace {
     -> String
   {
     guard let detail else {
-      return loading ? "正在读取主运行时状态。" : "暂时无法读取 Runtime 状态；可刷新或运行诊断。"
+      return loading ? L10n.t("workspace.runtime.readingPrimaryStatus") : L10n.t("workspace.runtime.readStatusFailedHint")
     }
     return detail.detail
   }
@@ -126,12 +126,12 @@ extension NativeWorkspace {
   nonisolated static func connectionLabel(
     _ detail: ControllerConnectionDetail?, loading: Bool = false
   ) -> String {
-    guard let detail else { return loading ? "正在读取连接" : "连接状态未知" }
-    if detail.ready { return "配置已就绪" }
-    if !detail.configured { return "尚未配置连接" }
-    if !detail.controller.ready { return "本机连接未就绪" }
-    if !detail.tunnel.ready { return "远程连接未就绪" }
-    return "连接未就绪"
+    guard let detail else { return loading ? L10n.t("workspace.runtime.readingConnection") : L10n.t("workspace.runtime.connectionUnknown") }
+    if detail.ready { return L10n.t("workspace.runtime.configReady") }
+    if !detail.configured { return L10n.t("workspace.runtime.connectionNotConfigured") }
+    if !detail.controller.ready { return L10n.t("workspace.runtime.localConnectionNotReady") }
+    if !detail.tunnel.ready { return L10n.t("workspace.runtime.remoteConnectionNotReady") }
+    return L10n.t("workspace.runtime.connectionNotReady")
   }
 
   func beginRuntimePageRefresh() -> Bool {
@@ -173,10 +173,10 @@ extension NativeWorkspace {
       if let parsed = Self.controllerConnectionDetail(value) {
         connectionStatus = parsed
       } else {
-        failures.append("连接：\(ForgeBridgeError.invalidResponse.localizedDescription)")
+        failures.append(L10n.t("workspace.runtime.connectionLabel", "\(ForgeBridgeError.invalidResponse.localizedDescription)"))
       }
     case .failure(let error):
-      failures.append("连接：\(error.localizedDescription)")
+      failures.append(L10n.t("workspace.runtime.connectionLabel", "\(error.localizedDescription)"))
     }
     self.error = failures.isEmpty ? nil : failures.joined(separator: "\n")
   }
@@ -290,7 +290,7 @@ extension NativeWorkspace {
       localApiSettings = parsed
     } catch {
       localApiSettings = nil
-      failures.append("API 配置：\(error.localizedDescription)")
+      failures.append(L10n.t("workspace.runtime.apiConfig", "\(error.localizedDescription)"))
     }
     do {
       let value = try await credentialRequest
@@ -298,7 +298,7 @@ extension NativeWorkspace {
       managedApiCredentials = rows.compactMap(Self.managedCredentialDetail)
     } catch {
       managedApiCredentials = []
-      failures.append("密钥：\(error.localizedDescription)")
+      failures.append(L10n.t("workspace.runtime.keyLabel", "\(error.localizedDescription)"))
     }
 
     _ = await runtimeRefresh
@@ -353,7 +353,7 @@ extension NativeWorkspace {
       let message = error.localizedDescription
       self.error =
         message == "FORGE_DESKTOP_API_KEY_MISSING"
-        ? "默认远程 API Profile 需要已创建并授权的受管密钥；本机 loopback Endpoint 可留空。"
+        ? L10n.t("workspace.runtime.remoteProfileKeyRequired")
         : message
       return false
     }

@@ -387,9 +387,9 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
       return
     }
     let alert = NSAlert()
-    alert.messageText = snapshot.title.isEmpty ? "网页提示" : snapshot.title
+    alert.messageText = snapshot.title.isEmpty ? L10n.t("browser.tab.webAlert") : snapshot.title
     alert.informativeText = message
-    alert.addButton(withTitle: "好")
+    alert.addButton(withTitle: L10n.t("browser.tab.ok"))
     alert.runModal()
     recordDialog(kind: "alert", message: message, accepted: true)
     completionHandler()
@@ -408,10 +408,10 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
       return
     }
     let alert = NSAlert()
-    alert.messageText = snapshot.title.isEmpty ? "确认操作" : snapshot.title
+    alert.messageText = snapshot.title.isEmpty ? L10n.t("browser.tab.confirmAction") : snapshot.title
     alert.informativeText = message
-    alert.addButton(withTitle: "确定")
-    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: L10n.t("browser.tab.confirm"))
+    alert.addButton(withTitle: L10n.t("browser.tab.cancel"))
     let accepted = alert.runModal() == .alertFirstButtonReturn
     recordDialog(kind: "confirm", message: message, accepted: accepted)
     completionHandler(accepted)
@@ -434,13 +434,13 @@ final class ForgeBrowserTabSession: NSObject, WKNavigationDelegate, WKUIDelegate
       return
     }
     let alert = NSAlert()
-    alert.messageText = snapshot.title.isEmpty ? "网页输入" : snapshot.title
+    alert.messageText = snapshot.title.isEmpty ? L10n.t("browser.tab.webPrompt") : snapshot.title
     alert.informativeText = prompt
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
     field.stringValue = defaultText ?? ""
     alert.accessoryView = field
-    alert.addButton(withTitle: "确定")
-    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: L10n.t("browser.tab.confirm"))
+    alert.addButton(withTitle: L10n.t("browser.tab.cancel"))
     let accepted = alert.runModal() == .alertFirstButtonReturn
     let reply = accepted ? field.stringValue : nil
     recordDialog(

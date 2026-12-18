@@ -105,8 +105,8 @@ extension NativeWorkspace {
     return rows
   }
 
-  func loadUserRequests() async {
-    let targetRepoId = repoId
+  func loadUserRequests(includeAllProjects: Bool = false) async {
+    let targetRepoId = includeAllProjects ? nil : repoId
     if userRequestsLoading && userRequestsLoadingRepoId == targetRepoId { return }
     userRequestsRequestGeneration += 1
     let requestGeneration = userRequestsRequestGeneration
@@ -118,7 +118,11 @@ extension NativeWorkspace {
         "read_user_requests",
         targetRepoId.map { ["repoId": $0] } ?? [:]
       )
-      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      if !includeAllProjects {
+        guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      } else {
+        guard userRequestsRequestGeneration == requestGeneration else { return }
+      }
       let localSubsystem = userRequests.filter { $0.requestId.hasPrefix("subsystem:") }
       userRequests = try localSubsystem + Self.validatedRequestRows(value)
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
@@ -127,7 +131,11 @@ extension NativeWorkspace {
       userRequestsStatusStore.hasLoadedOnce = true
       userRequestsStatusStore.lastLoadedAt = Date()
     } catch {
-      guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      if !includeAllProjects {
+        guard userRequestsOperationIsCurrent(requestGeneration, repoId: targetRepoId) else { return }
+      } else {
+        guard userRequestsRequestGeneration == requestGeneration else { return }
+      }
       userRequestsError = error.localizedDescription
     }
   }
@@ -156,18 +164,18 @@ extension NativeWorkspace {
     let targetRepoId = repoId
     let normalized = decision.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !normalized.isEmpty else {
-      userRequestsError = "请先输入决定或完成情况。"
+      userRequestsError = L10n.t("workspace.inbox.enterDecisionFirst")
       return false
     }
     guard request.supportsGenericDecision else {
-      userRequestsError = "此事项需要在对应的登录、授权或可信操作界面处理，不能通过普通决策确认。"
+      userRequestsError = L10n.t("workspace.inbox.requiresTrustedSurface")
       return false
     }
     guard request.status == "pending",
-      DetaillessInboxProjectionEngine.build(from: relevantUserRequests)
+      DetaillessInboxProjectionEngine.build(from: userRequests)
         .contains(where: { $0.primaryRequest == request })
     else {
-      userRequestsError = "请求状态或范围已变化，请刷新核对后再决定。"
+      userRequestsError = L10n.t("workspace.inbox.requestStateChanged")
       return false
     }
     userRequestsRequestGeneration += 1
@@ -191,7 +199,7 @@ extension NativeWorkspace {
         Self.userRequestResolutionConfirmed(
           receipt, requestId: request.requestId, expectedDecision: normalized)
       else {
-        userRequestsError = "请求回执未确认此次决定，请刷新核对状态，避免重复提交。"
+        userRequestsError = L10n.t("workspace.inbox.decisionUnconfirmed")
         return false
       }
       let value = try await ForgeBridge.request(
@@ -207,11 +215,11 @@ extension NativeWorkspace {
       userRequestsPossiblyTruncated = Self.userRequestsPossiblyTruncated(value)
       userRequestsTotalCount = Self.userRequestsTotalCount(value)
       if rows.contains(where: { $0.requestId == request.requestId && $0.status == "pending" }) {
-        userRequestsError = "决定回执已收到，但请求列表尚未同步，请刷新核对。"
+        userRequestsError = L10n.t("workspace.inbox.decisionReceiptNotSynced")
         return false
       }
       userRequestsError = nil
-      let outcome = normalized == "approved" ? "已同意" : (normalized == "rejected" ? "已拒绝" : "已处理")
+      let outcome = normalized == "approved" ? L10n.t("workspace.inbox.statusApproved") : (normalized == "rejected" ? L10n.t("workspace.inbox.statusRejected") : L10n.t("workspace.inbox.statusHandled"))
       BotStreamStore.shared.recordDecisionReceipt(
         requestId: request.requestId, botId: bot(for: request).id,
         title: request.title, outcomeLabel: outcome, source: source
@@ -223,7 +231,7 @@ extension NativeWorkspace {
       }
       // Submission may have been accepted before transport failed.
       // Keep the draft and ask for a read-only refresh, never resubmit.
-      userRequestsError = "无法确认请求结果：\(error.localizedDescription)。请刷新核对后再操作。"
+      userRequestsError = L10n.t("workspace.inbox.resultUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }

@@ -23,8 +23,8 @@ enum BotDecisionSyncSource: String, Codable, Equatable, Sendable {
   var badgePrefix: String? {
     switch self {
     case .botStream: return nil
-    case .taskDetail, .inbox: return "已在任务详情处理"
-    case .activityPanel, .activity: return "已在活动面板处理"
+    case .taskDetail, .inbox: return L10n.t("bot.stream.handledInTaskDetail")
+    case .activityPanel, .activity: return L10n.t("bot.stream.handledInActivityPanel")
     }
   }
 }

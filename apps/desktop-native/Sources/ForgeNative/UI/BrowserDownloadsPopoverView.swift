@@ -28,7 +28,7 @@ struct BrowserDownloadsToolbarButton: View {
       .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())
     }
     .buttonStyle(.plain)
-    .help("内置浏览器下载记录")
+    .help(L10n.t("browser.downloads.title"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserDownloadsPopoverContent(manager: manager)
     }
@@ -42,12 +42,12 @@ struct BrowserDownloadsPopoverContent: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("浏览器下载")
+        Text(L10n.t("browser.downloads.header"))
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         if !manager.downloads.isEmpty {
-          Button("清空记录") {
+          Button(L10n.t("browser.downloads.clearHistory")) {
             manager.clearHistory()
           }
           .buttonStyle(.plain)
@@ -57,7 +57,7 @@ struct BrowserDownloadsPopoverContent: View {
       }
 
       if manager.downloads.isEmpty {
-        Text("暂无下载记录。网页或 Forge 触发的导出文件会自动保存在 ~/.forge/runtime/browser-downloads/。")
+        Text(L10n.t("browser.downloads.empty"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
           .fixedSize(horizontal: false, vertical: true)
@@ -110,7 +110,7 @@ struct BrowserDownloadsPopoverContent: View {
         Button {
           NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         } label: {
-          Text("显示")
+          Text(L10n.t("browser.downloads.reveal"))
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(theme.ink.primary.color)
             .padding(.horizontal, 8)
@@ -128,9 +128,9 @@ struct BrowserDownloadsPopoverContent: View {
   private func subtitle(for item: ForgeBrowserDownloadRecord) -> String {
     switch item.status {
     case .inProgress:
-      return "正在下载 · \(item.profile)"
+      return L10n.t("browser.downloads.inProgress", "\(item.profile)")
     case .failed:
-      return item.errorMessage ?? "下载失败"
+      return item.errorMessage ?? L10n.t("extension.renderer.downloadFailed")
     case .completed:
       let formatted = ByteCountFormatter.string(fromByteCount: item.bytesWritten, countStyle: .file)
       return "\(formatted) · \(item.profile)"

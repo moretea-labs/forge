@@ -82,8 +82,8 @@ extension UsageAnalyticsEngine {
           id: "\(key)::\(cKey)",
           label: cKey,
           detail: cAcc.tokens > 0
-            ? "输入 \(formatCompact(cAcc.input)) / 输出 \(formatCompact(cAcc.output))"
-            : "\(cAcc.messages) 次请求",
+            ? L10n.t("analytics.breakdown.inputOutput", "\(formatCompact(cAcc.input))", "\(formatCompact(cAcc.output))")
+            : L10n.t("analytics.breakdown.requestCount", "\(cAcc.messages)"),
           tokens: cAcc.tokens,
           inputTokens: cAcc.input,
           outputTokens: cAcc.output,

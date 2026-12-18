@@ -13,8 +13,8 @@ extension NativeWorkspace {
     let mayBeTruncatedAtLimit = event.outputTruncated != true && output.count == 2_000
     let truncationLabel =
       knownTruncated
-      ? "输出已截断 · 仅保留前 2,000 字符"
-      : mayBeTruncatedAtLimit ? "输出达到 2,000 字符上限，可能已截断" : nil
+      ? L10n.t("workspace.liveActivity.outputTruncated")
+      : mayBeTruncatedAtLimit ? L10n.t("workspace.liveActivity.outputMayBeTruncated") : nil
     guard event.label == "run_command",
       let data = output.data(using: .utf8),
       let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -44,9 +44,9 @@ extension NativeWorkspace {
     let transformedMayBeTruncated = combined.count == 2_000
     let label =
       (knownTruncated || transformedTruncated)
-      ? "输出已截断 · 仅保留前 2,000 字符"
+      ? L10n.t("workspace.liveActivity.outputTruncated")
       : (mayBeTruncatedAtLimit || transformedMayBeTruncated)
-        ? "输出达到 2,000 字符上限，可能已截断" : nil
+        ? L10n.t("workspace.liveActivity.outputMayBeTruncated") : nil
     return (String(combined.prefix(2_000)), label)
   }
 
@@ -254,7 +254,7 @@ extension NativeWorkspace {
     }
     let ambiguous = toolCallId == nil && status != "running" && activeMatches.count > 1
     let eventStatus = ambiguous ? "unknown" : status
-    let eventDetail = detail ?? (ambiguous ? "存在多个同名调用，缺少 toolCallId，无法可靠关联" : nil)
+    let eventDetail = detail ?? (ambiguous ? L10n.t("workspace.liveActivity.ambiguousToolCalls") : nil)
     events.append(
       AgentLiveActivityEvent(
         phase: "tool", label: name,
@@ -297,7 +297,7 @@ extension NativeWorkspace {
       let kind = payload["kind"] as? String
     else { return }
     let state = session.streamState
-    var title = state.liveActivity?.lastActivity ?? "正在请求模型"
+    var title = state.liveActivity?.lastActivity ?? L10n.t("workspace.liveActivity.requestingModel")
     var phase = state.liveActivity?.phase ?? "thinking"
     var events = state.liveActivity?.events ?? []
     var eventsChanged = false
@@ -312,20 +312,20 @@ extension NativeWorkspace {
       }
       state.clearTransientText()
       phase = "waiting"
-      title = "等待模型响应"
+      title = L10n.t("feedback.live.awaitingModelResponse")
     case "text_delta":
       guard let delta = payload["delta"] as? String else { return }
       state.streamedAnswer = Self.appendBoundedPreview(
         state.streamedAnswer, delta: delta, limit: 32_000)
       phase = "responding"
-      title = "正在生成回复"
+      title = L10n.t("feedback.live.generatingReply")
       if state.liveActivity?.phase == phase && state.liveActivity?.lastActivity == title { return }
     case "reasoning_delta":
       guard let delta = payload["delta"] as? String else { return }
       state.streamedReasoning = Self.appendBoundedPreview(
         state.streamedReasoning, delta: delta, limit: 4_000)
       phase = "thinking"
-      title = "正在接收 Provider 推理内容"
+      title = L10n.t("workspace.liveActivity.receivingReasoning")
       if state.liveActivity?.phase == phase && state.liveActivity?.lastActivity == title { return }
     case "round_timing":
       if let timing = AgentProviderTiming.progressLabel(payload) {
@@ -353,7 +353,7 @@ extension NativeWorkspace {
     let summary = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !summary.isEmpty else { return nil }
     return AgentLiveActivityEvent(
-      phase: "message", label: "模型过程说明",
+      phase: "message", label: L10n.t("workspace.liveActivity.modelProcessNotes"),
       detail: String(summary.prefix(800)), status: "completed",
       startedAt: now, completedAt: now, toolCallId: nil,
       eventId: UUID().uuidString
@@ -369,17 +369,17 @@ extension NativeWorkspace {
   ) -> String {
     switch phase {
     case "starting":
-      return lastActivity ?? "正在连接模型"
+      return lastActivity ?? L10n.t("feedback.live.connectingToModel")
     case "waiting":
-      return "等待模型响应"
+      return L10n.t("feedback.live.awaitingModelResponse")
     case "thinking", "model":
-      return hasStreamedReasoning ? "正在接收 Provider 推理内容" : "模型处理中"
+      return hasStreamedReasoning ? L10n.t("workspace.liveActivity.receivingReasoning") : L10n.t("workspace.liveActivity.modelProcessing")
     case "tool":
-      return "正在执行工具"
+      return L10n.t("workspace.liveActivity.runningTool")
     case "responding":
-      return "正在生成回复"
+      return L10n.t("feedback.live.generatingReply")
     default:
-      return hasStreamedAnswer ? "正在生成回复" : (lastActivity ?? "正在等待模型")
+      return hasStreamedAnswer ? L10n.t("feedback.live.generatingReply") : (lastActivity ?? L10n.t("feedback.live.waitingForModel"))
     }
   }
 

@@ -6,6 +6,7 @@ struct ForgeMenuBarPopoverView: View {
   let workspace: NativeWorkspace
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject private var automationStore: AutomationWorkspaceStore
+  @ObservedObject private var globalActivityStore: GlobalActivityStore
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @State private var scopeRevision: UInt64 = 0
   @Environment(\.forgeTheme) private var theme
@@ -21,15 +22,25 @@ struct ForgeMenuBarPopoverView: View {
     self.workspace = workspace
     self._executionRegistry = ObservedObject(wrappedValue: workspace.executionRegistry)
     self._automationStore = ObservedObject(wrappedValue: workspace.automationStore)
+    self._globalActivityStore = ObservedObject(wrappedValue: workspace.globalActivityStore)
     self._userRequestsStatusStore = ObservedObject(wrappedValue: workspace.userRequestsStatusStore)
     self.onOpenMainWindow = onOpenMainWindow
     self.onOpenSpotlight = onOpenSpotlight
   }
 
+  private var mergedActivityItems: [DetaillessActivityItem] {
+    let scoped = workspace.cachedScopedActivityItems
+    let global = workspace.globalActivityItems
+    if global.isEmpty { return scoped }
+    if scoped.isEmpty { return global }
+    let scopedIds = Set(scoped.map(\.id))
+    return scoped + global.filter { !scopedIds.contains($0.id) }
+  }
+
   var body: some View {
     let _ = scopeRevision
     let _ = localeId
-    let activeTasks = workspace.cachedScopedActivityItems.filter {
+    let activeTasks = mergedActivityItems.filter {
       $0.actuallyRunning || $0.status == .waitingDecision || $0.status == .blocked
     }
     let pendingDecisions = workspace.cachedPendingDecisionCards
@@ -164,7 +175,11 @@ struct ForgeMenuBarPopoverView: View {
 
             ForEach(pendingDecisions.prefix(4)) { item in
               Button {
-                onOpenMainWindow(.bot, nil)
+                if let reqId = item.primaryRequest.targetRequirementId, !reqId.isEmpty {
+                  onOpenMainWindow(.requirements, reqId)
+                } else {
+                  onOpenMainWindow(.bot, nil)
+                }
               } label: {
                 HStack(spacing: 8) {
                   ForgeStatusDot(status: .waitingDecision, size: 7)

@@ -7,7 +7,7 @@ struct DataLoadStatusBanner: View {
   let hasCachedData: Bool
   let errorMessage: String?
   let lastLoadedAt: Date?
-  var resourceLabel: String = "最新进度"
+  var resourceLabel: String = L10n.t("dataLoadStatus.latestProgress")
   let onRetry: () -> Void
   var onInspectConnection: (() -> Void)? = nil
 
@@ -25,11 +25,11 @@ struct DataLoadStatusBanner: View {
   private var refreshingBanner: some View {
     HStack(spacing: 8) {
       ProgressView().controlSize(.small)
-      Text("正在更新\(resourceLabel)…")
+      Text(L10n.t("dataLoadStatus.updatingItem", "\(resourceLabel)"))
         .font(.system(size: 12))
         .foregroundStyle(theme.ink.secondary.color)
       if let lastLoadedAt {
-        Text("上次更新于 \(TaskRelativeTimeFormatter.clockTime(for: lastLoadedAt))")
+        Text(L10n.t("dataLoadStatus.lastUpdated", "\(TaskRelativeTimeFormatter.clockTime(for: lastLoadedAt))"))
           .font(.system(size: 11.5).monospacedDigit())
           .foregroundStyle(theme.ink.tertiary.color)
       }
@@ -50,7 +50,7 @@ struct DataLoadStatusBanner: View {
           .foregroundStyle(theme.semantic.decision.color)
           .padding(.top, 2)
         VStack(alignment: .leading, spacing: 3) {
-          Text("暂时无法获取\(resourceLabel)")
+          Text(L10n.t("dataLoadStatus.fetchFailed", "\(resourceLabel)"))
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Text(staleExplanation)
@@ -59,11 +59,11 @@ struct DataLoadStatusBanner: View {
         }
         Spacer(minLength: 8)
         HStack(spacing: 6) {
-          Button("重试", action: onRetry)
+          Button(L10n.t("task.action.retry"), action: onRetry)
             .buttonStyle(.forgeSecondary(size: .sm))
             .disabled(isLoading)
           if let onInspectConnection {
-            Button("查看连接状态", action: onInspectConnection)
+            Button(L10n.t("dataLoadStatus.viewConnectionStatus"), action: onInspectConnection)
               .buttonStyle(.forgeSecondary(size: .sm))
           }
         }
@@ -74,7 +74,7 @@ struct DataLoadStatusBanner: View {
       } label: {
         HStack(spacing: 4) {
           ForgeIcon(showDiagnostics ? .chevronDown : .chevronRight, size: 11)
-          Text("诊断详情")
+          Text(L10n.t("dataLoadStatus.diagnosticsDetails"))
             .font(.system(size: 11.5))
         }
         .foregroundStyle(theme.ink.tertiary.color)
@@ -108,19 +108,19 @@ struct DataLoadStatusBanner: View {
 
   private var staleExplanation: String {
     if hasCachedData, let lastLoadedAt {
-      return "上次更新于 \(TaskRelativeTimeFormatter.clockTime(for: lastLoadedAt))，当前显示的是上次成功读取的数据。"
+      return L10n.t("dataLoadStatus.showingCachedWithTime", "\(TaskRelativeTimeFormatter.clockTime(for: lastLoadedAt))")
     }
     if hasCachedData {
-      return "当前显示的是上次成功读取的数据。"
+      return L10n.t("dataLoadStatus.showingCached")
     }
-    return "请检查本地连接或稍后重试，不会显示伪造的空计数。"
+    return L10n.t("dataLoadStatus.checkLocalConnection")
   }
 }
 
 /// First-load placeholder that never shows a misleading "0" count.
 struct ForgeTruthfulLoadingView: View {
   let title: String
-  var detail: String = "正在向 Forge 核对最新状态…"
+  var detail: String = L10n.t("dataLoadStatus.syncingStatus")
   @Environment(\.forgeTheme) private var theme
 
   var body: some View {

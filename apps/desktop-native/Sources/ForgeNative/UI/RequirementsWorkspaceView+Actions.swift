@@ -18,8 +18,8 @@ struct TaskWorkspaceSnapshot {
 extension RequirementsWorkspaceView {
   var scopeLabel: String {
     switch scope {
-    case .allTasks: return "全部任务"
-    case .standalone: return "独立任务"
+    case .allTasks: return L10n.t("activityCorner.allTasks")
+    case .standalone: return L10n.t("requirements.action.standaloneTask")
     case .project(_, _, let label): return label
     }
   }
@@ -225,17 +225,66 @@ extension RequirementsWorkspaceView {
     }
   }
 
+  func makeDecisionSummonRequest(
+    item: RequirementDisplayItem,
+    activity: DetaillessActivityItem,
+    detail: RequirementRecordDetail?,
+    pendingRequest: UserRequestDetail?
+  ) -> ForgeBotSummonRequest {
+    let title = detail?.title ?? item.record.title
+    let assistantPrompt: String = {
+      if let req = pendingRequest {
+        return L10n.t("task.decision.botPromptWithRequest", req.title, req.summary.isEmpty ? req.actionRequired : req.summary)
+      }
+      let summaryCandidate: String = {
+        if let blocker = activity.blocker?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !blocker.isEmpty
+        {
+          return blocker
+        }
+        if let remaining = detail?.remainingWork, !remaining.isEmpty {
+          return remaining.prefix(2).joined(separator: " · ")
+        }
+        let progress = (detail?.progressSummary ?? activity.stageSummary)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(progress.prefix(160))
+      }()
+      if !summaryCandidate.isEmpty {
+        return L10n.t("task.decision.botPromptWithSummary", summaryCandidate)
+      }
+      return L10n.t("task.decision.botPromptFallback", title)
+    }()
+    let replyStarter = L10n.t("task.decision.replyStarter", title, activity.taskRef)
+    return ForgeBotSummonRequest(
+      prompt: replyStarter,
+      contextTitle: L10n.t("task.decision.contextBadge"),
+      assistantPrompt: assistantPrompt
+    )
+  }
+
   func triggerRowPrimaryAction(item: RequirementDisplayItem, activity: DetaillessActivityItem) {
     let plan = TaskActionPlan.forDimensions(activity.dimensions)
     switch plan.primary.kind {
     case .handleDecision:
-      selectedTaskId = item.id
+      if selectedTaskId == item.id {
+        let currentDetail = selectedDetail?.requirementId == item.id ? selectedDetail : nil
+        let pendingRequest = model.userRequests.first {
+          $0.status == "pending" && $0.targetRequirementId == item.id
+        }
+        let req = makeDecisionSummonRequest(
+          item: item, activity: activity, detail: currentDetail,
+          pendingRequest: pendingRequest
+        )
+        if let onSummonBot { onSummonBot(req) } else { onContinueInBot(req.prompt) }
+      } else {
+        selectedTaskId = item.id
+      }
     case .viewProgress, .reviewDeliverables:
       selectedTaskId = item.id
     case .verifyStatus:
       refreshCurrentScope()
     default:
-      onContinueInBot("继续处理任务：\(item.record.title) (\(activity.taskRef))")
+      onContinueInBot(L10n.t("requirements.action.continueTask", "\(item.record.title)", "\(activity.taskRef)"))
     }
   }
 
@@ -251,7 +300,7 @@ extension RequirementsWorkspaceView {
         selectedTaskId = createdId
         return nil
       }
-      return model.error ?? "创建独立任务失败，请稍后重试。"
+      return model.error ?? L10n.t("requirements.action.createStandaloneFailed")
     }
     if let repoId, model.repoId != repoId {
       model.openProject(repoId)
@@ -269,7 +318,7 @@ extension RequirementsWorkspaceView {
       selectedTaskId = createdId
       return nil
     }
-    return model.error ?? "创建任务失败，请检查项目上下文后重试。"
+    return model.error ?? L10n.t("requirements.action.createFailed")
   }
 
   func submitRevision(
@@ -281,7 +330,7 @@ extension RequirementsWorkspaceView {
         id: item.record.recordId, expectedRevision: rev, title: title, outcome: outcome,
         acceptanceCriteria: criteria, priority: priority, remainingWork: remaining
       )
-      return ok ? nil : (model.error ?? "修改任务失败，请刷新后重试。")
+      return ok ? nil : (model.error ?? L10n.t("requirements.action.updateFailed"))
     }
     await ensureProjectContext(for: item)
     let ok = await model.reviseRequirement(
@@ -292,7 +341,7 @@ extension RequirementsWorkspaceView {
       refreshCurrentScope()
       return nil
     }
-    return model.error ?? "修改任务失败，请刷新后重试。"
+    return model.error ?? L10n.t("requirements.action.updateFailed")
   }
 
   func submitTransition(
@@ -305,7 +354,7 @@ extension RequirementsWorkspaceView {
         acceptanceCriteria: criteria, state: state, acceptedEvidenceRefs: refs,
         remainingWork: remaining
       )
-      return ok ? nil : (model.error ?? "更新任务状态失败，请刷新后重试。")
+      return ok ? nil : (model.error ?? L10n.t("requirements.action.statusUpdateFailed"))
     }
     await ensureProjectContext(for: item)
     let ok = await model.transitionRequirement(
@@ -317,7 +366,7 @@ extension RequirementsWorkspaceView {
       refreshCurrentScope()
       return nil
     }
-    return model.error ?? "更新任务状态失败，请刷新后重试。"
+    return model.error ?? L10n.t("requirements.action.statusUpdateFailed")
   }
 
   func ensureProjectContext(for item: RequirementDisplayItem) async {

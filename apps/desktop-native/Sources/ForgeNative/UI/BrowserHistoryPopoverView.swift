@@ -17,7 +17,7 @@ struct BrowserHistoryToolbarButton: View {
         .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())
     }
     .buttonStyle(.plain)
-    .help("浏览历史记录")
+    .help(L10n.t("browser.history.title"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserHistoryPopoverContent(
         store: store, historyStore: historyStore, onDismiss: { shown = false })
@@ -37,12 +37,12 @@ struct BrowserHistoryPopoverContent: View {
     let currentFiltered = historyStore.search(query: query, limit: 60)
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        Text("浏览历史（\(historyStore.entries.count)）")
+        Text(L10n.t("browser.history.headerCount", "\(historyStore.entries.count)"))
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         if !historyStore.entries.isEmpty {
-          Button("清空") {
+          Button(L10n.t("common.clearShort")) {
             historyStore.clear()
           }
           .buttonStyle(.plain)
@@ -54,7 +54,7 @@ struct BrowserHistoryPopoverContent: View {
       HStack(spacing: 6) {
         ForgeIcon(systemName: "magnifyingglass", size: 11)
           .foregroundStyle(theme.ink.tertiary.color)
-        TextField("搜索标题或网址…", text: $query)
+        TextField(L10n.t("browser.history.searchPlaceholder"), text: $query)
           .textFieldStyle(.plain)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.primary.color)
@@ -80,7 +80,7 @@ struct BrowserHistoryPopoverContent: View {
         theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
 
       if currentFiltered.isEmpty {
-        Text(query.isEmpty ? "暂无浏览历史记录。" : "未找到匹配的历史记录。")
+        Text(query.isEmpty ? L10n.t("browser.history.empty") : L10n.t("browser.history.noMatches"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
           .padding(.vertical, 8)

@@ -27,7 +27,7 @@ struct ChatMessage: Codable, Identifiable {
 
 struct ChatThread: Codable, Identifiable {
   var id = UUID().uuidString
-  var title = "新会话"
+  var title = L10n.t("chat.model.newSession")
   var botId: String? = nil
   var repoId: String?
   var checkoutId: String?
@@ -59,22 +59,22 @@ struct ChatThread: Codable, Identifiable {
     var sections = ["# \(title)"]
     for message in messages {
       let speaker =
-        message.role == "user" ? "用户" : message.role == "assistant" ? "Agent" : message.role
+        message.role == "user" ? L10n.t("chat.model.user") : message.role == "assistant" ? "Agent" : message.role
       var section = "## \(speaker)\n\n\(message.text)"
       let files = (message.contextPaths ?? []) + (message.attachmentPaths ?? [])
       let names =
         (message.attachmentNames ?? []) + files.map { URL(fileURLWithPath: $0).lastPathComponent }
       if !names.isEmpty {
-        section += "\n\n附件：" + names.joined(separator: "、")
+        section += L10n.t("chat.model.attachmentsPrefix") + names.joined(separator: "、")
       }
       if let events = message.activityEvents, !events.isEmpty {
-        section += "\n\n### 执行记录"
+        section += L10n.t("chat.model.executionLogHeader")
         for event in events {
           section += "\n- [\(event.status)] \(event.label)"
           if let detail = event.detail, !detail.isEmpty { section += " — \(detail)" }
         }
       }
-      if message.incomplete == true { section += "\n\n（回复未完成）" }
+      if message.incomplete == true { section += L10n.t("chat.model.incompleteReplySuffix") }
       sections.append(section)
     }
     return sections.joined(separator: "\n\n") + "\n"

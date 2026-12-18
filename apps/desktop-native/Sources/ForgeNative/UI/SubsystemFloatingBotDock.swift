@@ -29,10 +29,10 @@ struct SubsystemFloatingBotDock: View {
             .frame(width: 22, height: 22)
 
             VStack(alignment: .leading, spacing: 1) {
-              Text("\(botName) · 子系统助手")
+              Text(L10n.t("subsystem.botDock.titleFormat", "\(botName)"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(theme.ink.primary.color)
-              Text("针对「\(subsystemTitle)」提问或提交反馈")
+              Text(L10n.t("subsystem.botDock.askOrFeedbackForSubsystem", "\(subsystemTitle)"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(theme.ink.secondary.color)
                 .lineLimit(1)
@@ -49,7 +49,7 @@ struct SubsystemFloatingBotDock: View {
                 .forgeHoverFill(cornerRadius: 6)
             }
             .buttonStyle(.plain)
-            .help("回到原入口页")
+            .help(L10n.t("subsystem.botDock.returnToOriginPage"))
 
             Button {
               if let onDismiss {
@@ -66,12 +66,12 @@ struct SubsystemFloatingBotDock: View {
                 .forgeHoverFill(cornerRadius: 6)
             }
             .buttonStyle(.plain)
-            .help("收起悬浮助手")
+            .help(L10n.t("subsystem.botDock.collapseFloatingAssistant"))
           }
 
           if let sentQuestion {
             VStack(alignment: .leading, spacing: 6) {
-              Text("你：\(sentQuestion)")
+              Text(L10n.t("subsystem.botDock.userMessagePrefix", "\(sentQuestion)"))
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.secondary.color)
                 .lineLimit(2)
@@ -80,7 +80,7 @@ struct SubsystemFloatingBotDock: View {
                 HStack(spacing: 6) {
                   ProgressView()
                     .controlSize(.mini)
-                  Text("正在结合子系统数据思考…")
+                  Text(L10n.t("subsystem.botDock.thinkingWithData"))
                     .font(.system(size: 11))
                     .foregroundStyle(theme.ink.tertiary.color)
                 }
@@ -104,7 +104,7 @@ struct SubsystemFloatingBotDock: View {
           }
 
           HStack(spacing: 6) {
-            TextField("提问数据、优化视图或提交反馈…", text: $promptText)
+            TextField(L10n.t("subsystem.botDock.inputPlaceholder"), text: $promptText)
               .textFieldStyle(.plain)
               .font(.system(size: 12))
               .onSubmit { submitQuestion() }
@@ -152,7 +152,7 @@ struct SubsystemFloatingBotDock: View {
               scale: 0.21
             )
             .frame(width: 20, height: 20)
-            Text("向 \(botName) 提问 / 反馈")
+            Text(L10n.t("subsystem.botDock.askOrFeedbackButton", "\(botName)"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
           }

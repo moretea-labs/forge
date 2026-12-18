@@ -40,7 +40,7 @@ public struct ForgeSubsystemWorkspaceView: View {
       if let subsystem {
         if pendingRestart {
           HStack(spacing: 8) {
-            Label("子系统变更将在重启客户端后生效", systemImage: "arrow.triangle.2.circlepath")
+            Label(L10n.t("extension.subsystem.restartRequiredNotice"), systemImage: "arrow.triangle.2.circlepath")
               .font(.system(size: 11, weight: .medium))
               .foregroundStyle(.orange)
             Spacer()
@@ -52,7 +52,7 @@ public struct ForgeSubsystemWorkspaceView: View {
 
         Group {
           if isLoadingUI && htmlEntryContent == nil {
-            ProgressView("正在加载子系统视图…")
+            ProgressView(L10n.t("extension.subsystem.loadingView"))
               .frame(maxWidth: .infinity, maxHeight: .infinity)
           } else if subsystem.ui.mode == .sandboxedWeb, let html = htmlEntryContent {
             ForgeSandboxedWebHostView(
@@ -76,14 +76,14 @@ public struct ForgeSubsystemWorkspaceView: View {
           } else {
             VStack(alignment: .leading, spacing: 10) {
               Label(
-                "隔离存储区：ControllerHome/extensions/subsystems/\(subsystem.id)/data.sqlite",
+                L10n.t("extension.subsystem.isolatedStoragePath", "\(subsystem.id)"),
                 systemImage: "cylinder.split.1x2"
               )
               .font(.system(size: 11.5, design: .monospaced))
               .foregroundStyle(.secondary)
               if !subsystem.linkedComponentIds.isEmpty {
                 HStack(spacing: 6) {
-                  Text("关联展示组件：")
+                  Text(L10n.t("extension.subsystem.linkedDisplayComponents"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                   ForEach(subsystem.linkedComponentIds, id: \.self) { cid in
@@ -96,7 +96,7 @@ public struct ForgeSubsystemWorkspaceView: View {
                 }
               }
               Text(
-                "入口视图：\(subsystem.ui.entry)（渲染模式：\(subsystem.ui.mode.rawValue)）。升级 Schema 前系统会自动对 data.sqlite 生成回滚快照。"
+                L10n.t("extension.subsystem.entryViewInfo", "\(subsystem.ui.entry)", "\(subsystem.ui.mode.rawValue)")
               )
               .font(.system(size: 12))
               .foregroundStyle(.secondary)
@@ -108,7 +108,7 @@ public struct ForgeSubsystemWorkspaceView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        Text("未选择子系统")
+        Text(L10n.t("extension.subsystem.noneSelected"))
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, maxHeight: .infinity)

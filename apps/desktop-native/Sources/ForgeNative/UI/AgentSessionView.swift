@@ -65,7 +65,7 @@ struct AgentSessionView: View {
     if let projectName, !projectName.isEmpty {
       return threadTitle.isEmpty ? projectName : "\(projectName) · \(threadTitle)"
     }
-    return threadTitle.isEmpty ? "新会话" : threadTitle
+    return threadTitle.isEmpty ? L10n.t("chat.model.newSession") : threadTitle
   }
 
   var body: some View {
@@ -84,7 +84,7 @@ struct AgentSessionView: View {
       showHeaderDivider: true,
       headerHeight: 44,
       leadingExtra: {
-        if let anchor = navigationStore.botReturnAnchor {
+        if let anchor = navigationStore.botReturnAnchor, anchor.messageId != nil {
           AgentReturnToBotPill(botName: anchor.botName) {
             navigationStore.botReturnAnchor = nil
             model.selectBot(anchor.botId)
@@ -103,13 +103,13 @@ struct AgentSessionView: View {
             selection: $clientMode,
             title: { $0.rawValue }
           )
-          .help("切换 Bot / Agent 模式 (⌘⇧M)")
+          .help(L10n.t("agentSession.toggleBotAgentMode"))
           .accessibilityIdentifier("agent.header.modeToggle")
 
           BrowserPaneHeaderToggleButton()
           ForgeFlatIconButton(
             systemName: "sidebar.right",
-            helpText: inspectorVisible ? "收起检查器 (⌘⌥I)" : "展开检查器 (⌘⌥I)"
+            helpText: inspectorVisible ? L10n.t("agentSession.collapseInspector") : L10n.t("agentSession.expandInspector")
           ) {
             withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
               inspectorVisible.toggle()
@@ -186,10 +186,10 @@ struct AgentSessionView: View {
 
           VStack(spacing: 8) {
             ForgeIconBadge(systemName: "terminal", tone: .accent, size: 36)
-            Text("Agent 工作台已就绪")
+            Text(L10n.t("agentSession.workbenchReady"))
               .font(.system(size: 15, weight: .semibold))
               .foregroundStyle(theme.ink.primary.color)
-            Text("完整展示工具调用轨迹、Git 改动与模型元数据，按 ⌘⌥I 展开右侧检查器。")
+            Text(L10n.t("agentSession.workbenchDescription"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
           }
@@ -312,7 +312,7 @@ struct AgentSessionView: View {
                     Circle()
                       .fill(theme.semantic.accent.color.opacity(0.75))
                       .frame(width: 5, height: 5)
-                    Text("已追加 · 紧随当前回复送达")
+                    Text(L10n.t("agentSession.queuedAfterReply"))
                       .font(.system(size: 10.5, weight: .medium))
                       .foregroundStyle(theme.ink.tertiary.color)
                   }
@@ -413,7 +413,7 @@ struct AgentSessionView: View {
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: showProjectPopover)
     .task {
       if model.userRequests.isEmpty {
-        await model.loadUserRequests()
+        await model.loadUserRequests(includeAllProjects: true)
       }
     }
   }
@@ -428,7 +428,7 @@ struct AgentSessionView: View {
       onComponentInvoke: { try await model.invokeExtensionHostBridge(actionName: $0, params: $1) },
       onComponentRepair: { componentId, payloadJSON in
         model.draft =
-          "组件 `\(componentId)` 渲染降级，请检查并修复其声明式模板以兼容当前数据结构，保存新版本并刷新组件目录：\n```json\n\(String(payloadJSON.prefix(600)))\n```"
+          L10n.t("agentMessageRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(600)))")
         Task { await model.send() }
       }
     )

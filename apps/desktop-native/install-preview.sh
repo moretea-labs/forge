@@ -57,16 +57,16 @@ cp apps/desktop-native/bridge/target/release/forge-desktop "$TMP/Contents/MacOS/
 cp apps/desktop-native/bridge/icons/icon.icns "$TMP/Contents/Resources/icon.icns"
 cp apps/desktop-native/bridge/resources/forge-local-tool.mjs "$TMP/Contents/Resources/forge-local-tool.mjs"
 
-RESOURCE_BUNDLE="apps/desktop-native/.build/out/Products/Release/ForgeNative_ForgeNative.bundle"
+RESOURCE_BUNDLE="apps/desktop-native/.build/out/Products/Release/ForgeLocalization_ForgeLocalization.bundle"
 if [ ! -d "$RESOURCE_BUNDLE" ]; then
   SWIFT_BIN_DIR="$(swift build -c release --package-path apps/desktop-native --show-bin-path)"
-  RESOURCE_BUNDLE="$SWIFT_BIN_DIR/ForgeNative_ForgeNative.bundle"
+  RESOURCE_BUNDLE="$SWIFT_BIN_DIR/ForgeLocalization_ForgeLocalization.bundle"
 fi
 if [ ! -d "$RESOURCE_BUNDLE" ]; then
   echo "Forge localization resource bundle missing: $RESOURCE_BUNDLE" >&2
   exit 1
 fi
-cp -R "$RESOURCE_BUNDLE" "$TMP/Contents/Resources/ForgeNative_ForgeNative.bundle"
+cp -R "$RESOURCE_BUNDLE" "$TMP/Contents/Resources/ForgeLocalization_ForgeLocalization.bundle"
 
 mkdir -p "$TMP/Contents/Resources/zh-Hans.lproj" "$TMP/Contents/Resources/en.lproj"
 cat >"$TMP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'STRINGS'
@@ -96,8 +96,8 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.48</string>
-  <key>CFBundleVersion</key><string>0.1.48</string>
+  <key>CFBundleShortVersionString</key><string>0.1.50</string>
+  <key>CFBundleVersion</key><string>0.1.50</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>

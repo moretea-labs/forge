@@ -7,8 +7,8 @@ private enum BackupExportModeOption: String, CaseIterable, Identifiable {
   var id: String { rawValue }
   var title: String {
     switch self {
-    case .fullBackup: return "完整灾备包（含隔离数据）"
-    case .designOnly: return "轻量迁移包（仅配置与设计）"
+    case .fullBackup: return L10n.t("settings.backup.fullDisasterBundleWithIsolated")
+    case .designOnly: return L10n.t("settings.backup.lightMigrationBundleDesc")
     }
   }
 }
@@ -84,12 +84,12 @@ struct SettingsBackupSection: View {
             .lineLimit(3)
           Spacer()
           if let exportedPath = lastExportedBackupPath, !banner.isError {
-            Button("在 Finder 中显示") {
+            Button(L10n.t("projectAction.revealInFinder")) {
               NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: exportedPath)])
             }
             .buttonStyle(.forgeGhost)
           }
-          Button("关闭") { backupBanner = nil }
+          Button(L10n.t("botComposerRouting.close")) { backupBanner = nil }
             .buttonStyle(.forgeGhost)
         }
         .padding(.horizontal, 12)
@@ -101,16 +101,16 @@ struct SettingsBackupSection: View {
       }
 
       ForgeOpenSection(
-        "全局数据域概览",
-        subtitle: "统一管理 Controller Home 下各数据域的本地存储、完整灾备与换机迁移。凭据密钥不随备份明文导出。"
+        L10n.t("settings.backup.dataDomainsOverview"),
+        subtitle: L10n.t("settings.backup.sectionSubtitle")
       ) {
         if backupDomains.isEmpty {
           HStack(spacing: 8) {
-            Text(isLoading ? "正在扫描数据域…" : "尚未加载数据域信息。")
+            Text(isLoading ? L10n.t("settings.backup.scanningDomains") : L10n.t("settings.backup.domainsNotLoaded"))
               .font(.system(size: 12))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
-            Button("刷新") {
+            Button(L10n.t("common.refresh")) {
               Task { await loadBackupSnapshot() }
             }
             .buttonStyle(.forgeSecondary)
@@ -152,7 +152,7 @@ struct SettingsBackupSection: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(theme.ink.primary.color)
                       ForgeMetaBadge(
-                        text: domain.supported ? "可备份与恢复" : "即将接入",
+                        text: domain.supported ? L10n.t("settings.backup.backupAndRestoreSupported") : L10n.t("settings.backup.comingSoon"),
                         tone: domain.supported ? .positive : .neutral
                       )
                     }
@@ -165,7 +165,7 @@ struct SettingsBackupSection: View {
                   Spacer(minLength: 8)
 
                   VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(domain.itemCount) 项")
+                    Text(L10n.t("settings.backup.itemCount", "\(domain.itemCount)"))
                       .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                       .foregroundStyle(theme.ink.primary.color)
                     Text(
@@ -183,8 +183,8 @@ struct SettingsBackupSection: View {
       }
 
       ForgeOpenSection(
-        "全局导出",
-        subtitle: "导出带 SHA-256 校验清单的备份包；如需仅分享单个组件或子系统模板，请在「扩展」页面点击单品「导出蓝图」。",
+        L10n.t("settings.backup.globalExport"),
+        subtitle: L10n.t("settings.backup.exportDescription"),
         showTopDivider: true
       ) {
         VStack(alignment: .leading, spacing: 12) {
@@ -195,14 +195,14 @@ struct SettingsBackupSection: View {
           )
 
           HStack(spacing: 8) {
-            Button(isLoading ? "导出中…" : "立即导出备份") {
+            Button(isLoading ? L10n.t("settings.backup.exporting") : L10n.t("settings.backup.exportNow")) {
               Task { await exportGlobalBackup() }
             }
             .buttonStyle(.forgePrimary)
             .disabled(isLoading || selectedBackupDomains.isEmpty)
 
             if let backupRootPath, !backupRootPath.isEmpty {
-              Button("打开备份目录") {
+              Button(L10n.t("settings.backup.openBackupFolder")) {
                 NSWorkspace.shared.open(URL(fileURLWithPath: backupRootPath))
               }
               .buttonStyle(.forgeSecondary)
@@ -210,7 +210,7 @@ struct SettingsBackupSection: View {
 
             Spacer()
 
-            Button("刷新概览") {
+            Button(L10n.t("settings.backup.refreshOverview")) {
               Task { await loadBackupSnapshot() }
             }
             .buttonStyle(.forgeGhost)
@@ -220,20 +220,20 @@ struct SettingsBackupSection: View {
       }
 
       ForgeOpenSection(
-        "安全恢复（Dry-Run 预检）",
-        subtitle: "选择备份目录后先校验 SHA-256 与变更差异；确认恢复前会自动为当前数据创建一份恢复前快照。",
+        L10n.t("settings.backup.safeRestoreDryRun"),
+        subtitle: L10n.t("settings.backup.preflightDescription"),
         showTopDivider: true
       ) {
         VStack(alignment: .leading, spacing: 12) {
           HStack(spacing: 8) {
-            Button("选择备份目录预检") {
+            Button(L10n.t("settings.backup.selectFolderPreflightShort")) {
               chooseAndPreviewBackupRestore()
             }
             .buttonStyle(.forgeSecondary)
             .disabled(isLoading)
 
             if restorePreview != nil {
-              Button("清除预检") {
+              Button(L10n.t("settings.backup.clearPreflight")) {
                 restorePreview = nil
               }
               .buttonStyle(.forgeGhost)
@@ -250,14 +250,14 @@ struct SettingsBackupSection: View {
                       .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                       .foregroundStyle(theme.ink.primary.color)
                     Text(
-                      "\(preview.mode == "design_only" ? "轻量迁移包" : "完整灾备包") · \(preview.createdAt)"
+                      "\(preview.mode == "design_only" ? L10n.t("settings.backup.lightMigrationBundle") : L10n.t("settings.backup.fullDisasterBundle")) · \(preview.createdAt)"
                     )
                     .font(.system(size: 11))
                     .foregroundStyle(theme.ink.secondary.color)
                   }
                   Spacer()
                   ForgeMetaBadge(
-                    text: preview.valid ? "SHA-256 校验通过" : "校验失败",
+                    text: preview.valid ? L10n.t("settings.backup.sha256Passed") : L10n.t("settings.backup.verificationFailed"),
                     tone: preview.valid ? .positive : .caution,
                     showDot: true
                   )
@@ -287,7 +287,7 @@ struct SettingsBackupSection: View {
 
             if preview.valid {
               HStack(spacing: 8) {
-                Button(isLoading ? "恢复中…" : "确认恢复（自动创建恢复前快照）") {
+                Button(isLoading ? L10n.t("settings.backup.restoring") : L10n.t("settings.backup.confirmRestoreWithSnapshot")) {
                   Task { await applyGlobalBackupRestore(bundleDir: preview.bundleDir) }
                 }
                 .buttonStyle(.forgePrimary)
@@ -300,7 +300,7 @@ struct SettingsBackupSection: View {
       }
 
       if !recentBackups.isEmpty {
-        ForgeOpenSection("最近本地备份", showTopDivider: true) {
+        ForgeOpenSection(L10n.t("settings.backup.recentLocalBackups"), showTopDivider: true) {
           ForgeListContainer {
             ForEach(Array(recentBackups.enumerated()), id: \.element.id) { idx, item in
               ForgeListRow(showDivider: idx < recentBackups.count - 1, verticalPadding: 8) {
@@ -310,19 +310,19 @@ struct SettingsBackupSection: View {
                       .font(.system(size: 12, weight: .medium, design: .monospaced))
                       .foregroundStyle(theme.ink.primary.color)
                     Text(
-                      "\(item.mode == "design_only" ? "轻量迁移包" : "完整灾备包") · \(item.createdAt)"
+                      "\(item.mode == "design_only" ? L10n.t("settings.backup.lightMigrationBundle") : L10n.t("settings.backup.fullDisasterBundle")) · \(item.createdAt)"
                     )
                     .font(.system(size: 10.5))
                     .foregroundStyle(theme.ink.tertiary.color)
                   }
                   Spacer()
-                  Button("预检恢复") {
+                  Button(L10n.t("settings.backup.preflightRestore")) {
                     Task { await previewBackupRestore(bundleDir: item.bundleDir) }
                   }
                   .buttonStyle(.forgeGhost)
                   .disabled(isLoading)
 
-                  Button("显示") {
+                  Button(L10n.t("browser.downloads.reveal")) {
                     NSWorkspace.shared.activateFileViewerSelecting([
                       URL(fileURLWithPath: item.bundleDir)
                     ])
@@ -383,7 +383,7 @@ struct SettingsBackupSection: View {
         )
       }
     } catch {
-      backupBanner = ("加载备份概览失败：\(error.localizedDescription)", true)
+      backupBanner = (L10n.t("settings.backup.loadOverviewFailed", "\(error.localizedDescription)"), true)
     }
   }
 
@@ -402,12 +402,12 @@ struct SettingsBackupSection: View {
       let bundleDir = raw["bundleDir"] as? String
       lastExportedBackupPath = bundleDir
       backupBanner = (
-        bundleDir.map { "全局备份已导出：\($0)" } ?? "全局备份导出完成",
+        bundleDir.map { L10n.t("settings.backup.globalExportedPath", "\($0)") } ?? L10n.t("settings.backup.globalExportComplete"),
         false
       )
       await loadBackupSnapshot()
     } catch {
-      backupBanner = ("导出备份失败：\(error.localizedDescription)", true)
+      backupBanner = (L10n.t("settings.backup.exportFailed", "\(error.localizedDescription)"), true)
     }
   }
 
@@ -416,7 +416,7 @@ struct SettingsBackupSection: View {
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
-    panel.prompt = "选择备份目录进行预检"
+    panel.prompt = L10n.t("settings.backup.selectFolderToPreflight")
     guard panel.runModal() == .OK, let url = panel.url else { return }
     Task { await previewBackupRestore(bundleDir: url.path) }
   }
@@ -456,7 +456,7 @@ struct SettingsBackupSection: View {
       )
     } catch {
       restorePreview = nil
-      backupBanner = ("预检失败：\(error.localizedDescription)", true)
+      backupBanner = (L10n.t("settings.backup.preflightFailed", "\(error.localizedDescription)"), true)
     }
   }
 
@@ -470,19 +470,19 @@ struct SettingsBackupSection: View {
       )
       let pending = raw["pendingRestartIds"] as? [String] ?? []
       let snapshotDir = raw["preRestoreSnapshotDir"] as? String
-      var message = "安全恢复完成"
+      var message = L10n.t("settings.backup.safeRestoreComplete")
       if let snapshotDir, !snapshotDir.isEmpty {
-        message += "（已自动备份恢复前快照：\(URL(fileURLWithPath: snapshotDir).lastPathComponent)）"
+        message += L10n.t("settings.backup.preRestoreSnapshotSuffix", "\(URL(fileURLWithPath: snapshotDir).lastPathComponent)")
       }
       if !pending.isEmpty {
-        message += "；以下高阶扩展重启后生效：\(pending.joined(separator: ", "))"
+        message += L10n.t("settings.backup.advancedExtensionsRestartSuffix", "\(pending.joined(separator: ", "))")
       }
       backupBanner = (message, false)
       restorePreview = nil
       await model.refreshExtensionCatalog()
       await loadBackupSnapshot()
     } catch {
-      backupBanner = ("执行恢复失败：\(error.localizedDescription)", true)
+      backupBanner = (L10n.t("settings.backup.restoreFailed", "\(error.localizedDescription)"), true)
     }
   }
 }

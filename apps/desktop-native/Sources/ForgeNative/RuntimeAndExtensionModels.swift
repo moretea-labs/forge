@@ -286,18 +286,9 @@ enum ZenScreen: Equatable {
 }
 
 enum NativePage: String, CaseIterable, Identifiable {
-  case agent = "会话"
-  case requirement = "规划"
-  case plan = "Plan"
-  case
-    schedule = "计划任务"
-  case plugins = "项目插件"
-  case knowledge = "记忆"
-  case
-    assets = "资源"
-  case usage = "消耗统计"
-  case settings = "设置"
+  case agent, requirement, plan, schedule, plugins, knowledge, assets, usage, settings
   var id: String { rawValue }
+  var title: String { L10n.t("enum.nativePage.\(rawValue)") }
   var accessibilityId: String {
     switch self {
     case .agent: return "nav.agent"

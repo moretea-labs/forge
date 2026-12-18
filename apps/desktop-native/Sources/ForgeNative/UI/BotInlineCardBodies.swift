@@ -13,12 +13,12 @@ struct BotInlineScheduleBody: View {
       if context.schedulesLoading && context.schedules.isEmpty {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
-          Text("正在读取定时任务…")
+          Text(L10n.t("activitySchedules.loading"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
         }
       } else if context.schedules.isEmpty {
-        Text("当前项目下暂无定时任务（Schedule）。")
+        Text(L10n.t("botInlineCard.noSchedulesInProject"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
@@ -32,7 +32,7 @@ struct BotInlineScheduleBody: View {
                     .foregroundStyle(theme.ink.primary.color)
                     .lineLimit(1)
                   ForgeMetaBadge(
-                    text: schedule.enabled ? "运行中" : "已暂停",
+                    text: schedule.enabled ? L10n.t("designSystem.status.running") : L10n.t("designSystem.status.paused"),
                     tone: schedule.enabled ? .positive : .neutral,
                     showDot: true
                   )
@@ -43,7 +43,7 @@ struct BotInlineScheduleBody: View {
                   .lineLimit(1)
               }
               Spacer(minLength: 4)
-              Button(schedule.enabled ? "暂停" : "恢复") {
+              Button(schedule.enabled ? L10n.t("task.action.pause") : L10n.t("botInlineCard.resume")) {
                 busyScheduleId = schedule.scheduleId
                 Task {
                   let err = await context.onControlSchedule(
@@ -53,14 +53,14 @@ struct BotInlineScheduleBody: View {
                     notice = err
                   } else {
                     context.onMarkResolved(
-                      "\(schedule.enabled ? "已暂停" : "已恢复")定时任务「\(schedule.name)」")
+                      L10n.t(schedule.enabled ? "schedule.status.pausedNamed" : "schedule.status.resumedNamed", schedule.name))
                   }
                 }
               }
               .buttonStyle(.forgeSecondary)
               .disabled(busyScheduleId != nil)
 
-              Button("执行") {
+              Button(L10n.t("botInlineCard.run")) {
                 busyScheduleId = schedule.scheduleId
                 Task {
                   let err = await context.onControlSchedule(schedule, .trigger)
@@ -68,7 +68,7 @@ struct BotInlineScheduleBody: View {
                   if let err {
                     notice = err
                   } else {
-                    context.onMarkResolved("已触发定时任务「\(schedule.name)」")
+                    context.onMarkResolved(L10n.t("botInlineCard.scheduleTriggered", "\(schedule.name)"))
                   }
                 }
               }
@@ -92,12 +92,12 @@ struct BotInlineScheduleBody: View {
       }
 
       HStack(spacing: 8) {
-        Button("刷新") {
+        Button(L10n.t("common.refresh")) {
           Task { await context.onRefreshSchedules() }
         }
         .buttonStyle(.forgeSecondary)
 
-        Button("打开 Schedule 页面 →") {
+        Button(L10n.t("botInlineCard.openSchedulesPage")) {
           context.onOpenSchedules()
         }
         .buttonStyle(.forgePrimary)
@@ -118,7 +118,7 @@ struct BotInlineWorkflowBody: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if context.workflows.isEmpty {
-        Text("当前暂无可用工作流，可前往工作流画布创建或安装工作流包。")
+        Text(L10n.t("botInlineCard.noWorkflowsAvailable"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
@@ -139,7 +139,7 @@ struct BotInlineWorkflowBody: View {
                 let subCount = wf.childWorkflowDependencies.count
                 Text(
                   subCount > 0
-                    ? "含 \(subCount) 个子工作流 · 点击画布可展开对照"
+                    ? L10n.t("botInlineCard.subWorkflowsHint", "\(subCount)")
                     : (wf.description ?? wf.workflowId)
                 )
                 .font(.system(size: 11))
@@ -147,12 +147,12 @@ struct BotInlineWorkflowBody: View {
                 .lineLimit(1)
               }
               Spacer(minLength: 4)
-              Button("执行") {
+              Button(L10n.t("botInlineCard.run")) {
                 context.onRunWorkflowInBot(wf)
               }
               .buttonStyle(.forgeSecondary)
 
-              Button("画布") {
+              Button(L10n.t("enum.workflowViewMode.canvas")) {
                 context.onOpenWorkflow(wf.workflowId)
               }
               .buttonStyle(.forgeGhost)
@@ -167,7 +167,7 @@ struct BotInlineWorkflowBody: View {
         }
       }
 
-      Button("打开工作流画布 →") {
+      Button(L10n.t("botInlineCard.openWorkflowCanvas")) {
         context.onOpenWorkflow(nil)
       }
       .buttonStyle(.forgePrimary)
@@ -183,7 +183,7 @@ struct BotInlineCredentialBody: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if context.managedCredentials.isEmpty {
-        Text("当前尚未登记受管凭据。")
+        Text(L10n.t("botInlineCard.noManagedCredentials"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
@@ -197,7 +197,7 @@ struct BotInlineCredentialBody: View {
                     .foregroundStyle(theme.ink.primary.color)
                     .lineLimit(1)
                   ForgeMetaBadge(
-                    text: cred.authorized ? "已授权" : "未授权",
+                    text: cred.authorized ? L10n.t("botInlineCard.authorized") : L10n.t("botInlineCard.unauthorized"),
                     tone: cred.authorized ? .positive : .neutral,
                     showDot: true
                   )
@@ -209,12 +209,12 @@ struct BotInlineCredentialBody: View {
                   .truncationMode(.middle)
               }
               Spacer(minLength: 4)
-              Button(cred.authorized ? "撤销" : "授权") {
+              Button(cred.authorized ? L10n.t("botInlineCard.revoke") : L10n.t("botInlineCard.authorize")) {
                 togglingRef = cred.credentialRef
                 Task {
                   await context.onToggleCredentialAuth(cred.credentialRef, !cred.authorized)
                   togglingRef = nil
-                  context.onMarkResolved("\(cred.authorized ? "已撤销" : "已授权")凭据「\(cred.label)」")
+                  context.onMarkResolved(L10n.t(cred.authorized ? "credential.status.revokedNamed" : "credential.status.authorizedNamed", cred.label))
                 }
               }
               .buttonStyle(.forgeSecondary)
@@ -230,7 +230,7 @@ struct BotInlineCredentialBody: View {
         }
       }
 
-      Button("打开凭据管理面板 →") { context.onOpenCredentialVault() }
+      Button(L10n.t("botInlineCard.openCredentialsPanel")) { context.onOpenCredentialVault() }
         .buttonStyle(.forgePrimary)
     }
   }
@@ -244,7 +244,7 @@ struct BotInlineExtensionBody: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if context.extensions.isEmpty {
-        Text("当前尚未安装扩展组件或子系统。")
+        Text(L10n.t("botInlineCard.noExtensionsInstalled"))
           .font(.system(size: 12.5))
           .foregroundStyle(theme.ink.secondary.color)
       } else {
@@ -262,18 +262,18 @@ struct BotInlineExtensionBody: View {
                     tone: ext.enabled ? .positive : .neutral
                   )
                 }
-                Text(ext.kind == .component ? "消息流组件" : "内嵌子系统")
+                Text(ext.kind == .component ? L10n.t("botInlineCard.messageStreamComponents") : L10n.t("botInlineCard.embeddedSubsystems"))
                   .font(.system(size: 10.5))
                   .foregroundStyle(theme.ink.tertiary.color)
               }
               Spacer(minLength: 4)
               if ext.kind == .subsystem && ext.enabled {
-                Button("打开") {
+                Button(L10n.t("extension.renderer.open")) {
                   ForgeWindowRouter.shared.openSubsystem(ext.id)
                 }
                 .buttonStyle(.forgePrimary)
               }
-              Button(ext.enabled ? "停用" : "启用") {
+              Button(ext.enabled ? L10n.t("botInlineCard.disable") : L10n.t("activitySchedules.enable")) {
                 busyId = ext.id
                 Task {
                   await context.onToggleExtension(ext)
@@ -293,7 +293,7 @@ struct BotInlineExtensionBody: View {
         }
       }
 
-      Button("打开扩展中心 →") { context.onOpenExtensions() }
+      Button(L10n.t("botInlineCard.openExtensionsCenter")) { context.onOpenExtensions() }
         .buttonStyle(.forgePrimary)
     }
   }
@@ -306,12 +306,12 @@ struct BotInlineUsageBody: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        statPill(title: "可用模型", value: "\(context.modelOptions.count)")
-        statPill(title: "工作流", value: "\(context.workflows.count)")
+        statPill(title: L10n.t("botInlineCard.availableModels"), value: "\(context.modelOptions.count)")
+        statPill(title: L10n.t("shell.context.workflow"), value: "\(context.workflows.count)")
         statPill(title: "Schedule", value: "\(context.schedules.count)")
-        statPill(title: "扩展组件", value: "\(context.extensions.count)")
+        statPill(title: L10n.t("botInlineCard.extensions"), value: "\(context.extensions.count)")
       }
-      Button("查看详细用量与统计 →") { context.onOpenUsage() }
+      Button(L10n.t("botInlineCard.viewDetailedUsage")) { context.onOpenUsage() }
         .buttonStyle(.forgePrimary)
     }
   }

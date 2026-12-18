@@ -15,6 +15,7 @@ struct TaskDetailPaneView: View {
   var onOpenTreeCanvas: (() -> Void)? = nil
   let onOpenActivity: () -> Void
   let onContinueInChat: () -> Void
+  var onHandleDecision: (() -> Void)? = nil
   var onResolvePendingRequest: ((UserRequestDetail, String) -> Void)? = nil
   var topologySnapshot: ActivityTopologySnapshot? = nil
   var autopilotStatus: AutopilotStatusDetail? = nil
@@ -65,7 +66,7 @@ struct TaskDetailPaneView: View {
               hasCachedData: detail != nil,
               errorMessage: errorMessage,
               lastLoadedAt: nil,
-              resourceLabel: "任务详情",
+              resourceLabel: L10n.t("task.detail.title"),
               onRetry: onRefresh
             )
           }
@@ -73,6 +74,10 @@ struct TaskDetailPaneView: View {
           actionToolbar
           if !pendingRequests.isEmpty {
             pendingDecisionBanner
+          } else if dimensions.userResponsibility == .needsDecision
+            || dimensions.userResponsibility == .needsMoreInfo
+          {
+            inferredDecisionBanner
           }
           latestProgressSection
           TaskAcceptanceSectionView(
@@ -103,13 +108,13 @@ struct TaskDetailPaneView: View {
       }
     }
     .background(theme.surfaces.canvasOpaque.color)
-    .alert("确认永久删除该任务？", isPresented: $confirmDeleteShown) {
-      Button("取消", role: .cancel) {}
-      Button("永久删除", role: .destructive) {
+    .alert(L10n.t("task.detail.confirmPermanentDelete"), isPresented: $confirmDeleteShown) {
+      Button(L10n.t("browser.tab.cancel"), role: .cancel) {}
+      Button(L10n.t("historyCleanup.permanentDelete"), role: .destructive) {
         onDelete?()
       }
     } message: {
-      Text("将从本地数据库永久删除该任务及其修订历史，此操作不可恢复。")
+      Text(L10n.t("task.detail.deletePermanentWarning"))
     }
   }
 
@@ -119,7 +124,7 @@ struct TaskDetailPaneView: View {
         Button(action: onBack) {
           HStack(spacing: 4) {
             ForgeIcon(.chevronLeft, size: 13)
-            Text("任务")
+            Text(L10n.t("nav.requirements"))
               .font(.system(size: 12.5, weight: .medium))
           }
           .foregroundStyle(theme.ink.secondary.color)
@@ -135,7 +140,7 @@ struct TaskDetailPaneView: View {
           .textSelection(.enabled)
 
         HStack(spacing: 8) {
-          Text(item.projectName ?? "独立任务")
+          Text(item.projectName ?? L10n.t("requirements.action.standaloneTask"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
           Text("·")
@@ -157,7 +162,7 @@ struct TaskDetailPaneView: View {
         Button(action: onOpenTreeCanvas) {
           HStack(spacing: 5) {
             ForgeIcon(systemName: "point.3.connected.trianglepath.dotted", size: 12)
-            Text("任务树")
+            Text(L10n.t("task.detail.taskTree"))
               .font(.system(size: 11.5, weight: .medium))
           }
           .foregroundStyle(theme.ink.secondary.color)
@@ -166,7 +171,7 @@ struct TaskDetailPaneView: View {
           .background(theme.surfaces.controlSecondary.color.opacity(0.65), in: Capsule())
         }
         .buttonStyle(.plain)
-        .help("在关系画布中查看该任务的父子树与关联计划")
+        .help(L10n.t("task.detail.viewInRelationCanvasTooltip"))
       }
 
       Button(action: onRefresh) {
@@ -176,7 +181,7 @@ struct TaskDetailPaneView: View {
       }
       .buttonStyle(.plain)
       .disabled(loading)
-      .help("刷新任务详情")
+      .help(L10n.t("task.detail.refresh"))
     }
     .padding(.horizontal, 20)
     .padding(.vertical, 14)
@@ -208,14 +213,14 @@ struct TaskDetailPaneView: View {
 
       if dimensions.goalLifecycle == .completed || isArchived {
         if isArchived, let onUnarchive {
-          Button("取消归档", action: onUnarchive)
+          Button(L10n.t("requirements.unarchive"), action: onUnarchive)
             .buttonStyle(.forgeSecondary(size: .sm))
         } else if !isArchived, let onArchive {
-          Button("归档", action: onArchive)
+          Button(L10n.t("historyCleanup.archive"), action: onArchive)
             .buttonStyle(.forgeSecondary(size: .sm))
         }
         if onDelete != nil {
-          Button("删除", role: .destructive) { confirmDeleteShown = true }
+          Button(L10n.t("historyCleanup.delete"), role: .destructive) { confirmDeleteShown = true }
             .buttonStyle(.forgeSecondary(size: .sm))
         }
       }
@@ -234,7 +239,7 @@ struct TaskDetailPaneView: View {
         ForgeIcon(.inbox, size: 14)
           .foregroundStyle(theme.semantic.decision.color)
         VStack(alignment: .leading, spacing: 2) {
-          Text("有 \(pendingRequests.count) 项需要你确认的决策")
+          Text(L10n.t("task.detail.pendingDecisionsCount", "\(pendingRequests.count)"))
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           if let first = pendingRequests.first {
@@ -245,7 +250,7 @@ struct TaskDetailPaneView: View {
           }
         }
         Spacer(minLength: 8)
-        Button("前往对话", action: onContinueInChat)
+        Button(L10n.t("task.detail.goToConversation"), action: onContinueInChat)
           .buttonStyle(.forgeGhost)
       }
       if let first = pendingRequests.first, let onResolvePendingRequest {
@@ -256,6 +261,44 @@ struct TaskDetailPaneView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 11)
+    .background(
+      theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),
+      in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
+    )
+  }
+
+  private var inferredDecisionSummary: String {
+    if let blocker = item.blocker?.trimmingCharacters(in: .whitespacesAndNewlines), !blocker.isEmpty {
+      return blocker
+    }
+    if let remaining = detail?.remainingWork, !remaining.isEmpty {
+      return remaining.prefix(2).joined(separator: " · ")
+    }
+    return latestProgressCopy
+  }
+
+  private var inferredDecisionBanner: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        ForgeIcon(.inbox, size: 13.5)
+          .foregroundStyle(theme.semantic.decision.color)
+        Text(L10n.t("task.decision.bannerTitle"))
+          .font(.system(size: 12.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+        Spacer(minLength: 8)
+      }
+      Text(inferredDecisionSummary)
+        .font(.system(size: 12))
+        .foregroundStyle(theme.ink.primary.color)
+        .lineLimit(4)
+        .textSelection(.enabled)
+      Text(L10n.t("task.decision.bannerHint"))
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.ink.secondary.color)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 11)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .background(
       theme.semantic.decision.color.opacity(theme.isDark ? 0.14 : 0.09),
       in: RoundedRectangle(cornerRadius: theme.radii.card, style: .continuous)
@@ -274,7 +317,7 @@ struct TaskDetailPaneView: View {
       && !toolbarKinds.contains(.retryExecution)
       && !toolbarKinds.contains(.viewContext)
       && !toolbarKinds.contains(.requestChanges)
-    return sectionCard(title: "最新进展") {
+    return sectionCard(title: L10n.t("task.detail.latestProgress")) {
       VStack(alignment: .leading, spacing: 10) {
         Text(latestProgressCopy)
           .font(.system(size: 13))
@@ -295,11 +338,11 @@ struct TaskDetailPaneView: View {
         if showActivityShortcut || showChatShortcut {
           HStack(spacing: 8) {
             if showActivityShortcut {
-              Button("查看实时活动", action: onOpenActivity)
+              Button(L10n.t("task.detail.viewLiveActivity"), action: onOpenActivity)
                 .buttonStyle(.forgeSecondary(size: .sm))
             }
             if showChatShortcut {
-              Button("在对话中继续", action: onContinueInChat)
+              Button(L10n.t("activityCorner.continueInChat"), action: onContinueInChat)
                 .buttonStyle(.forgeSecondary(size: .sm))
             }
           }
@@ -317,27 +360,27 @@ struct TaskDetailPaneView: View {
     let stage = item.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines)
     if !stage.isEmpty { return stage }
     switch dimensions.goalLifecycle {
-    case .completed: return "任务已完成交付。"
-    case .cancelled: return "任务已取消。"
-    case .active: return "任务已建立，等待开始执行或补充进展。"
+    case .completed: return L10n.t("task.detail.statusDelivered")
+    case .cancelled: return L10n.t("task.detail.statusCanceled")
+    case .active: return L10n.t("task.detail.statusCreatedWaiting")
     }
   }
 
   private var executionRecordSection: some View {
-    sectionCard(title: "执行记录") {
+    sectionCard(title: L10n.t("task.detail.executionLog")) {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 16) {
-          metricPill(label: "执行状态", value: dimensions.executionState.label)
-          metricPill(label: "用户责任", value: dimensions.userResponsibility.label)
+          metricPill(label: L10n.t("task.detail.executionStatus"), value: dimensions.executionState.label)
+          metricPill(label: L10n.t("task.detail.userResponsibility"), value: dimensions.userResponsibility.label)
           if item.turns > 0 {
-            metricPill(label: "执行轮次", value: "\(item.turns)")
+            metricPill(label: L10n.t("task.detail.executionTurns"), value: "\(item.turns)")
           }
           if item.evidenceCount > 0 {
-            metricPill(label: "产出证据", value: "\(item.evidenceCount)")
+            metricPill(label: L10n.t("task.detail.producedEvidence"), value: "\(item.evidenceCount)")
           }
         }
         if let model = item.model, !model.isEmpty {
-          Text("最近执行模型：\(model)")
+          Text(L10n.t("task.detail.lastModelFormat", "\(model)"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
         }
@@ -346,7 +389,7 @@ struct TaskDetailPaneView: View {
   }
 
   private var collapsibleGoalSection: some View {
-    disclosureSection(title: "目标与约束", isExpanded: $showGoalSection) {
+    disclosureSection(title: L10n.t("task.detail.goalAndConstraints"), isExpanded: $showGoalSection) {
       VStack(alignment: .leading, spacing: 8) {
         if let outcome = detail?.outcomeStatement, !outcome.isEmpty {
           Text(outcome)
@@ -354,22 +397,22 @@ struct TaskDetailPaneView: View {
             .foregroundStyle(theme.ink.primary.color)
             .textSelection(.enabled)
         } else {
-          Text("暂无补充目标描述。")
+          Text(L10n.t("task.detail.noGoalDescription"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.tertiary.color)
         }
         if let priority = detail?.priority, !priority.isEmpty {
-          Text("优先级：\(priority)")
+          Text(L10n.t("task.detail.priorityFormat", "\(priority)"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
         }
         if let assignee = detail?.assignee, !assignee.isEmpty {
-          Text("负责人：\(assignee)")
+          Text(L10n.t("task.detail.ownerFormat", "\(assignee)"))
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.secondary.color)
         }
         if let deps = detail?.dependencyRequirementIds, !deps.isEmpty {
-          Text("前置依赖：\(deps.joined(separator: ", "))")
+          Text(L10n.t("task.detail.prerequisitesFormat", "\(deps.joined(separator: ", "))"))
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.secondary.color)
         }
@@ -378,15 +421,15 @@ struct TaskDetailPaneView: View {
   }
 
   private var collapsibleTechnicalSection: some View {
-    disclosureSection(title: "技术信息", isExpanded: $showTechInfo) {
+    disclosureSection(title: L10n.t("task.detail.technicalInfo"), isExpanded: $showTechInfo) {
       VStack(alignment: .leading, spacing: 6) {
         HStack {
-          Text("任务编号：\(item.requirementId)")
+          Text(L10n.t("task.detail.taskIdFormat", "\(item.requirementId)"))
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.secondary.color)
             .textSelection(.enabled)
           Spacer(minLength: 6)
-          Button(copiedId ? "已复制" : "复制") {
+          Button(copiedId ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.requirementId, forType: .string)
             copiedId = true
@@ -398,17 +441,17 @@ struct TaskDetailPaneView: View {
           .buttonStyle(.forgeSecondary(size: .sm))
         }
         if let revision = detail?.revision, revision > 0 {
-          Text("修订版本：r\(revision)")
+          Text(L10n.t("task.detail.revisionFormat", "\(revision)"))
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
         }
         if let projectId = item.projectId, !projectId.isEmpty {
-          Text("项目标识：\(projectId)")
+          Text(L10n.t("task.detail.projectIdFormat", "\(projectId)"))
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
         }
         if let runId = item.runId, !runId.isEmpty {
-          Text("最近运行：\(runId)")
+          Text(L10n.t("task.detail.lastRunFormat", "\(runId)"))
             .font(.system(size: 11.5, design: .monospaced))
             .foregroundStyle(theme.ink.tertiary.color)
         }
@@ -418,16 +461,16 @@ struct TaskDetailPaneView: View {
 
   private func executeAction(_ kind: TaskActionKind) {
     switch kind {
-    case .startExecution, .retryExecution, .resumeExecution, .viewContext, .requestChanges:
+    case .startExecution, .retryExecution, .resumeExecution, .requestChanges:
       onContinueInChat()
     case .editGoal:
       onEditGoal()
-    case .viewProgress, .viewFailureReason, .viewDiagnostics, .reviewDeliverables:
+    case .viewProgress, .viewFailureReason, .viewDiagnostics, .reviewDeliverables, .viewContext:
       onOpenActivity()
     case .pauseExecution:
       onPauseOrResume()
     case .handleDecision:
-      onContinueInChat()
+      (onHandleDecision ?? onContinueInChat)()
     case .reopenTask:
       onReopen()
     case .verifyStatus:

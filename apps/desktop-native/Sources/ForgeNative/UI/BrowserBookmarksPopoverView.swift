@@ -24,7 +24,7 @@ struct BrowserBookmarksToolbarButton: View {
         .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())
     }
     .buttonStyle(.plain)
-    .help("书签与常用工作台")
+    .help(L10n.t("browser.bookmarks.title"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserBookmarksPopoverContent(
         store: store, bookmarkStore: bookmarkStore, onDismiss: { shown = false })
@@ -54,13 +54,13 @@ struct BrowserBookmarksPopoverContent: View {
     let currentFiltered = computeFilteredBookmarks()
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("常用工作台与书签（\(bookmarkStore.bookmarks.count)）")
+        Text(L10n.t("browser.bookmarks.headerCount", "\(bookmarkStore.bookmarks.count)"))
           .font(.system(size: 12.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         if let active = store.activeTab, active.url != "about:blank", !active.url.isEmpty {
           let existing = bookmarkStore.bookmarks.first(where: { $0.url == active.url })
-          Button(existing != nil ? "取消收藏" : "收藏当前页") {
+          Button(existing != nil ? L10n.t("browser.bookmarks.removeFavorite") : L10n.t("browser.bookmarks.addCurrentPage")) {
             if let existing {
               bookmarkStore.remove(id: existing.id)
             } else {
@@ -83,7 +83,7 @@ struct BrowserBookmarksPopoverContent: View {
         HStack(spacing: 6) {
           ForgeIcon(systemName: "magnifyingglass", size: 11)
             .foregroundStyle(theme.ink.tertiary.color)
-          TextField("搜索书签标题或网址…", text: $query)
+          TextField(L10n.t("browser.bookmarks.searchPlaceholder"), text: $query)
             .textFieldStyle(.plain)
             .font(.system(size: 11.5))
             .foregroundStyle(theme.ink.primary.color)
@@ -113,7 +113,7 @@ struct BrowserBookmarksPopoverContent: View {
       if currentFiltered.isEmpty {
         Text(
           bookmarkStore.bookmarks.isEmpty
-            ? "暂无书签，点击右上角可收藏当前页面。" : "未找到匹配的书签。"
+            ? L10n.t("browser.bookmarks.empty") : L10n.t("browser.bookmarks.noMatches")
         )
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
@@ -150,7 +150,7 @@ struct BrowserBookmarksPopoverContent: View {
                     .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
-                .help("移除书签")
+                .help(L10n.t("browser.bookmarks.deleteBookmark"))
               }
               .padding(.horizontal, 8)
               .padding(.vertical, 6)

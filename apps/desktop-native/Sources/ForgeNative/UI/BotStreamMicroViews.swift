@@ -18,13 +18,13 @@ struct BotCompactTaskCapsule: View {
         Circle()
           .fill(theme.semantic.accent.color)
           .frame(width: 6, height: 6)
-        Text(summary ?? "关联任务")
+        Text(summary ?? L10n.t("botStream.linkedTask"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.ink.primary.color)
           .lineLimit(1)
         Text("·")
           .foregroundStyle(theme.ink.tertiary.color)
-        Text("进入工作台")
+        Text(L10n.t("botStream.openWorkbench"))
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(theme.semantic.accent.color)
         ForgeIcon(.arrowUpRight, size: 10.5)
@@ -47,7 +47,7 @@ struct BotCompactTaskCapsule: View {
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
-    .help("进入 Agent 工作台查看任务 \(activityId) 详情，可一键返回原对话")
+    .help(L10n.t("botStream.openWorkbenchHint", "\(activityId)"))
     .accessibilityIdentifier("bot.message.viewProgress")
   }
 }
@@ -69,7 +69,7 @@ struct BotFailoverRouteNotice: View {
     .padding(.horizontal, 8)
     .padding(.vertical, 3)
     .background(theme.surfaces.controlSecondary.color.opacity(0.45), in: Capsule())
-    .help("主线路波动时已自动切换至健康线路，保证回复连续完成")
+    .help(L10n.t("botStream.routeFailoverNotice"))
   }
 }
 
@@ -89,18 +89,18 @@ struct BotUpdatedComponentsStrip: View {
           HStack(spacing: 8) {
             ForgeIcon(.checkCircle, size: 12.5)
               .foregroundStyle(theme.semantic.delivered.color)
-            Text("组件已更新：\(entry.title)")
+            Text(L10n.t("botStream.componentUpdated", "\(entry.title)"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
               .lineLimit(1)
             ForgeMetaBadge(text: "v\(entry.activeVersion)", tone: .positive)
             Spacer(minLength: 4)
-            Button("预览效果") {
+            Button(L10n.t("botStream.previewEffect")) {
               onPreview(entry)
             }
             .buttonStyle(.forgePrimary)
             if entry.activeVersion > 1 {
-              Button("回退 v\(entry.activeVersion - 1)") {
+              Button(L10n.t("botStream.rollbackVersion", "\(entry.activeVersion - 1)")) {
                 onRollback(entry)
               }
               .buttonStyle(.forgeGhost)
@@ -170,23 +170,23 @@ struct BotInlineModelSwitcherBody: View {
                     }
                     Spacer()
                     if let cooldown = liveCooldown {
-                      ForgeMetaBadge(text: "冷却 \(cooldown)s", tone: .caution)
+                      ForgeMetaBadge(text: L10n.t("botStream.cooldownSeconds", "\(cooldown)"), tone: .caution)
                     } else if option.isActive {
-                      ForgeMetaBadge(text: "当前", tone: .positive)
+                      ForgeMetaBadge(text: L10n.t("common.current"), tone: .positive)
                     }
                   }
                   .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
-                Button(testingRouteId == option.providerId ? "测活中…" : "测活") {
+                Button(testingRouteId == option.providerId ? L10n.t("botStream.healthChecking") : L10n.t("botStream.healthCheck")) {
                   testingRouteId = option.providerId
                   Task {
                     let err = await context.onTestProvider(option.providerId)
                     testingRouteId = nil
                     routeTestNotice =
                       err.map { ($0, true) }
-                      ?? ("「\(option.title)」连通正常，冷却已解除。", false)
+                      ?? (L10n.t("botStream.routeRecovered", "\(option.title)"), false)
                   }
                 }
                 .buttonStyle(.forgeGhost)
@@ -208,7 +208,7 @@ struct BotInlineModelSwitcherBody: View {
             .foregroundStyle(
               notice.isError ? theme.semantic.decision.color : theme.semantic.delivered.color)
         }
-        Button("模型路由设置 →") { context.onOpenSettingsModels() }
+        Button(L10n.t("botStream.modelRoutingSettings")) { context.onOpenSettingsModels() }
           .buttonStyle(.forgeSecondary)
       }
     }
@@ -256,9 +256,9 @@ struct BotInlineAppearanceBody: View {
           .buttonStyle(selected ? .forgePrimary : .forgeSecondary)
         }
         Spacer()
-        Button("完成") {
+        Button(L10n.t("botStream.done")) {
           onMarkResolved(
-            "已应用 \(appearanceStore.mode.title) · \(appearanceStore.buttonColorPreset.title)配色")
+            L10n.t("botStream.themeApplied", "\(appearanceStore.mode.title)", "\(appearanceStore.buttonColorPreset.title)"))
         }
         .buttonStyle(.forgeGhost)
       }
@@ -291,7 +291,7 @@ struct BotComposerSuggestionsBar: View {
               .foregroundStyle(theme.ink.secondary.color)
               .lineLimit(1)
             Spacer()
-            ForgeMetaBadge(text: "本地", tone: .accent)
+            ForgeMetaBadge(text: L10n.t("botStream.local"), tone: .accent)
           }
           .padding(.horizontal, 10)
           .padding(.vertical, 6)
@@ -335,7 +335,7 @@ struct BotComposerSuggestionsBar: View {
       }
       HStack(spacing: 10) {
         Spacer()
-        Text("↑↓ 选择 · Tab 补全 · ↵ 执行 · Esc 收起")
+        Text(L10n.t("botStream.commandHints"))
           .font(.system(size: 10, design: .monospaced))
           .foregroundStyle(theme.ink.tertiary.color)
       }

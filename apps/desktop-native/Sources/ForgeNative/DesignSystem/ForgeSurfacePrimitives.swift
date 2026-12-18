@@ -17,16 +17,16 @@ enum ForgeTaskStatus: String, CaseIterable, Equatable, Sendable {
 
   var label: String {
     switch self {
-    case .queued: return "排队中"
-    case .running: return "运行中"
-    case .paused: return "已暂停"
-    case .waitingDecision: return "待决策"
-    case .blocked: return "受阻"
-    case .delivered: return "已交付"
-    case .cancelled: return "已取消"
-    case .failed: return "失败"
-    case .idleRequirement: return "待办需求"
-    case .unknown: return "状态未知"
+    case .queued: return L10n.t("designSystem.status.queued")
+    case .running: return L10n.t("designSystem.status.running")
+    case .paused: return L10n.t("designSystem.status.paused")
+    case .waitingDecision: return L10n.t("designSystem.status.needsDecision")
+    case .blocked: return L10n.t("designSystem.status.blocked")
+    case .delivered: return L10n.t("enum.activityFilterTab.delivered")
+    case .cancelled: return L10n.t("designSystem.status.canceled")
+    case .failed: return L10n.t("designSystem.status.failed")
+    case .idleRequirement: return L10n.t("designSystem.status.backlog")
+    case .unknown: return L10n.t("designSystem.status.unknown")
     }
   }
 
@@ -396,8 +396,8 @@ struct ForgeListRow<Content: View>: View {
 struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
   var externalExpanded: Binding<Bool>? = nil
   var showDivider: Bool = true
-  var expandLabel: String = "详情"
-  var collapseLabel: String = "收起"
+  var expandLabel: String = L10n.t("designSystem.action.details")
+  var collapseLabel: String = L10n.t("designSystem.action.collapse")
   @State private var internalExpanded = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -407,8 +407,8 @@ struct ForgeDisclosureRow<Summary: View, Detail: View>: View {
   init(
     isExpanded: Binding<Bool>? = nil,
     showDivider: Bool = true,
-    expandLabel: String = "详情",
-    collapseLabel: String = "收起",
+    expandLabel: String = L10n.t("designSystem.action.details"),
+    collapseLabel: String = L10n.t("designSystem.action.collapse"),
     @ViewBuilder summary: () -> Summary,
     @ViewBuilder detail: () -> Detail
   ) {

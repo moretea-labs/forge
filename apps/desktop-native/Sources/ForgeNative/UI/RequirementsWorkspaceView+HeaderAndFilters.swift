@@ -4,20 +4,20 @@ extension RequirementsWorkspaceView {
   var scopePickerMenu: some View {
     ForgeFlatMenuTrigger(
       systemName: "folder",
-      helpText: "切换任务范围",
+      helpText: L10n.t("requirements.filter.switchScope"),
       title: scopeLabel
     ) {
       Button {
         scope = .allTasks
-        Task { await model.loadGlobalActivityIfNeeded() }
+        refreshCurrentScope()
       } label: {
-        Text(scope == .allTasks ? "✓ 全部任务" : "全部任务")
+        Text(scope == .allTasks ? L10n.t("requirements.filter.allTasksChecked") : L10n.t("activityCorner.allTasks"))
       }
       Button {
         scope = .standalone
-        Task { await model.loadGlobalActivityIfNeeded() }
+        refreshCurrentScope()
       } label: {
-        Text(scope == .standalone ? "✓ 独立任务" : "独立任务")
+        Text(scope == .standalone ? L10n.t("requirements.filter.standaloneTasksChecked") : L10n.t("requirements.action.standaloneTask"))
       }
       if !projectOptions.isEmpty {
         Divider()
@@ -37,17 +37,20 @@ extension RequirementsWorkspaceView {
   }
 
   func filterRow(counts: [TaskWorkspaceFilter: Int]) -> some View {
-    HStack(spacing: 10) {
+    let useGlobalCounts = scope == .allTasks && debouncedSearchQuery.isEmpty
+    return HStack(spacing: 10) {
       ForgeInlineTabBar(
         options: TaskWorkspaceFilter.allCases,
         selection: $statusFilter,
         title: { filter in
           switch filter {
           case .needsMe, .running:
-            let count = globalActivityStore.statusCounts[filter.rawValue] ?? counts[filter] ?? 0
+            let count = useGlobalCounts
+              ? (globalActivityStore.statusCounts[filter.rawValue] ?? counts[filter] ?? 0)
+              : (counts[filter] ?? 0)
             return count > 0 ? "\(filter.title) \(count)" : filter.title
           case .archived:
-            let count = globalActivityStore.archivedCount
+            let count = useGlobalCounts ? globalActivityStore.archivedCount : (counts[filter] ?? 0)
             return count > 0 ? "\(filter.title) \(count)" : filter.title
           default:
             return filter.title
@@ -57,14 +60,14 @@ extension RequirementsWorkspaceView {
       Spacer(minLength: 8)
       ForgeFlatMenuTrigger(
         systemName: "square.grid.2x2",
-        helpText: "切换视图模式",
-        title: viewMode.rawValue
+        helpText: L10n.t("requirements.filter.switchViewMode"),
+        title: viewMode.title
       ) {
         ForEach(RequirementViewMode.allCases) { mode in
           Button {
             viewModeRaw = mode.rawValue
           } label: {
-            Text(viewMode == mode ? "✓ \(mode.rawValue)" : mode.rawValue)
+            Text(viewMode == mode ? "✓ \(mode.title)" : mode.title)
           }
         }
       }
@@ -76,17 +79,17 @@ extension RequirementsWorkspaceView {
     if activeErrorMessage != nil && !hasAnyInScope {
       ForgeTruthfulEmptyStateView(
         icon: .alertTriangle,
-        title: "暂时无法读取任务列表",
-        message: "请重试或检查连接状态；连接恢复后将自动显示最新任务。",
-        primaryActionTitle: "重试",
+        title: L10n.t("requirements.filter.loadListFailed"),
+        message: L10n.t("requirements.filter.retryConnectionHint"),
+        primaryActionTitle: L10n.t("task.action.retry"),
         primaryAction: { refreshCurrentScope() }
       )
     } else if hasAnyInScope && (statusFilter != .all || !searchQuery.isEmpty) {
       ForgeTruthfulEmptyStateView(
         icon: .search,
-        title: "当前筛选条件下没有匹配任务",
-        message: "可以清除筛选或更换关键词查看全部任务。",
-        primaryActionTitle: "清除筛选",
+        title: L10n.t("requirements.filter.noMatchingTasks"),
+        message: L10n.t("requirements.filter.clearOrChangeKeywords"),
+        primaryActionTitle: L10n.t("requirements.filter.clearFilters"),
         primaryAction: {
           statusFilter = .all
           searchQuery = ""
@@ -95,9 +98,9 @@ extension RequirementsWorkspaceView {
     } else {
       ForgeTruthfulEmptyStateView(
         icon: .layers,
-        title: scope == .standalone ? "暂无独立任务" : "暂无任务",
-        message: "直接创建一个目标，无需先配置仓库或项目上下文。",
-        primaryActionTitle: "新建任务",
+        title: scope == .standalone ? L10n.t("requirements.filter.noStandaloneTasks") : L10n.t("requirements.filter.noTasks"),
+        message: L10n.t("requirements.filter.standaloneGoalHint"),
+        primaryActionTitle: L10n.t("createRequirement.sheetTitle"),
         primaryAction: { createSheetShown = true }
       )
     }
@@ -149,7 +152,7 @@ extension RequirementsWorkspaceView {
       },
       onContinueInBot: { picked in
         onContinueInBot(
-          "继续处理任务：\(picked.record.title) (\(picked.activity?.taskRef ?? picked.record.recordId))"
+          L10n.t("requirements.action.continueTask", "\(picked.record.title)", "\(picked.activity?.taskRef ?? picked.record.recordId)")
         )
       }
     )
@@ -180,9 +183,9 @@ extension RequirementsWorkspaceView {
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
           .lineLimit(1)
-        ForgeMetaBadge(text: "任务关系树", tone: .neutral)
+        ForgeMetaBadge(text: L10n.t("requirements.filter.taskDependencyTree"), tone: .neutral)
         Spacer()
-        Button("关闭") {
+        Button(L10n.t("botComposerRouting.close")) {
           canvasFocusItem = nil
         }
         .buttonStyle(.forgeSecondary(size: .sm))
@@ -209,7 +212,7 @@ extension RequirementsWorkspaceView {
         onContinueInBot: { picked in
           canvasFocusItem = nil
           onContinueInBot(
-            "继续处理任务：\(picked.record.title) (\(picked.activity?.taskRef ?? picked.record.recordId))"
+            L10n.t("requirements.action.continueTask", "\(picked.record.title)", "\(picked.activity?.taskRef ?? picked.record.recordId)")
           )
         }
       )

@@ -270,7 +270,7 @@ extension LocalControlPlaneStore {
             _ = try setRequirementArchived(
               requirementId: item.id,
               archived: true,
-              reason: "一键归档 \(days) 天前已完成需求",
+              reason: L10n.t("controlPlane.maintenance.archiveCompleted", "\(days)"),
               dbPath: url.path
             )
             affectedRequirements += 1

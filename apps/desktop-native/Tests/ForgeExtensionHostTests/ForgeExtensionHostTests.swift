@@ -269,4 +269,18 @@ final class ForgeExtensionHostTests: XCTestCase {
     let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String]
     XCTAssertEqual(obj?["v"], raw)
   }
+
+  func testExtensionContractsDecodePluginKindAlongsideComponentAndSubsystem() throws {
+    let json = #"""
+      [
+        {"kind":"component","id":"c1","title":"Card","activeVersion":1,"enabled":true,"tier":"tier1_hot","pendingRestart":false,"updatedAt":""},
+        {"kind":"subsystem","id":"s1","title":"Sub","activeVersion":1,"enabled":true,"tier":"tier1_hot","pendingRestart":false,"updatedAt":""},
+        {"kind":"plugin","id":"p1","title":"Plug","activeVersion":1,"enabled":true,"tier":"tier1_hot","pendingRestart":false,"updatedAt":""}
+      ]
+      """#
+    let entries = try JSONDecoder().decode(
+      [ForgeExtensionRegistryEntry].self, from: Data(json.utf8))
+    XCTAssertEqual(entries.count, 3)
+    XCTAssertEqual(entries.map(\.kind), [.component, .subsystem, .plugin])
+  }
 }

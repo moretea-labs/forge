@@ -42,7 +42,7 @@ public struct ForgeSDUIDataTableSpec: Sendable, Equatable {
     actionName: String,
     paramsJSON: String? = nil,
     columns: [ForgeSDUIDataColumn] = [],
-    emptyText: String = "暂无数据",
+    emptyText: String = L10n.t("extension.sdui.noData"),
     searchable: Bool = true
   ) {
     self.title = title
@@ -101,7 +101,7 @@ public struct ForgeSDUIFormSpec: Sendable, Equatable {
   public init(
     title: String? = nil,
     actionName: String,
-    submitLabel: String = "提交",
+    submitLabel: String = L10n.t("extension.sdui.submit"),
     fields: [ForgeSDUIFormFieldSpec]
   ) {
     self.title = title
@@ -201,7 +201,7 @@ extension ForgeSDUIDocument {
           actionName: actionName,
           paramsJSON: paramsJSON,
           columns: cols,
-          emptyText: stringValue(dict["emptyText"]) ?? "暂无数据",
+          emptyText: stringValue(dict["emptyText"]) ?? L10n.t("extension.sdui.noData"),
           searchable: (dict["searchable"] as? Bool) ?? true
         )
       )
@@ -244,7 +244,7 @@ extension ForgeSDUIDocument {
         ForgeSDUIFormSpec(
           title: stringValue(dict["title"]),
           actionName: actionName,
-          submitLabel: stringValue(dict["submitLabel"]) ?? "提交",
+          submitLabel: stringValue(dict["submitLabel"]) ?? L10n.t("extension.sdui.submit"),
           fields: fields
         )
       )

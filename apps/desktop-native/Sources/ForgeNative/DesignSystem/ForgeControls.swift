@@ -301,7 +301,7 @@ struct ForgeSearchField: View {
             .frame(width: 18, height: 18)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("清空搜索")
+        .accessibilityLabel(L10n.t("common.clearSearch"))
       }
     }
     .padding(.horizontal, 11)

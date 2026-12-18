@@ -1,3 +1,4 @@
+@_exported import ForgeLocalization
 import AppKit
 import ForgeBrowserHost
 import SwiftUI

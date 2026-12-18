@@ -47,6 +47,9 @@ struct ForgeShellDestinationSurface: View {
           model: model, sidebarCollapsed: $sidebarCollapsed, selectedTaskId: $selectedTaskItemId,
           onContinueInBot: {
             summonBotRequest = ForgeBotSummonRequest(prompt: $0, contextTitle: L10n.t("nav.requirements"))
+          },
+          onSummonBot: {
+            summonBotRequest = $0
           })
       case .project:
         ProjectWorkspaceView(
@@ -72,10 +75,13 @@ struct ForgeShellDestinationSurface: View {
           }
         )
       case .workflows:
+        let scoped = model.cachedScopedActivityItems
+        let scopedIds = Set(scoped.map(\.id))
+        let mergedActivity = scoped + model.globalActivityItems.filter { !scopedIds.contains($0.id) }
         WorkflowsWorkspaceView(
           model: model,
           repoId: model.repoId,
-          activeAutopilotItems: model.cachedScopedActivityItems.filter {
+          activeAutopilotItems: mergedActivity.filter {
             $0.actuallyRunning || $0.status == .waitingDecision
           },
           tab: $automationTab,

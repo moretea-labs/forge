@@ -83,9 +83,9 @@ enum DetaillessInboxCategory: String, CaseIterable, Equatable, Sendable {
 
   var label: String {
     switch self {
-    case .delivery: return "交付结果"
-    case .decision: return "待你决策"
-    case .failure: return "执行失败"
+    case .delivery: return L10n.t("projection.status.delivered")
+    case .decision: return L10n.t("projection.status.awaitingYourDecision")
+    case .failure: return L10n.t("projection.status.executionFailed")
     }
   }
 
@@ -206,15 +206,15 @@ enum DetaillessActivityProjectionEngine {
         stageSummary = summary
       } else {
         switch derived.status {
-        case .queued: stageSummary = "等待调度执行"
-        case .running: stageSummary = "正在执行"
-        case .paused: stageSummary = "已暂停"
-        case .waitingDecision: stageSummary = "需要你确认后继续"
-        case .blocked: stageSummary = autopilot?.stopReason ?? "存在阻塞依赖"
-        case .failed: stageSummary = autopilot?.stopReason ?? "执行失败，可查看原因或重试"
+        case .queued: stageSummary = L10n.t("projection.status.waitingForDispatch")
+        case .running: stageSummary = L10n.t("projection.status.executing")
+        case .paused: stageSummary = L10n.t("designSystem.status.paused")
+        case .waitingDecision: stageSummary = L10n.t("projection.status.needsConfirmation")
+        case .blocked: stageSummary = autopilot?.stopReason ?? L10n.t("projection.status.blockingDependencies")
+        case .failed: stageSummary = autopilot?.stopReason ?? L10n.t("projection.status.executionFailedHint")
         case .delivered: stageSummary = ""
         case .cancelled: stageSummary = ""
-        case .unknown: stageSummary = "实时执行状态尚未核实"
+        case .unknown: stageSummary = L10n.t("projection.status.liveStateUnverified")
         case .idleRequirement: stageSummary = ""
         }
       }
@@ -242,7 +242,7 @@ enum DetaillessActivityProjectionEngine {
           {
             resolvedProjectName = repoDisplay
           } else {
-            resolvedProjectName = "项目归属待核对"
+            resolvedProjectName = L10n.t("projection.status.projectOwnershipPending")
           }
         } else {
           resolvedProjectName = nil

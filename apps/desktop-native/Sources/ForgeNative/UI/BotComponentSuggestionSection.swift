@@ -100,12 +100,12 @@ struct BotComponentSuggestionSection: View {
           ForgeIconBadge(systemName: "square.grid.2x2.fill", tone: .accent, size: 28)
           VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-              Text("可为「\(suggestion.componentId)」创建私有展示组件")
+              Text(L10n.t("botComponentSuggestion.createPrivateFor", "\(suggestion.componentId)"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(theme.ink.primary.color)
-              ForgeMetaBadge(text: "仅展示", tone: .accent)
+              ForgeMetaBadge(text: L10n.t("botComponentSuggestion.displayOnly"), tone: .accent)
             }
-            Text("来源：当前回复的结构化结果 · 范围：仅本地组件库（不额外授予权限）")
+            Text(L10n.t("botComponentSuggestion.sourceScopeNote"))
               .font(.system(size: 11.5))
               .foregroundStyle(theme.ink.secondary.color)
               .fixedSize(horizontal: false, vertical: true)
@@ -114,25 +114,25 @@ struct BotComponentSuggestionSection: View {
         }
 
         HStack(spacing: 8) {
-          Button("合成预览") {
+          Button(L10n.t("botComponentSuggestion.syntheticPreview")) {
             previewingSuggestion = suggestion
           }
           .buttonStyle(.forgeSecondary)
 
-          Button("立即创建") {
+          Button(L10n.t("botComponentSuggestion.createNow")) {
             model.draft = Self.confirmationDraft(for: suggestion)
             Task { await model.sendOrAppendInBot() }
           }
           .buttonStyle(.forgePrimary)
 
-          Button("填入草稿") {
+          Button(L10n.t("botComponentSuggestion.insertDraft")) {
             model.draft = Self.confirmationDraft(for: suggestion)
           }
           .buttonStyle(.forgeSecondary)
 
           Spacer(minLength: 4)
 
-          Button("暂不需要") {
+          Button(L10n.t("botComponentSuggestion.notNow")) {
             let key = Self.dismissKey(
               messageId: suggestion.origin.messageId,
               blockIndex: suggestion.origin.blockIndex
@@ -156,8 +156,8 @@ struct BotComponentSuggestionSection: View {
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
           .lineLimit(1)
-        ForgeMetaBadge(text: "合成预览 · 仅本地展示", tone: .neutral)
-          .help("仅使用合成样例数据渲染，不提交原消息内容，也不授予额外权限")
+        ForgeMetaBadge(text: L10n.t("botComponentSuggestion.syntheticPreviewLocal"), tone: .neutral)
+          .help(L10n.t("botComponentSuggestion.syntheticOnlyNote"))
         Spacer()
         Button {
           previewingSuggestion = nil
@@ -170,7 +170,7 @@ struct BotComponentSuggestionSection: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
-        .help("关闭预览 (Esc)")
+        .help(L10n.t("botComponentSuggestion.closePreview"))
       }
 
       // Middle: Direct component body adaptive to true content height
@@ -181,7 +181,7 @@ struct BotComponentSuggestionSection: View {
               .fixedSize(horizontal: false, vertical: true)
               .allowsHitTesting(false)
           } else {
-            ForgeInlineEmptyNotice("当前合成样例无法渲染预览，原始回复内容已完整保留。")
+            ForgeInlineEmptyNotice(L10n.t("botComponentSuggestion.previewFailedNote"))
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -203,7 +203,7 @@ struct BotComponentSuggestionSection: View {
       // Bottom-right: External floating action controls
       HStack(spacing: 8) {
         Spacer()
-        Button("暂不需要") {
+        Button(L10n.t("botComponentSuggestion.notNow")) {
           let key = Self.dismissKey(
             messageId: suggestion.origin.messageId,
             blockIndex: suggestion.origin.blockIndex
@@ -214,13 +214,13 @@ struct BotComponentSuggestionSection: View {
         }
         .buttonStyle(.forgeGhost)
 
-        Button("填入草稿") {
+        Button(L10n.t("botComponentSuggestion.insertDraft")) {
           model.draft = Self.confirmationDraft(for: suggestion)
           previewingSuggestion = nil
         }
         .buttonStyle(.forgeSecondary)
 
-        Button("立即创建") {
+        Button(L10n.t("botComponentSuggestion.createNow")) {
           model.draft = Self.confirmationDraft(for: suggestion)
           previewingSuggestion = nil
           Task { await model.sendOrAppendInBot() }
@@ -293,7 +293,7 @@ struct BotComponentSuggestionSection: View {
     for (idx, field) in suggestion.syntheticPreview.fields.prefix(16).enumerated() {
       let key = "field_\(idx)"
       let safeTitle = field.title.trimmingCharacters(in: .whitespacesAndNewlines)
-      let displayTitle = safeTitle.isEmpty ? "示例字段 \(idx + 1)" : safeTitle
+      let displayTitle = safeTitle.isEmpty ? L10n.t("botComponentSuggestion.sampleField", "\(idx + 1)") : safeTitle
       templateBlocks.append([
         "type": "text",
         "text": "\(displayTitle)：{{\(key)}}",
@@ -320,7 +320,7 @@ struct BotComponentSuggestionSection: View {
       version: 1,
       enabled: true,
       title: suggestion.componentId,
-      description: "合成预览（仅展示）",
+      description: L10n.t("botComponentSuggestion.syntheticPreviewDisplayOnly"),
       renderer: .declarativeJSON,
       template: templateString,
       updatedAt: ""
@@ -331,6 +331,6 @@ struct BotComponentSuggestionSection: View {
   }
 
   static func confirmationDraft(for suggestion: NativePrivateComponentSuggestion) -> String {
-    "确认创建并保存本地私有展示组件 `\(suggestion.componentId)`（仅声明式展示、不额外授予权限），用于渲染上方回复中的结构化结果，并在保存后刷新组件目录。"
+    L10n.t("botComponentSuggestion.confirmCreatePrompt", "\(suggestion.componentId)")
   }
 }

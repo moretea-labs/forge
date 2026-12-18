@@ -35,32 +35,32 @@ struct AgentInlineActivityStrip: View {
           activity?.lastActivity
             ?? activity?.phase
             ?? activeAutopilotItems.first?.title
-            ?? "后台任务推进中"
+            ?? L10n.t("agentActivityStrip.backgroundRunning")
         )
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(theme.ink.primary.color)
         .lineLimit(1)
 
         if let count = activity?.toolActivityCount, count > 0 {
-          ForgeMetaBadge(text: "\(count) 步", tone: .neutral)
+          ForgeMetaBadge(text: L10n.t("agentActivityStrip.stepCount", "\(count)"), tone: .neutral)
         } else if let firstTask = activeAutopilotItems.first {
           ForgeMetaBadge(text: firstTask.taskRef, tone: .neutral)
           if activeAutopilotItems.count > 1 {
-            ForgeMetaBadge(text: "共 \(activeAutopilotItems.count) 项", tone: .positive)
+            ForgeMetaBadge(text: L10n.t("agentActivityStrip.totalItems", "\(activeAutopilotItems.count)"), tone: .positive)
           }
         }
 
         Spacer()
 
         if let firstTask = activeAutopilotItems.first {
-          Button("查看任务") {
+          Button(L10n.t("agentActivityStrip.viewTasks")) {
             ForgeWindowRouter.shared.openTaskItem(firstTask.requirementId)
           }
           .buttonStyle(.forgeGhost)
         }
 
         if let events = activity?.events, !events.isEmpty {
-          Button(expanded ? "收起" : "展开") {
+          Button(expanded ? L10n.t("designSystem.action.collapse") : L10n.t("agentActivityStrip.expand")) {
             withAnimation(reduceMotion ? nil : ForgeTheme.interactiveSpring) {
               expanded.toggle()
             }
@@ -68,7 +68,7 @@ struct AgentInlineActivityStrip: View {
           .buttonStyle(.forgeGhost)
         }
 
-        Button("查看活动") {
+        Button(L10n.t("agentActivityStrip.viewActivity")) {
           ForgeWindowRouter.shared.openActivityPanel(itemId: activeAutopilotItems.first?.id)
         }
         .buttonStyle(.forgeGhost)

@@ -108,7 +108,7 @@ struct ConversationMinimapView: View {
         )
         .frame(width: 6, height: 6)
 
-      Text(node.kind == .userTurn ? "提问" : (node.toolCount > 0 ? "任务 · \(node.toolCount)步" : "回复"))
+      Text(node.kind == .userTurn ? L10n.t("conversationMinimap.prompt") : (node.toolCount > 0 ? L10n.t("conversationMinimap.taskSteps", "\(node.toolCount)") : L10n.t("conversationMinimap.reply")))
         .font(.system(size: 10.5, weight: .semibold))
         .foregroundStyle(theme.ink.secondary.color)
 
@@ -141,7 +141,7 @@ struct ConversationSegmentTopPill: View {
   var body: some View {
     if hiddenBefore > 0 {
       Button(action: onLoadOlder) {
-        Text("加载更早的 \(min(18, hiddenBefore)) 条（上方还有 \(hiddenBefore) 条）")
+        Text(L10n.t("conversationMinimap.loadEarlier", "\(min(18, hiddenBefore))", "\(hiddenBefore)"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
           .padding(.horizontal, 12)
@@ -164,7 +164,7 @@ struct ConversationSegmentBottomBar: View {
     if hiddenAfter > 0 {
       HStack(spacing: 8) {
         Button(action: onLoadNewer) {
-          Text("向下加载 \(min(18, hiddenAfter)) 条（下方还有 \(hiddenAfter) 条）")
+          Text(L10n.t("conversationMinimap.loadNewer", "\(min(18, hiddenAfter))", "\(hiddenAfter)"))
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(theme.ink.secondary.color)
             .padding(.horizontal, 12)
@@ -174,7 +174,7 @@ struct ConversationSegmentBottomBar: View {
         .buttonStyle(.plain)
 
         Button(action: onJumpLatest) {
-          Text("回到底部最新")
+          Text(L10n.t("conversationMinimap.jumpToLatest"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.semantic.accent.color)
             .padding(.horizontal, 12)

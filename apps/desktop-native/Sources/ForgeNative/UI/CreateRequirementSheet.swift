@@ -35,9 +35,9 @@ struct CreateRequirementSheet: View {
   @Environment(\.forgeTheme) private var theme
 
   private let priorities: [(id: String, label: String)] = [
-    ("high", "高"),
-    ("normal", "中"),
-    ("low", "低"),
+    ("high", L10n.t("createRequirement.priorityHigh")),
+    ("normal", L10n.t("createRequirement.priorityMedium")),
+    ("low", L10n.t("createRequirement.priorityLow")),
   ]
 
   init(
@@ -67,20 +67,20 @@ struct CreateRequirementSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Text("新建任务")
+        Text(L10n.t("createRequirement.sheetTitle"))
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
-        Button("取消") { onDismiss() }
+        Button(L10n.t("browser.tab.cancel")) { onDismiss() }
           .buttonStyle(.forgeGhost)
           .keyboardShortcut(.cancelAction)
       }
 
       VStack(alignment: .leading, spacing: 6) {
-        Text("你想完成什么？")
+        Text(L10n.t("createRequirement.titlePrompt"))
           .font(.system(size: 12.5, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
-        TextField("例如：整理本周上线清单、重设计详情页布局、排查构建超时", text: $title)
+        TextField(L10n.t("createRequirement.titleExample"), text: $title)
           .textFieldStyle(.plain)
           .focused($titleFocused)
           .font(.system(size: 13.5))
@@ -97,11 +97,11 @@ struct CreateRequirementSheet: View {
       }
 
       HStack(spacing: 10) {
-        Text("关联项目")
+        Text(L10n.t("createRequirement.linkedProject"))
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(theme.ink.secondary.color)
         Picker("", selection: $selectedProjectId) {
-          Text("无（独立任务）").tag("")
+          Text(L10n.t("createRequirement.noProject")).tag("")
           if !projectOptions.isEmpty {
             Divider()
             ForEach(projectOptions) { option in
@@ -119,7 +119,7 @@ struct CreateRequirementSheet: View {
       } label: {
         HStack(spacing: 5) {
           ForgeIcon(showMoreOptions ? .chevronDown : .chevronRight, size: 11)
-          Text("更多选项（目标说明、验收标准、优先级）")
+          Text(L10n.t("createRequirement.moreOptions"))
             .font(.system(size: 12))
         }
         .foregroundStyle(theme.ink.secondary.color)
@@ -129,7 +129,7 @@ struct CreateRequirementSheet: View {
       if showMoreOptions {
         VStack(alignment: .leading, spacing: 12) {
           VStack(alignment: .leading, spacing: 5) {
-            Text("预期结果（可选，留空默认与标题一致）")
+            Text(L10n.t("createRequirement.expectedOutcomePlaceholder"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             TextEditor(text: $outcome)
@@ -142,7 +142,7 @@ struct CreateRequirementSheet: View {
           }
 
           VStack(alignment: .leading, spacing: 5) {
-            Text("验收标准（每行一条，可选）")
+            Text(L10n.t("createRequirement.acceptanceCriteriaPlaceholder"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             TextEditor(text: $criteriaText)
@@ -155,7 +155,7 @@ struct CreateRequirementSheet: View {
           }
 
           HStack(spacing: 10) {
-            Text("优先级")
+            Text(L10n.t("createRequirement.priorityLabel"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             HStack(spacing: 4) {
@@ -197,12 +197,12 @@ struct CreateRequirementSheet: View {
 
       HStack {
         Spacer()
-        Button(creating ? "创建中…" : "创建任务") {
+        Button(creating ? L10n.t("createRequirement.creating") : L10n.t("createRequirement.createTask")) {
           submit()
         }
         .buttonStyle(.forgePrimary(size: .md))
         .keyboardShortcut(.return, modifiers: .command)
-        .help("创建任务 (⌘↩)")
+        .help(L10n.t("createRequirement.createTaskShortcut"))
         .disabled(creating || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }

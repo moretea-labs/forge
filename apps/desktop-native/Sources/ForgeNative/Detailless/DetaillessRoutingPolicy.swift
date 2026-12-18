@@ -11,9 +11,9 @@ enum DetaillessRoutingSelectionMode: String, CaseIterable, Identifiable, Codable
 
   var label: String {
     switch self {
-    case .auto: return "Auto 智能路由"
-    case .preference: return "全局偏好（可降级）"
-    case .strictPin: return "严格锁定"
+    case .auto: return L10n.t("routing.policy.autoSmart")
+    case .preference: return L10n.t("routing.policy.globalPreferenceFallbackAllowed")
+    case .strictPin: return L10n.t("routing.policy.strictLock")
     }
   }
 }
@@ -29,10 +29,10 @@ enum DetaillessAutoOptimizeTarget: String, CaseIterable, Identifiable, Codable, 
 
   var label: String {
     switch self {
-    case .balanced: return "均衡"
-    case .quality: return "质量优先"
-    case .speed: return "速度优先"
-    case .cost: return "成本优先"
+    case .balanced: return L10n.t("routing.policy.balanced")
+    case .quality: return L10n.t("routing.policy.qualityFirst")
+    case .speed: return L10n.t("routing.policy.speedFirst")
+    case .cost: return L10n.t("routing.policy.costFirst")
     }
   }
 }
@@ -46,12 +46,12 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
 
   /// Exact #743 precedence order from highest to lowest.
   static let precedenceOrder: [String] = [
-    "硬约束",
-    "单次指定",
-    "任务偏好",
-    "项目偏好",
-    "工作类型",
-    "全局偏好",
+    L10n.t("routing.policy.hardConstraint"),
+    L10n.t("routing.policy.oneTimeOverride"),
+    L10n.t("routing.policy.taskPreference"),
+    L10n.t("routing.policy.projectPreference"),
+    L10n.t("routing.policy.workType"),
+    L10n.t("routing.policy.globalPreference"),
     "Auto",
   ]
 
@@ -64,7 +64,7 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
     let trimmedOverride = oneOffOverrideModelId?.trimmingCharacters(in: .whitespacesAndNewlines)
     if let override = trimmedOverride, !override.isEmpty {
       if availableModelIds.isEmpty || availableModelIds.contains(override) {
-        return (override, "单次指定", false)
+        return (override, L10n.t("routing.policy.oneTimeOverride"), false)
       }
     }
 
@@ -76,18 +76,18 @@ struct DetaillessRoutingPolicy: Codable, Equatable, Sendable {
       !preferred.isEmpty
     {
       if availableModelIds.isEmpty || availableModelIds.contains(preferred) {
-        return (preferred, selectionMode == .strictPin ? "全局严格锁定" : "全局偏好", false)
+        return (preferred, selectionMode == .strictPin ? L10n.t("routing.policy.globalStrictLock") : L10n.t("routing.policy.globalPreference"), false)
       }
       if selectionMode == .strictPin {
-        return (nil, "严格锁定不可满足", false)
+        return (nil, L10n.t("routing.policy.strictLockUnsatisfiable"), false)
       }
       if let fallback = fallbackModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
         !fallback.isEmpty,
         availableModelIds.contains(fallback)
       {
-        return (fallback, "全局偏好（降级）", true)
+        return (fallback, L10n.t("routing.policy.globalPreferenceFallback"), true)
       }
-      return (availableModelIds.first, "Auto（偏好降级）", true)
+      return (availableModelIds.first, L10n.t("routing.policy.autoFallback"), true)
     }
 
     return (availableModelIds.first, "Auto", false)

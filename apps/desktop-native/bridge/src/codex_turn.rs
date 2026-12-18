@@ -73,7 +73,7 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
             }));
         }
     };
-    let cli_signed_in = false;
+    let mut cli_signed_in = false;
     let mut status_cmd = tokio::process::Command::new(&codex_bin);
     status_cmd
         .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
@@ -91,14 +91,7 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
         );
         let lower = combined.to_ascii_lowercase();
         if output.status.success() && lower.contains("logged in using chatgpt") {
-            return Ok(json!({
-                "installed": true,
-                "signedIn": true,
-                "accountType": "chatgpt",
-                "email": Value::Null,
-                "planType": Value::Null,
-                "executable": codex_bin,
-            }));
+            cli_signed_in = true;
         } else if lower.contains("not logged in") || !output.status.success() {
             return Ok(json!({
                 "installed": true,
@@ -218,6 +211,7 @@ pub(crate) struct WarmCodexAppServer {
     pub(crate) stdin: tokio::process::ChildStdin,
     pub(crate) lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
     pub(crate) sequence: u64,
+    pub(crate) default_model: Option<String>,
     pub(crate) last_used: std::time::Instant,
 }
 
@@ -299,8 +293,8 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     let mut tool_events: Vec<Value> = Vec::new();
     let mut total_calls = 0usize;
     let mut last_effect_request_id: Option<String> = None;
-    let provider_timings = LocalProviderTimingTotals::default();
-    let token_totals = LocalTokenTotals::default();
+    let mut provider_timings = LocalProviderTimingTotals::default();
+    let mut token_totals = LocalTokenTotals::default();
 
     let dynamic_tools: Vec<Value> = available_tools.iter().filter_map(|tool| {
         let name = tool.pointer("/function/name").and_then(Value::as_str)?;
@@ -453,12 +447,45 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
             }
         }
 
+        sequence += 1;
+        let model_list_id = sequence;
+        let mut default_model: Option<String> = None;
+        if let Ok(mut list_raw) = serde_json::to_string(&json!({
+            "id": model_list_id,
+            "method": "model/list",
+            "params": { "limit": 50 }
+        })) {
+            list_raw.push('\n');
+            if stdin.write_all(list_raw.as_bytes()).await.is_ok() && stdin.flush().await.is_ok() {
+                loop {
+                    let Ok(msg) = read_rpc_message(&mut lines, cancel_receiver, None).await else {
+                        break;
+                    };
+                    if msg.get("id").and_then(Value::as_u64) == Some(model_list_id) && msg.get("method").is_none() {
+                        if let Some(items) = msg.pointer("/result/data").and_then(Value::as_array) {
+                            let preferred = items
+                                .iter()
+                                .find(|m| m.get("isDefault").and_then(Value::as_bool) == Some(true))
+                                .or_else(|| items.first());
+                            default_model = preferred
+                                .and_then(|m| m.get("id").or_else(|| m.get("model")).and_then(Value::as_str))
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
         warm_session = Some(WarmCodexAppServer {
             codex_bin: codex_bin.clone(),
             child,
             stdin,
             lines,
             sequence,
+            default_model,
             last_used: std::time::Instant::now(),
         });
     }
@@ -470,6 +497,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         mut stdin,
         mut lines,
         mut sequence,
+        default_model,
         last_used: _,
     } = session;
 
@@ -483,8 +511,11 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     }
 
     host.emit_model_progress(json!({
-        "conversationId": conversation_id, "phase": "started", "provider": "codex_chatgpt"
+        "conversationId": conversation_id, "kind": "round_start", "phase": "started", "provider": "codex_chatgpt"
     }));
+    let turn_started_at = tokio::time::Instant::now();
+    let mut first_token_ms: Option<f64> = None;
+    let mut last_codex_usage: Option<(u64, u64)> = None;
 
     // 3. thread/start (sandbox locked to read-only so all tool actions go through Forge)
     sequence += 1;
@@ -496,6 +527,9 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         "sandbox": "read-only",
         "developerInstructions": system_instruction,
     });
+    if let Some(ref model_id) = default_model {
+        thread_params["model"] = Value::String(model_id.clone());
+    }
     if !dynamic_tools.is_empty() {
         thread_params["dynamicTools"] = Value::Array(dynamic_tools);
     }
@@ -619,6 +653,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                                     stdin,
                                     lines,
                                     sequence,
+                                    default_model: default_model.clone(),
                                     last_used: std::time::Instant::now(),
                                 });
                                 return Ok(with_local_turn_receipts(
@@ -688,7 +723,18 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         if params.and_then(|p| p.get("threadId")).and_then(Value::as_str) != Some(thread_id.as_str()) {
             continue;
         }
-        if method == "error" {
+        if method == "thread/tokenUsage/updated" {
+            let usage_obj = params
+                .and_then(|p| p.pointer("/tokenUsage/total"))
+                .or_else(|| params.and_then(|p| p.pointer("/tokenUsage/last")));
+            if let Some(u) = usage_obj {
+                let input = u.get("inputTokens").and_then(Value::as_u64);
+                let output = u.get("outputTokens").and_then(Value::as_u64);
+                if let (Some(i), Some(o)) = (input, output) {
+                    last_codex_usage = Some((i, o));
+                }
+            }
+        } else if method == "error" {
             if let Some(err_obj) = params.and_then(|p| p.get("error")) {
                 let msg_text = err_obj.get("message").and_then(Value::as_str).unwrap_or("").trim();
                 let info = err_obj.get("codexErrorInfo").and_then(Value::as_str).map(|s| s.to_string());
@@ -698,15 +744,27 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
             }
         } else if method == "item/reasoning/summaryTextDelta" || method == "item/reasoning/textDelta" {
             if let Some(delta) = params.and_then(|p| p.get("delta")).and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                if first_token_ms.is_none() {
+                    first_token_ms = Some(turn_started_at.elapsed().as_secs_f64() * 1_000.0);
+                }
                 host.emit_model_progress(json!({
-                    "conversationId": conversation_id, "phase": "reasoning", "reasoningDelta": delta
+                    "conversationId": conversation_id, "kind": "reasoning_delta", "delta": delta
                 }));
             }
         } else if method == "item/agentMessage/delta" {
             if let Some(delta) = params.and_then(|p| p.get("delta")).and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                if first_token_ms.is_none() {
+                    let ttft = turn_started_at.elapsed().as_secs_f64() * 1_000.0;
+                    first_token_ms = Some(ttft);
+                    host.emit_model_progress(json!({
+                        "conversationId": conversation_id,
+                        "kind": "round_timing",
+                        "timeToFirstTokenMs": ttft,
+                    }));
+                }
                 streamed_response.push_str(delta);
                 host.emit_model_progress(json!({
-                    "conversationId": conversation_id, "phase": "delta", "delta": delta
+                    "conversationId": conversation_id, "kind": "text_delta", "delta": delta
                 }));
             }
         } else if method == "item/completed" && params.and_then(|p| p.get("turnId")).and_then(Value::as_str) == Some(turn_id.as_str()) {
@@ -729,6 +787,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                         stdin,
                         lines,
                         sequence,
+                        default_model: default_model.clone(),
                         last_used: std::time::Instant::now(),
                     });
                 } else {
@@ -767,6 +826,21 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                         "FORGE_DESKTOP_API_RESPONSE_MISSING".into(),
                         last_effect_request_id.as_deref(),
                     ));
+                }
+                let round_duration_ms = turn_started_at.elapsed().as_secs_f64() * 1_000.0;
+                provider_timings.observe(&json!({
+                    "_forgeProviderTiming": {
+                        "roundDurationMs": round_duration_ms,
+                        "timeToFirstTokenMs": first_token_ms,
+                    }
+                }));
+                if let Some((input_tokens, output_tokens)) = last_codex_usage {
+                    token_totals.observe(&json!({
+                        "usage": {
+                            "input_tokens": input_tokens,
+                            "output_tokens": output_tokens,
+                        }
+                    }), "responses");
                 }
                 let mut payload = json!({ "output": output_text, "toolActivityCount": total_calls, "toolEvents": tool_events });
                 if let Some(ref req_id) = latest_requirement_id { payload["requirementId"] = json!(req_id); }

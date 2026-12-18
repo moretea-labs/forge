@@ -60,12 +60,17 @@ extension ForgeCommandPaletteOverlay {
         uniquingKeysWith: { first, _ in first }
       )
       let matchingThreads = model.threads.filter { thread in
-        let visible = thread.hasMessages || thread.isPinned == true
+        let visible = thread.hasMessages || thread.isPinned == true || model.isThreadRunning(thread.id)
         if !visible { return false }
         if q.isEmpty { return true }
         let botName = botNameById[thread.botId ?? ForgeBotProfile.defaultId] ?? ""
         return thread.title.localizedCaseInsensitiveContains(q)
           || botName.localizedCaseInsensitiveContains(q)
+      }.sorted { lhs, rhs in
+        if (lhs.isPinned == true) != (rhs.isPinned == true) {
+          return lhs.isPinned == true
+        }
+        return lhs.updatedAt > rhs.updatedAt
       }
       let threadLimit = category == .chats ? 12 : (q.isEmpty ? 5 : 6)
       var seenThreadIds = Set<String>()
@@ -230,8 +235,14 @@ extension ForgeCommandPaletteOverlay {
       }
     }
 
-    if category == .all && q.isEmpty && !model.bots.isEmpty {
-      for bot in model.bots.prefix(3) {
+    if (category == .all || category == .navigation) && !model.bots.isEmpty {
+      let matchingBots = model.bots.filter {
+        q.isEmpty
+          || $0.name.localizedCaseInsensitiveContains(q)
+          || ($0.roleSummary?.localizedCaseInsensitiveContains(q) ?? false)
+      }
+      let botLimit = q.isEmpty ? 3 : 6
+      for bot in matchingBots.prefix(botLimit) {
         items.append(
           CommandPaletteEntry(
             id: "bot.\(bot.id)",
@@ -240,7 +251,7 @@ extension ForgeCommandPaletteOverlay {
             title: bot.name,
             trailingTag: bot.id == model.selectedBotId ? L10n.t("common.current") : bot.roleSummary,
             shortcut: nil,
-            statusDot: bot.id == model.selectedBotId,
+            statusDot: bot.id == model.selectedBotId || model.isBotRunning(bot.id),
             run: {
               model.selectBot(bot.id)
               onSelectDestination(.bot)

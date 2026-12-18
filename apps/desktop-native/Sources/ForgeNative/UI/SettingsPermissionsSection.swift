@@ -16,16 +16,16 @@ struct SettingsPermissionsSection: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       ForgeOpenSection(
-        "当前工作区执行授权策略",
-        subtitle: "与 Bot、扩展详情共享同一权威授权状态；点击状态标签不会隐式扩权。"
+        L10n.t("settings.permissions.workspaceExecutionPolicy"),
+        subtitle: L10n.t("settings.permissions.sharedAuthorityNote")
       ) {
         HStack(spacing: 8) {
-          Button("请求确认") {
+          Button(L10n.t("settings.bot.askConfirmation")) {
             Task { _ = await model.setRepositoryAccessMode("request") }
           }
           .buttonStyle(model.repositoryAccessMode == "request" ? .forgePrimary : .forgeSecondary)
 
-          Button("完全访问") {
+          Button(L10n.t("settings.bot.fullAccess")) {
             Task { _ = await model.setRepositoryAccessMode("full_access") }
           }
           .buttonStyle(
@@ -34,7 +34,7 @@ struct SettingsPermissionsSection: View {
           Spacer()
 
           ForgeMetaBadge(
-            text: model.repositoryAccessMode == "full_access" ? "当前：完全访问" : "当前：请求确认",
+            text: model.repositoryAccessMode == "full_access" ? L10n.t("settings.permissions.currentFullAccess") : L10n.t("settings.permissions.currentAskConfirmation"),
             tone: model.repositoryAccessMode == "full_access" ? .caution : .positive,
             showDot: true
           )
@@ -42,12 +42,12 @@ struct SettingsPermissionsSection: View {
       }
 
       ForgeOpenSection(
-        "工作流权限与动态绑定概览",
-        subtitle: "各工作流包自主声明的权限边界、风险审批门禁与凭据绑定状态（在「工作流」页中按声明动态配置）。",
+        L10n.t("settings.permissions.workflowOverviewTitle"),
+        subtitle: L10n.t("settings.permissions.workflowSummaryDescription"),
         showTopDivider: true
       ) {
         if model.workflowCatalog.isEmpty {
-          ForgeInlineEmptyNotice("当前尚未安装任何工作流包；安装后将在此展示其声明权限与绑定状态。")
+          ForgeInlineEmptyNotice(L10n.t("settings.permissions.noWorkflowsInstalled"))
         } else {
           ForgeListContainer {
             ForEach(Array(model.workflowCatalog.enumerated()), id: \.element.id) { idx, wf in
@@ -60,12 +60,12 @@ struct SettingsPermissionsSection: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(theme.ink.primary.color)
                       ForgeMetaBadge(
-                        text: wf.isActive ? "已启用" : "已停用",
+                        text: wf.isActive ? L10n.t("enum.workflowFilterTab.active") : L10n.t("enum.workflowFilterTab.inactive"),
                         tone: wf.isActive ? .positive : .neutral
                       )
                       if let risk = wf.riskLevel, !risk.isEmpty {
                         ForgeMetaBadge(
-                          text: wf.requiresApproval ? "\(risk) · 需审批" : risk,
+                          text: wf.requiresApproval ? L10n.t("settings.permissions.approvalRequired", "\(risk)") : risk,
                           tone: wf.requiresApproval ? .caution : .neutral
                         )
                       }
@@ -75,7 +75,7 @@ struct SettingsPermissionsSection: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(theme.ink.tertiary.color)
                       if !wf.permissions.isEmpty {
-                        Text("权限：\(wf.permissions.joined(separator: ", "))")
+                        Text(L10n.t("settings.permissions.permissionLabel", "\(wf.permissions.joined(separator: ", "))"))
                           .font(.system(size: 10.5))
                           .foregroundStyle(theme.ink.secondary.color)
                           .lineLimit(1)
@@ -87,14 +87,14 @@ struct SettingsPermissionsSection: View {
 
                   if !wf.bindingsContract.isEmpty {
                     ForgeMetaBadge(
-                      text: "绑定 \(wf.boundCount)/\(wf.bindingsContract.count)",
+                      text: L10n.t("settings.permissions.bindingsCount", "\(wf.boundCount)", "\(wf.bindingsContract.count)"),
                       tone: wf.boundCount >= wf.bindingsContract.filter(\.required).count
                         ? .positive : .caution
                     )
                   }
                   if !wf.configSchema.isEmpty {
                     ForgeMetaBadge(
-                      text: "参数 \(wf.config?.values.count ?? 0)/\(wf.configSchema.count)",
+                      text: L10n.t("settings.permissions.paramsCount", "\(wf.config?.values.count ?? 0)", "\(wf.configSchema.count)"),
                       tone: .neutral
                     )
                   }
@@ -106,12 +106,12 @@ struct SettingsPermissionsSection: View {
       }
 
       ForgeOpenSection(
-        "本地安全配置扫描",
-        subtitle: "检测本机配置文件与仓库中的明文密钥、危险权限放行及未审查暴露面。",
+        L10n.t("settings.permissions.localSecurityScanTitle"),
+        subtitle: L10n.t("settings.permissions.localSecurityScanDesc"),
         showTopDivider: true
       ) {
         HStack(spacing: 10) {
-          Button(model.securityScanLoading ? "扫描中…" : "立即扫描本地安全配置") {
+          Button(model.securityScanLoading ? L10n.t("settings.permissions.scanning") : L10n.t("settings.permissions.runSecurityScan")) {
             Task { await model.runLocalSecurityScan() }
           }
           .buttonStyle(.forgePrimary)
@@ -124,7 +124,7 @@ struct SettingsPermissionsSection: View {
               showDot: true
             )
             Text(
-              "高危 \(report.activeHigh) · 中危 \(report.activeMedium) · 已审查 \(report.reviewedCount) · 检查文件 \(report.existingFileCount)"
+              L10n.t("settings.permissions.scanSummaryCounts", "\(report.activeHigh)", "\(report.activeMedium)", "\(report.reviewedCount)", "\(report.existingFileCount)")
             )
             .font(.system(size: 11, design: .monospaced))
             .foregroundStyle(theme.ink.secondary.color)
@@ -140,7 +140,7 @@ struct SettingsPermissionsSection: View {
 
         if let report = model.securityScanReport {
           if report.activeFindings.isEmpty {
-            ForgeInlineEmptyNotice("未发现未处理的风险项。")
+            ForgeInlineEmptyNotice(L10n.t("settings.permissions.noUnresolvedRisks"))
           } else {
             ForgeListContainer {
               ForEach(Array(report.activeFindings.enumerated()), id: \.element.id) { idx, finding in

@@ -17,7 +17,7 @@ struct BrowserStorageInspectorButton: View {
         .background(theme.surfaces.controlSecondary.color.opacity(0.75), in: Capsule())
     }
     .buttonStyle(.plain)
-    .help("查看当前页面 Cookie 与 LocalStorage")
+    .help(L10n.t("browser.storage.tooltip"))
     .popover(isPresented: $shown, arrowEdge: .bottom) {
       BrowserStorageInspectorContent(store: store)
     }
@@ -71,11 +71,11 @@ private struct BrowserStorageInspectorContent: View {
             .frame(width: 24, height: 24)
         }
         .buttonStyle(.plain)
-        .help("刷新")
+        .help(L10n.t("common.refresh"))
       }
 
       if let domain = activeDomain {
-        Text("域名：\(domain) · 环境：\(store.activeTab?.profile ?? store.activeProfile)")
+        Text(L10n.t("browser.storage.domainProfile", "\(domain)", "\(store.activeTab?.profile ?? store.activeProfile)"))
           .font(.system(size: 10.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
@@ -83,7 +83,7 @@ private struct BrowserStorageInspectorContent: View {
       HStack(spacing: 6) {
         ForgeIcon(systemName: "magnifyingglass", size: 11)
           .foregroundStyle(theme.ink.tertiary.color)
-        TextField("筛选名称、键或值…", text: $filterQuery)
+        TextField(L10n.t("browser.storage.filterPlaceholder"), text: $filterQuery)
           .textFieldStyle(.plain)
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.primary.color)
@@ -103,7 +103,7 @@ private struct BrowserStorageInspectorContent: View {
         theme.surfaces.controlSecondary.color.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
 
       if loading {
-        Text("读取中…")
+        Text(L10n.t("browser.storage.loading"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
           .padding(.vertical, 8)
@@ -143,7 +143,7 @@ private struct BrowserStorageInspectorContent: View {
   private var cookiesList: some View {
     let matched = filteredCookies
     if matched.isEmpty {
-      Text(cookies.isEmpty ? "当前域名下暂无 Cookie。" : "未找到匹配的 Cookie。")
+      Text(cookies.isEmpty ? L10n.t("browser.storage.emptyCookies") : L10n.t("browser.storage.noMatchingCookies"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.vertical, 8)
@@ -185,7 +185,7 @@ private struct BrowserStorageInspectorContent: View {
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help(copiedId == copyId ? "已复制" : "复制值")
+              .help(copiedId == copyId ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
               Button {
                 Task {
                   _ = await store.deleteCookie(
@@ -199,7 +199,7 @@ private struct BrowserStorageInspectorContent: View {
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help("删除 Cookie")
+              .help(L10n.t("browser.storage.deleteCookie"))
             }
             .padding(8)
             .background(
@@ -216,7 +216,7 @@ private struct BrowserStorageInspectorContent: View {
   private var storageList: some View {
     let matched = filteredStorageEntries
     if matched.isEmpty {
-      Text(storageEntries.isEmpty ? "当前页面暂无 LocalStorage 键值。" : "未找到匹配的键值。")
+      Text(storageEntries.isEmpty ? L10n.t("browser.storage.emptyLocalStorage") : L10n.t("browser.storage.noMatchingKeys"))
         .font(.system(size: 11.5))
         .foregroundStyle(theme.ink.tertiary.color)
         .padding(.vertical, 8)
@@ -247,7 +247,7 @@ private struct BrowserStorageInspectorContent: View {
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help(copiedId == copyId ? "已复制" : "复制值")
+              .help(copiedId == copyId ? L10n.t("botAssistantRow.copied") : L10n.t("browser.storage.copyValue"))
               Button {
                 guard let tabId = store.activeTab?.id else { return }
                 Task {
@@ -261,7 +261,7 @@ private struct BrowserStorageInspectorContent: View {
                   .frame(width: 22, height: 22)
               }
               .buttonStyle(.plain)
-              .help("删除键值")
+              .help(L10n.t("browser.storage.deleteKey"))
             }
             .padding(8)
             .background(

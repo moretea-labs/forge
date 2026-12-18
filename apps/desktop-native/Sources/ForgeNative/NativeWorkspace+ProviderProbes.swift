@@ -93,17 +93,17 @@ extension NativeWorkspace {
       let id = selectedThreadId,
       let thread = threads.first(where: { $0.id == id })
     else {
-      if task.isEmpty { self.error = "先在输入框写下要交给 Agent Profile 分析的任务。" }
+      if task.isEmpty { self.error = L10n.t("workspace.providerProbe.enterTaskFirst") }
       return
     }
     guard currentAgentProfiles.contains(where: { $0.id == profile.id }) else {
-      self.error = "这个 Agent Profile 已不在当前项目上下文，请刷新后重试。"
+      self.error = L10n.t("workspace.providerProbe.profileNotInContext")
       return
     }
     let provider = selectedProvider
     let model = selectedApiModel
     guard Self.matchesExternalProvider(provider), selectedProviderReady, !model.isEmpty else {
-      self.error = "Agent Profile 咨询需要当前已配置并可用的 API Provider。"
+      self.error = L10n.t("workspace.providerProbe.requiresApiProvider")
       return
     }
 
@@ -121,7 +121,7 @@ extension NativeWorkspace {
       status: "running",
       phase: "thinking",
       toolActivityCount: 0,
-      lastActivity: "Agent \(profile.name) 正在独立分析（无工具）",
+      lastActivity: L10n.t("workspace.providerProbe.agentAnalyzingNoTools", "\(profile.name)"),
       startedAt: nil,
       updatedAt: nil,
       events: []
@@ -176,7 +176,7 @@ extension NativeWorkspace {
       }
       self.error = nil
     } catch {
-      self.error = "Agent Profile 咨询失败：\(error.localizedDescription)"
+      self.error = L10n.t("workspace.providerProbe.consultFailed", "\(error.localizedDescription)")
     }
   }
 }

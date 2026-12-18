@@ -6,7 +6,7 @@ extension AutomationWorkspaceStore {
     switch trigger["type"] as? String ?? "manual" {
     case "interval":
       let minutes = (trigger["everyMinutes"] as? NSNumber)?.intValue
-      return minutes.map { "每 \($0) 分钟" } ?? "定时间隔"
+      return minutes.map { L10n.t("automation.schedule.everyMinutes", "\($0)") } ?? L10n.t("automation.schedule.trigger.interval")
     case "cron":
       let expression = trigger["cronExpression"] as? String ?? "Cron"
       if let timezone = trigger["timezone"] as? String, !timezone.isEmpty {
@@ -14,16 +14,16 @@ extension AutomationWorkspaceStore {
       }
       return expression
     case "calendar":
-      return trigger["calendarAt"] as? String ?? "指定时间"
+      return trigger["calendarAt"] as? String ?? L10n.t("automation.schedule.trigger.scheduledTime")
     case "condition":
-      return (trigger["condition"] as? [String: Any])?["kind"] as? String ?? "条件触发"
+      return (trigger["condition"] as? [String: Any])?["kind"] as? String ?? L10n.t("automation.schedule.trigger.condition")
     case "repository-event":
-      return trigger["eventName"] as? String ?? "仓库事件"
+      return trigger["eventName"] as? String ?? L10n.t("automation.schedule.trigger.repoEvent")
     case "dependency-checkpoint":
       let ids = trigger["dependencyJobIds"] as? [String] ?? []
-      return ids.isEmpty ? "依赖完成" : "依赖 \(ids.count) 个任务"
+      return ids.isEmpty ? L10n.t("automation.schedule.trigger.dependencyCompleted") : L10n.t("automation.schedule.dependsOnCount", "\(ids.count)")
     default:
-      return "手动"
+      return L10n.t("automation.schedule.trigger.manual")
     }
   }
 
@@ -58,17 +58,17 @@ extension AutomationWorkspaceStore {
   ) -> String? {
     if action == .trigger {
       return receipt["occurrence"] as? [String: Any] == nil
-        ? "Scheduler 未产生执行实例。请核对任务条件与权威状态，不要当作运行成功。"
+        ? L10n.t("automation.schedule.noExecutionInstance")
         : nil
     }
     guard let updated = refreshed.first(where: { $0.scheduleId == scheduleId }) else {
-      return "操作回执已返回，但刷新列表没有找到该任务，请检查 Scheduler 状态。"
+      return L10n.t("automation.schedule.missingAfterReceipt")
     }
     if action == .pause && updated.enabled {
-      return "暂停操作后任务仍显示已启用，请检查 Scheduler 状态。"
+      return L10n.t("automation.schedule.pauseStillEnabled")
     }
     if action == .resume && !updated.enabled {
-      return "恢复操作后任务仍显示已暂停，请检查 Scheduler 状态。"
+      return L10n.t("automation.schedule.resumeStillPaused")
     }
     return nil
   }
@@ -186,7 +186,7 @@ extension AutomationWorkspaceStore {
       guard isStillActive(repoId) else { return }
       // A transport failure after admission is not evidence that an
       // effect was skipped. Never automatically retry the operation.
-      schedulesError = "无法确认任务操作结果：\(error.localizedDescription)。请刷新定时任务核对后再操作。"
+      schedulesError = L10n.t("automation.schedule.unconfirmedTaskOperation", "\(error.localizedDescription)")
     }
   }
 
@@ -254,7 +254,7 @@ extension AutomationWorkspaceStore {
       }),
       beginScheduleControl(repoId: targetRepoId)
     else {
-      return "当前没有可用的项目上下文或任务正在操作中。"
+      return L10n.t("automation.schedule.noContextOrBusy")
     }
     let generation = scheduleRequestGeneration
     defer { finishScheduleControl(repoId: targetRepoId) }
@@ -268,7 +268,7 @@ extension AutomationWorkspaceStore {
         ])
       let value = try await ForgeBridge.request("read_project_schedules", ["repoId": targetRepoId])
       let refreshed = Self.projectScheduleRows(value, repoId: targetRepoId)
-      guard generation == scheduleRequestGeneration else { return "任务列表已切换，请刷新核对结果。" }
+      guard generation == scheduleRequestGeneration else { return L10n.t("automation.schedule.listSwitchedRefresh") }
       let otherRepos = schedules.filter { $0.repoId != nil && $0.repoId != targetRepoId }
       schedules = refreshed + otherRepos
       let warning = Self.scheduleOutcomeWarning(
@@ -280,7 +280,7 @@ extension AutomationWorkspaceStore {
       schedulesError = warning
       return warning
     } catch {
-      let message = "无法确认操作结果，请刷新核对后再操作。\(error.localizedDescription)"
+      let message = L10n.t("automation.schedule.unconfirmedOperation", "\(error.localizedDescription)")
       if generation == scheduleRequestGeneration { schedulesError = message }
       return message
     }

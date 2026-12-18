@@ -149,13 +149,13 @@ extension NativeWorkspace {
     _ projectId: String, repositoryId requestedRepoId: String? = nil, projectScope: Bool = false
   ) async {
     guard !busy else {
-      error = "请先停止正在运行的会话，再切换项目。"
+      error = L10n.t("workspace.project.stopSessionBeforeSwitch")
       return
     }
     guard let project = semanticProjects.first(where: { $0.projectId == projectId }),
       project.status == "active"
     else {
-      error = "项目已归档、不存在或尚未加载，请刷新项目列表。"
+      error = L10n.t("workspace.project.archivedOrNotLoaded")
       return
     }
     let targetRepoId = Self.projectRepositorySelection(
@@ -163,7 +163,7 @@ extension NativeWorkspace {
       availableRepoIds: project.repositoryIds, projectScope: projectScope
     )
     if let requestedRepoId, targetRepoId != requestedRepoId {
-      error = "该仓库不属于所选项目。"
+      error = L10n.t("workspace.project.repoNotInProject")
       return
     }
     // A Project placement is a semantic task scope. A registered repository
@@ -243,21 +243,21 @@ extension NativeWorkspace {
 
   func createSemanticProject(displayName: String, repositoryId: String? = nil) async -> Bool {
     guard !busy else {
-      error = "请先停止正在运行的会话。"
+      error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return false
     }
     let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else {
-      error = "项目名称不能为空。"
+      error = L10n.t("workspace.project.nameRequired")
       return false
     }
     if let repositoryId {
       guard projects.contains(where: { $0.repoId == repositoryId }) else {
-        error = "所选仓库当前不可用，请刷新仓库列表。"
+        error = L10n.t("workspace.project.repoUnavailable")
         return false
       }
       guard !semanticProjects.contains(where: { $0.repositoryIds.contains(repositoryId) }) else {
-        error = "该仓库已关联到其他项目，请选择未关联的仓库。"
+        error = L10n.t("workspace.project.repoBoundElsewhere")
         return false
       }
     }
@@ -284,8 +284,8 @@ extension NativeWorkspace {
         }
         error =
           repositoryId == nil
-          ? "项目已创建，但尚未从项目列表确认。请刷新核对，不要重复创建。"
-          : "项目已创建，但仓库关联尚未从项目列表确认。请刷新核对，不要重复创建。"
+          ? L10n.t("workspace.project.createdListPending")
+          : L10n.t("workspace.project.createdRepoLinkPending")
         return true
       }
 
@@ -296,7 +296,7 @@ extension NativeWorkspace {
       }
       return true
     } catch {
-      self.error = "项目创建未确认：\(error.localizedDescription)"
+      self.error = L10n.t("workspace.project.creationUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -308,7 +308,7 @@ extension NativeWorkspace {
       displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true,
       displayName != nil || status != nil
     else {
-      error = "无法确认项目修改内容或版本。"
+      error = L10n.t("workspace.project.updateVersionUnconfirmed")
       return false
     }
     var arguments: [String: Any] = ["projectId": projectId, "expectedRevision": expectedRevision]
@@ -333,7 +333,7 @@ extension NativeWorkspace {
       Task { await refreshSemanticProjects() }
       return true
     } catch {
-      self.error = "项目修改未确认：\(error.localizedDescription)"
+      self.error = L10n.t("workspace.project.updateUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }

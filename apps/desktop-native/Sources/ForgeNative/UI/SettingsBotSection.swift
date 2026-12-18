@@ -11,7 +11,7 @@ struct ForgeMascotPickerGallery: View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 3) {
         HStack {
-          Text("默认机器人动效与图标")
+          Text(L10n.t("settings.bot.defaultAnimationAndIcon"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           Spacer()
@@ -19,7 +19,7 @@ struct ForgeMascotPickerGallery: View {
             .font(.system(size: 12))
             .foregroundStyle(theme.ink.tertiary.color)
         }
-        Text("作用于应用图标、菜单栏及未单独配置的 Bot；可在「Bot 协作」中为单个 Bot 覆盖形象。")
+        Text(L10n.t("settings.bot.defaultAvatarDescription"))
           .font(.system(size: 11.5))
           .foregroundStyle(theme.ink.tertiary.color)
       }
@@ -125,7 +125,7 @@ struct SettingsBotSection: View {
     VStack(alignment: .leading, spacing: 26) {
       VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 10) {
-          Text("Bot 实例管理")
+          Text(L10n.t("settings.bot.instanceManagement"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
           ForgeMetaBadge(text: "\(bots.count)", tone: .neutral)
@@ -135,7 +135,7 @@ struct SettingsBotSection: View {
           } label: {
             HStack(spacing: 5) {
               ForgeIcon(.plus, size: ForgeRhythm.compactIconSize)
-              Text("新建 Bot")
+              Text(L10n.t("sidebar.createBot"))
             }
           }
           .buttonStyle(.forgeSecondary)
@@ -175,10 +175,10 @@ struct SettingsBotSection: View {
                       .lineLimit(1)
 
                     if isSelected {
-                      ForgeMetaBadge(text: "当前", tone: .positive, showDot: true)
+                      ForgeMetaBadge(text: L10n.t("common.current"), tone: .positive, showDot: true)
                     }
                     if bot.isDefault {
-                      ForgeMetaBadge(text: "默认", tone: .neutral)
+                      ForgeMetaBadge(text: L10n.t("browser.profile.default"), tone: .neutral)
                     }
                     if let role = bot.roleSummary, !role.isEmpty {
                       ForgeMetaBadge(text: role, tone: .neutral)
@@ -190,7 +190,7 @@ struct SettingsBotSection: View {
                   }
 
                   HStack(spacing: 8) {
-                    Text("\(threadCount) 个对话")
+                    Text(L10n.t("settings.bot.conversationsCount", "\(threadCount)"))
                       .font(.system(size: 11.5))
                       .foregroundStyle(theme.ink.tertiary.color)
                     if let modelName = bot.defaultModel, !modelName.isEmpty {
@@ -208,7 +208,7 @@ struct SettingsBotSection: View {
                         .lineLimit(1)
                     }
                     if pendingCount > 0 {
-                      ForgeMetaBadge(text: "\(pendingCount) 待确认", tone: .caution)
+                      ForgeMetaBadge(text: L10n.t("settings.bot.pendingApprovalCount", "\(pendingCount)"), tone: .caution)
                     }
                   }
                 }
@@ -216,7 +216,7 @@ struct SettingsBotSection: View {
                 Spacer(minLength: 8)
 
                 if !isSelected {
-                  Button("切换") {
+                  Button(L10n.t("settings.bot.switchBot")) {
                     model.selectBot(bot.id)
                   }
                   .buttonStyle(.forgeGhost)
@@ -231,17 +231,17 @@ struct SettingsBotSection: View {
                     .forgeHoverFill(cornerRadius: 7)
                 }
                 .buttonStyle(.plain)
-                .help("配置 Bot 形象、提示词与默认模型")
+                .help(L10n.t("settings.bot.configurePromptAndModel"))
                 .accessibilityIdentifier("settings.bot.edit.\(bot.id)")
 
                 if !bot.isDefault && bots.count > 1 {
                   if pendingDeleteBotId == bot.id {
-                    Button("确认删除") {
+                    Button(L10n.t("botManagement.confirmDelete")) {
                       _ = model.deleteBot(bot.id)
                       pendingDeleteBotId = nil
                     }
                     .buttonStyle(.forgeDestructive)
-                    Button("取消") {
+                    Button(L10n.t("browser.tab.cancel")) {
                       pendingDeleteBotId = nil
                     }
                     .buttonStyle(.forgeGhost)
@@ -255,7 +255,7 @@ struct SettingsBotSection: View {
                         .forgeHoverFill(cornerRadius: 7)
                     }
                     .buttonStyle(.plain)
-                    .help("删除 Bot（非空对话将归入默认助手）")
+                    .help(L10n.t("settings.bot.deleteBotHelp"))
                   }
                 }
               }
@@ -269,7 +269,7 @@ struct SettingsBotSection: View {
         .frame(height: 0.5)
 
       HStack(spacing: 16) {
-        Text("默认模式")
+        Text(L10n.t("settings.bot.defaultMode"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
@@ -288,19 +288,19 @@ struct SettingsBotSection: View {
         Text("⌥Space")
           .font(.system(size: 11.5, design: .monospaced))
           .foregroundStyle(theme.ink.tertiary.color)
-        Button("打开") {
+        Button(L10n.t("extension.renderer.open")) {
           ForgeWindowRouter.shared.send(.openBotSpotlight)
         }
         .buttonStyle(.forgeSecondary)
       }
 
       HStack(spacing: 16) {
-        Text("外部授权")
+        Text(L10n.t("settings.bot.externalAuthorization"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         ForgeMetaBadge(
-          text: projectCatalogStore.repositoryAccessMode == "full_access" ? "完全访问" : "请求确认",
+          text: projectCatalogStore.repositoryAccessMode == "full_access" ? L10n.t("settings.bot.fullAccess") : L10n.t("settings.bot.askConfirmation"),
           tone: projectCatalogStore.repositoryAccessMode == "full_access" ? .caution : .positive
         )
       }
@@ -338,12 +338,12 @@ struct SettingsBotSection: View {
     guard let overrides = bot.expertise, !overrides.isEmpty else { return nil }
     let preferred = ForgeExpertise.allCases.filter { overrides[$0.rawValue] == .preferred }
     if !preferred.isEmpty {
-      return "优先：\(preferred.map(\.title).joined(separator: "·"))"
+      return L10n.t("settings.bot.preferredModel", "\(preferred.map(\.title).joined(separator: "·"))")
     }
     let activeCount = ForgeExpertise.allCases.filter {
       bot.effectiveExpertisePreference(for: $0) != .manual
     }.count
-    return activeCount == 0 ? "专业方法：仅手动" : "专业方法：\(activeCount) 项"
+    return activeCount == 0 ? L10n.t("settings.bot.methodsManualOnly") : L10n.t("settings.bot.methodsCount", "\(activeCount)")
   }
 
   private func botExpertiseTooltip(for bot: ForgeBotProfile) -> String {

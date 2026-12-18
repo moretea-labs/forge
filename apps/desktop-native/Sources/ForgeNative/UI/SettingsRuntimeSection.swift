@@ -29,18 +29,18 @@ struct SettingsRuntimeSection: View {
       localDatabaseSection
       mcpServiceSection
       ForgeOpenSection(
-        "本地运行环境与连接",
-        subtitle: "展示当前 Forge Controller 运行状态、隧道健康度与自愈修复。"
+        L10n.t("settings.runtime.environmentAndConnection"),
+        subtitle: L10n.t("settings.runtime.sectionSubtitle")
       ) {
         ForgeListContainer {
           ForgeListRow {
             HStack {
-              Text("运行状态")
+              Text(L10n.t("settings.runtime.runtimeStatus"))
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
               ForgeMetaBadge(
-                text: model.runtimeStatus?.label ?? "未读取",
+                text: model.runtimeStatus?.label ?? L10n.t("settings.runtime.notLoaded"),
                 tone: (model.runtimeStatus?.ready == true) ? .positive : .neutral,
                 showDot: true
               )
@@ -54,7 +54,7 @@ struct SettingsRuntimeSection: View {
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
                 ForgeMetaBadge(
-                  text: conn.controller.ready ? "就绪" : "未就绪",
+                  text: conn.controller.ready ? L10n.t("botInspectorCapabilities.ready") : L10n.t("plugin.service.notReady"),
                   tone: conn.controller.ready ? .positive : .caution,
                   showDot: true
                 )
@@ -67,7 +67,7 @@ struct SettingsRuntimeSection: View {
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
                 ForgeMetaBadge(
-                  text: conn.tunnel.ready ? "就绪" : "未连接",
+                  text: conn.tunnel.ready ? L10n.t("botInspectorCapabilities.ready") : L10n.t("settings.localVault.disconnected"),
                   tone: conn.tunnel.ready ? .positive : .neutral,
                   showDot: true
                 )
@@ -84,20 +84,20 @@ struct SettingsRuntimeSection: View {
         }
 
         HStack(spacing: 8) {
-          Button("刷新状态") {
+          Button(L10n.t("settings.localVault.refreshStatus")) {
             Task { await model.loadRuntimePage() }
           }
           .buttonStyle(.forgeSecondary)
           .disabled(model.runtimeLoading)
 
-          Button(model.runtimeLoading ? "诊断中…" : "运行诊断") {
+          Button(model.runtimeLoading ? L10n.t("settings.runtime.diagnosing") : L10n.t("settings.runtime.runDiagnostics")) {
             Task { await model.diagnoseRuntime() }
           }
           .buttonStyle(.forgeSecondary)
           .disabled(model.runtimeLoading)
 
           if model.connectionStatus?.repairAvailable == true {
-            Button(model.connectionStatus?.repairLabel ?? "修复连接") {
+            Button(model.connectionStatus?.repairLabel ?? L10n.t("settings.runtime.repairConnection")) {
               Task { await model.repairControllerConnection() }
             }
             .buttonStyle(.forgePrimary)
@@ -109,7 +109,7 @@ struct SettingsRuntimeSection: View {
 
       if let diag = model.runtimeDiagnostics {
         ForgeOpenSection(
-          "诊断探针结果（通过 \(diag.passed) / 失败 \(diag.failed)）",
+          L10n.t("settings.runtime.diagnosticProbeResult", "\(diag.passed)", "\(diag.failed)"),
           showTopDivider: true
         ) {
           ForgeListContainer {
@@ -121,7 +121,7 @@ struct SettingsRuntimeSection: View {
                     .foregroundStyle(theme.ink.primary.color)
                   Spacer()
                   ForgeMetaBadge(
-                    text: probe.ok ? "通过" : "失败",
+                    text: probe.ok ? L10n.t("settings.runtime.passed") : L10n.t("designSystem.status.failed"),
                     tone: probe.ok ? .positive : .caution,
                     showDot: true
                   )
@@ -155,19 +155,19 @@ struct SettingsRuntimeSection: View {
 
   private var runtimeCleanupSection: some View {
     ForgeOpenSection(
-      "本地运行环境清理",
-      subtitle: "扫描并安全清理当前工作区的临时目录、已结束任务、旧版运行记录与历史提醒。",
+      L10n.t("settings.runtime.cleanupTitle"),
+      subtitle: L10n.t("settings.runtime.cleanupDescription"),
       showTopDivider: true
     ) {
       HStack(spacing: 8) {
-        Button(cleanupLoading ? "扫描中…" : "扫描可清理项") {
+        Button(cleanupLoading ? L10n.t("settings.permissions.scanning") : L10n.t("settings.runtime.scanCleanableItems")) {
           Task { await previewRuntimeCleanup() }
         }
         .buttonStyle(.forgeSecondary)
         .disabled(cleanupLoading || model.repoId == nil)
 
         if cleanupSafeCount > 0 {
-          Button("清理安全项（\(cleanupSafeCount)）") {
+          Button(L10n.t("settings.runtime.cleanSafeItemsCount", "\(cleanupSafeCount)")) {
             Task { await applyRuntimeCleanup() }
           }
           .buttonStyle(.forgeDestructive)
@@ -177,7 +177,7 @@ struct SettingsRuntimeSection: View {
         if cleanupTotalCount > 0 {
           let formattedSize = ByteCountFormatter.string(
             fromByteCount: cleanupBytes, countStyle: .file)
-          Text("共 \(cleanupTotalCount) 项 · 可安全清理 \(cleanupSafeCount) 项（\(formattedSize)）")
+          Text(L10n.t("settings.runtime.cleanupSummary", "\(cleanupTotalCount)", "\(cleanupSafeCount)", "\(formattedSize)"))
             .font(.system(size: 11, design: .monospaced))
             .foregroundStyle(theme.ink.secondary.color)
         }
@@ -196,7 +196,7 @@ struct SettingsRuntimeSection: View {
             .font(.system(size: 11.5))
             .foregroundStyle(theme.semantic.decision.color)
           Spacer()
-          Button("重试") {
+          Button(L10n.t("task.action.retry")) {
             Task { await previewRuntimeCleanup() }
           }
           .buttonStyle(.forgeGhost)
@@ -226,7 +226,7 @@ struct SettingsRuntimeSection: View {
                 }
                 Spacer()
                 ForgeMetaBadge(
-                  text: item.safe ? "可安全清理" : "占用中",
+                  text: item.safe ? L10n.t("settings.runtime.safeToClean") : L10n.t("settings.runtime.inUse"),
                   tone: item.safe ? .positive : .caution
                 )
               }
@@ -275,10 +275,10 @@ struct SettingsRuntimeSection: View {
           ?? kind
         let kindLabel: String = {
           switch kind {
-          case "temp_dir": return "临时目录"
+          case "temp_dir": return L10n.t("settings.runtime.tempDirectory")
           case "local_job": return "Local Job"
           case "legacy_run": return "Legacy Run"
-          case "attention_marker": return "历史提醒"
+          case "attention_marker": return L10n.t("settings.runtime.pastReminders")
           default: return kind
           }
         }()
@@ -288,14 +288,14 @@ struct SettingsRuntimeSection: View {
         )
       }
       if cleanupCandidates.isEmpty {
-        cleanupNotice = "当前工作区运行环境很干净，没有可清理的冗余项。"
+        cleanupNotice = L10n.t("settings.runtime.workspaceClean")
       }
     } catch {
       let message = error.localizedDescription
       cleanupError =
         message.contains("TOOL_NOT_FOUND")
-        ? "当前运行时版本未开放本地清理扫描接口。"
-        : "扫描失败：\(message)"
+        ? L10n.t("settings.runtime.cleanupScanUnavailable")
+        : L10n.t("historyCleanup.scanFailed", "\(message)")
     }
   }
 
@@ -325,8 +325,8 @@ struct SettingsRuntimeSection: View {
       let failed = raw["failed"] as? Int ?? 0
       cleanupNotice =
         failed > 0
-        ? "清理完成：已移除 \(removed) 项，\(failed) 项未能清理。"
-        : "清理完成：已安全移除 \(removed) 项冗余运行数据。"
+        ? L10n.t("settings.runtime.cleanupCompletedPartial", "\(removed)", "\(failed)")
+        : L10n.t("settings.runtime.cleanupCompletedAll", "\(removed)")
       cleanupCandidates = []
       cleanupSafeCount = 0
       cleanupTotalCount = 0
@@ -335,8 +335,8 @@ struct SettingsRuntimeSection: View {
       let message = error.localizedDescription
       cleanupError =
         message.contains("TOOL_NOT_FOUND")
-        ? "当前运行时版本未开放本地清理执行接口。"
-        : "执行清理失败：\(message)"
+        ? L10n.t("settings.runtime.cleanupExecuteUnavailable")
+        : L10n.t("settings.runtime.cleanupFailed", "\(message)")
     }
   }
 }
@@ -348,19 +348,19 @@ private struct SettingsBuiltInBrowserSection: View {
 
   var body: some View {
     ForgeOpenSection(
-      "内置浏览器（WKWebView 宿主）",
-      subtitle: "免接管本地 WKWebView 引擎（client_webview_preferred），遇到文件上传或受限能力时自动回退至后台 Playwright。",
+      L10n.t("settings.runtime.embeddedBrowserTitle"),
+      subtitle: L10n.t("settings.runtime.wkWebViewEngineDesc"),
       showTopDivider: true
     ) {
       ForgeListContainer {
         ForgeListRow {
           HStack {
-            Text("本地 RPC 宿主")
+            Text(L10n.t("settings.runtime.localRpcHost"))
               .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
             ForgeMetaBadge(
-              text: store.rpcPort.map { "已就绪 · 127.0.0.1:\($0)" } ?? "未启动",
+              text: store.rpcPort.map { L10n.t("settings.runtime.readyOnLocalPort", "\($0)") } ?? L10n.t("settings.runtime.mcp.notRunning"),
               tone: store.rpcPort != nil ? .positive : .neutral,
               showDot: true
             )
@@ -369,10 +369,10 @@ private struct SettingsBuiltInBrowserSection: View {
         ForgeListRow {
           HStack {
             VStack(alignment: .leading, spacing: 2) {
-              Text("默认优先使用内置浏览器")
+              Text(L10n.t("settings.runtime.preferBuiltInBrowser"))
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.ink.primary.color)
-              Text("开启后常规浏览任务静默走内置 WKWebView，不打扰 Chrome / Vivaldi")
+              Text(L10n.t("settings.runtime.silentWkWebViewToggleDesc"))
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.secondary.color)
             }
@@ -387,11 +387,11 @@ private struct SettingsBuiltInBrowserSection: View {
         }
         ForgeListRow(showDivider: store.pendingHandoffCount > 0) {
           HStack {
-            Text("活跃标签页 / 隔离环境")
+            Text(L10n.t("settings.runtime.activeTabsAndIsolation"))
               .font(.system(size: 12.5))
               .foregroundStyle(theme.ink.secondary.color)
             Spacer()
-            Text("\(store.tabs.count) 个标签页 · Profile: \(store.activeProfile)")
+            Text(L10n.t("settings.runtime.tabsAndProfile", "\(store.tabs.count)", "\(store.activeProfile)"))
               .font(.system(size: 12).monospacedDigit())
               .foregroundStyle(theme.ink.primary.color)
           }
@@ -399,12 +399,12 @@ private struct SettingsBuiltInBrowserSection: View {
         if store.pendingHandoffCount > 0 {
           ForgeListRow(showDivider: false) {
             HStack {
-              Text("待人工接管")
+              Text(L10n.t("settings.runtime.awaitingTakeover"))
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
               ForgeMetaBadge(
-                text: "\(store.pendingHandoffCount) 个等待操作",
+                text: L10n.t("settings.runtime.pendingActionsCount", "\(store.pendingHandoffCount)"),
                 tone: .caution,
                 showDot: true
               )
@@ -414,12 +414,12 @@ private struct SettingsBuiltInBrowserSection: View {
       }
 
       HStack(spacing: 8) {
-        Button("打开右侧浏览器栏 (⌘⇧B)") {
+        Button(L10n.t("settings.runtime.openRightBrowserPane")) {
           ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open))
         }
         .buttonStyle(.forgeSecondary)
 
-        Button("全屏打开 (⌘⌥B)") {
+        Button(L10n.t("settings.runtime.openFullScreenBrowser")) {
           ForgeWindowRouter.shared.navigate(to: DetaillessDestination.browser)
         }
         .buttonStyle(.forgeSecondary)

@@ -103,12 +103,12 @@ struct BotEditorSheet: View {
   }
 
   private var selectedProviderTitle: String {
-    if defaultProvider.isEmpty { return "跟随全局默认" }
+    if defaultProvider.isEmpty { return L10n.t("botManagement.followGlobalDefault") }
     return availableProviders.first(where: { $0.id == defaultProvider })?.label ?? defaultProvider
   }
 
   private var selectedWorkspaceTitle: String {
-    if defaultRepoId.isEmpty { return "不绑定工作区" }
+    if defaultRepoId.isEmpty { return L10n.t("botManagement.noWorkspaceBound") }
     if let proj = input.projects.first(where: { $0.repoId == defaultRepoId }) {
       return ForgeProjectMetadataStore.shared.effectiveName(for: proj)
     }
@@ -116,8 +116,8 @@ struct BotEditorSheet: View {
   }
 
   private var boundWorkspacesTitle: String {
-    if boundWorkspaceIds.isEmpty { return "全部可用" }
-    return "已选 \(boundWorkspaceIds.count) 个"
+    if boundWorkspaceIds.isEmpty { return L10n.t("botManagement.allAvailable") }
+    return L10n.t("botManagement.selectedCount", "\(boundWorkspaceIds.count)")
   }
 
   var body: some View {
@@ -125,23 +125,23 @@ struct BotEditorSheet: View {
       HStack(spacing: 12) {
         ForgeBotMascotView(isTyping: false, overrideStyle: mascotStyle, scale: 0.28)
           .frame(width: 24, height: 24)
-        Text(isEditing ? "编辑 · \(editingBot?.name ?? "")" : "新建 Bot")
+        Text(isEditing ? L10n.t("botManagement.editBotTitle", "\(editingBot?.name ?? "")") : L10n.t("sidebar.createBot"))
           .font(.system(size: 14.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
           .lineLimit(1)
         Spacer()
-        Button("取消") {
+        Button(L10n.t("browser.tab.cancel")) {
           onDismiss()
         }
         .buttonStyle(.forgeGhost)
         .keyboardShortcut(.cancelAction)
 
-        Button(isEditing ? "保存" : "创建") {
+        Button(isEditing ? L10n.t("botManagement.save") : L10n.t("botManagement.create")) {
           saveAndClose()
         }
         .buttonStyle(.forgePrimary)
         .keyboardShortcut(.return, modifiers: .command)
-        .help(isEditing ? "保存 (⌘↩)" : "创建 (⌘↩)")
+        .help(isEditing ? L10n.t("botManagement.saveShortcut") : L10n.t("botManagement.createShortcut"))
         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isEditing)
       }
       .padding(.horizontal, 18)
@@ -155,10 +155,10 @@ struct BotEditorSheet: View {
         VStack(alignment: .leading, spacing: 18) {
           HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-              Text("名称")
+              Text(L10n.t("botManagement.name"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
-              TextField("如：代码架构、生活助手", text: $name)
+              TextField(L10n.t("botManagement.tagPlaceholder"), text: $name)
                 .textFieldStyle(.plain)
                 .focused($nameFocused)
                 .font(.system(size: 13))
@@ -175,10 +175,10 @@ struct BotEditorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-              Text("定位标签")
+              Text(L10n.t("botManagement.roleTag"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
-              TextField("可选（如：只读审查）", text: $roleSummary)
+              TextField(L10n.t("botManagement.optionalReadOnlyReview"), text: $roleSummary)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
@@ -196,7 +196,7 @@ struct BotEditorSheet: View {
           }
 
           VStack(alignment: .leading, spacing: 8) {
-            Text("形象动效")
+            Text(L10n.t("botManagement.avatarAnimation"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
 
@@ -250,11 +250,11 @@ struct BotEditorSheet: View {
 
           VStack(alignment: .leading, spacing: 6) {
             HStack {
-              Text("专属提示词")
+              Text(L10n.t("expertise.customPrompt"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
-              ForgeMetaBadge(text: "按 Bot 隔离", tone: .neutral)
+              ForgeMetaBadge(text: L10n.t("botManagement.isolatedPerBot"), tone: .neutral)
             }
             ZStack(alignment: .topLeading) {
               TextEditor(text: $systemInstructions)
@@ -264,7 +264,7 @@ struct BotEditorSheet: View {
                 .padding(8)
                 .frame(minHeight: 88, maxHeight: 132)
               if systemInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("设置此 Bot 的独立人设、回复风格或工作约束（仅对当前 Bot 生效）…")
+                Text(L10n.t("botManagement.personaPlaceholder"))
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.ink.tertiary.color)
                   .padding(.horizontal, 13)
@@ -294,15 +294,15 @@ struct BotEditorSheet: View {
 
           HStack(spacing: 16) {
             HStack(spacing: 8) {
-              Text("默认模型")
+              Text(L10n.t("botManagement.defaultModel"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
               ForgeFlatMenuTrigger(
                 systemName: nil,
-                helpText: "为该 Bot 指定默认模型与服务",
+                helpText: L10n.t("botManagement.defaultModelHint"),
                 title: selectedProviderTitle
               ) {
-                Button("跟随全局默认") {
+                Button(L10n.t("botManagement.followGlobalDefault")) {
                   defaultProvider = ""
                   defaultModel = ""
                 }
@@ -319,15 +319,15 @@ struct BotEditorSheet: View {
             Spacer()
 
             HStack(spacing: 8) {
-              Text("默认工作区")
+              Text(L10n.t("botManagement.defaultWorkspace"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
               ForgeFlatMenuTrigger(
                 systemName: nil,
-                helpText: "新建对话时自动关联的本地工作区",
+                helpText: L10n.t("botManagement.defaultWorkspaceHint"),
                 title: selectedWorkspaceTitle
               ) {
-                Button("不绑定工作区") {
+                Button(L10n.t("botManagement.noWorkspaceBound")) {
                   defaultRepoId = ""
                 }
                 if !input.projects.isEmpty { Divider() }
@@ -341,15 +341,15 @@ struct BotEditorSheet: View {
           }
 
           HStack(spacing: 8) {
-            Text("关联空间")
+            Text(L10n.t("botManagement.linkedSpaces"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             ForgeFlatMenuTrigger(
               systemName: nil,
-              helpText: "限定此 Bot 默认检索与落盘的 Workspace / 项目范围",
+              helpText: L10n.t("botManagement.linkedSpacesHint"),
               title: boundWorkspacesTitle
             ) {
-              Button("全部可用（不限定）") {
+              Button(L10n.t("botManagement.allAvailableUnrestricted")) {
                 boundWorkspaceIds.removeAll()
               }
               if !input.projects.isEmpty { Divider() }
@@ -378,15 +378,15 @@ struct BotEditorSheet: View {
 
         HStack {
           if confirmDelete {
-            Text("非空对话将保留并归入默认助手")
+            Text(L10n.t("botManagement.deleteHistoryRetentionNote"))
               .font(.system(size: 11.5))
               .foregroundStyle(theme.ink.tertiary.color)
             Spacer()
-            Button("取消") {
+            Button(L10n.t("browser.tab.cancel")) {
               confirmDelete = false
             }
             .buttonStyle(.forgeGhost)
-            Button("确认删除") {
+            Button(L10n.t("botManagement.confirmDelete")) {
               if onDelete?() == true {
                 onDismiss()
               }
@@ -398,13 +398,13 @@ struct BotEditorSheet: View {
             } label: {
               HStack(spacing: 5) {
                 ForgeIcon(.trash2, size: ForgeRhythm.compactIconSize)
-                Text("删除 Bot")
+                Text(L10n.t("botManagement.deleteBot"))
                   .font(.system(size: 12, weight: .medium))
               }
               .foregroundStyle(theme.semantic.failed.color)
             }
             .buttonStyle(.plain)
-            .help("删除该 Bot 实例（保留历史对话）")
+            .help(L10n.t("botManagement.deleteBotHint"))
             Spacer()
           }
         }

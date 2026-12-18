@@ -63,87 +63,87 @@ extension NativeWorkspace {
   }
 
   var agentWorkspaceStatusLabel: String {
-    if isActiveThreadBusy { return "执行中" }
-    if isProjectOnlyConversation { return "仅项目上下文" }
+    if isActiveThreadBusy { return L10n.t("menubar.status.running") }
+    if isProjectOnlyConversation { return L10n.t("workspace.readiness.projectContextOnly") }
     if !selectedProviderReady {
-      return "模型服务未配置"
+      return L10n.t("workspace.readiness.modelServiceNotConfigured")
     }
-    if thread?.repoId == nil { return "未绑定项目" }
-    if thread?.checkoutId == nil { return "缺少工作区" }
-    if checkoutContextLoading { return "验证工作区" }
-    if !checkoutIsAvailable { return "工作区不可用" }
-    return "本地可执行"
+    if thread?.repoId == nil { return L10n.t("workspace.readiness.noProjectBound") }
+    if thread?.checkoutId == nil { return L10n.t("workspace.readiness.missingWorkspace") }
+    if checkoutContextLoading { return L10n.t("workspace.readiness.verifyWorkspace") }
+    if !checkoutIsAvailable { return L10n.t("workspace.readiness.workspaceUnavailable") }
+    return L10n.t("workspace.readiness.localExecutable")
   }
 
   var agentWorkspaceStatusDetail: String {
-    if isActiveThreadBusy { return liveActivity?.lastActivity ?? "Agent 正在执行" }
+    if isActiveThreadBusy { return liveActivity?.lastActivity ?? L10n.t("workspace.readiness.agentRunning") }
     if isProjectOnlyConversation {
       if let reason = agentSendBlockReason {
-        return "\(reason) 尚未关联本地工作区，无法执行代码操作。"
+        return L10n.t("workspace.composer.noLocalWorkspaceForCode", "\(reason)")
       }
-      return "当前会话绑定到项目，可继续需求与计划对话；尚未关联本地工作区，无法执行代码操作。"
+      return L10n.t("workspace.readiness.projectBoundNoLocalWorkspace")
     }
     if !selectedProviderReady {
-      return "模型服务尚未就绪；请检查 Provider、Endpoint、API Key 与模型配置。"
+      return L10n.t("workspace.readiness.modelServiceCheckConfig")
     }
-    if thread?.repoId == nil { return "当前会话可以对话，但没有项目工作区，无法执行代码操作。" }
+    if thread?.repoId == nil { return L10n.t("workspace.readiness.chatOnlyNoWorkspace") }
     if thread?.checkoutId == nil {
-      return "当前会话关联了项目，但没有可用工作区；请重新选择项目后新建会话。"
+      return L10n.t("workspace.readiness.projectMissingWorkspace")
     }
-    if checkoutContextLoading { return "正在验证当前会话关联的工作区。" }
+    if checkoutContextLoading { return L10n.t("workspace.readiness.verifyingSessionWorkspace") }
     if !checkoutIsAvailable {
-      return "当前工作区不可用或缺少 Git 信息；请切换到有效工作区后再执行。"
+      return L10n.t("workspace.readiness.workspaceOrGitUnavailable")
     }
-    return "本地模型服务和当前工作区已就绪；远程连接状态单独显示。"
+    return L10n.t("workspace.readiness.localReadyRemoteSeparate")
   }
 
   // Single send-readiness boundary shared by the composer and send().
   // A projectless conversation remains valid; repository effects still
   // require the thread's bound checkout to pass physical verification.
   var agentSendBlockReason: String? {
-    if isActiveThreadBusy { return "Agent 正在执行当前任务。" }
-    guard let thread else { return "请先选择会话。" }
+    if isActiveThreadBusy { return L10n.t("workspace.readiness.agentRunningCurrentTask") }
+    guard let thread else { return L10n.t("workspace.composer.selectSessionFirst") }
     if thread.readOnly == true {
       if !Self.readOnlyThreadMatchesContext(
         thread, repoId: repoId, checkoutId: checkoutId, projectId: selectedProjectId
       ) {
-        return "分析工作区已变更，请重新开始分析。"
+        return L10n.t("workspace.composer.analysisWorkspaceChanged")
       }
       if !Self.matchesExternalProvider(selectedProvider) {
-        return "只读分析会话需要可用的 API Provider。"
+        return L10n.t("workspace.composer.readOnlyNeedsApiProvider")
       }
     }
     if !Self.agentThreadMatchesContext(
       thread, repoId: repoId, checkoutId: checkoutId, projectId: selectedProjectId
     ) {
-      return "当前会话绑定了其他项目或工作区。请切回原项目，或从当前项目新建会话。"
+      return L10n.t("workspace.readiness.boundToOtherProject")
     }
     if thread.repoId != nil {
-      if repositoryAccessLoading { return "正在更新项目权限，完成后即可发送。" }
-      if thread.checkoutId == nil { return "当前会话缺少 checkout，请重新选择项目。" }
-      if checkoutContextLoading { return "正在验证 checkout，完成后即可发送。" }
-      if !checkoutIsAvailable { return "checkout 不可用，请切换到有效的工作区。" }
+      if repositoryAccessLoading { return L10n.t("workspace.readiness.updatingPermissions") }
+      if thread.checkoutId == nil { return L10n.t("workspace.readiness.sessionMissingCheckout") }
+      if checkoutContextLoading { return L10n.t("workspace.readiness.verifyingCheckout") }
+      if !checkoutIsAvailable { return L10n.t("workspace.readiness.checkoutUnavailable") }
     }
     if let missingImage = pendingImageURLs.first(where: { url in
       var isDirectory: ObjCBool = false
       return !FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
         || isDirectory.boolValue
     }) {
-      return "图片已移动或删除，请移除后发送：\(missingImage.lastPathComponent)"
+      return L10n.t("workspace.composer.imageMissing", "\(missingImage.lastPathComponent)")
     }
     if let missingFile = pendingContextPaths.first(where: {
       resolveLocalContextFileURL(rootPath: checkoutRoot?.path, relativePath: $0) == nil
     }) {
-      return "项目文件已移动或不在当前 checkout，请移除后发送：\(URL(fileURLWithPath:missingFile).lastPathComponent)"
+      return L10n.t("workspace.composer.projectFileMissing", "\(URL(fileURLWithPath:missingFile).lastPathComponent)")
     }
     if !selectedProviderReady {
       if Self.matchesExternalProvider(selectedProvider) {
-        return "API Provider 未就绪，请检查 Profile、Endpoint、Key 和模型。"
+        return L10n.t("workspace.readiness.apiProviderNotReady")
       }
-      return "模型服务未就绪，请先在设置中配置可用服务。"
+      return L10n.t("workspace.readiness.modelServiceConfigureInSettings")
     }
     if !pendingImageURLs.isEmpty && !selectedProviderSupportsImages {
-      return "Forge Native Agent 暂不支持图片输入，请移除图片后发送。"
+      return L10n.t("workspace.composer.nativeAgentNoImages")
     }
     return nil
   }
@@ -160,7 +160,7 @@ extension NativeWorkspace {
 
   func addPendingImages(_ urls: [URL]) {
     guard selectedProviderSupportsImages else {
-      self.error = "Forge Native Agent 暂不支持图片输入，请移除图片后发送。"
+      self.error = L10n.t("workspace.composer.nativeAgentNoImages")
       return
     }
     let accepted = urls.filter { Self.agentImageExtensions.contains($0.pathExtension.lowercased()) }
@@ -173,7 +173,7 @@ extension NativeWorkspace {
     pendingImageURLs = Array(merged.prefix(4))
     self.error =
       accepted.count == urls.count && merged.count <= 4
-      ? nil : "图片仅支持 PNG/JPEG/WebP/GIF，且最多 4 张。"
+      ? nil : L10n.t("workspace.composer.imageLimits")
   }
 
   func removePendingImage(_ url: URL) {
@@ -182,7 +182,7 @@ extension NativeWorkspace {
 
   func addPendingContextFiles(_ urls: [URL]) {
     guard let checkoutRoot else {
-      self.error = "当前会话没有可用的 checkout 文件上下文。"
+      self.error = L10n.t("workspace.composer.noCheckoutFileContext")
       return
     }
     let root = checkoutRoot.resolvingSymlinksInPath().standardizedFileURL
@@ -203,7 +203,7 @@ extension NativeWorkspace {
     pendingContextPaths = Array(merged.prefix(8))
     self.error =
       accepted.count == urls.count && merged.count <= 8
-      ? nil : "文件上下文仅支持当前 checkout 内的文件，且最多 8 个。"
+      ? nil : L10n.t("workspace.composer.fileContextLimits")
   }
 
   func addDroppedAttachments(_ urls: [URL]) {
@@ -228,11 +228,11 @@ extension NativeWorkspace {
   func prepareCommand(_ command: AgentCommandExtensionItem) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !isActiveThreadBusy else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     guard currentAgentCommands.contains(where: { $0.id == command.id }) else {
-      self.error = "这个 Command 已不在当前扩展目录，请刷新后重试。"
+      self.error = L10n.t("workspace.composer.commandNotInDirectory")
       return
     }
     guard
@@ -241,7 +241,7 @@ extension NativeWorkspace {
         currentDraft: draft
       )
     else {
-      self.error = "输入框已包含一个 Command；请先发送或清空后再选择。"
+      self.error = L10n.t("workspace.composer.commandAlreadyInInput")
       return
     }
     draft = nextDraft
@@ -251,11 +251,11 @@ extension NativeWorkspace {
   func toggleSelectedSkill(_ skillId: String) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !isActiveThreadBusy else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     guard agentExtensions?.skills.contains(where: { $0.id == skillId }) == true else {
-      self.error = "这个 Skill 已不在当前扩展目录，请刷新后重新选择。"
+      self.error = L10n.t("workspace.composer.skillNotInDirectory")
       return
     }
     var selected = selectedSkillIds
@@ -263,7 +263,7 @@ extension NativeWorkspace {
       selected.remove(at: index)
     } else {
       guard selected.count < 4 else {
-        self.error = "当前会话最多启用 4 个 Skill。"
+        self.error = L10n.t("workspace.composer.maxSkillsReached")
         return
       }
       selected.append(skillId)

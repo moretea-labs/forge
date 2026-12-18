@@ -66,18 +66,18 @@ struct WorkspaceGroupsSection: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(spacing: 10) {
-        Text("工作区与项目")
+        Text(L10n.t("workspace.groups.sectionTitle"))
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
-        Text("\(workspaceGroups.count) 个目录 · \(filteredProjects.count) 个项目")
+        Text(L10n.t("workspace.groups.foldersAndProjectsCount", "\(workspaceGroups.count)", "\(filteredProjects.count)"))
           .font(.system(size: 12))
           .foregroundStyle(theme.ink.tertiary.color)
 
         Spacer()
 
         if hiddenCount > 0 && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Button(showHiddenProjects ? "收起已隐藏" : "显示已隐藏 (\(hiddenCount))") {
+          Button(showHiddenProjects ? L10n.t("workspace.groups.collapseHidden") : L10n.t("botProjectPicker.showHiddenCount", "\(hiddenCount)")) {
             showHiddenProjects.toggle()
           }
           .buttonStyle(.forgeGhost)
@@ -85,7 +85,7 @@ struct WorkspaceGroupsSection: View {
       }
 
       if workspaceGroups.isEmpty {
-        Text(availableProjects.isEmpty ? "暂无已登记工作区或项目" : "当前搜索下无匹配项目")
+        Text(availableProjects.isEmpty ? L10n.t("workspace.groups.noRegisteredWorkspaces") : L10n.t("workspace.groups.noMatchingProjects"))
           .font(.system(size: 13))
           .foregroundStyle(theme.ink.tertiary.color)
           .padding(.vertical, 8)
@@ -130,11 +130,11 @@ struct WorkspaceGroupsSection: View {
               Spacer()
 
               if !group.parentPath.isEmpty {
-                ForgeFlatIconButton(systemName: "doc.on.doc", helpText: "复制父目录路径") {
+                ForgeFlatIconButton(systemName: "doc.on.doc", helpText: L10n.t("workspace.groups.copyParentPath")) {
                   ForgeProjectMetadataStore.copyPath(group.parentPath)
                 }
                 ForgeFlatIconButton(
-                  systemName: "arrow.up.forward.square", helpText: "在 Finder 中打开目录"
+                  systemName: "arrow.up.forward.square", helpText: L10n.t("workspace.groups.openFolderInFinder")
                 ) {
                   ForgeProjectMetadataStore.revealInFinder(group.parentPath)
                 }
@@ -155,10 +155,10 @@ struct WorkspaceGroupsSection: View {
                     symbol: "folder",
                     tone: .neutral,
                     badge: !proj.isGitRepository
-                      ? ("目录", .neutral) : (isHidden ? ("已隐藏", .neutral) : nil)
+                      ? (L10n.t("botProjectPicker.directory"), .neutral) : (isHidden ? (L10n.t("workspace.groups.hidden"), .neutral) : nil)
                   ) {
                     HStack(spacing: 4) {
-                      ForgeFlatIconButton(systemName: "ellipsis", helpText: "更多操作") {
+                      ForgeFlatIconButton(systemName: "ellipsis", helpText: L10n.t("common.moreActions")) {
                         activeActionProjectId = proj.repoId
                       }
                       .popover(
@@ -179,12 +179,12 @@ struct WorkspaceGroupsSection: View {
 
                       if let root = proj.localRoot, !root.isEmpty {
                         ForgeFlatIconButton(
-                          systemName: "arrow.up.forward.square", helpText: "在 Finder 中打开"
+                          systemName: "arrow.up.forward.square", helpText: L10n.t("workspace.groups.openInFinder")
                         ) {
                           ForgeProjectMetadataStore.revealInFinder(root)
                         }
                       }
-                      Button("对话") {
+                      Button(L10n.t("nav.bot")) {
                         onOpenProject(proj.repoId)
                       }
                       .buttonStyle(.forgeSecondary)

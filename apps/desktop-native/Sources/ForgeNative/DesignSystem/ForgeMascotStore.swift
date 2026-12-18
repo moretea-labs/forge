@@ -20,16 +20,16 @@ enum ForgeBotMascotStyle: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .classicBot: return "经典机器人"
-    case .auraOrb: return "极光光球"
-    case .pulseWave: return "声波光环"
-    case .prismStar: return "棱镜星核"
-    case .jellyBuddy: return "灵动团子"
-    case .pixelCat: return "像素灵猫"
-    case .mechOwl: return "智眸猫头鹰"
-    case .orbitAtom: return "轨道原子"
-    case .cloudSprite: return "云朵精灵"
-    case .flameCore: return "炽焰火灵"
+    case .classicBot: return L10n.t("designSystem.mascot.classicBot")
+    case .auraOrb: return L10n.t("designSystem.mascot.auroraOrb")
+    case .pulseWave: return L10n.t("designSystem.mascot.sonicHalo")
+    case .prismStar: return L10n.t("designSystem.mascot.prismCore")
+    case .jellyBuddy: return L10n.t("designSystem.mascot.livelyMochi")
+    case .pixelCat: return L10n.t("designSystem.mascot.pixelCat")
+    case .mechOwl: return L10n.t("designSystem.mascot.wiseOwl")
+    case .orbitAtom: return L10n.t("designSystem.mascot.orbitalAtom")
+    case .cloudSprite: return L10n.t("designSystem.mascot.cloudSprite")
+    case .flameCore: return L10n.t("designSystem.mascot.emberSpirit")
     }
   }
 

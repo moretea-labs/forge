@@ -26,13 +26,13 @@ struct WorkflowGraphNodeSpec: Identifiable, Equatable, Sendable {
 
   var kindLabel: String {
     switch kind {
-    case "workflow": return "子工作流"
-    case "capability": return "能力节点"
-    case "script": return "脚本"
-    case "approval": return "人工确认"
-    case "wait_event": return "等待事件"
-    case "branch": return "条件分支"
-    case "join": return "并行汇聚"
+    case "workflow": return L10n.t("workflow.graph.nodeType.subworkflow")
+    case "capability": return L10n.t("workflow.graph.nodeType.capability")
+    case "script": return L10n.t("workflow.graph.nodeType.script")
+    case "approval": return L10n.t("workflow.graph.nodeType.humanApproval")
+    case "wait_event": return L10n.t("workflow.graph.nodeType.waitEvent")
+    case "branch": return L10n.t("workflow.graph.nodeType.conditionalBranch")
+    case "join": return L10n.t("workflow.graph.nodeType.parallelJoin")
     default: return kind
     }
   }

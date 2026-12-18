@@ -24,7 +24,7 @@ struct UsageChartsSection: View {
 
     return VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
-        Text(filter.dateRange == .today ? "今日时段趋势" : "日期趋势")
+        Text(filter.dateRange == .today ? L10n.t("usage.charts.todayHourlyTrend") : L10n.t("usage.charts.dailyTrend"))
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(theme.ink.primary.color)
 
@@ -54,7 +54,7 @@ struct UsageChartsSection: View {
 
         ForgeFlatMenuTrigger(
           systemName: "slider.horizontal.3",
-          helpText: "切换图表分组颜色",
+          helpText: L10n.t("usage.charts.switchGroupColors"),
           title: seriesDimension.breakdownLabel
         ) {
           ForEach([UsageDimension.workMode, .bot, .provider, .model]) { dim in
@@ -64,14 +64,14 @@ struct UsageChartsSection: View {
       }
 
       if !hasPositiveValues {
-        ForgeInlineEmptyNotice("当前筛选范围内暂无可绘制的\(chartMetric.title)记录。")
+        ForgeInlineEmptyNotice(L10n.t("usage.charts.noPlottableRecords", "\(chartMetric.title)"))
       } else {
         ZStack(alignment: .topLeading) {
           Chart {
             ForEach(data.timeSeries) { point in
               let val = point.value(for: chartMetric)
               BarMark(
-                x: .value("日期", point.label),
+                x: .value(L10n.t("analytics.dimension.date"), point.label),
                 y: .value(chartMetric.title, val)
               )
               .foregroundStyle(colorMap[point.seriesLabel] ?? theme.semantic.accent.color)
@@ -80,7 +80,7 @@ struct UsageChartsSection: View {
             }
 
             if let hoveredBucketKey, let hoveredLabel = labelByBucketKey[hoveredBucketKey] {
-              RuleMark(x: .value("悬停", hoveredLabel))
+              RuleMark(x: .value(L10n.t("usage.charts.hover"), hoveredLabel))
                 .foregroundStyle(theme.ink.tertiary.color.opacity(0.35))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }

@@ -90,7 +90,7 @@ extension NativeWorkspace {
         let fallbackProvider = route.fallbackProvider
       {
         executionRegistry.updateLiveActivityText(
-          "主模型请求受限，正在自动切换至 \(route.fallbackModel ?? fallbackProvider) 重试…",
+          L10n.t("workspace.modelStability.switchingFallback", "\(route.fallbackModel ?? fallbackProvider)"),
           threadId: id
         )
         session?.streamState.clearTransientText()
@@ -106,7 +106,7 @@ extension NativeWorkspace {
             fallbackProvider,
             route.fallbackModel,
             route.primaryProvider,
-            "主线路暂不可用，已自动切至 \(fallbackLabel)"
+            L10n.t("workspace.modelStability.switchedFallback", "\(fallbackLabel)")
           )
         } catch {
           ModelStabilityRouter.shared.recordFailure(

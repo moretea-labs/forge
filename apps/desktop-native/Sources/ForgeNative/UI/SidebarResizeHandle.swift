@@ -40,6 +40,6 @@ struct SidebarResizeHandle: View {
           sidebarWidth = 236
         }
       }
-      .help("拖动调整侧栏宽度，双击恢复默认")
+      .help(L10n.t("sidebar.resizeHandle.tooltip"))
   }
 }

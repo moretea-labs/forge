@@ -175,9 +175,9 @@ struct WorkflowCatalogItem: Identifiable, Equatable {
 
   var scopeLabel: String {
     if scopeKind == "project", let scopeProjectId, !scopeProjectId.isEmpty {
-      return "项目 · \(scopeProjectId)"
+      return L10n.t("workflow.governance.projectScopeFormat", "\(scopeProjectId)")
     }
-    return "全局 Controller"
+    return L10n.t("workflow.governance.globalController")
   }
 }
 

@@ -9,9 +9,9 @@ enum TaskGoalLifecycle: String, Equatable, Sendable {
 
   var label: String {
     switch self {
-    case .active: return "未完成"
-    case .completed: return "已完成"
-    case .cancelled: return "已取消"
+    case .active: return L10n.t("task.status.incomplete")
+    case .completed: return L10n.t("task.status.completed")
+    case .cancelled: return L10n.t("designSystem.status.canceled")
     }
   }
 }
@@ -29,14 +29,14 @@ enum TaskExecutionState: String, Equatable, Sendable {
 
   var label: String {
     switch self {
-    case .waiting: return "等待开始"
-    case .queued: return "排队中"
-    case .running: return "执行中"
-    case .paused: return "已暂停"
-    case .blocked: return "已阻塞"
-    case .failed: return "执行失败"
-    case .unknown: return "状态未知"
-    case .settled: return "已结束"
+    case .waiting: return L10n.t("task.status.waitingToStart")
+    case .queued: return L10n.t("designSystem.status.queued")
+    case .running: return L10n.t("menubar.status.running")
+    case .paused: return L10n.t("designSystem.status.paused")
+    case .blocked: return L10n.t("task.status.blocked")
+    case .failed: return L10n.t("projection.status.executionFailed")
+    case .unknown: return L10n.t("designSystem.status.unknown")
+    case .settled: return L10n.t("task.status.ended")
     }
   }
 }
@@ -50,10 +50,10 @@ enum TaskUserResponsibility: String, Equatable, Sendable {
 
   var label: String {
     switch self {
-    case .none: return "无需你处理"
-    case .needsDecision: return "需要你确认"
-    case .needsMoreInfo: return "需要补充信息"
-    case .waitingAcceptance: return "等待验收"
+    case .none: return L10n.t("task.status.noActionNeeded")
+    case .needsDecision: return L10n.t("task.decision.bannerTitle")
+    case .needsMoreInfo: return L10n.t("taskStatus.needsMoreInfo")
+    case .waitingAcceptance: return L10n.t("task.status.awaitingAcceptance")
     }
   }
 
@@ -72,15 +72,15 @@ struct TaskSemanticDimensions: Equatable, Sendable {
   var primaryStatusLabel: String {
     switch userResponsibility {
     case .waitingAcceptance:
-      return "等待验收"
+      return L10n.t("task.status.awaitingAcceptance")
     case .needsDecision:
-      return "需要确认"
+      return L10n.t("taskStatus.needsConfirmation")
     case .needsMoreInfo:
-      return "需补充信息"
+      return L10n.t("task.status.needsMoreInfo")
     case .none:
       switch goalLifecycle {
-      case .completed: return "已完成"
-      case .cancelled: return "已取消"
+      case .completed: return L10n.t("task.status.completed")
+      case .cancelled: return L10n.t("designSystem.status.canceled")
       case .active: return executionState.label
       }
     }
@@ -90,9 +90,9 @@ struct TaskSemanticDimensions: Equatable, Sendable {
   var detailSummaryLabel: String {
     switch goalLifecycle {
     case .completed:
-      return "已完成"
+      return L10n.t("task.status.completed")
     case .cancelled:
-      return "已取消"
+      return L10n.t("designSystem.status.canceled")
     case .active:
       if userResponsibility.requiresUserAction {
         return "\(executionState.label) · \(userResponsibility.label)"
@@ -208,57 +208,57 @@ struct TaskActionPlan: Equatable, Sendable {
     switch dims.goalLifecycle {
     case .completed:
       return TaskActionPlan(
-        primary: TaskActionSpec(kind: .reviewDeliverables, title: "查看交付物", icon: .checkCircle),
-        secondary: TaskActionSpec(kind: .reopenTask, title: "重新打开", icon: .rotateCw)
+        primary: TaskActionSpec(kind: .reviewDeliverables, title: L10n.t("task.action.viewDeliverables"), icon: .checkCircle),
+        secondary: TaskActionSpec(kind: .reopenTask, title: L10n.t("task.action.reopen"), icon: .rotateCw)
       )
     case .cancelled:
       return TaskActionPlan(
-        primary: TaskActionSpec(kind: .viewContext, title: "查看记录", icon: .fileText),
-        secondary: TaskActionSpec(kind: .reopenTask, title: "重新打开", icon: .rotateCw)
+        primary: TaskActionSpec(kind: .viewContext, title: L10n.t("task.action.viewHistory"), icon: .fileText),
+        secondary: TaskActionSpec(kind: .reopenTask, title: L10n.t("task.action.reopen"), icon: .rotateCw)
       )
     case .active:
       switch dims.userResponsibility {
       case .waitingAcceptance:
         return TaskActionPlan(
-          primary: TaskActionSpec(kind: .reviewDeliverables, title: "查看结果", icon: .checkCircle),
-          secondary: TaskActionSpec(kind: .requestChanges, title: "补充要求", icon: .pencil)
+          primary: TaskActionSpec(kind: .reviewDeliverables, title: L10n.t("task.action.viewResult"), icon: .checkCircle),
+          secondary: TaskActionSpec(kind: .requestChanges, title: L10n.t("task.action.addRequirements"), icon: .pencil)
         )
       case .needsDecision, .needsMoreInfo:
         return TaskActionPlan(
-          primary: TaskActionSpec(kind: .handleDecision, title: "处理决策", icon: .inbox),
-          secondary: TaskActionSpec(kind: .viewContext, title: "查看上下文", icon: .bubble)
+          primary: TaskActionSpec(kind: .handleDecision, title: L10n.t("task.action.handleDecision"), icon: .inbox),
+          secondary: TaskActionSpec(kind: .viewContext, title: L10n.t("task.action.viewContext"), icon: .bubble)
         )
       case .none:
         switch dims.executionState {
         case .running:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .viewProgress, title: "查看进展", icon: .activity),
-            secondary: TaskActionSpec(kind: .pauseExecution, title: "暂停", icon: .square)
+            primary: TaskActionSpec(kind: .viewProgress, title: L10n.t("task.action.viewProgress"), icon: .activity),
+            secondary: TaskActionSpec(kind: .pauseExecution, title: L10n.t("task.action.pause"), icon: .square)
           )
         case .failed:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .retryExecution, title: "重试", icon: .rotateCw),
-            secondary: TaskActionSpec(kind: .viewFailureReason, title: "查看原因", icon: .alertTriangle)
+            primary: TaskActionSpec(kind: .retryExecution, title: L10n.t("task.action.retry"), icon: .rotateCw),
+            secondary: TaskActionSpec(kind: .viewFailureReason, title: L10n.t("task.action.viewCause"), icon: .alertTriangle)
           )
         case .paused:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .resumeExecution, title: "继续执行", icon: .play),
-            secondary: TaskActionSpec(kind: .editGoal, title: "修改目标", icon: .pencil)
+            primary: TaskActionSpec(kind: .resumeExecution, title: L10n.t("task.action.resumeExecution"), icon: .play),
+            secondary: TaskActionSpec(kind: .editGoal, title: L10n.t("task.action.modifyGoal"), icon: .pencil)
           )
         case .blocked:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .viewContext, title: "查看阻塞", icon: .alertTriangle),
-            secondary: TaskActionSpec(kind: .editGoal, title: "调整目标", icon: .pencil)
+            primary: TaskActionSpec(kind: .viewContext, title: L10n.t("task.action.viewBlocker"), icon: .alertTriangle),
+            secondary: TaskActionSpec(kind: .editGoal, title: L10n.t("task.action.adjustGoal"), icon: .pencil)
           )
         case .unknown:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .verifyStatus, title: "核实状态", icon: .rotateCw),
-            secondary: TaskActionSpec(kind: .viewDiagnostics, title: "查看诊断", icon: .code2)
+            primary: TaskActionSpec(kind: .verifyStatus, title: L10n.t("task.action.verifyStatus"), icon: .rotateCw),
+            secondary: TaskActionSpec(kind: .viewDiagnostics, title: L10n.t("task.action.viewDiagnostics"), icon: .code2)
           )
         case .waiting, .queued, .settled:
           return TaskActionPlan(
-            primary: TaskActionSpec(kind: .startExecution, title: "开始执行", icon: .play),
-            secondary: TaskActionSpec(kind: .editGoal, title: "编辑目标", icon: .pencil)
+            primary: TaskActionSpec(kind: .startExecution, title: L10n.t("task.action.startExecution"), icon: .play),
+            secondary: TaskActionSpec(kind: .editGoal, title: L10n.t("task.action.editGoal"), icon: .pencil)
           )
         }
       }
@@ -280,13 +280,13 @@ enum TaskWorkspaceFilter: String, CaseIterable, Identifiable, Sendable {
 
   var title: String {
     switch self {
-    case .all: return "全部"
-    case .needsMe: return "需我处理"
-    case .running: return "执行中"
-    case .waiting: return "等待中"
-    case .attentionOther: return "暂停与异常"
-    case .completed: return "已完成"
-    case .archived: return "已归档"
+    case .all: return L10n.t("common.all")
+    case .needsMe: return L10n.t("task.status.needsMyAttention")
+    case .running: return L10n.t("menubar.status.running")
+    case .waiting: return L10n.t("task.status.waiting")
+    case .attentionOther: return L10n.t("task.status.pausedAndIssues")
+    case .completed: return L10n.t("task.status.completed")
+    case .archived: return L10n.t("task.status.archived")
     }
   }
 
@@ -366,21 +366,21 @@ enum TaskRelativeTimeFormatter {
   }()
   private static let monthDayFormatter: DateFormatter = {
     let f = DateFormatter()
-    f.dateFormat = "M月d日"
+    f.dateFormat = L10n.t("task.time.shortDateFormat")
     return f
   }()
 
   static func relativeLabel(for isoString: String?, now: Date = Date()) -> String? {
     guard let isoString, let date = ForgeISO8601.parse(isoString) else { return nil }
     let seconds = max(0, now.timeIntervalSince(date))
-    if seconds < 60 { return "刚刚" }
+    if seconds < 60 { return L10n.t("task.time.justNow") }
     let minutes = Int(seconds / 60)
-    if minutes < 60 { return "\(minutes) 分钟前" }
+    if minutes < 60 { return L10n.t("task.time.minutesAgo", "\(minutes)") }
     let hours = Int(seconds / 3600)
-    if hours < 24 { return "\(hours) 小时前" }
+    if hours < 24 { return L10n.t("task.time.hoursAgo", "\(hours)") }
     let days = Int(seconds / 86400)
-    if days == 1 { return "昨天" }
-    if days < 7 { return "\(days) 天前" }
+    if days == 1 { return L10n.t("task.time.yesterday") }
+    if days < 7 { return L10n.t("task.time.daysAgo", "\(days)") }
     lock.lock()
     defer { lock.unlock() }
     return monthDayFormatter.string(from: date)

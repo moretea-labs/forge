@@ -8,7 +8,7 @@ extension NativeWorkspace {
   func openProject(_ id: String) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !busy else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     if let recent =
@@ -59,7 +59,7 @@ extension NativeWorkspace {
     else {
       return false
     }
-    error = "自动精化进行中，请先按 Esc 停止后再操作会话。"
+    error = L10n.t("workspace.repository.pressEscBeforeSessionAction")
     return true
   }
 
@@ -72,8 +72,8 @@ extension NativeWorkspace {
   }
 
   var zenProjectSwitchBlockReason: String? {
-    if zenRefinementActive { return "自动精化进行中，请先按 Esc 停止后再切换项目" }
-    if busy { return "Agent 正在运行，请先停止后再切换项目" }
+    if zenRefinementActive { return L10n.t("workspace.repository.pressEscBeforeSwitch") }
+    if busy { return L10n.t("workspace.repository.stopAgentBeforeSwitch") }
     return nil
   }
 
@@ -83,8 +83,8 @@ extension NativeWorkspace {
     guard canSwitchZenProject else {
       error =
         zenRefinementActive
-        ? "请先停止自动精化，再切换项目。"
-        : "请先停止正在运行的会话。"
+        ? L10n.t("workspace.repository.stopAutoRefineBeforeSwitch")
+        : L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     guard let target = projects.first(where: { $0.repoId == id }) else { return }
@@ -130,7 +130,7 @@ extension NativeWorkspace {
   func openCheckout(inProject id: String, checkoutId targetCheckoutId: String) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !busy else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     if let recent =
@@ -147,7 +147,7 @@ extension NativeWorkspace {
   func newThread(inProject id: String, checkoutId requestedCheckoutId: String? = nil) {
     guard !rejectConversationMutationDuringZenRefinement() else { return }
     guard !busy else {
-      self.error = "请先停止正在运行的会话。"
+      self.error = L10n.t("workspace.composer.stopRunningSessionFirst")
       return
     }
     if repoId == id, checkoutId != nil,
@@ -176,7 +176,7 @@ extension NativeWorkspace {
           let root = context.checkoutRoot,
           Self.checkoutPathIsGitWorktree(root)
         else {
-          self.error = "目标仓库没有对应的有效 Checkout；无法创建会话。"
+          self.error = L10n.t("workspace.repository.noValidCheckoutForSession")
           return
         }
         // Resolve first, then create a new conversation identity. The old selected
@@ -205,7 +205,7 @@ extension NativeWorkspace {
     guard !rejectConversationMutationDuringZenRefinement() else { return false }
     guard !registeringProject else { return false }
     guard !busy else {
-      let message = "请先停止正在运行的会话。"
+      let message = L10n.t("workspace.composer.stopRunningSessionFirst")
       self.error = message
       self.projectRegistrationError = message
       return false
@@ -221,14 +221,14 @@ extension NativeWorkspace {
         let registeredRepoId = repository["repoId"] as? String,
         let registeredCheckoutId = repository["activeCheckoutId"] as? String
       else {
-        let message = "Forge 注册成功响应缺少 Repository / Checkout 身份，未切换会话。"
+        let message = L10n.t("workspace.repository.missingIdentityOnRegister")
         self.error = message
         self.projectRegistrationError = message
         return false
       }
       await refreshProjects()
       guard projects.contains(where: { $0.repoId == registeredRepoId }) else {
-        let message = "新注册仓库尚未出现在 Forge Registry 中。"
+        let message = L10n.t("workspace.repository.notInRegistryYet")
         self.error = message
         self.projectRegistrationError = message
         return false
@@ -324,7 +324,7 @@ extension NativeWorkspace {
   }
 
   nonisolated static func isRepositoryAccessError(_ message: String?) -> Bool {
-    message?.hasPrefix("项目权限") == true
+    message?.hasPrefix(L10n.t("workspace.repository.projectPermissions")) == true
   }
 
   func invalidateRepositoryAccessRequests() {
@@ -365,7 +365,7 @@ extension NativeWorkspace {
       }
       guard let mode = Self.repositoryAccessMode(value, repoId: targetRepoId) else {
         repositoryAccessMode = "request"
-        self.error = "项目权限状态无法确认，已按“请求权限”限制本地执行。请重试读取。"
+        self.error = L10n.t("workspace.repository.permissionStateUnconfirmed")
         return
       }
       repositoryAccessMode = mode
@@ -375,14 +375,14 @@ extension NativeWorkspace {
         return
       }
       repositoryAccessMode = "request"
-      self.error = "项目权限读取失败，已按“请求权限”限制本地执行。请重试读取。\(error.localizedDescription)"
+      self.error = L10n.t("workspace.repository.permissionReadFailed", "\(error.localizedDescription)")
     }
   }
 
   func setRepositoryAccessMode(_ mode: String) async -> Bool {
     guard let repoId else {
       repositoryAccessMode = "request"
-      self.error = "请先选择项目。"
+      self.error = L10n.t("workspace.autopilot.selectProjectFirst")
       return false
     }
     guard mode == "request" || mode == "full_access" else { return false }
@@ -404,7 +404,7 @@ extension NativeWorkspace {
         confirmedMode == mode
       else {
         repositoryAccessMode = "request"
-        self.error = "项目权限切换未能确认，已按“请求权限”限制本地执行。请重试。"
+        self.error = L10n.t("workspace.repository.permissionSwitchUnconfirmed")
         return false
       }
       repositoryAccessMode = confirmedMode
@@ -415,7 +415,7 @@ extension NativeWorkspace {
         return false
       }
       repositoryAccessMode = "request"
-      self.error = "项目权限切换失败，已按“请求权限”限制本地执行。请重试。\(error.localizedDescription)"
+      self.error = L10n.t("workspace.repository.permissionSwitchFailed", "\(error.localizedDescription)")
       return false
     }
   }

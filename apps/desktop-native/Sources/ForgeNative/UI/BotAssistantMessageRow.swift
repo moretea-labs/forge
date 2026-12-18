@@ -62,7 +62,7 @@ struct BotAssistantMessageRow: View {
           },
           onComponentRepair: { componentId, payloadJSON in
             model.draft =
-              "组件 `\(componentId)` 渲染异常降级，请检查并修复声明式模板以匹配数据字段，保存新版本并刷新组件库：\n```json\n\(String(payloadJSON.prefix(500)))\n```"
+              L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
             Task { await model.sendOrAppendInBot() }
           }
         )
@@ -108,13 +108,13 @@ struct BotAssistantMessageRow: View {
         HStack(spacing: 8) {
           if let failoverNote { BotFailoverRouteNotice(note: failoverNote) }
           if message.incomplete == true {
-            Button(message.effectOutcomeUnknown == true ? "核对原执行" : "继续核对") {
+            Button(message.effectOutcomeUnknown == true ? L10n.t("agentMessageRow.verifyExecution") : L10n.t("botAssistantRow.continueVerify")) {
               _ = model.prepareInterruptedTurnReview(message)
             }
             .buttonStyle(.forgeSecondary)
             .disabled(isBusy || !isLastMessageInThread)
             if message.effectOutcomeUnknown != true {
-              Button("切换模型") {
+              Button(L10n.t("bot.intent.switchModel.title")) {
                 model.openInlineModelSwitcher(
                   afterMessageId: message.id,
                   retryPrompt: NativeWorkspace.incompleteTurnContinuationPrompt
@@ -135,7 +135,7 @@ struct BotAssistantMessageRow: View {
           } label: {
             HStack(alignment: .center, spacing: 4) {
               ForgeIcon(copied ? .check : .copy, size: 12.5)
-              Text(copied ? "已复制" : "复制")
+              Text(copied ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy"))
                 .font(.system(size: 11.5, weight: .medium))
             }
             .foregroundStyle(copied ? theme.semantic.delivered.color : theme.ink.tertiary.color)

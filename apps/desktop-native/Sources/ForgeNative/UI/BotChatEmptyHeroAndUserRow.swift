@@ -29,22 +29,22 @@ struct BotEmptyHeroView: View {
   private var timeGreeting: String {
     let hour = Calendar.current.component(.hour, from: Date())
     switch hour {
-    case 5..<12: return "早上好"
-    case 12..<14: return "中午好"
-    case 14..<18: return "下午好"
-    case 18..<23: return "晚上好"
-    default: return "夜深了"
+    case 5..<12: return L10n.t("botChatEmpty.goodMorning")
+    case 12..<14: return L10n.t("botChatEmpty.goodNoon")
+    case 14..<18: return L10n.t("botChatEmpty.goodAfternoon")
+    case 18..<23: return L10n.t("botChatEmpty.goodEvening")
+    default: return L10n.t("botChatEmpty.lateNight")
     }
   }
 
   private var greetingHeadline: String {
     if !pendingDecisionCards.isEmpty {
-      return "\(timeGreeting)，有 \(pendingDecisionCards.count) 件事等你拍板"
+      return L10n.t("botChatEmpty.greetingDecisions", "\(timeGreeting)", "\(pendingDecisionCards.count)")
     }
     if let name = activeContextName {
-      return "\(timeGreeting)，继续推进 \(name) 还是聊点别的？"
+      return L10n.t("botChatEmpty.greetingContinue", "\(timeGreeting)", "\(name)")
     }
-    return "\(timeGreeting)，今天想一起推进什么？"
+    return L10n.t("botChatEmpty.greetingDefault", "\(timeGreeting)")
   }
 
   private var starterSuggestions: [BotStarterSuggestion] {
@@ -56,8 +56,8 @@ struct BotEmptyHeroView: View {
         BotStarterSuggestion(
           id: "decision-\(card.id)",
           symbol: "checkmark.circle",
-          title: "确认：\(title)",
-          prompt: "帮我过一下待确认事项「\(title)」，说明影响并给出建议。",
+          title: L10n.t("botChatEmpty.chipConfirmItem", "\(title)"),
+          prompt: L10n.t("botChatEmpty.promptReviewPending", "\(title)"),
           autoSend: true
         )
       )
@@ -68,8 +68,8 @@ struct BotEmptyHeroView: View {
         BotStarterSuggestion(
           id: "recent-\(recentId)",
           symbol: "clock.arrow.circlepath",
-          title: "继续「\(recentTitle)」",
-          prompt: "帮我回顾一下「\(recentTitle)」的最新进展和下一步。",
+          title: L10n.t("botChatEmpty.chipContinueItem", "\(recentTitle)"),
+          prompt: L10n.t("botChatEmpty.promptReviewProject", "\(recentTitle)"),
           autoSend: false
         )
       )
@@ -80,8 +80,8 @@ struct BotEmptyHeroView: View {
         BotStarterSuggestion(
           id: "project-summary",
           symbol: "sparkles",
-          title: "梳理 \(name) 今天的重点",
-          prompt: "帮我看看 \(name) 当前最值得推进的事项有哪些？",
+          title: L10n.t("botChatEmpty.chipTodayFocus", "\(name)"),
+          prompt: L10n.t("botChatEmpty.promptTopPriorities", "\(name)"),
           autoSend: true
         )
       )
@@ -91,22 +91,22 @@ struct BotEmptyHeroView: View {
       BotStarterSuggestion(
         id: "default-plan",
         symbol: "lightbulb",
-        title: "整理一个想法或方案",
-        prompt: "帮我梳理一个想法：",
+        title: L10n.t("botChatEmpty.chipOrganizeIdea"),
+        prompt: L10n.t("botChatEmpty.promptOrganizeIdea"),
         autoSend: false
       ),
       BotStarterSuggestion(
         id: "default-summary",
         symbol: "doc.text",
-        title: "总结近期进展与待办",
-        prompt: "帮我汇总一下近期进展和需要我关注的事项。",
+        title: L10n.t("botChatEmpty.chipSummarizeProgress"),
+        prompt: L10n.t("botChatEmpty.promptSummarizeProgress"),
         autoSend: true
       ),
       BotStarterSuggestion(
         id: "default-draft",
         symbol: "wand.and.stars",
-        title: "起草一份清晰说明",
-        prompt: "帮我起草一份简洁清晰的说明：",
+        title: L10n.t("botChatEmpty.chipDraftBrief"),
+        prompt: L10n.t("botChatEmpty.promptDraftBrief"),
         autoSend: false
       ),
     ]
@@ -171,7 +171,7 @@ struct BotEmptyHeroView: View {
             .contentShape(Capsule())
           }
           .buttonStyle(.plain)
-          .help(item.autoSend ? "点击直接发送" : "点击填入输入框后继续编辑")
+          .help(item.autoSend ? L10n.t("botChatEmpty.tooltipSendDirectly") : L10n.t("botChatEmpty.tooltipInsertToInput"))
           .onHover { inside in
             hoveredStarterId =
               inside ? item.id : (hoveredStarterId == item.id ? nil : hoveredStarterId)
@@ -188,7 +188,7 @@ struct BotEmptyHeroView: View {
           HStack(spacing: 8) {
             ForgeIcon(.slidersHorizontal, size: 12.5)
               .foregroundStyle(theme.semantic.decision.color)
-            Text("尚未配置模型 Provider，点击立即配置后即可开始对话")
+            Text(L10n.t("botChatEmpty.noProviderBanner"))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(theme.ink.primary.color)
             ForgeIcon(.chevronRight, size: 11)
@@ -283,7 +283,7 @@ struct BotUserMessageRow: View {
         } label: {
           HStack(alignment: .center, spacing: 4) {
             ForgeIcon(.pencil, size: 12.5)
-            Text("重新编辑")
+            Text(L10n.t("botChatEmpty.editMessage"))
               .font(.system(size: 11.5, weight: .medium))
           }
           .foregroundStyle(theme.ink.tertiary.color)
@@ -304,7 +304,7 @@ struct BotUserMessageRow: View {
         } label: {
           HStack(alignment: .center, spacing: 4) {
             ForgeIcon(copied ? .check : .copy, size: 12.5)
-            Text(copied ? "已复制" : "复制")
+            Text(copied ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy"))
               .font(.system(size: 11.5, weight: .medium))
           }
           .foregroundStyle(copied ? theme.semantic.delivered.color : theme.ink.tertiary.color)

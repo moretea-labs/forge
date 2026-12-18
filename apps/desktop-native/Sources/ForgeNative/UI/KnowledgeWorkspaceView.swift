@@ -38,11 +38,11 @@ struct KnowledgeWorkspaceView: View {
 
   private func localizedScopeLabel(_ kind: String) -> String {
     switch kind.lowercased() {
-    case "project": return "项目"
-    case "workspace": return "工作区"
-    case "requirement": return "任务"
-    case "global", "controller": return "全局"
-    case "unknown", "": return "归属未知"
+    case "project": return L10n.t("sidebar.projects")
+    case "workspace": return L10n.t("nav.project")
+    case "requirement": return L10n.t("nav.requirements")
+    case "global", "controller": return L10n.t("knowledgeWorkspace.global")
+    case "unknown", "": return L10n.t("knowledgeWorkspace.unknownOwner")
     default: return kind
     }
   }
@@ -81,19 +81,19 @@ struct KnowledgeWorkspaceView: View {
     let selectedItem = resolveSelectedItem(in: items)
     let selectedId = selectedItem?.memory.id
     ForgePageShell(
-      title: "知识",
+      title: L10n.t("nav.knowledge"),
       metaBadge: items.isEmpty ? nil : (.neutral, "\(items.count)"),
       showHeaderDivider: true,
       leadingExtra: {
       },
       trailing: {
         HStack(spacing: 8) {
-          ForgeSearchField(placeholder: "搜索知识", text: $knowledgeStore.query)
+          ForgeSearchField(placeholder: L10n.t("knowledgeWorkspace.searchPlaceholder"), text: $knowledgeStore.query)
             .frame(width: 200)
             .onSubmit { Task { await runKnowledgeSearch() } }
           ForgeFlatIconButton(
             systemName: "arrow.clockwise",
-            helpText: "刷新知识",
+            helpText: L10n.t("knowledgeWorkspace.refresh"),
             isLoading: knowledgeStore.loading
           ) {
             Task { await runKnowledgeSearch() }
@@ -105,7 +105,7 @@ struct KnowledgeWorkspaceView: View {
           if items.isEmpty && knowledgeStore.loading {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text("正在加载知识…")
+              Text(L10n.t("knowledgeWorkspace.loading"))
                 .font(.system(size: 13))
                 .foregroundStyle(theme.ink.tertiary.color)
               Spacer()
@@ -116,23 +116,23 @@ struct KnowledgeWorkspaceView: View {
           } else if items.isEmpty {
             HStack(spacing: 12) {
               if let err = knowledgeError, !err.isEmpty {
-                Text("知识读取失败：\(err)")
+                Text(L10n.t("knowledgeWorkspace.loadFailed", "\(err)"))
                   .font(.system(size: 12.5))
                   .foregroundStyle(theme.semantic.decision.color)
                   .lineLimit(2)
               } else {
-                Text("暂无匹配知识")
+                Text(L10n.t("knowledgeWorkspace.noMatches"))
                   .font(.system(size: 13))
                   .foregroundStyle(theme.ink.tertiary.color)
               }
               if !knowledgeStore.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button("清空搜索") {
+                Button(L10n.t("common.clearSearch")) {
                   knowledgeStore.query = ""
                   Task { await runKnowledgeSearch() }
                 }
                 .buttonStyle(.forgeSecondary)
               }
-              Button("重试") {
+              Button(L10n.t("task.action.retry")) {
                 Task { await runKnowledgeSearch() }
               }
               .buttonStyle(.forgeSecondary)
@@ -151,7 +151,7 @@ struct KnowledgeWorkspaceView: View {
                   .foregroundStyle(theme.ink.secondary.color)
                   .lineLimit(2)
                 Spacer()
-                Button("关闭") { knowledgeError = nil }
+                Button(L10n.t("botComposerRouting.close")) { knowledgeError = nil }
                   .buttonStyle(.forgeGhost)
               }
               .padding(.horizontal, 24)
@@ -257,12 +257,12 @@ struct KnowledgeWorkspaceView: View {
                     }
 
                     HStack(spacing: 8) {
-                      Button("引用到对话") {
+                      Button(L10n.t("knowledgeWorkspace.citeInChat")) {
                         onUseInBot(detail.memory)
                       }
                       .buttonStyle(.forgePrimary)
 
-                      Button(copiedMemoryId == detail.memory.id ? "✓ 已复制" : "复制") {
+                      Button(copiedMemoryId == detail.memory.id ? L10n.t("extension.renderer.copiedCheckmark") : L10n.t("agentMessageRow.copy")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(
                           detail.memory.canonicalText, forType: .string)
@@ -276,8 +276,8 @@ struct KnowledgeWorkspaceView: View {
 
                       Button(
                         markingStaleId == detail.memory.id
-                          ? "标记中…"
-                          : (markedStaleId == detail.memory.id ? "✓ 已标记过时" : "反馈已过时")
+                          ? L10n.t("knowledgeWorkspace.marking")
+                          : (markedStaleId == detail.memory.id ? L10n.t("knowledgeWorkspace.markedOutdated") : L10n.t("knowledgeWorkspace.reportOutdated"))
                       ) {
                         markingStaleId = detail.memory.id
                         knowledgeError = nil

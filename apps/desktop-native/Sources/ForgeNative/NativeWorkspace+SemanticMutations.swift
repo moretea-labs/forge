@@ -14,13 +14,13 @@ extension NativeWorkspace {
     let targetPlanningPageRequestGeneration = planningPageRequestGeneration
     let cleanObjective = objective.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanObjective.isEmpty else {
-      error = "Plan 目标不能为空。"
+      error = L10n.t("workspace.semanticMutation.planGoalRequired")
       return nil
     }
     if let expectedRequirementRevision,
       expectedRequirementRevision < 1 || requirementId?.isEmpty != false
     {
-      error = "创建 Plan 前必须绑定有效的父 Requirement 版本。"
+      error = L10n.t("workspace.semanticMutation.parentRequirementVersionRequired")
       return nil
     }
     let id = Self.semanticRecordId(prefix: "PLAN")
@@ -53,7 +53,7 @@ extension NativeWorkspace {
         self.projectContextGeneration == targetContextGeneration
       else { return id }
       guard let record = records.first(where: { $0.kind == .plan && $0.recordId == id }) else {
-        self.error = "Plan 已创建并收到确认，但项目计划列表尚未回读该记录。请刷新核对，不要重复创建。"
+        self.error = L10n.t("workspace.semanticMutation.planCreatedReadbackPending")
         return id
       }
       await openRecord(record.id)
@@ -72,14 +72,14 @@ extension NativeWorkspace {
   ) async -> Bool {
     guard let projectId = requireWritableSemanticProjectId() else { return false }
     guard expectedRevision > 0 else {
-      error = "无法确认当前 Requirement 的版本，请刷新后重试。"
+      error = L10n.t("workspace.semanticMutation.requirementVersionUnconfirmed")
       return false
     }
     let targetRepoId = projectRepositoryId
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleanTitle.isEmpty, !cleanOutcome.isEmpty else {
-      error = "Requirement 名称和目标不能为空。"
+      error = L10n.t("workspace.semanticMutation.requirementNameAndGoalRequired")
       return false
     }
     do {
@@ -114,7 +114,7 @@ extension NativeWorkspace {
         expectedRevision: expectedRevision + 1
       )
     } catch {
-      self.error = "修改未确认：\(error.localizedDescription)。请刷新修订版本后核对。"
+      self.error = L10n.t("workspace.semanticMutation.updateUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -126,12 +126,12 @@ extension NativeWorkspace {
   ) async -> Bool {
     guard let projectId = requireWritableSemanticProjectId() else { return false }
     guard expectedRevision > 0 else {
-      error = "无法确认 Requirement 当前修订版本。"
+      error = L10n.t("workspace.semanticMutation.requirementRevisionUnconfirmed")
       return false
     }
     let targetRepoId = projectRepositoryId
     guard state == "open" || state == "completed" || state == "cancelled" else {
-      error = "不支持的 Requirement 状态。"
+      error = L10n.t("workspace.semanticMutation.unsupportedRequirementStatus")
       return false
     }
     let references = acceptedEvidenceRefs?.map {
@@ -139,14 +139,14 @@ extension NativeWorkspace {
     }
     .filter { !$0.isEmpty }
     if state == "completed" && (references?.isEmpty != false) {
-      error = "完成 Requirement 前必须提供可核查的验收证据。"
+      error = L10n.t("workspace.semanticMutation.acceptanceEvidenceRequired")
       return false
     }
     let cleanRemainingWork = remainingWork?.map {
       $0.trimmingCharacters(in: .whitespacesAndNewlines)
     }.filter { !$0.isEmpty }
     if state == "completed" && cleanRemainingWork?.isEmpty != true {
-      error = "完成 Requirement 前必须先清空剩余工作。"
+      error = L10n.t("workspace.semanticMutation.clearRemainingWorkFirst")
       return false
     }
     var args: [String: Any] = [
@@ -174,7 +174,7 @@ extension NativeWorkspace {
         expectedRevision: expectedRevision + 1, expectedState: state
       )
     } catch {
-      self.error = "状态更新未确认：\(error.localizedDescription)。请刷新后核对证据与版本。"
+      self.error = L10n.t("workspace.semanticMutation.statusUpdateUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }
@@ -182,13 +182,13 @@ extension NativeWorkspace {
   func revisePlan(id: String, expectedRevision: Int, objective: String) async -> Bool {
     guard let projectId = requireWritableSemanticProjectId() else { return false }
     guard expectedRevision > 0 else {
-      error = "无法确认当前 Plan 的版本，请刷新后重试。"
+      error = L10n.t("workspace.semanticMutation.planVersionUnconfirmed")
       return false
     }
     let targetRepoId = projectRepositoryId
     let goal = objective.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !goal.isEmpty else {
-      error = "Plan 目标不能为空。"
+      error = L10n.t("workspace.semanticMutation.planGoalRequired")
       return false
     }
     do {
@@ -212,7 +212,7 @@ extension NativeWorkspace {
         expectedRevision: expectedRevision + 1
       )
     } catch {
-      self.error = "修改未确认：\(error.localizedDescription)。请刷新修订版本后核对。"
+      self.error = L10n.t("workspace.semanticMutation.updateUnconfirmed", "\(error.localizedDescription)")
       return false
     }
   }

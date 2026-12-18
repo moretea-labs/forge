@@ -40,12 +40,12 @@ struct ObservableUsageSummary: Equatable {
 
   var hasObservedCost: Bool {
     let trimmed = observedCostLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-    return !trimmed.isEmpty && !trimmed.hasPrefix("未知")
+    return !trimmed.isEmpty && !trimmed.hasPrefix(L10n.t("settings.usage.unknown"))
   }
 
   var hasObservedQuota: Bool {
     let trimmed = observedQuotaLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-    return !trimmed.isEmpty && !trimmed.hasPrefix("未知")
+    return !trimmed.isEmpty && !trimmed.hasPrefix(L10n.t("settings.usage.unknown"))
   }
 
   static func build(
@@ -77,11 +77,11 @@ struct ObservableUsageSummary: Equatable {
         let provider =
           (msg.providerUsed?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue)
           ?? (threadProvider?.nonEmptyValue)
-          ?? "未知服务商"
+          ?? L10n.t("settings.usage.unknownProvider")
         let modelName =
           (msg.modelUsed?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue)
           ?? (threadModel?.nonEmptyValue)
-          ?? "未上报模型"
+          ?? L10n.t("settings.usage.unreportedModel")
         let key = "\(provider)::\(modelName)"
         var bucket = buckets[key] ?? Bucket(provider: provider, model: modelName)
         if let usage = msg.usage {
@@ -124,7 +124,7 @@ struct ObservableUsageSummary: Equatable {
         AutopilotBudgetRow(
           id: key,
           model: status.model?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue
-            ?? "未上报模型",
+            ?? L10n.t("settings.usage.unreportedModel"),
           totalTokens: status.totalTokens,
           maxTotalTokens: status.maxTotalTokens,
           turns: status.turns,
@@ -140,8 +140,8 @@ struct ObservableUsageSummary: Equatable {
       totalTokens: totalAll,
       assistantMessages: assistantCount,
       receiptMessages: receiptCount,
-      observedCostLabel: "未知（服务商未上报）",
-      observedQuotaLabel: "未知（服务商未上报）",
+      observedCostLabel: L10n.t("settings.usage.unknownNotReportedByProvider"),
+      observedQuotaLabel: L10n.t("settings.usage.unknownNotReportedByProvider"),
       modelRows: modelRows,
       autopilotRows: autopilotRows
     )
@@ -165,22 +165,22 @@ struct SettingsUsageSection: View {
     let data = summary
     VStack(alignment: .leading, spacing: 24) {
       ForgeOpenSection(
-        "真实可观测用量与费用",
+        L10n.t("settings.usage.observedUsageAndCostTitle"),
         subtitle: data.hasObservedCost || data.hasObservedQuota
-          ? "仅统计服务商明确上报的 Token 回执、费用与 Autopilot 预算上限。"
-          : "仅统计服务商明确上报的 Token 回执与 Autopilot 预算上限；当前服务商暂未上报费用与剩余额度。"
+          ? L10n.t("settings.usage.providerReportedFullNote")
+          : L10n.t("settings.usage.providerReportedPartialNote")
       ) {
         ForgeListContainer {
           ForgeListRow(verticalPadding: 9) {
             HStack {
-              Text("已观测总 Token（对话回执）")
+              Text(L10n.t("settings.usage.observedTotalTokens"))
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
               Text(
                 data.totalTokens > 0
-                  ? "\(formattedCount(data.totalTokens))（输入 \(formattedCount(data.inputTokens)) / 输出 \(formattedCount(data.outputTokens))）"
-                  : "暂无回执记录"
+                  ? L10n.t("settings.usage.tokensInOutSummary", "\(formattedCount(data.totalTokens))", "\(formattedCount(data.inputTokens))", "\(formattedCount(data.outputTokens))")
+                  : L10n.t("settings.usage.noReceiptRecords")
               )
               .font(.system(size: 12, weight: .medium, design: .monospaced))
               .foregroundStyle(theme.ink.primary.color)
@@ -190,14 +190,14 @@ struct SettingsUsageSection: View {
             showDivider: data.hasObservedCost || data.hasObservedQuota, verticalPadding: 9
           ) {
             HStack {
-              Text("回执覆盖率")
+              Text(L10n.t("settings.usage.receiptCoverage"))
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink.secondary.color)
               Spacer()
               ForgeMetaBadge(
                 text: data.assistantMessages > 0
-                  ? "\(data.receiptMessages) / \(data.assistantMessages) 条助手回复"
-                  : "暂无助手回复",
+                  ? L10n.t("settings.usage.assistantRepliesRatio", "\(data.receiptMessages)", "\(data.assistantMessages)")
+                  : L10n.t("settings.usage.noAssistantReplies"),
                 tone: data.missingReceiptMessages > 0 ? .caution : .neutral
               )
             }
@@ -205,7 +205,7 @@ struct SettingsUsageSection: View {
           if data.hasObservedCost {
             ForgeListRow(showDivider: data.hasObservedQuota, verticalPadding: 9) {
               HStack {
-                Text("累计费用（Cost）")
+                Text(L10n.t("settings.usage.cumulativeCost"))
                   .font(.system(size: 12))
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
@@ -216,7 +216,7 @@ struct SettingsUsageSection: View {
           if data.hasObservedQuota {
             ForgeListRow(showDivider: false, verticalPadding: 9) {
               HStack {
-                Text("服务商剩余额度（Quota）")
+                Text(L10n.t("settings.usage.providerRemainingQuota"))
                   .font(.system(size: 12))
                   .foregroundStyle(theme.ink.secondary.color)
                 Spacer()
@@ -228,12 +228,12 @@ struct SettingsUsageSection: View {
       }
 
       ForgeOpenSection(
-        "Autopilot 预算与消耗",
-        subtitle: "展示当前活跃自主推进任务的真实 Token 预算上限与已消耗轮次。",
+        L10n.t("settings.usage.autopilotBudgetTitle"),
+        subtitle: L10n.t("settings.usage.autopilotBudgetDescription"),
         showTopDivider: true
       ) {
         if data.autopilotRows.isEmpty {
-          ForgeInlineEmptyNotice("当前没有加载中的 Autopilot 预算记录。")
+          ForgeInlineEmptyNotice(L10n.t("settings.usage.noAutopilotBudgetRecords"))
         } else {
           ForgeListContainer {
             ForEach(Array(data.autopilotRows.enumerated()), id: \.element.id) { idx, row in
@@ -243,18 +243,18 @@ struct SettingsUsageSection: View {
                     Text(row.id)
                       .font(.system(size: 12, weight: .medium, design: .monospaced))
                       .foregroundStyle(theme.ink.primary.color)
-                    Text("\(row.model) · \(row.turns) 轮 · \(row.toolCalls) 次工具调用")
+                    Text(L10n.t("settings.usage.turnsAndToolCallsSummary", "\(row.model)", "\(row.turns)", "\(row.toolCalls)"))
                       .font(.system(size: 11))
                       .foregroundStyle(theme.ink.secondary.color)
                   }
                   Spacer()
                   if row.needsBudgetRenewal {
-                    ForgeMetaBadge(text: "需续批预算", tone: .caution, showDot: true)
+                    ForgeMetaBadge(text: L10n.t("settings.usage.budgetRenewalRequired"), tone: .caution, showDot: true)
                   }
                   let budgetText =
                     row.maxTotalTokens.map {
                       "\(formattedCount(row.totalTokens)) / \(formattedCount($0))"
-                    } ?? "\(formattedCount(row.totalTokens)) / 未知上限"
+                    } ?? L10n.t("settings.usage.unknownLimitRatio", "\(formattedCount(row.totalTokens))")
                   ForgeMetaBadge(text: budgetText, tone: .neutral)
                 }
               }
@@ -264,12 +264,12 @@ struct SettingsUsageSection: View {
       }
 
       ForgeOpenSection(
-        "按服务商与模型分布",
-        subtitle: "仅累加有真实回执的回复，未上报回执的轮次单独计数，不做估算。",
+        L10n.t("settings.usage.providerModelBreakdown"),
+        subtitle: L10n.t("settings.usage.realReceiptsOnlyNote"),
         showTopDivider: true
       ) {
         if data.modelRows.isEmpty {
-          ForgeInlineEmptyNotice("暂无模型回执记录。")
+          ForgeInlineEmptyNotice(L10n.t("settings.usage.noModelReceiptRecords"))
         } else {
           ForgeListContainer {
             ForEach(Array(data.modelRows.enumerated()), id: \.element.id) { idx, row in
@@ -285,12 +285,12 @@ struct SettingsUsageSection: View {
                   }
                   Spacer()
                   if row.missingReceiptMessages > 0 {
-                    ForgeMetaBadge(text: "\(row.missingReceiptMessages) 条无回执", tone: .caution)
+                    ForgeMetaBadge(text: L10n.t("settings.usage.withoutReceiptsCount", "\(row.missingReceiptMessages)"), tone: .caution)
                   }
                   ForgeMetaBadge(
                     text: row.totalTokens > 0
                       ? "\(formattedCount(row.totalTokens)) tokens"
-                      : "未上报",
+                      : L10n.t("settings.usage.notReported"),
                     tone: row.totalTokens > 0 ? .positive : .neutral
                   )
                 }
