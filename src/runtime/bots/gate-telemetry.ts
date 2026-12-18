@@ -186,6 +186,7 @@ export function verifyEvidenceRefs(
 export interface PhaseExitGateEvaluation {
   passed: boolean;
   reasons: string[];
+  warnings: string[];
   missingArtifactKeys: string[];
   violatedPaths: string[];
 }
@@ -196,19 +197,30 @@ export function evaluatePhaseExitGate(input: {
   mergedArtifacts: Record<string, string>;
   effectiveTargets: string[];
   newlyModifiedGitTargets: string[];
+  recordedMutationPaths?: string[];
+  hasPeerActiveRuns?: boolean;
   phaseEvidenceRefs: string[];
   verifiedEvidenceRefs: string[];
 }): PhaseExitGateEvaluation {
   const gate: BotPhaseExitGate | undefined = input.phase.exitGate;
   const reasons: string[] = [];
+  const warnings: string[] = [];
   const missingArtifactKeys: string[] = [];
   const violatedPaths: string[] = [];
 
-  if (input.phase.writePolicy === 'readonly' && input.newlyModifiedGitTargets.length > 0) {
-    for (const p of input.newlyModifiedGitTargets) violatedPaths.push(p);
-    reasons.push(`READONLY_PHASE_MUTATION: ${input.newlyModifiedGitTargets.slice(0, 5).join(', ')}`);
+  // Prefer objective per-run mutation receipts; only fall back to git mtimes when no peer active runs exist.
+  const readonlyMutated =
+    input.recordedMutationPaths && input.recordedMutationPaths.length > 0
+      ? input.recordedMutationPaths
+      : input.hasPeerActiveRuns
+        ? []
+        : input.newlyModifiedGitTargets;
+  if (input.phase.writePolicy === 'readonly' && readonlyMutated.length > 0) {
+    for (const p of readonlyMutated) violatedPaths.push(p);
+    reasons.push(`READONLY_PHASE_MUTATION: ${readonlyMutated.slice(0, 5).join(', ')}`);
   }
 
+  // Soft scope advisory for allowedPaths (never hard-blocks Agent Loop).
   if (
     input.phase.writePolicy === 'scoped' &&
     Array.isArray(input.run.allowedPaths) &&
@@ -219,8 +231,7 @@ export function evaluatePhaseExitGate(input: {
       (target) => !input.run.allowedPaths!.some((allowed) => matchPathPattern(target, allowed)),
     );
     if (outOfBounds.length > 0) {
-      for (const p of outOfBounds) violatedPaths.push(p);
-      reasons.push(`SCOPED_PHASE_OUT_OF_BOUNDS: ${outOfBounds.slice(0, 5).join(', ')}`);
+      warnings.push(`SCOPED_SCOPE_ADVISORY: ${outOfBounds.slice(0, 5).join(', ')}`);
     }
   }
 
@@ -258,6 +269,7 @@ export function evaluatePhaseExitGate(input: {
   return {
     passed: reasons.length === 0,
     reasons,
+    warnings,
     missingArtifactKeys,
     violatedPaths: Array.from(new Set(violatedPaths)),
   };

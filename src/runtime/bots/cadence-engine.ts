@@ -8,9 +8,9 @@ import {
   getBotProfile,
   listBotSessionRuns,
   readBotSessionRun,
-  recordBotOutcomeTelemetry,
   writeBotSessionRun,
 } from './store';
+import { recordBotOutcomeTelemetry } from './evolution';
 import {
   computeGitTurnDelta,
   evaluatePhaseExitGate,
@@ -76,17 +76,12 @@ export function resolveBoundWorkflowSummary(
 
 function normalizeTargets(targets: string[] | undefined): string[] {
   if (!Array.isArray(targets)) return [];
-  const out: string[] = [];
   const seen = new Set<string>();
-  for (const item of targets) {
-    if (typeof item !== 'string') continue;
-    const clean = item.trim();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    out.push(clean);
-    if (out.length >= 64) break;
-  }
-  return out;
+  return targets
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((clean) => Boolean(clean) && !seen.has(clean) && Boolean(seen.add(clean)))
+    .slice(0, 64);
 }
 
 function normalizeFocusTag(raw: string | undefined): string | null {
@@ -219,6 +214,8 @@ export function openBotSession(
     requirementId?: string;
     allowedPaths?: string[];
     newRun?: boolean;
+    forceTakeover?: boolean;
+    staleAfterMinutes?: number;
     now?: Date;
   },
 ): {
@@ -265,11 +262,18 @@ export function openBotSession(
   }
 
   if (!run) {
+    const firstPhase = bot.cadencePolicy?.phases[0];
     if (requestedReqId) {
-      assertRequirementExclusive(controllerHome, { repoId: effectiveRepoId, requirementId: requestedReqId });
+      assertRequirementExclusive(controllerHome, {
+        repoId: effectiveRepoId,
+        requirementId: requestedReqId,
+        incomingWritePolicy: firstPhase?.writePolicy ?? 'open',
+        forceTakeover: input.forceTakeover,
+        staleAfterMinutes: input.staleAfterMinutes,
+        now,
+      });
     }
     const runId = input.runId ? assertValidRunId(input.runId) : `botrun-${botId}-${randomUUID().slice(0, 8)}`;
-    const firstPhase = bot.cadencePolicy?.phases[0];
     const repoRoot = resolveRepoRootForBotRun(controllerHome, effectiveRepoId);
     const scopePaths = firstPhase?.writePolicy === 'scoped' && requestedPaths.length > 0 ? requestedPaths : undefined;
     const baselineMtimes =
@@ -338,6 +342,7 @@ export function openBotSession(
         writeBotSessionRun(controllerHome, run);
       } else {
         const transition = applyPhaseTransition(
+          controllerHome,
           bot,
           run,
           preDirective.shiftReason,
@@ -388,6 +393,7 @@ export function evaluateBotSessionDirective(
 }
 
 function applyPhaseTransition(
+  controllerHome: string,
   bot: BotExecutionProfile,
   run: BotSessionRun,
   reason: BotShiftReason,
@@ -410,6 +416,17 @@ function applyPhaseTransition(
     nextIndex = foundIndex;
   }
   const nextPhase = policy.phases[nextIndex]!;
+  const nextWritePolicy = nextPhase.writePolicy ?? 'open';
+  const prevWritePolicy = prevPhase.writePolicy ?? 'open';
+  if (nextIndex !== 0 && prevWritePolicy === 'readonly' && nextWritePolicy !== 'readonly' && run.activeRequirementId) {
+    assertRequirementExclusive(controllerHome, {
+      repoId: run.repoId,
+      requirementId: run.activeRequirementId,
+      excludeRunIds: [run.runId],
+      incomingWritePolicy: nextWritePolicy,
+      now,
+    });
+  }
   const nowIso = now.toISOString();
 
   run.activePhaseIndex = nextIndex;
@@ -494,6 +511,7 @@ export function checkpointBotSessionTurn(
   inferredFocusTag: string | null;
   verifiedEvidenceRefs: string[];
   gateViolations: string[];
+  scopeWarnings: string[];
   directive: BotSessionDirective | null;
 } {
   const run = readBotSessionRun(controllerHome, input.runId);
@@ -515,18 +533,20 @@ export function checkpointBotSessionTurn(
   const selectedRequirementId = input.selectedRequirementId?.trim() || undefined;
   const previousPhaseId = run.activePhaseId;
 
-  if (selectedRequirementId && selectedRequirementId !== run.activeRequirementId) {
-    assertRequirementExclusive(controllerHome, {
-      repoId: run.repoId,
-      requirementId: selectedRequirementId,
-      excludeRunId: run.runId,
-    });
-  }
-
   const currentPhase =
     bot.cadencePolicy && bot.cadencePolicy.phases.length > 0
       ? resolvePhase(bot.cadencePolicy, run.activePhaseIndex).phase
       : undefined;
+
+  if (selectedRequirementId && selectedRequirementId !== run.activeRequirementId) {
+    assertRequirementExclusive(controllerHome, {
+      repoId: run.repoId,
+      requirementId: selectedRequirementId,
+      excludeRunIds: [run.runId],
+      incomingWritePolicy: currentPhase?.writePolicy ?? 'open',
+      now,
+    });
+  }
 
   const effectiveAllowedPaths = allowedPathsInput.length > 0 ? allowedPathsInput : run.allowedPaths ?? [];
   const sampleScope =
@@ -539,10 +559,28 @@ export function checkpointBotSessionTurn(
   const currentGitMtimes = shouldSampleGit ? sampleGitDirtyMtimes(repoRoot, sampleScope) : null;
   const observedGitTargets =
     run.lastGitMtimes !== undefined ? computeGitTurnDelta(run.lastGitMtimes, currentGitMtimes) : [];
-  const effectiveTargets = Array.from(new Set([...callerTargets, ...observedGitTargets])).slice(0, 64);
+  const recordedMutationPaths = Array.from(
+    new Set(
+      (run.recordedMutations ?? [])
+        .filter((m) => m.recordedAt >= run.phaseStartedAt)
+        .map((m) => m.path),
+    ),
+  );
+  const effectiveTargets = Array.from(
+    new Set([...callerTargets, ...recordedMutationPaths, ...observedGitTargets]),
+  ).slice(0, 64);
+  const hasPeerActiveRuns = listBotSessionRuns(controllerHome, {
+    repoId: run.repoId,
+    status: 'active',
+    limit: 20,
+  }).some((r) => r.runId !== run.runId);
 
   const inferredFocusTag = inferFocusTagFromPaths(
-    observedGitTargets.length > 0 ? observedGitTargets : effectiveTargets,
+    recordedMutationPaths.length > 0
+      ? recordedMutationPaths
+      : observedGitTargets.length > 0
+        ? observedGitTargets
+        : effectiveTargets,
     bot.cadencePolicy?.antiSpin?.autoFocusRules,
   );
   const explicitFocusTag = normalizeFocusTag(input.focusTag);
@@ -577,10 +615,12 @@ export function checkpointBotSessionTurn(
         mergedArtifacts,
         effectiveTargets,
         newlyModifiedGitTargets: observedGitTargets,
+        recordedMutationPaths,
+        hasPeerActiveRuns,
         phaseEvidenceRefs,
         verifiedEvidenceRefs: phaseVerifiedEvidenceRefs,
       })
-    : { passed: true, reasons: [], missingArtifactKeys: [], violatedPaths: [] };
+    : { passed: true, reasons: [], warnings: [], missingArtifactKeys: [], violatedPaths: [] };
 
   const wantsManualExit = input.forceShift === true || Boolean(input.nextPhaseId);
   if (wantsManualExit && !gateEval.passed) {
@@ -623,7 +663,6 @@ export function checkpointBotSessionTurn(
     const hasHardViolation = gateEval.reasons.some(
       (r) =>
         r.startsWith('READONLY_PHASE_MUTATION') ||
-        r.startsWith('SCOPED_PHASE_OUT_OF_BOUNDS') ||
         r.startsWith('DENIED_PATH_MUTATION'),
     );
     const isSpinning =
@@ -649,7 +688,7 @@ export function checkpointBotSessionTurn(
         blocked = true;
         run.blockedReason = shiftReason;
       } else {
-        const transition = applyPhaseTransition(bot, run, shiftReason, now, input.nextPhaseId);
+        const transition = applyPhaseTransition(controllerHome, bot, run, shiftReason, now, input.nextPhaseId);
         shifted = true;
         shiftedToPhaseId = transition.nextPhaseId ?? undefined;
       }
@@ -690,6 +729,7 @@ export function checkpointBotSessionTurn(
     inferredFocusTag,
     verifiedEvidenceRefs,
     gateViolations: gateEval.reasons,
+    scopeWarnings: gateEval.warnings,
     directive: computeDirectiveForRun(bot, run, now),
   };
 }
@@ -728,7 +768,7 @@ export function shiftBotSessionPhase(
     });
     if (!gateEval.passed) throw new Error(`BOT_PHASE_EXIT_GATE_BLOCKED: ${gateEval.reasons.join(' | ')}`);
   }
-  const transition = applyPhaseTransition(bot, run, reason, now, input.targetPhaseId, input.note);
+  const transition = applyPhaseTransition(controllerHome, bot, run, reason, now, input.targetPhaseId, input.note);
   writeBotSessionRun(controllerHome, run);
   return { run, shifted: true, shiftReason: reason, previousPhaseId: transition.previousPhaseId, directive: computeDirectiveForRun(bot, run, now) };
 }
@@ -756,84 +796,4 @@ export function completeBotSessionRun(
     autoRolledBackFromRevision = recordBotOutcomeTelemetry(controllerHome, { botId: run.botId, outcome, now }).autoRolledBackFromRevision;
   }
   return { run, completed: !alreadyCompleted, autoRolledBackFromRevision };
-}
-
-export function handoffBotSession(
-  controllerHome: string,
-  input: {
-    fromRunId: string;
-    targetBotId: string;
-    targetRunId?: string;
-    requirementId?: string;
-    allowedPaths?: string[];
-    artifacts?: Record<string, string>;
-    note?: string;
-    now?: Date;
-  },
-): {
-  sourceRun: BotSessionRun;
-  targetBot: BotExecutionProfile;
-  targetRun: BotSessionRun;
-  directive: BotSessionDirective | null;
-  handedOffKeys: string[];
-} {
-  const sourceRun = readBotSessionRun(controllerHome, input.fromRunId);
-  if (!sourceRun) throw new Error(`BOT_RUN_NOT_FOUND: ${input.fromRunId}`);
-  const targetBotId = assertValidBotId(input.targetBotId);
-  const targetBot = getBotProfile(controllerHome, targetBotId);
-  if (!targetBot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${targetBotId}`);
-
-  const now = input.now ?? new Date();
-  const nowIso = now.toISOString();
-  const requirementId = input.requirementId?.trim() || sourceRun.activeRequirementId || undefined;
-  if (!requirementId) throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
-
-  const allowedPaths = normalizeTargets(
-    input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
-  );
-  assertRequirementExclusive(controllerHome, { repoId: sourceRun.repoId, requirementId, excludeRunId: input.targetRunId });
-
-  const mergedSourceArtifacts: Record<string, string> = {};
-  for (const phaseMap of Object.values(sourceRun.phaseArtifacts ?? {})) {
-    if (!phaseMap || typeof phaseMap !== 'object') continue;
-    for (const [k, v] of Object.entries(phaseMap)) {
-      if (typeof v === 'string' && v.trim()) mergedSourceArtifacts[k] = v.trim();
-    }
-  }
-  const mergedArtifacts = { ...mergedSourceArtifacts, ...normalizeArtifacts(input.artifacts) };
-
-  const opened = openBotSession(controllerHome, {
-    botId: targetBotId,
-    runId: input.targetRunId,
-    parentRunId: sourceRun.runId,
-    repoId: sourceRun.repoId,
-    requirementId,
-    allowedPaths,
-    newRun: !input.targetRunId,
-    now,
-  });
-
-  const targetRun = opened.run;
-  const targetPhaseKey = targetRun.activePhaseId ?? 'handoff';
-  targetRun.activeRequirementId = requirementId;
-  targetRun.parentRunId = sourceRun.runId;
-  if (allowedPaths.length > 0) targetRun.allowedPaths = allowedPaths;
-  if (Object.keys(mergedArtifacts).length > 0) {
-    targetRun.phaseArtifacts = {
-      ...(targetRun.phaseArtifacts ?? {}),
-      [targetPhaseKey]: { ...(targetRun.phaseArtifacts?.[targetPhaseKey] ?? {}), ...mergedArtifacts },
-    };
-  }
-  targetRun.handoffFromRunId = sourceRun.runId;
-  targetRun.handoffNote = input.note?.trim() ? input.note.trim().slice(0, 1000) : null;
-  targetRun.updatedAt = nowIso;
-  writeBotSessionRun(controllerHome, targetRun);
-
-  return {
-    sourceRun,
-    targetBot,
-    targetRun,
-    directive: computeDirectiveForRun(targetBot, targetRun, now),
-    handedOffKeys: Object.keys(mergedArtifacts).sort(),
-  };
 }

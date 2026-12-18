@@ -614,7 +614,7 @@ describe('bot.control opt-in capability', () => {
     );
     expect((passedDesign.directive as { allowedPaths: string[] }).allowedPaths).toEqual(['Features/Home/**']);
 
-    // In core_implementation: out-of-bounds edit + unverified evidence is BLOCKED on manual exit
+    // In core_implementation: unverified evidence is BLOCKED on manual exit (out-of-bounds is soft advisory)
     const blockedImpl = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
       capability_id: 'bot.control',
       action: 'session_checkpoint',
@@ -629,7 +629,6 @@ describe('bot.control opt-in capability', () => {
       },
     });
     expect(blockedImpl?.isError).toBe(true);
-    expect(JSON.stringify(blockedImpl)).toContain('SCOPED_PHASE_OUT_OF_BOUNDS');
     expect(JSON.stringify(blockedImpl)).toContain('MISSING_VERIFIED_EVIDENCE');
 
     // Auto-focus hidden spin detection: caller OMITS focus_tag, touches two different .xcstrings files -> inferredFocusTag='i18n' triggers anti_spin_triggered!
@@ -792,7 +791,7 @@ describe('bot.control opt-in capability', () => {
       }).allowed,
     ).toBe(true);
 
-    // Out-of-bounds write is blocked
+    // Out-of-bounds write is allowed with soft advisory warning (delegated to Forge CAS/lease)
     const oob = evaluateBotWriteGuard({
       controllerHome: h,
       botRunId: 'wg-run-1',
@@ -801,8 +800,8 @@ describe('bot.control opt-in capability', () => {
       isMutating: true,
       operation: 'direct_edit',
     });
-    expect(oob.allowed).toBe(false);
-    expect(oob.reasons.join('|')).toContain('SCOPED_PHASE_OUT_OF_BOUNDS');
+    expect(oob.allowed).toBe(true);
+    expect(oob.warnings.join('|')).toContain('SCOPED_SCOPE_ADVISORY');
 
     // Denied path even inside allowed_paths is blocked
     const deniedInside = evaluateBotWriteGuard({
@@ -952,7 +951,24 @@ describe('bot.control opt-in capability', () => {
     expect((prog1.directive as { effectiveMaxTurns: number; consecutiveNoProgressTurns: number }).effectiveMaxTurns).toBe(4);
     expect((prog1.directive as { consecutiveNoProgressTurns: number }).consecutiveNoProgressTurns).toBe(0);
 
-    // Out-of-bounds violation penalizes budget -1 (effective 4 -> 3)
+    // Out-of-bounds target emits soft scopeWarnings without penalizing Agent Loop budget (stays 4)
+    const softOob = parseResult(
+      await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+        capability_id: 'bot.control',
+        action: 'session_checkpoint',
+        request_id: 'ab-soft-oob',
+        arguments: {
+          run_id: 'ab-run-1',
+          summary: 'Read and adjusted shared settings helper',
+          touched_targets: ['Features/Settings/Other.swift'],
+          now: '2026-12-17T12:20:00.000Z',
+        },
+      }),
+    );
+    expect((softOob.scopeWarnings as string[]).join('|')).toContain('SCOPED_SCOPE_ADVISORY');
+    expect((softOob.directive as { effectiveMaxTurns: number }).effectiveMaxTurns).toBe(4);
+
+    // Hard violation (denied path ROADMAP.md) penalizes budget -1 (effective 4 -> 3)
     const viol1 = parseResult(
       await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
         capability_id: 'bot.control',
@@ -960,9 +976,9 @@ describe('bot.control opt-in capability', () => {
         request_id: 'ab-viol-1',
         arguments: {
           run_id: 'ab-run-1',
-          summary: 'Accidentally touched settings',
-          touched_targets: ['Features/Settings/Other.swift'],
-          now: '2026-12-17T12:20:00.000Z',
+          summary: 'Touched denied roadmap file',
+          touched_targets: ['Features/Home/ROADMAP.md'],
+          now: '2026-12-17T12:22:00.000Z',
         },
       }),
     );

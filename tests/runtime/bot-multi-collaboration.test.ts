@@ -180,7 +180,8 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
       }).allowed,
     ).toBe(true);
 
-    // 6. Open a third builder with OVERLAPPING allowed_paths (Features/Audio/**) -> blocked by CONCURRENT_BOT_PATH_CONFLICT!
+    // 6. Overlapping allowed_paths on a DIFFERENT requirement are allowed at the Bot layer (delegated to Forge CAS/lease),
+    // while two writers on the SAME requirement are blocked by BOT_REQUIREMENT_ALREADY_ACTIVE.
     await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
       capability_id: 'bot.control',
       action: 'session_handoff',
@@ -194,7 +195,7 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
       },
     });
 
-    const conflictVerdict = evaluateBotWriteGuard({
+    const overlapVerdict = evaluateBotWriteGuard({
       controllerHome: h,
       botRunId: 'run-builder-overlap',
       repoId,
@@ -202,8 +203,23 @@ describe('multi-bot project collaboration, session_handoff, and concurrent path 
       isMutating: true,
       operation: 'direct_edit',
     });
-    expect(conflictVerdict.allowed).toBe(false);
-    expect(conflictVerdict.reasons.join('|')).toContain('CONCURRENT_BOT_PATH_CONFLICT');
+    expect(overlapVerdict.allowed).toBe(true);
+
+    // Same requirement writer conflict is blocked, whereas readonly planner on the same requirement is allowed
+    const duplicateWriter = await callCoreCapabilityAdapter(ctx(h), 'capability_execute', {
+      capability_id: 'bot.control',
+      action: 'session_open',
+      request_id: 'dup-writer-req-1',
+      arguments: {
+        bot_id: 'feature-builder',
+        run_id: 'run-builder-dup',
+        repo_id: repoId,
+        requirement_id: 'REQ-AUDIO-1',
+        new_run: true,
+      },
+    });
+    expect(duplicateWriter?.isError).toBe(true);
+    expect(JSON.stringify(duplicateWriter)).toContain('BOT_REQUIREMENT_ALREADY_ACTIVE');
 
     // 7. project_bots returns the M:N overview of all bots and active runs on repoId
     const overview = parseResult(

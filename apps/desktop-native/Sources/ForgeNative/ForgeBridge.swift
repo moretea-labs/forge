@@ -39,6 +39,7 @@ enum ForgeBridge {
     "archive_requirement", "unarchive_requirement", "delete_requirement",
     "history_cleanup_preview", "history_cleanup_apply",
     "read_local_db_health", "read_mcp_service_status", "set_mcp_service_enabled",
+    "bot_control",
   ]
 
   static func startApiTurn(_ arguments: [String: Any]) throws -> ForgeApiTurn {

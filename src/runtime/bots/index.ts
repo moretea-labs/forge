@@ -3,9 +3,11 @@ export type {
   BotCadencePhase,
   BotCadencePolicy,
   BotCycleStats,
+  BotEvolutionPolicy,
   BotEvolutionSnapshot,
   BotEvolutionState,
   BotExecutionProfile,
+  BotMutationReceipt,
   BotFocusPathRule,
   BotLifecycle,
   BotPhaseAdaptiveBudget,
@@ -30,25 +32,28 @@ export {
   botRunsDir,
   deleteBotProfile,
   deleteBotSessionRun,
-  evolveBotProfile,
-  gcBotSpecialists,
   getBotProfile,
   listBotProfiles,
   listBotSessionRuns,
   normalizeCadencePolicy,
   readBotSessionRun,
-  recordBotOutcomeTelemetry,
-  rollbackBotProfile,
+  setBotGovernance,
   upsertBotProfile,
   writeBotSessionRun,
 } from './store';
+
+export {
+  evolveBotProfile,
+  gcBotSpecialists,
+  recordBotOutcomeTelemetry,
+  rollbackBotProfile,
+} from './evolution';
 
 export {
   checkpointBotSessionTurn,
   completeBotSessionRun,
   computeDirectiveForRun,
   evaluateBotSessionDirective,
-  handoffBotSession,
   openBotSession,
   resolveBoundWorkflowSummary,
   shiftBotSessionPhase,
@@ -56,6 +61,7 @@ export {
 } from './cadence-engine';
 
 export {
+  handoffBotSession,
   inspectProjectBots,
   spawnSpecialist,
   type ProjectActiveRunSummary,
@@ -66,8 +72,10 @@ export {
   assertRequirementExclusive,
   enforceBotWriteGuard,
   evaluateBotWriteGuard,
+  recordBotMutationReceipt,
   type BotWriteGuardInput,
   type BotWriteGuardResult,
+  type RequirementExclusivityInput,
 } from './write-guard';
 
 export {

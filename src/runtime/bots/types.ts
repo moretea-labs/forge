@@ -61,6 +61,15 @@ export interface BotCadencePolicy {
   antiSpin?: BotAntiSpinPolicy;
 }
 
+export interface BotEvolutionPolicy {
+  /** Consecutive post-evolution failures before auto-rollback. 0 disables auto-rollback. Default: 2. */
+  autoRollbackAfterFailures?: number;
+  /** Maximum evolution snapshots retained. Default: 5 (1..20). */
+  maxSnapshots?: number;
+  /** Idle days before reusable specialist is archived by GC. Default: 30 (1..365). */
+  archiveAfterDays?: number;
+}
+
 export interface BotEvolutionSnapshot {
   revision: number;
   recordedAt: string;
@@ -74,9 +83,13 @@ export interface BotEvolutionState {
   cleanPasses: number;
   failures: number;
   consecutiveFailures: number;
+  failuresSinceEvolution?: number;
   passRate: number;
   lastUsedAt?: string;
+  lastEvolvedAt?: string;
+  lastEvolutionSummary?: string;
   locked: boolean;
+  policy?: BotEvolutionPolicy;
   snapshots: BotEvolutionSnapshot[];
 }
 
@@ -142,6 +155,12 @@ export interface BotSessionShiftRecord {
   note?: string;
 }
 
+export interface BotMutationReceipt {
+  path: string;
+  operation: 'direct_edit' | 'execute_command';
+  recordedAt: string;
+}
+
 export interface BotSessionRun {
   schemaVersion: 2;
   runId: string;
@@ -159,6 +178,7 @@ export interface BotSessionRun {
   handoffNote?: string | null;
   blockedReason?: BotShiftReason | null;
   lastGitMtimes?: Record<string, number>;
+  recordedMutations?: BotMutationReceipt[];
   phaseStartedAt: string;
   lastShiftAt: string;
   phaseTurns: number;
@@ -228,6 +248,8 @@ export interface UpsertBotProfileInput {
   lifecycle?: BotLifecycle;
   ttlHours?: number;
   locked?: boolean;
+  evolutionPolicy?: BotEvolutionPolicy;
+  expectedRevision?: number;
   roleSummary?: string;
   systemInstructions?: string;
   defaultRepoId?: string;

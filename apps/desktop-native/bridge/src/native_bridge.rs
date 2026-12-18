@@ -667,6 +667,18 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
             )
             .await
         }
+        "read_memory_overview" => {
+            read_memory_overview(
+                args.get("repoId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("checkoutId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                args.get("forceRefresh").and_then(Value::as_bool),
+            )
+            .await
+        }
         "read_recovery_status" => read_recovery_status().await,
         "verify_recovery_runtime" => verify_recovery_runtime().await,
         "read_connection_status" => read_connection_status().await,
@@ -955,6 +967,36 @@ async fn dispatch(operation: &str, args: &Value) -> Result<Value, String> {
         }
         "ext_catalog" | "ext_subsystem_ui" | "ext_invoke" | "ext_mutate_def" | "ext_backup"
         | "global_backup" => extensions::dispatch(operation, args).await,
+        "bot_control" => {
+            let action = required_bounded(args, "action", 64)?;
+            if !matches!(
+                action.as_str(),
+                "list"
+                    | "get"
+                    | "upsert"
+                    | "set_governance"
+                    | "delete"
+                    | "rollback_profile"
+                    | "gc_specialists"
+            ) {
+                return Err("FORGE_NATIVE_BRIDGE_BOT_CONTROL_ACTION_UNSUPPORTED".to_string());
+            }
+            let arguments = match args.get("arguments") {
+                Some(Value::Object(map)) => Value::Object(map.clone()),
+                None | Some(Value::Null) => json!({}),
+                _ => return Err("FORGE_NATIVE_BRIDGE_BOT_CONTROL_ARGUMENTS_INVALID".to_string()),
+            };
+            call_runtime_tool(
+                "capability_execute",
+                json!({
+                    "capability_id": "bot.control",
+                    "action": action,
+                    "arguments": arguments,
+                    "request_id": request_id("native-bot-control")
+                }),
+            )
+            .await
+        }
         _ => Err("FORGE_NATIVE_BRIDGE_OPERATION_UNSUPPORTED".into()),
     }
 }

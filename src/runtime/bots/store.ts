@@ -4,6 +4,7 @@ import type {
   BotAntiSpinPolicy,
   BotCadencePhase,
   BotCadencePolicy,
+  BotEvolutionPolicy,
   BotEvolutionSnapshot,
   BotEvolutionState,
   BotExecutionProfile,
@@ -19,7 +20,6 @@ import type {
 } from './types';
 
 export const BOT_SCHEMA_VERSION = 2;
-const MAX_EVOLUTION_SNAPSHOTS = 5;
 const BOT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const RUN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,191}$/;
 
@@ -82,14 +82,42 @@ function positiveInt(value: unknown, field: string, max: number): number | undef
   return Math.trunc(value);
 }
 
-function emptyEvolutionState(locked = false): BotEvolutionState {
+function normalizeEvolutionPolicy(
+  raw: BotEvolutionPolicy | undefined,
+  base?: BotEvolutionPolicy,
+): BotEvolutionPolicy | undefined {
+  if (raw === undefined) return base;
+  const merged: BotEvolutionPolicy = { ...(base ?? {}) };
+  if (raw.autoRollbackAfterFailures !== undefined) {
+    if (
+      typeof raw.autoRollbackAfterFailures !== 'number' ||
+      !Number.isFinite(raw.autoRollbackAfterFailures) ||
+      raw.autoRollbackAfterFailures < 0 ||
+      raw.autoRollbackAfterFailures > 20
+    ) {
+      throw new Error('BOT_EVOLUTION_POLICY_ROLLBACK_THRESHOLD_INVALID');
+    }
+    merged.autoRollbackAfterFailures = Math.trunc(raw.autoRollbackAfterFailures);
+  }
+  if (raw.maxSnapshots !== undefined) {
+    merged.maxSnapshots = positiveInt(raw.maxSnapshots, 'max_snapshots', 20);
+  }
+  if (raw.archiveAfterDays !== undefined) {
+    merged.archiveAfterDays = positiveInt(raw.archiveAfterDays, 'archive_after_days', 365);
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+function emptyEvolutionState(locked = false, policy?: BotEvolutionPolicy): BotEvolutionState {
   return {
     uses: 0,
     cleanPasses: 0,
     failures: 0,
     consecutiveFailures: 0,
+    failuresSinceEvolution: 0,
     passRate: 1,
     locked,
+    ...(policy ? { policy } : {}),
     snapshots: [],
   };
 }
@@ -100,7 +128,7 @@ function normalizeTier(raw: unknown): BotTier {
   throw new Error(`BOT_TIER_INVALID: ${String(raw)}`);
 }
 
-function normalizeLifecycle(raw: unknown, tier: BotTier): BotLifecycle {
+export function normalizeLifecycle(raw: unknown, tier: BotTier): BotLifecycle {
   if (raw === undefined || raw === null) {
     return tier === 'assistant' ? 'pinned' : 'reusable';
   }
@@ -275,7 +303,7 @@ export function normalizeCadencePolicy(raw: BotCadencePolicy | undefined): BotCa
   };
 }
 
-function readProfilesStore(controllerHome: string): BotProfilesStoreFile {
+export function readProfilesStore(controllerHome: string): BotProfilesStoreFile {
   const filePath = botProfilesPath(controllerHome);
   if (!existsSync(filePath)) {
     return { schemaVersion: BOT_SCHEMA_VERSION, updatedAt: new Date(0).toISOString(), profiles: {} };
@@ -291,7 +319,7 @@ function readProfilesStore(controllerHome: string): BotProfilesStoreFile {
   };
 }
 
-function writeProfilesStore(controllerHome: string, store: BotProfilesStoreFile): void {
+export function writeProfilesStore(controllerHome: string, store: BotProfilesStoreFile): void {
   writeJsonAtomic(botProfilesPath(controllerHome), store);
 }
 
@@ -333,6 +361,9 @@ export function upsertBotProfile(
   if (!name) throw new Error('BOT_NAME_REQUIRED');
   const store = readProfilesStore(controllerHome);
   const existing = store.profiles[botId];
+  if (input.expectedRevision !== undefined && (existing?.revision ?? 0) !== input.expectedRevision) {
+    throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing?.revision ?? 0}`);
+  }
   const nowIso = now.toISOString();
 
   const tier = normalizeTier(input.tier ?? existing?.tier);
@@ -357,9 +388,12 @@ export function upsertBotProfile(
   const workflowId = input.workflowId?.trim() || undefined;
   const boundWorkspaceIds = normalizeStringArray(input.boundWorkspaceIds, 32);
   const prevEvolution = existing?.evolution ?? emptyEvolutionState(false);
+  const policy = normalizeEvolutionPolicy(input.evolutionPolicy, prevEvolution.policy);
   const evolution: BotEvolutionState = {
     ...prevEvolution,
+    failuresSinceEvolution: prevEvolution.failuresSinceEvolution ?? 0,
     locked: input.locked !== undefined ? input.locked : prevEvolution.locked,
+    ...(policy ? { policy } : {}),
     snapshots: Array.isArray(prevEvolution.snapshots) ? prevEvolution.snapshots : [],
   };
 
@@ -400,237 +434,69 @@ export function deleteBotProfile(controllerHome: string, botId: string, now: Dat
   return true;
 }
 
-function mergeSafeCadencePatch(
-  existing: BotCadencePolicy | undefined,
-  patch: Partial<BotCadencePolicy> | undefined,
-): BotCadencePolicy | undefined {
-  if (!patch) return existing;
-  if (!existing) throw new Error('BOT_EVOLVE_CADENCE_BASE_REQUIRED');
-  const nextPhases = existing.phases.map((phase) => {
-    const patchPhase = Array.isArray(patch.phases)
-      ? patch.phases.find((p) => p && p.id === phase.id)
-      : undefined;
-    if (!patchPhase) return phase;
-    return {
-      ...phase,
-      // Security boundary: NEVER allow evolution to weaken writePolicy or exitGate.
-      ...(patchPhase.maxTurns !== undefined ? { maxTurns: patchPhase.maxTurns } : {}),
-      ...(patchPhase.maxMinutes !== undefined ? { maxMinutes: patchPhase.maxMinutes } : {}),
-      ...(patchPhase.exitCriteria ? { exitCriteria: patchPhase.exitCriteria } : {}),
-      ...(patchPhase.allowedFocus ? { allowedFocus: patchPhase.allowedFocus } : {}),
-      ...(patchPhase.adaptiveBudget ? { adaptiveBudget: { ...phase.adaptiveBudget, ...patchPhase.adaptiveBudget } } : {}),
-    };
-  });
-  return normalizeCadencePolicy({
-    schemaVersion: BOT_SCHEMA_VERSION,
-    phases: nextPhases,
-    ...(patch.cadenceIntervalMinutes !== undefined
-      ? { cadenceIntervalMinutes: patch.cadenceIntervalMinutes }
-      : existing.cadenceIntervalMinutes !== undefined
-        ? { cadenceIntervalMinutes: existing.cadenceIntervalMinutes }
-        : {}),
-    ...(patch.antiSpin
-      ? { antiSpin: { ...existing.antiSpin, ...patch.antiSpin } }
-      : existing.antiSpin
-        ? { antiSpin: existing.antiSpin }
-        : {}),
-  });
-}
-
-export function evolveBotProfile(
+export function setBotGovernance(
   controllerHome: string,
   input: {
     botId: string;
-    summary: string;
     expectedRevision?: number;
+    name?: string;
+    roleSummary?: string;
     systemInstructions?: string;
-    cadencePatch?: Partial<BotCadencePolicy>;
-    promoteLifecycle?: BotLifecycle;
+    lifecycle?: BotLifecycle;
+    ttlHours?: number;
+    locked?: boolean;
+    evolutionPolicy?: BotEvolutionPolicy;
     now?: Date;
   },
-): { bot: BotExecutionProfile; snapshotRevision: number } {
+): BotExecutionProfile {
   const botId = assertValidBotId(input.botId);
-  const summary = input.summary.trim();
-  if (!summary) throw new Error('BOT_EVOLVE_SUMMARY_REQUIRED');
   const store = readProfilesStore(controllerHome);
   const existing = store.profiles[botId];
   if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
-  if (existing.evolution.locked) throw new Error(`BOT_EVOLUTION_LOCKED: ${botId}`);
   if (input.expectedRevision !== undefined && existing.revision !== input.expectedRevision) {
     throw new Error(`BOT_REVISION_CONFLICT: expected ${input.expectedRevision}, actual ${existing.revision}`);
   }
   const nowIso = (input.now ?? new Date()).toISOString();
-
-  const snapshot: BotEvolutionSnapshot = {
-    revision: existing.revision,
-    recordedAt: nowIso,
-    summary,
-    ...(existing.systemInstructions ? { systemInstructions: existing.systemInstructions } : {}),
-    ...(existing.cadencePolicy ? { cadencePolicy: existing.cadencePolicy } : {}),
-  };
-  const snapshots = [...existing.evolution.snapshots, snapshot].slice(-MAX_EVOLUTION_SNAPSHOTS);
-  const nextCadence = mergeSafeCadencePatch(existing.cadencePolicy, input.cadencePatch);
-  const nextInstructions = input.systemInstructions?.trim() ?? existing.systemInstructions;
-  const nextLifecycle = input.promoteLifecycle
-    ? normalizeLifecycle(input.promoteLifecycle, existing.tier)
-    : existing.lifecycle;
+  const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+  if (!nextName) throw new Error('BOT_NAME_REQUIRED');
+  const nextLifecycle =
+    input.lifecycle !== undefined ? normalizeLifecycle(input.lifecycle, existing.tier) : existing.lifecycle;
+  const nextTtlHours =
+    input.ttlHours !== undefined ? positiveInt(input.ttlHours, 'ttl_hours', 24 * 365) : existing.ttlHours;
+  const nextRoleSummary =
+    input.roleSummary !== undefined ? input.roleSummary.trim() || undefined : existing.roleSummary;
+  const nextSystemInstructions =
+    input.systemInstructions !== undefined
+      ? input.systemInstructions.trim() || undefined
+      : existing.systemInstructions;
+  const nextPolicy = normalizeEvolutionPolicy(input.evolutionPolicy, existing.evolution.policy);
 
   const updated: BotExecutionProfile = {
     ...existing,
+    name: nextName,
     lifecycle: nextLifecycle,
-    ...(nextInstructions ? { systemInstructions: nextInstructions } : {}),
-    ...(nextCadence ? { cadencePolicy: nextCadence } : {}),
+    ...(nextTtlHours !== undefined ? { ttlHours: nextTtlHours } : {}),
+    ...(nextRoleSummary ? { roleSummary: nextRoleSummary } : {}),
+    ...(nextSystemInstructions ? { systemInstructions: nextSystemInstructions } : {}),
     evolution: {
       ...existing.evolution,
-      snapshots,
+      failuresSinceEvolution: existing.evolution.failuresSinceEvolution ?? 0,
+      locked: input.locked !== undefined ? input.locked : existing.evolution.locked,
+      ...(nextPolicy ? { policy: nextPolicy } : {}),
     },
     revision: existing.revision + 1,
     updatedAt: nowIso,
   };
+  if (!nextRoleSummary) delete updated.roleSummary;
+  if (!nextSystemInstructions) delete updated.systemInstructions;
+
   store.profiles[botId] = updated;
   store.updatedAt = nowIso;
   writeProfilesStore(controllerHome, store);
-  return { bot: updated, snapshotRevision: snapshot.revision };
+  return updated;
 }
 
-export function rollbackBotProfile(
-  controllerHome: string,
-  input: { botId: string; targetRevision?: number; now?: Date },
-): { bot: BotExecutionProfile; restoredFromRevision: number } {
-  const botId = assertValidBotId(input.botId);
-  const store = readProfilesStore(controllerHome);
-  const existing = store.profiles[botId];
-  if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
-  const snapshots = existing.evolution.snapshots;
-  if (snapshots.length === 0) throw new Error(`BOT_NO_SNAPSHOT_TO_ROLLBACK: ${botId}`);
 
-  const targetIdx =
-    input.targetRevision !== undefined
-      ? snapshots.findIndex((s) => s.revision === input.targetRevision)
-      : snapshots.length - 1;
-  if (targetIdx < 0) {
-    throw new Error(`BOT_SNAPSHOT_NOT_FOUND: ${botId}@r${input.targetRevision}`);
-  }
-  const snap = snapshots[targetIdx]!;
-  const nowIso = (input.now ?? new Date()).toISOString();
-  const updated: BotExecutionProfile = {
-    ...existing,
-    ...(snap.systemInstructions !== undefined ? { systemInstructions: snap.systemInstructions } : {}),
-    ...(snap.cadencePolicy !== undefined ? { cadencePolicy: snap.cadencePolicy } : {}),
-    evolution: {
-      ...existing.evolution,
-      consecutiveFailures: 0,
-      snapshots: snapshots.slice(0, targetIdx),
-    },
-    revision: existing.revision + 1,
-    updatedAt: nowIso,
-  };
-  store.profiles[botId] = updated;
-  store.updatedAt = nowIso;
-  writeProfilesStore(controllerHome, store);
-  return { bot: updated, restoredFromRevision: snap.revision };
-}
-
-export function recordBotOutcomeTelemetry(
-  controllerHome: string,
-  input: { botId: string; outcome: 'clean' | 'failed'; now?: Date },
-): { bot: BotExecutionProfile; autoRolledBackFromRevision: number | null } {
-  const botId = assertValidBotId(input.botId);
-  const store = readProfilesStore(controllerHome);
-  const existing = store.profiles[botId];
-  if (!existing) throw new Error(`BOT_PROFILE_NOT_FOUND: ${botId}`);
-  const now = input.now ?? new Date();
-  const nowIso = now.toISOString();
-
-  const uses = existing.evolution.uses + 1;
-  const cleanPasses = existing.evolution.cleanPasses + (input.outcome === 'clean' ? 1 : 0);
-  const failures = existing.evolution.failures + (input.outcome === 'failed' ? 1 : 0);
-  const consecutiveFailures = input.outcome === 'failed' ? existing.evolution.consecutiveFailures + 1 : 0;
-  const passRate = uses > 0 ? Number((cleanPasses / uses).toFixed(4)) : 1;
-
-  existing.evolution = {
-    ...existing.evolution,
-    uses,
-    cleanPasses,
-    failures,
-    consecutiveFailures,
-    passRate,
-    lastUsedAt: nowIso,
-  };
-  existing.updatedAt = nowIso;
-  store.profiles[botId] = existing;
-  store.updatedAt = nowIso;
-  writeProfilesStore(controllerHome, store);
-
-  if (
-    existing.tier === 'specialist' &&
-    !existing.evolution.locked &&
-    consecutiveFailures >= 2 &&
-    existing.evolution.snapshots.length > 0
-  ) {
-    const rolled = rollbackBotProfile(controllerHome, { botId, now });
-    return { bot: rolled.bot, autoRolledBackFromRevision: rolled.restoredFromRevision };
-  }
-  return { bot: existing, autoRolledBackFromRevision: null };
-}
-
-export function gcBotSpecialists(
-  controllerHome: string,
-  input: { parentBotId?: string; archiveAfterDays?: number; dryRun?: boolean; now?: Date },
-): { deletedBotIds: string[]; archivedBotIds: string[]; skippedActiveBotIds: string[]; dryRun: boolean } {
-  const now = input.now ?? new Date();
-  const archiveAfterMs = (input.archiveAfterDays ?? 30) * 24 * 60 * 60 * 1000;
-  const dryRun = input.dryRun === true;
-  const store = readProfilesStore(controllerHome);
-  const activeRuns = listBotSessionRuns(controllerHome, { status: 'active', limit: 200 });
-  const activeBotIds = new Set(activeRuns.map((r) => r.botId));
-
-  const deletedBotIds: string[] = [];
-  const archivedBotIds: string[] = [];
-  const skippedActiveBotIds: string[] = [];
-  let changed = false;
-
-  for (const bot of Object.values(store.profiles)) {
-    if (bot.tier !== 'specialist') continue;
-    if (input.parentBotId && bot.parentBotId !== input.parentBotId) continue;
-    if (bot.lifecycle === 'pinned') continue;
-    if (activeBotIds.has(bot.botId)) {
-      skippedActiveBotIds.push(bot.botId);
-      continue;
-    }
-
-    const lastRef = bot.evolution.lastUsedAt ?? bot.updatedAt ?? bot.createdAt;
-    const idleMs = Math.max(0, now.getTime() - Date.parse(lastRef));
-
-    if (bot.lifecycle === 'ephemeral') {
-      const ttlMs = (bot.ttlHours ?? 24) * 60 * 60 * 1000;
-      if (idleMs >= ttlMs) {
-        deletedBotIds.push(bot.botId);
-        if (!dryRun) {
-          delete store.profiles[bot.botId];
-          changed = true;
-        }
-      }
-      continue;
-    }
-
-    if (bot.lifecycle === 'reusable' && idleMs >= archiveAfterMs) {
-      archivedBotIds.push(bot.botId);
-      if (!dryRun) {
-        bot.lifecycle = 'archived';
-        bot.updatedAt = now.toISOString();
-        bot.revision += 1;
-        changed = true;
-      }
-    }
-  }
-
-  if (changed && !dryRun) {
-    store.updatedAt = now.toISOString();
-    writeProfilesStore(controllerHome, store);
-  }
-  return { deletedBotIds, archivedBotIds, skippedActiveBotIds, dryRun };
-}
 
 function normalizeParsedRun(parsed: Partial<BotSessionRun>): BotSessionRun {
   return {

@@ -17,12 +17,15 @@ import {
   listBotSessionRuns,
   openBotSession,
   readBotSessionRun,
+  recordBotMutationReceipt,
   resolveBoundWorkflowSummary,
   rollbackBotProfile,
+  setBotGovernance,
   shiftBotSessionPhase,
   spawnSpecialist,
   upsertBotProfile,
   type BotCadencePolicy,
+  type BotEvolutionPolicy,
   type BotLifecycle,
   type BotShiftReason,
   type BotTier,
@@ -71,6 +74,22 @@ function optionalStringMap(input: Record<string, unknown>, key: string): Record<
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof v === 'string') out[k] = v;
   }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function optionalEvolutionPolicy(input: Record<string, unknown>, key: string): BotEvolutionPolicy | undefined {
+  const raw = input[key];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const autoRollbackAfterFailures =
+    optionalNumber(obj, 'autoRollbackAfterFailures') ?? optionalNumber(obj, 'auto_rollback_after_failures');
+  const maxSnapshots = optionalNumber(obj, 'maxSnapshots') ?? optionalNumber(obj, 'max_snapshots');
+  const archiveAfterDays = optionalNumber(obj, 'archiveAfterDays') ?? optionalNumber(obj, 'archive_after_days');
+  const out: BotEvolutionPolicy = {
+    ...(autoRollbackAfterFailures !== undefined ? { autoRollbackAfterFailures } : {}),
+    ...(maxSnapshots !== undefined ? { maxSnapshots } : {}),
+    ...(archiveAfterDays !== undefined ? { archiveAfterDays } : {}),
+  };
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -126,6 +145,8 @@ export function executeBotControlAction(
         lifecycle: optionalString(input, 'lifecycle') as BotLifecycle | undefined,
         ttlHours: optionalNumber(input, 'ttl_hours'),
         locked: typeof input.locked === 'boolean' ? input.locked : undefined,
+        evolutionPolicy: optionalEvolutionPolicy(input, 'evolution_policy'),
+        expectedRevision: optionalNumber(input, 'expected_revision'),
         roleSummary: optionalString(input, 'role_summary'),
         systemInstructions: optionalString(input, 'system_instructions'),
         defaultRepoId: optionalString(input, 'default_repo_id'),
@@ -136,6 +157,26 @@ export function executeBotControlAction(
       },
       optionalDate(input.now),
     );
+    return result({
+      bot,
+      boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
+    });
+  }
+
+  if (action === 'set_governance') {
+    const botId = requiredString(input, 'bot_id');
+    const bot = setBotGovernance(controllerHome, {
+      botId,
+      expectedRevision: optionalNumber(input, 'expected_revision'),
+      name: typeof input.name === 'string' ? input.name : undefined,
+      roleSummary: typeof input.role_summary === 'string' ? input.role_summary : undefined,
+      systemInstructions: typeof input.system_instructions === 'string' ? input.system_instructions : undefined,
+      lifecycle: optionalString(input, 'lifecycle') as BotLifecycle | undefined,
+      ttlHours: optionalNumber(input, 'ttl_hours'),
+      locked: typeof input.locked === 'boolean' ? input.locked : undefined,
+      evolutionPolicy: optionalEvolutionPolicy(input, 'evolution_policy'),
+      now: optionalDate(input.now),
+    });
     return result({
       bot,
       boundWorkflow: resolveBoundWorkflowSummary(controllerHome, bot.workflowId),
@@ -173,6 +214,8 @@ export function executeBotControlAction(
         runId: optionalString(input, 'run_id'),
         artifacts: optionalStringMap(input, 'artifacts'),
         note: optionalString(input, 'note'),
+        forceTakeover: input.force_takeover === true,
+        staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
         now: optionalDate(input.now),
       }),
     );
@@ -204,6 +247,7 @@ export function executeBotControlAction(
       rollbackBotProfile(controllerHome, {
         botId,
         targetRevision: optionalNumber(input, 'target_revision'),
+        expectedRevision: optionalNumber(input, 'expected_revision'),
         now: optionalDate(input.now),
       }),
     );
@@ -231,6 +275,8 @@ export function executeBotControlAction(
         requirementId: optionalString(input, 'requirement_id'),
         allowedPaths: optionalStringArray(input, 'allowed_paths'),
         newRun: input.new_run === true,
+        forceTakeover: input.force_takeover === true,
+        staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
         now: optionalDate(input.now),
       }),
     );
@@ -336,6 +382,8 @@ export function executeBotControlAction(
         allowedPaths: optionalStringArray(input, 'allowed_paths'),
         artifacts: optionalStringMap(input, 'artifacts'),
         note: optionalString(input, 'note'),
+        forceTakeover: input.force_takeover === true,
+        staleAfterMinutes: optionalNumber(input, 'stale_after_minutes'),
         now: optionalDate(input.now),
       }),
     );
@@ -381,7 +429,16 @@ export function guardBotDirectEditApply(
     isMutating: true,
     operation: 'direct_edit',
   });
-  if (guard.allowed) return undefined;
+  if (guard.allowed) {
+    if (opPaths.length > 0) {
+      recordBotMutationReceipt(ctx.controllerHome, {
+        botRunId,
+        targetPaths: opPaths,
+        operation: 'direct_edit',
+      });
+    }
+    return undefined;
+  }
   return result(
     {
       error: {
@@ -422,7 +479,16 @@ export function guardBotExecuteCommand(
     isMutating,
     operation: 'execute_command',
   });
-  if (guard.allowed) return undefined;
+  if (guard.allowed) {
+    if (isMutating && mutationPaths.length > 0) {
+      recordBotMutationReceipt(ctx.controllerHome, {
+        botRunId,
+        targetPaths: mutationPaths,
+        operation: 'execute_command',
+      });
+    }
+    return undefined;
+  }
   return result(
     {
       error: {

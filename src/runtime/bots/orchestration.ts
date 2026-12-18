@@ -3,6 +3,7 @@ import {
   getBotProfile,
   listBotProfiles,
   listBotSessionRuns,
+  readBotSessionRun,
   upsertBotProfile,
   writeBotSessionRun,
 } from './store';
@@ -16,6 +17,21 @@ import type {
   BotSessionRun,
   BotShiftReason,
 } from './types';
+
+function normalizeTargets(targets: string[] | undefined): string[] {
+  if (!Array.isArray(targets)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of targets) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 64) break;
+  }
+  return out;
+}
 
 function normalizeArtifacts(raw: Record<string, string> | undefined): Record<string, string> {
   if (!raw || typeof raw !== 'object') return {};
@@ -50,6 +66,8 @@ export function spawnSpecialist(
     runId?: string;
     artifacts?: Record<string, string>;
     note?: string;
+    forceTakeover?: boolean;
+    staleAfterMinutes?: number;
     now?: Date;
   },
 ): {
@@ -71,12 +89,19 @@ export function spawnSpecialist(
   let specialist = getBotProfile(controllerHome, specialistId);
   let reusedSpecialist = false;
   const effectiveRepoId = input.repoId?.trim() || specialist?.defaultRepoId || parent.defaultRepoId;
+  const effectiveCadence = input.cadencePolicy ?? specialist?.cadencePolicy;
+  const incomingWritePolicy = effectiveCadence?.phases?.[0]?.writePolicy ?? 'open';
 
   // Validate requirement exclusivity before persisting a brand-new specialist profile.
+  // Readonly specialists never conflict with active writers on the same requirement.
   assertRequirementExclusive(controllerHome, {
     repoId: effectiveRepoId,
     requirementId,
-    excludeRunId: input.runId,
+    excludeRunIds: input.runId ? [input.runId] : undefined,
+    incomingWritePolicy,
+    forceTakeover: input.forceTakeover,
+    staleAfterMinutes: input.staleAfterMinutes,
+    now,
   });
 
   if (specialist && specialist.lifecycle !== 'archived') {
@@ -99,7 +124,7 @@ export function spawnSpecialist(
         systemInstructions: input.systemInstructions ?? specialist?.systemInstructions,
         defaultRepoId: input.repoId ?? parent.defaultRepoId,
         boundWorkspaceIds: parent.boundWorkspaceIds,
-        cadencePolicy: input.cadencePolicy ?? specialist?.cadencePolicy,
+        cadencePolicy: effectiveCadence,
       },
       now,
     );
@@ -113,6 +138,8 @@ export function spawnSpecialist(
     requirementId,
     allowedPaths: input.allowedPaths,
     newRun: !input.runId,
+    forceTakeover: input.forceTakeover,
+    staleAfterMinutes: input.staleAfterMinutes,
     now,
   });
 
@@ -223,4 +250,103 @@ export function inspectProjectBots(
   }));
 
   return { repoId: cleanRepoId, bots, activeRuns };
+}
+
+export function handoffBotSession(
+  controllerHome: string,
+  input: {
+    fromRunId: string;
+    targetBotId: string;
+    targetRunId?: string;
+    requirementId?: string;
+    allowedPaths?: string[];
+    artifacts?: Record<string, string>;
+    note?: string;
+    forceTakeover?: boolean;
+    staleAfterMinutes?: number;
+    now?: Date;
+  },
+): {
+  sourceRun: BotSessionRun;
+  targetBot: BotExecutionProfile;
+  targetRun: BotSessionRun;
+  directive: BotSessionDirective | null;
+  handedOffKeys: string[];
+} {
+  const sourceRun = readBotSessionRun(controllerHome, input.fromRunId);
+  if (!sourceRun) throw new Error(`BOT_RUN_NOT_FOUND: ${input.fromRunId}`);
+  const targetBotId = assertValidBotId(input.targetBotId);
+  const targetBot = getBotProfile(controllerHome, targetBotId);
+  if (!targetBot) throw new Error(`BOT_PROFILE_NOT_FOUND: ${targetBotId}`);
+
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const requirementId = input.requirementId?.trim() || sourceRun.activeRequirementId || undefined;
+  if (!requirementId) throw new Error('BOT_HANDOFF_REQUIREMENT_REQUIRED');
+
+  const allowedPaths = normalizeTargets(
+    input.allowedPaths && input.allowedPaths.length > 0 ? input.allowedPaths : sourceRun.allowedPaths,
+  );
+  const targetFirstWritePolicy = targetBot.cadencePolicy?.phases[0]?.writePolicy ?? 'open';
+  assertRequirementExclusive(controllerHome, {
+    repoId: sourceRun.repoId,
+    requirementId,
+    excludeRunIds: [sourceRun.runId, ...(input.targetRunId ? [input.targetRunId] : [])],
+    incomingWritePolicy: targetFirstWritePolicy,
+    forceTakeover: input.forceTakeover,
+    staleAfterMinutes: input.staleAfterMinutes,
+    now,
+  });
+
+  if (targetFirstWritePolicy !== 'readonly' && sourceRun.activeRequirementId === requirementId) {
+    sourceRun.activeRequirementId = null;
+    sourceRun.updatedAt = nowIso;
+    writeBotSessionRun(controllerHome, sourceRun);
+  }
+
+  const mergedSourceArtifacts: Record<string, string> = {};
+  for (const phaseMap of Object.values(sourceRun.phaseArtifacts ?? {})) {
+    if (!phaseMap || typeof phaseMap !== 'object') continue;
+    for (const [k, v] of Object.entries(phaseMap)) {
+      if (typeof v === 'string' && v.trim()) mergedSourceArtifacts[k] = v.trim();
+    }
+  }
+  const mergedArtifacts = { ...mergedSourceArtifacts, ...normalizeArtifacts(input.artifacts) };
+
+  const opened = openBotSession(controllerHome, {
+    botId: targetBotId,
+    runId: input.targetRunId,
+    parentRunId: sourceRun.runId,
+    repoId: sourceRun.repoId,
+    requirementId,
+    allowedPaths,
+    newRun: !input.targetRunId,
+    forceTakeover: input.forceTakeover,
+    staleAfterMinutes: input.staleAfterMinutes,
+    now,
+  });
+
+  const targetRun = opened.run;
+  const targetPhaseKey = targetRun.activePhaseId ?? 'handoff';
+  targetRun.activeRequirementId = requirementId;
+  targetRun.parentRunId = sourceRun.runId;
+  if (allowedPaths.length > 0) targetRun.allowedPaths = allowedPaths;
+  if (Object.keys(mergedArtifacts).length > 0) {
+    targetRun.phaseArtifacts = {
+      ...(targetRun.phaseArtifacts ?? {}),
+      [targetPhaseKey]: { ...(targetRun.phaseArtifacts?.[targetPhaseKey] ?? {}), ...mergedArtifacts },
+    };
+  }
+  targetRun.handoffFromRunId = sourceRun.runId;
+  targetRun.handoffNote = input.note?.trim() ? input.note.trim().slice(0, 1000) : null;
+  targetRun.updatedAt = nowIso;
+  writeBotSessionRun(controllerHome, targetRun);
+
+  return {
+    sourceRun,
+    targetBot,
+    targetRun,
+    directive: computeDirectiveForRun(targetBot, targetRun, now),
+    handedOffKeys: Object.keys(mergedArtifacts).sort(),
+  };
 }
