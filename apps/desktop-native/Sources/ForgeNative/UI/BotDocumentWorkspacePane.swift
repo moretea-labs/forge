@@ -381,38 +381,41 @@ struct BotDocumentWorkspacePane: View {
   }
 
   private var annotationsBar: some View {
-    HStack(spacing: 8) {
-      Text(L10n.t("docWorkspace.markedCount", "\(annotations.count)"))
-        .font(.system(size: 11.5, weight: .semibold))
-        .foregroundStyle(theme.ink.primary.color)
-        .lineLimit(1)
-      Spacer(minLength: 4)
-      Button(L10n.t("docWorkspace.clearMarks")) {
-        annotations.removeAll()
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) {
+        Text(L10n.t("docWorkspace.markedCount", "\(annotations.count)"))
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        annotationActionButtons
       }
-      .buttonStyle(.forgeGhost)
-      .fixedSize(horizontal: true, vertical: false)
-      Button(L10n.t("docWorkspace.insertToChat")) {
-        let prompt = BotDocumentAnnotation.compileInstructionPrompt(
-          title: request.title, annotations: annotations
-        )
-        onInsertDraft(prompt)
+      VStack(alignment: .leading, spacing: 6) {
+        Text(L10n.t("docWorkspace.markedCount", "\(annotations.count)"))
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(theme.ink.primary.color)
+          .lineLimit(1)
+        HStack(spacing: 6) { annotationActionButtons; Spacer(minLength: 0) }
       }
-      .buttonStyle(.forgeSecondary)
-      .fixedSize(horizontal: true, vertical: false)
-      Button(L10n.t("docWorkspace.sendInstructions")) {
-        let prompt = BotDocumentAnnotation.compileInstructionPrompt(
-          title: request.title, annotations: annotations
-        )
-        annotations.removeAll()
-        onSendInstruction(prompt)
-      }
-      .buttonStyle(.forgePrimary)
-      .fixedSize(horizontal: true, vertical: false)
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
     .background(theme.surfaces.card.color)
+  }
+
+  @ViewBuilder
+  private var annotationActionButtons: some View {
+    Button(L10n.t("docWorkspace.clearMarks")) { annotations.removeAll() }
+      .buttonStyle(.forgeGhost).fixedSize(horizontal: true, vertical: false)
+    Button(L10n.t("docWorkspace.insertToChat")) {
+      onInsertDraft(BotDocumentAnnotation.compileInstructionPrompt(title: request.title, annotations: annotations))
+    }
+    .buttonStyle(.forgeSecondary).fixedSize(horizontal: true, vertical: false)
+    Button(L10n.t("docWorkspace.sendInstructions")) {
+      let prompt = BotDocumentAnnotation.compileInstructionPrompt(title: request.title, annotations: annotations)
+      annotations.removeAll(); onSendInstruction(prompt)
+    }
+    .buttonStyle(.forgePrimary).fixedSize(horizontal: true, vertical: false)
   }
 
   private func saveAnnotation(for section: BotDocumentSection) {
@@ -446,53 +449,6 @@ struct BotDocumentWorkspacePane: View {
       saveStatus = L10n.t("markdownReader.savedTo", url.lastPathComponent)
     } catch {
       saveStatus = L10n.t("markdownReader.saveFailed")
-    }
-  }
-}
-
-struct DocumentWorkspaceDrawerSlot: View {
-  let request: ForgeDocumentWorkspaceRequest?
-  let isOpen: Bool
-  let isSettingsSurface: Bool
-  let availableWidth: CGFloat
-  @Binding var isExpanded: Bool
-  let model: NativeWorkspace
-  let extensionHost: ForgeExtensionHostCoordinator
-  let reduceMotion: Bool
-  let onLocateMessage: (String) -> Void
-  let onClose: () -> Void
-  @Environment(\.forgeTheme) private var theme
-
-  var body: some View {
-    if isOpen, !isSettingsSurface, let request {
-      let expandedTarget = max(520, min(availableWidth - 420, availableWidth * 0.72))
-      let width = isExpanded
-        ? expandedTarget
-        : min(520, max(400, availableWidth * 0.44))
-      Rectangle().fill(theme.strokes.hairline.color).frame(width: 0.5)
-      BotDocumentWorkspacePane(
-        request: request,
-        extensionHost: extensionHost,
-        isExpanded: $isExpanded,
-        onLocateMessage: onLocateMessage,
-        onInsertDraft: { prompt in
-          model.draft = prompt
-          if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
-        },
-        onSendInstruction: { prompt in
-          model.draft = prompt
-          if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
-          Task { await model.sendOrAppendInBot() }
-        },
-        onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
-        onComponentInvoke: {
-          try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
-        },
-        onClose: onClose
-      )
-      .frame(width: width)
-      .frame(maxHeight: .infinity)
-      .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
     }
   }
 }

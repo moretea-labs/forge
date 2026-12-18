@@ -105,51 +105,55 @@ struct BotDocumentAnnotation: Identifiable, Equatable {
   }
 }
 
-/// Compact interactive Markdown document card shown inside Bot bubbles for rich Markdown replies.
-struct BotMarkdownDocumentCard: View {
+/// Shared adaptive inline card shell for message-embedded artifacts (Markdown, HTML drafts, etc.).
+struct BotArtifactActionCard: View {
+  let iconName: String
   let title: String
-  let markdown: String
-  let onOpenWorkspace: () -> Void
+  let subtitle: String
+  let actionLabel: String
+  let actionIconName: String
+  var isPrimaryAction: Bool = false
+  let onAction: () -> Void
   @Environment(\.forgeTheme) private var theme
 
-  private var sectionCount: Int {
-    max(1, BotDocumentSection.parse(markdown).count)
-  }
-
   var body: some View {
-    Button(action: onOpenWorkspace) {
+    Button(action: onAction) {
       HStack(spacing: 10) {
-        ForgeIconBadge(systemName: "doc.richtext", tone: .accent, size: 28)
+        ForgeIconBadge(systemName: iconName, tone: .accent, size: 28)
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(theme.ink.primary.color)
             .lineLimit(1)
-          Text(L10n.t("docWorkspace.cardSubtitle", "\(sectionCount)"))
+          Text(subtitle)
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.tertiary.color)
             .lineLimit(1)
         }
         Spacer(minLength: 8)
+        let fgColor: Color = isPrimaryAction ? .white : theme.semantic.accent.color
+        let bgColor: Color = isPrimaryAction
+          ? theme.semantic.accent.color
+          : theme.semantic.accent.color.opacity(0.11)
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 4) {
-            Text(L10n.t("docWorkspace.openInWorkspace"))
+            Text(actionLabel)
               .font(.system(size: 11.5, weight: .medium))
               .lineLimit(1)
-            ForgeIcon(systemName: "rectangle.righthalf.inset.filled", size: 11.5)
+            ForgeIcon(systemName: actionIconName, size: 11.5)
           }
           .fixedSize(horizontal: true, vertical: false)
-          .foregroundStyle(theme.semantic.accent.color)
+          .foregroundStyle(fgColor)
           .padding(.horizontal, 9)
           .padding(.vertical, 5)
-          .background(theme.semantic.accent.color.opacity(0.11), in: Capsule())
+          .background(bgColor, in: Capsule())
 
-          ForgeIcon(systemName: "rectangle.righthalf.inset.filled", size: 12)
-            .foregroundStyle(theme.semantic.accent.color)
+          ForgeIcon(systemName: actionIconName, size: 12)
+            .foregroundStyle(fgColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(theme.semantic.accent.color.opacity(0.11), in: Capsule())
-            .help(L10n.t("docWorkspace.openInWorkspace"))
+            .background(bgColor, in: Capsule())
+            .help(actionLabel)
         }
         .layoutPriority(1)
       }
@@ -169,62 +173,44 @@ struct BotMarkdownDocumentCard: View {
   }
 }
 
+/// Compact interactive Markdown document card shown inside Bot bubbles for rich Markdown replies.
+struct BotMarkdownDocumentCard: View {
+  let title: String
+  let markdown: String
+  let onOpenWorkspace: () -> Void
+
+  private var sectionCount: Int {
+    max(1, BotDocumentSection.parse(markdown).count)
+  }
+
+  var body: some View {
+    BotArtifactActionCard(
+      iconName: "doc.richtext",
+      title: title,
+      subtitle: L10n.t("docWorkspace.cardSubtitle", "\(sectionCount)"),
+      actionLabel: L10n.t("docWorkspace.openInWorkspace"),
+      actionIconName: "rectangle.righthalf.inset.filled",
+      isPrimaryAction: false,
+      onAction: onOpenWorkspace
+    )
+  }
+}
+
 /// Compact interactive HTML design draft card shown inside Bot bubbles for live workspace preview.
 struct BotHTMLDesignCard: View {
   let title: String
   let charCount: Int
   let onOpenPreview: () -> Void
-  @Environment(\.forgeTheme) private var theme
 
   var body: some View {
-    Button(action: onOpenPreview) {
-      HStack(spacing: 10) {
-        ForgeIconBadge(systemName: "chevron.left.forwardslash.chevron.right", tone: .accent, size: 28)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(theme.ink.primary.color)
-            .lineLimit(1)
-          Text(L10n.t("artifacts.htmlSubtitle", "\(charCount)"))
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.tertiary.color)
-            .lineLimit(1)
-        }
-        Spacer(minLength: 8)
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 4) {
-            Text(L10n.t("artifacts.action.previewInWorkspace"))
-              .font(.system(size: 11.5, weight: .medium))
-              .lineLimit(1)
-            ForgeIcon(systemName: "play.rectangle.fill", size: 11.5)
-          }
-          .fixedSize(horizontal: true, vertical: false)
-          .foregroundStyle(Color.white)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 5)
-          .background(theme.semantic.accent.color, in: Capsule())
-
-          ForgeIcon(systemName: "play.rectangle.fill", size: 12)
-            .foregroundStyle(Color.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(theme.semantic.accent.color, in: Capsule())
-            .help(L10n.t("artifacts.action.previewInWorkspace"))
-        }
-        .layoutPriority(1)
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-      .background(
-        theme.surfaces.canvasRecessed.color.opacity(0.75),
-        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5)
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
+    BotArtifactActionCard(
+      iconName: "chevron.left.forwardslash.chevron.right",
+      title: title,
+      subtitle: L10n.t("artifacts.htmlSubtitle", "\(charCount)"),
+      actionLabel: L10n.t("artifacts.action.previewInWorkspace"),
+      actionIconName: "play.rectangle.fill",
+      isPrimaryAction: true,
+      onAction: onOpenPreview
+    )
   }
 }

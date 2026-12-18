@@ -309,15 +309,20 @@ struct BotChatView: View {
                 .frame(maxWidth: .infinity)
               }
               .overlay(alignment: .leading) {
-                ConversationMinimapView(
-                  nodes: windowModel.keyNodes,
-                  loadedRange: windowModel.loadedRange,
-                  highlightedNodeId: windowModel.highlightedNodeId,
-                  readingNodeId: windowModel.readingNodeId,
-                  onSelectNode: { node in
-                    windowModel.jumpToNode(node, totalCount: messages.count, scrollProxy: proxy)
+                GeometryReader { scrollGeo in
+                  if scrollGeo.size.width >= 560 {
+                    ConversationMinimapView(
+                      nodes: windowModel.keyNodes,
+                      loadedRange: windowModel.loadedRange,
+                      highlightedNodeId: windowModel.highlightedNodeId,
+                      readingNodeId: windowModel.readingNodeId,
+                      onSelectNode: { node in
+                        windowModel.jumpToNode(node, totalCount: messages.count, scrollProxy: proxy)
+                      }
+                    )
+                    .frame(maxHeight: .infinity, alignment: .center)
                   }
-                )
+                }
               }
               .onAppear {
                 windowModel.sync(

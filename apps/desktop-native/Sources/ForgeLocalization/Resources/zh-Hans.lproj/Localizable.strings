@@ -2174,3 +2174,5 @@
 "artifacts.prompt.iterateHTML" = "基于 HTML 设计稿《%@》，请帮我调整：";
 "artifacts.prompt.iterateComponent" = "请帮我优化组件 `%@` 的展示样式与布局：";
 "artifacts.prompt.iterateExternal" = "参考设计稿「%@」（%@），请帮我：";
+"docWorkspace.resizeHint" = "拖动调整工作区宽度（双击重置）";
+"activity.resizeHint" = "拖动调整活动栏宽度（双击重置）";

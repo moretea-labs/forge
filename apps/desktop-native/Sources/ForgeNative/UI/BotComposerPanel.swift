@@ -258,6 +258,8 @@ struct BotComposerPanel: View {
             HStack(alignment: .center, spacing: 4) {
               Text(clientMode == .bot ? compactRoutingTitle : activeRoutingTitle)
                 .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
               ForgeIcon(.chevronDown, size: ForgeRhythm.chevronSize)
             }
             .foregroundStyle(

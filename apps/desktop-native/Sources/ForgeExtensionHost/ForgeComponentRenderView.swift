@@ -287,35 +287,15 @@ public struct ForgeComponentHostBlockView: View {
         )
       } else {
         VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 8) {
-            Text(
-              manifest != nil
-                ? L10n.t("extension.component.templateRenderFallback", "\(manifest!.version)")
-                : L10n.t("extension.component.fallbackStructuredDataNotice")
-            )
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            if onRepairComponent != nil || onAskAgentRestyle != nil {
-              Button {
-                if let onRepairComponent {
-                  onRepairComponent(payload.componentId, payload.payloadJSON)
-                } else {
-                  onAskAgentRestyle?(payload.componentId)
-                }
-              } label: {
-                HStack(spacing: 4) {
-                  Image(systemName: "sparkles")
-                    .font(.system(size: 10, weight: .semibold))
-                  Text(L10n.t("extension.component.askBotToFix"))
-                    .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.accentColor, in: Capsule())
-              }
-              .buttonStyle(.plain)
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+              fallbackNoticeText
+              Spacer(minLength: 4)
+              fallbackFixButton
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              fallbackNoticeText
+              fallbackFixButton
             }
           }
           Text(payload.payloadJSON)
@@ -335,6 +315,43 @@ public struct ForgeComponentHostBlockView: View {
     .overlay {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+    }
+  }
+
+  private var fallbackNoticeText: some View {
+    Text(
+      manifest != nil
+        ? L10n.t("extension.component.templateRenderFallback", "\(manifest!.version)")
+        : L10n.t("extension.component.fallbackStructuredDataNotice")
+    )
+    .font(.system(size: 11.5))
+    .foregroundStyle(.secondary)
+  }
+
+  @ViewBuilder
+  private var fallbackFixButton: some View {
+    if onRepairComponent != nil || onAskAgentRestyle != nil {
+      Button {
+        if let onRepairComponent {
+          onRepairComponent(payload.componentId, payload.payloadJSON)
+        } else {
+          onAskAgentRestyle?(payload.componentId)
+        }
+      } label: {
+        HStack(spacing: 4) {
+          Image(systemName: "sparkles")
+            .font(.system(size: 10, weight: .semibold))
+          Text(L10n.t("extension.component.askBotToFix"))
+            .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.accentColor, in: Capsule())
+      }
+      .buttonStyle(.plain)
     }
   }
 

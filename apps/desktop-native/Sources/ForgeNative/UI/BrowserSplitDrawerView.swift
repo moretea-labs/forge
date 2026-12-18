@@ -13,19 +13,20 @@ struct BrowserSplitDrawerView: View {
   var onContinueInBot: ((String) -> Void)? = nil
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @SceneStorage("forge.v3.browserSplitWidth") private var drawerWidth: Double = 440
-  @State private var dragStartWidth: Double?
-  @State private var hoveringResizeHandle = false
+  @SceneStorage("forge.v3.browserSplitWidth") private var drawerWidth: Double = ForgePaneWidthSpec.browser.defaultWidth
   @State private var findBarShown = false
   @State private var sendingToBot = false
   @State private var errorNotice: String?
   @State private var infoNotice: String?
   @FocusState private var addressFocused: Bool
 
+  private var dynamicUpper: Double {
+    max(0, min(ForgePaneWidthSpec.browser.maxWidth, Double(maxAvailableWidth ?? ForgePaneWidthSpec.browser.maxWidth)))
+  }
+
   private var clampedWidth: CGFloat {
-    let upperBound = min(760.0, Double(maxAvailableWidth ?? 760))
-    let safeUpper = max(320.0, upperBound)
-    return CGFloat(min(max(drawerWidth, 340), safeUpper))
+    let safeMin = min(ForgePaneWidthSpec.browser.minWidth, dynamicUpper)
+    return CGFloat(min(max(drawerWidth, safeMin), dynamicUpper))
   }
 
   var body: some View {
@@ -100,45 +101,14 @@ struct BrowserSplitDrawerView: View {
   }
 
   private var resizeHandle: some View {
-    ZStack {
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(width: 0.5)
-    }
-    .frame(width: 6)
-    .frame(maxHeight: .infinity)
-    .contentShape(Rectangle())
-    .onHover { hovering in
-      if hovering, !hoveringResizeHandle {
-        hoveringResizeHandle = true
-        NSCursor.resizeLeftRight.push()
-      } else if !hovering, hoveringResizeHandle {
-        hoveringResizeHandle = false
-        NSCursor.pop()
-      }
-    }
-    .onDisappear {
-      if hoveringResizeHandle {
-        hoveringResizeHandle = false
-        NSCursor.pop()
-      }
-    }
-    .gesture(
-      DragGesture(minimumDistance: 1, coordinateSpace: .global)
-        .onChanged { value in
-          let base = dragStartWidth ?? drawerWidth
-          if dragStartWidth == nil { dragStartWidth = base }
-          let upper = max(320.0, min(760.0, Double(maxAvailableWidth ?? 760)))
-          drawerWidth = min(max(base - Double(value.translation.width), 340), upper)
-        }
-        .onEnded { _ in dragStartWidth = nil }
+    ForgeSplitHandle(
+      width: $drawerWidth,
+      edge: .leading,
+      spec: .browser,
+      dynamicMaxWidth: dynamicUpper,
+      showHairline: true,
+      tooltipKey: "browser.splitDrawer.resizeHint"
     )
-    .onTapGesture(count: 2) {
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-        drawerWidth = 440
-      }
-    }
-    .help(L10n.t("browser.splitDrawer.resizeHint"))
   }
 
   private var compactTopChrome: some View {

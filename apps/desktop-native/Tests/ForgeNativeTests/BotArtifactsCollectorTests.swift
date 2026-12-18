@@ -38,9 +38,9 @@ final class BotArtifactsCollectorTests: XCTestCase {
       browserTabs: []
     )
 
-    XCTAssertTrue(collected.contains(where: { $0.kind == .htmlDesign && $0.title == "Landing Hero" }))
-    XCTAssertTrue(collected.contains(where: { $0.kind == .mermaid }))
-    XCTAssertTrue(collected.contains(where: { $0.kind == .component && $0.title == "release_card" }))
-    XCTAssertTrue(collected.contains(where: { $0.kind == .markdown && $0.title == "Forge Design Spec" }))
+    XCTAssertTrue(collected.contains(where: { $0.kindId == "htmlDesign" && $0.title == "Landing Hero" }))
+    XCTAssertTrue(collected.contains(where: { $0.kindId == "mermaid" }))
+    XCTAssertTrue(collected.contains(where: { $0.kindId == "component" && $0.title == "release_card" }))
+    XCTAssertTrue(collected.contains(where: { $0.kindId == "markdown" && $0.title == "Forge Design Spec" }))
   }
 }

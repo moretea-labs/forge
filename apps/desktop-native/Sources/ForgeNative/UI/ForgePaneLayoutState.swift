@@ -1,0 +1,140 @@
+import SwiftUI
+
+/// Reusable sizing specification for any resizable desktop pane.
+struct ForgePaneWidthSpec: Sendable {
+  let defaultWidth: Double
+  let minWidth: Double
+  let maxWidth: Double
+  let collapseThreshold: Double?
+  let storageKey: String
+
+  static let sidebar = ForgePaneWidthSpec(
+    defaultWidth: 236,
+    minWidth: 212,
+    maxWidth: 360,
+    collapseThreshold: 156,
+    storageKey: "forge.v3.sidebarWidth"
+  )
+
+  static let browser = ForgePaneWidthSpec(
+    defaultWidth: 440,
+    minWidth: 340,
+    maxWidth: 760,
+    collapseThreshold: nil,
+    storageKey: "forge.v3.browserSplitWidth"
+  )
+
+  static let document = ForgePaneWidthSpec(
+    defaultWidth: 480,
+    minWidth: 360,
+    maxWidth: 960,
+    collapseThreshold: nil,
+    storageKey: "forge.v4.documentSplitWidth"
+  )
+
+  static let activity = ForgePaneWidthSpec(
+    defaultWidth: 368,
+    minWidth: 300,
+    maxWidth: 560,
+    collapseThreshold: nil,
+    storageKey: "forge.v4.activityRailWidth"
+  )
+
+  static let inspector = ForgePaneWidthSpec(
+    defaultWidth: 360,
+    minWidth: 300,
+    maxWidth: 540,
+    collapseThreshold: nil,
+    storageKey: "forge.v4.inspectorRailWidth"
+  )
+}
+
+/// Single source of truth for dynamic pane width clamping and reserved overlay offsets.
+enum ForgePaneLayoutState {
+  static let centerMinWidth: Double = 360
+
+  /// Computes a safe dynamic upper bound so adjacent panes never overflow the window.
+  static func dynamicMaxWidth(
+    for spec: ForgePaneWidthSpec,
+    containerWidth: Double,
+    reservedOtherWidth: Double,
+    minCenterWidth: Double = centerMinWidth
+  ) -> Double {
+    let available = max(0, containerWidth - reservedOtherWidth - minCenterWidth)
+    return min(spec.maxWidth, max(min(spec.minWidth, available), available))
+  }
+
+  /// Clamps a persisted or dragged pane width cleanly within `[safeMin, safeMax]`.
+  static func clampedWidth(
+    raw: Double,
+    spec: ForgePaneWidthSpec,
+    containerWidth: Double,
+    reservedOtherWidth: Double,
+    minCenterWidth: Double = centerMinWidth
+  ) -> CGFloat {
+    let safeMax = dynamicMaxWidth(
+      for: spec,
+      containerWidth: containerWidth,
+      reservedOtherWidth: reservedOtherWidth,
+      minCenterWidth: minCenterWidth
+    )
+    let safeMin = min(spec.minWidth, safeMax)
+    return CGFloat(min(max(raw, safeMin), safeMax))
+  }
+
+  /// Unified reservation calculation shared between shell layout and floating overlays.
+  static func rightRailReservedWidth(
+    pane: ForgeRightRailPane,
+    isSettingsSurface: Bool,
+    destination: DetaillessDestination,
+    containerWidth: Double,
+    sidebarWidth: Double,
+    browserWidth: Double,
+    documentWidth: Double,
+    documentExpanded: Bool,
+    activityWidth: Double,
+    inspectorWidth: Double
+  ) -> CGFloat {
+    guard !isSettingsSurface else { return 0 }
+    switch pane {
+    case .browser:
+      guard destination != .browser else { return 0 }
+      return clampedWidth(
+        raw: browserWidth,
+        spec: .browser,
+        containerWidth: containerWidth,
+        reservedOtherWidth: sidebarWidth
+      )
+    case .document:
+      let maxAllowed = dynamicMaxWidth(
+        for: .document,
+        containerWidth: containerWidth,
+        reservedOtherWidth: sidebarWidth
+      )
+      if documentExpanded { return CGFloat(maxAllowed) }
+      return clampedWidth(
+        raw: documentWidth,
+        spec: .document,
+        containerWidth: containerWidth,
+        reservedOtherWidth: sidebarWidth
+      )
+    case .activity:
+      return clampedWidth(
+        raw: activityWidth,
+        spec: .activity,
+        containerWidth: containerWidth,
+        reservedOtherWidth: sidebarWidth
+      )
+    case .inspector:
+      guard destination == .bot else { return 0 }
+      return clampedWidth(
+        raw: inspectorWidth,
+        spec: .inspector,
+        containerWidth: containerWidth,
+        reservedOtherWidth: sidebarWidth
+      )
+    case .none:
+      return 0
+    }
+  }
+}

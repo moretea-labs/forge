@@ -169,62 +169,64 @@ struct BotAssistantMessageRow: View {
             }
           }
 
-          Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(message.text, forType: .string)
-            copied = true
-            Task {
-              try? await Task.sleep(for: .seconds(1.5))
-              copied = false
+          if hovering || copied {
+            Button {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(message.text, forType: .string)
+              copied = true
+              Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+              }
+            } label: {
+              HStack(alignment: .center, spacing: 4) {
+                ForgeIcon(copied ? .check : .copy, size: 12.5)
+                Text(copied ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy"))
+                  .font(.system(size: 11.5, weight: .medium))
+                  .lineLimit(1)
+              }
+              .fixedSize(horizontal: true, vertical: false)
+              .foregroundStyle(copied ? theme.semantic.delivered.color : theme.ink.tertiary.color)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 3)
+              .forgeHoverFill(cornerRadius: 6)
             }
-          } label: {
-            HStack(alignment: .center, spacing: 4) {
-              ForgeIcon(copied ? .check : .copy, size: 12.5)
-              Text(copied ? L10n.t("botAssistantRow.copied") : L10n.t("agentMessageRow.copy"))
-                .font(.system(size: 11.5, weight: .medium))
-            }
-            .foregroundStyle(copied ? theme.semantic.delivered.color : theme.ink.tertiary.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .forgeHoverFill(cornerRadius: 6)
-          }
-          .buttonStyle(.plain)
-          .opacity(hovering || copied ? 1 : 0)
-          .allowsHitTesting(hovering || copied)
+            .buttonStyle(.plain)
 
-          Button(action: openInDocumentWorkspace) {
-            HStack(alignment: .center, spacing: 4) {
-              ForgeIcon(systemName: "doc.richtext", size: 11.5)
-              Text(L10n.t("docWorkspace.openInWorkspace"))
-                .font(.system(size: 11.5, weight: .medium))
+            Button(action: openInDocumentWorkspace) {
+              HStack(alignment: .center, spacing: 4) {
+                ForgeIcon(systemName: "doc.richtext", size: 11.5)
+                Text(L10n.t("docWorkspace.openInWorkspace"))
+                  .font(.system(size: 11.5, weight: .medium))
+                  .lineLimit(1)
+              }
+              .fixedSize(horizontal: true, vertical: false)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 3)
+              .forgeHoverFill(cornerRadius: 6)
             }
-            .foregroundStyle(theme.ink.tertiary.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .forgeHoverFill(cornerRadius: 6)
-          }
-          .buttonStyle(.plain)
-          .opacity(hovering ? 1 : 0)
-          .allowsHitTesting(hovering)
+            .buttonStyle(.plain)
 
-          Button {
-            ForgeWindowRouter.shared.send(
-              .openActivityPanel(
-                ForgeActivityOpenRequest(itemId: messageActivityId, sourceMessageId: message.id)))
-          } label: {
-            HStack(alignment: .center, spacing: 4) {
-              ForgeIcon(systemName: "clock.arrow.circlepath", size: 11.5)
-              Text(L10n.t("activityCorner.viewInActivity"))
-                .font(.system(size: 11.5, weight: .medium))
+            Button {
+              ForgeWindowRouter.shared.send(
+                .openActivityPanel(
+                  ForgeActivityOpenRequest(itemId: messageActivityId, sourceMessageId: message.id)))
+            } label: {
+              HStack(alignment: .center, spacing: 4) {
+                ForgeIcon(systemName: "clock.arrow.circlepath", size: 11.5)
+                Text(L10n.t("activityCorner.viewInActivity"))
+                  .font(.system(size: 11.5, weight: .medium))
+                  .lineLimit(1)
+              }
+              .fixedSize(horizontal: true, vertical: false)
+              .foregroundStyle(theme.ink.tertiary.color)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 3)
+              .forgeHoverFill(cornerRadius: 6)
             }
-            .foregroundStyle(theme.ink.tertiary.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .forgeHoverFill(cornerRadius: 6)
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
-          .opacity(hovering ? 1 : 0)
-          .allowsHitTesting(hovering)
 
           Spacer()
         }

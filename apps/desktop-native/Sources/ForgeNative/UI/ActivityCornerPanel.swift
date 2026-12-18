@@ -326,25 +326,20 @@ struct ActivityCornerPanelView: View {
       } else {
       VStack(alignment: .leading, spacing: 10) {
         ForgeSearchField(placeholder: L10n.t("activityCorner.filterPlaceholder"), text: $searchQuery)
-        HStack(spacing: 4) {
-          ForEach(ActivityFilterTab.allCases, id: \.self) { tab in
-            let active = filter == tab
-            Button { filter = tab } label: {
-              Text(tab.title)
-                .font(.system(size: 11.5, weight: active ? .medium : .regular))
-                .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                  active ? theme.surfaces.canvasRecessed.color : .clear,
-                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(Rectangle())
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 4) {
+            ForEach(ActivityFilterTab.allCases, id: \.self) { tab in
+              let active = filter == tab
+              Button { filter = tab } label: {
+                Text(tab.title).font(.system(size: 11.5, weight: active ? .medium : .regular))
+                  .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+                  .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                  .padding(.horizontal, 8).padding(.vertical, 4)
+                  .background(active ? theme.surfaces.canvasRecessed.color : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                  .contentShape(Rectangle())
+              }.buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
           }
-          Spacer()
         }
       }
       .padding(.horizontal, 14)

@@ -39,9 +39,12 @@ struct ForgeShellView: View {
   @State var automationTab: AutomationTab = .workflows
   @State var selectedTaskItemId: String?
   @State var extensionsTab: ExtensionsHubTab = .plugins
-  @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = 236
-  @SceneStorage("forge.v3.browserSplitWidth") private var browserSplitWidth: Double = 440
+  @SceneStorage("forge.v3.sidebarWidth") private var sidebarWidth: Double = ForgePaneWidthSpec.sidebar.defaultWidth
+  @SceneStorage("forge.v3.browserSplitWidth") private var browserSplitWidth: Double = ForgePaneWidthSpec.browser.defaultWidth
+  @SceneStorage("forge.v4.documentSplitWidth") private var documentSplitWidth: Double = ForgePaneWidthSpec.document.defaultWidth
+  @SceneStorage("forge.v4.activityRailWidth") private var activityRailWidth: Double = ForgePaneWidthSpec.activity.defaultWidth
   @SceneStorage("forge.v4.sidebarCollapsed") var sidebarCollapsed = true
+  @State private var shellContainerWidth: Double = 1080
   @State var rightRailPane: ForgeRightRailPane = .none
   @State private var activeDocumentRequest: ForgeDocumentWorkspaceRequest?
   @State private var documentExpanded = false
@@ -144,17 +147,20 @@ struct ForgeShellView: View {
 
   private var shellLayout: some View {
     GeometryReader { proxy in
-      let activeSidebarWidth: CGFloat =
-        (!sidebarCollapsed && !isSettingsSurface)
-        ? CGFloat(min(max(sidebarWidth, 212), 360)) : 0
-      let maxBrowserWidth = max(320, proxy.size.width - activeSidebarWidth - 420)
+      let containerWidth = Double(max(proxy.size.width, 380))
+      let activeSidebarWidth: CGFloat = (!sidebarCollapsed && !isSettingsSurface)
+        ? ForgePaneLayoutState.clampedWidth(raw: sidebarWidth, spec: .sidebar, containerWidth: containerWidth, reservedOtherWidth: 0) : 0
+      let reserved = Double(activeSidebarWidth)
+      let maxSidebarWidth = ForgePaneLayoutState.dynamicMaxWidth(for: .sidebar, containerWidth: containerWidth, reservedOtherWidth: 0)
+      let maxBrowserWidth = ForgePaneLayoutState.dynamicMaxWidth(for: .browser, containerWidth: containerWidth, reservedOtherWidth: reserved)
+      let maxActivityWidth = ForgePaneLayoutState.dynamicMaxWidth(for: .activity, containerWidth: containerWidth, reservedOtherWidth: reserved)
+      let activeActivityWidth = ForgePaneLayoutState.clampedWidth(raw: activityRailWidth, spec: .activity, containerWidth: containerWidth, reservedOtherWidth: reserved)
       HStack(spacing: 0) {
         if !sidebarCollapsed && !isSettingsSurface {
-          sidebarColumn
-            .frame(width: activeSidebarWidth)
-            .layoutPriority(2)
-            .forgeSidebarGlass(theme: theme)
-            .overlay(alignment: .trailing) { SidebarResizeHandle(sidebarWidth: $sidebarWidth) }
+          sidebarColumn.frame(width: activeSidebarWidth).layoutPriority(2).forgeSidebarGlass(theme: theme)
+            .overlay(alignment: .trailing) {
+              SidebarResizeHandle(sidebarWidth: $sidebarWidth, maxAvailableWidth: maxSidebarWidth, onCollapse: { sidebarCollapsed = true })
+            }
             .transition(reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
         }
         destinationSurface
@@ -180,14 +186,14 @@ struct ForgeShellView: View {
         )
 
         DocumentWorkspaceDrawerSlot(
-          request: activeDocumentRequest, isOpen: rightRailPane == .document,
-          isSettingsSurface: isSettingsSurface, availableWidth: proxy.size.width - activeSidebarWidth,
+          request: activeDocumentRequest, isOpen: rightRailPane == .document, isSettingsSurface: isSettingsSurface,
+          availableWidth: proxy.size.width - activeSidebarWidth, drawerWidth: $documentSplitWidth,
           isExpanded: $documentExpanded, model: model, extensionHost: extensionHost, reduceMotion: reduceMotion,
           onLocateMessage: { selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage($0)) },
           onClose: { rightRailPane = .none; documentExpanded = false }
         )
         if isActivityPanelOpen && !isSettingsSurface {
-          Rectangle().fill(theme.strokes.hairline.color).frame(width: 0.5)
+          ForgeSplitHandle(width: $activityRailWidth, edge: .leading, spec: .activity, dynamicMaxWidth: maxActivityWidth, tooltipKey: "activity.resizeHint")
           ActivityCornerPanelView(
             globalActivityStore: model.globalActivityStore,
             automationStore: model.automationStore,
@@ -203,15 +209,12 @@ struct ForgeShellView: View {
             onClose: {
               rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
             },
-            onReturnToMessage: activityReturnMessageId.map { messageId in
-              {
-                let returnMode = activityReturnClientMode ?? .bot
-                rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
-                if returnMode == .bot { clientModeRaw = ForgeClientMode.bot.rawValue }
-                selectDestination(.bot)
-                ForgeWindowRouter.shared.send(.returnToMessage(messageId))
-              }
-            },
+            onReturnToMessage: activityReturnMessageId.map { messageId in {
+              let returnMode = activityReturnClientMode ?? .bot
+              rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
+              if returnMode == .bot { clientModeRaw = ForgeClientMode.bot.rawValue }
+              selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
+            }},
             onLocateMessage: { messageId in
               selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
             },
@@ -224,32 +227,28 @@ struct ForgeShellView: View {
               )
             }
           )
-          .frame(width: 368).frame(maxHeight: .infinity)
+          .frame(width: activeActivityWidth).frame(maxHeight: .infinity)
           .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
         }
+      }
+      .onAppear { shellContainerWidth = containerWidth }
+      .onChange(of: containerWidth) { nextWidth in
+        if abs(shellContainerWidth - nextWidth) > 1 { shellContainerWidth = nextWidth }
       }
     }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: sidebarCollapsed)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: isSettingsSurface)
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: rightRailPane)
     .onChange(of: model.selectedThreadId) { nextThreadId in
-      if let anchor = navigationStore.botReturnAnchor, anchor.threadId != nextThreadId {
-        navigationStore.botReturnAnchor = nil
-      }
+      if let anchor = navigationStore.botReturnAnchor, anchor.threadId != nextThreadId { navigationStore.botReturnAnchor = nil }
     }
     .overlay(alignment: .topLeading) {
-      if !isSettingsSurface {
-        fixedSidebarToggleButton
-          .padding(.leading, 78)
-          .padding(.top, 8)
-      }
+      if !isSettingsSurface { fixedSidebarToggleButton.padding(.leading, 78).padding(.top, 8) }
     }
     .forgeWindowMaterial(theme: theme)
     .toolbarBackground(.hidden, for: .windowToolbar)
     .toolbar(.hidden, for: .windowToolbar)
-    .onAppear {
-      // Sidebar visibility is independent from Bot/Agent mode.
-    }
+
     .task {
       async let catalogTask: Bool? = model.refreshExtensionCatalog()
       async let activityTask: Void = model.loadGlobalActivityIfNeeded()
@@ -258,10 +257,7 @@ struct ForgeShellView: View {
   }
 
   private var navigationSurface: some View {
-    shellLayout
-      .onReceive(ForgeWindowRouter.shared.routes) { route in
-        handleWindowRoute(route)
-      }
+    shellLayout.onReceive(ForgeWindowRouter.shared.routes) { handleWindowRoute($0) }
   }
 
   private func handleWindowRoute(_ route: ForgeWindowRoute) {
@@ -269,11 +265,7 @@ struct ForgeShellView: View {
     case .navigateDestination(let next):
       selectDestination(next)
     case .toggleSettings:
-      if isSettingsSurface {
-        returnFromSettings()
-      } else {
-        selectDestination(.settings)
-      }
+      if isSettingsSurface { returnFromSettings() } else { selectDestination(.settings) }
     case .openCredentialVault:
       settingsTab = .credentials
       selectDestination(.settings)
@@ -281,9 +273,7 @@ struct ForgeShellView: View {
       settingsTab = target
       selectDestination(.settings)
     case .openTaskItem(let itemId):
-      if !itemId.isEmpty {
-        selectedTaskItemId = itemId
-      }
+      if !itemId.isEmpty { selectedTaskItemId = itemId }
       selectDestination(.requirements)
     case .openExtensionsTab(let target):
       extensionsTab = target
@@ -338,15 +328,13 @@ struct ForgeShellView: View {
   }
 
   private var rightRailReservedWidth: CGFloat {
-    switch rightRailPane {
-    case .browser:
-      return (destination != .browser && !isSettingsSurface)
-        ? CGFloat(min(max(browserSplitWidth, 340), 760)) : 0
-    case .document: return !isSettingsSurface ? (documentExpanded ? 640 : 480) : 0
-    case .activity: return !isSettingsSurface ? 368 : 0
-    case .inspector: return destination == .bot ? 360 : 0
-    case .none: return 0
-    }
+    let sb: Double = (!sidebarCollapsed && !isSettingsSurface) ? min(max(sidebarWidth, 212), 360) : 0
+    return ForgePaneLayoutState.rightRailReservedWidth(
+      pane: rightRailPane, isSettingsSurface: isSettingsSurface, destination: destination,
+      containerWidth: shellContainerWidth, sidebarWidth: sb, browserWidth: browserSplitWidth,
+      documentWidth: documentSplitWidth, documentExpanded: documentExpanded,
+      activityWidth: activityRailWidth, inspectorWidth: ForgePaneWidthSpec.inspector.defaultWidth
+    )
   }
 
   var body: some View {

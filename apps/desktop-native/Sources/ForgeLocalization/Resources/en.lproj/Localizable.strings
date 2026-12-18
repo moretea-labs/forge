@@ -2174,3 +2174,5 @@
 "artifacts.prompt.iterateHTML" = "Based on the HTML design draft \"%@\", please refine: ";
 "artifacts.prompt.iterateComponent" = "Please refine the style and layout of component `%@`: ";
 "artifacts.prompt.iterateExternal" = "Referring to \"%@\" (%@), please help me: ";
+"docWorkspace.resizeHint" = "Drag to resize workspace drawer (double-click to reset)";
+"activity.resizeHint" = "Drag to resize activity panel (double-click to reset)";
