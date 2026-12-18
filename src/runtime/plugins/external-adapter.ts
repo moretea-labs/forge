@@ -71,6 +71,25 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 }
 
+function parseStableSemver(version: string): [number, number, number] | undefined {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isCompatibleProviderVersion(expected: string, actual: string): boolean {
+  if (actual === expected) return true;
+  const expectedParts = parseStableSemver(expected);
+  const actualParts = parseStableSemver(actual);
+  if (!expectedParts || !actualParts) return false;
+  const [expectedMajor, expectedMinor] = expectedParts;
+  const [actualMajor, actualMinor] = actualParts;
+  if (expectedMajor === 0) {
+    return actualMajor === 0 && actualMinor === expectedMinor;
+  }
+  return actualMajor === expectedMajor;
+}
+
 function parseProviderManifest(
   value: Record<string, unknown>,
   registration: ExternalPluginRegistration,
@@ -91,10 +110,10 @@ function parseProviderManifest(
       'EXTERNAL_PLUGIN_IDENTITY_MISMATCH',
       `Expected provider plugin ${registration.providerPluginId}, received ${manifest.id || 'unknown'}.`,
     );
-  if (manifest.version !== registration.pluginVersion)
+  if (!isCompatibleProviderVersion(registration.pluginVersion, manifest.version))
     throw providerError(
       'EXTERNAL_PLUGIN_VERSION_MISMATCH',
-      `Expected provider version ${registration.pluginVersion}, received ${manifest.version || 'unknown'}.`,
+      `Expected compatible provider version for ${registration.pluginVersion}, received ${manifest.version || 'unknown'}.`,
     );
   if (manifest.protocolVersion !== registration.protocolVersion)
     throw providerError(
@@ -572,6 +591,20 @@ export function createExternalPluginAdapter(
           ),
           checkedAt,
         );
+        if (providerManifest.version !== registration.pluginVersion) {
+          health = {
+            ...health,
+            warnings: [
+              ...health.warnings,
+              `Provider version drift: registered ${registration.pluginVersion}, running ${providerManifest.version} (contract compatible).`,
+            ].slice(0, 20),
+            details: {
+              ...(health.details ?? {}),
+              registeredPluginVersion: registration.pluginVersion,
+              runningPluginVersion: providerManifest.version,
+            },
+          };
+        }
       } catch (error) {
         health = failedHealth(error, checkedAt);
       }

@@ -253,6 +253,58 @@ describe('external plugin adapter', () => {
     expect(calls).toHaveLength(1);
   });
 
+  test('allows contract-compatible patch/minor version drift with a non-blocking health warning while still blocking major drift', async () => {
+    const patchAdapter = createExternalPluginAdapter(registration({ pluginVersion: '0.4.14' }), {
+      now: () => new Date('2026-08-08T01:00:00.000Z'),
+      probe: (options) =>
+        options.method === 'manifest'
+          ? providerManifest({ version: '0.4.12' })
+          : { state: 'ready', warnings: [], accessibilityTrusted: true },
+      call: async (options) =>
+        options.method === 'manifest' ? providerManifest({ version: '0.4.12' }) : { observed: true },
+    });
+
+    const manifest = patchAdapter.buildManifest(0);
+    expect(manifest.lifecycle.state).toBe('enabled');
+    expect(manifest.health.ready).toBe(true);
+    expect(manifest.health.warnings).toContain(
+      'Provider version drift: registered 0.4.14, running 0.4.12 (contract compatible).',
+    );
+    expect(manifest.health.details).toMatchObject({
+      registeredPluginVersion: '0.4.14',
+      runningPluginVersion: '0.4.12',
+    });
+
+    await expect(
+      patchAdapter.executeAction({
+        controllerHome: '/tmp/home',
+        repoId: 'repo',
+        repoRoot: '/tmp/repo',
+        pluginId: 'desktop_operator',
+        actionId: 'desktop_status',
+        requestId: 'compatible-patch-drift',
+        args: {},
+        origin: { surface: 'mcp' },
+      }),
+    ).resolves.toEqual({ observed: true });
+
+    const majorDriftAdapter = createExternalPluginAdapter(registration({ pluginVersion: '1.2.0' }), {
+      call: async () => providerManifest({ version: '2.0.0' }),
+    });
+    await expect(
+      majorDriftAdapter.executeAction({
+        controllerHome: '/tmp/home',
+        repoId: 'repo',
+        repoRoot: '/tmp/repo',
+        pluginId: 'desktop_operator',
+        actionId: 'desktop_status',
+        requestId: 'breaking-major-drift',
+        args: {},
+        origin: { surface: 'mcp' },
+      }),
+    ).rejects.toThrow('EXTERNAL_PLUGIN_VERSION_MISMATCH');
+  });
+
   test('tolerates only the retired Forge-only foreground pointer action in a legacy Desktop Operator registration', async () => {
     const base = registration();
     const legacy = registration({

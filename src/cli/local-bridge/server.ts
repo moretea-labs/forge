@@ -73,6 +73,8 @@ import {
   resolveAgentMailAppCaseRoute,
 } from '../../runtime/workflows/first-party/agentmail-event';
 import { normalizeAgentMailWatchEvent } from '../../runtime/events/adapters/agentmail-watch';
+import { registerEventSourcesFromPlugins } from '../../runtime/events/event-source-registry';
+import { listExternalPluginRegistrations } from '../../runtime/plugins/external-registration';
 import { loadMcpServiceLocalConfig, loadMcpServiceRuntimeState } from '../../../adapters/mcp/auth';
 import {
   loadRepositoryRegistry,
@@ -1097,6 +1099,66 @@ export async function startLocalBridgeServer(options: LocalBridgeServerOptions):
           device: verified.principal.device,
           signatureVerified: verified.signatureVerified,
           job,
+        });
+        return;
+      }
+      if (intent === 'plugin_event') {
+        if (!verified.signatureVerified)
+          throw new Error('MOBILE_INTENT_SIGNATURE_REQUIRED: plugin events require an HMAC signature');
+        if (Object.keys(body).some((key) => !['intent', 'source', 'observation', 'scopeKey', 'cursor'].includes(key))) {
+          throw new Error('MOBILE_INTENT_PLUGIN_EVENT_FIELDS_INVALID');
+        }
+        const source = queryString(body.source);
+        if (!source) throw new Error('MOBILE_INTENT_PLUGIN_EVENT_SOURCE_REQUIRED');
+        const observation =
+          body.observation && typeof body.observation === 'object' && !Array.isArray(body.observation)
+            ? (body.observation as Record<string, unknown>)
+            : undefined;
+        if (!observation) throw new Error('MOBILE_INTENT_PLUGIN_EVENT_OBSERVATION_REQUIRED');
+        const eventType = queryString(observation.eventType);
+        if (!eventType) throw new Error('MOBILE_INTENT_PLUGIN_EVENT_TYPE_REQUIRED');
+        if (
+          !mobileIntentHasScope(verified.principal.scopes, `event:${source}:${eventType}:emit`) &&
+          !mobileIntentHasScope(verified.principal.scopes, `event:${source}:emit`)
+        ) {
+          throw new Error(`MOBILE_INTENT_SCOPE_DENIED: event:${source}:${eventType}:emit is required`);
+        }
+        const registry = registerEventSourcesFromPlugins(listExternalPluginRegistrations(controllerHome));
+        if (!registry.resolve(source)) {
+          response.status(404).json({
+            schemaVersion: 1,
+            accepted: false,
+            error: `PLUGIN_EVENT_SOURCE_NOT_REGISTERED:${source}`,
+          });
+          return;
+        }
+        const occurredAt = queryString(observation.occurredAt) ?? new Date().toISOString();
+        const scopeKey = queryString(body.scopeKey) ?? repository.repoId;
+        const result = await registry.dispatch({
+          controllerHome,
+          source,
+          observation,
+          receivedAt: occurredAt,
+          scopeKey,
+          cursor: queryString(body.cursor),
+          repository,
+        });
+        const eventId = queryString(observation.eventId);
+        const deduplicated = result.ingested.length === 0 && result.duplicates.length > 0;
+        response.status(202).json({
+          schemaVersion: 1,
+          accepted: true,
+          durable: true,
+          deduplicated,
+          device: verified.principal.device,
+          signatureVerified: verified.signatureVerified,
+          source,
+          eventType,
+          eventId,
+          ingestedCount: result.ingested.length,
+          duplicateCount: result.duplicates.length,
+          pipelineResults: result.pipelineResults,
+          requiresModelWakeup: result.requiresModelWakeup,
         });
         return;
       }

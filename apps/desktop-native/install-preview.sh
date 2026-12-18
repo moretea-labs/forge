@@ -98,8 +98,8 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.62</string>
-  <key>CFBundleVersion</key><string>0.1.62</string>
+  <key>CFBundleShortVersionString</key><string>0.1.63</string>
+  <key>CFBundleVersion</key><string>0.1.63</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>
@@ -136,10 +136,7 @@ if [[ "$MODE" == "--build-only" ]]; then
   exit 0
 fi
 
-# Retire previous client previews and the legacy standalone Desktop Operator LaunchAgent
-# (ForgeDesktopHost now runs in-process inside Forge.app under Forge's stable code signature).
-launchctl bootout "gui/$(id -u)/com.moretea.forge.desktop-operator" 2>/dev/null || true
-pkill -f "^$HOME/Applications/Forge Desktop Operator\.app/Contents/MacOS/desktop-operator$" 2>/dev/null || true
+# Only retire client previews. Forge Runtime and external plugin providers are separate products.
 pkill -f "^$APP/Contents/MacOS/Forge$" 2>/dev/null || true
 pkill -f "^$APP/Contents/MacOS/forge-desktop$" 2>/dev/null || true
 pkill -f "ForgeCSSStartupProbe\.app/Contents/MacOS/forge-desktop" 2>/dev/null || true

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  disableExternalPluginRegistration,
   getExternalPluginRegistration,
   installExternalPluginRegistration,
   listExternalPluginRegistrations,
@@ -114,5 +115,37 @@ describe('external plugin registration store', () => {
       actions: [{ actionId: 'bad_read', title: 'Bad read', description: 'Bad read.', readOnly: true, risk: 'workspace_write', confirmation: 'none', defaultTimeoutMs: 1_000, cancellable: true, idempotent: true, scopes: ['desktop.observe'], resourceClaims: [], argumentsSchema: { type: 'object' } }],
       capabilities: [],
     }))).toThrow('EXTERNAL_PLUGIN_ACTION_RISK_INVALID');
+  });
+
+  test('persists declarative event sources, preserves them on disable, and validates declarations', () => {
+    const controllerHome = home();
+    const stored = installExternalPluginRegistration(controllerHome, registration({
+      events: [
+        { source: 'acme.sensor', eventTypes: ['sensor.updated', 'sensor.updated', 'sensor.alert'] },
+      ],
+    }));
+    expect(stored.events).toEqual([
+      { source: 'acme.sensor', eventTypes: ['sensor.updated', 'sensor.alert'] },
+    ]);
+    expect(getExternalPluginRegistration(controllerHome, 'desktop_operator')?.events).toEqual([
+      { source: 'acme.sensor', eventTypes: ['sensor.updated', 'sensor.alert'] },
+    ]);
+
+    const disabled = disableExternalPluginRegistration(controllerHome, 'desktop_operator');
+    expect(disabled.enabled).toBe(false);
+    expect(disabled.events).toEqual([
+      { source: 'acme.sensor', eventTypes: ['sensor.updated', 'sensor.alert'] },
+    ]);
+
+    expect(() => installExternalPluginRegistration(controllerHome, registration({
+      events: [
+        { source: 'dup.source', eventTypes: ['a'] },
+        { source: 'dup.source', eventTypes: ['b'] },
+      ],
+    }))).toThrow('EXTERNAL_PLUGIN_EVENT_SOURCE_DUPLICATE');
+
+    expect(() => installExternalPluginRegistration(controllerHome, registration({
+      events: [{ source: 'empty.types', eventTypes: [] }],
+    }))).toThrow('EXTERNAL_PLUGIN_EVENT_TYPES_REQUIRED');
   });
 });

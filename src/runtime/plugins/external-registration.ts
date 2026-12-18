@@ -46,6 +46,11 @@ export interface ExternalPluginVerifiedUserLaunchAgentLifecycle {
 
 export type ExternalPluginLifecycle = ExternalPluginVerifiedUserLaunchAgentLifecycle;
 
+export interface ExternalPluginEventSourceDeclaration {
+  source: string;
+  eventTypes: string[];
+}
+
 export interface ExternalPluginRegistration {
   schemaVersion: 1;
   revision: number;
@@ -64,6 +69,8 @@ export interface ExternalPluginRegistration {
   permissions: AssistantPluginPermissionScope[];
   capabilities: AssistantPluginCapability[];
   actions: AssistantPluginActionDescriptor[];
+  /** Optional declarative event sources emitted by this plugin into Forge's generic EventSourceRegistry. */
+  events?: ExternalPluginEventSourceDeclaration[];
   legacyIdentities?: string[];
   registrationFingerprint: string;
   installedAt: string;
@@ -86,6 +93,7 @@ export interface ExternalPluginRegistrationInput {
   permissions: AssistantPluginPermissionScope[];
   capabilities: AssistantPluginCapability[];
   actions: AssistantPluginActionDescriptor[];
+  events?: ExternalPluginEventSourceDeclaration[];
   legacyIdentities?: string[];
 }
 
@@ -245,6 +253,28 @@ function validatePolicy(input: ExternalPluginRegistrationInput): void {
   }
 }
 
+function normalizedEvents(
+  input: ExternalPluginEventSourceDeclaration[] | undefined,
+): ExternalPluginEventSourceDeclaration[] | undefined {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input)) throw new Error('EXTERNAL_PLUGIN_EVENTS_INVALID');
+  if (input.length > 32) throw new Error('EXTERNAL_PLUGIN_EVENTS_TOO_MANY');
+  const seenSources = new Set<string>();
+  return input.map((entry) => {
+    const source = normalizedString(String(entry.source ?? ''), 'event_source', 128);
+    if (seenSources.has(source)) throw new Error(`EXTERNAL_PLUGIN_EVENT_SOURCE_DUPLICATE: ${source}`);
+    seenSources.add(source);
+    if (!Array.isArray(entry.eventTypes) || entry.eventTypes.length === 0) {
+      throw new Error(`EXTERNAL_PLUGIN_EVENT_TYPES_REQUIRED: ${source}`);
+    }
+    const eventTypes = Array.from(
+      new Set(entry.eventTypes.map((eventType) => normalizedString(String(eventType ?? ''), 'event_type', 128))),
+    );
+    if (eventTypes.length > 64) throw new Error(`EXTERNAL_PLUGIN_EVENT_TYPES_TOO_MANY: ${source}`);
+    return { source, eventTypes };
+  });
+}
+
 function normalizeRegistrationInput(input: ExternalPluginRegistrationInput): Omit<ExternalPluginRegistration, 'revision' | 'registrationFingerprint' | 'installedAt' | 'updatedAt'> {
   validatePolicy(input);
   const pluginId = assertPluginId(input.pluginId, 'plugin_id');
@@ -255,6 +285,7 @@ function normalizeRegistrationInput(input: ExternalPluginRegistrationInput): Omi
   if (input.exposure !== undefined && !['product', 'provider'].includes(input.exposure)) {
     throw new Error(`EXTERNAL_PLUGIN_EXPOSURE_INVALID: ${String(input.exposure)}`);
   }
+  const events = normalizedEvents(input.events);
   return {
     schemaVersion: EXTERNAL_REGISTRATION_SCHEMA_VERSION,
     pluginId,
@@ -271,6 +302,7 @@ function normalizeRegistrationInput(input: ExternalPluginRegistrationInput): Omi
     permissions: structuredClone(input.permissions),
     capabilities: structuredClone(input.capabilities),
     actions: structuredClone(input.actions),
+    ...(events !== undefined ? { events } : {}),
     legacyIdentities: Array.from(new Set((input.legacyIdentities ?? []).map((value) => value.trim()).filter(Boolean))).slice(0, 20),
   };
 }
@@ -386,6 +418,7 @@ function registrationInputFromStored(
     permissions: structuredClone(registration.permissions),
     capabilities: structuredClone(registration.capabilities),
     actions: structuredClone(registration.actions),
+    ...(registration.events !== undefined ? { events: structuredClone(registration.events) } : {}),
     legacyIdentities: [...(registration.legacyIdentities ?? [])],
   };
 }
