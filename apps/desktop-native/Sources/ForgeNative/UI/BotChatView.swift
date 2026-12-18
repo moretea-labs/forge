@@ -8,6 +8,7 @@ import SwiftUI
 /// hover-only message micro-actions, embedded decision cards, and zero engineering clutter.
 struct BotChatView: View {
   let model: NativeWorkspace
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
   @ObservedObject private var executionRegistry: ExecutionSessionRegistry
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
@@ -25,6 +26,7 @@ struct BotChatView: View {
     onChooseImages: @escaping () -> Void
   ) {
     self.model = model
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
     self._executionRegistry = ObservedObject(wrappedValue: model.executionRegistry)
     self._extensionHost = ObservedObject(wrappedValue: extensionHost)

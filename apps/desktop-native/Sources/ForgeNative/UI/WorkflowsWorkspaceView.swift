@@ -129,7 +129,7 @@ struct WorkflowsWorkspaceView: View {
                 }
               }
               .padding(6)
-              .frame(width: 210)
+              .frame(minWidth: 256)
             }
           }
           ForgeFlatIconButton(

@@ -8,6 +8,7 @@ import SwiftUI
 /// inline & parallel activity strips, and on-demand trailing Inspector (`⌘]`).
 struct AgentSessionView: View {
   let model: NativeWorkspace
+  @ObservedObject private var settingsStore: SettingsWorkspaceStore
   @ObservedObject private var navigationStore: NavigationAndSearchStore
   @ObservedObject private var automationStore: AutomationWorkspaceStore
   @ObservedObject private var userRequestsStatusStore: UserRequestsStatusStore
@@ -29,6 +30,7 @@ struct AgentSessionView: View {
     onChooseImages: @escaping () -> Void
   ) {
     self.model = model
+    self._settingsStore = ObservedObject(wrappedValue: model.settingsStore)
     self._navigationStore = ObservedObject(wrappedValue: model.navigationStore)
     self._automationStore = ObservedObject(wrappedValue: model.automationStore)
     self._userRequestsStatusStore = ObservedObject(wrappedValue: model.userRequestsStatusStore)
