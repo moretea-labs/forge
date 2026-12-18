@@ -67,10 +67,12 @@ extension ForgeBrowserStore {
   ) throws -> [String: Any] {
     guard let session = sessions[tabId] else { throw ForgeBrowserError.tabNotFound(tabId) }
     let presetEnum = preset.flatMap { ForgeBrowserViewportPreset(rawValue: $0.lowercased()) }
-    var targetWidth = width ?? Double(presetEnum?.size.width ?? session.webView.frame.width)
-    var targetHeight = height ?? Double(presetEnum?.size.height ?? session.webView.frame.height)
-    targetWidth = min(max(targetWidth, 320), 3840)
-    targetHeight = min(max(targetHeight, 320), 2400)
+    let fallbackWidth = Double(presetEnum?.size.width ?? session.webView.frame.width)
+    let fallbackHeight = Double(presetEnum?.size.height ?? session.webView.frame.height)
+    let rawWidth = (width?.isFinite == true ? width : nil) ?? (fallbackWidth.isFinite ? fallbackWidth : 1280)
+    let rawHeight = (height?.isFinite == true ? height : nil) ?? (fallbackHeight.isFinite ? fallbackHeight : 800)
+    let targetWidth = min(max(rawWidth, 320), 3840)
+    let targetHeight = min(max(rawHeight, 320), 2400)
 
     session.webView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
     if let userAgent {
@@ -78,7 +80,7 @@ extension ForgeBrowserStore {
     } else if let presetEnum {
       session.webView.customUserAgent = presetEnum.userAgent
     }
-    if let zoom {
+    if let zoom, zoom.isFinite {
       session.webView.pageZoom = min(max(zoom, 0.25), 3.0)
     }
 
@@ -145,7 +147,7 @@ extension ForgeBrowserStore {
     guard let session = sessions[tabId] else { throw ForgeBrowserError.tabNotFound(tabId) }
     if reset {
       session.webView.pageZoom = 1.0
-    } else if let delta {
+    } else if let delta, delta.isFinite {
       session.webView.pageZoom = min(max(session.webView.pageZoom + delta, 0.5), 3.0)
     }
     return Double(session.webView.pageZoom)

@@ -252,7 +252,8 @@ public struct ForgeSDUIRenderView: View {
       )
 
     case .progress(let label, let value, let maxVal, let detail, let tone):
-      let fraction = Swift.min(Swift.max(value / maxVal, 0), 1)
+      let rawRatio = (maxVal.isFinite && maxVal > 0 && value.isFinite) ? (value / maxVal) : 0
+      let fraction = Swift.min(Swift.max(rawRatio, 0), 1)
       return AnyView(
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 6) {

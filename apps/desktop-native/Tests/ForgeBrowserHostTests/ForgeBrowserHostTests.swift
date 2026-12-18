@@ -508,4 +508,28 @@ final class ForgeBrowserHostTests: XCTestCase {
     reloaded = ForgeBrowserSessionStore(ephemeral: false, fileURL: fileURL).loadOnce()
     XCTAssertEqual(reloaded?.tabs.first?.url, "https://latest.example")
   }
+
+  @MainActor
+  func testSetViewportAndAdjustZoomIgnoreNonFiniteInputs() throws {
+    let store = ForgeBrowserStore(ephemeral: true)
+    let tab = try store.openTab(urlString: "about:blank", background: false, profile: "default")
+    let initialZoom = try store.adjustZoom(tabId: tab.id, reset: true)
+    XCTAssertEqual(initialZoom, 1.0, accuracy: 0.001)
+
+    let vp = try store.setViewport(
+      tabId: tab.id,
+      preset: "desktop",
+      width: .nan,
+      height: .infinity,
+      zoom: .nan
+    )
+    XCTAssertEqual(vp["width"] as? Int, 1280)
+    XCTAssertEqual(vp["height"] as? Int, 800)
+    XCTAssertEqual(vp["zoom"] as? Double ?? -1, 1.0, accuracy: 0.001)
+
+    let zoomAfterNaN = try store.adjustZoom(tabId: tab.id, delta: .nan)
+    XCTAssertEqual(zoomAfterNaN, 1.0, accuracy: 0.001)
+    let zoomAfterInf = try store.adjustZoom(tabId: tab.id, delta: .infinity)
+    XCTAssertEqual(zoomAfterInf, 1.0, accuracy: 0.001)
+  }
 }
