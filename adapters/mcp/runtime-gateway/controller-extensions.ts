@@ -25,6 +25,7 @@ import {
   listExtensions,
   listExternalMcpServers,
   listExternalMcpTools,
+  probeExternalMcpServer,
   listUnifiedExtensionServiceStatuses,
   removeExternalMcpServer,
   revokeSubsystemCapabilities,
@@ -425,6 +426,12 @@ export async function executeControllerExtensionsActionAsync(
   input: Record<string, unknown>,
   deps?: ControllerExtensionsRuntimeDeps,
 ): Promise<CallToolResult> {
+  if (action === 'probe_mcp_server') {
+    const id = String(input.id ?? input.serverId ?? '').trim();
+    const timeoutMs = typeof input.timeoutMs === 'number' ? input.timeoutMs : undefined;
+    const outcome = await probeExternalMcpServer(id, controllerHome, { timeoutMs });
+    return result(outcome as unknown as Record<string, unknown>);
+  }
   if (action === 'list_mcp_tools') {
     const id = String(input.id ?? input.serverId ?? '').trim();
     const filter = typeof input.filter === 'string' ? input.filter : undefined;

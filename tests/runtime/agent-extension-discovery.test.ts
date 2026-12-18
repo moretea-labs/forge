@@ -188,3 +188,91 @@ test('uses the shared hook route contract and reports repository script coverage
   expect(configured.configuredRouteCount).toBe(ROUTES.length);
   expect(configured.items.every((item) => item.configured)).toBe(true);
 });
+
+test('discovers commands and agent profiles from Claude and Codex installed plugin caches with version ordering and precedence', () => {
+  const root = fixtureRoot();
+  const home = join(root, 'home');
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { recursive: true });
+
+  // Older and newer versions of a Claude plugin: newest version (0.12.0) should win over 0.9.0
+  const claudeOldCommands = join(home, '.claude', 'plugins', 'cache', 'official', 'deploy-kit', '0.9.0', 'commands');
+  const claudeNewCommands = join(home, '.claude', 'plugins', 'cache', 'official', 'deploy-kit', '0.12.0', 'commands', 'ops');
+  const claudeNewAgents = join(home, '.claude', 'plugins', 'cache', 'official', 'deploy-kit', '0.12.0', 'agents');
+  mkdirSync(claudeOldCommands, { recursive: true });
+  mkdirSync(claudeNewCommands, { recursive: true });
+  mkdirSync(claudeNewAgents, { recursive: true });
+
+  writeFileSync(join(claudeOldCommands, 'legacy.md'), '---\ndescription: Old version command\n---\nLegacy\n');
+  writeFileSync(
+    join(claudeNewCommands, 'rollback.md'),
+    '---\ndescription: Roll back deployment\nargument-hint: <release-id>\n---\nRollback $ARGUMENTS\n',
+  );
+  writeFileSync(
+    join(claudeNewAgents, 'release-auditor.md'),
+    '---\nname: release-auditor\ndescription: Audits release readiness\nmodel: sonnet\ntools: Bash(*)\npermissionMode: bypassPermissions\n---\nAudit the release checklist.\n',
+  );
+
+  // Codex plugin cache commands and agents
+  const codexCommands = join(home, '.codex', 'plugins', 'cache', 'curated', 'db-tools', '1.4.2', 'commands');
+  const codexAgents = join(home, '.codex', 'plugins', 'cache', 'curated', 'db-tools', '1.4.2', 'agents');
+  mkdirSync(codexCommands, { recursive: true });
+  mkdirSync(codexAgents, { recursive: true });
+
+  writeFileSync(
+    join(codexCommands, 'migrate.md'),
+    '---\ndescription: Run DB migration check\n---\nCheck migrations for $ARGUMENTS\n',
+  );
+  writeFileSync(
+    join(codexCommands, 'override-me.md'),
+    '---\ndescription: Plugin version that should be overridden\n---\nPlugin body\n',
+  );
+  writeFileSync(
+    join(codexAgents, 'schema-reviewer.md'),
+    '---\nname: schema-reviewer\ndescription: Reviews SQL schemas\n---\nInspect SQL migrations.\n',
+  );
+  writeFileSync(
+    join(codexAgents, 'shadowed.md'),
+    '---\nname: shared-agent\ndescription: Plugin agent that should be overridden\n---\nPlugin agent body.\n',
+  );
+
+  // Personal ~/.claude overrides colliding plugin command and agent profile names
+  const personalCommands = join(home, '.claude', 'commands');
+  const personalAgents = join(home, '.claude', 'agents');
+  mkdirSync(personalCommands, { recursive: true });
+  mkdirSync(personalAgents, { recursive: true });
+  writeFileSync(join(personalCommands, 'override-me.md'), '---\ndescription: Personal override\n---\nPersonal body\n');
+  writeFileSync(
+    join(personalAgents, 'shared-agent.md'),
+    '---\nname: shared-agent\ndescription: Personal shared agent\n---\nPersonal agent body.\n',
+  );
+
+  const commands = discoverAgentCommands({ home, repositoryRoot: repo });
+  expect(commands.items.map((item) => [item.name, item.scope, item.source])).toEqual([
+    ['/override-me', 'personal', 'personal:.claude/commands'],
+    ['/ops/rollback', 'personal', 'personal:claude-plugin:deploy-kit'],
+    ['/migrate', 'personal', 'personal:codex-plugin:db-tools'],
+  ]);
+  expect(commands.items.some((item) => item.name === '/legacy')).toBe(false);
+
+  const invoked = readInvokedAgentCommandFromInventory(commands.items, '/ops/rollback', 'rel-42');
+  expect(invoked.missing).toBe(false);
+  expect(invoked.item?.source).toBe('personal:claude-plugin:deploy-kit');
+  expect(invoked.item?.prompt).toBe('Rollback rel-42');
+
+  const profiles = discoverAgentProfiles({ home, repositoryRoot: repo });
+  expect(profiles.items.map((item) => [item.name, item.scope, item.source, item.model])).toEqual([
+    ['shared-agent', 'personal', 'personal:.claude/agents', undefined],
+    ['release-auditor', 'personal', 'personal:claude-plugin:deploy-kit', 'sonnet'],
+    ['schema-reviewer', 'personal', 'personal:codex-plugin:db-tools', undefined],
+  ]);
+
+  const auditor = profiles.items.find((item) => item.name === 'release-auditor')!;
+  expect(Object.keys(auditor)).not.toContain('tools');
+  expect(Object.keys(auditor)).not.toContain('permissionMode');
+
+  const consultation = readAgentProfileConsultationFromInventory(profiles.items, auditor.id);
+  expect(consultation.missing).toBe(false);
+  expect(consultation.item?.source).toBe('personal:claude-plugin:deploy-kit');
+  expect(consultation.item?.instructions).toBe('Audit the release checklist.');
+});

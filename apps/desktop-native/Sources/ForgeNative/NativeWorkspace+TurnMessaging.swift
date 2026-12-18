@@ -17,6 +17,11 @@ extension NativeWorkspace {
     botInstructions: String? = nil
   ) -> String {
     var result = prompt
+    result += """
+
+      [Forge default task execution]
+      For an actionable user request, continue authorized work through implementation, focused validation, and verified delivery. Do not end with only a plan, acknowledgement, status scan, or promise to continue while useful work remains possible. Reuse the current Requirement and existing execution capabilities; do not create another scheduler or Autopilot run merely to continue this conversation. Stop when the requested outcome is verified, the user asks to stop, or a concrete blocker requires user input or an external change. Report observed results and remaining gaps honestly; a sent prompt, queued task, or running process is not completion. Questions and analysis-only requests remain questions and analysis. This instruction grants no additional permissions and does not imply background execution after the conversation ends.
+      """
     if let instructions = botInstructions?.trimmingCharacters(in: .whitespacesAndNewlines),
       !instructions.isEmpty
     {

@@ -106,6 +106,9 @@ function codexExternalMcpConfigArgs(servers: readonly ExternalMcpServerConfig[] 
       if (server.args && server.args.length > 0) {
         fields.push(`args=[${server.args.map((arg) => JSON.stringify(arg)).join(', ')}]`);
       }
+      if (server.envKeys && server.envKeys.length > 0) {
+        fields.push(`env_vars=[${server.envKeys.map((key) => JSON.stringify(key)).join(', ')}]`);
+      }
       args.push('-c', `mcp_servers.${server.id}={${fields.join(', ')}}`);
     }
   }
@@ -155,7 +158,8 @@ export function claudeMcpConfigArgs(
       if (!server.enabled || server.id === 'forge') continue;
       if (server.transport === 'http' && server.url) {
         const serverHeaders: Record<string, string> = { ...(server.headers ?? {}) };
-        if (server.bearerTokenEnvVar && !serverHeaders.Authorization) {
+        const hasAuthHeader = Object.keys(serverHeaders).some((k) => k.toLowerCase() === 'authorization');
+        if (server.bearerTokenEnvVar && !hasAuthHeader) {
           serverHeaders.Authorization = `Bearer \${${server.bearerTokenEnvVar}}`;
         }
         mcpServers[server.id] = {
@@ -164,10 +168,15 @@ export function claudeMcpConfigArgs(
           ...(Object.keys(serverHeaders).length > 0 ? { headers: serverHeaders } : {}),
         };
       } else if (server.transport === 'stdio' && server.command) {
+        const envMap =
+          server.envKeys && server.envKeys.length > 0
+            ? Object.fromEntries(server.envKeys.map((key) => [key, `\${${key}}`]))
+            : undefined;
         mcpServers[server.id] = {
           type: 'stdio',
           command: server.command,
           ...(server.args && server.args.length > 0 ? { args: server.args } : {}),
+          ...(envMap ? { env: envMap } : {}),
         };
       }
     }

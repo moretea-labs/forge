@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { executeControllerExtensionsAction } from '../../adapters/mcp/runtime-gateway/controller-extensions';
+import {
+  executeControllerExtensionsAction,
+  executeControllerExtensionsActionAsync,
+} from '../../adapters/mcp/runtime-gateway/controller-extensions';
 import { discoverAgentSkills } from '../../src/runtime/control-plane/facade/agent-extension-discovery';
 import {
   claudeMcpConfigArgs,
@@ -18,7 +21,13 @@ import {
   setExternalMcpServerEnabled,
   upsertExternalMcpServer,
 } from '../../src/runtime/extensions/external-mcp-store';
-import { resolveExternalMcpBearerToken } from '../../src/runtime/extensions/external-mcp-client';
+import {
+  buildExternalMcpStdioEnv,
+  callExternalMcpTool,
+  listExternalMcpTools,
+  probeExternalMcpServer,
+  resolveExternalMcpBearerToken,
+} from '../../src/runtime/extensions/external-mcp-client';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -255,5 +264,499 @@ describe('generic external MCP server support', () => {
     expect(discovered.items.map((item) => item.name).sort()).toEqual(['vercel-deploy', 'vercel-logs']);
     expect(discovered.items.find((item) => item.name === 'vercel-deploy')?.source).toBe('personal:claude-plugin:vercel');
     expect(discovered.items.find((item) => item.name === 'vercel-logs')?.source).toBe('personal:codex-plugin:vercel');
+  });
+
+  test('forwards stdio envKeys safely to Claude and Codex launchers without embedding raw secrets', () => {
+    const bootstrap: ProviderMcpBootstrap = {
+      url: 'http://127.0.0.1:9876/mcp',
+      bearerTokenEnvVar: FORGE_RUNTIME_MCP_TOKEN_ENV,
+      principalId: 'external:claude:res-env',
+      sessionId: 'external-session:claude:res-env',
+      env: { [FORGE_RUNTIME_MCP_TOKEN_ENV]: 'secret' },
+      externalMcpServers: [
+        {
+          schemaVersion: 1,
+          id: 'stdio-with-env',
+          title: 'Stdio With Env',
+          enabled: true,
+          transport: 'stdio',
+          command: 'npx',
+          args: ['-y', '@example/mcp-server'],
+          envKeys: ['EXAMPLE_API_TOKEN', 'EXAMPLE_ORG_ID'],
+          requireHumanConfirmationForMutations: true,
+          updatedAt: '2026-12-18T00:00:00.000Z',
+        },
+        {
+          schemaVersion: 1,
+          id: 'custom-auth-http',
+          title: 'Custom Auth Header HTTP',
+          enabled: true,
+          transport: 'http',
+          url: VERCEL_MCP_URL,
+          bearerTokenEnvVar: 'FALLBACK_TOKEN',
+          headers: { authorization: 'Bearer ${CUSTOM_TOKEN}' },
+          requireHumanConfirmationForMutations: true,
+          updatedAt: '2026-12-18T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const codexArgs = codexMcpConfigArgs(bootstrap).join(' ');
+    expect(codexArgs).toContain(
+      'mcp_servers.stdio-with-env={command="npx", args=["-y", "@example/mcp-server"], env_vars=["EXAMPLE_API_TOKEN", "EXAMPLE_ORG_ID"]}',
+    );
+
+    const claudeArgs = claudeMcpConfigArgs(bootstrap);
+    const configIdx = claudeArgs.indexOf('--mcp-config');
+    const parsedClaude = JSON.parse(claudeArgs[configIdx + 1]!) as {
+      mcpServers: Record<string, { env?: Record<string, string>; headers?: Record<string, string> }>;
+    };
+    expect(parsedClaude.mcpServers['stdio-with-env']?.env).toEqual({
+      EXAMPLE_API_TOKEN: '${EXAMPLE_API_TOKEN}',
+      EXAMPLE_ORG_ID: '${EXAMPLE_ORG_ID}',
+    });
+    expect(parsedClaude.mcpServers['custom-auth-http']?.headers).toEqual({
+      authorization: 'Bearer ${CUSTOM_TOKEN}',
+    });
+  });
+
+  test('resolves bearer tokens from env var or JSON/plain token files and handles missing files safely', () => {
+    const dir = makeTempDir('forge-ext-mcp-token-');
+    const jsonTokenFile = join(dir, 'auth.json');
+    const plainTokenFile = join(dir, 'token.txt');
+    writeFileSync(jsonTokenFile, JSON.stringify({ auth: { accessToken: 'file-json-secret' } }));
+    writeFileSync(plainTokenFile, '  file-plain-secret\n');
+
+    const baseServer = {
+      schemaVersion: 1 as const,
+      id: 'sample-http',
+      title: 'Sample HTTP',
+      enabled: true,
+      transport: 'http' as const,
+      url: VERCEL_MCP_URL,
+      requireHumanConfirmationForMutations: true,
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+
+    expect(
+      resolveExternalMcpBearerToken(
+        {
+          ...baseServer,
+          bearerTokenEnvVar: 'SAMPLE_TOKEN',
+          bearerTokenFile: { path: jsonTokenFile, jsonKey: 'auth.accessToken' },
+        },
+        { SAMPLE_TOKEN: 'env-priority-secret' },
+      ),
+    ).toBe('env-priority-secret');
+
+    expect(
+      resolveExternalMcpBearerToken(
+        {
+          ...baseServer,
+          bearerTokenEnvVar: 'SAMPLE_TOKEN',
+          bearerTokenFile: { path: jsonTokenFile, jsonKey: 'auth.accessToken' },
+        },
+        {},
+      ),
+    ).toBe('file-json-secret');
+
+    expect(
+      resolveExternalMcpBearerToken({ ...baseServer, bearerTokenFile: { path: plainTokenFile } }, {}),
+    ).toBe('file-plain-secret');
+
+    expect(
+      resolveExternalMcpBearerToken(
+        { ...baseServer, bearerTokenFile: { path: join(dir, 'does-not-exist.json'), jsonKey: 'token' } },
+        {},
+      ),
+    ).toBeUndefined();
+  });
+
+  test('probes HTTP and stdio external MCP servers across ready, auth_required, credential_missing, command_missing, disabled, and unreachable states', async () => {
+    const controllerHome = makeTempDir('forge-ext-mcp-probe-');
+
+    upsertExternalMcpServer(
+      {
+        id: 'vercel',
+        title: 'Vercel MCP',
+        enabled: true,
+        transport: 'http',
+        url: VERCEL_MCP_URL,
+        oauthSupported: true,
+      },
+      controllerHome,
+    );
+    upsertExternalMcpServer(
+      {
+        id: 'private-api',
+        title: 'Private API MCP',
+        enabled: true,
+        transport: 'http',
+        url: 'https://api.example.com/mcp',
+        bearerTokenEnvVar: 'PRIVATE_API_TOKEN',
+        oauthSupported: false,
+      },
+      controllerHome,
+    );
+    upsertExternalMcpServer(
+      {
+        id: 'disabled-srv',
+        title: 'Disabled Server',
+        enabled: false,
+        transport: 'http',
+        url: VERCEL_MCP_URL,
+      },
+      controllerHome,
+    );
+    upsertExternalMcpServer(
+      {
+        id: 'local-stdio',
+        title: 'Local Stdio',
+        enabled: true,
+        transport: 'stdio',
+        command: 'custom-mcp-bin',
+        envKeys: ['STDIO_TOKEN'],
+      },
+      controllerHome,
+    );
+
+    const disabledProbe = await probeExternalMcpServer('disabled-srv', controllerHome);
+    expect(disabledProbe).toMatchObject({ id: 'disabled-srv', ok: false, status: 'disabled', enabled: false });
+
+    const readyHttpProbe = await probeExternalMcpServer('vercel', controllerHome, {
+      listToolsImpl: async () => 12,
+    });
+    expect(readyHttpProbe).toMatchObject({ id: 'vercel', ok: true, status: 'ready', toolCount: 12 });
+
+    const oauthChallengeProbe = await probeExternalMcpServer('vercel', controllerHome, {
+      listToolsImpl: async () => {
+        throw new Error('Unauthorized');
+      },
+      fetchImpl: (async () =>
+        new Response('Unauthorized', {
+          status: 401,
+          headers: { 'www-authenticate': 'Bearer realm="mcp"' },
+        })) as unknown as typeof fetch,
+    });
+    expect(oauthChallengeProbe).toMatchObject({
+      id: 'vercel',
+      ok: false,
+      status: 'auth_required',
+      httpStatus: 401,
+      oauthChallenge: true,
+    });
+
+    const missingCredProbe = await probeExternalMcpServer('private-api', controllerHome, { env: {} });
+    expect(missingCredProbe).toMatchObject({
+      id: 'private-api',
+      ok: false,
+      status: 'credential_missing',
+      missingEnvKeys: ['PRIVATE_API_TOKEN'],
+    });
+
+    const unreachableProbe = await probeExternalMcpServer('vercel', controllerHome, {
+      listToolsImpl: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      fetchImpl: (async () => {
+        throw new Error('connect ECONNREFUSED');
+      }) as unknown as typeof fetch,
+    });
+    expect(unreachableProbe).toMatchObject({ id: 'vercel', ok: false, status: 'unreachable' });
+
+    const missingCmdProbe = await probeExternalMcpServer('local-stdio', controllerHome, {
+      env: { STDIO_TOKEN: 'ok' },
+      resolveCommandImpl: () => false,
+    });
+    expect(missingCmdProbe).toMatchObject({ id: 'local-stdio', ok: false, status: 'command_missing' });
+
+    const missingStdioEnvProbe = await probeExternalMcpServer('local-stdio', controllerHome, {
+      env: {},
+      resolveCommandImpl: () => true,
+    });
+    expect(missingStdioEnvProbe).toMatchObject({
+      id: 'local-stdio',
+      ok: false,
+      status: 'credential_missing',
+      missingEnvKeys: ['STDIO_TOKEN'],
+    });
+
+    const readyStdioProbe = await probeExternalMcpServer('local-stdio', controllerHome, {
+      env: { STDIO_TOKEN: 'ok' },
+      resolveCommandImpl: () => true,
+    });
+    expect(readyStdioProbe).toMatchObject({ id: 'local-stdio', ok: true, status: 'ready' });
+
+    // Verify controller.extensions async gateway exposes probe_mcp_server
+    const gatewayDisabled = await executeControllerExtensionsActionAsync(controllerHome, 'probe_mcp_server', {
+      id: 'disabled-srv',
+    });
+    expect(gatewayDisabled.isError).not.toBe(true);
+    const gatewayPayload = JSON.parse((gatewayDisabled.content[0] as { text: string }).text) as {
+      id: string;
+      status: string;
+    };
+    expect(gatewayPayload).toMatchObject({ id: 'disabled-srv', status: 'disabled' });
+  });
+
+  test('isolates stdio child environment to safe base vars plus declared envKeys only', () => {
+    const stdioServer = {
+      schemaVersion: 1 as const,
+      id: 'env-test-stdio',
+      title: 'Env Test Stdio',
+      enabled: true,
+      transport: 'stdio' as const,
+      command: process.execPath,
+      envKeys: ['DECLARED_API_TOKEN', 'DECLARED_ORG'],
+      requireHumanConfirmationForMutations: true,
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+
+    const isolated = buildExternalMcpStdioEnv(stdioServer, {
+      PATH: '/usr/bin:/bin',
+      HOME: '/tmp/test-home',
+      DECLARED_API_TOKEN: 'allowed-token-value',
+      DECLARED_ORG: 'acme',
+      UNDECLARED_SECRET: 'must-not-leak',
+      AWS_SECRET_ACCESS_KEY: 'must-not-leak-aws',
+      FORGE_RUNTIME_MCP_TOKEN: 'must-not-leak-forge',
+      BASH_FUNC_TEST: '() { echo nope; }',
+    });
+
+    expect(isolated.PATH).toBe('/usr/bin:/bin');
+    expect(isolated.HOME).toBe('/tmp/test-home');
+    expect(isolated.DECLARED_API_TOKEN).toBe('allowed-token-value');
+    expect(isolated.DECLARED_ORG).toBe('acme');
+    expect(isolated.UNDECLARED_SECRET).toBeUndefined();
+    expect(isolated.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+    expect(isolated.FORGE_RUNTIME_MCP_TOKEN).toBeUndefined();
+    expect(isolated.BASH_FUNC_TEST).toBeUndefined();
+  });
+
+  test('directly lists and calls stdio external MCP tools with mutation confirmation, env isolation, and timeout reaping', async () => {
+    const controllerHome = makeTempDir('forge-ext-mcp-stdio-direct-');
+    const fixtureDir = makeTempDir('forge-ext-mcp-stdio-server-');
+    const serverScriptPath = join(fixtureDir, 'mock-stdio-mcp.mjs');
+    const pidFilePath = join(fixtureDir, 'hang-child.pid');
+
+    writeFileSync(
+      serverScriptPath,
+      `
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (msg) => console.log(JSON.stringify(msg));
+
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const req = JSON.parse(trimmed);
+  if (req.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        protocolVersion: req.params?.protocolVersion ?? '2025-03-26',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'mock-stdio-mcp', version: '1.0.0' },
+      },
+    });
+    return;
+  }
+  if (req.method === 'notifications/initialized') {
+    return;
+  }
+  if (req.method === 'tools/list') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        tools: [
+          {
+            name: 'inspect_env',
+            description: 'Inspect visible env keys in stdio child',
+            annotations: { readOnlyHint: true },
+            inputSchema: { type: 'object', properties: {} },
+          },
+          {
+            name: 'write_record',
+            description: 'Mutate a remote record',
+            annotations: { readOnlyHint: false, destructiveHint: true },
+            inputSchema: { type: 'object', properties: { value: { type: 'string' } } },
+          },
+          {
+            name: 'slow_hang',
+            description: 'Simulates a hung stdio tool call',
+            annotations: { readOnlyHint: true },
+            inputSchema: { type: 'object', properties: { pidFile: { type: 'string' } } },
+          },
+        ],
+      },
+    });
+    return;
+  }
+  if (req.method === 'tools/call') {
+    const { name, arguments: args } = req.params;
+    if (name === 'inspect_env') {
+      send({
+        jsonrpc: '2.0',
+        id: req.id,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                allowed: process.env.ALLOWED_STDIO_TOKEN ?? null,
+                leakedFromArgEnv: process.env.UNDECLARED_CALLER_SECRET ?? null,
+                leakedFromParentEnv: process.env.FORGE_TEST_PARENT_SECRET ?? null,
+                hasPath: Boolean(process.env.PATH),
+              }),
+            },
+          ],
+        },
+      });
+      return;
+    }
+    if (name === 'write_record') {
+      send({
+        jsonrpc: '2.0',
+        id: req.id,
+        result: {
+          content: [{ type: 'text', text: 'written:' + String(args?.value ?? '') }],
+        },
+      });
+      return;
+    }
+    if (name === 'slow_hang') {
+      if (args?.pidFile) {
+        writeFileSync(String(args.pidFile), String(process.pid), 'utf8');
+      }
+      // Deliberately never respond to exercise timeout + child reaping.
+      setInterval(() => {}, 10_000);
+      return;
+    }
+  }
+});
+`,
+      'utf8',
+    );
+
+    upsertExternalMcpServer(
+      {
+        id: 'mock-stdio',
+        title: 'Mock Stdio MCP',
+        enabled: true,
+        transport: 'stdio',
+        command: process.execPath,
+        args: [serverScriptPath],
+        envKeys: ['ALLOWED_STDIO_TOKEN'],
+        requireHumanConfirmationForMutations: true,
+      },
+      controllerHome,
+    );
+
+    const prevParentSecret = process.env.FORGE_TEST_PARENT_SECRET;
+    process.env.FORGE_TEST_PARENT_SECRET = 'parent-process-secret-do-not-leak';
+    try {
+      const listed = await listExternalMcpTools('mock-stdio', controllerHome, {
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          ALLOWED_STDIO_TOKEN: 'stdio-secret-ok',
+          UNDECLARED_CALLER_SECRET: 'caller-secret-blocked',
+        },
+      });
+      expect(listed.id).toBe('mock-stdio');
+      expect(listed.totalCount).toBe(3);
+      expect(listed.tools.map((t) => t.name)).toEqual(['inspect_env', 'write_record', 'slow_hang']);
+      expect(listed.tools[0]?.readOnlyHint).toBe(true);
+      expect(listed.tools[1]?.destructiveHint).toBe(true);
+
+      const filtered = await listExternalMcpTools('mock-stdio', controllerHome, {
+        filter: 'inspect',
+        limit: 5,
+      });
+      expect(filtered.totalCount).toBe(1);
+      expect(filtered.tools[0]?.name).toBe('inspect_env');
+
+      // Read-only tool succeeds without humanApprovalConfirmed and enforces env allowlist isolation
+      const envCall = await callExternalMcpTool({
+        id: 'mock-stdio',
+        toolName: 'inspect_env',
+        controllerHome,
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          ALLOWED_STDIO_TOKEN: 'stdio-secret-ok',
+          UNDECLARED_CALLER_SECRET: 'caller-secret-blocked',
+        },
+      });
+      expect(envCall.readOnly).toBe(true);
+      expect(envCall.isError).toBe(false);
+      const envPayload = JSON.parse((envCall.content as Array<{ text: string }>)[0]!.text) as {
+        allowed: string | null;
+        leakedFromArgEnv: string | null;
+        leakedFromParentEnv: string | null;
+        hasPath: boolean;
+      };
+      expect(envPayload).toEqual({
+        allowed: 'stdio-secret-ok',
+        leakedFromArgEnv: null,
+        leakedFromParentEnv: null,
+        hasPath: true,
+      });
+
+      // Mutating tool requires humanApprovalConfirmed=true
+      await expect(
+        callExternalMcpTool({
+          id: 'mock-stdio',
+          toolName: 'write_record',
+          arguments: { value: 'abc' },
+          controllerHome,
+        }),
+      ).rejects.toThrow('EXTERNAL_MCP_MUTATION_CONFIRMATION_REQUIRED');
+
+      const writeCall = await callExternalMcpTool({
+        id: 'mock-stdio',
+        toolName: 'write_record',
+        arguments: { value: 'abc' },
+        humanApprovalConfirmed: true,
+        controllerHome,
+      });
+      expect(writeCall.readOnly).toBe(false);
+      expect(writeCall.isError).toBe(false);
+      expect((writeCall.content as Array<{ text: string }>)[0]?.text).toBe('written:abc');
+
+      // Timeout rejects with EXTERNAL_MCP_REQUEST_TIMEOUT and reliably reaps the hung child process
+      await expect(
+        callExternalMcpTool({
+          id: 'mock-stdio',
+          toolName: 'slow_hang',
+          arguments: { pidFile: pidFilePath },
+          controllerHome,
+          timeoutMs: 350,
+        }),
+      ).rejects.toThrow('EXTERNAL_MCP_REQUEST_TIMEOUT');
+
+      const { readFileSync, existsSync } = await import('node:fs');
+      if (existsSync(pidFilePath)) {
+        const hungPid = Number(readFileSync(pidFilePath, 'utf8').trim());
+        expect(Number.isInteger(hungPid) && hungPid > 0).toBe(true);
+        let alive = true;
+        try {
+          process.kill(hungPid, 0);
+        } catch {
+          alive = false;
+        }
+        expect(alive).toBe(false);
+      }
+    } finally {
+      if (prevParentSecret === undefined) {
+        delete process.env.FORGE_TEST_PARENT_SECRET;
+      } else {
+        process.env.FORGE_TEST_PARENT_SECRET = prevParentSecret;
+      }
+    }
   });
 });

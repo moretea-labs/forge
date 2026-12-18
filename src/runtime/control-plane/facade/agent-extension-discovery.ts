@@ -28,11 +28,15 @@ export interface AgentSkillExtension {
   available: true;
 }
 
+export type InstalledPluginExtensionSource =
+  | `personal:claude-plugin:${string}`
+  | `personal:codex-plugin:${string}`;
+
 export interface AgentCommandExtension {
   id: string;
   name: string;
   scope: AgentExtensionScope;
-  source: 'project:.claude/commands' | 'personal:.claude/commands';
+  source: 'project:.claude/commands' | 'personal:.claude/commands' | InstalledPluginExtensionSource;
   filePath: string;
   description?: string;
   argumentHint?: string;
@@ -44,7 +48,7 @@ export interface AgentProfileExtension {
   name: string;
   description: string;
   scope: AgentExtensionScope;
-  source: 'project:.claude/agents' | 'personal:.claude/agents';
+  source: 'project:.claude/agents' | 'personal:.claude/agents' | InstalledPluginExtensionSource;
   filePath: string;
   model?: string;
   available: true;
@@ -228,9 +232,18 @@ function listChildDirectoryNames(dir: string): string[] {
   }
 }
 
-function installedPluginSkillRoots(home: string): SkillRoot[] {
-  const roots: SkillRoot[] = [];
-  const providers: Array<{ base: string; label: string }> = [
+interface InstalledPluginExtensionRoot {
+  root: string;
+  scope: 'personal';
+  source: InstalledPluginExtensionSource;
+}
+
+function installedPluginExtensionRoots(
+  home: string,
+  subdir: 'skills' | 'commands' | 'agents',
+): InstalledPluginExtensionRoot[] {
+  const roots: InstalledPluginExtensionRoot[] = [];
+  const providers: Array<{ base: string; label: 'personal:claude-plugin' | 'personal:codex-plugin' }> = [
     { base: join(home, '.claude', 'plugins', 'cache'), label: 'personal:claude-plugin' },
     { base: join(home, '.codex', 'plugins', 'cache'), label: 'personal:codex-plugin' },
   ];
@@ -244,10 +257,10 @@ function installedPluginSkillRoots(home: string): SkillRoot[] {
           b.localeCompare(a, undefined, { numeric: true }),
         );
         for (const version of versions) {
-          const skillsDir = join(pluginDir, version, 'skills');
-          if (existsSync(skillsDir)) {
+          const targetDir = join(pluginDir, version, subdir);
+          if (existsSync(targetDir)) {
             roots.push({
-              root: skillsDir,
+              root: targetDir,
               scope: 'personal',
               source: `${provider.label}:${plugin}`,
             });
@@ -258,6 +271,10 @@ function installedPluginSkillRoots(home: string): SkillRoot[] {
     }
   }
   return roots;
+}
+
+function installedPluginSkillRoots(home: string): SkillRoot[] {
+  return installedPluginExtensionRoots(home, 'skills');
 }
 
 export function discoverAgentSkills(input: {
@@ -395,17 +412,22 @@ export function discoverAgentProfiles(input: {
   repositoryRoot: string;
 }): { items: AgentProfileExtension[]; rootsChecked: string[] } {
   const home = input.home ?? homedir();
-  const roots = [
+  const roots: Array<{
+    root: string;
+    scope: AgentExtensionScope;
+    source: AgentProfileExtension['source'];
+  }> = [
     {
       root: join(input.repositoryRoot, '.claude', 'agents'),
-      scope: 'project' as const,
-      source: 'project:.claude/agents' as const,
+      scope: 'project',
+      source: 'project:.claude/agents',
     },
     {
       root: join(home, '.claude', 'agents'),
-      scope: 'personal' as const,
-      source: 'personal:.claude/agents' as const,
+      scope: 'personal',
+      source: 'personal:.claude/agents',
     },
+    ...installedPluginExtensionRoots(home, 'agents'),
   ];
   const seenIdentity = new Set<string>();
   const seenNames = new Set<string>();
@@ -445,17 +467,22 @@ export function discoverAgentCommands(input: {
   repositoryRoot: string;
 }): { items: AgentCommandExtension[]; rootsChecked: string[] } {
   const home = input.home ?? homedir();
-  const roots = [
+  const roots: Array<{
+    root: string;
+    scope: AgentExtensionScope;
+    source: AgentCommandExtension['source'];
+  }> = [
     {
       root: join(input.repositoryRoot, '.claude', 'commands'),
-      scope: 'project' as const,
-      source: 'project:.claude/commands' as const,
+      scope: 'project',
+      source: 'project:.claude/commands',
     },
     {
       root: join(home, '.claude', 'commands'),
-      scope: 'personal' as const,
-      source: 'personal:.claude/commands' as const,
+      scope: 'personal',
+      source: 'personal:.claude/commands',
     },
+    ...installedPluginExtensionRoots(home, 'commands'),
   ];
   const seen = new Set<string>();
   const seenNames = new Set<string>();
