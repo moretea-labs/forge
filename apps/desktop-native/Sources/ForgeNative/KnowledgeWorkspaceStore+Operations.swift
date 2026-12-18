@@ -137,9 +137,25 @@ extension KnowledgeWorkspaceStore {
     onError: @MainActor (String?) -> Void
   ) async {
     let targetQuery = query
+    let trimmedQuery = targetQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let requestGeneration = beginSearch()
     let effectiveRepoId = (currentProjectOnly && targetRepoId != nil) ? targetRepoId : nil
     let effectiveCheckoutId = effectiveRepoId != nil ? targetCheckoutId : nil
+    if effectiveRepoId == nil, trimmedQuery.isEmpty {
+      loading = false
+      loadingMore = false
+      result = KnowledgeAuditDetail(
+        readonly: true,
+        advisoryOnly: true,
+        scopes: [],
+        items: [],
+        inspected: 0,
+        truncated: false,
+        gaps: []
+      )
+      onError(nil)
+      return
+    }
     loading = true
     loadingMore = false
     result = nil

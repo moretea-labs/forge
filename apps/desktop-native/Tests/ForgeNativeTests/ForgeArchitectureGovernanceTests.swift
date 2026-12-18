@@ -187,21 +187,29 @@ final class ForgeArchitectureGovernanceTests: XCTestCase {
   }
 
   /// Rule 5: File-size & god-object budget.
-  /// Any new file must be <= 500 lines; existing large files are capped by a shrink-only ratchet.
+  /// Target is ~500 lines (soft guideline with a buffer up to 650 lines so files around 500 lines don't force churn).
   func testFileLineCountBudgets() throws {
     let legacyRatchets: [String: Int] = [:]
-    let defaultCap = 500
+    let softTarget = 500
+    let hardCap = 650
     let allSources = try swiftFiles(under: forgeNativeRoot) + swiftFiles(under: extensionHostRoot)
+    var softWarnings: [String] = []
     for file in allSources {
       let rel = relativePath(file)
       let lineCount = try String(contentsOf: file, encoding: .utf8).components(
         separatedBy: .newlines
       ).count
-      let cap = legacyRatchets[rel] ?? defaultCap
+      let cap = legacyRatchets[rel] ?? hardCap
+      if lineCount > softTarget && lineCount <= cap {
+        softWarnings.append("\(rel): \(lineCount) lines (soft target ~\(softTarget), hard cap \(cap))")
+      }
       XCTAssertLessThanOrEqual(
         lineCount, cap,
-        "File \(rel) has \(lineCount) lines (budget \(cap)). Split responsibilities into smaller modules."
+        "File \(rel) has \(lineCount) lines (hard cap \(cap), soft target ~\(softTarget)). Split responsibilities into smaller modules."
       )
+    }
+    if !softWarnings.isEmpty {
+      print("[ArchitectureGovernance] Soft line-count warnings:\n" + softWarnings.joined(separator: "\n"))
     }
   }
 

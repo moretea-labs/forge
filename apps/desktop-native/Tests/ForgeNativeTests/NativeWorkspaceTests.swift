@@ -824,7 +824,7 @@ final class NativeWorkspaceTests: XCTestCase {
         "implement the change",
         "continue after inspecting the changes",
         "Checked the current repository status.",
-        "finish verification",
+        NativeWorkspace.providerPrompt("finish verification", contextPaths: []),
       ])
     // Audit evidence remains intact in the persisted ChatThread.
     XCTAssertEqual(thread.messages.count, 5)
@@ -991,7 +991,9 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(
       retry.map { $0["content"] },
       [
-        "previous task", "previous result", "build the feature",
+        "previous task",
+        "previous result",
+        NativeWorkspace.providerPrompt("build the feature", contextPaths: []),
       ])
     let continuation = NativeWorkspace.apiTurnMessages(
       thread, prompt: NativeWorkspace.incompleteTurnContinuationPrompt, contextPaths: []
@@ -999,8 +1001,11 @@ final class NativeWorkspaceTests: XCTestCase {
     XCTAssertEqual(
       continuation.map { $0["content"] },
       [
-        "previous task", "previous result", "build the feature",
-        NativeWorkspace.incompleteTurnContinuationPrompt,
+        "previous task",
+        "previous result",
+        "build the feature",
+        NativeWorkspace.providerPrompt(
+          NativeWorkspace.incompleteTurnContinuationPrompt, contextPaths: []),
       ])
     XCTAssertFalse(
       continuation.contains { $0["content"]?.contains("tool delivery unknown") == true })
