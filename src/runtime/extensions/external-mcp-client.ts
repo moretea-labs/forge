@@ -472,6 +472,7 @@ async function defaultListToolsCount(
 ): Promise<number> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('EXTERNAL_MCP_PROBE_TIMEOUT')), timeoutMs);
+  timer.unref?.();
   const transport = new StreamableHTTPClientTransport(new URL(server.url!), {
     requestInit: {
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
@@ -481,11 +482,12 @@ async function defaultListToolsCount(
   const client = new Client({ name: 'forge', version: '1.10.24' });
   try {
     await client.connect(transport);
-    const listed = await client.listTools();
+    const listed = await client.listTools(undefined, { signal: controller.signal, timeout: timeoutMs });
     return listed.tools.length;
   } finally {
     clearTimeout(timer);
     await client.close().catch(() => {});
+    await transport.close().catch(() => {});
   }
 }
 

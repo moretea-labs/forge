@@ -276,3 +276,65 @@ test('discovers commands and agent profiles from Claude and Codex installed plug
   expect(consultation.item?.source).toBe('personal:claude-plugin:deploy-kit');
   expect(consultation.item?.instructions).toBe('Audit the release checklist.');
 });
+
+test('discovers skills, commands, and agent profiles under symlinked plugin and version directories safely', () => {
+  const root = fixtureRoot();
+  const home = join(root, 'home');
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { recursive: true });
+
+  // Actual plugin payload stored outside the cache (simulating symlinked plugin/version directories)
+  const storeRoot = join(root, 'plugin-store');
+  const claudeTargetVersion = join(storeRoot, 'vercel-plugin', '1.2.0');
+  mkdirSync(join(claudeTargetVersion, 'skills', 'vercel-deploy'), { recursive: true });
+  mkdirSync(join(claudeTargetVersion, 'commands'), { recursive: true });
+  mkdirSync(join(claudeTargetVersion, 'agents'), { recursive: true });
+  writeFileSync(
+    join(claudeTargetVersion, 'skills', 'vercel-deploy', 'SKILL.md'),
+    '---\nname: vercel-symlink-skill\ndescription: Symlinked skill\n---\nDeploy via symlink.\n',
+  );
+  writeFileSync(
+    join(claudeTargetVersion, 'commands', 'ship.md'),
+    '---\ndescription: Ship symlinked command\n---\nShip $ARGUMENTS\n',
+  );
+  writeFileSync(
+    join(claudeTargetVersion, 'agents', 'deployer.md'),
+    '---\nname: symlink-deployer\ndescription: Symlinked agent profile\n---\nDeploy safely.\n',
+  );
+
+  // Symlinked plugin dir AND symlinked version dir under Claude cache, plus a broken symlink
+  const claudeMarketplace = join(home, '.claude', 'plugins', 'cache', 'official');
+  const claudePluginHolder = join(storeRoot, 'claude-plugin-holder');
+  mkdirSync(claudeMarketplace, { recursive: true });
+  mkdirSync(claudePluginHolder, { recursive: true });
+  symlinkSync(claudeTargetVersion, join(claudePluginHolder, '1.2.0'), 'dir');
+  symlinkSync(claudePluginHolder, join(claudeMarketplace, 'vercel'), 'dir');
+  symlinkSync(join(storeRoot, 'does-not-exist'), join(claudeMarketplace, 'broken-plugin'), 'dir');
+
+  // Symlinked Codex plugin version
+  const codexTargetVersion = join(storeRoot, 'codex-plugin', '2.0.0');
+  mkdirSync(join(codexTargetVersion, 'skills', 'codex-helper'), { recursive: true });
+  writeFileSync(
+    join(codexTargetVersion, 'skills', 'codex-helper', 'SKILL.md'),
+    '---\nname: codex-symlink-skill\ndescription: Codex symlinked skill\n---\nHelp via symlink.\n',
+  );
+  const codexPluginDir = join(home, '.codex', 'plugins', 'cache', 'curated', 'helper');
+  mkdirSync(codexPluginDir, { recursive: true });
+  symlinkSync(codexTargetVersion, join(codexPluginDir, '2.0.0'), 'dir');
+
+  const skills = discoverAgentSkills({ home, repositoryRoot: repo });
+  expect(skills.items.map((item) => [item.name, item.source]).sort()).toEqual([
+    ['codex-symlink-skill', 'personal:codex-plugin:helper'],
+    ['vercel-symlink-skill', 'personal:claude-plugin:vercel'],
+  ]);
+
+  const commands = discoverAgentCommands({ home, repositoryRoot: repo });
+  expect(commands.items.map((item) => [item.name, item.source])).toEqual([
+    ['/ship', 'personal:claude-plugin:vercel'],
+  ]);
+
+  const profiles = discoverAgentProfiles({ home, repositoryRoot: repo });
+  expect(profiles.items.map((item) => [item.name, item.source])).toEqual([
+    ['symlink-deployer', 'personal:claude-plugin:vercel'],
+  ]);
+});

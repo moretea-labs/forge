@@ -225,7 +225,15 @@ function skillFiles(root: string, directOnly = false): string[] {
 function listChildDirectoryNames(dir: string): string[] {
   try {
     return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => {
+        if (entry.isDirectory()) return true;
+        if (!entry.isSymbolicLink()) return false;
+        try {
+          return statSync(join(dir, entry.name)).isDirectory();
+        } catch {
+          return false;
+        }
+      })
       .map((entry) => entry.name);
   } catch {
     return [];

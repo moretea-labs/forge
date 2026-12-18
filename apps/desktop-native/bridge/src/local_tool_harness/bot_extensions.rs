@@ -7,6 +7,9 @@ pub(crate) fn is_bot_extension_tool(name: &str) -> bool {
             | "forge_ext_query"
             | "forge_ext_invoke"
             | "forge_ext_save_component"
+            | "forge_mcp_servers"
+            | "forge_mcp_list_tools"
+            | "forge_mcp_call_tool"
             | "forge_workflow_list"
             | "forge_workflow_get_config"
             | "forge_workflow_save_config"
@@ -81,6 +84,57 @@ pub(crate) fn bot_extension_tool_catalog() -> Vec<Value> {
                         "expectedActiveVersion": { "type": "integer", "minimum": 1 }
                     },
                     "required": ["manifest"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_mcp_servers",
+                "description": "List Forge-registered external MCP servers via canonical controller.extensions (read-only).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "enabledOnly": { "type": "boolean" }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_mcp_list_tools",
+                "description": "List tools exposed by an enabled external MCP server via canonical controller.extensions (read-only).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "filter": { "type": "string", "maxLength": 160 },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+                        "timeoutMs": { "type": "integer", "minimum": 250, "maximum": 120000 }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "forge_mcp_call_tool",
+                "description": "Invoke a tool on an enabled external MCP server via canonical controller.extensions. Read-only tools execute directly; mutating tools preserve the server's requireHumanConfirmationForMutations gate and require explicit user confirmation before setting humanApprovalConfirmed=true.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "toolName": { "type": "string", "minLength": 1, "maxLength": 200 },
+                        "arguments": { "type": "object" },
+                        "humanApprovalConfirmed": { "type": "boolean" },
+                        "timeoutMs": { "type": "integer", "minimum": 250, "maximum": 120000 }
+                    },
+                    "required": ["id", "toolName"],
                     "additionalProperties": false
                 }
             }
@@ -228,6 +282,9 @@ pub(crate) async fn run_bot_extension_tool(tool_name: &str, mut arguments: Value
         "forge_ext_query" => ("controller.extensions", "query_subsystem".to_string()),
         "forge_ext_invoke" => ("controller.extensions", "invoke_subsystem".to_string()),
         "forge_ext_save_component" => ("controller.extensions", "save_component".to_string()),
+        "forge_mcp_servers" => ("controller.extensions", "list_mcp_servers".to_string()),
+        "forge_mcp_list_tools" => ("controller.extensions", "list_mcp_tools".to_string()),
+        "forge_mcp_call_tool" => ("controller.extensions", "call_mcp_tool".to_string()),
         "forge_workflow_list" => ("workflow.control", "list".to_string()),
         "forge_workflow_get_config" => ("workflow.control", "get_config".to_string()),
         "forge_workflow_save_config" => ("workflow.control", "save_config".to_string()),
@@ -260,5 +317,39 @@ pub(crate) async fn run_bot_extension_tool(tool_name: &str, mut arguments: Value
     )
     .await?;
     Ok(json!({ "ok": true, "result": receipt }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bot_extension_catalog_exposes_external_mcp_passthrough_tools() {
+        for name in ["forge_mcp_servers", "forge_mcp_list_tools", "forge_mcp_call_tool"] {
+            assert!(is_bot_extension_tool(name), "expected {name} to be a bot extension tool");
+        }
+        let catalog = bot_extension_tool_catalog();
+        let find = |tool_name: &str| {
+            catalog
+                .iter()
+                .find(|item| item["function"]["name"] == tool_name)
+                .unwrap_or_else(|| panic!("missing tool {tool_name}"))
+        };
+
+        let servers = find("forge_mcp_servers");
+        assert_eq!(servers["function"]["parameters"]["properties"]["enabledOnly"]["type"], "boolean");
+
+        let list_tools = find("forge_mcp_list_tools");
+        assert_eq!(list_tools["function"]["parameters"]["required"], json!(["id"]));
+        assert_eq!(list_tools["function"]["parameters"]["properties"]["timeoutMs"]["type"], "integer");
+
+        let call_tool = find("forge_mcp_call_tool");
+        assert_eq!(call_tool["function"]["parameters"]["required"], json!(["id", "toolName"]));
+        assert_eq!(
+            call_tool["function"]["parameters"]["properties"]["humanApprovalConfirmed"]["type"],
+            "boolean"
+        );
+        assert_eq!(call_tool["function"]["parameters"]["properties"]["timeoutMs"]["type"], "integer");
+    }
 }
 

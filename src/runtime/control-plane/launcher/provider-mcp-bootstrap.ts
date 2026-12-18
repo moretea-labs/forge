@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import type { ExternalMcpServerConfig } from '../../../../packages/protocols/client/external-mcp-contract';
+import { resolveExternalMcpBearerToken } from '../../extensions/external-mcp-client';
 import { listExternalMcpServers } from '../../extensions/external-mcp-store';
 import { forgeRuntimeServicePaths, readForgeRuntimeServiceConfig } from '../../root/service';
 import { observeRuntimeStatus, readRuntimeStatusSnapshot } from '../../root/status';
@@ -50,10 +51,61 @@ function runtimeMcpUrl(controllerHome: string): string {
   return `http://${renderedHost}:${config.port}/mcp`;
 }
 
+const EXACT_ENV_VAR_HEADER_RE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/;
+
+export function externalMcpBearerTokenEnvVar(serverId: string): string {
+  const normalized = serverId
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return `FORGE_EXT_MCP_TOKEN_${normalized || 'SERVER'}`;
+}
+
+function resolveEffectiveBearerTokenEnvVar(
+  server: ExternalMcpServerConfig,
+  env?: NodeJS.ProcessEnv,
+): string | undefined {
+  const declared = server.bearerTokenEnvVar?.trim();
+  if (declared) {
+    if (!env || env[declared]?.trim()) return declared;
+    if (server.bearerTokenFile?.path?.trim()) {
+      const syntheticVar = externalMcpBearerTokenEnvVar(server.id);
+      if (env[syntheticVar]?.trim()) return syntheticVar;
+    }
+    return declared;
+  }
+  if (server.bearerTokenFile?.path?.trim()) {
+    const syntheticVar = externalMcpBearerTokenEnvVar(server.id);
+    if (env?.[syntheticVar]?.trim()) return syntheticVar;
+  }
+  return undefined;
+}
+
+function partitionCodexHttpHeaders(headers: Record<string, string> | undefined): {
+  httpHeaders: Record<string, string>;
+  envHttpHeaders: Record<string, string>;
+} {
+  const httpHeaders: Record<string, string> = {};
+  const envHttpHeaders: Record<string, string> = {};
+  if (!headers) return { httpHeaders, envHttpHeaders };
+  for (const [key, value] of Object.entries(headers)) {
+    const match = EXACT_ENV_VAR_HEADER_RE.exec(value.trim());
+    if (match?.[1]) {
+      envHttpHeaders[key] = match[1];
+    } else {
+      httpHeaders[key] = value;
+    }
+  }
+  return { httpHeaders, envHttpHeaders };
+}
+
 function loadEnabledExternalMcpServers(controllerHome: string): ExternalMcpServerConfig[] {
   try {
     return listExternalMcpServers(controllerHome, { enabledOnly: true });
-  } catch {
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.warn(`[forge] Failed to load external MCP servers: ${detail}`);
     return [];
   }
 }
@@ -68,15 +120,26 @@ export function resolveProviderMcpBootstrap(
   if (!token) throw new Error('LAUNCHER_RUNTIME_MCP_TOKEN_EMPTY');
   const identity = providerMcpReservationIdentity(provider, reservationId);
   const externalMcpServers = loadEnabledExternalMcpServers(controllerHome);
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    [FORGE_RUNTIME_MCP_TOKEN_ENV]: token,
+  };
+  for (const server of externalMcpServers) {
+    if (!server.enabled || server.id === 'forge' || server.transport !== 'http') continue;
+    if (!server.bearerTokenFile?.path?.trim()) continue;
+    const declaredEnvVar = server.bearerTokenEnvVar?.trim();
+    if (declaredEnvVar && childEnv[declaredEnvVar]?.trim()) continue;
+    const resolvedToken = resolveExternalMcpBearerToken(server, childEnv);
+    if (resolvedToken) {
+      childEnv[externalMcpBearerTokenEnvVar(server.id)] = resolvedToken;
+    }
+  }
   return {
     url: runtimeMcpUrl(controllerHome),
     bearerTokenEnvVar: FORGE_RUNTIME_MCP_TOKEN_ENV,
     principalId: identity.principalId,
     sessionId: identity.sessionId,
-    env: {
-      ...process.env,
-      [FORGE_RUNTIME_MCP_TOKEN_ENV]: token,
-    },
+    env: childEnv,
     ...(externalMcpServers.length > 0 ? { externalMcpServers } : {}),
   };
 }
@@ -87,18 +150,26 @@ function formatTomlStringTable(record: Record<string, string>): string {
     .join(',')}}`;
 }
 
-function codexExternalMcpConfigArgs(servers: readonly ExternalMcpServerConfig[] | undefined): string[] {
+function codexExternalMcpConfigArgs(
+  servers: readonly ExternalMcpServerConfig[] | undefined,
+  env?: NodeJS.ProcessEnv,
+): string[] {
   if (!servers || servers.length === 0) return [];
   const args: string[] = [];
   for (const server of servers) {
     if (!server.enabled || server.id === 'forge') continue;
     if (server.transport === 'http' && server.url) {
       const fields = [`url=${JSON.stringify(server.url)}`];
-      if (server.bearerTokenEnvVar) {
-        fields.push(`bearer_token_env_var=${JSON.stringify(server.bearerTokenEnvVar)}`);
+      const bearerEnvVar = resolveEffectiveBearerTokenEnvVar(server, env);
+      if (bearerEnvVar) {
+        fields.push(`bearer_token_env_var=${JSON.stringify(bearerEnvVar)}`);
       }
-      if (server.headers && Object.keys(server.headers).length > 0) {
-        fields.push(`http_headers=${formatTomlStringTable(server.headers)}`);
+      const { httpHeaders, envHttpHeaders } = partitionCodexHttpHeaders(server.headers);
+      if (Object.keys(httpHeaders).length > 0) {
+        fields.push(`http_headers=${formatTomlStringTable(httpHeaders)}`);
+      }
+      if (Object.keys(envHttpHeaders).length > 0) {
+        fields.push(`env_http_headers=${formatTomlStringTable(envHttpHeaders)}`);
       }
       args.push('-c', `mcp_servers.${server.id}={${fields.join(', ')}}`);
     } else if (server.transport === 'stdio' && server.command) {
@@ -128,7 +199,7 @@ export function codexMcpConfigArgs(
   const externalArgs =
     options?.includeExternalMcpServers === false
       ? []
-      : codexExternalMcpConfigArgs(bootstrap.externalMcpServers);
+      : codexExternalMcpConfigArgs(bootstrap.externalMcpServers, bootstrap.env);
   return [
     // Replace the entire table: Codex rejects a merged URL + persisted stdio
     // transport even when command/args are overridden separately.
@@ -159,8 +230,9 @@ export function claudeMcpConfigArgs(
       if (server.transport === 'http' && server.url) {
         const serverHeaders: Record<string, string> = { ...(server.headers ?? {}) };
         const hasAuthHeader = Object.keys(serverHeaders).some((k) => k.toLowerCase() === 'authorization');
-        if (server.bearerTokenEnvVar && !hasAuthHeader) {
-          serverHeaders.Authorization = `Bearer \${${server.bearerTokenEnvVar}}`;
+        const bearerEnvVar = resolveEffectiveBearerTokenEnvVar(server, bootstrap.env);
+        if (bearerEnvVar && !hasAuthHeader) {
+          serverHeaders.Authorization = `Bearer \${${bearerEnvVar}}`;
         }
         mcpServers[server.id] = {
           type: 'http',

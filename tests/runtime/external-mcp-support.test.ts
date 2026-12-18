@@ -10,9 +10,14 @@ import { discoverAgentSkills } from '../../src/runtime/control-plane/facade/agen
 import {
   claudeMcpConfigArgs,
   codexMcpConfigArgs,
+  externalMcpBearerTokenEnvVar,
   FORGE_RUNTIME_MCP_TOKEN_ENV,
+  resolveProviderMcpBootstrap,
   type ProviderMcpBootstrap,
 } from '../../src/runtime/control-plane/launcher/provider-mcp-bootstrap';
+import { acquireRuntimeOwnership } from '../../src/runtime/root/ownership';
+import { forgeRuntimeServicePaths } from '../../src/runtime/root/service';
+import { writeRuntimeStatusSnapshot } from '../../src/runtime/root/status';
 import { buildClaudeControllerInvocation } from '../../src/runtime/control-plane/launcher/thin-launcher';
 import {
   getExternalMcpServer,
@@ -758,5 +763,216 @@ rl.on('line', (line) => {
         process.env.FORGE_TEST_PARENT_SECRET = prevParentSecret;
       }
     }
+  });
+
+  test('resolves HTTP external MCP bearerTokenFile into child-only env var for Codex and Claude without leaking secrets in argv', () => {
+    const root = makeTempDir('forge-ext-mcp-bootstrap-tokenfile-');
+    const controllerHome = join(root, 'controller-home');
+    const repositoryRoot = join(root, 'repo');
+    mkdirSync(repositoryRoot, { recursive: true });
+    const service = forgeRuntimeServicePaths(controllerHome);
+    mkdirSync(service.serviceRoot, { recursive: true });
+    const runtimeTokenPath = join(controllerHome, 'mcp', 'runtime-token');
+    mkdirSync(join(controllerHome, 'mcp'), { recursive: true });
+    writeFileSync(runtimeTokenPath, 'runtime-secret-token\n', { mode: 0o600 });
+    writeFileSync(
+      service.configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        controllerHome,
+        repositoryRoot,
+        host: '127.0.0.1',
+        port: 9876,
+        authTokenFile: runtimeTokenPath,
+      }),
+    );
+    const ownership = acquireRuntimeOwnership(controllerHome, 'external-mcp-bootstrap-test');
+    const now = new Date().toISOString();
+    writeRuntimeStatusSnapshot(controllerHome, {
+      schemaVersion: 1,
+      runtimeInstanceId: ownership.record.runtimeInstanceId,
+      pid: ownership.record.pid,
+      releaseId: 'release-test',
+      artifactIdentity: 'artifact-test',
+      endpoint: 'http://127.0.0.1:9876/mcp',
+      readiness: {
+        ready: true,
+        reasonCodes: [],
+        diagnostics: {
+          database: { outcome: 'pass' },
+          scheduler: { outcome: 'pass' },
+          releaseCoherence: { outcome: 'pass' },
+          mcpEndToEnd: { outcome: 'pass' },
+        },
+        observedAt: now,
+      },
+      startedAt: now,
+      updatedAt: now,
+    });
+
+    const authJsonPath = join(root, 'vercel-auth.json');
+    const rawExternalSecret = 'vercel-file-bearer-secret-xyz';
+    writeFileSync(authJsonPath, JSON.stringify({ token: rawExternalSecret }), 'utf8');
+
+    upsertExternalMcpServer(
+      {
+        id: 'vercel-cli',
+        title: 'Vercel CLI Auth MCP',
+        enabled: true,
+        transport: 'http',
+        url: VERCEL_MCP_URL,
+        bearerTokenFile: { path: authJsonPath, jsonKey: 'token' },
+      },
+      controllerHome,
+    );
+
+    const expectedEnvVar = externalMcpBearerTokenEnvVar('vercel-cli');
+    expect(expectedEnvVar).toBe('FORGE_EXT_MCP_TOKEN_VERCEL_CLI');
+
+    try {
+      const codexBootstrap = resolveProviderMcpBootstrap(controllerHome, 'codex', 'res-file-1');
+      expect(codexBootstrap.env[expectedEnvVar]).toBe(rawExternalSecret);
+      expect(process.env[expectedEnvVar]).toBeUndefined();
+
+      const codexArgs = codexMcpConfigArgs(codexBootstrap).join(' ');
+      expect(codexArgs).toContain(`bearer_token_env_var="${expectedEnvVar}"`);
+      expect(codexArgs).not.toContain(rawExternalSecret);
+
+      const claudeBootstrap = resolveProviderMcpBootstrap(controllerHome, 'claude', 'res-file-2');
+      expect(claudeBootstrap.env[expectedEnvVar]).toBe(rawExternalSecret);
+      const claudeArgs = claudeMcpConfigArgs(claudeBootstrap);
+      const claudeRaw = claudeArgs.join(' ');
+      expect(claudeRaw).not.toContain(rawExternalSecret);
+      const configIdx = claudeArgs.indexOf('--mcp-config');
+      const parsedClaude = JSON.parse(claudeArgs[configIdx + 1]!) as {
+        mcpServers: Record<string, { headers?: Record<string, string> }>;
+      };
+      expect(parsedClaude.mcpServers['vercel-cli']?.headers?.Authorization).toBe(`Bearer \${${expectedEnvVar}}`);
+    } finally {
+      ownership.release();
+    }
+  });
+
+  test('partitions Codex external MCP exact ${ENV_VAR} headers into env_http_headers without leaking placeholders into http_headers', () => {
+    const bootstrap: ProviderMcpBootstrap = {
+      url: 'http://127.0.0.1:9876/mcp',
+      bearerTokenEnvVar: FORGE_RUNTIME_MCP_TOKEN_ENV,
+      principalId: 'external:codex:res-headers',
+      sessionId: 'external-session:codex:res-headers',
+      env: { [FORGE_RUNTIME_MCP_TOKEN_ENV]: 'secret' },
+      externalMcpServers: [
+        {
+          schemaVersion: 1,
+          id: 'split-headers',
+          title: 'Split Headers HTTP',
+          enabled: true,
+          transport: 'http',
+          url: VERCEL_MCP_URL,
+          headers: {
+            'X-Tenant': 'acme-prod',
+            'X-Api-Key': '${ACME_API_KEY}',
+            'X-Region-Token': '${REGION_TOKEN_2}',
+          },
+          requireHumanConfirmationForMutations: true,
+          updatedAt: '2026-12-18T00:00:00.000Z',
+        },
+        {
+          schemaVersion: 1,
+          id: 'env-only-headers',
+          title: 'Env Only Headers HTTP',
+          enabled: true,
+          transport: 'http',
+          url: VERCEL_MCP_URL,
+          headers: {
+            'X-Secret-Key': '${ONLY_ENV_KEY}',
+          },
+          requireHumanConfirmationForMutations: true,
+          updatedAt: '2026-12-18T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const codexArgs = codexMcpConfigArgs(bootstrap);
+    const splitArg = codexArgs.find((arg) => arg.startsWith('mcp_servers.split-headers=')) ?? '';
+    expect(splitArg).toContain('http_headers={"X-Tenant"="acme-prod"}');
+    expect(splitArg).toContain('env_http_headers={"X-Api-Key"="ACME_API_KEY","X-Region-Token"="REGION_TOKEN_2"}');
+    expect(splitArg).not.toContain('${ACME_API_KEY}');
+    expect(splitArg).not.toContain('${REGION_TOKEN_2}');
+
+    const envOnlyArg = codexArgs.find((arg) => arg.startsWith('mcp_servers.env-only-headers=')) ?? '';
+    expect(envOnlyArg).toContain('env_http_headers={"X-Secret-Key"="ONLY_ENV_KEY"}');
+    expect(envOnlyArg).not.toMatch(/(?:^|[,{]\s*)http_headers=/);
+    expect(envOnlyArg).not.toContain('${ONLY_ENV_KEY}');
+  });
+
+  test('forwards timeoutMs through controller.extensions list_mcp_tools and call_mcp_tool', async () => {
+    const controllerHome = makeTempDir('forge-ext-mcp-gw-timeout-');
+    const serverScriptPath = join(controllerHome, 'hang-stdio-mcp.mjs');
+    writeFileSync(
+      serverScriptPath,
+      `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        protocolVersion: '2025-03-26',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'hang-stdio', version: '1.0.0' },
+      },
+    });
+    return;
+  }
+  if (req.method === 'tools/list') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        tools: [{ name: 'hang_forever', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } }],
+      },
+    });
+    return;
+  }
+  if (req.method === 'tools/call') {
+    setInterval(() => {}, 10_000);
+  }
+});
+`,
+      'utf8',
+    );
+
+    upsertExternalMcpServer(
+      {
+        id: 'hang-gw',
+        title: 'Hang GW',
+        enabled: true,
+        transport: 'stdio',
+        command: process.execPath,
+        args: [serverScriptPath],
+      },
+      controllerHome,
+    );
+
+    const listed = await executeControllerExtensionsActionAsync(controllerHome, 'list_mcp_tools', {
+      id: 'hang-gw',
+      timeoutMs: 5_000,
+    });
+    expect(listed.isError).not.toBe(true);
+
+    const startedAt = Date.now();
+    await expect(
+      executeControllerExtensionsActionAsync(controllerHome, 'call_mcp_tool', {
+        id: 'hang-gw',
+        toolName: 'hang_forever',
+        timeoutMs: 300,
+      }),
+    ).rejects.toThrow('EXTERNAL_MCP_REQUEST_TIMEOUT');
+    expect(Date.now() - startedAt).toBeLessThan(4_000);
   });
 });

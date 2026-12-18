@@ -436,19 +436,22 @@ export async function executeControllerExtensionsActionAsync(
     const id = String(input.id ?? input.serverId ?? '').trim();
     const filter = typeof input.filter === 'string' ? input.filter : undefined;
     const limit = typeof input.limit === 'number' ? input.limit : undefined;
-    const outcome = await listExternalMcpTools(id, controllerHome, { filter, limit });
+    const timeoutMs = typeof input.timeoutMs === 'number' ? input.timeoutMs : undefined;
+    const outcome = await listExternalMcpTools(id, controllerHome, { filter, limit, timeoutMs });
     return result(outcome as unknown as Record<string, unknown>);
   }
   if (action === 'call_mcp_tool') {
     const id = String(input.id ?? input.serverId ?? '').trim();
     const toolName = String(input.toolName ?? input.tool ?? '').trim();
     const toolArgs = asObject(input.arguments ?? input.params);
+    const timeoutMs = typeof input.timeoutMs === 'number' ? input.timeoutMs : undefined;
     const outcome = await callExternalMcpTool({
       id,
       toolName,
       arguments: toolArgs,
       humanApprovalConfirmed: input.humanApprovalConfirmed === true,
       controllerHome,
+      timeoutMs,
     });
     return result(outcome as unknown as Record<string, unknown>, outcome.isError);
   }
