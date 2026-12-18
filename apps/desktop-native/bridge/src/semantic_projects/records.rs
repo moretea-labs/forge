@@ -660,7 +660,7 @@ pub(crate) async fn read_memory_overview(
     let result = call_runtime_tool("rh_context", arguments).await?;
     result
         .pointer("/data/memoryOverview")
-        .filter(Value::is_object)
+        .filter(|value| value.is_object())
         .cloned()
         .ok_or_else(|| "FORGE_DESKTOP_MEMORY_OVERVIEW_UNAVAILABLE".to_string())
 }
