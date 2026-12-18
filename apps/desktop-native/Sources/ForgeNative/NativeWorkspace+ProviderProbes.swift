@@ -49,19 +49,26 @@ extension NativeWorkspace {
     )
   }
 
-  func refreshCodexChatgptStatus() async {
-    guard !codexChatgptChecking else { return }
+  @discardableResult
+  func refreshCodexChatgptStatus() async -> String? {
+    guard !codexChatgptChecking else { return nil }
     codexChatgptChecking = true
     defer { codexChatgptChecking = false }
     do {
       let raw = try await ForgeBridge.request("read_codex_chatgpt_status")
       codexChatgptStatus = Self.parseCodexChatgptStatus(raw)
+      return nil
     } catch {
-      codexChatgptStatus = CodexChatgptStatus(
-        installed: false, signedIn: false, accountType: nil, email: nil, planType: nil,
-        executable: nil
-      )
+      return error.localizedDescription
     }
+  }
+
+  @discardableResult
+  func selectDefaultProvider(_ value: String) async -> Bool {
+    selectThreadProvider(value)
+    guard matchesProvider(value) else { return false }
+    let existingProfiles = localApiSettings?.profiles ?? []
+    return await saveLocalApiSettings(defaultProvider: value, profiles: existingProfiles)
   }
 
   func loginCodexChatgpt() async throws {

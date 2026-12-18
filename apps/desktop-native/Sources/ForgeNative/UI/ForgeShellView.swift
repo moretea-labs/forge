@@ -396,12 +396,13 @@ struct ForgeShellView: View {
           request: req,
           onSend: { botId, trimmed in
             quickComposerTriggeredActivity = true
-            Task { await model.sendPromptInBot(trimmed, botId: botId) }
+            Task {
+              if await model.sendPromptInBot(trimmed, botId: botId) != nil {
+                summonBotRequest = nil; selectDestination(.bot)
+              }
+            }
           },
-          onOpenConversation: {
-            summonBotRequest = nil
-            selectDestination(.bot)
-          },
+          onOpenConversation: { summonBotRequest = nil; selectDestination(.bot) },
           onDismiss: { summonBotRequest = nil }
         )
       }

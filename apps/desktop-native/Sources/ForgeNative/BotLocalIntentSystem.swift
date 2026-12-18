@@ -184,6 +184,9 @@ struct BotInlineSystemItem: Identifiable, Equatable, Sendable {
 extension NativeWorkspace {
   var hasConfiguredModelProvider: Bool {
     if codexChatgptStatus?.signedIn == true { return true }
+    if selectedProvider == "codex_chatgpt" || localApiSettings?.defaultProvider == "codex_chatgpt" {
+      return true
+    }
     if localApiSettings?.profiles.contains(where: { $0.endpointReady }) == true { return true }
     return false
   }
@@ -260,20 +263,64 @@ extension NativeWorkspace {
       BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: trimmed))
   }
 
-  /// Sends or appends a prompt directly into a Bot without overwriting the main composer draft.
-  func sendPromptInBot(_ rawPrompt: String, botId: String? = nil) async {
-    let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
-    if let botId, botId != selectedBotId {
-      selectBot(botId)
+  nonisolated static func shouldStartProjectlessThreadForQuickPrompt(
+    thread: ChatThread?,
+    checkoutIsAvailable: Bool,
+    repoId: String?,
+    checkoutId: String?,
+    projectId: String?
+  ) -> Bool {
+    guard let thread else { return true }
+    if thread.readOnly == true { return true }
+    if !agentThreadMatchesContext(thread, repoId: repoId, checkoutId: checkoutId, projectId: projectId) {
+      return true
     }
-    if selectedThreadId == nil {
-      newThread(botId: botId ?? selectedBotId, switchToAgentPage: false)
+    if thread.repoId != nil && (thread.checkoutId == nil || !checkoutIsAvailable) {
+      return true
+    }
+    return false
+  }
+
+  private func startProjectlessQuickThread(botId: String) {
+    let item = ChatThread(
+      botId: botId,
+      repoId: nil,
+      checkoutId: nil,
+      projectId: nil,
+      provider: selectedProvider,
+      model: selectedApiModel.isEmpty ? nil : selectedApiModel
+    )
+    threads.insert(item, at: 0)
+    loadedThreadIds.insert(item.id)
+    dirtyThreadIds.insert(item.id)
+    activateThreadContext(item, refreshProjectContext: false)
+    error = nil
+    persist()
+  }
+
+  /// Sends or appends a prompt directly into a Bot without overwriting the main composer draft.
+  /// Returns a user-visible block reason if sending could not start.
+  @discardableResult
+  func sendPromptInBot(_ rawPrompt: String, botId: String? = nil) async -> String? {
+    let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let resolvedBotId = botId ?? selectedBotId
+    if resolvedBotId != selectedBotId {
+      selectBot(resolvedBotId)
     }
     let threadBusy = isSelectedThreadBusy
-    if handleBrowserSlashCommand(trimmed) { return }
-    if !threadBusy, handleSubsSlashCommand(trimmed) { return }
+    if handleBrowserSlashCommand(trimmed) { return nil }
+    if !threadBusy, handleSubsSlashCommand(trimmed) { return nil }
     if !threadBusy {
+      if Self.shouldStartProjectlessThreadForQuickPrompt(
+        thread: thread,
+        checkoutIsAvailable: checkoutIsAvailable,
+        repoId: repoId,
+        checkoutId: checkoutId,
+        projectId: selectedProjectId
+      ) {
+        startProjectlessQuickThread(botId: resolvedBotId)
+      }
       if let localMatch = BotLocalIntentRouter.match(trimmed),
         let id = selectedThreadId,
         let index = threads.firstIndex(where: { $0.id == id })
@@ -290,15 +337,23 @@ extension NativeWorkspace {
           userPrompt: trimmed,
           match: localMatch
         )
-        return
+        return nil
+      }
+      if let reason = agentSendBlockReason {
+        self.error = reason
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          draft = trimmed
+        }
+        return reason
       }
       await send(promptOverride: trimmed)
-      return
+      return nil
     }
-    guard let activeThreadId = selectedThreadId else { return }
+    guard let activeThreadId = selectedThreadId else { return nil }
     let targetBotId = threads.first(where: { $0.id == activeThreadId })?.botId ?? selectedBotId
     pendingBotFollowUps.append(
       BotFollowUpItem(botId: targetBotId, threadId: activeThreadId, text: trimmed))
+    return nil
   }
 
   func bypassLocalIntentAndSend(_ item: BotInlineSystemItem) async {

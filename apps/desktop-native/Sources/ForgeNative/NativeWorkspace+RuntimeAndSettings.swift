@@ -276,7 +276,7 @@ extension NativeWorkspace {
     defer { settingsLoading = false }
 
     async let runtimeRefresh: Void = loadRuntimePage()
-    async let codexRefresh: Void = refreshCodexChatgptStatus()
+    async let codexRefresh: String? = refreshCodexChatgptStatus()
     async let settingsRequest = ForgeBridge.request("read_local_api_settings")
     async let credentialRequest = ForgeBridge.request(
       "managed_api_credential_control", ["operation": "list"])

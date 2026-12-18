@@ -90,7 +90,10 @@ struct BotInlineProviderSetupBody: View {
         .buttonStyle(.forgeGhost)
         .disabled(codexBusy)
 
-        if context.codexStatus?.signedIn == true {
+        let isCodexActive = context.modelOptions.first(where: {
+          $0.providerId == "codex_chatgpt"
+        })?.isActive == true
+        if context.codexStatus?.signedIn == true && !isCodexActive {
           Button(L10n.t("activitySchedules.enable")) {
             context.onSelectModelRoute(
               BotModelRouteOption(
@@ -105,6 +108,8 @@ struct BotInlineProviderSetupBody: View {
             feedback = (L10n.t("botProviderSetup.switchedToCodex"), false)
           }
           .buttonStyle(.forgeSecondary)
+        } else if context.codexStatus?.signedIn == true && isCodexActive {
+          ForgeMetaBadge(text: L10n.t("settings.models.currentlyActive"), tone: .positive)
         } else if context.codexStatus?.installed == true {
           Button(codexBusy ? L10n.t("botProviderSetup.signingIn") : L10n.t("botProviderSetup.signIn")) {
             codexBusy = true

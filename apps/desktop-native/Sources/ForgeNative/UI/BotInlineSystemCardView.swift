@@ -261,7 +261,7 @@ extension NativeWorkspace {
       workflows: model.workflowCatalog,
       extensions: model.extensionHost.entries,
       onSelectModelRoute: { option in
-        model.selectThreadProvider(option.providerId)
+        Task { _ = await model.selectDefaultProvider(option.providerId) }
         BotStreamStore.shared.markResolved(
           itemId: item.id,
           threadId: item.threadId,
@@ -299,13 +299,13 @@ extension NativeWorkspace {
         return model.error ?? L10n.t("botSystemCard.saveModelConfigFailed")
       },
       onCheckCodexStatus: {
-        await model.refreshCodexChatgptStatus()
+        _ = await model.refreshCodexChatgptStatus()
       },
       onLoginCodex: {
         do {
           try await model.loginCodexChatgpt()
           if model.codexChatgptStatus?.signedIn == true {
-            model.selectThreadProvider("codex_chatgpt")
+            _ = await model.selectDefaultProvider("codex_chatgpt")
             BotStreamStore.shared.markResolved(
               itemId: item.id,
               threadId: item.threadId,

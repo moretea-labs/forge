@@ -236,7 +236,13 @@ struct SettingsModelsSection: View {
               Spacer(minLength: 8)
               ForgeMetaBadge(text: codexBadge.text, tone: codexBadge.tone, showDot: true)
               Button(settingsStore.codexChatgptChecking ? L10n.t("settings.models.checking") : L10n.t("botProviderSetup.check")) {
-                Task { await model.refreshCodexChatgptStatus() }
+                Task {
+                  if let err = await model.refreshCodexChatgptStatus() {
+                    modelStatusNotice = (err, true)
+                  } else {
+                    modelStatusNotice = nil
+                  }
+                }
               }
               .buttonStyle(.forgeGhost)
               .disabled(settingsStore.codexChatgptChecking || settingsStore.codexChatgptLoggingIn)
@@ -279,7 +285,10 @@ struct SettingsModelsSection: View {
 
               if !isCodexSelected {
                 Button(L10n.t("settings.models.useModel")) {
-                  model.selectThreadProvider("codex_chatgpt")
+                  Task {
+                    let ok = await model.selectDefaultProvider("codex_chatgpt")
+                    if !ok, let err = model.error { modelStatusNotice = (err, true) }
+                  }
                 }
                 .buttonStyle(.forgeSecondary)
               }
@@ -329,7 +338,10 @@ struct SettingsModelsSection: View {
 
                   if !isSelected {
                     Button(L10n.t("settings.models.useModel")) {
-                      model.selectThreadProvider(profile.providerId)
+                      Task {
+                        let ok = await model.selectDefaultProvider(profile.providerId)
+                        if !ok, let err = model.error { modelStatusNotice = (err, true) }
+                      }
                     }
                     .buttonStyle(.forgeSecondary)
                   }
