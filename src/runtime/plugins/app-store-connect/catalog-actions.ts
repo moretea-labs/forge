@@ -112,6 +112,93 @@ export function additionalAscActions(): AssistantPluginActionDescriptor[] {
       confirmation: 'strong_confirmation',
     },
     {
+      id: 'create_custom_product_page',
+      title: 'Create custom product page with initial version and localization',
+      scope: 'appstoreconnect.analytics.write',
+      fields: [
+        'app_id',
+        'name',
+        'locale',
+        'promotional_text',
+        'deep_link',
+        'template_version_id',
+      ],
+      required: ['name', 'locale'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'update_custom_product_page',
+      title: 'Update custom product page name or visibility',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['custom_product_page_id', 'name', 'visible'],
+      required: ['custom_product_page_id'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'delete_custom_product_page',
+      title: 'Delete custom product page',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['custom_product_page_id'],
+      required: ['custom_product_page_id'],
+      confirmation: 'strong_confirmation',
+    },
+    {
+      id: 'create_custom_product_page_version',
+      title: 'Create custom product page version',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['custom_product_page_id', 'deep_link'],
+      required: ['custom_product_page_id'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'update_custom_product_page_version',
+      title: 'Update custom product page version deep link',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['custom_product_page_version_id', 'deep_link'],
+      required: ['custom_product_page_version_id', 'deep_link'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'create_custom_product_page_localization',
+      title: 'Create custom product page localization',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['custom_product_page_version_id', 'locale', 'promotional_text'],
+      required: ['custom_product_page_version_id', 'locale'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'update_custom_product_page_localization',
+      title: 'Update custom product page localization promotional text',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['localization_id', 'promotional_text'],
+      required: ['localization_id', 'promotional_text'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'delete_custom_product_page_localization',
+      title: 'Delete custom product page localization',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['localization_id'],
+      required: ['localization_id'],
+      confirmation: 'strong_confirmation',
+    },
+    {
+      id: 'add_custom_product_page_search_keywords',
+      title: 'Assign organic search keywords to a custom product page localization',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['localization_id', 'keywords'],
+      required: ['localization_id', 'keywords'],
+      confirmation: 'authorization',
+    },
+    {
+      id: 'remove_custom_product_page_search_keywords',
+      title: 'Remove organic search keywords from a custom product page localization',
+      scope: 'appstoreconnect.analytics.write',
+      fields: ['localization_id', 'keywords'],
+      required: ['localization_id', 'keywords'],
+      confirmation: 'authorization',
+    },
+    {
       id: 'create_in_app_purchase',
       title: 'Create in-app purchase v2',
       scope: 'appstoreconnect.commerce.write',
@@ -497,21 +584,24 @@ export function additionalAscActions(): AssistantPluginActionDescriptor[] {
         properties[field] =
           field === 'placement_ids'
             ? { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }
-            : field === 'release_type'
-              ? { type: 'string', enum: [...ASC_RELEASE_TYPES] }
-              : {
-                  type: [
-                    'demo_account_required',
-                    'family_sharable',
-                    'is_internal_group',
-                    'public_link_enabled',
-                    'archived',
-                  ].includes(field)
-                    ? 'boolean'
-                    : field === 'public_link_limit'
-                      ? 'number'
-                      : 'string',
-                };
+            : field === 'keywords'
+              ? { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 }
+              : field === 'release_type'
+                ? { type: 'string', enum: [...ASC_RELEASE_TYPES] }
+                : {
+                    type: [
+                      'demo_account_required',
+                      'family_sharable',
+                      'is_internal_group',
+                      'public_link_enabled',
+                      'archived',
+                      'visible',
+                    ].includes(field)
+                      ? 'boolean'
+                      : field === 'public_link_limit'
+                        ? 'number'
+                        : 'string',
+                  };
       return {
         actionId: spec.id,
         title: spec.title,

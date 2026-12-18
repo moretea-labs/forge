@@ -648,6 +648,208 @@ export function additionalAscWriteRequest(
       method: 'DELETE',
       path: '/v1/analyticsReportRequests/' + encodeURIComponent(requiredArg(args, 'report_request_id')),
     };
+  if (actionId === 'create_custom_product_page') {
+    const name = requiredArg(args, 'name');
+    const locale = requiredArg(args, 'locale');
+    const promotionalText = stringValue(args.promotional_text);
+    if (promotionalText && promotionalText.length > 170) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'promotional_text must be 170 characters or fewer.',
+        { retryable: false },
+      );
+    }
+    const deepLink = stringValue(args.deep_link);
+    const templateVersionId = stringValue(args.template_version_id);
+    const versionInlineId = '${new-appCustomProductPageVersion-id}';
+    const localizationInlineId = '${new-appCustomProductPageLocalization-id}';
+    const relationships: Record<string, unknown> = {
+      app: resource('apps', appId(args, config)),
+      appCustomProductPageVersions: {
+        data: [{ type: 'appCustomProductPageVersions', id: versionInlineId }],
+      },
+    };
+    if (templateVersionId) {
+      relationships.appStoreVersionTemplate = resource('appStoreVersions', templateVersionId);
+    }
+    const versionIncluded: Record<string, unknown> = {
+      type: 'appCustomProductPageVersions',
+      id: versionInlineId,
+      ...(deepLink ? { attributes: { deepLink } } : {}),
+      relationships: {
+        appCustomProductPageLocalizations: {
+          data: [{ type: 'appCustomProductPageLocalizations', id: localizationInlineId }],
+        },
+      },
+    };
+    const localizationIncluded: Record<string, unknown> = {
+      type: 'appCustomProductPageLocalizations',
+      id: localizationInlineId,
+      attributes: {
+        locale,
+        ...(promotionalText ? { promotionalText } : {}),
+      },
+    };
+    return {
+      method: 'POST',
+      path: '/v1/appCustomProductPages',
+      body: {
+        data: {
+          type: 'appCustomProductPages',
+          attributes: { name },
+          relationships,
+        },
+        included: [versionIncluded, localizationIncluded],
+      },
+    };
+  }
+  if (actionId === 'update_custom_product_page') {
+    const id = requiredArg(args, 'custom_product_page_id');
+    const attrs: Record<string, unknown> = {};
+    if (args.name !== undefined) attrs.name = requiredArg(args, 'name');
+    if (args.visible !== undefined) {
+      if (typeof args.visible !== 'boolean') {
+        throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'visible must be a boolean.', {
+          retryable: false,
+        });
+      }
+      attrs.visible = args.visible;
+    }
+    if (!Object.keys(attrs).length) {
+      throw new AssistantPluginError('PLUGIN_ACTION_ARGUMENT_INVALID', 'No custom product page fields to change.', {
+        retryable: false,
+      });
+    }
+    return {
+      method: 'PATCH',
+      path: '/v1/appCustomProductPages/' + encodeURIComponent(id),
+      body: { data: { type: 'appCustomProductPages', id, attributes: attrs } },
+    };
+  }
+  if (actionId === 'delete_custom_product_page') {
+    return {
+      method: 'DELETE',
+      path: '/v1/appCustomProductPages/' + encodeURIComponent(requiredArg(args, 'custom_product_page_id')),
+    };
+  }
+  if (actionId === 'create_custom_product_page_version') {
+    const deepLink = stringValue(args.deep_link);
+    return {
+      method: 'POST',
+      path: '/v1/appCustomProductPageVersions',
+      body: {
+        data: {
+          type: 'appCustomProductPageVersions',
+          ...(deepLink ? { attributes: { deepLink } } : {}),
+          relationships: {
+            appCustomProductPage: resource('appCustomProductPages', requiredArg(args, 'custom_product_page_id')),
+          },
+        },
+      },
+    };
+  }
+  if (actionId === 'update_custom_product_page_version') {
+    const id = requiredArg(args, 'custom_product_page_version_id');
+    return {
+      method: 'PATCH',
+      path: '/v1/appCustomProductPageVersions/' + encodeURIComponent(id),
+      body: {
+        data: {
+          type: 'appCustomProductPageVersions',
+          id,
+          attributes: { deepLink: requiredArg(args, 'deep_link') },
+        },
+      },
+    };
+  }
+  if (actionId === 'create_custom_product_page_localization') {
+    const promotionalText = stringValue(args.promotional_text);
+    if (promotionalText && promotionalText.length > 170) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'promotional_text must be 170 characters or fewer.',
+        { retryable: false },
+      );
+    }
+    return {
+      method: 'POST',
+      path: '/v1/appCustomProductPageLocalizations',
+      body: {
+        data: {
+          type: 'appCustomProductPageLocalizations',
+          attributes: {
+            locale: requiredArg(args, 'locale'),
+            ...(promotionalText ? { promotionalText } : {}),
+          },
+          relationships: {
+            appCustomProductPageVersion: resource(
+              'appCustomProductPageVersions',
+              requiredArg(args, 'custom_product_page_version_id'),
+            ),
+          },
+        },
+      },
+    };
+  }
+  if (actionId === 'update_custom_product_page_localization') {
+    const id = requiredArg(args, 'localization_id');
+    const promotionalText = requiredArg(args, 'promotional_text');
+    if (promotionalText.length > 170) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'promotional_text must be 170 characters or fewer.',
+        { retryable: false },
+      );
+    }
+    return {
+      method: 'PATCH',
+      path: '/v1/appCustomProductPageLocalizations/' + encodeURIComponent(id),
+      body: {
+        data: {
+          type: 'appCustomProductPageLocalizations',
+          id,
+          attributes: { promotionalText },
+        },
+      },
+    };
+  }
+  if (actionId === 'delete_custom_product_page_localization') {
+    return {
+      method: 'DELETE',
+      path: '/v1/appCustomProductPageLocalizations/' + encodeURIComponent(requiredArg(args, 'localization_id')),
+    };
+  }
+  if (
+    actionId === 'add_custom_product_page_search_keywords' ||
+    actionId === 'remove_custom_product_page_search_keywords'
+  ) {
+    const localizationId = requiredArg(args, 'localization_id');
+    const rawKeywords = args.keywords;
+    if (!Array.isArray(rawKeywords) || rawKeywords.length === 0) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'keywords must be a non-empty array of strings.',
+        { retryable: false },
+      );
+    }
+    const keywords = rawKeywords
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter((item) => item.length > 0);
+    if (keywords.length !== rawKeywords.length) {
+      throw new AssistantPluginError(
+        'PLUGIN_ACTION_ARGUMENT_INVALID',
+        'Each keyword must be a non-empty string.',
+        { retryable: false },
+      );
+    }
+    return {
+      method: actionId === 'add_custom_product_page_search_keywords' ? 'POST' : 'DELETE',
+      path: `/v1/appCustomProductPageLocalizations/${encodeURIComponent(localizationId)}/relationships/searchKeywords`,
+      body: {
+        data: keywords.map((keyword) => ({ type: 'appKeywords', id: keyword })),
+      },
+    };
+  }
   if (actionId === 'request_analytics_report') {
     const accessType = requiredArg(args, 'access_type');
     if (!['ONGOING', 'ONE_TIME_SNAPSHOT'].includes(accessType))

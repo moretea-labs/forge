@@ -69,7 +69,7 @@ describe('App Store Connect release, localization, and screenshot-delete extras 
       controllerHome,
       controllerScoped: false,
     });
-    expect(manifest.pluginVersion).toBe('1.15.0');
+    expect(manifest.pluginVersion).toBe('1.16.0');
     expect(validatePluginManifestConformance(manifest).ok).toBe(true);
 
     expect(manifest.actions.find((a) => a.actionId === 'delete_app_screenshot')).toMatchObject({

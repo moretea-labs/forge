@@ -171,7 +171,7 @@ describe('App Store Connect Xcode Cloud workflow actions', () => {
     const repoRoot = root();
     await executeAppStoreConnectPluginAction(input(repoRoot, 'configure', { enabled: true, provider: 'mock' }));
     const manifest = buildAppStoreConnectPluginManifest(1, undefined, repoRoot);
-    expect(manifest.pluginVersion).toBe('1.15.0');
+    expect(manifest.pluginVersion).toBe('1.16.0');
     expect(manifest.actions.find((action) => action.actionId === 'list_xcode_cloud_workflows')).toMatchObject({ readOnly: true, risk: 'readonly' });
     for (const actionId of ['list_bundle_ids', 'list_bundle_id_capabilities', 'list_certificates', 'list_devices', 'list_profiles']) {
       expect(manifest.actions.find((action) => action.actionId === actionId)).toMatchObject({
@@ -1743,5 +1743,137 @@ describe('App Store Connect Xcode Cloud workflow actions', () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe('custom product pages and organic search keywords (v1.16.0)', () => {
+  test('advertises all CPP read/write actions and builds official Apple REST payloads', async () => {
+    const repoRoot = root();
+    await executeAppStoreConnectPluginAction(input(repoRoot, 'configure', { enabled: true, provider: 'mock' }));
+    const manifest = buildAppStoreConnectPluginManifest(1, undefined, repoRoot);
+    const asoCap = manifest.capabilities.find((c) => c.capabilityId === 'analytics-and-aso');
+    for (const actionId of [
+      'list_custom_product_pages',
+      'list_custom_product_page_versions',
+      'list_custom_product_page_localizations',
+      'list_custom_product_page_search_keywords',
+      'create_custom_product_page',
+      'update_custom_product_page',
+      'delete_custom_product_page',
+      'create_custom_product_page_version',
+      'update_custom_product_page_version',
+      'create_custom_product_page_localization',
+      'update_custom_product_page_localization',
+      'delete_custom_product_page_localization',
+      'add_custom_product_page_search_keywords',
+      'remove_custom_product_page_search_keywords',
+    ]) {
+      expect(asoCap?.actions).toContain(actionId);
+      expect(manifest.actions.some((a) => a.actionId === actionId)).toBe(true);
+    }
+
+    const created = await executeAppStoreConnectPluginAction(
+      input(repoRoot, 'create_custom_product_page', {
+        app_id: '6831932674',
+        name: 'Markdown Notes (Local-First)',
+        locale: 'en-US',
+        promotional_text: 'Write in plain Markdown with local file ownership.',
+        deep_link: 'leafspan://markdown',
+        template_version_id: 'ver-123',
+        dry_run: true,
+      }),
+    );
+    expect(created).toMatchObject({
+      dryRun: true,
+      provider: 'mock',
+      request: {
+        method: 'POST',
+        path: '/v1/appCustomProductPages',
+        body: {
+          data: {
+            type: 'appCustomProductPages',
+            attributes: { name: 'Markdown Notes (Local-First)' },
+            relationships: {
+              app: { data: { type: 'apps', id: '6831932674' } },
+              appStoreVersionTemplate: { data: { type: 'appStoreVersions', id: 'ver-123' } },
+              appCustomProductPageVersions: {
+                data: [{ type: 'appCustomProductPageVersions', id: '${new-appCustomProductPageVersion-id}' }],
+              },
+            },
+          },
+          included: [
+            {
+              type: 'appCustomProductPageVersions',
+              id: '${new-appCustomProductPageVersion-id}',
+              attributes: { deepLink: 'leafspan://markdown' },
+              relationships: {
+                appCustomProductPageLocalizations: {
+                  data: [
+                    { type: 'appCustomProductPageLocalizations', id: '${new-appCustomProductPageLocalization-id}' },
+                  ],
+                },
+              },
+            },
+            {
+              type: 'appCustomProductPageLocalizations',
+              id: '${new-appCustomProductPageLocalization-id}',
+              attributes: {
+                locale: 'en-US',
+                promotionalText: 'Write in plain Markdown with local file ownership.',
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    const addKw = await executeAppStoreConnectPluginAction(
+      input(repoRoot, 'add_custom_product_page_search_keywords', {
+        localization_id: 'loc-1',
+        keywords: ['markdown', 'obsidian', 'offline'],
+        dry_run: true,
+      }),
+    );
+    expect(addKw).toMatchObject({
+      dryRun: true,
+      request: {
+        method: 'POST',
+        path: '/v1/appCustomProductPageLocalizations/loc-1/relationships/searchKeywords',
+        body: {
+          data: [
+            { type: 'appKeywords', id: 'markdown' },
+            { type: 'appKeywords', id: 'obsidian' },
+            { type: 'appKeywords', id: 'offline' },
+          ],
+        },
+      },
+    });
+
+    const rmKw = await executeAppStoreConnectPluginAction(
+      input(repoRoot, 'remove_custom_product_page_search_keywords', {
+        localization_id: 'loc-1',
+        keywords: ['obsidian'],
+        dry_run: true,
+      }),
+    );
+    expect(rmKw).toMatchObject({
+      request: {
+        method: 'DELETE',
+        path: '/v1/appCustomProductPageLocalizations/loc-1/relationships/searchKeywords',
+        body: { data: [{ type: 'appKeywords', id: 'obsidian' }] },
+      },
+    });
+
+    await expect(
+      executeAppStoreConnectPluginAction(
+        input(repoRoot, 'create_custom_product_page', {
+          app_id: '6831932674',
+          name: 'Too Long Promo',
+          locale: 'en-US',
+          promotional_text: 'x'.repeat(171),
+          dry_run: true,
+        }),
+      ),
+    ).rejects.toThrow('170 characters');
   });
 });
