@@ -1,4 +1,29 @@
+import Darwin
 import Foundation
+
+enum ForgeBridgePipeIO {
+  /// Reads a single available chunk from a pipe/file descriptor without waiting
+  /// for `maxBytes` to fill (unlike `FileHandle.read(upToCount:)`, which loops
+  /// until `maxBytes` or EOF and stalls line-delimited streaming IPC).
+  /// Returns `Data()` on EOF.
+  static func readAvailableChunk(from handle: FileHandle, maxBytes: Int) throws -> Data {
+    let fd = handle.fileDescriptor
+    var buffer = [UInt8](repeating: 0, count: maxBytes)
+    while true {
+      let count = Darwin.read(fd, &buffer, maxBytes)
+      if count > 0 {
+        return Data(buffer[0..<count])
+      }
+      if count == 0 {
+        return Data()
+      }
+      if errno == EINTR {
+        continue
+      }
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+}
 
 enum ForgeBridgeError: LocalizedError {
   case missingHelper, invalidResponse
@@ -187,7 +212,7 @@ final class ForgeApiTurn: @unchecked Sendable {
         while true {
           let chunk: Data
           do {
-            chunk = try self.output.read(upToCount: 16_384) ?? Data()
+            chunk = try ForgeBridgePipeIO.readAvailableChunk(from: self.output, maxBytes: 16_384)
           } catch {
             forceTerminate = true
             continuation.yield(.readError(error.localizedDescription))

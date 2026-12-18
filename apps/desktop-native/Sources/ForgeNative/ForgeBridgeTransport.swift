@@ -406,7 +406,7 @@ actor ForgeBridgePersistentWorker {
         let newline = Data([0x0A])
         var overflowed = false
         while true {
-          let chunk = (try? stdoutReader.read(upToCount: 65_536)) ?? Data()
+          let chunk = (try? ForgeBridgePipeIO.readAvailableChunk(from: stdoutReader, maxBytes: 65_536)) ?? Data()
           if chunk.isEmpty { break }
           buffer.append(chunk)
           while let range = buffer.range(of: newline) {

@@ -151,6 +151,31 @@ final class ForgeBridgeTransportTests: XCTestCase {
     }
     await worker.shutdown()
   }
+
+  func testPersistentWorkerDeliversShortLineWithoutWaitingForEOF() async throws {
+    // Persistent worker writes a small NDJSON line (< 64KB) and keeps stdout open.
+    let script = """
+      while IFS= read -r line; do
+        id=$(printf '%s' "$line" | sed -n 's/.*"id":"\\([^"]*\\)".*/\\1/p')
+        printf '{"id":"%s","ok":true,"data":{"pong":true}}\\n' "$id"
+      done
+      """
+    let worker = ForgeBridgePersistentWorker(arguments: ["-c", script])
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    let start = Date()
+    let raw = try await worker.send(
+      executable: shell,
+      operation: "read_codex_chatgpt_status",
+      argumentsJSON: Data("{}".utf8),
+      timeoutSeconds: 3.0
+    )
+    XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    XCTAssertEqual(json["ok"] as? Bool, true)
+    let data = try XCTUnwrap(json["data"] as? [String: Any])
+    XCTAssertEqual(data["pong"] as? Bool, true)
+    await worker.shutdown()
+  }
 }
 
 private final class LockedCounter: @unchecked Sendable {
