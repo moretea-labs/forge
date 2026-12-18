@@ -139,12 +139,15 @@ struct ActivityCornerPanelView: View {
   @ObservedObject private var automationStore: AutomationWorkspaceStore
   let scopedActivityItems: [DetaillessActivityItem]
   let globalActivityItems: [DetaillessActivityItem]
+  let conversationActivities: [BotLiveFeedbackProjection.ConversationActivityEntry]
   let liveActivity: AgentLiveActivity?
   let isBusy: Bool
   @Binding var selectedItemId: String?
   let onRefreshAutopilot: () async -> Void
   let onClose: () -> Void
   var onReturnToMessage: (() -> Void)? = nil
+  var onLocateMessage: ((String) -> Void)? = nil
+  var onFollowUpActivity: ((String) -> Void)? = nil
   let onContinueInBot: (String) -> Void
 
   init(
@@ -152,31 +155,52 @@ struct ActivityCornerPanelView: View {
     automationStore: AutomationWorkspaceStore,
     scopedActivityItems: [DetaillessActivityItem],
     globalActivityItems: [DetaillessActivityItem],
+    conversationActivities: [BotLiveFeedbackProjection.ConversationActivityEntry] = [],
     liveActivity: AgentLiveActivity?,
     isBusy: Bool,
     selectedItemId: Binding<String?>,
     onRefreshAutopilot: @escaping () async -> Void,
     onClose: @escaping () -> Void,
     onReturnToMessage: (() -> Void)? = nil,
+    onLocateMessage: ((String) -> Void)? = nil,
+    onFollowUpActivity: ((String) -> Void)? = nil,
     onContinueInBot: @escaping (String) -> Void
   ) {
     self._globalActivityStore = ObservedObject(wrappedValue: globalActivityStore)
     self._automationStore = ObservedObject(wrappedValue: automationStore)
     self.scopedActivityItems = scopedActivityItems
     self.globalActivityItems = globalActivityItems
+    self.conversationActivities = conversationActivities
     self.liveActivity = liveActivity
     self.isBusy = isBusy
     self._selectedItemId = selectedItemId
     self.onRefreshAutopilot = onRefreshAutopilot
     self.onClose = onClose
     self.onReturnToMessage = onReturnToMessage
+    self.onLocateMessage = onLocateMessage
+    self.onFollowUpActivity = onFollowUpActivity
     self.onContinueInBot = onContinueInBot
   }
 
-  @State private var filter: ActivityFilterTab = .running
+  @State private var filter: ActivityFilterTab = .all
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
   @Environment(\.forgeTheme) private var theme
+
+  private var filteredConversationActivities: [BotLiveFeedbackProjection.ConversationActivityEntry] {
+    let byTab: [BotLiveFeedbackProjection.ConversationActivityEntry] = {
+      switch filter {
+      case .all: return conversationActivities
+      case .running: return conversationActivities.filter { $0.state == .running || $0.state == .needsReview }
+      case .delivered: return conversationActivities.filter { $0.state == .completed }
+      }
+    }()
+    let q = debouncedSearchQuery
+    guard !q.isEmpty else { return byTab }
+    return byTab.filter {
+      $0.title.localizedCaseInsensitiveContains(q) || $0.summary.localizedCaseInsensitiveContains(q)
+    }
+  }
 
   private var allItems: [DetaillessActivityItem] {
     let scoped = scopedActivityItems
@@ -195,12 +219,9 @@ struct ActivityCornerPanelView: View {
   private func filteredItems(from all: [DetaillessActivityItem]) -> [DetaillessActivityItem] {
     let base: [DetaillessActivityItem] = {
       switch filter {
-      case .all:
-        return all
-      case .running:
-        return all.filter { isExecuting($0) }
-      case .delivered:
-        return all.filter { $0.status == .delivered }
+      case .all: return all
+      case .running: return all.filter { isExecuting($0) }
+      case .delivered: return all.filter { $0.status == .delivered }
       }
     }()
     let q = debouncedSearchQuery
@@ -216,6 +237,7 @@ struct ActivityCornerPanelView: View {
   var body: some View {
     let all = allItems
     let filtered = filteredItems(from: all)
+    let visibleConversationActivities = filteredConversationActivities
     let resolvedSelectedId: String? = {
       if let selectedItemId, all.contains(where: { $0.id == selectedItemId }) {
         return selectedItemId
@@ -229,10 +251,8 @@ struct ActivityCornerPanelView: View {
           .foregroundStyle(theme.ink.primary.color)
         Spacer()
         if let onReturnToMessage {
-          Button(L10n.t("activityCorner.backToOriginalMessage")) {
-            onReturnToMessage()
-          }
-          .buttonStyle(.forgeGhost)
+          Button(L10n.t("activityCorner.backToOriginalMessage")) { onReturnToMessage() }
+            .buttonStyle(.forgeGhost)
         }
         Button(L10n.t("activityCorner.allTasks")) {
           onClose()
@@ -245,26 +265,19 @@ struct ActivityCornerPanelView: View {
         ForgeFlatIconButton(systemName: "globe", helpText: L10n.t("activityCorner.switchToBrowser")) {
           ForgeWindowRouter.shared.send(.toggleBrowserSplit)
         }
-        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("activityCorner.closePanel")) {
-          onClose()
-        }
+        ForgeFlatIconButton(systemName: "xmark", helpText: L10n.t("activityCorner.closePanel")) { onClose() }
       }
       .padding(.horizontal, 14)
       .frame(height: 44)
 
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
+      Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
       VStack(alignment: .leading, spacing: 10) {
         ForgeSearchField(placeholder: L10n.t("activityCorner.filterPlaceholder"), text: $searchQuery)
-
         HStack(spacing: 4) {
           ForEach(ActivityFilterTab.allCases, id: \.self) { tab in
             let active = filter == tab
-            Button {
-              filter = tab
-            } label: {
+            Button { filter = tab } label: {
               Text(tab.title)
                 .font(.system(size: 11.5, weight: active ? .medium : .regular))
                 .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
@@ -284,56 +297,37 @@ struct ActivityCornerPanelView: View {
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
 
-      Rectangle()
-        .fill(theme.strokes.hairline.color)
-        .frame(height: 0.5)
+      Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
       ForgeScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          if let live = liveActivity, isBusy || filter != .running {
-            VStack(alignment: .leading, spacing: 6) {
-              HStack(spacing: 6) {
-                if isBusy {
-                  ProgressView().controlSize(.small)
-                } else {
-                  ForgeStatusDot(status: .delivered)
-                }
-                Text(live.lastActivity ?? live.phase ?? L10n.t("activityCorner.currentChatExecution"))
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(theme.ink.primary.color)
-                Spacer()
-              }
-              if let events = live.events, !events.isEmpty {
-                ForEach(events.suffix(6)) { ev in
-                  HStack(spacing: 8) {
-                    Circle()
-                      .fill(
-                        ev.status == "completed"
-                          ? theme.semantic.delivered.color
-                          : (ev.status == "failed"
-                            ? theme.semantic.decision.color : theme.semantic.accent.color)
-                      )
-                      .frame(width: 5, height: 5)
-                    Text(ev.displayTitle)
-                      .font(.system(size: 11.5))
-                      .foregroundStyle(theme.ink.primary.color)
-                      .lineLimit(1)
-                    Spacer()
-                    Text(ev.statusLabel)
-                      .font(.system(size: 10.5))
-                      .foregroundStyle(theme.ink.tertiary.color)
+        LazyVStack(alignment: .leading, spacing: 12) {
+          if !visibleConversationActivities.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 6) {
+              Text(L10n.t("activityCorner.currentChatSection"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.ink.tertiary.color)
+                .padding(.horizontal, 2)
+              ForEach(visibleConversationActivities) { entry in
+                ConversationActivityCardView(
+                  entry: entry,
+                  onLocateMessage: { onLocateMessage?($0) },
+                  onFollowUp: { prompt in
+                    if let onFollowUpActivity { onFollowUpActivity(prompt) } else { onContinueInBot(prompt) }
                   }
-                }
+                )
               }
             }
-            .padding(12)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
           }
 
-          if filtered.isEmpty {
+          if !filtered.isEmpty && !visibleConversationActivities.isEmpty {
+            Text(L10n.t("activityCorner.projectTasksSection"))
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .padding(.horizontal, 2)
+              .padding(.top, 2)
+          }
+
+          if filtered.isEmpty && visibleConversationActivities.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               Text(filter == .running ? L10n.t("activity.emptyRunningFilter") : L10n.t("activityCorner.noFilteredTasks"))
                 .font(.system(size: 12))

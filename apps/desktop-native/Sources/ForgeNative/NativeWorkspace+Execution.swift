@@ -298,19 +298,29 @@ extension NativeWorkspace {
         ))
       threads[current].pendingClientTurn = nil
       threads[current].updatedAt = Date()
+      // End the active execution session in the exact same @MainActor frame as appending
+      // the final assistant message so BotStreamingRowView and BotAssistantMessageRow never
+      // overlap or flicker while persistence and background refreshes complete.
+      executionRegistry.endSession(threadId: id)
       guard await persistDurable() else { return }
       error = nil
       let shouldRefreshDiff = threads.first(where: { $0.id == id })?.repoId == repoId
       let shouldRefreshExt = Self.turnMayHaveUpdatedExtensions(
         activityEvents: activityEvents, answer: answer)
-      async let diffTask: Void = { if shouldRefreshDiff { await self.refreshAgentChanges() } }()
-      async let activityTask: Void = {
-        if resolvedRequirementId != nil { await self.loadGlobalActivity() }
-      }()
-      async let extTask: Void = {
-        if shouldRefreshExt { _ = await self.refreshExtensionCatalog() }
-      }()
-      _ = await (diffTask, activityTask, extTask)
+      let hasResolvedRequirement = resolvedRequirementId != nil
+      if shouldRefreshDiff || hasResolvedRequirement || shouldRefreshExt {
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          async let diffTask: Void = { if shouldRefreshDiff { await self.refreshAgentChanges() } }()
+          async let activityTask: Void = {
+            if hasResolvedRequirement { await self.loadGlobalActivity() }
+          }()
+          async let extTask: Void = {
+            if shouldRefreshExt { _ = await self.refreshExtensionCatalog() }
+          }()
+          _ = await (diffTask, activityTask, extTask)
+        }
+      }
     } catch {
       // Keep the failed user message and its tool evidence as truthful history.
       // Never auto-resend because a tool may have produced a side effect.
@@ -343,7 +353,10 @@ extension NativeWorkspace {
         threads[current].messages.append(incompleteReply)
         threads[current].pendingClientTurn = nil
         threads[current].updatedAt = Date()
+        executionRegistry.endSession(threadId: id)
         guard await persistDurable() else { return }
+      } else {
+        executionRegistry.endSession(threadId: id)
       }
       let restored =
         usingPromptOverride

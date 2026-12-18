@@ -143,26 +143,15 @@ struct AgentSessionStreamingRow: View {
         .buttonStyle(.forgeGhost)
       }
 
-      if let events = streamState.liveActivity?.events, !events.isEmpty {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(events.suffix(4)) { ev in
-            HStack(spacing: 6) {
-              Circle()
-                .fill(
-                  ev.status == "completed"
-                    ? theme.semantic.delivered.color
-                    : (ev.status == "failed"
-                      ? theme.semantic.decision.color : theme.semantic.accent.color)
-                )
-                .frame(width: 5, height: 5)
-              Text(ev.label)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(theme.ink.secondary.color)
-                .lineLimit(1)
-            }
-          }
-        }
-        .padding(.leading, 2)
+      if let summaryLine = BotLiveFeedbackProjection.naturalLanguageSummaryLine(
+        from: streamState.liveActivity?.events,
+        isRunning: true
+      ) {
+        Text(summaryLine)
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.ink.secondary.color)
+          .lineLimit(2)
+          .padding(.leading, 2)
       }
 
       if !streamState.streamedReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

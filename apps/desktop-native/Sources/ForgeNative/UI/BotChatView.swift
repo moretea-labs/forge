@@ -258,6 +258,7 @@ struct BotChatView: View {
 
                     if model.isActiveThreadBusy {
                       BotStreamingRowView(
+                        botName: model.activeBot.name,
                         selectReply: { model.draft = $0 },
                         handleAction: { model.handleExtensionAction(action: $0, payload: $1) },
                         invoke: {

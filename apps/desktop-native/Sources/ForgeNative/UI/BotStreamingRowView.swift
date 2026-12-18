@@ -3,6 +3,7 @@ import ForgeExtensionHost
 import SwiftUI
 
 struct BotStreamingRowView: View {
+  let botName: String
   let selectReply: (String) -> Void
   let handleAction: (String, Any?) -> Void
   let invoke: (String, Any?) async throws -> Any?
@@ -39,27 +40,51 @@ struct BotStreamingRowView: View {
 
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
-          Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 7, height: 7)
-          Text(humanizedLiveStatus)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.ink.secondary.color)
-            .lineLimit(1)
+          Text(botName)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(theme.ink.tertiary.color)
+          HStack(spacing: 6) {
+            Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
+            Text(humanizedLiveStatus)
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+          }
+          .padding(.horizontal, 9)
+          .padding(.vertical, 3)
+          .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
 
-        if !streamState.streamedAnswer.isEmpty {
-          ForgeContentRenderView(
-            text: streamState.streamedAnswer,
-            style: .from(theme),
-            componentResolver: { componentId in
-              extensionHost.resolveActiveComponent(id: componentId)
-            },
-            onReplySelection: selectReply, onComponentAction: handleAction,
-            onComponentInvoke: invoke
-          )
+        Group {
+          if !streamState.streamedAnswer.isEmpty {
+            ForgeContentRenderView(
+              text: streamState.streamedAnswer,
+              style: .from(theme),
+              componentResolver: { componentId in
+                extensionHost.resolveActiveComponent(id: componentId)
+              },
+              onReplySelection: selectReply, onComponentAction: handleAction,
+              onComponentInvoke: invoke
+            )
+          } else {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text(humanizedLiveStatus)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.ink.secondary.color)
+            }
+          }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+          theme.surfaces.card.color,
+          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
+        )
       }
       Spacer(minLength: 0)
     }

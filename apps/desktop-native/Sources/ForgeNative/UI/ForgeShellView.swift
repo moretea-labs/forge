@@ -183,48 +183,44 @@ struct ForgeShellView: View {
         )
 
         if isActivityPanelOpen && !isSettingsSurface {
-          Rectangle()
-            .fill(theme.strokes.hairline.color)
-            .frame(width: 0.5)
+          Rectangle().fill(theme.strokes.hairline.color).frame(width: 0.5)
           ActivityCornerPanelView(
             globalActivityStore: model.globalActivityStore,
             automationStore: model.automationStore,
             scopedActivityItems: model.cachedScopedActivityItems,
             globalActivityItems: model.globalActivityItems,
+            conversationActivities: BotLiveFeedbackProjection.conversationActivities(
+              thread: model.thread, liveActivity: activeLiveActivity, isBusy: model.isActiveThreadBusy
+            ),
             liveActivity: activeLiveActivity,
             isBusy: model.hasAnyRunningExecution,
             selectedItemId: $activityPanelSelectedId,
             onRefreshAutopilot: { await model.refreshPlanningAutopilotStatuses() },
             onClose: {
-              rightRailPane = .none
-              activityReturnMessageId = nil
-              activityReturnClientMode = nil
+              rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
             },
             onReturnToMessage: activityReturnMessageId.map { messageId in
               {
                 let returnMode = activityReturnClientMode ?? .bot
-                rightRailPane = .none
-                activityReturnMessageId = nil
-                activityReturnClientMode = nil
-                if returnMode == .bot {
-                  clientModeRaw = ForgeClientMode.bot.rawValue
-                }
+                rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
+                if returnMode == .bot { clientModeRaw = ForgeClientMode.bot.rawValue }
                 selectDestination(.bot)
                 ForgeWindowRouter.shared.send(.returnToMessage(messageId))
               }
             },
+            onLocateMessage: { messageId in
+              selectDestination(.bot); ForgeWindowRouter.shared.send(.returnToMessage(messageId))
+            },
+            onFollowUpActivity: { prompt in selectDestination(.bot); model.draft = prompt },
             onContinueInBot: { itemId in
-              rightRailPane = .none
-              activityReturnMessageId = nil
-              activityReturnClientMode = nil
+              rightRailPane = .none; activityReturnMessageId = nil; activityReturnClientMode = nil
               summonBotRequest = ForgeBotSummonRequest(
                 prompt: L10n.t("shell.continueTaskPrompt", itemId),
                 contextTitle: L10n.t("shell.context.activity")
               )
             }
           )
-          .frame(width: 368)
-          .frame(maxHeight: .infinity)
+          .frame(width: 368).frame(maxHeight: .infinity)
           .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
         }
       }

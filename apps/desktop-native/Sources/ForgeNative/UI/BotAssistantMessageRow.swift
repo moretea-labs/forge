@@ -51,43 +51,55 @@ struct BotAssistantMessageRow: View {
             .foregroundStyle(theme.ink.tertiary.color)
         }
 
-        ForgeContentRenderView(
-          text: message.text,
-          style: .from(theme),
-          componentResolver: { extensionHost.resolveActiveComponent(id: $0) },
-          onReplySelection: { model.draft = $0 },
-          onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
-          onComponentInvoke: {
-            try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
-          },
-          onComponentRepair: { componentId, payloadJSON in
-            model.draft =
-              L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
-            Task { await model.sendOrAppendInBot() }
-          }
-        )
-
-        if message.incomplete != true {
-          BotComponentSuggestionSection(
-            model: model, threadID: threadID, message: message, extensionHost: extensionHost
-          )
-          BotUpdatedComponentsStrip(
-            entries: updatedComponentEntries,
-            onPreview: onPreviewComponent,
-            onRollback: { entry in
-              Task {
-                _ = try? await ForgeBridge.request(
-                  "ext_mutate_def",
-                  [
-                    "action": "rollback_component", "id": entry.id,
-                    "targetVersion": entry.activeVersion - 1,
-                  ]
-                )
-                _ = await model.refreshExtensionCatalog()
-              }
+        VStack(alignment: .leading, spacing: 10) {
+          ForgeContentRenderView(
+            text: message.text,
+            style: .from(theme),
+            componentResolver: { extensionHost.resolveActiveComponent(id: $0) },
+            onReplySelection: { model.draft = $0 },
+            onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
+            onComponentInvoke: {
+              try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
+            },
+            onComponentRepair: { componentId, payloadJSON in
+              model.draft =
+                L10n.t("botAssistantRow.componentFallbackPrompt", "\(componentId)", "\(String(payloadJSON.prefix(500)))")
+              Task { await model.sendOrAppendInBot() }
             }
           )
+
+          if message.incomplete != true {
+            BotComponentSuggestionSection(
+              model: model, threadID: threadID, message: message, extensionHost: extensionHost
+            )
+            BotUpdatedComponentsStrip(
+              entries: updatedComponentEntries,
+              onPreview: onPreviewComponent,
+              onRollback: { entry in
+                Task {
+                  _ = try? await ForgeBridge.request(
+                    "ext_mutate_def",
+                    [
+                      "action": "rollback_component", "id": entry.id,
+                      "targetVersion": entry.activeVersion - 1,
+                    ]
+                  )
+                  _ = await model.refreshExtensionCatalog()
+                }
+              }
+            )
+          }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+          theme.surfaces.card.color,
+          in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(theme.strokes.hairline.color.opacity(0.85), lineWidth: 0.5)
+        )
 
         let messageActivityId = BotLiveFeedbackProjection.attributedActivityId(for: message)
         let completedSummary = BotLiveFeedbackProjection.completedSummaryLine(for: message)
@@ -100,9 +112,16 @@ struct BotAssistantMessageRow: View {
                   itemId: messageActivityId, sourceMessageId: message.id)))
           }
         } else if let completedSummary {
-          Text(completedSummary)
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.tertiary.color)
+          Button {
+            ForgeWindowRouter.shared.send(
+              .openActivityPanel(
+                ForgeActivityOpenRequest(itemId: nil, sourceMessageId: message.id)))
+          } label: {
+            Text(completedSummary)
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
+          .buttonStyle(.plain)
         }
 
         HStack(spacing: 8) {
@@ -146,6 +165,25 @@ struct BotAssistantMessageRow: View {
           .buttonStyle(.plain)
           .opacity(hovering || copied ? 1 : 0)
           .allowsHitTesting(hovering || copied)
+
+          Button {
+            ForgeWindowRouter.shared.send(
+              .openActivityPanel(
+                ForgeActivityOpenRequest(itemId: messageActivityId, sourceMessageId: message.id)))
+          } label: {
+            HStack(alignment: .center, spacing: 4) {
+              ForgeIcon(systemName: "clock.arrow.circlepath", size: 11.5)
+              Text(L10n.t("activityCorner.viewInActivity"))
+                .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .forgeHoverFill(cornerRadius: 6)
+          }
+          .buttonStyle(.plain)
+          .opacity(hovering ? 1 : 0)
+          .allowsHitTesting(hovering)
 
           Spacer()
         }
