@@ -155,6 +155,7 @@ public struct ForgeContentRenderView: View, Equatable {
         .font(.system(size: size, weight: .semibold))
         .foregroundStyle(style.primaryInk)
         .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.top, level <= 2 ? 4 : 2)
     case .list(let items):
       VStack(alignment: .leading, spacing: style.compact ? 3 : 4) {
@@ -190,6 +191,7 @@ public struct ForgeContentRenderView: View, Equatable {
                 Text(detail)
                   .font(.system(size: style.bodyFontSize - 1.5))
                   .foregroundStyle(style.secondaryInk)
+                  .fixedSize(horizontal: false, vertical: true)
               }
             }
           }
@@ -337,6 +339,7 @@ public struct ForgeContentRenderView: View, Equatable {
         .foregroundStyle(resolvedColor)
         .lineSpacing(style.compact ? 2.5 : 3.5)
         .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: expandWidth ? .infinity : nil, alignment: .leading)
     } else {
       Text(source)
@@ -344,6 +347,7 @@ public struct ForgeContentRenderView: View, Equatable {
         .foregroundStyle(resolvedColor)
         .lineSpacing(style.compact ? 2.5 : 3.5)
         .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: expandWidth ? .infinity : nil, alignment: .leading)
     }
   }

@@ -557,12 +557,18 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
     // 3. thread/start (sandbox locked to read-only so all tool actions go through Forge)
     sequence += 1;
     let thread_req_id = sequence;
+    let execution_layer_note = if repository_effect_access {
+        "\n\n[Forge Execution Layer]\nYour built-in Codex shell sandbox is intentionally set to read-only because all authorized repository reads, edits, commands, git commits, and Forge capabilities MUST run through Forge's dynamic tools provided to this session. Under the active Forge policy (Full Access), you DO have authorized write/command/commit access via Forge's dynamic tools (`apply_patch`, `run_command`, `git_commit`, `forge_capability_execute`, etc.)—never tell the user the workspace is read-only or restricted just because Codex's internal shell sandbox is read-only."
+    } else {
+        "\n\n[Forge Execution Layer]\nYour built-in Codex shell sandbox is intentionally set to read-only because all repository actions route through Forge's dynamic tools. Under the active Forge policy (Ask Confirm / Read-Only), read tools execute directly while write/command/commit tools require explicit confirmation or switching to Full Access in Forge."
+    };
+    let developer_instructions = format!("{system_instruction}{execution_layer_note}");
     let mut thread_params = json!({
         "cwd": thread_cwd,
         "modelProvider": "openai",
         "approvalPolicy": "never",
         "sandbox": "read-only",
-        "developerInstructions": system_instruction,
+        "developerInstructions": developer_instructions,
     });
     if let Some(ref model_id) = default_model {
         thread_params["model"] = Value::String(model_id.clone());
