@@ -488,4 +488,30 @@ describe('bot.control v2: Assistant (mocha) + evolvable Specialists', () => {
     );
     expect((takeover.run as { activeRequirementId: string }).activeRequirementId).toBe('REQ-CONC');
   });
+
+  test('verifyEvidenceRefs rejects bare failed/fail evidence values', async () => {
+    const { verifyEvidenceRefs } = await import('../../src/runtime/bots/gate-telemetry');
+    const result = verifyEvidenceRefs(
+      [
+        'ok',
+        'check:failed',
+        'process:failed',
+        'check:fail',
+        'process:build:failed',
+        'check:unit:fail',
+        'check:unit-pass',
+        'process:build-123:ok',
+      ],
+      undefined,
+    );
+    expect(result.verifiedRefs).toEqual(['check:unit-pass', 'process:build-123:ok']);
+    expect(result.unverifiedRefs).toEqual([
+      'ok',
+      'check:failed',
+      'process:failed',
+      'check:fail',
+      'process:build:failed',
+      'check:unit:fail',
+    ]);
+  });
 });

@@ -128,6 +128,16 @@ function isValidStructuredRefValue(val: string): boolean {
   return true;
 }
 
+function isFailedEvidenceValue(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  return (
+    lower === 'failed' ||
+    lower === 'fail' ||
+    lower.includes(':failed') ||
+    lower.endsWith(':fail')
+  );
+}
+
 export function verifyEvidenceRefs(
   evidenceRefs: string[],
   repoRoot: string | undefined,
@@ -162,13 +172,13 @@ export function verifyEvidenceRefs(
     }
     if (ref.startsWith('process:')) {
       const val = ref.slice('process:'.length).trim();
-      if (isValidStructuredRefValue(val) && !val.includes(':failed')) verifiedRefs.push(ref);
+      if (isValidStructuredRefValue(val) && !isFailedEvidenceValue(val)) verifiedRefs.push(ref);
       else unverifiedRefs.push(ref);
       continue;
     }
     if (ref.startsWith('check:')) {
       const val = ref.slice('check:'.length).trim();
-      if (isValidStructuredRefValue(val) && !val.includes(':failed')) verifiedRefs.push(ref);
+      if (isValidStructuredRefValue(val) && !isFailedEvidenceValue(val)) verifiedRefs.push(ref);
       else unverifiedRefs.push(ref);
       continue;
     }
