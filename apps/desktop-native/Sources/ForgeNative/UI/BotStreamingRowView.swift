@@ -43,16 +43,18 @@ struct BotStreamingRowView: View {
           Text(botName)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(theme.ink.tertiary.color)
-          HStack(spacing: 6) {
-            Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
-            Text(humanizedLiveStatus)
-              .font(.system(size: 11.5, weight: .medium))
-              .foregroundStyle(theme.ink.secondary.color)
-              .lineLimit(1)
+          if !streamState.streamedAnswer.isEmpty {
+            HStack(spacing: 6) {
+              Circle().fill(theme.semantic.accent.color.opacity(0.9)).frame(width: 6, height: 6)
+              Text(humanizedLiveStatus)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.ink.secondary.color)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
           }
-          .padding(.horizontal, 9)
-          .padding(.vertical, 3)
-          .background(theme.surfaces.controlSecondary.color.opacity(0.55), in: Capsule())
         }
 
         Group {

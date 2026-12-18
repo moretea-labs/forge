@@ -77,4 +77,14 @@ final class ConversationActivityProjectionTests: XCTestCase {
     XCTAssertEqual(entries[1].title, "优化当前界面的活动展示闭环")
     XCTAssertFalse(entries[1].summary.contains("apply_patch"))
   }
+
+  func testMarkdownReaderDetectsRichMarkdownAndExtractsHeadingTitle() {
+    XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown("pong"))
+    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("## Release Notes\n\n- item 1"))
+    XCTAssertTrue(BotMarkdownReaderSheet.hasRichMarkdown("Col A | Col B\n| --- | --- |\n1 | 2"))
+    XCTAssertEqual(
+      BotMarkdownReaderSheet.suggestedTitle(from: "# Forge Client 验收报告\n\n正文内容"),
+      "Forge Client 验收报告"
+    )
+  }
 }

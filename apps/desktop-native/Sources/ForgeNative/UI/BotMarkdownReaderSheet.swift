@@ -1,0 +1,207 @@
+import AppKit
+import ForgeExtensionHost
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum BotMarkdownReaderMode: String, CaseIterable, Identifiable {
+  case rendered
+  case raw
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .rendered: return L10n.t("markdownReader.mode.rendered")
+    case .raw: return L10n.t("markdownReader.mode.raw")
+    }
+  }
+}
+
+/// Clean standalone Markdown reader & export sheet opened directly from a Bot message.
+struct BotMarkdownReaderSheet: View {
+  let markdown: String
+  let botName: String
+  @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
+  let onReplySelection: (String) -> Void
+  let onComponentAction: (String, Any?) -> Void
+  let onComponentInvoke: (String, Any?) async throws -> Any?
+  let onClose: () -> Void
+
+  @State private var mode: BotMarkdownReaderMode = .rendered
+  @State private var copied = false
+  @State private var saveStatus: String?
+  @Environment(\.forgeTheme) private var theme
+
+  static func hasRichMarkdown(_ text: String) -> Bool {
+    if text.count >= 180 { return true }
+    let markers = ["```", "\n# ", "\n## ", "\n### ", "| ---", "|---", "\n- [ ] ", "\n- [x] ", "\n> "]
+    if text.hasPrefix("# ") || text.hasPrefix("## ") || text.hasPrefix("### ") { return true }
+    return markers.contains { text.contains($0) }
+  }
+
+  static func suggestedTitle(from markdown: String) -> String {
+    for rawLine in markdown.components(separatedBy: .newlines) {
+      let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { continue }
+      let hashes = trimmed.prefix(while: { $0 == "#" })
+      if (1...6).contains(hashes.count), trimmed.dropFirst(hashes.count).first == " " {
+        let heading = trimmed.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
+        if !heading.isEmpty {
+          return heading.count <= 48 ? heading : String(heading.prefix(47)) + "…"
+        }
+      }
+      if !trimmed.hasPrefix("```") {
+        let cleaned = trimmed
+          .replacingOccurrences(of: "**", with: "")
+          .replacingOccurrences(of: "`", with: "")
+        return cleaned.count <= 48 ? cleaned : String(cleaned.prefix(47)) + "…"
+      }
+    }
+    return L10n.t("markdownReader.defaultTitle")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 10) {
+        ForgeIcon(systemName: "doc.richtext", size: 13)
+          .foregroundStyle(theme.semantic.accent.color)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(Self.suggestedTitle(from: markdown))
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(theme.ink.primary.color)
+            .lineLimit(1)
+          Text(botName)
+            .font(.system(size: 11))
+            .foregroundStyle(theme.ink.tertiary.color)
+        }
+        Spacer(minLength: 8)
+
+        HStack(spacing: 2) {
+          ForEach(BotMarkdownReaderMode.allCases) { tab in
+            let active = mode == tab
+            Button {
+              mode = tab
+            } label: {
+              Text(tab.title)
+                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                  active ? theme.surfaces.card.color : Color.clear,
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(2)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(markdown, forType: .string)
+          copied = true
+          Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+          }
+        } label: {
+          HStack(spacing: 4) {
+            ForgeIcon(copied ? .check : .copy, size: 11.5)
+            Text(copied ? L10n.t("botAssistantRow.copied") : L10n.t("markdownReader.copyMarkdown"))
+          }
+        }
+        .buttonStyle(.forgeSecondary)
+
+        Button(L10n.t("markdownReader.saveFile")) {
+          exportMarkdownFile()
+        }
+        .buttonStyle(.forgeSecondary)
+
+        Button {
+          onClose()
+        } label: {
+          ForgeIcon(.x, size: 11.5)
+            .foregroundStyle(theme.ink.secondary.color)
+            .frame(width: 28, height: 28)
+            .background(theme.surfaces.card.color, in: Circle())
+            .overlay(Circle().strokeBorder(theme.strokes.hairline.color, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .help(L10n.t("markdownReader.close"))
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 12)
+
+      Rectangle()
+        .fill(theme.strokes.hairline.color)
+        .frame(height: 0.5)
+
+      ForgeScrollView {
+        Group {
+          switch mode {
+          case .rendered:
+            ForgeContentRenderView(
+              text: markdown,
+              style: .from(theme),
+              componentResolver: { extensionHost.resolveActiveComponent(id: $0) },
+              onReplySelection: { value in
+                onReplySelection(value)
+                onClose()
+              },
+              onComponentAction: onComponentAction,
+              onComponentInvoke: onComponentInvoke
+            )
+          case .raw:
+            Text(markdown)
+              .font(.system(size: 12.5, design: .monospaced))
+              .foregroundStyle(theme.ink.primary.color)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(14)
+              .background(
+                theme.surfaces.canvasRecessed.color,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+              )
+          }
+        }
+        .padding(20)
+      }
+
+      if let saveStatus {
+        Rectangle()
+          .fill(theme.strokes.hairline.color)
+          .frame(height: 0.5)
+        HStack {
+          Text(saveStatus)
+            .font(.system(size: 11.5))
+            .foregroundStyle(theme.ink.secondary.color)
+          Spacer()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+      }
+    }
+    .frame(minWidth: 640, idealWidth: 720, minHeight: 460, idealHeight: 580)
+    .background(theme.surfaces.warmCanvas.color)
+  }
+
+  private func exportMarkdownFile() {
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+    let safeName = Self.suggestedTitle(from: markdown)
+      .replacingOccurrences(of: "/", with: "-")
+      .replacingOccurrences(of: ":", with: "-")
+    panel.nameFieldStringValue = "\(safeName).md"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      try markdown.write(to: url, atomically: true, encoding: .utf8)
+      saveStatus = L10n.t("markdownReader.savedTo", url.lastPathComponent)
+    } catch {
+      saveStatus = L10n.t("markdownReader.saveFailed")
+    }
+  }
+}

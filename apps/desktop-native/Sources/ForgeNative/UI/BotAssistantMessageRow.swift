@@ -18,6 +18,7 @@ struct BotAssistantMessageRow: View {
 
   @State private var hovering = false
   @State private var copied = false
+  @State private var showingMarkdownReader = false
   @Environment(\.forgeTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -166,6 +167,25 @@ struct BotAssistantMessageRow: View {
           .opacity(hovering || copied ? 1 : 0)
           .allowsHitTesting(hovering || copied)
 
+          let showMarkdownEntry =
+            message.incomplete != true && BotMarkdownReaderSheet.hasRichMarkdown(message.text)
+          Button {
+            showingMarkdownReader = true
+          } label: {
+            HStack(alignment: .center, spacing: 4) {
+              ForgeIcon(systemName: "doc.richtext", size: 11.5)
+              Text(L10n.t("markdownReader.openEntry"))
+                .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(theme.ink.tertiary.color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .forgeHoverFill(cornerRadius: 6)
+          }
+          .buttonStyle(.plain)
+          .opacity(hovering || showMarkdownEntry ? 1 : 0)
+          .allowsHitTesting(hovering || showMarkdownEntry)
+
           Button {
             ForgeWindowRouter.shared.send(
               .openActivityPanel(
@@ -194,5 +214,18 @@ struct BotAssistantMessageRow: View {
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
     .animation(reduceMotion ? nil : ForgeTheme.interactiveSpring, value: hovering)
+    .sheet(isPresented: $showingMarkdownReader) {
+      BotMarkdownReaderSheet(
+        markdown: message.text,
+        botName: botName,
+        extensionHost: extensionHost,
+        onReplySelection: { model.draft = $0 },
+        onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
+        onComponentInvoke: {
+          try await model.invokeExtensionHostBridge(actionName: $0, params: $1)
+        },
+        onClose: { showingMarkdownReader = false }
+      )
+    }
   }
 }

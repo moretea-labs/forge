@@ -2118,3 +2118,12 @@
 "workspace.metrics.firstToken" = "First token %@";
 "workspace.metrics.firstTokenWithTurns" = "First token %@ · %@ turns %@";
 "workspace.metrics.firstTokenWithCurrentTurn" = "First token %@ · Turn %@";
+"markdownReader.openEntry" = "Preview MD";
+"markdownReader.defaultTitle" = "Markdown Document";
+"markdownReader.mode.rendered" = "Rendered";
+"markdownReader.mode.raw" = "Raw Markdown";
+"markdownReader.copyMarkdown" = "Copy MD";
+"markdownReader.saveFile" = "Save .md…";
+"markdownReader.close" = "Close Markdown preview";
+"markdownReader.savedTo" = "Saved to %@";
+"markdownReader.saveFailed" = "Could not save Markdown file.";

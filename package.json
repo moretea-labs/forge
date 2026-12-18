@@ -1,6 +1,6 @@
 {
   "name": "@moretea-labs/forge",
-  "version": "1.10.37",
+  "version": "1.10.38",
   "description": "Local-first, model-agnostic MCP execution runtime for AI assistants with permission-scoped computer, code, browser, and recoverable workflow capabilities.",
   "license": "MIT",
   "author": "Moretea Labs contributors",
@@ -115,6 +115,7 @@
     "architecture:health": "bun scripts/architecture-health-report.ts",
     "check:runtime-architecture": "bun scripts/check-candidate-architecture.ts",
     "check:repository-hygiene": "node scripts/check-repository-hygiene.mjs",
+    "check:perf-hygiene": "python3 scripts/check_perf_hygiene.py",
     "check:generated-authority": "node scripts/sync-generated-authority.mjs --check",
     "check:source-duplication": "node scripts/check-source-duplication.mjs",
     "check:executable-modes": "bun scripts/repair-executable-modes.ts --check",

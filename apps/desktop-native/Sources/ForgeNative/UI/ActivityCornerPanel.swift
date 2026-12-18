@@ -373,16 +373,20 @@ struct ActivityCornerPanelView: View {
                         Text(item.taskRef)
                           .font(.system(size: 10.5, design: .monospaced))
                           .foregroundStyle(theme.ink.tertiary.color)
-                        Spacer()
+                          .lineLimit(1)
+                          .truncationMode(.middle)
+                          .frame(maxWidth: .infinity, alignment: .leading)
                         Button(L10n.t("activityCorner.viewInTasks")) {
                           onClose()
                           ForgeWindowRouter.shared.openTaskItem(item.requirementId)
                         }
                         .buttonStyle(.forgeGhost)
+                        .fixedSize(horizontal: true, vertical: false)
                         Button(L10n.t("activityCorner.continueInChat")) {
                           onContinueInBot(item.id)
                         }
                         .buttonStyle(.forgeGhost)
+                        .fixedSize(horizontal: true, vertical: false)
                       }
                       .padding(.top, 2)
                     }
