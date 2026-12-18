@@ -183,10 +183,15 @@ final class NativeWorkspace: ObservableObject {
   let store: URL
 
   init(store: URL? = nil) {
-    self.store =
-      store
-      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("ForgeNative/conversations.json")
+    if let store {
+      self.store = store
+    } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+      self.store = FileManager.default.temporaryDirectory
+        .appendingPathComponent("forge-native-test-\(UUID().uuidString)/conversations.json")
+    } else {
+      self.store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ForgeNative/conversations.json")
+    }
     executionRegistrySyncCancellable = executionRegistry.$runningThreadIds
       .removeDuplicates()
       .dropFirst()

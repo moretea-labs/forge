@@ -69,7 +69,8 @@ struct BotAssistantMessageRow: View {
           )
 
           if message.incomplete != true {
-            if let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text) {
+            let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text)
+            if let htmlDraft {
               BotHTMLDesignCard(
                 title: htmlDraft.title,
                 charCount: htmlDraft.html.count,
@@ -88,7 +89,9 @@ struct BotAssistantMessageRow: View {
                 }
               )
             }
-            if BotMarkdownReaderSheet.hasRichMarkdown(message.text) {
+            let showMarkdownCard = BotMarkdownReaderSheet.hasRichMarkdown(message.text)
+              && (htmlDraft == nil || BotMarkdownReaderSheet.headingCount(in: message.text) >= 2)
+            if showMarkdownCard {
               BotMarkdownDocumentCard(
                 title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),
                 markdown: message.text,
@@ -129,9 +132,14 @@ struct BotAssistantMessageRow: View {
 
         let messageActivityId = BotLiveFeedbackProjection.attributedActivityId(for: message)
         let completedSummary = BotLiveFeedbackProjection.completedSummaryLine(for: message)
+        let isSummaryWarning = BotLiveFeedbackProjection.completedSummaryIsWarning(for: message)
         let failoverNote = BotLiveFeedbackProjection.failoverBadgeLine(for: message)
         if let messageActivityId {
-          BotCompactTaskCapsule(summary: completedSummary, activityId: messageActivityId) {
+          BotCompactTaskCapsule(
+            summary: completedSummary,
+            activityId: messageActivityId,
+            isWarning: isSummaryWarning
+          ) {
             ForgeWindowRouter.shared.send(
               .openActivityPanel(
                 ForgeActivityOpenRequest(

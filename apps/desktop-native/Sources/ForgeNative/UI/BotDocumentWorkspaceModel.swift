@@ -190,7 +190,7 @@ struct BotMarkdownDocumentCard: View {
       subtitle: L10n.t("docWorkspace.cardSubtitle", "\(sectionCount)"),
       actionLabel: L10n.t("docWorkspace.openInWorkspace"),
       actionIconName: "rectangle.righthalf.inset.filled",
-      isPrimaryAction: false,
+      isPrimaryAction: true,
       onAction: onOpenWorkspace
     )
   }

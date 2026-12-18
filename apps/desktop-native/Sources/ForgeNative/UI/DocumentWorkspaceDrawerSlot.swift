@@ -48,9 +48,7 @@ struct DocumentWorkspaceDrawerSlot: View {
           if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
         },
         onSendInstruction: { prompt in
-          model.draft = prompt
-          if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
-          Task { await model.sendOrAppendInBot() }
+          sendInstruction(prompt, for: request)
         },
         onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },
         onComponentInvoke: {
@@ -62,5 +60,11 @@ struct DocumentWorkspaceDrawerSlot: View {
       .frame(maxHeight: .infinity)
       .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
     }
+  }
+
+  private func sendInstruction(_ prompt: String, for request: ForgeDocumentWorkspaceRequest) {
+    model.draft = prompt
+    if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
+    Task { await model.sendOrAppendInBot() }
   }
 }

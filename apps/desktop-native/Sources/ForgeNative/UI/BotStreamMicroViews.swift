@@ -6,6 +6,7 @@ import SwiftUI
 struct BotCompactTaskCapsule: View {
   let summary: String?
   let activityId: String
+  var isWarning: Bool = false
   let onOpenWorkbench: () -> Void
 
   @State private var hovering = false
@@ -16,7 +17,7 @@ struct BotCompactTaskCapsule: View {
     Button(action: onOpenWorkbench) {
       HStack(spacing: 7) {
         Circle()
-          .fill(theme.semantic.accent.color)
+          .fill(isWarning ? theme.semantic.decision.color : theme.semantic.accent.color)
           .frame(width: 6, height: 6)
         Text(summary ?? L10n.t("botStream.linkedTask"))
           .font(.system(size: 11.5, weight: .medium))

@@ -4,48 +4,20 @@ import Foundation
 /// Keeps Bot default free of raw tool names, tool counts, arguments, logs, or fake percentages,
 /// while preserving honest stage/admission/waiting states and strict message-level attribution.
 enum BotLiveFeedbackProjection {
-  private static let capabilityStageTitles: [String: String] = [
-    "requirement_get": L10n.t("feedback.live.readTaskRequirements"),
-    "read_requirement_detail": L10n.t("feedback.live.readTaskRequirements"),
-    "create_requirement": L10n.t("feedback.live.registerTaskRequirements"),
-    "revise_requirement": L10n.t("feedback.live.updateTaskRequirements"),
-    "ios.xcode_test": L10n.t("feedback.live.runIosTests"),
-    "ios.xcode_build": L10n.t("feedback.live.buildIosApp"),
-    "forge_ext_save_component": L10n.t("feedback.live.savePrivateComponent"),
-    "forge_ext_catalog": L10n.t("feedback.live.readComponentCatalog"),
-    "forge_task_list": L10n.t("feedback.live.readTaskList"),
-    "forge_task_admit": L10n.t("feedback.live.registerTaskRequirements"),
-    "forge_task_revise": L10n.t("feedback.live.updateTaskRequirements"),
-    "read_repository_file": L10n.t("feedback.live.readProjectFiles"),
-    "repository_git_status": L10n.t("feedback.live.checkCodeStatus"),
-    "repository_git_diff": L10n.t("feedback.live.inspectCodeChanges"),
-    "git_diff_paths": L10n.t("feedback.live.inspectCodeChanges"),
-    "execute_command": L10n.t("feedback.live.runProjectCommand"),
-    "run_command": L10n.t("feedback.live.runProjectCommand"),
-    "repository_safe_patch_apply": L10n.t("feedback.live.updateProjectFiles"),
-    "apply_patch": L10n.t("feedback.live.updateProjectFiles"),
-    "repository_git_commit": L10n.t("feedback.live.commitCodeChanges"),
-    "git_commit_paths": L10n.t("feedback.live.commitCodeChanges"),
-    "rh_status": L10n.t("feedback.live.verifyRuntimeStatus"),
-    "rh_context": L10n.t("feedback.live.readProjectContext"),
-    "rh_project": L10n.t("feedback.live.updateTaskRecord"),
-    "forge_project": L10n.t("feedback.live.readProjectContext"),
-    "forge_context": L10n.t("feedback.live.discoverCapabilities"),
-    "forge_status": L10n.t("feedback.live.verifyRuntimeStatus"),
-    "forge_capability_execute": L10n.t("feedback.live.runManagedCapability"),
-    "mcp_doctor": L10n.t("feedback.live.verifyServiceConnection"),
-    "process_get": L10n.t("feedback.live.verifyExecutionReceipt"),
-    "process_wait": L10n.t("feedback.live.awaitingExecutionResult"),
-    "plugin_action_execute": L10n.t("feedback.live.invokeExternalPlugin"),
-    "computer": L10n.t("feedback.live.operateDesktopApp"),
+  private static let nonBlockingAdvisoryTools: Set<String> = [
+    "record_learning",
+    "recall_knowledge",
+    "memory_feedback",
+    "record_user_knowledge",
+    "record_knowledge_feedback",
   ]
 
-  /// Returns a user-facing Chinese stage title for a capability/tool label,
-  /// never exposing raw identifiers like `snake_case` or `dot.names` in Bot default view.
+  /// Dynamically resolves a localized user-facing stage title for a capability/tool label,
+  /// never freezing launch-time language or exposing raw identifiers in Bot default view.
   static func userFacingStageTitle(for rawLabel: String) -> String {
     let trimmed = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let mapped = capabilityStageTitles[trimmed] {
-      return mapped
+    if let localized = localizedStageTitle(for: trimmed) {
+      return localized
     }
     let mappedFromModel = AgentLiveActivityEvent.displayTitle(for: trimmed)
     if mappedFromModel != trimmed {
@@ -61,6 +33,75 @@ enum BotLiveFeedbackProjection {
       return L10n.t("feedback.live.runExternalAction")
     }
     return trimmed
+  }
+
+  private static func localizedStageTitle(for label: String) -> String? {
+    switch label {
+    case "requirement_get", "read_requirement_detail":
+      return L10n.t("feedback.live.readTaskRequirements")
+    case "create_requirement", "forge_task_admit":
+      return L10n.t("feedback.live.registerTaskRequirements")
+    case "revise_requirement", "forge_task_revise":
+      return L10n.t("feedback.live.updateTaskRequirements")
+    case "ios.xcode_test":
+      return L10n.t("feedback.live.runIosTests")
+    case "ios.xcode_build":
+      return L10n.t("feedback.live.buildIosApp")
+    case "forge_ext_save_component":
+      return L10n.t("feedback.live.savePrivateComponent")
+    case "forge_ext_catalog":
+      return L10n.t("feedback.live.readComponentCatalog")
+    case "forge_extensions":
+      return L10n.t("feedback.live.manageExtensions")
+    case "forge_task_list":
+      return L10n.t("feedback.live.readTaskList")
+    case "read_repository_file", "read_file":
+      return L10n.t("feedback.live.readProjectFiles")
+    case "search_code":
+      return L10n.t("feedback.live.searchCode")
+    case "repository_git_status", "git_status":
+      return L10n.t("feedback.live.checkCodeStatus")
+    case "repository_git_diff", "git_diff_paths":
+      return L10n.t("feedback.live.inspectCodeChanges")
+    case "execute_command", "run_command":
+      return L10n.t("feedback.live.runProjectCommand")
+    case "repository_safe_patch_apply", "apply_patch":
+      return L10n.t("feedback.live.updateProjectFiles")
+    case "repository_git_commit", "git_commit_paths":
+      return L10n.t("feedback.live.commitCodeChanges")
+    case "rh_status", "forge_status":
+      return L10n.t("feedback.live.verifyRuntimeStatus")
+    case "rh_context", "forge_project":
+      return L10n.t("feedback.live.readProjectContext")
+    case "rh_project":
+      return L10n.t("feedback.live.updateTaskRecord")
+    case "forge_context":
+      return L10n.t("feedback.live.discoverCapabilities")
+    case "forge_capability_execute":
+      return L10n.t("feedback.live.runManagedCapability")
+    case "mcp_doctor":
+      return L10n.t("feedback.live.verifyServiceConnection")
+    case "process_get":
+      return L10n.t("feedback.live.verifyExecutionReceipt")
+    case "process_wait":
+      return L10n.t("feedback.live.awaitingExecutionResult")
+    case "plugin_action_execute":
+      return L10n.t("feedback.live.invokeExternalPlugin")
+    case "computer":
+      return L10n.t("feedback.live.operateDesktopApp")
+    case "record_learning", "record_user_knowledge":
+      return L10n.t("feedback.live.recordLearning")
+    case "recall_knowledge":
+      return L10n.t("feedback.live.recallKnowledge")
+    case "memory_feedback", "record_knowledge_feedback":
+      return L10n.t("feedback.live.updateMemoryFeedback")
+    case "autopilot_status":
+      return L10n.t("feedback.live.checkAutopilotStatus")
+    case "autopilot_control":
+      return L10n.t("feedback.live.controlAutopilot")
+    default:
+      return nil
+    }
   }
 
   /// Strict attribution: historical messages without their own `requirementId`
@@ -122,6 +163,7 @@ enum BotLiveFeedbackProjection {
   }
 
   /// Concise non-tool-log completion summary for Bot default when no matched Activity item exists.
+  /// Ignores non-blocking advisory tool failures (e.g. background memory recording) when the reply completed normally.
   static func completedSummaryLine(for message: ChatMessage) -> String? {
     guard let events = message.activityEvents, !events.isEmpty else { return nil }
     if message.incomplete == true {
@@ -130,11 +172,29 @@ enum BotLiveFeedbackProjection {
       }
       return L10n.t("feedback.live.interruptedIncomplete")
     }
-    if let lastTool = events.last(where: { $0.phase == "tool" }) {
-      let stage = userFacingStageTitle(for: lastTool.label)
-      return lastTool.status == "failed" ? L10n.t("feedback.live.failed", "\(stage)") : L10n.t("feedback.live.completedAction", "\(stage)")
+    let toolEvents = events.filter { $0.phase == "tool" }
+    guard !toolEvents.isEmpty else { return nil }
+    let primaryTool = toolEvents.last { event in
+      !(event.status == "failed" && nonBlockingAdvisoryTools.contains(event.label))
+    } ?? toolEvents.last
+    guard let lastTool = primaryTool else { return nil }
+    let stage = userFacingStageTitle(for: lastTool.label)
+    if lastTool.status == "failed" && !nonBlockingAdvisoryTools.contains(lastTool.label) {
+      return L10n.t("feedback.live.failed", "\(stage)")
     }
-    return nil
+    return L10n.t("feedback.live.completedAction", "\(stage)")
+  }
+
+  static func completedSummaryIsWarning(for message: ChatMessage) -> Bool {
+    if message.incomplete == true { return true }
+    guard let events = message.activityEvents else { return false }
+    let toolEvents = events.filter { $0.phase == "tool" }
+    guard let lastPrimary = toolEvents.last(where: { event in
+      !(event.status == "failed" && nonBlockingAdvisoryTools.contains(event.label))
+    }) else {
+      return false
+    }
+    return lastPrimary.status == "failed" && !nonBlockingAdvisoryTools.contains(lastPrimary.label)
   }
 
   /// Calm, non-anxious route disclosure shown in Bot message footer only when automatic failover fired.

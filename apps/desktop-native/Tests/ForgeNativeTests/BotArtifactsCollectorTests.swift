@@ -1,4 +1,5 @@
 import ForgeBrowserHost
+import ForgeExtensionHost
 import XCTest
 @testable import ForgeNative
 
@@ -42,5 +43,42 @@ final class BotArtifactsCollectorTests: XCTestCase {
     XCTAssertTrue(collected.contains(where: { $0.kindId == "mermaid" }))
     XCTAssertTrue(collected.contains(where: { $0.kindId == "component" && $0.title == "release_card" }))
     XCTAssertTrue(collected.contains(where: { $0.kindId == "markdown" && $0.title == "Forge Design Spec" }))
+  }
+
+  func testPlainConversationalReplyOver180CharsDoesNotTriggerMarkdownCard() {
+    let conversationalReply = """
+      你说得对：制品交互应统一为点击后在右侧打开，客户端提供支持的文件类型列表，不需要让用户选择 render 或 raw。
+
+      关于持续执行，当前能确认的是：
+      - 这项客户端任务虽然标记为 active，但 Autopilot 返回 runtimeActive: false，且没有计划。
+      - Forge 源码里有 autopilot_start 操作，但当前会话没有开放可调用的启动入口。
+      - 本轮未完成客户端修改、截图验收或 Runtime 切换，需要在具备源码写入和 Autopilot 启动能力的会话中继续推进。
+      """
+
+    XCTAssertGreaterThanOrEqual(conversationalReply.count, 180)
+    XCTAssertFalse(BotMarkdownReaderSheet.hasRichMarkdown(conversationalReply))
+
+    let thread = ChatThread(
+      id: "t-2",
+      title: "Conversational Reply",
+      messages: [
+        ChatMessage(id: "m-2", role: "assistant", text: conversationalReply)
+      ]
+    )
+    let collected = BotArtifactsCollector.collect(
+      thread: thread,
+      botName: "Architect",
+      browserTabs: []
+    )
+    XCTAssertFalse(collected.contains(where: { $0.kindId == "markdown" }))
+  }
+
+  func testSupportedArtifactTypesCatalogIsPopulated() {
+    let ids = Set(ForgeArtifactRegistry.supportedTypes.map(\.id))
+    XCTAssertTrue(ids.contains("markdown"))
+    XCTAssertTrue(ids.contains("htmlDesign"))
+    XCTAssertTrue(ids.contains("mermaid"))
+    XCTAssertTrue(ids.contains("component"))
+    XCTAssertTrue(ids.contains("externalDesign"))
   }
 }

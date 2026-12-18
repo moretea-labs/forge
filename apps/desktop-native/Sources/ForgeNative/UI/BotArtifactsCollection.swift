@@ -64,7 +64,8 @@ enum BotArtifactsCollector {
             ForgeArtifactActionDescriptor(
               id: "forge-browser",
               kind: .openBrowserURL,
-              label: L10n.t("artifacts.action.openInForgeBrowser")
+              label: L10n.t("artifacts.action.openInForgeBrowser"),
+              isPrimary: true
             ),
             ForgeArtifactActionDescriptor(
               id: "external",
@@ -116,7 +117,8 @@ enum BotArtifactsCollector {
               ForgeArtifactActionDescriptor(
                 id: "workspace",
                 kind: .openWorkspaceMarkdown,
-                label: L10n.t("docWorkspace.openInWorkspace")
+                label: L10n.t("docWorkspace.openInWorkspace"),
+                isPrimary: true
               ),
               ForgeArtifactActionDescriptor(
                 id: "locate",
@@ -144,13 +146,18 @@ struct BotArtifactsPanelContent: View {
   @State private var filter: ForgeArtifactFilter = .all
   @Environment(\.forgeTheme) private var theme
 
+  private var normalizedQuery: String {
+    searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   private var filteredArtifacts: [ForgeCollectedArtifact] {
-    artifacts.filter { item in
+    let query = normalizedQuery
+    return artifacts.filter { item in
       guard filter.matches(item) else { return false }
-      guard !searchQuery.isEmpty else { return true }
-      return item.title.localizedCaseInsensitiveContains(searchQuery)
-        || item.subtitle.localizedCaseInsensitiveContains(searchQuery)
-        || item.badge.localizedCaseInsensitiveContains(searchQuery)
+      guard !query.isEmpty else { return true }
+      return item.title.localizedCaseInsensitiveContains(query)
+        || item.subtitle.localizedCaseInsensitiveContains(query)
+        || item.badge.localizedCaseInsensitiveContains(query)
     }
   }
 
@@ -185,15 +192,7 @@ struct BotArtifactsPanelContent: View {
       ForgeScrollView {
         LazyVStack(alignment: .leading, spacing: 8) {
           if filteredArtifacts.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-              Text(L10n.t("artifacts.emptyTitle"))
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(theme.ink.secondary.color)
-              Text(L10n.t("artifacts.emptySubtitle"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.ink.tertiary.color)
-            }
-            .padding(.vertical, 16)
+            emptyStateView
           } else {
             ForEach(filteredArtifacts) { item in
               artifactCard(item)
@@ -203,6 +202,62 @@ struct BotArtifactsPanelContent: View {
         .padding(14)
       }
     }
+  }
+
+  @ViewBuilder
+  private var emptyStateView: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if !normalizedQuery.isEmpty {
+        Text(L10n.t("artifacts.emptySearchTitle", normalizedQuery))
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+      } else if filter != .all && !artifacts.isEmpty {
+        Text(L10n.t("artifacts.emptyFilterTitle"))
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+        Button(L10n.t("artifacts.showAllFilter")) {
+          filter = .all
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+      } else {
+        Text(L10n.t("artifacts.emptyTitle"))
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.ink.secondary.color)
+        Text(L10n.t("artifacts.emptySubtitle"))
+          .font(.system(size: 11.5))
+          .foregroundStyle(theme.ink.tertiary.color)
+        supportedTypesSection
+      }
+    }
+    .padding(.vertical, 12)
+  }
+
+  private var supportedTypesSection: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(L10n.t("artifacts.supportedTypesLabel"))
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(theme.ink.tertiary.color)
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 112), spacing: 6, alignment: .leading)],
+        alignment: .leading,
+        spacing: 6
+      ) {
+        ForEach(ForgeArtifactRegistry.supportedTypes) { type in
+          HStack(spacing: 5) {
+            ForgeIcon(systemName: type.iconName, size: 11)
+              .foregroundStyle(theme.semantic.accent.color)
+            Text(L10n.t(type.labelKey))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.secondary.color)
+              .lineLimit(1)
+          }
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(theme.surfaces.canvasRecessed.color, in: Capsule())
+        }
+      }
+    }
+    .padding(.top, 4)
   }
 
   @ViewBuilder

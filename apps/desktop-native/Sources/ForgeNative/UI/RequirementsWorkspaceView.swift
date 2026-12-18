@@ -406,7 +406,7 @@ struct RequirementsWorkspaceView: View {
         try await model.readGlobalTaskRuntimeObservation(activity.requirementId)
       },
       onControlAutopilot: { op in
-        _ = await model.controlAutopilot(requirementId: activity.requirementId, operation: op)
+        _ = await model.executeAutopilotAction(requirementId: activity.requirementId, operation: op)
       },
       onSelectBranch: { branchId in
         selectedTaskId = branchId

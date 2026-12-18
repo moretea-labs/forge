@@ -37,8 +37,12 @@ extension ForgeCommandPaletteOverlay {
         { onSelectDestination(.settings) }
       ),
       (
-        "tasks requirements board canvas req", "checklist", L10n.t("palette.action.openTasks"), "⌘2",
+        "tasks requirements board canvas req autopilot", "checklist", L10n.t("palette.action.openTasks"), "⌘2",
         { onSelectDestination(.requirements) }
+      ),
+      (
+        "knowledge memory notes record recall", "book.closed", L10n.t("palette.action.openKnowledge"), "⌘5",
+        { onSelectDestination(.knowledge) }
       ),
       (
         "workspace project directory", "folder", L10n.t("palette.action.manageWorkspaces"), "⌘4",

@@ -41,16 +41,9 @@ struct TaskRuntimeObservationSection: View {
 
         Spacer(minLength: 6)
 
-        if !autopilotOutcomeUnknown,
-          let ap = observation?.status ?? autopilotStatus,
-          ap.runStatus == "paused" || ap.runStatus == "running"
-        {
-          let op = ap.runStatus == "running" ? "pause" : "resume"
-          Button(ap.runStatus == "running" ? L10n.t("task.runtime.pauseAutopilot") : L10n.t("task.runtime.resumeAutopilot")) {
-            Task { await onControlAutopilot(op) }
-          }
-          .buttonStyle(.forgeSecondary(size: .sm))
-          .disabled(isBusy)
+        if let ap = observation?.status ?? autopilotStatus {
+          autopilotStatusBadge(for: ap)
+          autopilotControlButtons(for: ap)
         }
 
         Button(loading ? L10n.t("task.runtime.verifying") : L10n.t("task.runtime.verifyStatus")) {
@@ -175,6 +168,90 @@ struct TaskRuntimeObservationSection: View {
       } catch {
         guard !Task.isCancelled else { return }
         observationError = error.localizedDescription
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func autopilotStatusBadge(for ap: AutopilotStatusDetail) -> some View {
+    if ap.runtimeActive {
+      ForgeMetaBadge(text: L10n.t("task.runtime.autopilotRunning"), tone: .positive, showDot: true)
+    } else if ap.runStatus == "paused" {
+      ForgeMetaBadge(text: L10n.t("task.runtime.autopilotPaused"), tone: .caution, showDot: true)
+    } else if !ap.providerReady {
+      ForgeMetaBadge(text: L10n.t("task.runtime.autopilotNotReady"), tone: .caution)
+    } else {
+      ForgeMetaBadge(text: L10n.t("task.runtime.autopilotInactive"), tone: .neutral)
+    }
+  }
+
+  @ViewBuilder
+  private func autopilotControlButtons(for ap: AutopilotStatusDetail) -> some View {
+    if let nextOp = ap.nextExecutionOperation(outcomeUnknown: autopilotOutcomeUnknown) {
+      switch nextOp {
+      case "authorize":
+        Button(L10n.t("task.runtime.authorizeAndStart")) {
+          Task {
+            await onControlAutopilot("authorize_and_start")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .disabled(isBusy || loading)
+      case "start":
+        Button(L10n.t("task.runtime.startAutopilot")) {
+          Task {
+            await onControlAutopilot("start")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .disabled(isBusy || loading)
+      case "pause":
+        Button(L10n.t("task.runtime.pauseAutopilot")) {
+          Task {
+            await onControlAutopilot("pause")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgeSecondary(size: .sm))
+        .disabled(isBusy || loading)
+        Button(L10n.t("task.runtime.stopAutopilot")) {
+          Task {
+            await onControlAutopilot("revoke")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgeGhost)
+        .disabled(isBusy || loading)
+      case "resume":
+        Button(L10n.t("task.runtime.resumeAutopilot")) {
+          Task {
+            await onControlAutopilot("resume")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .disabled(isBusy || loading)
+        Button(L10n.t("task.runtime.stopAutopilot")) {
+          Task {
+            await onControlAutopilot("revoke")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgeGhost)
+        .disabled(isBusy || loading)
+      case "accept_checkpoint":
+        Button(L10n.t("task.runtime.acceptCheckpoint")) {
+          Task {
+            await onControlAutopilot("accept_checkpoint")
+            refreshRevision += 1
+          }
+        }
+        .buttonStyle(.forgePrimary(size: .sm))
+        .disabled(isBusy || loading)
+      default:
+        EmptyView()
       }
     }
   }

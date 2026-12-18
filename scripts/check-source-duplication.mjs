@@ -106,7 +106,10 @@ function isPureBarrelReExport(paths, lines, candidateContent) {
   if (lines !== 1) return false;
   return paths.every((path) => {
     const source = (candidateContent ? candidateContent.toString('utf8') : readFileSync(path, 'utf8')).trim();
-    return /^export\s+\*\s+from\s+['"]\.\/[^'"]+['"];?$/.test(source);
+    return (
+      /^export\s+\*\s+from\s+['"]\.\/[^'"]+['"];?$/.test(source) ||
+      /^@_exported\s+import\s+[A-Za-z_][A-Za-z0-9_]*$/.test(source)
+    );
   });
 }
 

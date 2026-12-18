@@ -16,7 +16,6 @@ struct BotDocumentWorkspacePane: View {
   let onComponentInvoke: (String, Any?) async throws -> Any?
   let onClose: () -> Void
 
-  @State private var mode: BotMarkdownReaderMode = .rendered
   @State private var copied = false
   @State private var saveStatus: String?
   @State private var annotations: [BotDocumentAnnotation] = []
@@ -84,37 +83,6 @@ struct BotDocumentWorkspacePane: View {
       }
       Spacer(minLength: 6)
 
-      HStack(spacing: 2) {
-        ForEach(BotMarkdownReaderMode.allCases) { tab in
-          let active = mode == tab
-          let label: String = {
-            guard request.kind == .htmlDesign else { return tab.title }
-            return tab == .rendered
-              ? L10n.t("docWorkspace.htmlPreviewTab")
-              : L10n.t("docWorkspace.htmlRawTab")
-          }()
-          Button { mode = tab } label: {
-            Text(label)
-              .font(.system(size: 11, weight: active ? .semibold : .regular))
-              .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
-              .padding(.horizontal, 7)
-              .padding(.vertical, 3)
-              .background(
-                active ? theme.surfaces.card.color : Color.clear,
-                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-              )
-          }
-          .buttonStyle(.plain)
-        }
-      }
-      .padding(2)
-      .background(
-        theme.surfaces.canvasRecessed.color,
-        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-      )
-
       ForgeFlatIconButton(
         systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
         helpText: isExpanded ? L10n.t("docWorkspace.restoreSplit") : L10n.t("docWorkspace.expandFocus")
@@ -155,7 +123,7 @@ struct BotDocumentWorkspacePane: View {
 
   @ViewBuilder
   private var contentBody: some View {
-    if request.kind == .htmlDesign && mode == .rendered {
+    if request.kind == .htmlDesign {
       ForgeSandboxedWebHostView(
         htmlBody: request.markdown,
         onAction: onComponentAction,
@@ -169,14 +137,10 @@ struct BotDocumentWorkspacePane: View {
           HStack(spacing: 6) {
             ForgeIcon(systemName: "highlighter", size: 11)
               .foregroundStyle(theme.semantic.accent.color)
-            Text(
-              request.kind == .htmlDesign
-                ? L10n.t("docWorkspace.htmlSourceHint")
-                : L10n.t("docWorkspace.annotateHint")
-            )
-            .font(.system(size: 11))
-            .foregroundStyle(theme.ink.tertiary.color)
-            .lineLimit(2)
+            Text(L10n.t("docWorkspace.annotateHint"))
+              .font(.system(size: 11))
+              .foregroundStyle(theme.ink.tertiary.color)
+              .lineLimit(2)
             Spacer(minLength: 4)
             if !request.messageId.isEmpty {
               Button(L10n.t("activityCorner.locateMessage")) {
@@ -188,22 +152,8 @@ struct BotDocumentWorkspacePane: View {
           }
           .padding(.bottom, 4)
 
-          switch mode {
-          case .rendered:
-            ForEach(sections) { section in
-              sectionBlockView(section)
-            }
-          case .raw:
-            Text(request.markdown)
-              .font(.system(size: 12, design: .monospaced))
-              .foregroundStyle(theme.ink.primary.color)
-              .textSelection(.enabled)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(12)
-              .background(
-                theme.surfaces.canvasRecessed.color,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-              )
+          ForEach(sections) { section in
+            sectionBlockView(section)
           }
         }
         .padding(16)

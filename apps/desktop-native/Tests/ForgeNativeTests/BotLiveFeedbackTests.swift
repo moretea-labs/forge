@@ -183,4 +183,50 @@ final class BotLiveFeedbackTests: XCTestCase {
       "已中断（最近阶段：运行 iOS 测试）"
     )
   }
+
+  func testAdvisoryRecordLearningFailureDoesNotPoisonCompletedSummary() {
+    let message = ChatMessage(
+      id: "msg-advisory",
+      role: "assistant",
+      text: "已完成分析与回答。",
+      activityEvents: [
+        AgentLiveActivityEvent(
+          phase: "tool",
+          label: "revise_requirement",
+          detail: nil,
+          status: "completed",
+          startedAt: "2026-12-17T10:00:00Z",
+          completedAt: "2026-12-17T10:00:01Z",
+          toolCallId: "call-10",
+          eventId: "ev-10"
+        ),
+        AgentLiveActivityEvent(
+          phase: "tool",
+          label: "record_learning",
+          detail: nil,
+          status: "failed",
+          startedAt: "2026-12-17T10:00:01Z",
+          completedAt: "2026-12-17T10:00:02Z",
+          toolCallId: "call-11",
+          eventId: "ev-11"
+        ),
+      ],
+      incomplete: false,
+      requirementId: "REQ-BOT-1"
+    )
+
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "record_learning"),
+      L10n.t("feedback.live.recordLearning")
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.userFacingStageTitle(for: "autopilot_control"),
+      L10n.t("feedback.live.controlAutopilot")
+    )
+    XCTAssertEqual(
+      BotLiveFeedbackProjection.completedSummaryLine(for: message),
+      L10n.t("feedback.live.completedAction", L10n.t("feedback.live.updateTaskRequirements"))
+    )
+    XCTAssertFalse(BotLiveFeedbackProjection.completedSummaryIsWarning(for: message))
+  }
 }

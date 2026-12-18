@@ -31,10 +31,31 @@ struct BotMarkdownReaderSheet: View {
   @Environment(\.forgeTheme) private var theme
 
   static func hasRichMarkdown(_ text: String) -> Bool {
-    if text.count >= 180 { return true }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    if trimmed.hasPrefix("# ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") {
+      return true
+    }
     let markers = ["```", "\n# ", "\n## ", "\n### ", "| ---", "|---", "\n- [ ] ", "\n- [x] ", "\n> "]
-    if text.hasPrefix("# ") || text.hasPrefix("## ") || text.hasPrefix("### ") { return true }
-    return markers.contains { text.contains($0) }
+    return markers.contains { trimmed.contains($0) }
+  }
+
+  /// Counts Markdown ATX headings (`# `, `## `, `### `) outside fenced code blocks.
+  static func headingCount(in text: String) -> Int {
+    var count = 0
+    var inFence = false
+    for rawLine in text.components(separatedBy: .newlines) {
+      let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+        inFence.toggle()
+        continue
+      }
+      guard !inFence else { continue }
+      if trimmed.hasPrefix("# ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") {
+        count += 1
+      }
+    }
+    return count
   }
 
   static func suggestedTitle(from markdown: String) -> String {

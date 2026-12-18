@@ -405,4 +405,64 @@ extension NativeWorkspace {
     }
   }
 
+  /// Unified closed-loop Autopilot action dispatcher used by Tasks & Detail views.
+  /// Automatically fetches status readback if absent, handles 1-click `authorize_and_start`,
+  /// and passes checkpoint metadata when accepting checkpoints.
+  func executeAutopilotAction(requirementId: String, operation: String) async -> Bool {
+    guard let repoId, let checkoutId else {
+      error = repoId == nil
+        ? L10n.t("workspace.autopilot.selectProjectFirst")
+        : L10n.t("workspace.autopilot.noCheckout")
+      return false
+    }
+    if planningAutopilotStatuses[requirementId]?.requirementRevision == nil {
+      if let raw = try? await ForgeBridge.request(
+        "autopilot_control",
+        [
+          "repoId": repoId, "checkoutId": checkoutId,
+          "requirementId": requirementId, "operation": "status",
+        ]
+      ),
+        let parsed = Self.autopilotStatusReadbackDetail(
+          raw, repoId: repoId, checkoutId: checkoutId, requirementId: requirementId
+        )
+      {
+        planningAutopilotStatuses[requirementId] = parsed
+      }
+    }
+    guard let current = planningAutopilotStatuses[requirementId] else {
+      error = L10n.t("workspace.autopilot.readbackUnconfirmed", "\(requirementId)")
+      return false
+    }
+    if operation == "authorize_and_start" {
+      let authorized = await controlAutopilot(
+        requirementId: requirementId,
+        operation: "authorize",
+        confirmAuthorization: true,
+        expectedRequirementRevision: current.requirementRevision,
+        model: current.model
+      )
+      guard authorized else { return false }
+      return await controlAutopilot(
+        requirementId: requirementId,
+        operation: "start",
+        model: planningAutopilotStatuses[requirementId]?.model ?? current.model
+      )
+    }
+    if operation == "accept_checkpoint" {
+      return await controlAutopilot(
+        requirementId: requirementId,
+        operation: "accept_checkpoint",
+        approvedCheckpointRunId: current.runId,
+        approvedCheckpointPlanId: current.checkpointPlanId
+      )
+    }
+    return await controlAutopilot(
+      requirementId: requirementId,
+      operation: operation,
+      confirmAuthorization: operation == "authorize",
+      expectedRequirementRevision: operation == "authorize" ? current.requirementRevision : nil
+    )
+  }
+
 }
