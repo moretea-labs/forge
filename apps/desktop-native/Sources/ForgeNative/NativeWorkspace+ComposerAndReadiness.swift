@@ -10,7 +10,7 @@ extension NativeWorkspace {
       : configuredDefault
     guard let provider = thread?.provider else { return defaultProvider }
     if provider == "api" {
-      return localApiSettings?.defaultApiProfile?.providerId ?? "api"
+      return localApiSettings?.defaultApiProfile?.providerId ?? defaultProvider
     }
     if provider == "codex" { return defaultProvider }
     return provider

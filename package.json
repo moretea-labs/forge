@@ -1,6 +1,6 @@
 {
   "name": "@moretea-labs/forge",
-  "version": "1.10.31",
+  "version": "1.10.32",
   "description": "Local-first, model-agnostic MCP execution runtime for AI assistants with permission-scoped computer, code, browser, and recoverable workflow capabilities.",
   "license": "MIT",
   "author": "Moretea Labs contributors",
