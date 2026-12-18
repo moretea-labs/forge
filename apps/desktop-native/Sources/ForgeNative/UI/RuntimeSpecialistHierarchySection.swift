@@ -428,7 +428,7 @@ private struct RuntimeSpecialistEditorSheet: View {
         Spacer()
       }
 
-      ScrollView {
+      ForgeScrollView {
         VStack(alignment: .leading, spacing: 12) {
           if isCreate {
             VStack(alignment: .leading, spacing: 4) {
@@ -436,8 +436,12 @@ private struct RuntimeSpecialistEditorSheet: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(theme.ink.secondary.color)
               TextField(L10n.t("settings.specialists.editor.idPlaceholder"), text: $botId)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .font(.system(size: 12.5, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
             }
           }
 
@@ -446,7 +450,12 @@ private struct RuntimeSpecialistEditorSheet: View {
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             TextField(L10n.t("settings.specialists.editor.namePlaceholder"), text: $name)
-              .textFieldStyle(.roundedBorder)
+              .textFieldStyle(.plain)
+              .font(.system(size: 12.5))
+              .padding(.horizontal, 10)
+              .padding(.vertical, 7)
+              .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
           }
 
           VStack(alignment: .leading, spacing: 4) {
@@ -454,7 +463,12 @@ private struct RuntimeSpecialistEditorSheet: View {
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(theme.ink.secondary.color)
             TextField(L10n.t("settings.specialists.editor.rolePlaceholder"), text: $roleSummary)
-              .textFieldStyle(.roundedBorder)
+              .textFieldStyle(.plain)
+              .font(.system(size: 12.5))
+              .padding(.horizontal, 10)
+              .padding(.vertical, 7)
+              .background(theme.surfaces.input.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.strokes.hairline.color, lineWidth: 0.5))
           }
 
           VStack(alignment: .leading, spacing: 4) {
