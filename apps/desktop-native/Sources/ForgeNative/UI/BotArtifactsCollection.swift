@@ -73,6 +73,17 @@ enum BotArtifactsCollector {
     options: [.caseInsensitive]
   )
 
+  static func extractFirstHTMLDesign(from text: String) -> (title: String, html: String)? {
+    let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+    guard let match = htmlBlockRegex?.firstMatch(in: text, range: nsRange),
+      match.numberOfRanges > 1,
+      let bodyRange = Range(match.range(at: 1), in: text)
+    else { return nil }
+    let htmlBody = String(text[bodyRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !htmlBody.isEmpty else { return nil }
+    return (extractHTMLTitle(htmlBody) ?? L10n.t("artifacts.defaultHTMLTitle"), htmlBody)
+  }
+
   static func collect(
     thread: ChatThread?,
     botName: String,

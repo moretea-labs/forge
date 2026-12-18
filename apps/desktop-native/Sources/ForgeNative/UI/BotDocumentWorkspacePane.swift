@@ -87,8 +87,14 @@ struct BotDocumentWorkspacePane: View {
       HStack(spacing: 2) {
         ForEach(BotMarkdownReaderMode.allCases) { tab in
           let active = mode == tab
+          let label: String = {
+            guard request.kind == .htmlDesign else { return tab.title }
+            return tab == .rendered
+              ? L10n.t("docWorkspace.htmlPreviewTab")
+              : L10n.t("docWorkspace.htmlRawTab")
+          }()
           Button { mode = tab } label: {
-            Text(tab.title)
+            Text(label)
               .font(.system(size: 11, weight: active ? .semibold : .regular))
               .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
               .lineLimit(1)
@@ -459,8 +465,9 @@ struct DocumentWorkspaceDrawerSlot: View {
 
   var body: some View {
     if isOpen, !isSettingsSurface, let request {
+      let expandedTarget = max(520, min(availableWidth - 420, availableWidth * 0.72))
       let width = isExpanded
-        ? max(520, availableWidth - 380)
+        ? expandedTarget
         : min(520, max(400, availableWidth * 0.44))
       Rectangle().fill(theme.strokes.hairline.color).frame(width: 0.5)
       BotDocumentWorkspacePane(

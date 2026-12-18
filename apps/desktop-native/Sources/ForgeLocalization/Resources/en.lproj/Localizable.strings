@@ -2146,6 +2146,8 @@
 "docWorkspace.htmlSourceHint" = "HTML design draft source · Switch to Rendered for live interactive preview";
 "docWorkspace.htmlInstructionPlaceholder" = "Enter edit instructions for this HTML design (e.g. tighten spacing, dark theme)…";
 "docWorkspace.htmlCompiledPrompt" = "Please update the HTML design draft \"%@\" with the following changes:\n%@";
+"docWorkspace.htmlPreviewTab" = "Live Preview";
+"docWorkspace.htmlRawTab" = "Raw HTML";
 "artifacts.tab.activity" = "Activity";
 "artifacts.tab.artifacts" = "Artifacts";
 "artifacts.kind.markdown" = "Markdown";

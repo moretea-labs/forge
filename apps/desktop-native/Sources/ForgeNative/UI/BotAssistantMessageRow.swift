@@ -69,6 +69,25 @@ struct BotAssistantMessageRow: View {
           )
 
           if message.incomplete != true {
+            if let htmlDraft = BotArtifactsCollector.extractFirstHTMLDesign(from: message.text) {
+              BotHTMLDesignCard(
+                title: htmlDraft.title,
+                charCount: htmlDraft.html.count,
+                onOpenPreview: {
+                  ForgeWindowRouter.shared.send(
+                    .openDocumentWorkspace(
+                      ForgeDocumentWorkspaceRequest(
+                        messageId: message.id,
+                        title: htmlDraft.title,
+                        markdown: htmlDraft.html,
+                        botName: botName,
+                        kind: .htmlDesign
+                      )
+                    )
+                  )
+                }
+              )
+            }
             if BotMarkdownReaderSheet.hasRichMarkdown(message.text) {
               BotMarkdownDocumentCard(
                 title: BotMarkdownReaderSheet.suggestedTitle(from: message.text),

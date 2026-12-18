@@ -72,10 +72,12 @@ mkdir -p "$TMP/Contents/Resources/zh-Hans.lproj" "$TMP/Contents/Resources/en.lpr
 cat >"$TMP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'STRINGS'
 "NSMicrophoneUsageDescription" = "用于将语音转写到 Forge Agent 消息草稿，不会自动发送。";
 "NSSpeechRecognitionUsageDescription" = "用于将语音转写到 Forge Agent 消息草稿，发送前可编辑。";
+"NSAppleEventsUsageDescription" = "用于受控执行 macOS 桌面应用观察与自动化操作。";
 STRINGS
 cat >"$TMP/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
 "NSMicrophoneUsageDescription" = "Used to transcribe voice input into a Forge Agent message draft without sending automatically.";
 "NSSpeechRecognitionUsageDescription" = "Used to transcribe voice input into a Forge Agent message draft that you can edit before sending.";
+"NSAppleEventsUsageDescription" = "Used to observe and automate macOS desktop applications under explicit Forge authorization.";
 STRINGS
 
 cat >"$TMP/Contents/Info.plist" <<'PLIST'
@@ -96,12 +98,13 @@ cat >"$TMP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Forge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.61</string>
-  <key>CFBundleVersion</key><string>0.1.61</string>
+  <key>CFBundleShortVersionString</key><string>0.1.62</string>
+  <key>CFBundleVersion</key><string>0.1.62</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，不会自动发送。</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>用于将语音转写到 Forge Agent 消息草稿，发送前可编辑。</string>
+  <key>NSAppleEventsUsageDescription</key><string>用于受控执行 macOS 桌面应用观察与自动化操作。</string>
 </dict>
 </plist>
 PLIST
@@ -116,28 +119,10 @@ fi
 
 chmod +x "$TMP/Contents/MacOS/Forge" "$TMP/Contents/MacOS/forge-desktop"
 
-# A stable signing identity is required for persistent macOS Keychain trusted-app
-# ACLs. Prefer an explicit override, then a locally installed Developer ID
-# Application identity. Fall back to ad-hoc only for machines without one;
-# managed credentials then fail closed after a binary identity change instead of
-# showing an interactive Keychain Allow prompt.
-SIGN_IDENTITY="${FORGE_CODESIGN_IDENTITY:-}"
-if [ -z "$SIGN_IDENTITY" ]; then
-  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^[[:space:]]*[0-9][0-9]*) [0-9A-F]* "\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)"
-fi
-if [ -n "$SIGN_IDENTITY" ]; then
-  # Local-only preview: retain the stable Developer ID signing identity while
-  # avoiding Apple online timestamp availability as an installation dependency.
-  # Distribution / release packaging is a separate process with its own gates.
-  codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$TMP/Contents/MacOS/Forge"
-  codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$TMP/Contents/MacOS/forge-desktop"
-  codesign --force --timestamp=none --sign "$SIGN_IDENTITY" "$TMP"
-  echo "Forge local preview signed with stable identity (no online timestamp): $SIGN_IDENTITY"
-else
-  codesign --force --deep --sign - "$TMP"
-  echo "Forge preview warning: no stable code-signing identity; managed Keychain credentials may require re-import after rebuild" >&2
-fi
-codesign --verify --deep --strict "$TMP"
+# Use the shared signing helper so preview builds prefer Developer ID Application
+# and fall back to Apple Development before ad-hoc, keeping macOS TCC & Keychain
+# identities stable across rebuilds.
+"$SCRIPT_DIR/sign-app.sh" --app "$TMP" --mode preview --entitlements "$SCRIPT_DIR/Forge.entitlements"
 
 verify_client_source
 if [[ "$MODE" == "--build-only" ]]; then
@@ -151,7 +136,10 @@ if [[ "$MODE" == "--build-only" ]]; then
   exit 0
 fi
 
-# Only retire client previews. Forge Runtime and Forge Desktop Operator are separate products.
+# Retire previous client previews and the legacy standalone Desktop Operator LaunchAgent
+# (ForgeDesktopHost now runs in-process inside Forge.app under Forge's stable code signature).
+launchctl bootout "gui/$(id -u)/com.moretea.forge.desktop-operator" 2>/dev/null || true
+pkill -f "^$HOME/Applications/Forge Desktop Operator\.app/Contents/MacOS/desktop-operator$" 2>/dev/null || true
 pkill -f "^$APP/Contents/MacOS/Forge$" 2>/dev/null || true
 pkill -f "^$APP/Contents/MacOS/forge-desktop$" 2>/dev/null || true
 pkill -f "ForgeCSSStartupProbe\.app/Contents/MacOS/forge-desktop" 2>/dev/null || true

@@ -2146,6 +2146,8 @@
 "docWorkspace.htmlSourceHint" = "HTML 设计稿源码 · 切回「渲染视图」可实时预览交互效果";
 "docWorkspace.htmlInstructionPlaceholder" = "输入针对此 HTML 设计稿的修改指令（如：收紧间距、调整配色）…";
 "docWorkspace.htmlCompiledPrompt" = "请按以下要求修改 HTML 设计稿《%@》：\n%@";
+"docWorkspace.htmlPreviewTab" = "实时预览";
+"docWorkspace.htmlRawTab" = "HTML 源码";
 "artifacts.tab.activity" = "活动";
 "artifacts.tab.artifacts" = "制品";
 "artifacts.kind.markdown" = "Markdown";
