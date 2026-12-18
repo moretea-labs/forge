@@ -1,8 +1,8 @@
-import { cpus, loadavg } from 'os';
+import { cpus, loadavg, totalmem } from 'os';
 import { spawnSync } from 'child_process';
 
 /** Shared native-work capacity; leave headroom for the interactive Runtime. */
-type Sample = { cpus: number; load: number; memoryFreePercent?: number };
+type Sample = { cpus: number; load: number; memoryFreePercent?: number; totalMemoryBytes?: number };
 let testProbe: (() => Sample) | undefined;
 export function setHostBuildCpuProbeForTest(probe?: () => Sample): void {
   testProbe = probe;
@@ -43,9 +43,21 @@ export function assertHostWorkCapacity(): void {
   }
 }
 
-/** Bound Xcode's workers by current headroom, rather than a fixed -jobs value. */
+const MEMORY_CONSTRAINED_HOST_BYTES = 24 * 1024 * 1024 * 1024;
+const MEMORY_CONSTRAINED_MAX_BUILD_JOBS = 4;
+
+/** Bound Xcode's workers by current CPU headroom and host RAM cap (<=4 jobs on <=24GB hosts). */
 export function hostBuildParallelism(): number {
-  const sample = testProbe?.() ?? { cpus: cpus().length, load: loadavg()[0] ?? NaN };
+  const sample = testProbe?.() ?? { cpus: cpus().length, load: loadavg()[0] ?? NaN, totalMemoryBytes: totalmem() };
   if (!Number.isFinite(sample.load) || !Number.isInteger(sample.cpus) || sample.cpus < 1) return 1;
-  return Math.max(1, Math.floor(sample.cpus * 0.8 - Math.max(0, sample.load)));
+  const cpuBounded = Math.max(1, Math.floor(sample.cpus * 0.8 - Math.max(0, sample.load)));
+  if (
+    typeof sample.totalMemoryBytes === 'number' &&
+    Number.isFinite(sample.totalMemoryBytes) &&
+    sample.totalMemoryBytes > 0 &&
+    sample.totalMemoryBytes <= MEMORY_CONSTRAINED_HOST_BYTES
+  ) {
+    return Math.min(cpuBounded, MEMORY_CONSTRAINED_MAX_BUILD_JOBS);
+  }
+  return cpuBounded;
 }

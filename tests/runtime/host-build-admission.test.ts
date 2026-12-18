@@ -27,6 +27,13 @@ describe('shared global iOS build CPU admission', () => {
     setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 31 }));
     expect(hostBuildParallelism()).toBe(1);
   });
+  test('24GB or smaller hosts cap Xcode build workers at 4 to preserve interactive memory', () => {
+    const twentyFourGiB = 24 * 1024 * 1024 * 1024;
+    setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 1.0, totalMemoryBytes: twentyFourGiB }));
+    expect(hostBuildParallelism()).toBe(4);
+    setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 6.0, totalMemoryBytes: twentyFourGiB }));
+    expect(hostBuildParallelism()).toBe(2);
+  });
   test('10-core Mac admits new build below overload', () => {
     setHostBuildCpuProbeForTest(() => ({ cpus: 10, load: 2.5 }));
     expect(checkHostBuildCpu()).toEqual({ allowed: true, reason: 'headroom', ratio: 0.25 });
