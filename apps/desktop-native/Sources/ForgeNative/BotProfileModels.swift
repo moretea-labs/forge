@@ -1,7 +1,7 @@
 import Foundation
 
 struct ForgeBotProfile: Codable, Identifiable, Equatable, Sendable {
-  static let defaultName = "Forge"
+  static let defaultName = "mocha"
   static let defaultId = "bot-default"
   var id: String = UUID().uuidString
   var name: String

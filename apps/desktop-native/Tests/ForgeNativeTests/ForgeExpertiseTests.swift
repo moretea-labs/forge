@@ -11,8 +11,10 @@ final class ForgeExpertiseTests: XCTestCase {
       ForgeBotProfile.self, from: JSONEncoder().encode(old)
     ).restoringDefaultName()
     var expected = old
-    expected.name = "Forge"
+    expected.name = "mocha"
     XCTAssertEqual(restored, expected)
+    let legacyForge = ForgeBotProfile(id: ForgeBotProfile.defaultId, name: "Forge")
+    XCTAssertEqual(legacyForge.restoringDefaultName().name, "mocha")
     expected.name = "Mine"
     XCTAssertEqual(expected.restoringDefaultName(), expected)
     let prompt = try XCTUnwrap(ForgeBotProfile.instructions(for: nil, in: [restored]))

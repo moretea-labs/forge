@@ -41,7 +41,8 @@ extension ForgeBotProfile {
   func restoringDefaultName() -> Self {
     guard
       isDefault,
-      name == L10n.t("expertise.assistant.default")
+      name == "Forge"
+        || name == L10n.t("expertise.assistant.default")
         || name == L10n.t("expertise.assistant.default", language: .zhHans)
     else { return self }
     var copy = self
