@@ -185,7 +185,10 @@ final class NativeWorkspace: ObservableObject {
   init(store: URL? = nil) {
     if let store {
       self.store = store
-    } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+    } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+      || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+      || NSClassFromString("XCTestCase") != nil
+    {
       self.store = FileManager.default.temporaryDirectory
         .appendingPathComponent("forge-native-test-\(UUID().uuidString)/conversations.json")
     } else {

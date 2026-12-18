@@ -88,8 +88,20 @@ final class ForgeExpertiseTests: XCTestCase {
   }
 
   @MainActor
-  func testCreateAndUpdateBotPersistExpertisePreferences() throws {
+  func testDefaultInitIsolatesStoreDuringTests() {
     let workspace = NativeWorkspace()
+    let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL.path
+    XCTAssertTrue(
+      workspace.store.standardizedFileURL.path.hasPrefix(tempRoot),
+      "NativeWorkspace() must isolate its store in temporaryDirectory during swift test, got \(workspace.store.path)"
+    )
+  }
+
+  @MainActor
+  func testCreateAndUpdateBotPersistExpertisePreferences() throws {
+    let tempStore = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forge-expertise-test-\(UUID().uuidString)/conversations.json")
+    let workspace = NativeWorkspace(store: tempStore)
     let custom = try XCTUnwrap(
       workspace.createBot(
         name: "架构师",

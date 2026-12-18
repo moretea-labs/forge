@@ -144,7 +144,7 @@ struct RuntimeSpecialistEditorSheet: View {
               .foregroundStyle(theme.ink.secondary.color)
             TextEditor(text: $systemInstructions)
               .font(.system(size: 12))
-              .frame(minHeight: 170, maxHeight: 240)
+              .frame(minHeight: 150, maxHeight: 195)
               .padding(6)
               .background(Color.primary.opacity(0.04))
               .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -174,6 +174,7 @@ struct RuntimeSpecialistEditorSheet: View {
               }
             }
           }
+          .padding(.bottom, 4)
         }
       }
 
@@ -247,6 +248,6 @@ struct RuntimeSpecialistEditorSheet: View {
       }
     }
     .padding(20)
-    .frame(width: 560, height: 540)
+    .frame(width: 560, height: 560)
   }
 }
