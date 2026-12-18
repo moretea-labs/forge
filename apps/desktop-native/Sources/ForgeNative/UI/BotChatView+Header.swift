@@ -65,31 +65,44 @@ extension BotChatView {
       Button {
         showBotSwitcher.toggle()
       } label: {
-        HStack(alignment: .center, spacing: 6) {
-          ForgeBotMascotView(
-            isTyping: model.runningBotIds.contains(model.selectedBotId),
-            overrideStyle: model.activeBotMascotStyle,
-            scale: 0.21
-          )
-          .frame(width: 20, height: 20)
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .center, spacing: 6) {
+            ForgeBotMascotView(
+              isTyping: model.runningBotIds.contains(model.selectedBotId),
+              overrideStyle: model.activeBotMascotStyle,
+              scale: 0.21
+            )
+            .frame(width: 20, height: 20)
 
-          Text(model.activeBot.name)
-            .font(.system(size: 12.5, weight: .medium))
-            .lineLimit(1)
+            Text(model.activeBot.name)
+              .font(.system(size: 12.5, weight: .medium))
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
 
-          let totalPending = model.cachedPendingDecisionCards.count
-          if hasPendingDecisionCards {
-            Circle()
-              .fill(theme.semantic.decision.color)
-              .frame(width: 6, height: 6)
-          } else if totalPending > 0 {
-            Circle()
-              .fill(theme.semantic.decision.color.opacity(0.65))
-              .frame(width: 5.5, height: 5.5)
+            let totalPending = model.cachedPendingDecisionCards.count
+            if hasPendingDecisionCards {
+              Circle()
+                .fill(theme.semantic.decision.color)
+                .frame(width: 6, height: 6)
+            } else if totalPending > 0 {
+              Circle()
+                .fill(theme.semantic.decision.color.opacity(0.65))
+                .frame(width: 5.5, height: 5.5)
+            }
+
+            ForgeIcon(.chevronDown, size: 10)
+              .foregroundStyle(theme.ink.tertiary.color)
           }
-
-          ForgeIcon(.chevronDown, size: 10)
-            .foregroundStyle(theme.ink.tertiary.color)
+          HStack(alignment: .center, spacing: 4) {
+            ForgeBotMascotView(
+              isTyping: model.runningBotIds.contains(model.selectedBotId),
+              overrideStyle: model.activeBotMascotStyle,
+              scale: 0.21
+            )
+            .frame(width: 20, height: 20)
+            ForgeIcon(.chevronDown, size: 10)
+              .foregroundStyle(theme.ink.tertiary.color)
+          }
         }
         .foregroundStyle(
           botSwitcherHovering || showBotSwitcher

@@ -1,4 +1,11 @@
+import ForgeBrowserHost
 import SwiftUI
+
+enum ActivityRightRailTab: String, CaseIterable, Identifiable {
+  case activity, artifacts
+  var id: String { rawValue }
+  var title: String { L10n.t("artifacts.tab.\(rawValue)") }
+}
 
 enum ActivityFilterTab: String, CaseIterable, Identifiable {
   case all, running, delivered
@@ -140,6 +147,7 @@ struct ActivityCornerPanelView: View {
   let scopedActivityItems: [DetaillessActivityItem]
   let globalActivityItems: [DetaillessActivityItem]
   let conversationActivities: [BotLiveFeedbackProjection.ConversationActivityEntry]
+  let artifacts: [ForgeCollectedArtifact]
   let liveActivity: AgentLiveActivity?
   let isBusy: Bool
   @Binding var selectedItemId: String?
@@ -156,6 +164,7 @@ struct ActivityCornerPanelView: View {
     scopedActivityItems: [DetaillessActivityItem],
     globalActivityItems: [DetaillessActivityItem],
     conversationActivities: [BotLiveFeedbackProjection.ConversationActivityEntry] = [],
+    artifacts: [ForgeCollectedArtifact] = [],
     liveActivity: AgentLiveActivity?,
     isBusy: Bool,
     selectedItemId: Binding<String?>,
@@ -171,6 +180,7 @@ struct ActivityCornerPanelView: View {
     self.scopedActivityItems = scopedActivityItems
     self.globalActivityItems = globalActivityItems
     self.conversationActivities = conversationActivities
+    self.artifacts = artifacts
     self.liveActivity = liveActivity
     self.isBusy = isBusy
     self._selectedItemId = selectedItemId
@@ -182,6 +192,7 @@ struct ActivityCornerPanelView: View {
     self.onContinueInBot = onContinueInBot
   }
 
+  @State private var panelTab: ActivityRightRailTab = .activity
   @State private var filter: ActivityFilterTab = .all
   @State private var searchQuery = ""
   @State private var debouncedSearchQuery = ""
@@ -246,19 +257,48 @@ struct ActivityCornerPanelView: View {
     }()
     VStack(spacing: 0) {
       HStack(spacing: 6) {
-        Text(L10n.t("shell.context.activity"))
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(theme.ink.primary.color)
-        Spacer()
-        if let onReturnToMessage {
-          Button(L10n.t("activityCorner.backToOriginalMessage")) { onReturnToMessage() }
-            .buttonStyle(.forgeGhost)
+        HStack(spacing: 2) {
+          ForEach(ActivityRightRailTab.allCases) { tab in
+            let active = panelTab == tab
+            Button { panelTab = tab } label: {
+              HStack(spacing: 4) {
+                Text(tab.title)
+                  .font(.system(size: 12, weight: active ? .semibold : .regular))
+                  .lineLimit(1)
+                if tab == .artifacts && !artifacts.isEmpty {
+                  Text("\(artifacts.count)")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(active ? theme.semantic.accent.color : theme.ink.tertiary.color)
+                }
+              }
+              .fixedSize(horizontal: true, vertical: false)
+              .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+              .background(
+                active ? theme.surfaces.card.color : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+              )
+            }
+            .buttonStyle(.plain)
+          }
         }
-        Button(L10n.t("activityCorner.allTasks")) {
-          onClose()
-          ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
+        .padding(2)
+        .background(theme.surfaces.canvasRecessed.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        Spacer(minLength: 4)
+        if panelTab == .activity {
+          if let onReturnToMessage {
+            Button(L10n.t("activityCorner.backToOriginalMessage")) { onReturnToMessage() }
+              .buttonStyle(.forgeGhost)
+              .fixedSize(horizontal: true, vertical: false)
+          }
+          Button(L10n.t("activityCorner.allTasks")) {
+            onClose()
+            ForgeWindowRouter.shared.navigate(to: DetaillessDestination.requirements)
+          }
+          .buttonStyle(.forgeGhost)
+          .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(.forgeGhost)
         ForgeFlatIconButton(systemName: "sidebar.right", helpText: L10n.t("activityCorner.switchToInspector")) {
           ForgeWindowRouter.shared.send(.toggleInspector)
         }
@@ -272,6 +312,18 @@ struct ActivityCornerPanelView: View {
 
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
 
+      if panelTab == .artifacts {
+        BotArtifactsPanelContent(
+          artifacts: artifacts,
+          searchQuery: debouncedSearchQuery,
+          onOpenWorkspace: { ForgeWindowRouter.shared.send(.openDocumentWorkspace($0)) },
+          onOpenBrowserURL: { ForgeWindowRouter.shared.openBrowserPane(ForgeBrowserPaneRequest(action: .open, url: $0)) },
+          onLocateMessage: { onLocateMessage?($0) },
+          onFollowUpPrompt: { prompt in
+            if let onFollowUpActivity { onFollowUpActivity(prompt) } else { onContinueInBot(prompt) }
+          }
+        )
+      } else {
       VStack(alignment: .leading, spacing: 10) {
         ForgeSearchField(placeholder: L10n.t("activityCorner.filterPlaceholder"), text: $searchQuery)
         HStack(spacing: 4) {
@@ -281,6 +333,7 @@ struct ActivityCornerPanelView: View {
               Text(tab.title)
                 .font(.system(size: 11.5, weight: active ? .medium : .regular))
                 .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(
@@ -408,6 +461,7 @@ struct ActivityCornerPanelView: View {
           }
         }
         .padding(14)
+      }
       }
     }
     .background(theme.surfaces.canvasOpaque.color)

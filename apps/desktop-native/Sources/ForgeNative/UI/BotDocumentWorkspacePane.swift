@@ -3,8 +3,8 @@ import ForgeExtensionHost
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Right-side split Document Workspace with Expand/Split width toggle, Rendered/Raw view,
-/// and per-section marking/annotation to dispatch targeted instructions back to the Bot.
+/// Right-side split Document & HTML Design Workspace with Expand/Split width toggle,
+/// Rendered/Raw view, per-section marking/annotation, and direct instruction dispatch to Bot.
 struct BotDocumentWorkspacePane: View {
   let request: ForgeDocumentWorkspaceRequest
   @ObservedObject var extensionHost: ForgeExtensionHostCoordinator
@@ -22,6 +22,7 @@ struct BotDocumentWorkspacePane: View {
   @State private var annotations: [BotDocumentAnnotation] = []
   @State private var editingSectionIndex: Int?
   @State private var draftNote: String = ""
+  @State private var htmlInstruction: String = ""
   @State private var hoveredSectionIndex: Int?
   @Environment(\.forgeTheme) private var theme
 
@@ -34,7 +35,10 @@ struct BotDocumentWorkspacePane: View {
       headerBar
       Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
       contentBody
-      if !annotations.isEmpty {
+      if request.kind == .htmlDesign {
+        Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
+        htmlInstructionBar
+      } else if !annotations.isEmpty {
         Rectangle().fill(theme.strokes.hairline.color).frame(height: 0.5)
         annotationsBar
       }
@@ -55,14 +59,19 @@ struct BotDocumentWorkspacePane: View {
       annotations = []
       editingSectionIndex = nil
       draftNote = ""
+      htmlInstruction = ""
       saveStatus = nil
     }
   }
 
   private var headerBar: some View {
     HStack(spacing: 8) {
-      ForgeIcon(systemName: "doc.richtext", size: 12.5)
-        .foregroundStyle(theme.semantic.accent.color)
+      ForgeIcon(
+        systemName: request.kind == .htmlDesign
+          ? "chevron.left.forwardslash.chevron.right" : "doc.richtext",
+        size: 12.5
+      )
+      .foregroundStyle(theme.semantic.accent.color)
       VStack(alignment: .leading, spacing: 1) {
         Text(request.title)
           .font(.system(size: 13, weight: .semibold))
@@ -82,6 +91,8 @@ struct BotDocumentWorkspacePane: View {
             Text(tab.title)
               .font(.system(size: 11, weight: active ? .semibold : .regular))
               .foregroundStyle(active ? theme.ink.primary.color : theme.ink.tertiary.color)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
               .padding(.horizontal, 7)
               .padding(.vertical, 3)
               .background(
@@ -122,7 +133,7 @@ struct BotDocumentWorkspacePane: View {
         systemName: "square.and.arrow.down",
         helpText: L10n.t("markdownReader.saveFile")
       ) {
-        exportMarkdown()
+        exportArtifact()
       }
 
       ForgeFlatIconButton(
@@ -136,42 +147,61 @@ struct BotDocumentWorkspacePane: View {
     .frame(height: 44)
   }
 
+  @ViewBuilder
   private var contentBody: some View {
-    ForgeScrollView {
-      LazyVStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 6) {
-          ForgeIcon(systemName: "highlighter", size: 11)
-            .foregroundStyle(theme.semantic.accent.color)
-          Text(L10n.t("docWorkspace.annotateHint"))
+    if request.kind == .htmlDesign && mode == .rendered {
+      ForgeSandboxedWebHostView(
+        htmlBody: request.markdown,
+        onAction: onComponentAction,
+        onInvoke: onComponentInvoke
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .padding(12)
+    } else {
+      ForgeScrollView {
+        LazyVStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 6) {
+            ForgeIcon(systemName: "highlighter", size: 11)
+              .foregroundStyle(theme.semantic.accent.color)
+            Text(
+              request.kind == .htmlDesign
+                ? L10n.t("docWorkspace.htmlSourceHint")
+                : L10n.t("docWorkspace.annotateHint")
+            )
             .font(.system(size: 11))
             .foregroundStyle(theme.ink.tertiary.color)
-          Spacer()
-          Button(L10n.t("activityCorner.locateInChat")) {
-            onLocateMessage(request.messageId)
+            .lineLimit(2)
+            Spacer(minLength: 4)
+            if !request.messageId.isEmpty {
+              Button(L10n.t("activityCorner.locateMessage")) {
+                onLocateMessage(request.messageId)
+              }
+              .buttonStyle(.forgeGhost)
+              .fixedSize(horizontal: true, vertical: false)
+            }
           }
-          .buttonStyle(.forgeGhost)
-        }
-        .padding(.bottom, 4)
+          .padding(.bottom, 4)
 
-        switch mode {
-        case .rendered:
-          ForEach(sections) { section in
-            sectionBlockView(section)
+          switch mode {
+          case .rendered:
+            ForEach(sections) { section in
+              sectionBlockView(section)
+            }
+          case .raw:
+            Text(request.markdown)
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(theme.ink.primary.color)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(12)
+              .background(
+                theme.surfaces.canvasRecessed.color,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+              )
           }
-        case .raw:
-          Text(request.markdown)
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(theme.ink.primary.color)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(
-              theme.surfaces.canvasRecessed.color,
-              in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
         }
+        .padding(16)
       }
-      .padding(16)
     }
   }
 
@@ -210,7 +240,9 @@ struct BotDocumentWorkspacePane: View {
             ForgeIcon(systemName: existingAnnotation != nil ? "bookmark.fill" : "highlighter", size: 10.5)
             Text(existingAnnotation != nil ? L10n.t("docWorkspace.markedBadge") : L10n.t("docWorkspace.markSection"))
               .font(.system(size: 10.5, weight: .medium))
+              .lineLimit(1)
           }
+          .fixedSize(horizontal: true, vertical: false)
           .foregroundStyle(
             existingAnnotation != nil ? theme.semantic.accent.color : theme.ink.secondary.color
           )
@@ -274,10 +306,12 @@ struct BotDocumentWorkspacePane: View {
               draftNote = ""
             }
             .buttonStyle(.forgeGhost)
+            .fixedSize(horizontal: true, vertical: false)
             Button(L10n.t("docWorkspace.saveMark")) {
               saveAnnotation(for: section)
             }
             .buttonStyle(.forgePrimary)
+            .fixedSize(horizontal: true, vertical: false)
           }
         }
         .padding(8)
@@ -308,16 +342,50 @@ struct BotDocumentWorkspacePane: View {
     }
   }
 
+  private var htmlInstructionBar: some View {
+    HStack(spacing: 8) {
+      TextField(L10n.t("docWorkspace.htmlInstructionPlaceholder"), text: $htmlInstruction)
+        .textFieldStyle(.plain)
+        .font(.system(size: 12))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+          theme.surfaces.canvasRecessed.color,
+          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .onSubmit { dispatchHTMLInstruction() }
+      Button(L10n.t("docWorkspace.sendInstructions")) {
+        dispatchHTMLInstruction()
+      }
+      .buttonStyle(.forgePrimary)
+      .fixedSize(horizontal: true, vertical: false)
+      .disabled(htmlInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .background(theme.surfaces.card.color)
+  }
+
+  private func dispatchHTMLInstruction() {
+    let trimmed = htmlInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let prompt = L10n.t("docWorkspace.htmlCompiledPrompt", request.title, trimmed)
+    htmlInstruction = ""
+    onSendInstruction(prompt)
+  }
+
   private var annotationsBar: some View {
     HStack(spacing: 8) {
       Text(L10n.t("docWorkspace.markedCount", "\(annotations.count)"))
         .font(.system(size: 11.5, weight: .semibold))
         .foregroundStyle(theme.ink.primary.color)
-      Spacer()
+        .lineLimit(1)
+      Spacer(minLength: 4)
       Button(L10n.t("docWorkspace.clearMarks")) {
         annotations.removeAll()
       }
       .buttonStyle(.forgeGhost)
+      .fixedSize(horizontal: true, vertical: false)
       Button(L10n.t("docWorkspace.insertToChat")) {
         let prompt = BotDocumentAnnotation.compileInstructionPrompt(
           title: request.title, annotations: annotations
@@ -325,6 +393,7 @@ struct BotDocumentWorkspacePane: View {
         onInsertDraft(prompt)
       }
       .buttonStyle(.forgeSecondary)
+      .fixedSize(horizontal: true, vertical: false)
       Button(L10n.t("docWorkspace.sendInstructions")) {
         let prompt = BotDocumentAnnotation.compileInstructionPrompt(
           title: request.title, annotations: annotations
@@ -333,6 +402,7 @@ struct BotDocumentWorkspacePane: View {
         onSendInstruction(prompt)
       }
       .buttonStyle(.forgePrimary)
+      .fixedSize(horizontal: true, vertical: false)
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
@@ -355,13 +425,15 @@ struct BotDocumentWorkspacePane: View {
     draftNote = ""
   }
 
-  private func exportMarkdown() {
+  private func exportArtifact() {
+    let isHTML = request.kind == .htmlDesign
     let panel = NSSavePanel()
-    panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+    let ext = isHTML ? "html" : "md"
+    panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
     let safeName = request.title
       .replacingOccurrences(of: "/", with: "-")
       .replacingOccurrences(of: ":", with: "-")
-    panel.nameFieldStringValue = "\(safeName).md"
+    panel.nameFieldStringValue = "\(safeName).\(ext)"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
       try request.markdown.write(to: url, atomically: true, encoding: .utf8)
@@ -388,7 +460,7 @@ struct DocumentWorkspaceDrawerSlot: View {
   var body: some View {
     if isOpen, !isSettingsSurface, let request {
       let width = isExpanded
-        ? max(580, availableWidth - 360)
+        ? max(520, availableWidth - 380)
         : min(520, max(400, availableWidth * 0.44))
       Rectangle().fill(theme.strokes.hairline.color).frame(width: 0.5)
       BotDocumentWorkspacePane(
@@ -398,11 +470,11 @@ struct DocumentWorkspaceDrawerSlot: View {
         onLocateMessage: onLocateMessage,
         onInsertDraft: { prompt in
           model.draft = prompt
-          onLocateMessage(request.messageId)
+          if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
         },
         onSendInstruction: { prompt in
           model.draft = prompt
-          onLocateMessage(request.messageId)
+          if !request.messageId.isEmpty { onLocateMessage(request.messageId) }
           Task { await model.sendOrAppendInBot() }
         },
         onComponentAction: { model.handleExtensionAction(action: $0, payload: $1) },

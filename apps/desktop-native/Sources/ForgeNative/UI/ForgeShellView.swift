@@ -196,8 +196,8 @@ struct ForgeShellView: View {
             conversationActivities: BotLiveFeedbackProjection.conversationActivities(
               thread: model.thread, liveActivity: activeLiveActivity, isBusy: model.isActiveThreadBusy
             ),
-            liveActivity: activeLiveActivity,
-            isBusy: model.hasAnyRunningExecution,
+            artifacts: BotArtifactsCollector.collect(thread: model.thread, botName: model.activeBot.name, browserTabs: ForgeBrowserStore.shared.tabs),
+            liveActivity: activeLiveActivity, isBusy: model.hasAnyRunningExecution,
             selectedItemId: $activityPanelSelectedId,
             onRefreshAutopilot: { await model.refreshPlanningAutopilotStatuses() },
             onClose: {

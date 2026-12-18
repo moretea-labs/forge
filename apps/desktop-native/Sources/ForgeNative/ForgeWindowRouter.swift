@@ -1,11 +1,17 @@
 import Combine
 import Foundation
 
+enum ForgeDocumentArtifactKind: String, Equatable, Sendable {
+  case markdown
+  case htmlDesign
+}
+
 struct ForgeDocumentWorkspaceRequest: Equatable, Sendable {
   let messageId: String
   let title: String
   let markdown: String
   let botName: String
+  var kind: ForgeDocumentArtifactKind = .markdown
 }
 
 /// Typed window-level UI route replacing untyped `NotificationCenter` broadcasts (P1-2).

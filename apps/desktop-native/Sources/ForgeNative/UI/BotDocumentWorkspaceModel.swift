@@ -131,15 +131,27 @@ struct BotMarkdownDocumentCard: View {
             .lineLimit(1)
         }
         Spacer(minLength: 8)
-        HStack(spacing: 4) {
-          Text(L10n.t("docWorkspace.openInWorkspace"))
-            .font(.system(size: 11.5, weight: .medium))
-          ForgeIcon(systemName: "rectangle.righthalf.inset.filled", size: 11.5)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 4) {
+            Text(L10n.t("docWorkspace.openInWorkspace"))
+              .font(.system(size: 11.5, weight: .medium))
+              .lineLimit(1)
+            ForgeIcon(systemName: "rectangle.righthalf.inset.filled", size: 11.5)
+          }
+          .fixedSize(horizontal: true, vertical: false)
+          .foregroundStyle(theme.semantic.accent.color)
+          .padding(.horizontal, 9)
+          .padding(.vertical, 5)
+          .background(theme.semantic.accent.color.opacity(0.11), in: Capsule())
+
+          ForgeIcon(systemName: "rectangle.righthalf.inset.filled", size: 12)
+            .foregroundStyle(theme.semantic.accent.color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(theme.semantic.accent.color.opacity(0.11), in: Capsule())
+            .help(L10n.t("docWorkspace.openInWorkspace"))
         }
-        .foregroundStyle(theme.semantic.accent.color)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(theme.semantic.accent.color.opacity(0.11), in: Capsule())
+        .layoutPriority(1)
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 9)

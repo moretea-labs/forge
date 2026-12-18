@@ -76,6 +76,7 @@ public struct ForgeMermaidBlockView: View {
   public let diagram: String
   public var onPinToLibrary: ((String) -> Void)?
   @State private var showSource = false
+  @Environment(\.colorScheme) private var colorScheme
 
   public init(diagram: String, onPinToLibrary: ((String) -> Void)? = nil) {
     self.diagram = diagram
@@ -83,52 +84,14 @@ public struct ForgeMermaidBlockView: View {
   }
 
   public var body: some View {
+    let isDark = colorScheme == .dark
+    let preColor = isDark ? "#e2e8f0" : "#1e293b"
+    let boxBg = isDark ? "rgba(255,255,255,0.03)" : "rgba(15,23,42,0.035)"
+    let boxBorder = isDark ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.12)"
     VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        HStack(spacing: 5) {
-          Image(systemName: "point.3.connected.trianglepath.dotted")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Color.accentColor)
-          Text(L10n.t("extension.component.mermaidDiagram"))
-            .font(.system(size: 11.5, weight: .semibold))
-        }
-        Text(L10n.t("extension.component.tier1HotRender"))
-          .font(.system(size: 9.5, weight: .medium))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 6)
-          .padding(.vertical, 2)
-          .background(Color.secondary.opacity(0.12), in: Capsule())
-
-        Spacer()
-
-        Button {
-          showSource.toggle()
-        } label: {
-          Label(
-            showSource ? L10n.t("extension.component.preview") : L10n.t("extension.component.source"),
-            systemImage: showSource ? "eye" : "chevron.left.forwardslash.chevron.right"
-          )
-          .font(.system(size: 10.5, weight: .medium))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 3)
-          .background(Color.secondary.opacity(0.10), in: Capsule())
-        }
-        .buttonStyle(.plain)
-
-        if let onPinToLibrary {
-          Button {
-            onPinToLibrary(diagram)
-          } label: {
-            Label(L10n.t("extension.component.addToLibrary"), systemImage: "pin")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(Color.accentColor)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
-              .background(Color.accentColor.opacity(0.14), in: Capsule())
-          }
-          .buttonStyle(.plain)
-        }
+      ViewThatFits(in: .horizontal) {
+        mermaidHeader(compact: false)
+        mermaidHeader(compact: true)
       }
 
       Divider().opacity(0.25)
@@ -140,12 +103,12 @@ public struct ForgeMermaidBlockView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(8)
           .background(
-            Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       } else {
         ForgeSandboxedWebHostView(
           htmlBody: """
-            <div style="border:1px solid rgba(255,255,255,0.10);border-radius:8px;padding:12px;background:rgba(255,255,255,0.025);">
-              <pre style="margin:0;font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;color:#cbd5e1;">\(ForgeSandboxedWebPolicy.escapeHTML(diagram))</pre>
+            <div style="border:1px solid \(boxBorder);border-radius:8px;padding:12px;background:\(boxBg);">
+              <pre style="margin:0;font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;line-height:1.55;white-space:pre-wrap;color:\(preColor);">\(ForgeSandboxedWebPolicy.escapeHTML(diagram))</pre>
             </div>
             """
         )
@@ -159,6 +122,81 @@ public struct ForgeMermaidBlockView: View {
     .overlay {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+    }
+  }
+
+  @ViewBuilder
+  private func mermaidHeader(compact: Bool) -> some View {
+    HStack(spacing: 6) {
+      HStack(spacing: 5) {
+        Image(systemName: "point.3.connected.trianglepath.dotted")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(Color.accentColor)
+        Text(L10n.t("extension.component.mermaidDiagram"))
+          .font(.system(size: 11.5, weight: .semibold))
+          .lineLimit(1)
+      }
+      if !compact {
+        Text(L10n.t("extension.component.tier1HotRender"))
+          .font(.system(size: 9.5, weight: .medium))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 2)
+          .background(Color.secondary.opacity(0.12), in: Capsule())
+      }
+
+      Spacer(minLength: 4)
+
+      Button {
+        showSource.toggle()
+      } label: {
+        Group {
+          if compact {
+            Image(systemName: showSource ? "eye" : "chevron.left.forwardslash.chevron.right")
+              .font(.system(size: 10.5, weight: .medium))
+          } else {
+            Label(
+              showSource ? L10n.t("extension.component.preview") : L10n.t("extension.component.source"),
+              systemImage: showSource ? "eye" : "chevron.left.forwardslash.chevron.right"
+            )
+            .font(.system(size: 10.5, weight: .medium))
+            .lineLimit(1)
+          }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.secondary.opacity(0.10), in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .help(showSource ? L10n.t("extension.component.preview") : L10n.t("extension.component.source"))
+
+      if let onPinToLibrary {
+        Button {
+          onPinToLibrary(diagram)
+        } label: {
+          Group {
+            if compact {
+              Image(systemName: "pin")
+                .font(.system(size: 10.5, weight: .semibold))
+            } else {
+              Label(L10n.t("extension.component.addToLibrary"), systemImage: "pin")
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+            }
+          }
+          .fixedSize(horizontal: true, vertical: false)
+          .foregroundStyle(Color.accentColor)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(Color.accentColor.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("extension.component.addToLibrary"))
+      }
     }
   }
 }
@@ -215,60 +253,9 @@ public struct ForgeComponentHostBlockView: View {
     let resolvedSDUIDocument = resolveSDUIDocument()
     VStack(alignment: .leading, spacing: showHeader ? 10 : 0) {
       if showHeader {
-        HStack(spacing: 8) {
-          Image(systemName: "square.grid.2x2.fill")
-            .font(.system(size: 11))
-            .foregroundStyle(Color.accentColor)
-          Text(headerTitle(for: resolvedSDUIDocument))
-            .font(.system(size: 12, weight: .semibold))
-          if let manifest {
-            Text("v\(manifest.version)")
-              .font(.system(size: 10, weight: .medium, design: .monospaced))
-              .foregroundStyle(.secondary)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.secondary.opacity(0.12), in: Capsule())
-          } else if resolvedSDUIDocument != nil {
-            Text(L10n.t("extension.component.sduiNative"))
-              .font(.system(size: 10, weight: .medium))
-              .foregroundStyle(.secondary)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.secondary.opacity(0.12), in: Capsule())
-          } else {
-            Text(L10n.t("extension.component.fallbackPreview"))
-              .font(.system(size: 10, weight: .medium))
-              .foregroundStyle(.orange)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.orange.opacity(0.14), in: Capsule())
-          }
-          Spacer()
-          Button {
-            showSource.toggle()
-          } label: {
-            Text(showSource ? L10n.t("extension.component.view") : L10n.t("extension.component.data"))
-              .font(.system(size: 10.5, weight: .medium))
-              .foregroundStyle(.secondary)
-              .padding(.horizontal, 7)
-              .padding(.vertical, 3)
-              .background(Color.secondary.opacity(0.10), in: Capsule())
-          }
-          .buttonStyle(.plain)
-
-          if let onAskAgentRestyle {
-            Button {
-              onAskAgentRestyle(payload.componentId)
-            } label: {
-              Label(L10n.t("extension.component.adjustStyle"), systemImage: "sparkles")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
-            }
-            .buttonStyle(.plain)
-          }
+        ViewThatFits(in: .horizontal) {
+          componentHeader(resolvedSDUIDocument: resolvedSDUIDocument, compact: false)
+          componentHeader(resolvedSDUIDocument: resolvedSDUIDocument, compact: true)
         }
 
         Divider().opacity(0.25)
@@ -348,6 +335,89 @@ public struct ForgeComponentHostBlockView: View {
     .overlay {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+    }
+  }
+
+  @ViewBuilder
+  private func componentHeader(
+    resolvedSDUIDocument: ForgeSDUIDocument?,
+    compact: Bool
+  ) -> some View {
+    HStack(spacing: 6) {
+      Image(systemName: "square.grid.2x2.fill")
+        .font(.system(size: 11))
+        .foregroundStyle(Color.accentColor)
+      Text(headerTitle(for: resolvedSDUIDocument))
+        .font(.system(size: 12, weight: .semibold))
+        .lineLimit(1)
+      if !compact {
+        if let manifest {
+          Text("v\(manifest.version)")
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+        } else if resolvedSDUIDocument != nil {
+          Text(L10n.t("extension.component.sduiNative"))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+        } else {
+          Text(L10n.t("extension.component.fallbackPreview"))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.orange)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.orange.opacity(0.14), in: Capsule())
+        }
+      }
+      Spacer(minLength: 4)
+      Button {
+        showSource.toggle()
+      } label: {
+        Text(showSource ? L10n.t("extension.component.view") : L10n.t("extension.component.data"))
+          .font(.system(size: 10.5, weight: .medium))
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(Color.secondary.opacity(0.10), in: Capsule())
+      }
+      .buttonStyle(.plain)
+
+      if let onAskAgentRestyle {
+        Button {
+          onAskAgentRestyle(payload.componentId)
+        } label: {
+          Group {
+            if compact {
+              Image(systemName: "sparkles")
+                .font(.system(size: 10.5, weight: .semibold))
+            } else {
+              Label(L10n.t("extension.component.adjustStyle"), systemImage: "sparkles")
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+            }
+          }
+          .fixedSize(horizontal: true, vertical: false)
+          .foregroundStyle(Color.accentColor)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(Color.accentColor.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("extension.component.adjustStyle"))
+      }
     }
   }
 }

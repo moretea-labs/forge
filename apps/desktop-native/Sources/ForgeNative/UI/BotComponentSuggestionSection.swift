@@ -113,34 +113,77 @@ struct BotComponentSuggestionSection: View {
           Spacer(minLength: 4)
         }
 
-        HStack(spacing: 8) {
-          Button(L10n.t("botComponentSuggestion.syntheticPreview")) {
-            previewingSuggestion = suggestion
-          }
-          .buttonStyle(.forgeSecondary)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) {
+            Button(L10n.t("botComponentSuggestion.syntheticPreview")) {
+              previewingSuggestion = suggestion
+            }
+            .buttonStyle(.forgeSecondary)
+            .fixedSize(horizontal: true, vertical: false)
 
-          Button(L10n.t("botComponentSuggestion.createNow")) {
-            model.draft = Self.confirmationDraft(for: suggestion)
-            Task { await model.sendOrAppendInBot() }
-          }
-          .buttonStyle(.forgePrimary)
+            Button(L10n.t("botComponentSuggestion.createNow")) {
+              model.draft = Self.confirmationDraft(for: suggestion)
+              Task { await model.sendOrAppendInBot() }
+            }
+            .buttonStyle(.forgePrimary)
+            .fixedSize(horizontal: true, vertical: false)
 
-          Button(L10n.t("botComponentSuggestion.insertDraft")) {
-            model.draft = Self.confirmationDraft(for: suggestion)
-          }
-          .buttonStyle(.forgeSecondary)
+            Button(L10n.t("botComponentSuggestion.insertDraft")) {
+              model.draft = Self.confirmationDraft(for: suggestion)
+            }
+            .buttonStyle(.forgeSecondary)
+            .fixedSize(horizontal: true, vertical: false)
 
-          Spacer(minLength: 4)
+            Spacer(minLength: 4)
 
-          Button(L10n.t("botComponentSuggestion.notNow")) {
-            let key = Self.dismissKey(
-              messageId: suggestion.origin.messageId,
-              blockIndex: suggestion.origin.blockIndex
-            )
-            dismissedKeys.insert(key)
-            suggestionsByBlock.removeValue(forKey: suggestion.origin.blockIndex)
+            Button(L10n.t("botComponentSuggestion.notNow")) {
+              let key = Self.dismissKey(
+                messageId: suggestion.origin.messageId,
+                blockIndex: suggestion.origin.blockIndex
+              )
+              dismissedKeys.insert(key)
+              suggestionsByBlock.removeValue(forKey: suggestion.origin.blockIndex)
+            }
+            .buttonStyle(.forgeGhost)
+            .fixedSize(horizontal: true, vertical: false)
           }
-          .buttonStyle(.forgeGhost)
+
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+              Button(L10n.t("botComponentSuggestion.createNow")) {
+                model.draft = Self.confirmationDraft(for: suggestion)
+                Task { await model.sendOrAppendInBot() }
+              }
+              .buttonStyle(.forgePrimary)
+              .fixedSize(horizontal: true, vertical: false)
+
+              Button(L10n.t("botComponentSuggestion.syntheticPreview")) {
+                previewingSuggestion = suggestion
+              }
+              .buttonStyle(.forgeSecondary)
+              .fixedSize(horizontal: true, vertical: false)
+              Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+              Button(L10n.t("botComponentSuggestion.insertDraft")) {
+                model.draft = Self.confirmationDraft(for: suggestion)
+              }
+              .buttonStyle(.forgeSecondary)
+              .fixedSize(horizontal: true, vertical: false)
+
+              Button(L10n.t("botComponentSuggestion.notNow")) {
+                let key = Self.dismissKey(
+                  messageId: suggestion.origin.messageId,
+                  blockIndex: suggestion.origin.blockIndex
+                )
+                dismissedKeys.insert(key)
+                suggestionsByBlock.removeValue(forKey: suggestion.origin.blockIndex)
+              }
+              .buttonStyle(.forgeGhost)
+              .fixedSize(horizontal: true, vertical: false)
+              Spacer(minLength: 0)
+            }
+          }
         }
       }
     }
