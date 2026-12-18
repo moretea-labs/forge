@@ -149,14 +149,13 @@ export async function activateContextualKnowledgeForRepository(
   gaps: string[];
 }> {
   const project = options.continuationProject ?? rhContextContinuationProject(ctx, repository);
-  const presentedIds =
-    options.alreadyPresentedIds instanceof Set
-      ? options.alreadyPresentedIds.size > 0
-        ? options.alreadyPresentedIds
-        : undefined
-      : options.alreadyPresentedIds?.length
-        ? new Set(options.alreadyPresentedIds)
-        : undefined;
+  const presentedIds = Array.isArray(options.alreadyPresentedIds)
+    ? options.alreadyPresentedIds.length > 0
+      ? new Set(options.alreadyPresentedIds)
+      : undefined
+    : options.alreadyPresentedIds && options.alreadyPresentedIds.size > 0
+      ? (options.alreadyPresentedIds as ReadonlySet<string>)
+      : undefined;
   const explicitUserQuery = options.userQuery?.trim() ?? '';
   const signals = buildWorkingContextSignals({
     controllerHome: ctx.controllerHome,
