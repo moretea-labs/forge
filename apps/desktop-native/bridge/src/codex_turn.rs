@@ -56,6 +56,35 @@ pub(crate) fn resolve_codex_executable() -> Result<String, String> {
     Err("FORGE_DESKTOP_CODEX_EXECUTABLE_MISSING".to_string())
 }
 
+pub(crate) fn enriched_codex_path(codex_bin: &str) -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !dirs.iter().any(|d| d == &p) {
+            dirs.push(p);
+        }
+    };
+    if let Some(parent) = Path::new(codex_bin).parent() {
+        push_unique(parent.to_path_buf());
+    }
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            push_unique(dir);
+        }
+    }
+    for fallback in ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        push_unique(PathBuf::from(fallback));
+    }
+    if let Ok(home) = env::var("HOME") {
+        let home_dir = PathBuf::from(home);
+        for rel in [".volta/bin", ".npm-global/bin", ".local/bin", ".bun/bin", ".cargo/bin"] {
+            push_unique(home_dir.join(rel));
+        }
+    }
+    env::join_paths(dirs)
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_string())
+}
+
 pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -73,10 +102,12 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
             }));
         }
     };
+    let codex_path = enriched_codex_path(&codex_bin);
     let mut cli_signed_in = false;
     let mut status_cmd = tokio::process::Command::new(&codex_bin);
     status_cmd
         .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
+        .env("PATH", &codex_path)
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENAI_BASE_URL")
         .stdin(Stdio::null())
@@ -105,6 +136,7 @@ pub(crate) async fn read_codex_chatgpt_status() -> Result<Value, String> {
     }
     let mut cmd = tokio::process::Command::new(&codex_bin);
     cmd.args(["-c", "forced_login_method=\"chatgpt\"", "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"])
+        .env("PATH", &codex_path)
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENAI_BASE_URL")
         .stdin(Stdio::piped())
@@ -236,8 +268,10 @@ pub(crate) async fn login_codex_chatgpt() -> Result<Value, String> {
     *codex_login_cache().write().await = None;
     *codex_app_server_pool().lock().await = None;
     let codex_bin = resolve_codex_executable()?;
+    let codex_path = enriched_codex_path(&codex_bin);
     let mut cmd = tokio::process::Command::new(&codex_bin);
     cmd.args(["-c", "forced_login_method=\"chatgpt\"", "login"])
+        .env("PATH", &codex_path)
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENAI_BASE_URL")
         .stdin(Stdio::null())
@@ -362,10 +396,12 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
                 bin == &codex_bin && at.elapsed() < std::time::Duration::from_secs(600)
             })
         };
+        let codex_path = enriched_codex_path(&codex_bin);
         if !cli_signed_in {
             let mut status_cmd = tokio::process::Command::new(&codex_bin);
             status_cmd
                 .args(["-c", "forced_login_method=\"chatgpt\"", "login", "status"])
+                .env("PATH", &codex_path)
                 .env_remove("OPENAI_API_KEY")
                 .env_remove("OPENAI_BASE_URL")
                 .stdin(Stdio::null())
@@ -391,6 +427,7 @@ pub(crate) async fn run_codex_chatgpt_turn<H: LocalApiHost + Sync>(
         let mut cmd = tokio::process::Command::new(&codex_bin);
         cmd.args(["-c", "forced_login_method=\"chatgpt\"", "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"])
             .current_dir(&thread_cwd)
+            .env("PATH", &codex_path)
             .env_remove("OPENAI_API_KEY")
             .env_remove("OPENAI_BASE_URL")
             .stdin(Stdio::piped())

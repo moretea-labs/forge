@@ -323,6 +323,33 @@ actor ForgeBridgePersistentWorker {
     return true
   }
 
+  nonisolated static func enrichedProcessEnvironment(
+    _ base: [String: String] = ProcessInfo.processInfo.environment
+  ) -> [String: String] {
+    var env = base
+    let home = env["HOME"] ?? NSHomeDirectory()
+    let extraDirs = [
+      "/opt/homebrew/bin",
+      "/opt/homebrew/sbin",
+      "/usr/local/bin",
+      "\(home)/.volta/bin",
+      "\(home)/.npm-global/bin",
+      "\(home)/.local/bin",
+      "\(home)/.bun/bin",
+      "\(home)/.cargo/bin",
+    ]
+    var seen = Set<String>()
+    var merged: [String] = []
+    let existing = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+      .split(separator: ":")
+      .map(String.init)
+    for dir in existing + extraDirs where !dir.isEmpty {
+      if seen.insert(dir).inserted { merged.append(dir) }
+    }
+    env["PATH"] = merged.joined(separator: ":")
+    return env
+  }
+
   private func ensureRunning(executable: URL) async throws {
     if let process, process.isRunning, stdinHandle != nil { return }
     if let allowedAt = nextRestartAllowedAt {
@@ -338,6 +365,7 @@ actor ForgeBridgePersistentWorker {
     let child = Process()
     child.executableURL = executable
     child.arguments = arguments
+    child.environment = Self.enrichedProcessEnvironment()
     let input = Pipe()
     let output = Pipe()
     let stderrPipe = Pipe()

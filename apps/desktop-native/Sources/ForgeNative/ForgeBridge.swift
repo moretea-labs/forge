@@ -55,6 +55,7 @@ enum ForgeBridge {
     let child = Process()
     child.executableURL = executable
     child.arguments = ["--native-api-turn"]
+    child.environment = ForgeBridgePersistentWorker.enrichedProcessEnvironment()
     let input = Pipe()
     let output = Pipe()
     let stderrPipe = Pipe()
